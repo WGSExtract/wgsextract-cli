@@ -80,9 +80,50 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     return False
 
 
+def _input_header_build(path: Path) -> str | None:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.alignment.cram_header import read_cram_header
+    from wgsextract_cli.core.artifact_facts import (
+        assembly_of,
+        header_lengths,
+        read_header,
+    )
+    from wgsextract_cli.core.utils import UsageError
+    from wgsextract_cli.core.variant_files import is_vcf_path
+    from wgsextract_cli.core.vcf_headers import AssemblyEvidence
+    from wgsextract_cli.core.vcf_repair import probe_vcf_header
+
+    if not (read_scope.may_follow(path) and path.is_file()):
+        return None
+    suffix = path.suffix.casefold()
+    if suffix in {".bam", ".cram", ".bcf"}:
+        kind = suffix[1:]
+    elif is_vcf_path(path) or path.name.casefold().endswith(
+        (".gvcf", ".gvcf.gz", ".gvcf.bgz")
+    ):
+        kind = "vcf"
+    else:
+        return None
+    if kind in {"bam", "cram"}:
+        header = read_cram_header(path) if kind == "cram" else read_header(path, kind)
+        return assembly_of(header_lengths(header)) if header else None
+    probe = probe_vcf_header(path) if kind == "vcf" else None
+    header = probe.text if probe else read_header(path, kind)
+    if not header:
+        return None
+    try:
+        return AssemblyEvidence.from_vcf(header, "input").build
+    except (UsageError, ValueError):
+        return assembly_of(header_lengths(header))
+
+
 def _yleaf_assets(params: YHaplogroupParams) -> list["TreeDownloadAsset"]:
-    from wgsextract_cli.core.builds import canonical_build
-    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.builds import build_from_path, canonical_build
+    from wgsextract_cli.core.ref_library.assets import (
+        fasta_index_build,
+        resolve_reference_library,
+    )
     from wgsextract_cli.ydna.yleaf_native import trees
 
     params = with_config_defaults(params)
@@ -91,10 +132,21 @@ def _yleaf_assets(params: YHaplogroupParams) -> list["TreeDownloadAsset"]:
     tree = params.tree or trees.DEFAULT_TREE
     if tree not in trees.MANIFEST["trees"]:
         return []
+    build = canonical_build(params.build)
+    if build not in trees.BUILDS and params.input is not None:
+        build = canonical_build(_input_header_build(Path(params.input)))
+    if build not in trees.BUILDS and params.ref is not None:
+        ref_path = Path(params.ref)
+        if read_scope.may_follow(ref_path) and ref_path.is_file():
+            build = canonical_build(
+                fasta_index_build(ref_path) or build_from_path(ref_path.name)
+            )
+    if build not in trees.BUILDS:
+        build = "hg38"
     library = Path(resolve_reference_library())
     return trees.tree_download_assets(
         tree,
-        canonical_build(params.build),
+        build,
         library,
         use_panel=params.pos_file is None,
     )
@@ -117,6 +169,9 @@ def _mt_files(params: MtHaplogroupParams) -> list[tuple[str, Path]]:
 
 
 def _microarray_files(params: MicroarrayParams) -> list[tuple[str, Path]]:
+    from wgsextract_cli.commands._microarray.outputs import (
+        target_root as microarray_target_root,
+    )
     from wgsextract_cli.core.microarray.aadr import aadr_panel
     from wgsextract_cli.core.microarray.targets import (
         HG18_TO_HG19_CHAIN,
@@ -132,9 +187,14 @@ def _microarray_files(params: MicroarrayParams) -> list[tuple[str, Path]]:
     legacy_requested = any(aadr_panel(key) is None for key in keys)
     files: list[tuple[str, Path]] = []
     if legacy_requested:
-        root = Path(resolve_reference_library(library_roots(params.ref).root))
-        chains = (HG38_TO_HG19_CHAIN, HG19_TO_HG38_CHAIN, HG18_TO_HG19_CHAIN)
-        files.extend((url, root / chain.name) for chain in chains for url in chain.urls)
+        roots = library_roots(params.ref)
+        root = Path(resolve_reference_library(roots.root))
+        target = Path(resolve_reference_library(microarray_target_root(roots)))
+        files.extend(
+            (url, root / HG38_TO_HG19_CHAIN.name) for url in HG38_TO_HG19_CHAIN.urls
+        )
+        for chain in (HG19_TO_HG38_CHAIN, HG18_TO_HG19_CHAIN):
+            files.extend((url, target / chain.name) for url in chain.urls)
     if aadr_panels and "2m" not in aadr_panels and params.input is not None:
         outdir = Path(params.outdir or params.input.parent)
         files.extend(
@@ -309,7 +369,7 @@ def analysis_licences(params: Params) -> list[str]:
     if isinstance(params, YHaplogroupParams):
         return list(
             dict.fromkeys(
-                asset.license for asset in _yleaf_assets(params) if asset.license
+                licence for asset in _yleaf_assets(params) for licence in asset.licenses
             )
         )
     if isinstance(params, MicroarrayParams):

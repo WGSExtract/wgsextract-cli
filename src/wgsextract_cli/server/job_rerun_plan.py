@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -59,13 +60,19 @@ def describe_rerun(
     return public_download_plan(params_from_json(find(job.op), values), guard)
 
 
-def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
+def public_download_plan(
+    params: Params,
+    guard: PathGuard,
+    *,
+    unavailable: Callable[[], RequestError] | None = None,
+) -> DownloadRerun:
+    on_unavailable = unavailable or _original_tool
     params = guard.check(params)
     try:
         analysis = analysis_files(params)
         files = analysis or catalog_files(params)
         if not files:
-            raise _original_tool()
+            raise on_unavailable()
         for _, destination in files:
             guard.check_path("download destination", destination)
             for suffix in (".partial", ".partial.source", ".partial.segments"):
@@ -80,7 +87,7 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             for url in map(urlsplit, origins)
         )
     except (WGSExtractError, ValueError):
-        raise _original_tool() from None
+        raise on_unavailable() from None
     if github:
         # The release downloader verifies metadata and follows the release CDN.
         origins.update(

@@ -158,7 +158,21 @@ class TreeDownloadAsset:
     extract_root: Path
     files: dict[str, Any]
     size: int | None
-    license: str | None = None
+    licenses: tuple[str, ...] = ()
+
+
+def _archive_licenses(
+    primary: str | None,
+    files: dict[str, Any],
+    third_party: dict[str, Any],
+) -> tuple[str, ...]:
+    terms: list[str] = [primary] if primary else []
+    for name in files:
+        entry = third_party.get(name)
+        licence = entry.get("license") if isinstance(entry, dict) else None
+        if licence:
+            terms.append(str(licence))
+    return tuple(dict.fromkeys(terms))
 
 
 def module_root(tree_id: str, module: str, library: Path | None = None) -> Path:
@@ -211,6 +225,7 @@ def tree_download_assets(
     base = Path(library or resolve_reference_library())
     assets = manifest()
     archives = assets["archives"]
+    third_party = assets.get("third_party", {})
     data_root = archive_root(assets, base)
     tree_licence = str(meta["license"]) if not modular and meta.get("license") else None
     prediction = archives["hg_prediction_tables"]
@@ -224,7 +239,7 @@ def tree_download_assets(
             size=prediction["size"]
             if isinstance(prediction.get("size"), int)
             else None,
-            license=tree_licence,
+            licenses=_archive_licenses(tree_licence, prediction["files"], third_party),
         )
     ]
     if not modular:
@@ -239,7 +254,9 @@ def tree_download_assets(
                     extract_root=data_root,
                     files=asset["files"],
                     size=asset["size"] if isinstance(asset.get("size"), int) else None,
-                    license=tree_licence,
+                    licenses=_archive_licenses(
+                        tree_licence, asset["files"], third_party
+                    ),
                 )
             )
     for module in required_modules(tree_id, use_panel=use_panel):
@@ -252,7 +269,7 @@ def tree_download_assets(
                 extract_root=module_root(tree_id, module, base),
                 files=spec["files"],
                 size=spec["size"] if isinstance(spec.get("size"), int) else None,
-                license=str(spec["license"]) if spec.get("license") else None,
+                licenses=(str(spec["license"]),) if spec.get("license") else (),
             )
         )
     return found

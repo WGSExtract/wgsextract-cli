@@ -474,9 +474,16 @@ class Handler(LimitedHandler):
         self._send_json(status, response)
 
     def _job(self, match: re.Match[str]) -> JobSnapshot:
-        job = self.server.manager.get(match["id"])
+        job_id = match["id"]
+        job = self.server.manager.get(job_id)
         if job is None:
-            raise RequestError(404, "unknown_job", f"No job {match['id']!r}.")
+            if self.server.manager.is_submitting(job_id):
+                raise RequestError(
+                    409,
+                    "job_submitting",
+                    "Job submission is still in progress.",
+                )
+            raise RequestError(404, "unknown_job", f"No job {job_id!r}.")
         return job
 
     def list_jobs(self, match: re.Match[str], query: dict[str, list[str]]) -> None:

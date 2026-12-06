@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 from collections import Counter, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO, cast
@@ -310,25 +310,30 @@ class JobManager:
         job_paths.require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
-        self._check_saved_id(job_id)
+        job_paths.check_saved_id(self.directory, job_id)
+
+    @contextlib.contextmanager
+    def reserve_job_id(self, job_id: str) -> Iterator[None]:
+        """Reserve ``job_id`` while preparing a submission; release on exit."""
+        job_paths.require_uuid4(job_id)
+        with self._lock:
+            self._check_memory_id(job_id)
+            self._submitting.add(job_id)
+        try:
+            job_paths.check_saved_id(self.directory, job_id)
+            yield
+        finally:
+            with self._lock:
+                self._submitting.discard(job_id)
+                self._lock.notify_all()
+
+    def is_submitting(self, job_id: str) -> bool:
+        with self._lock:
+            return os.path.normcase(job_id) in self._submitting
 
     def _check_memory_id(self, job_id: str) -> None:
         if job_id in self._jobs or job_id in self._submitting:
             raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
-
-    def _check_saved_id(self, job_id: str) -> None:
-        directory = os.path.abspath(self.directory)
-        record = os.path.abspath(os.path.join(directory, f"{job_id}.json"))
-        if not record.startswith(directory.rstrip(os.sep) + os.sep):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID is outside the job store."
-            )
-        # A record name is occupied even if it is a dangling link.
-        try:
-            os.lstat(record)
-        except FileNotFoundError:
-            return
-        raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def submit(
         self,
@@ -368,6 +373,7 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
+        reserved: bool = False,
     ) -> JobSnapshot:
         submission.require_admissible()
         try:
@@ -385,6 +391,7 @@ class JobManager:
                 approved_download_plan=approved_download_plan,
                 batch=batch,
                 origin=origin,
+                reserved=reserved,
             )
 
     def prepare_submission(
@@ -418,8 +425,9 @@ class JobManager:
         approved_download_plan: str | None,
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
+        reserved: bool = False,
     ) -> JobSnapshot:
-        if job_id is not None:
+        if job_id is not None and not reserved:
             self.check_job_id(job_id)
         job = Job(
             id=job_id
@@ -437,9 +445,17 @@ class JobManager:
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:
-            self._check_memory_id(job.id)
+            if reserved:
+                if job.id in self._jobs or job.id not in self._submitting:
+                    raise RequestError(
+                        409, "job_id_in_use", "Job ID is already in use."
+                    )
+                other_submitting = len(self._submitting) > 1
+            else:
+                self._check_memory_id(job.id)
+                other_submitting = bool(self._submitting)
             self._conversions.reserve(
-                job, busy=bool(self._submitting or self._active or self._queue)
+                job, busy=bool(other_submitting or self._active or self._queue)
             )
             self._submitting.add(job.id)
         try:
@@ -447,7 +463,7 @@ class JobManager:
             workspace.cleanup.enter_context(
                 job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
             )
-            self._check_saved_id(job.id)
+            job_paths.check_saved_id(self.directory, job.id)
             with self._lock:
                 self._lock.wait_for(
                     lambda: (
@@ -478,7 +494,8 @@ class JobManager:
                 return job.snapshot() if batch is not None else self._snapshot(job)
         finally:
             with self._lock:
-                self._submitting.remove(job.id)
+                if not reserved or job.id in self._jobs:
+                    self._submitting.discard(job.id)
                 if job.id not in self._jobs:
                     self._conversions.release(job.id)
                 self._lock.notify_all()

@@ -99,6 +99,12 @@ def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
     library = Path(resolve_reference_library())
     tree = params.tree or trees.DEFAULT_TREE
     build = canonical_build(params.build or build)
+    if build not in trees.BUILDS and params.ref is not None:
+        ref_path = Path(params.ref)
+        if read_scope.may_follow(ref_path) and ref_path.is_file():
+            build = canonical_build(
+                fasta_index_build(ref_path) or build_from_path(ref_path.name)
+            )
     if build not in trees.BUILDS:
         build = "hg38"
     use_panel = params.pos_file is None
@@ -511,25 +517,20 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
             ):
                 legacy_chains.append(HG38_TO_HG19_CHAIN)
             if not filled_micro.ref_vcf_tab and resolved_build in ("hg19", "hg38"):
-                from wgsextract_cli.commands._microarray.outputs import PACKAGED_ASSETS
-                from wgsextract_cli.core.microarray.templates import (
-                    _resolve_templates_roots,
+                from wgsextract_cli.commands._microarray.outputs import (
+                    target_root as microarray_target_root,
+                )
+                from wgsextract_cli.commands._microarray.outputs import (
+                    template_search_roots,
                 )
 
                 scoped_roots = [
                     str(d) for d in resource_roots if read_scope.may_follow(Path(d))
                 ]
-                template_roots = [*scoped_roots, str(PACKAGED_ASSETS)]
-                target_root = root
-                if roots.beside_fasta and read_scope.may_follow(
-                    Path(roots.beside_fasta)
-                ):
-                    library_path = Path(root).resolve()
-                    if any(
-                        not Path(t).resolve().is_relative_to(library_path)
-                        for t in _resolve_templates_roots(str(roots.beside_fasta))
-                    ):
-                        target_root = str(roots.beside_fasta)
+                template_roots = template_search_roots(roots.fasta, root, scoped=True)
+                target_root = str(
+                    resolve_reference_library(microarray_target_root(roots))
+                )
                 try:
                     target_chains = missing_target_chains(
                         target_root,

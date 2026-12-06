@@ -1,5 +1,6 @@
 """Review and launch a catalog transfer without exposing generic network dispatch."""
 
+import contextlib
 import re
 from pathlib import Path
 from typing import Any
@@ -68,55 +69,72 @@ def review_or_launch(
             or job_id is None
         ):
             raise _usage()
-        manager.check_job_id(job_id)
-        effective = max(manager.network or mode, mode, key=NETWORK_MODES.index)
-        if effective == "off" or (
-            effective == "low" and not body["allow_large_download"]
-        ):
-            raise RequestError(
-                403, "download_network_blocked", "Network policy blocks this download."
-            )
 
-    # Match the inventory worker's fresh settings without changing listener policy.
-    with scoped_config(manager.config_path):
-        if kind == "reference" or (
-            kind == "resource"
-            and op_name.startswith("ref/")
-            and identifier != "test-genome"
-        ):
-            _set_library_ref(selection, kind, guard)
-        extra: dict[str, Any] = {
-            "network": mode,
-            "allow_large_download": not review and body["allow_large_download"],
-        }
-        if kind == "analysis":
-            extra["download"] = not review
-        submission = manager.prepare_submission(
-            op,
-            {**selection, **extra},
-            guard,
-        )
-        if kind == "analysis" and not can_review(identifier, selection):
-            raise RequestError(
-                409,
-                "job_rerun_original_tool",
-                "This operation does not support reviewed public data downloads.",
+    reservation = (
+        manager.reserve_job_id(job_id)
+        if not review and job_id is not None
+        else contextlib.nullcontext()
+    )
+    # Reserve the job ID before plan computation so recovery checks see it as
+    # in-flight and duplicate submissions are refused; release on any error.
+    with reservation:
+        if not review:
+            effective = max(manager.network or mode, mode, key=NETWORK_MODES.index)
+            if effective == "off" or (
+                effective == "low" and not body["allow_large_download"]
+            ):
+                raise RequestError(
+                    403,
+                    "download_network_blocked",
+                    "Network policy blocks this download.",
+                )
+
+        # Match the inventory worker's fresh settings without changing listener policy.
+        with scoped_config(manager.config_path):
+            if kind == "reference" or (
+                kind == "resource"
+                and op_name.startswith("ref/")
+                and identifier != "test-genome"
+            ):
+                _set_library_ref(selection, kind, guard)
+            extra: dict[str, Any] = {
+                "network": mode,
+                "allow_large_download": not review and body["allow_large_download"],
+            }
+            if kind == "analysis":
+                extra["download"] = not review
+            submission = manager.prepare_submission(
+                op,
+                {**selection, **extra},
+                guard,
             )
-        plan = public_download_plan(submission.params, guard)
-        if review:
-            return 200, plan
-        if plan["plan"] != body["plan"]:
-            raise RequestError(
-                409, "download_plan_changed", "Review the download again."
+            if kind == "analysis" and not can_review(identifier, selection):
+                raise RequestError(
+                    409,
+                    "analysis_download_unavailable",
+                    "This operation does not support reviewed public data downloads.",
+                )
+            plan = public_download_plan(
+                submission.params,
+                guard,
+                unavailable=(
+                    _analysis_download_unavailable if kind == "analysis" else None
+                ),
             )
-        return 202, manager.submit(
-            op,
-            submission.values,
-            guard=guard,
-            job_id=job_id,
-            approved_download_plan=plan["plan"],
-            origin=origin if kind == "analysis" else None,
-        ).view()
+            if review:
+                return 200, plan
+            if plan["plan"] != body["plan"]:
+                raise RequestError(
+                    409, "download_plan_changed", "Review the download again."
+                )
+            return 202, manager.submit_prepared(
+                op,
+                submission,
+                job_id=job_id,
+                approved_download_plan=plan["plan"],
+                origin=origin if kind == "analysis" else None,
+                reserved=True,
+            ).view()
 
 
 def _selection(
@@ -133,7 +151,7 @@ def _selection(
         if identifier not in REVIEWABLE_ANALYSIS_OPS:
             raise RequestError(
                 409,
-                "job_rerun_original_tool",
+                "analysis_download_unavailable",
                 "This operation does not support reviewed public data downloads.",
             )
         return identifier, cleaned
@@ -169,6 +187,15 @@ def _set_library_ref(selection: dict[str, Any], kind: str, guard: PathGuard) -> 
             raise _usage()
         return
     selection["ref"] = configured_reference_library(settings)
+
+
+def _analysis_download_unavailable() -> RequestError:
+    return RequestError(
+        409,
+        "analysis_download_unavailable",
+        "Could not prepare a public download for these inputs. "
+        "Check the selected options and try again.",
+    )
 
 
 def _usage() -> RequestError:

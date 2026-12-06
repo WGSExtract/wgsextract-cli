@@ -3907,6 +3907,7 @@
 "next.tools.allowDownloadAndRun" = "Autoriser le téléchargement et lancer"  # i18n-source-hash:f8ecd1ff
 "next.tools.downloadFailed" = "Le téléchargement ne s’est pas terminé. Consultez le journal de la tâche ou réessayez."  # i18n-source-hash:a74945b4
 "next.tools.downloadReviewFailed" = "Impossible d’examiner le téléchargement public requis."  # i18n-source-hash:4f376235
+"next.tools.downloadUnavailable" = "Impossible de préparer un téléchargement public pour ces entrées. Vérifiez les options sélectionnées et réessayez."  # i18n-source-hash:4c8800bc
 "next.tools.downloadUncertain" = "Impossible de confirmer le téléchargement. Vérifiez Tâches avant de réessayer."  # i18n-source-hash:16426339
 "next.tools.downloadingData" = "Téléchargement de %{label}…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Choisissez un panneau BED."  # i18n-source-hash:0bb82308

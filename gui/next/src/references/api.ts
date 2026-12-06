@@ -90,11 +90,13 @@ export type ResourceSelection = {
 };
 
 export class ReferenceRequestError extends Error {
-  constructor(
-    readonly status: number,
-    message?: string
-  ) {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, message?: string, code?: string) {
     super(message ?? `HTTP ${status}`);
+    this.status = status;
+    this.code = code;
   }
 }
 
@@ -109,8 +111,12 @@ async function request(path: string, body: Record<string, unknown>, signal: Abor
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    const data = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-    throw new ReferenceRequestError(response.status, typeof data?.error === "string" ? data.error : undefined);
+    const data = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
+    throw new ReferenceRequestError(
+      response.status,
+      typeof data?.error === "string" ? data.error : undefined,
+      typeof data?.code === "string" ? data.code : undefined
+    );
   }
   return response;
 }

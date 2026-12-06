@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JobRequestError, type Job, type JobsApi } from "../src/jobs/api.ts";
 import { readDownloadConsent } from "../src/jobs/consent.ts";
+import { ReferenceRequestError } from "../src/references/api.ts";
 import {
   checkPendingDownload,
   cleanAnalysisParams,
@@ -130,6 +131,12 @@ test("#2224: checkPendingDownload distinguishes found, confirmed missing, and un
   } as unknown as JobsApi;
   assert.deepEqual(await checkPendingDownload("approval-1", signal, missingApi), { kind: "missing" });
 
+  const submittingApi = {
+    get: () =>
+      Promise.reject(new JobRequestError(409, "job_submitting", undefined, "Job submission is still in progress.")),
+  } as unknown as JobsApi;
+  assert.deepEqual(await checkPendingDownload("approval-1", signal, submittingApi), { kind: "uncertain" });
+
   const outageApi = {
     get: () => Promise.reject(new JobRequestError(503, "busy", undefined, "Unavailable")),
   } as unknown as JobsApi;
@@ -149,4 +156,11 @@ test("#2224: checkPendingDownload distinguishes found, confirmed missing, and un
     get: () => Promise.resolve({ id: "other-id", op: "score/pgs", status: "running", created: "2026-01-01" } as Job),
   } as unknown as JobsApi;
   assert.deepEqual(await checkPendingDownload("approval-1", signal, mismatchedApi), { kind: "uncertain" });
+});
+
+test("#2224: ReferenceRequestError carries optional machine error code", () => {
+  const err = new ReferenceRequestError(409, "Cannot review.", "analysis_download_unavailable");
+  assert.equal(err.status, 409);
+  assert.equal(err.message, "Cannot review.");
+  assert.equal(err.code, "analysis_download_unavailable");
 });

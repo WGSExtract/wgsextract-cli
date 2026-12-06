@@ -137,9 +137,11 @@
       }
       noticeKind = "alert";
       notice =
-        error instanceof ReferenceRequestError && error.message
-          ? error.message
-          : message("next.tools.downloadReviewFailed");
+        error instanceof ReferenceRequestError && error.code === "analysis_download_unavailable"
+          ? message("next.tools.downloadUnavailable")
+          : error instanceof ReferenceRequestError && error.message
+            ? error.message
+            : message("next.tools.downloadReviewFailed");
     } finally {
       busy = false;
     }

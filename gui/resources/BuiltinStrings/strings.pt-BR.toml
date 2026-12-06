@@ -3907,6 +3907,7 @@
 "next.tools.allowDownloadAndRun" = "Permitir o download e executar"  # i18n-source-hash:f8ecd1ff
 "next.tools.downloadFailed" = "O download não foi concluído. Verifique o registro da tarefa ou tente novamente."  # i18n-source-hash:a74945b4
 "next.tools.downloadReviewFailed" = "Não foi possível revisar o download público necessário."  # i18n-source-hash:4f376235
+"next.tools.downloadUnavailable" = "Não foi possível preparar um download público para estas entradas. Verifique as opções selecionadas e tente novamente."  # i18n-source-hash:4c8800bc
 "next.tools.downloadUncertain" = "Não foi possível confirmar o download. Verifique Tarefas antes de tentar novamente."  # i18n-source-hash:16426339
 "next.tools.downloadingData" = "Baixando %{label}…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Escolha um painel BED."  # i18n-source-hash:0bb82308

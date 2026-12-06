@@ -10,6 +10,7 @@ from pathlib import Path
 from pyliftover import LiftOver
 
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
 from wgsextract_cli.core.command_messages.microarray import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
@@ -31,9 +32,13 @@ from wgsextract_cli.core.microarray.targets import (
     installed_lifted_chain,
     lifted_chain,
 )
-from wgsextract_cli.core.microarray.templates import GenotypeTally
+from wgsextract_cli.core.microarray.templates import (
+    GenotypeTally,
+    _resolve_templates_roots,
+)
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+from wgsextract_cli.core.ref_library.resolver import LibraryRoots
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -42,17 +47,49 @@ from .combined import record_aadr, record_kept, record_kit, record_liftover
 PACKAGED_ASSETS = absolute_path(__file__).parents[2] / "assets"
 
 
-def _template_search_roots(ref_fasta: str, lib: ReferenceLibrary) -> list[str]:
-    roots = []
-    ref_dir = str(Path(ref_fasta).parent)
-    if ref_dir:
-        roots.append(ref_dir)
+def target_root(roots: LibraryRoots) -> str | None:
+    """Where the genome-wide target is built: beside a FASTA kept outside the
+    library when chip templates are found from there (the target is built from
+    those), else in the library."""
+    if roots.beside_fasta and roots.root and read_scope.may_follow(roots.beside_fasta):
+        library = absolute_path(roots.root)
+        if any(
+            read_scope.may_follow(t) and not absolute_path(t).is_relative_to(library)
+            for t in _resolve_templates_roots(roots.beside_fasta)
+        ):
+            return roots.beside_fasta
+    return roots.root
+
+
+def template_search_roots(
+    ref_fasta: str | None,
+    lib_root: str | None,
+    *,
+    scoped: bool = False,
+) -> list[str]:
+    roots: list[str] = []
     # Templates ship with the reference library (`ref bootstrap`); search it too
     # when --ref is a FASTA kept elsewhere. Last, the few the CLI ships itself.
-    for root in (lib.root, resolve_reference_library(), str(PACKAGED_ASSETS)):
-        if root and root not in roots:
+    candidates = (
+        str(Path(ref_fasta).parent) if ref_fasta else None,
+        lib_root,
+        resolve_reference_library(),
+    )
+    for root in candidates:
+        if (
+            root
+            and root not in roots
+            and (not scoped or read_scope.may_follow(Path(root)))
+        ):
             roots.append(root)
+    packaged = str(PACKAGED_ASSETS)
+    if packaged not in roots:
+        roots.append(packaged)
     return roots
+
+
+def _template_search_roots(ref_fasta: str, lib: ReferenceLibrary) -> list[str]:
+    return template_search_roots(ref_fasta, lib.root)
 
 
 def _liftover_chain_for(lib: ReferenceLibrary, *, download: bool = False) -> str | None:

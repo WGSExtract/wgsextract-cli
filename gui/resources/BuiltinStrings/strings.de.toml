@@ -3907,6 +3907,7 @@
 "next.tools.allowDownloadAndRun" = "Download erlauben und starten"  # i18n-source-hash:f8ecd1ff
 "next.tools.downloadFailed" = "Der Download wurde nicht abgeschlossen. Prüfen Sie das Auftragsprotokoll oder versuchen Sie es erneut."  # i18n-source-hash:a74945b4
 "next.tools.downloadReviewFailed" = "Der erforderliche öffentliche Download konnte nicht geprüft werden."  # i18n-source-hash:4f376235
+"next.tools.downloadUnavailable" = "Für diese Eingaben konnte kein öffentlicher Download vorbereitet werden. Prüfen Sie die gewählten Optionen und versuchen Sie es erneut."  # i18n-source-hash:4c8800bc
 "next.tools.downloadUncertain" = "Der Download konnte nicht bestätigt werden. Prüfen Sie Aufträge, bevor Sie es erneut versuchen."  # i18n-source-hash:16426339
 "next.tools.downloadingData" = "%{label} wird heruntergeladen…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Wählen Sie ein BED-Panel."  # i18n-source-hash:0bb82308

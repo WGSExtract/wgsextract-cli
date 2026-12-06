@@ -161,6 +161,19 @@ def require_uuid4(job_id: str) -> None:
         raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
 
 
+def check_saved_id(directory: str | os.PathLike[str], job_id: str) -> None:
+    root = os.path.abspath(os.fspath(directory))
+    record = os.path.abspath(os.path.join(root, f"{job_id}.json"))
+    if not record.startswith(root.rstrip(os.sep) + os.sep):
+        raise RequestError(400, "invalid_job_id", "Job ID is outside the job store.")
+    # A record name is occupied even if it is a dangling link.
+    try:
+        os.lstat(record)
+    except FileNotFoundError:
+        return
+    raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
+
+
 def _canonical_folder(folder: str) -> str:
     folder = os.path.expanduser(folder)
     # Requests were checked, but never open a network path (see PathGuard).

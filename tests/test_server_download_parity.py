@@ -1,18 +1,29 @@
 """Regression tests for preflight/disclosure parity with command runners."""
 
+import gzip
 import json
 import sys
+import threading
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from tests.htslib_helpers import needs_htslib, needs_tools, write_fasta
 from tests.server_helpers import _serve
+from wgsextract_cli.commands import microarray as microarray_command
+from wgsextract_cli.commands._microarray import outputs as microarray_outputs
 from wgsextract_cli.core import aadr_resources, ancestry_reference, pgs_reference
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.microarray.targets import (
+    HG18_TO_HG19_CHAIN,
     HG19_TO_HG38_CHAIN,
     HG38_TO_HG19_CHAIN,
+    build_genome_wide_target,
 )
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.server import public_downloads
 from wgsextract_cli.server.analysis_downloads import can_review
 from wgsextract_cli.ydna.yleaf_native import data as yleaf_data
 from wgsextract_cli.ydna.yleaf_native import trees as yleaf_trees
@@ -398,7 +409,10 @@ def test_2224_aadr_shipped_panels_offer_chain_only_install_on_grch38(
                 },
             },
         )
-        assert status == 409 and refused["error"]["code"] == "job_rerun_original_tool"
+        assert (
+            status == 409
+            and refused["error"]["code"] == "analysis_download_unavailable"
+        )
 
         # Installing the chain in outdir clears shipped AADR preflight, but NOT aadr_2m.
         aadr_file = aadr_resources.aadr_2m_path(str(library))
@@ -533,7 +547,7 @@ def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration
         )
         assert (
             status == 409
-            and custom_refused["error"]["code"] == "job_rerun_original_tool"
+            and custom_refused["error"]["code"] == "analysis_download_unavailable"
         )
 
 
@@ -678,3 +692,345 @@ def test_2224_microarray_grch37_ftdna_v2y_and_target_chains(tmp_path: Path) -> N
         assert not any(
             d["code"] == "analysis_data_missing" for d in body38_ready["diagnostics"]
         )
+
+
+@needs_tools("samtools")
+def test_2224_microarray_external_fasta_sibling_templates_discloses_target_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    external = tmp_path / "external"
+    templates_body = external / "microarray" / "raw_file_templates" / "body"
+    library.mkdir()
+    templates_body.mkdir(parents=True)
+    # Minimal NCBI36 template body triggers HG18_TO_HG19_CHAIN in target build.
+    with gzip.open(
+        templates_body / "FTDNA_V1_Affy.csv.gz", "wt", encoding="utf-8"
+    ) as stream:
+        stream.write("rs1\t1\t100\n")
+
+    ext_fasta = write_fasta(external / "hs38.fa", {"chr1": "ACGT" * 20})
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls38 = _write_vcf(tmp_path / "calls38.vcf", "GRCh38")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "microarray",
+                "options": {
+                    "input": str(calls38),
+                    "ref": str(ext_fasta),
+                    "formats": "all",
+                },
+            },
+        )
+        assert status == 200 and plan["kind"] == "public-download", plan
+
+    # Verify runner's _target_root and build_genome_wide_target write destinations match plan["folders"].
+    lib = ReferenceLibrary(str(ext_fasta), None, input_path=str(calls38))
+    runner_target = microarray_command._target_root(lib)
+    assert runner_target is not None
+    assert Path(runner_target).resolve() == external.resolve()
+    assert sorted(plan["folders"]) == sorted(
+        [str(library.resolve()), str(external.resolve())]
+    )
+
+    written: list[Path] = []
+
+    def fake_download_chain(_source: object, dest: str) -> bool:
+        written.append(Path(dest).resolve())
+        Path(dest).write_bytes(b"")
+        return False
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.microarray.targets.download_chain", fake_download_chain
+    )
+    with pytest.raises(WGSExtractError):
+        build_genome_wide_target(
+            runner_target,
+            "hg38",
+            microarray_outputs._template_search_roots(str(ext_fasta), lib),
+            lib.resource_roots,
+        )
+    assert written and written[0].name == HG18_TO_HG19_CHAIN.name
+    assert str(written[0].parent) in plan["folders"]
+
+
+@needs_htslib
+def test_2224_microarray_preflight_uses_shared_template_search_roots(
+    tmp_path: Path,
+) -> None:
+    configured_lib = tmp_path / "configured-lib"
+    other_lib = tmp_path / "other-lib"
+    configured_templates = configured_lib / "microarray" / "raw_file_templates" / "body"
+    configured_templates.mkdir(parents=True)
+    other_lib.mkdir()
+    # NCBI36 template lives only in the configured library while --ref names other_lib.
+    with gzip.open(
+        configured_templates / "FTDNA_V1_Affy.csv.gz", "wt", encoding="utf-8"
+    ) as stream:
+        stream.write("rs1\t1\t100\n")
+
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(configured_lib))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls37 = _write_vcf(tmp_path / "calls37.vcf", "GRCh37")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {
+                    "input": str(calls37),
+                    "ref": str(other_lib),
+                    "formats": "all",
+                },
+            },
+        )
+        assert status == 200 and not body["ready"], body
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert HG18_TO_HG19_CHAIN.name in missing["message"]
+
+
+@needs_htslib
+def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls37 = _write_vcf(tmp_path / "calls37.vcf", "GRCh37")
+    calls38 = _write_vcf(tmp_path / "calls38.vcf", "GRCh38")
+    assets = yleaf_data.manifest()
+    archives = assets["archives"]
+    ucsc_licence = assets["third_party"]["hg19/hg38ToHg19.over.chain.gz"]["license"]
+    polarity_size = yleaf_trees.tree_metadata("ftdna")["modules"]["polarity"]["size"]
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Omitted build on GRCh37 VCF detects hg19: only hg19 archive + UCSC licence.
+        status, plan37 = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "lineage/y-haplogroup",
+                "options": {"input": str(calls37), "tree": "ftdna"},
+            },
+        )
+        assert status == 200, plan37
+        assert plan37["download_bytes"] == (
+            archives["hg_prediction_tables"]["size"]
+            + archives["hg19"]["size"]
+            + polarity_size
+        )
+        assert ucsc_licence in plan37["licences"]
+        assert Path(archives["hg19"]["url"]).name in plan37["files"]
+        assert Path(archives["hg38"]["url"]).name not in plan37["files"]
+        assert Path(archives["t2t"]["url"]).name not in plan37["files"]
+
+        # Omitted build on GRCh38 VCF detects hg38: only hg38 archive, no UCSC chain bundled.
+        status, plan38 = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "lineage/y-haplogroup",
+                "options": {"input": str(calls38), "tree": "isogg"},
+            },
+        )
+        assert status == 200, plan38
+        assert plan38["download_bytes"] == (
+            archives["hg_prediction_tables"]["size"]
+            + archives["hg38"]["size"]
+            + polarity_size
+        )
+        assert ucsc_licence not in plan38["licences"]
+        assert Path(archives["hg38"]["url"]).name in plan38["files"]
+        assert Path(archives["hg19"]["url"]).name not in plan38["files"]
+
+        # Explicit t2t includes UCSC chain licence for bundled hg38ToHs1.over.chain.gz.
+        status, plant2t = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "lineage/y-haplogroup",
+                "options": {"input": str(calls38), "tree": "ftdna", "build": "t2t"},
+            },
+        )
+        assert status == 200 and ucsc_licence in plant2t["licences"]
+
+
+def test_2224_analysis_download_empty_plan_uses_analysis_message(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    # Kit with no build marker so resolve_source_build fails -> empty analysis_files.
+    ambiguous_kit = tmp_path / "mystery_kit.txt"
+    ambiguous_kit.write_text("not a microarray kit\n", encoding="utf-8")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, refused = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "microarray/liftover",
+                "options": {"input": str(ambiguous_kit), "target": "hg38"},
+            },
+        )
+        assert status == 409, refused
+        assert refused["error"]["code"] == "analysis_download_unavailable"
+        assert "original tool" not in refused["error"]["message"].lower()
+
+
+@needs_htslib
+def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
+    selector = {
+        "kind": "analysis",
+        "id": "qc/ancestry",
+        "options": {"input": str(calls)},
+    }
+    worker = [
+        sys.executable,
+        "-c",
+        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
+    ]
+
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+        status, plan = client.request("POST", "/downloads", selector)
+        assert status == 200 and plan["kind"] == "public-download"
+
+        entered = threading.Event()
+        release = threading.Event()
+        real_plan = public_downloads.public_download_plan
+
+        def slow_plan(*args: object, **kwargs: object) -> object:
+            entered.set()
+            assert release.wait(timeout=10)
+            return real_plan(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(public_downloads, "public_download_plan", slow_plan)
+        job_id = str(uuid4())
+        first_result: list[tuple[int, dict[str, object]]] = []
+
+        def launch_with_stale_plan() -> None:
+            first_result.append(
+                client.request(
+                    "POST",
+                    "/downloads",
+                    {
+                        **selector,
+                        "plan": "0" * 64,
+                        "network": "full",
+                        "allow_large_download": False,
+                    },
+                    headers={"X-WGSE-Job-ID": job_id},
+                )
+            )
+
+        thread = threading.Thread(target=launch_with_stale_plan)
+        thread.start()
+        try:
+            assert entered.wait(timeout=5)
+            # Recovery lookup sees job_submitting (409), NOT unknown_job (404).
+            lookup_status, lookup_body = client.request("GET", f"/jobs/{job_id}")
+            assert (lookup_status, lookup_body["error"]["code"]) == (
+                409,
+                "job_submitting",
+            )
+            # Duplicate launch with the same job ID is refused while plan is in flight.
+            dup_status, dup_body = client.request(
+                "POST",
+                "/downloads",
+                {
+                    **selector,
+                    "plan": plan["plan"],
+                    "network": "full",
+                    "allow_large_download": False,
+                },
+                headers={"X-WGSE-Job-ID": job_id},
+            )
+            assert (dup_status, dup_body["error"]["code"]) == (409, "job_id_in_use")
+        finally:
+            release.set()
+            thread.join(timeout=10)
+
+        assert first_result and first_result[0][0] == 409
+        assert first_result[0][1]["error"]["code"] == "download_plan_changed"
+
+        # After the failed launch releases the reservation, GET returns 404 unknown_job
+        # and the job ID can be used cleanly.
+        monkeypatch.setattr(public_downloads, "public_download_plan", real_plan)
+        missing_status, missing_body = client.request("GET", f"/jobs/{job_id}")
+        assert (missing_status, missing_body["error"]["code"]) == (404, "unknown_job")
+
+        ok_status, launched = client.request(
+            "POST",
+            "/downloads",
+            {
+                **selector,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={"X-WGSE-Job-ID": job_id},
+        )
+        assert ok_status == 202 and launched["id"] == job_id
+        _, done = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
+        assert done["status"] == "succeeded"
+
+
+def test_2224_resource_download_refuses_symlinked_ref_escaping_allowed_root(
+    tmp_path: Path,
+) -> None:
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    default_lib = allowed / "default-lib"
+    default_lib.mkdir(parents=True)
+    outside.mkdir()
+    escape = allowed / "escape-lib"
+    try:
+        escape.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks are unavailable")
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(default_lib))}\n", encoding="utf-8"
+    )
+    reload_settings()
+
+    with _serve(tmp_path, [allowed], network="off") as client:
+        status, refused = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "clinvar", "options": {"ref": str(escape)}},
+        )
+        assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
