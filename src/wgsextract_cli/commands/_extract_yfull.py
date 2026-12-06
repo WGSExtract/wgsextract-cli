@@ -9,12 +9,15 @@ whole-genome T2T alignment."""
 
 import logging
 import os
+import selectors
 import subprocess
+import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
 from os import fspath
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import IO, Literal, NamedTuple
 
 from wgsextract_cli.core import dependencies, execution_context, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -50,7 +53,7 @@ from ._extract_helpers import BaseArgs, derive_output_path
 T2T_CODE = "T2Tv20"
 T2T_FASTA = "chm13v2.0.fa.gz"
 SUFFIX = "_Y_MT_T2T.bam"
-YFullMapper = Literal["bwa", "bwa-mem2", "minimap2", "pbmm2"]
+YFullMapper = Literal["bwa", "minimap2"]
 _KNOWN_PLATFORMS = frozenset({"ont", "pacbio", "ultima", "illumina", "dnbseq"})
 _SAMPLE_LIMIT = 256
 _SAMPLE_MAX_BYTES = 4 << 20
@@ -117,17 +120,24 @@ def t2t_reference(ref: PathInput | None) -> str:
     )
 
 
-def _stop_process(proc: subprocess.Popen[bytes], *, terminate: bool) -> None:
+def _stop_process(
+    proc: subprocess.Popen[bytes], *, terminate: bool, kill: bool = False
+) -> None:
+    if kill and proc.poll() is None:
+        proc.kill()
     if proc.stdout:
         proc.stdout.close()
-    if terminate and proc.poll() is None:
+    if terminate and not kill and proc.poll() is None:
         proc.terminate()
     if proc.poll() is None:
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.wait()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def _parse_primary_record(line: bytes) -> tuple[str, int] | None:
@@ -140,11 +150,163 @@ def _parse_primary_record(line: bytes) -> tuple[str, int] | None:
         return None
 
 
+class _SampleState:
+    __slots__ = (
+        "records",
+        "unpaired",
+        "consumed",
+        "first_qname",
+        "first_unpaired",
+        "stopped_early",
+        "timed_out",
+        "failed",
+    )
+
+    def __init__(self) -> None:
+        self.records = 0
+        self.unpaired = 0
+        self.consumed = 0
+        self.first_qname: str | None = None
+        self.first_unpaired: str | None = None
+        self.stopped_early = False
+        self.timed_out = False
+        self.failed = False
+
+    def add_line(self, line: bytes) -> None:
+        parsed = _parse_primary_record(line)
+        if parsed is None:
+            return
+        qname, flag = parsed
+        self.first_qname = self.first_qname or qname
+        self.records += 1
+        if flag & 0xC0 not in (0x40, 0x80):
+            self.unpaired += 1
+            self.first_unpaired = self.first_unpaired or qname
+
+    def to_sample(self) -> _ReadSample:
+        return _ReadSample(
+            self.records,
+            self.unpaired,
+            self.first_qname,
+            self.first_unpaired,
+        )
+
+
+def _drain_sample_lines(buf: bytearray, state: _SampleState) -> None:
+    while state.records < _SAMPLE_LIMIT:
+        nl = buf.find(b"\n")
+        if nl < 0:
+            break
+        line = bytes(buf[: nl + 1])
+        del buf[: nl + 1]
+        state.add_line(line)
+
+
+def _read_sample_posix(stdout: IO[bytes], deadline: float) -> _SampleState:
+    if sys.platform == "win32":
+        raise AssertionError("Windows pipe sampling uses _read_sample_windows")
+    state = _SampleState()
+    fd = stdout.fileno()
+    buf = bytearray()
+    try:
+        with selectors.PollSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            while state.records < _SAMPLE_LIMIT and state.consumed < _SAMPLE_MAX_BYTES:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    state.timed_out = True
+                    state.stopped_early = True
+                    break
+                chunk = os.read(fd, min(65536, _SAMPLE_MAX_BYTES - state.consumed))
+                if not chunk:
+                    if buf and state.records < _SAMPLE_LIMIT:
+                        state.add_line(bytes(buf))
+                    break
+                state.consumed += len(chunk)
+                buf.extend(chunk)
+                _drain_sample_lines(buf, state)
+            if (
+                not state.timed_out
+                and state.consumed >= _SAMPLE_MAX_BYTES
+                and buf
+                and state.records < _SAMPLE_LIMIT
+            ):
+                state.add_line(bytes(buf))
+                state.stopped_early = True
+    except OSError:
+        state.failed = True
+        return state
+    state.stopped_early = (
+        state.stopped_early
+        or state.records >= _SAMPLE_LIMIT
+        or state.consumed >= _SAMPLE_MAX_BYTES
+    )
+    return state
+
+
+def _read_sample_windows(stdout: IO[bytes], deadline: float) -> _SampleState:
+    state = _SampleState()
+    lock = threading.Lock()
+    cancel = threading.Event()
+
+    def _reader() -> None:
+        try:
+            while not cancel.is_set():
+                with lock:
+                    if (
+                        state.records >= _SAMPLE_LIMIT
+                        or state.consumed >= _SAMPLE_MAX_BYTES
+                    ):
+                        break
+                    remaining_bytes = _SAMPLE_MAX_BYTES - state.consumed
+                line = stdout.readline(remaining_bytes)
+                if not line:
+                    break
+                with lock:
+                    if cancel.is_set():
+                        break
+                    state.consumed += len(line)
+                    truncated = not line.endswith(b"\n")
+                    state.add_line(line)
+                    if truncated:
+                        if state.consumed >= _SAMPLE_MAX_BYTES:
+                            state.stopped_early = True
+                        break
+            with lock:
+                state.stopped_early = (
+                    state.stopped_early
+                    or state.records >= _SAMPLE_LIMIT
+                    or state.consumed >= _SAMPLE_MAX_BYTES
+                )
+        except (OSError, ValueError):
+            with lock:
+                if not cancel.is_set():
+                    state.failed = True
+
+    thread = execution_context.context_thread(_reader, daemon=True)
+    thread.start()
+    thread.join(timeout=max(0.0, deadline - time.monotonic()))
+    if thread.is_alive():
+        cancel.set()
+        with lock:
+            snapshot = _SampleState()
+            snapshot.records = state.records
+            snapshot.unpaired = state.unpaired
+            snapshot.consumed = state.consumed
+            snapshot.first_qname = state.first_qname
+            snapshot.first_unpaired = state.first_unpaired
+            snapshot.stopped_early = True
+            snapshot.timed_out = True
+            return snapshot
+    return state
+
+
 def _sample_y_mt_reads(
     path: Path,
     contigs: Sequence[str],
     *,
     reference: Path | None = None,
+    timeout: float = _SAMPLE_TIMEOUT_S,
 ) -> _ReadSample | None:
     """Bounded primary-read sample on the Y/MT contigs for preflight."""
     if path.suffix.casefold() == ".cram" and reference is None:
@@ -173,42 +335,23 @@ def _sample_y_mt_reads(
         )
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    records = unpaired = consumed = 0
-    first_qname: str | None = None
-    first_unpaired: str | None = None
-    stopped_early = False
-    deadline = time.monotonic() + _SAMPLE_TIMEOUT_S
+    deadline = time.monotonic() + timeout
+    state = _SampleState()
     try:
         assert proc.stdout is not None
-        while records < _SAMPLE_LIMIT and consumed < _SAMPLE_MAX_BYTES:
-            if time.monotonic() > deadline:
-                stopped_early = True
-                break
-            line = proc.stdout.readline(_SAMPLE_MAX_BYTES - consumed)
-            if not line:
-                break
-            consumed += len(line)
-            stopped_early = not line.endswith(b"\n")
-            parsed = _parse_primary_record(line)
-            if parsed is not None:
-                qname, flag = parsed
-                first_qname = first_qname or qname
-                records += 1
-                if flag & 0xC0 not in (0x40, 0x80):
-                    unpaired += 1
-                    first_unpaired = first_unpaired or qname
-            if stopped_early:
-                break
-        stopped_early = (
-            stopped_early or records >= _SAMPLE_LIMIT or consumed >= _SAMPLE_MAX_BYTES
-        )
-    except OSError:
-        return None
+        reader = _read_sample_windows if sys.platform == "win32" else _read_sample_posix
+        state = reader(proc.stdout, deadline)
     finally:
-        _stop_process(proc, terminate=stopped_early)
-    if not stopped_early and proc.returncode != 0:
+        _stop_process(
+            proc,
+            terminate=state.stopped_early or state.failed,
+            kill=state.timed_out,
+        )
+    if state.failed or (state.timed_out and state.records == 0):
         return None
-    return _ReadSample(records, unpaired, first_qname, first_unpaired)
+    if not state.stopped_early and proc.returncode != 0:
+        return None
+    return state.to_sample()
 
 
 def _probe_first_qname(path: Path, *, reference: Path | None = None) -> str | None:
@@ -256,6 +399,7 @@ def plan_yfull_realign(
     contigs: Sequence[str] = (),
     reference: Path | None = None,
     can_sample: bool = True,
+    sample_timeout: float = _SAMPLE_TIMEOUT_S,
 ) -> YFullRealignPlan:
     """Predict the mapper and read-compatibility facts that ``run_realign()``
     will choose for the extracted Y+MT BAM of ``path``."""
@@ -275,16 +419,23 @@ def plan_yfull_realign(
         return YFullRealignPlan(mapper="bwa", platform="ultima")
 
     can_decode = path.suffix.casefold() != ".cram" or reference is not None
+    should_sample = can_sample and can_decode and bool(contigs)
     sample = (
-        _sample_y_mt_reads(path, contigs, reference=reference)
-        if can_sample and can_decode and contigs
+        _sample_y_mt_reads(path, contigs, reference=reference, timeout=sample_timeout)
+        if should_sample
         else None
     )
-    if detected is None:
+    # Mirror core/alignment/sequencing._input_platform: read groups take
+    # precedence, so an unknown @RG PL does not fall back to read-name probing.
+    if not platforms:
         qname = (
             sample.first_qname
-            if sample is not None
-            else (_probe_first_qname(path, reference=reference) if can_decode else None)
+            if should_sample and sample is not None
+            else (
+                _probe_first_qname(path, reference=reference)
+                if not should_sample and can_decode
+                else None
+            )
         )
         if qname:
             detected = platform_from_metadata(qname=qname)
@@ -304,6 +455,9 @@ def plan_yfull_realign(
             unpaired_count=sample.unpaired,
             sampled_reads=sample.records,
         )
+    # Read-name-only Ultima (no @RG PL:ULTIMA) intentionally falls through to
+    # Illumina here, matching commands/alignment/reads._resolve_platform()
+    # (which enables Ultima defaults only for ultima.is_ultima_header(header)).
     return YFullRealignPlan(
         mapper="bwa",
         platform="illumina",
@@ -313,78 +467,16 @@ def plan_yfull_realign(
     )
 
 
-def _auto_uses_bwa_mem2(
-    target: Path | None,
-    *,
-    allowed: Callable[[Path], bool] | None = None,
-    fresh: bool = False,
-) -> bool:
-    """Whether ``short_read_aligner('auto', target)`` would choose ``bwa-mem2``."""
-    may_read = allowed or read_scope.may_follow
-    if target is None or not may_read(target) or not target.is_file():
-        return False
-    from wgsextract_cli.core import bwa_mem2
-    from wgsextract_cli.core.alignment.memory import (
-        available_memory,
-        estimate_mapping_memory,
-    )
+def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
+    """Resolve the mapper required by ``run_realign()`` under ``--aligner auto``.
 
-    from .alignment.short_reads import (
-        bwa_mem2_index_ready,
-        bwa_mem2_memory_model,
-        short_read_sort_memory,
-    )
-
-    if not dependencies.get_tool_path("bwa-mem2", fresh=fresh):
-        return False
-    model = bwa_mem2_memory_model(None)
-    suffixes = (
-        bwa_mem2.BWA_MEM3_INDEX_SUFFIXES
-        if model in {"bwa-mem3", "wgse-bwa-mem2"}
-        else bwa_mem2.INDEX_SUFFIXES
-    )
-    index_paths = (
-        *(Path(f"{target}{suffix}") for suffix in suffixes),
-        Path(f"{target}.bwa-mem2.pending"),
-        Path(f"{target}.fai"),
-    )
-    if not all(may_read(item) for item in index_paths):
-        return False
-    if not bwa_mem2_index_ready(model, str(target)):
-        return False
-    memory = short_read_sort_memory("bwa-mem2", "512M", log=False)
-    needed = estimate_mapping_memory(
-        str(target),
-        model,
-        threads="1",
-        memory=memory,
-        samblaster=True,
-        reads=0,
-    ).total
-    return available_memory() >= needed
-
-
-def resolve_yfull_mapper(
-    plan: YFullRealignPlan,
-    *,
-    target: Path | None = None,
-    allowed: Callable[[Path], bool] | None = None,
-    fresh: bool = False,
-) -> YFullMapper | None:
-    """Resolve the mapper ``run_realign``'s ``--aligner auto`` selection will use.
-
-    Mirrors ``commands/alignment/selection.py`` (``pbmm2`` for PacBio when
-    installed) and ``commands/alignment/short_reads.py`` (``bwa-mem2`` for
-    short reads when installed with an index that fits in RAM).
+    ``run_realign()`` forces ``auto`` to ``minimap2`` for single-end PacBio
+    (``commands/realignment/preparation.py:_check_long_read_options``; it never
+    substitutes ``pbmm2``), and ``commands/alignment/preparation.py:_bwa_setup``
+    verifies ``bwa`` via ``verify_dependencies(["bwa", "samtools"])`` before
+    ``short_read_command()`` can choose ``bwa-mem2``. Both paths therefore
+    require ``plan.mapper`` directly.
     """
-    if plan.mapper is None:
-        return None
-    if plan.platform == "pacbio" and dependencies.get_tool_path("pbmm2", fresh=fresh):
-        return "pbmm2"
-    if plan.mapper == "bwa" and _auto_uses_bwa_mem2(
-        target, allowed=allowed, fresh=fresh
-    ):
-        return "bwa-mem2"
     return plan.mapper
 
 
@@ -423,8 +515,7 @@ def yfull_realign_mapper(
     plan = plan_yfull_realign(
         path, header, contigs=contigs, reference=source_ref, can_sample=can_sample
     )
-    target = find_t2t_reference(ref) if plan.mapper == "bwa" else None
-    return resolve_yfull_mapper(plan, target=target)
+    return resolve_yfull_mapper(plan)
 
 
 def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:

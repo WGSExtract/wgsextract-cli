@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import random
 import subprocess
+import sys
+import time
 from argparse import Namespace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,12 +21,18 @@ from tests.htslib_helpers import (
 )
 from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
-from wgsextract_cli.commands import _extract_yfull
+from wgsextract_cli.commands import _extract_yfull, align
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import bwa_mem2, dependencies, read_scope
+from wgsextract_cli.core.alignment import sequencing
 from wgsextract_cli.core.optional_tools import missing_tools
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
-from wgsextract_cli.core.utils import UsageError, run_command
+from wgsextract_cli.core.utils import (
+    MissingDependencyError,
+    UsageError,
+    WGSExtractError,
+    run_command,
+)
 
 _HG38_HEADER = [
     "@HD\tVN:1.6\tSO:coordinate",
@@ -858,18 +867,18 @@ def test_2188_yfull_server_check_dependencies_does_not_resample_or_escape_scope(
 
 
 @needs_tools("samtools", "bgzip", "bwa", "minimap2")
-def test_2188_yfull_t2t_mapper_equivalence_pbmm2_and_bwa_mem2(
+def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """pbmm2 satisfies single-end PacBio (not ONT/paired) and bwa-mem2 satisfies short reads when auto would use it."""
+    """run_realign() requires minimap2 for SE PacBio and verifies bwa before short_read_command()."""
     from wgsextract_cli.core.alignment import memory as alignment_memory
 
     allowed = tmp_path / "allowed"
-    outside = tmp_path / "outside"
     allowed.mkdir()
-    outside.mkdir()
     ref_lib = _install_t2t_library(allowed, monkeypatch)
     t2t_gz = ref_lib / "genomes" / "chm13v2.0.fa.gz"
+    for suffix in bwa_mem2.INDEX_SUFFIXES:
+        Path(f"{t2t_gz}{suffix}").write_bytes(b"idx")
 
     pb_se_bam = sam_to_bam(
         _HG38_HEADER
@@ -878,23 +887,6 @@ def test_2188_yfull_t2t_mapper_equivalence_pbmm2_and_bwa_mem2(
             f"m64001_1/1/ccs\t0\tchrY\t10\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1",
         ],
         allowed / "pb_se.bam",
-    )
-    pb_pe_bam = sam_to_bam(
-        _HG38_HEADER
-        + [
-            "@RG\tID:pb2\tSM:s1\tPL:PACBIO",
-            f"pe1\t99\tchrY\t10\t60\t50M\t=\t100\t140\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb2",
-            f"pe1\t147\tchrY\t100\t60\t50M\t=\t10\t-140\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb2",
-        ],
-        allowed / "pb_pe.bam",
-    )
-    ont_bam = sam_to_bam(
-        _HG38_HEADER
-        + [
-            "@RG\tID:ont1\tSM:s1\tPL:ONT",
-            f"ont1\t0\tchrY\t10\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}\tRG:Z:ont1",
-        ],
-        allowed / "ont.bam",
     )
     short_bam = sam_to_bam(
         _HG38_HEADER
@@ -910,155 +902,264 @@ def test_2188_yfull_t2t_mapper_equivalence_pbmm2_and_bwa_mem2(
     original_get_tool_path = dependencies.get_tool_path
 
     def fake_get_tool_path(name: str, *, fresh: bool = False) -> str | None:
-        if name in overrides:
-            return overrides[name]
-        return original_get_tool_path(name, fresh=fresh)
+        return (
+            overrides[name]
+            if name in overrides
+            else original_get_tool_path(name, fresh=fresh)
+        )
 
     monkeypatch.setattr(dependencies, "get_tool_path", fake_get_tool_path)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * 1024**3)
 
-    # 1. Single-end PacBio: pbmm2 satisfies the mapper when minimap2 is absent.
-    overrides.clear()
+    # 1. Single-end PacBio: run_realign() forces auto -> minimap2, so pbmm2 never substitutes.
     overrides.update({"minimap2": None, "pbmm2": "/fake/pbmm2"})
     pb_opts = Namespace(
         _command="extract y-mt-extract", input=Path(pb_se_bam), t2t=True
     )
     pb_tools = command_tools(pb_opts)
-    assert "pbmm2" in pb_tools and "minimap2" not in pb_tools
-    assert missing_tools(pb_opts, pb_tools, fresh=True) == []
+    assert "minimap2" in pb_tools and "pbmm2" not in pb_tools
+    assert "minimap2" in missing_tools(pb_opts, pb_tools, fresh=True)
 
     with _serve(tmp_path, [allowed], network="off") as client:
         for route in ("/estimate", "/estimate?check_dependencies=1"):
-            status, pb_ready = client.request(
+            status, pb_blocked = client.request(
                 "POST",
                 route,
                 {
                     "op": "extract/y-mt-extract",
-                    "params": {
-                        "input": pb_se_bam,
-                        "outdir": str(allowed),
-                        "t2t": True,
-                    },
+                    "params": {"input": pb_se_bam, "outdir": str(allowed), "t2t": True},
                 },
             )
-            assert status == 200 and pb_ready["ready"], (route, pb_ready)
+            assert status == 200 and not pb_blocked["ready"], (route, pb_blocked)
+            assert any(
+                d["code"] == "tool_missing" and d.get("tool") == "minimap2"
+                for d in pb_blocked["diagnostics"]
+            )
 
-        # ONT still requires minimap2 even when pbmm2 is installed.
-        status, ont_blocked = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "extract/y-mt-extract",
-                "params": {"input": ont_bam, "outdir": str(allowed), "t2t": True},
-            },
-        )
-        assert status == 200 and not ont_blocked["ready"], ont_blocked
-        assert any(
-            d["code"] == "tool_missing" and d.get("tool") == "minimap2"
-            for d in ont_blocked["diagnostics"]
-        )
+        with pytest.raises(MissingDependencyError, match="minimap2"):
+            run_wgsextract(
+                "extract",
+                "y-mt-extract",
+                "--input",
+                pb_se_bam,
+                "--outdir",
+                str(allowed / "pb_out"),
+                "--t2t",
+                "--threads",
+                "1",
+            )
 
-        # Paired PacBio falls back to short-read alignment, so pbmm2 does not satisfy bwa.
+        # 2. Short reads: _bwa_setup() verifies bwa even when bwa-mem2 + index + 64 GiB RAM exist.
         overrides.clear()
-        overrides.update(
-            {"bwa": None, "pbmm2": "/fake/pbmm2", "bwa-mem2": "/fake/bwa-mem2"}
-        )
-        status, pb_pe_blocked = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "extract/y-mt-extract",
-                "params": {"input": pb_pe_bam, "outdir": str(allowed), "t2t": True},
-            },
-        )
-        assert status == 200 and not pb_pe_blocked["ready"], pb_pe_blocked
-        assert any(
-            d["code"] == "tool_missing" and d.get("tool") == "bwa"
-            for d in pb_pe_blocked["diagnostics"]
-        )
-
-        # 2. Short reads: without bwa-mem2 index on T2T, auto falls back to bwa (blocks).
-        monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * 1024**3)
-        status, no_idx_blocked = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "extract/y-mt-extract",
-                "params": {"input": short_bam, "outdir": str(allowed), "t2t": True},
-            },
-        )
-        assert status == 200 and not no_idx_blocked["ready"], no_idx_blocked
-        assert any(
-            d["code"] == "tool_missing" and d.get("tool") == "bwa"
-            for d in no_idx_blocked["diagnostics"]
-        )
-
-        # With complete bwa-mem2 index on T2T and enough RAM, bwa-mem2 satisfies auto.
-        for suffix in bwa_mem2.INDEX_SUFFIXES:
-            Path(f"{t2t_gz}{suffix}").write_bytes(b"idx")
-
+        overrides.update({"bwa": None, "bwa-mem2": "/fake/bwa-mem2"})
         short_opts = Namespace(
             _command="extract y-mt-extract", input=Path(short_bam), t2t=True
         )
         short_tools = command_tools(short_opts)
-        assert "bwa-mem2" in short_tools and "bwa" not in short_tools
-        assert missing_tools(short_opts, short_tools, fresh=True) == []
+        assert "bwa" in short_tools and "bwa-mem2" not in short_tools
+        assert dependencies.check_dependencies(short_tools) == ["bwa"]
 
         for route in ("/estimate", "/estimate?check_dependencies=1"):
-            status, mem2_ready = client.request(
+            status, bwa_blocked = client.request(
                 "POST",
                 route,
                 {
                     "op": "extract/y-mt-extract",
-                    "params": {
-                        "input": short_bam,
-                        "outdir": str(allowed),
-                        "t2t": True,
-                    },
+                    "params": {"input": short_bam, "outdir": str(allowed), "t2t": True},
                 },
             )
-            assert status == 200 and mem2_ready["ready"], (route, mem2_ready)
-
-        # When RAM is too small for bwa-mem2, auto falls back to bwa (blocks when bwa absent).
-        monkeypatch.setattr(alignment_memory, "available_memory", lambda: 1024**2)
-        status, low_ram_blocked = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "extract/y-mt-extract",
-                "params": {"input": short_bam, "outdir": str(allowed), "t2t": True},
-            },
-        )
-        assert status == 200 and not low_ram_blocked["ready"], low_ram_blocked
-        assert any(
-            d["code"] == "tool_missing" and d.get("tool") == "bwa"
-            for d in low_ram_blocked["diagnostics"]
-        )
-
-        # A bwa-mem2 index file symlinked outside the allowed folder is refused.
-        monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * 1024**3)
-        outside_idx = outside / "escape.pac"
-        outside_idx.write_bytes(b"idx")
-        pac_path = Path(f"{t2t_gz}.pac")
-        pac_path.unlink()
-        try:
-            pac_path.symlink_to(outside_idx)
-        except OSError:
-            pass
-        else:
-            status, escape_blocked = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "extract/y-mt-extract",
-                    "params": {
-                        "input": short_bam,
-                        "outdir": str(allowed),
-                        "t2t": True,
-                    },
-                },
-            )
-            assert status == 200 and not escape_blocked["ready"], escape_blocked
+            assert status == 200 and not bwa_blocked["ready"], (route, bwa_blocked)
             assert any(
                 d["code"] == "tool_missing" and d.get("tool") == "bwa"
-                for d in escape_blocked["diagnostics"]
+                for d in bwa_blocked["diagnostics"]
             )
+
+        with pytest.raises(MissingDependencyError, match="bwa"):
+            run_wgsextract(
+                "extract",
+                "y-mt-extract",
+                "--input",
+                short_bam,
+                "--outdir",
+                str(allowed / "bwa_out"),
+                "--t2t",
+                "--threads",
+                "1",
+            )
+
+
+@pytest.mark.parametrize("platform_mode", ["posix", "win32"])
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        ("import time; time.sleep(30)", None),
+        (
+            "import sys, time; sys.stdout.write('r1\\t0\\tchrY'); sys.stdout.flush(); time.sleep(30)",
+            None,
+        ),
+        (
+            "import sys, time; sys.stdout.write('r1\\t0\\tchrY\\t10\\t60\\t50M\\t*\\t0\\t0\\tA\\tI\\n'); "
+            "sys.stdout.flush(); time.sleep(30)",
+            _extract_yfull._ReadSample(1, 1, "r1", "r1"),
+        ),
+    ],
+)
+def test_2188_yfull_sample_reads_interrupts_stalled_pipe_at_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform_mode: str,
+    script: str,
+    expected: _extract_yfull._ReadSample | None,
+) -> None:
+    """A stalled samtools pipe is interrupted at _SAMPLE_TIMEOUT_S and the child is killed."""
+    if platform_mode == "posix" and sys.platform == "win32":
+        pytest.skip("POSIX PollSelector path is not used on Windows")
+    spawned: list[subprocess.Popen[Any]] = []
+    real_popen = subprocess.Popen
+
+    def fake_popen(_cmd: object, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+        proc: subprocess.Popen[Any] = real_popen(
+            [sys.executable, "-c", script],
+            *args,
+            **kwargs,
+        )
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(sys, "platform", platform_mode)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        dependencies, "get_tool_path", lambda name, fresh=False: "samtools"
+    )
+    head_calls = 0
+    real_run = subprocess.run
+
+    def spy_run(cmd: Any, *args: Any, **kwargs: Any) -> object:
+        nonlocal head_calls
+        if isinstance(cmd, (list, tuple)) and "head" in cmd:
+            head_calls += 1
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy_run)
+
+    start = time.monotonic()
+    plan = _extract_yfull.plan_yfull_realign(
+        tmp_path / "stalled.bam",
+        "\n".join(_HG38_HEADER),
+        contigs=["chrY"],
+        can_sample=True,
+        sample_timeout=0.2,
+    )
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 2.0, f"stalled sample blocked for {elapsed:.2f}s"
+    assert len(spawned) == 1 and spawned[0].poll() is not None
+    assert head_calls == 0
+    if expected is None:
+        assert plan.sampled_reads == 0 and plan.unpaired_count == 0
+    else:
+        assert plan.sampled_reads == expected.records
+        assert plan.unpaired_count == expected.unpaired
+        assert plan.unpaired_example == expected.first_unpaired
+
+
+@needs_tools("samtools", "bgzip", "bwa")
+def test_2188_yfull_t2t_ultima_read_name_without_rg_pl_matches_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read-name-only Ultima (no @RG PL) uses Illumina defaults at runtime, blocking SE reads."""
+    _install_t2t_library(tmp_path, monkeypatch)
+    qname = "038266_2-Z0138-3185054028"
+    se_bam = sam_to_bam(
+        _HG38_HEADER
+        + [f"{qname}\t0\tchrY\t10\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}"],
+        tmp_path / "ultima_se_no_rg.bam",
+    )
+    pe_bam = sam_to_bam(
+        _HG38_HEADER
+        + [
+            f"{qname}\t99\tchrY\t10\t60\t50M\t=\t100\t140\t{'A' * 50}\t{'I' * 50}",
+            f"{qname}\t147\tchrY\t100\t60\t50M\t=\t10\t-140\t{'A' * 50}\t{'I' * 50}",
+        ],
+        tmp_path / "ultima_pe_no_rg.bam",
+    )
+    assert sequencing.input_platform(se_bam) == "ultima"
+    assert align.resolve_platform(None, se_bam) == "illumina"
+
+    # Simulate Linux ARM64 GATK gate: must NOT trigger because runtime stays on Illumina.
+    monkeypatch.setattr(
+        "wgsextract_cli.server.preflight_yfull.tool_unsupported_reason",
+        lambda tool: "GATK unsupported on Linux ARM64" if tool == "gatk" else None,
+    )
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, se_blocked = client.request(
+            "POST",
+            "/estimate?check_dependencies=1",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": se_bam, "outdir": str(tmp_path), "t2t": True},
+            },
+        )
+        assert status == 200 and not se_blocked["ready"], se_blocked
+        codes = {d["code"] for d in se_blocked["diagnostics"]}
+        assert "unpaired_short_reads" in codes and "platform_unsupported" not in codes
+
+        status, pe_ready = client.request(
+            "POST",
+            "/estimate?check_dependencies=1",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": pe_bam, "outdir": str(tmp_path), "t2t": True},
+            },
+        )
+        assert status == 200 and pe_ready["ready"], pe_ready
+
+    with pytest.raises(WGSExtractError, match="single-end"):
+        run_wgsextract(
+            "extract",
+            "y-mt-extract",
+            "--input",
+            se_bam,
+            "--outdir",
+            str(tmp_path / "out_se"),
+            "--t2t",
+            "--threads",
+            "1",
+        )
+
+
+@needs_tools("samtools", "bgzip", "bwa", "minimap2")
+def test_2188_yfull_t2t_unknown_rg_pl_does_not_probe_read_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unknown @RG PL tag takes precedence over ONT-like read names, matching _input_platform."""
+    _install_t2t_library(tmp_path, monkeypatch)
+    bam = sam_to_bam(
+        _HG38_HEADER
+        + [
+            "@RG\tID:r1\tSM:s1\tPL:IONTORRENT",
+            f"01234567-89ab-cdef-0123-456789abcdef\t99\tchrY\t10\t60\t50M\t=\t100\t140\t{'A' * 50}\t{'I' * 50}\tRG:Z:r1",
+            f"01234567-89ab-cdef-0123-456789abcdef\t147\tchrY\t100\t60\t50M\t=\t10\t-140\t{'A' * 50}\t{'I' * 50}\tRG:Z:r1",
+        ],
+        tmp_path / "unknown_pl.bam",
+    )
+    assert sequencing.input_platform(bam) is None
+    assert align.resolve_platform(None, bam) == "illumina"
+    assert _extract_yfull.yfull_realign_mapper(Path(bam)) == "bwa"
+
+    hidden = _tool_hider(monkeypatch)
+    hidden.add("bwa")
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, blocked = client.request(
+            "POST",
+            "/estimate?check_dependencies=1",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": bam, "outdir": str(tmp_path), "t2t": True},
+            },
+        )
+        assert status == 200 and not blocked["ready"], blocked
+        assert any(
+            d["code"] == "tool_missing" and d.get("tool") == "bwa"
+            for d in blocked["diagnostics"]
+        )
