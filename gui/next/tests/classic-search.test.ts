@@ -70,12 +70,57 @@ test("#2188: person-page eligibility matches raw/to-fasta and extract/y-mt-extra
   const fastq = makeFile({ name: "reads_R1.fastq.gz", tag: "FASTQ" });
   const unindexed = makeFile({ name: "broken.bam", tag: "BAM", readiness: { index: "missing" } });
   const compressed = makeFile({ name: "orig.vcf", tag: "VCF", compressed_copy_id: "copy-id" });
+  const bamMissingRef = makeFile({
+    name: "grch38_no_ref.bam",
+    tag: "BAM",
+    readiness: { index: "present", catalog_reference: "missing" },
+  });
+  const bamUnindexedRef = makeFile({
+    name: "grch38_unindexed_ref.bam",
+    tag: "BAM",
+    readiness: { index: "present", catalog_reference: "unindexed" },
+  });
+  const bamUnindexedNoRef = makeFile({
+    name: "unindexed_no_ref.bam",
+    tag: "BAM",
+    readiness: { index: "missing", catalog_reference: "missing" },
+  });
+  const bamUnsortedNoRef = makeFile({
+    name: "unsorted_no_ref.bam",
+    tag: "BAM",
+    readiness: { index: "present", coordinate_sorted: false, catalog_reference: "missing" },
+  });
+  const cramMissingRef = makeFile({
+    name: "grch38_no_ref.cram",
+    tag: "CRAM",
+    readiness: { index: "present", catalog_reference: "missing" },
+  });
+  const cramUnindexedRef = makeFile({
+    name: "grch38_unindexed_ref.cram",
+    tag: "CRAM",
+    readiness: { index: "present", catalog_reference: "unindexed" },
+  });
 
   for (const ok of [bam, cram, gvcf, vcf, bcf]) assert.equal(canMakeDfasta(ok), true, ok.name);
-  for (const bad of [raw, fastq, unindexed, compressed]) assert.equal(canMakeDfasta(bad), false, bad.name);
+  for (const bad of [raw, fastq, unindexed, compressed, bamMissingRef, bamUnindexedRef, cramMissingRef]) {
+    assert.equal(canMakeDfasta(bad), false, bad.name);
+  }
 
-  for (const ok of [bam, cram]) assert.equal(canMakeYfull(ok), true, ok.name);
-  for (const bad of [gvcf, vcf, bcf, raw, fastq, unindexed]) assert.equal(canMakeYfull(bad), false, bad.name);
+  for (const ok of [bam, cram, bamMissingRef, bamUnindexedRef]) assert.equal(canMakeYfull(ok), true, ok.name);
+  for (const bad of [
+    gvcf,
+    vcf,
+    bcf,
+    raw,
+    fastq,
+    unindexed,
+    bamUnindexedNoRef,
+    bamUnsortedNoRef,
+    cramMissingRef,
+    cramUnindexedRef,
+  ]) {
+    assert.equal(canMakeYfull(bad), false, bad.name);
+  }
 });
 
 test("#2188: YFull preset defaults to T2T, hides y_scope, requires T2Tv20 readiness and links upload docs", () => {

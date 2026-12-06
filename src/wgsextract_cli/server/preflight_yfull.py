@@ -12,6 +12,7 @@ from wgsextract_cli.commands._extract_yfull import (
     resolve_yfull_mapper,
 )
 from wgsextract_cli.core import dependencies
+from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.optional_tools import install_environment
 from wgsextract_cli.core.ref_library.assets import header_sequences, read_fai_lengths
@@ -135,7 +136,11 @@ def _realign_diagnostics(
             }
         )
 
-    mapper = resolve_yfull_mapper(plan)
+    mapper = (
+        None
+        if not can_decode and not read_group_platforms(header)
+        else resolve_yfull_mapper(plan)
+    )
     if mapper and not dependencies.get_tool_path(mapper, fresh=True):
         issue: Diagnostic = {
             "code": "tool_missing",
@@ -152,6 +157,32 @@ def _realign_diagnostics(
         rows.append(issue)
 
     return rows
+
+
+def _escalate_or_append(
+    existing: list[Diagnostic],
+    rows: list[Diagnostic],
+    *,
+    code: str,
+    message: str,
+    path: Path,
+) -> None:
+    """Upgrade an existing warning diagnostic to error, or append a new error."""
+    upgraded = False
+    for row in existing:
+        if row["code"] == code:
+            row["severity"] = "error"
+            upgraded = True
+    if not upgraded:
+        rows.append(
+            {
+                "code": code,
+                "field": "ref",
+                "severity": "error",
+                "message": message,
+                "path": str(path),
+            }
+        )
 
 
 def yfull_diagnostics(
@@ -217,27 +248,30 @@ def yfull_diagnostics(
             and not ref_lengths
             and any(c.included and c.role == "y_associated" for c in selection.choices)
         ):
-            upgraded = False
-            for row in existing:
-                if row["code"] == "reference_metadata_unavailable":
-                    row["severity"] = "error"
-                    upgraded = True
-            if not upgraded:
-                rows.append(
-                    {
-                        "code": "reference_metadata_unavailable",
-                        "field": "ref",
-                        "severity": "error",
-                        "message": (
-                            f"The reference {source_ref.name} has no readable .fai or "
-                            ".dict to confirm the input's Y-associated contigs."
-                        ),
-                        "path": str(source_ref),
-                    }
-                )
+            _escalate_or_append(
+                existing,
+                rows,
+                code="reference_metadata_unavailable",
+                message=(
+                    f"The reference {source_ref.name} has no readable .fai or "
+                    ".dict to confirm the input's Y-associated contigs."
+                ),
+                path=source_ref,
+            )
 
     if not realigns:
         return rows
+
+    if kind == "cram" and source_ref is None:
+        # Bounded preflight cannot confirm self-contained CRAM decoding without
+        # scanning slices, so a missing source FASTA must block launch.
+        _escalate_or_append(
+            existing,
+            rows,
+            code="reference_unconfirmed",
+            message=f"No matching local FASTA was confirmed to decode {path.name}.",
+            path=path,
+        )
 
     rows.extend(t2t_diagnostics(path, specified, guard, prerequisites))
     rows.extend(

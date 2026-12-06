@@ -35,16 +35,19 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.process_registry import managed_process, run_captured
 from wgsextract_cli.core.ref_library.assets import (
+    read_fai_lengths,
     reference_genomes_dir,
     resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import CommandResult, current_result
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 
 from ._extract_helpers import BaseArgs, derive_output_path
@@ -118,26 +121,6 @@ def t2t_reference(ref: PathInput | None) -> str:
         f"Install it from Reference Data (wgsextract ref library --install "
         f"{T2T_CODE})."
     )
-
-
-def _stop_process(
-    proc: subprocess.Popen[bytes], *, terminate: bool, kill: bool = False
-) -> None:
-    if kill and proc.poll() is None:
-        proc.kill()
-    if proc.stdout:
-        proc.stdout.close()
-    if terminate and not kill and proc.poll() is None:
-        proc.terminate()
-    if proc.poll() is None:
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            try:
-                proc.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
 
 
 def _parse_primary_record(line: bytes) -> tuple[str, int] | None:
@@ -306,7 +289,7 @@ def _sample_y_mt_reads(
     contigs: Sequence[str],
     *,
     reference: Path | None = None,
-    timeout: float = _SAMPLE_TIMEOUT_S,
+    timeout: float | None = None,
 ) -> _ReadSample | None:
     """Bounded primary-read sample on the Y/MT contigs for preflight."""
     if path.suffix.casefold() == ".cram" and reference is None:
@@ -315,41 +298,44 @@ def _sample_y_mt_reads(
     if not samtools or "##idx##" in str(path) or not contigs:
         return None
     ref_str = str(reference) if reference is not None else None
+    command = [
+        *_tool_command_parts(samtools),
+        "view",
+        "-F",
+        "0x900",
+        *(["-T", ref_str] if ref_str else []),
+        "--",
+        str(path),
+        *contigs,
+    ]
+    deadline = time.monotonic() + (_SAMPLE_TIMEOUT_S if timeout is None else timeout)
+    state = _SampleState()
+    returncode: int | None = None
     try:
-        command = [
-            *_tool_command_parts(samtools),
-            "view",
-            "-F",
-            "0x900",
-            *(["-T", ref_str] if ref_str else []),
-            "--",
-            str(path),
-            *contigs,
-        ]
-        proc = subprocess.Popen(
+        with managed_process(
             command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            env=restricted_hts_env(command, None),
-        )
+        ) as proc:
+            assert proc.stdout is not None
+            reader = (
+                _read_sample_windows if sys.platform == "win32" else _read_sample_posix
+            )
+            state = reader(proc.stdout, deadline)
+            if not (state.stopped_early or state.failed or state.timed_out):
+                try:
+                    returncode = proc.wait(
+                        timeout=max(0.1, deadline - time.monotonic())
+                    )
+                except subprocess.TimeoutExpired:
+                    state.timed_out = True
+                    state.stopped_early = True
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    deadline = time.monotonic() + timeout
-    state = _SampleState()
-    try:
-        assert proc.stdout is not None
-        reader = _read_sample_windows if sys.platform == "win32" else _read_sample_posix
-        state = reader(proc.stdout, deadline)
-    finally:
-        _stop_process(
-            proc,
-            terminate=state.stopped_early or state.failed,
-            kill=state.timed_out,
-        )
     if state.failed or (state.timed_out and state.records == 0):
         return None
-    if not state.stopped_early and proc.returncode != 0:
+    if not state.stopped_early and returncode != 0:
         return None
     return state.to_sample()
 
@@ -374,17 +360,7 @@ def _probe_first_qname(path: Path, *, reference: Path | None = None) -> str | No
             "--",
             str(path),
         ]
-        probe = subprocess.run(
-            command,
-            check=False,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
-            env=restricted_hts_env(command, None),
-            timeout=_SAMPLE_TIMEOUT_S,
-        )
+        probe = run_captured(command, timeout=_SAMPLE_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if probe.returncode != 0 or not probe.stdout:
@@ -399,7 +375,7 @@ def plan_yfull_realign(
     contigs: Sequence[str] = (),
     reference: Path | None = None,
     can_sample: bool = True,
-    sample_timeout: float = _SAMPLE_TIMEOUT_S,
+    sample_timeout: float | None = None,
 ) -> YFullRealignPlan:
     """Predict the mapper and read-compatibility facts that ``run_realign()``
     will choose for the extracted Y+MT BAM of ``path``."""
@@ -480,6 +456,46 @@ def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
     return plan.mapper
 
 
+def _cram_source_reference(
+    path: Path,
+    header: str,
+    lengths: dict[str, int],
+    ref: PathInput | None,
+) -> Path | None:
+    """Resolve a CRAM's local source FASTA like ``base_args()``, honoring read_scope."""
+    ref_arg = os.path.expanduser(fspath(ref)) if ref else None
+    if ref_arg:
+        explicit = Path(ref_arg)
+        if not read_scope.may_follow(explicit):
+            return None
+        if explicit.is_file():
+            return explicit
+    if not lengths:
+        return None
+    try:
+        lib = ReferenceLibrary(
+            ref_arg,
+            calculate_bam_md5(path, header=header),
+            skip_full_search=True,
+            verify_download=False,
+        )
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not lib.fasta:
+        return None
+    candidate = Path(lib.fasta)
+    if not read_scope.may_follow(candidate) or not candidate.is_file():
+        return None
+    ref_lengths = read_fai_lengths(candidate)
+    if not ref_lengths or not (lengths.keys() & ref_lengths.keys()):
+        return None
+    if any(
+        name in ref_lengths and ref_lengths[name] != ln for name, ln in lengths.items()
+    ):
+        return None
+    return candidate
+
+
 def yfull_realign_mapper(
     path: Path, *, ref: PathInput | None = None
 ) -> YFullMapper | None:
@@ -500,11 +516,9 @@ def yfull_realign_mapper(
         contigs = select_contigs(
             header, "associated", mt=True, source=str(path)
         ).contigs
-    source_ref: Path | None = None
-    if kind == "cram" and ref:
-        candidate = Path(os.path.expanduser(fspath(ref)))
-        if read_scope.may_follow(candidate) and candidate.is_file():
-            source_ref = candidate
+    source_ref = (
+        _cram_source_reference(path, header, lengths, ref) if kind == "cram" else None
+    )
     can_sample = False
     if contigs and (kind != "cram" or source_ref is not None):
         try:
