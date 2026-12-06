@@ -129,8 +129,18 @@ export function applyImportReceipt(
   const trimmedName = target.name.trim();
   target.personId = receipt.person_id;
   if (createdNew && trimmedName) {
+    // Same-name proposals of different kinds (a person's genome and kit) merge,
+    // and so do names the user typed; identical default names of the same kind
+    // (e.g. two "reads_R1" FASTQ folders) stay separate people.
+    const targetEdited = trimmedName !== target.proposal.name.trim();
     for (const other of drafts) {
-      if (other !== target && !other.personId && other.name.trim() === trimmedName) {
+      const otherEdited = other.name.trim() !== other.proposal.name.trim();
+      if (
+        other !== target &&
+        !other.personId &&
+        other.name.trim() === trimmedName &&
+        (targetEdited || otherEdited || other.proposal.kind !== target.proposal.kind)
+      ) {
         other.personId = receipt.person_id;
       }
     }

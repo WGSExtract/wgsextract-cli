@@ -385,3 +385,44 @@ test("#2198: an explicit New person choice survives a refresh even when the prop
   assert.equal(merged[0].personId, "");
   assert.equal(merged[0].name, "Bobby");
 });
+
+test("#2198: identical default proposal names are not merged into one person on import", () => {
+  const result: ScanResult = {
+    root: "root-1",
+    path: "",
+    folder_name: "family",
+    file_count: 2,
+    truncated: false,
+    proposals: [
+      {
+        key: "reads_R1",
+        kind: "genome",
+        name: "reads_R1",
+        folder: "family/Alice/sample",
+        files: [makeFile({ path: "Alice/sample/reads_R1.fastq", name: "reads_R1.fastq", kind: "FASTQ" })],
+      },
+      {
+        key: "reads_R1-2",
+        kind: "genome",
+        name: "reads_R1",
+        folder: "family/Bob/sample",
+        files: [makeFile({ path: "Bob/sample/reads_R1.fastq", name: "reads_R1.fastq", kind: "FASTQ" })],
+      },
+    ],
+  };
+  const drafts = buildProposalDrafts(result, existingPeople);
+  applyImportReceipt(drafts, drafts[0], drafts[0].proposal.files[0], {
+    person_id: "p-new",
+  } as Parameters<typeof applyImportReceipt>[3]);
+  assert.equal(drafts[0].personId, "p-new");
+  assert.equal(drafts[1].personId, "");
+
+  // A deliberate shared name still merges.
+  const renamed = buildProposalDrafts(result, existingPeople);
+  renamed[0].name = "Carol";
+  renamed[1].name = "Carol";
+  applyImportReceipt(renamed, renamed[0], renamed[0].proposal.files[0], {
+    person_id: "p-carol",
+  } as Parameters<typeof applyImportReceipt>[3]);
+  assert.equal(renamed[1].personId, "p-carol");
+});
