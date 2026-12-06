@@ -21,10 +21,10 @@ from wgsextract_cli.core.genotype_qc import MTDNA, warn_low_depth
 from wgsextract_cli.core.haplogrep_trees import (
     DEFAULT_TREE,
     ensure_tree,
+    reference_library_for,
     write_config,
 )
 from wgsextract_cli.core.paths import absolute_path, java_local_path
-from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -160,10 +160,6 @@ def _require_one_sample(header: str) -> None:
             "--contamination needs a single-sample alignment; this one has read "
             f"groups of {len(samples)} samples ({', '.join(sorted(samples))})."
         )
-
-
-def _reference_library(ref: Path | None) -> str:
-    return resolve_reference_library(ref if ref is not None and ref.is_dir() else None)
 
 
 def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -> None:
@@ -322,7 +318,9 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
                 _require_heteroplasmy_levels(temp_vcf)
                 contamination_vcf = temp_vcf
 
-        tree = ensure_tree(params.tree or DEFAULT_TREE, _reference_library(params.ref))
+        tree = ensure_tree(
+            params.tree or DEFAULT_TREE, reference_library_for(params.ref)
+        )
         # Haplogrep 3 reads its configuration from its working directory.
         write_config(tree, Path(tmp))
         logging.info(LOG_MESSAGES["running_haplogrep"].format(input=input_file))

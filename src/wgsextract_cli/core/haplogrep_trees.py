@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
@@ -115,6 +116,18 @@ def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepT
     return HaplogrepTree(tree_id, version, str(meta["name"]), root / "tree.yaml")
 
 
+def reference_library_for(ref: Path | None) -> str:
+    """Reference library for ``lineage mt-haplogroup``: an explicit folder, else config."""
+    return resolve_reference_library(
+        ref if ref is not None and read_scope.may_follow(ref) and ref.is_dir() else None
+    )
+
+
+def tree_archive_path(tree: HaplogrepTree) -> Path:
+    """Staging archive path ``ensure_tree`` writes while downloading."""
+    return tree.path.parent.parent / f"{tree.id}-{tree.version}.zip"
+
+
 def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
     """The pinned tree, downloaded into the reference library if missing."""
     tree = tree_location(tree_id, library)
@@ -132,7 +145,7 @@ def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTre
         if _verified(root, files):
             return tree
         logging.info(f"Downloading Haplogrep tree {tree.spec} ({tree.name})...")
-        archive = root.parent / f"{tree_id}-{version}.zip"
+        archive = tree_archive_path(tree)
         try:
             if not download_file(
                 meta["url"],

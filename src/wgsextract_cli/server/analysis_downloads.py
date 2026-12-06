@@ -1,6 +1,7 @@
 """Offline disclosures for analysis runs and retries with a bounded public-data scope."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.lineage import MtHaplogroupParams, YHaplogroupParams
@@ -12,6 +13,10 @@ from wgsextract_cli.api._specs.qc import QcAncestryParams
 from wgsextract_cli.api._specs.score import ScorePgsParams
 
 from .catalog_sizes import transfer_bytes
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.microarray.targets import ChainSource
+    from wgsextract_cli.ydna.yleaf_native.trees import TreeDownloadAsset
 
 _UCSC_CHAIN_LICENCE = (
     "UCSC Chain Files: free for non-commercial use by independent researchers "
@@ -50,7 +55,10 @@ def can_review(op: str, values: dict[str, object]) -> bool:
 
         raw_formats = values.get("formats")
         formats = raw_formats if isinstance(raw_formats, str) and raw_formats else "all"
-        return any(aadr_panel(key.strip()) is None for key in formats.split(","))
+        keys = [key.strip() for key in formats.split(",") if key.strip()]
+        aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
+        legacy_requested = any(aadr_panel(key) is None for key in keys)
+        return legacy_requested or (bool(aadr_panels) and "2m" not in aadr_panels)
     if op == "microarray/liftover":
         return bool(
             values.get("input") and values.get("target") and not values.get("targets")
@@ -58,10 +66,10 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     return False
 
 
-def _yleaf_files(params: YHaplogroupParams) -> list[tuple[str, Path]]:
+def _yleaf_assets(params: YHaplogroupParams) -> list["TreeDownloadAsset"]:
     from wgsextract_cli.core.builds import canonical_build
     from wgsextract_cli.core.ref_library.assets import resolve_reference_library
-    from wgsextract_cli.ydna.yleaf_native import data, trees
+    from wgsextract_cli.ydna.yleaf_native import trees
 
     params = with_config_defaults(params)
     if params.tree_file is not None:
@@ -70,47 +78,28 @@ def _yleaf_files(params: YHaplogroupParams) -> list[tuple[str, Path]]:
     if tree not in trees.MANIFEST["trees"]:
         return []
     library = Path(resolve_reference_library())
-    assets = data.manifest()
-    archives = assets["archives"]
-    root = data.archive_root(assets, library)
-    meta = trees.tree_metadata(tree)
-    files: list[tuple[str, Path]] = [
-        (
-            archives["hg_prediction_tables"]["url"],
-            root / Path(archives["hg_prediction_tables"]["url"]).name,
-        )
-    ]
-    if meta["data"] == "modules":
-        for module, asset in meta["modules"].items():
-            if module == "tree" or params.pos_file is None:
-                folder = trees.module_root(tree, module, library).parent
-                files.append((asset["url"], folder / Path(asset["url"]).name))
-    else:
-        build = canonical_build(params.build)
-        builds = (
-            (build,) if build in ("hg19", "hg38", "t2t") else ("hg19", "hg38", "t2t")
-        )
-        for key in builds:
-            url = archives[key]["url"]
-            files.append((url, root / Path(url).name))
-    return files
+    return trees.tree_download_assets(
+        tree,
+        canonical_build(params.build),
+        library,
+        use_panel=params.pos_file is None,
+    )
+
+
+def _yleaf_files(params: YHaplogroupParams) -> list[tuple[str, Path]]:
+    return [(asset.url, asset.archive) for asset in _yleaf_assets(params)]
 
 
 def _mt_files(params: MtHaplogroupParams) -> list[tuple[str, Path]]:
-    from wgsextract_cli.core import haplogrep_trees, read_scope
-    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+    from wgsextract_cli.core import haplogrep_trees
 
     params = with_config_defaults(params)
-    ref = params.ref
-    library = resolve_reference_library(
-        ref if ref and read_scope.may_follow(ref) and ref.is_dir() else None
-    )
+    library = haplogrep_trees.reference_library_for(params.ref)
     tree = haplogrep_trees.tree_location(
         params.tree or haplogrep_trees.DEFAULT_TREE, library
     )
     meta = haplogrep_trees.MANIFEST["trees"][tree.id]
-    archive = tree.path.parent.parent / f"{tree.id}-{tree.version}.zip"
-    return [(meta["url"], archive)]
+    return [(meta["url"], haplogrep_trees.tree_archive_path(tree))]
 
 
 def _microarray_files(params: MicroarrayParams) -> list[tuple[str, Path]]:
@@ -124,43 +113,69 @@ def _microarray_files(params: MicroarrayParams) -> list[tuple[str, Path]]:
     from wgsextract_cli.core.ref_library.resolver import library_roots
 
     params = with_config_defaults(params)
-    if not any(aadr_panel(key.strip()) is None for key in params.formats.split(",")):
-        return []
-    root = Path(resolve_reference_library(library_roots(params.ref).root))
-    chains = (HG38_TO_HG19_CHAIN, HG19_TO_HG38_CHAIN, HG18_TO_HG19_CHAIN)
-    return [(url, root / chain.name) for chain in chains for url in chain.urls]
+    keys = [key.strip() for key in params.formats.split(",") if key.strip()]
+    aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
+    legacy_requested = any(aadr_panel(key) is None for key in keys)
+    files: list[tuple[str, Path]] = []
+    if legacy_requested:
+        root = Path(resolve_reference_library(library_roots(params.ref).root))
+        chains = (HG38_TO_HG19_CHAIN, HG19_TO_HG38_CHAIN, HG18_TO_HG19_CHAIN)
+        files.extend((url, root / chain.name) for chain in chains for url in chain.urls)
+    if aadr_panels and "2m" not in aadr_panels and params.input is not None:
+        outdir = Path(params.outdir or params.input.parent)
+        files.extend(
+            (url, outdir / HG19_TO_HG38_CHAIN.name) for url in HG19_TO_HG38_CHAIN.urls
+        )
+    return files
 
 
-def _liftover_files(params: MicroarrayLiftoverParams) -> list[tuple[str, Path]]:
+def _liftover_chains(
+    params: MicroarrayLiftoverParams,
+) -> tuple[Path, list["ChainSource"]]:
+    from wgsextract_cli.commands.microarray_liftover import (
+        liftover_library,
+        resolve_source_build,
+    )
+    from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.microarray import raw_liftover_chains
-    from wgsextract_cli.core.microarray.targets import ChainSource
-    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
-    from wgsextract_cli.core.ref_library.resolver import library_roots
+    from wgsextract_cli.core.utils import WGSExtractError
 
     params = with_config_defaults(params)
     if params.targets or not params.input or not params.target:
-        return []
+        return Path(), []
     target = raw_liftover_chains.parse_build(params.target, "--target")
-    source = (
-        raw_liftover_chains.parse_build(params.source_build, "--source-build")
-        if params.source_build
-        else None
-    )
-    root = Path(resolve_reference_library(library_roots(params.ref).root))
+    source: str | None = None
+    if params.source_build:
+        source = raw_liftover_chains.parse_build(params.source_build, "--source-build")
+    else:
+        input_path = Path(params.input).expanduser().absolute()
+        if read_scope.may_follow(input_path) and input_path.is_file():
+            try:
+                source, _, _ = resolve_source_build(params, input_path)
+            except WGSExtractError:
+                return Path(), []
+    reflib, directories = liftover_library(params)
+    if source is not None:
+        status = raw_liftover_chains.target_status(source, target, directories)
+        if status.state in ("ready", "download"):
+            return Path(reflib), [step.chain for step in status.steps]
+        return Path(reflib), []
     seen: list[ChainSource] = []
-    sources = (
-        (source,)
-        if source
-        else tuple(b for b in raw_liftover_chains.BUILDS if b != target)
-    )
-    for start in sources:
+    for start in raw_liftover_chains.BUILDS:
+        if start == target:
+            continue
         for pairs in raw_liftover_chains.routes(start, target):
             for pair in pairs:
                 chain = raw_liftover_chains.CHAINS[pair]
                 if chain not in seen:
                     seen.append(chain)
             break
-    return [(url, root / chain.name) for chain in seen for url in chain.urls]
+    return Path(reflib), seen
+
+
+def _liftover_files(params: MicroarrayLiftoverParams) -> list[tuple[str, Path]]:
+    root, chains = _liftover_chains(params)
+    return [(url, root / chain.name) for chain in chains for url in chain.urls]
 
 
 def analysis_files(params: Params) -> list[tuple[str, Path]]:
@@ -231,19 +246,11 @@ def analysis_transfer_size(
         size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
         return size if type(size) is int and size > 0 else None
     if isinstance(params, YHaplogroupParams):
-        from wgsextract_cli.ydna.yleaf_native import data, trees
-
-        params = with_config_defaults(params)
         known: dict[str, int] = {
-            asset["url"]: asset["size"]
-            for asset in data.manifest()["archives"].values()
-            if isinstance(asset.get("size"), int)
+            asset.url: asset.size
+            for asset in _yleaf_assets(params)
+            if asset.size is not None
         }
-        tree = params.tree or trees.DEFAULT_TREE
-        if tree in trees.MANIFEST["trees"]:
-            for asset in trees.MANIFEST["trees"][tree].get("modules", {}).values():
-                if isinstance(asset.get("size"), int):
-                    known[asset["url"]] = asset["size"]
         total = 0
         for url in dict.fromkeys(source for source, _ in files):
             value = known.get(url) or sizes.get(url)
@@ -286,21 +293,21 @@ def analysis_licences(params: Params) -> list[str]:
         licence = entry.get("license")
         return [str(licence)] if licence else ["licence: see source"]
     if isinstance(params, YHaplogroupParams):
-        from wgsextract_cli.ydna.yleaf_native import trees
-
-        params = with_config_defaults(params)
-        tree = params.tree or trees.DEFAULT_TREE
-        licence = trees.MANIFEST["trees"].get(tree, {}).get("license")
-        return [str(licence)] if licence else []
+        return list(
+            dict.fromkeys(
+                asset.license for asset in _yleaf_assets(params) if asset.license
+            )
+        )
     if isinstance(params, MicroarrayParams):
         return [_UCSC_CHAIN_LICENCE]
     if isinstance(params, MicroarrayLiftoverParams):
-        terms = [_UCSC_CHAIN_LICENCE]
-        if (
-            params.target
-            and "t2t" in params.target.lower()
-            or (params.source_build and "t2t" in params.source_build.lower())
+        _, chains = _liftover_chains(params)
+        chain_terms: list[str] = []
+        if any(
+            "hgdownload.soe.ucsc.edu" in url for chain in chains for url in chain.urls
         ):
-            terms.append(_T2T_CHAIN_LICENCE)
-        return terms
+            chain_terms.append(_UCSC_CHAIN_LICENCE)
+        if any("human-pangenomics" in url for chain in chains for url in chain.urls):
+            chain_terms.append(_T2T_CHAIN_LICENCE)
+        return chain_terms
     return []

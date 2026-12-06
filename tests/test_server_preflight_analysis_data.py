@@ -794,21 +794,43 @@ def test_2224_aadr_prerequisites_only_gate_2m_and_check_hg38_projection_chain(
     calls_37 = _write_vcf(tmp_path / "calls37.vcf", "GRCh37")
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
-        # Shipped AADR panels do not require AADR 2M metadata.
+        # Shipped AADR panels run completely offline on GRCh37 (no 2M metadata, no chain).
         for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-            for calls in (calls_37, calls_38):
-                status, body = client.request(
-                    "POST",
-                    "/estimate",
-                    {
-                        "op": "microarray",
-                        "params": {"input": str(calls), "formats": fmt},
-                    },
-                )
-                assert status == 200
-                assert not any(
-                    d["code"] == "analysis_data_missing" for d in body["diagnostics"]
-                ), (fmt, calls.name, body)
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "microarray",
+                    "params": {"input": str(calls_37), "formats": fmt},
+                },
+            )
+            assert status == 200
+            assert not any(
+                d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+            ), (fmt, body)
+
+        # On GRCh38, shipped AADR panels still do NOT require 2M metadata,
+        # but DO require hg19ToHg38.over.chain.gz via a chain-only microarray download.
+        for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "microarray",
+                    "params": {"input": str(calls_38), "formats": fmt},
+                },
+            )
+            assert status == 200 and not body["ready"], (fmt, body)
+            missing = next(
+                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+            )
+            assert "hg19ToHg38.over.chain.gz" in missing["message"]
+            assert "AADR 2M" not in missing["message"]
+            assert missing["download"] == {
+                "kind": "analysis",
+                "id": "microarray",
+                "label": "Microarray liftOver chain",
+            }
 
         # GRCh37 aadr_2m requires only AADR 2M metadata (no hg19ToHg38 chain).
         status, body = client.request(
