@@ -3,7 +3,7 @@ import type { LibraryViewerResult, RsidLookupResult } from "./genome-viewer-libr
 import { api } from "./api.js";
 import { isViewerBuild } from "../../../shared/viewer-rows.js";
 import type { RemoteViewerResult } from "./genome-viewer-remote.js";
-import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
+import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert } from "./operations-state.js";
 
 let pane: HTMLElement | undefined;
 let closeOpenViewer: ((restoreFocus?: boolean) => void) | undefined;
@@ -22,10 +22,19 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
     if (pane || !isBundleTokenCurrent(bundle)) {
         return;
     }
-    const app = host ?? document.querySelector<HTMLElement>("#app");
+    const appRoot = document.querySelector<HTMLElement>("#app");
+    const app = host ?? appRoot;
     if (!app || app.dataset?.bundleSwitching === "true") {
         return;
     }
+    const setHostInert = (locked: boolean) => {
+        if (app === appRoot) {
+            setAppOverlayInert(locked);
+        }
+        else {
+            app.inert = locked;
+        }
+    };
     const previousDisplay = app.style.display;
     const focusSelector = openerSelector(opener);
     const container = document.createElement("section");
@@ -162,7 +171,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
         pane = undefined;
         closeOpenViewer = undefined;
         app.style.display = previousDisplay;
-        app.inert = false;
+        setHostInert(false);
         app.removeAttribute("aria-hidden");
         if (restoreFocus) {
             (app.querySelector<HTMLElement>(focusSelector) ?? app.querySelector<HTMLElement>("[data-genome-viewer-open]"))?.focus();
@@ -174,7 +183,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
     document.body.append(container);
     pane = container;
     app.style.display = "none";
-    app.inert = true;
+    setHostInert(true);
     app.setAttribute("aria-hidden", "true");
     back.focus();
 }

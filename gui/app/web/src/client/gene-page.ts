@@ -8,7 +8,7 @@ import { createGenePrerequisitesController, type GenePageInputs, type GenePagePr
 import { openGenomeViewer } from "./genome-viewer-launcher.js";
 import { renderGeneDocument, type GeneText } from "./gene-page-view.js";
 import { createModalFocusBinder } from "./modal-focus.js";
-import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
+import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert } from "./operations-state.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { state } from "./state.js";
 import { renderCheckingNotice, renderPrerequisitesModal } from "./view/prerequisites.js";
@@ -177,7 +177,7 @@ export function openGenePage(opener: HTMLElement) {
         pane = undefined;
         closeOpenGenePage = undefined;
         app.style.display = "";
-        app.inert = false;
+        setAppOverlayInert(false);
         app.removeAttribute("aria-hidden");
         if (restoreFocus) {
             (app.querySelector<HTMLElement>("[data-gene-page-open]") ?? opener).focus();
@@ -230,7 +230,7 @@ export function openGenePage(opener: HTMLElement) {
     document.body.append(container);
     pane = container;
     app.style.display = "none";
-    app.inert = true;
+    setAppOverlayInert(true);
     app.setAttribute("aria-hidden", "true");
     required<HTMLInputElement>(container, "#gene-gene").focus();
 }

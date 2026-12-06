@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
 import { errorMessage, formatLabel } from "./model.js";
-import { captureBundleToken, isBundleTokenCurrent, type BundleToken } from "./operations-state.js";
+import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert, type BundleToken } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
@@ -165,15 +165,28 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
         bindDiagnosticDocLinks(doc);
     });
     // Everything behind the card, the app and an open genome viewer alike, is inert until it closes.
+    // During a bundle switch, `#app` is already inert from switching rather than another overlay unless
+    // another overlay also hid it with `aria-hidden="true"`.
     const behind = [...document.body.children].filter(
-        (node): node is HTMLElement => node instanceof HTMLElement && !node.inert && node.id !== "bundle-switch-status",
+        (node): node is HTMLElement =>
+            node instanceof HTMLElement &&
+            node.id !== "bundle-switch-status" &&
+            (!node.inert || (node === app && node.dataset.bundleSwitching === "true" && node.getAttribute("aria-hidden") !== "true")),
     );
+    const setBehindInert = (node: HTMLElement, locked: boolean) => {
+        if (node === app) {
+            setAppOverlayInert(locked);
+        }
+        else {
+            node.inert = locked;
+        }
+    };
     const finish = () => {
         backdrop.remove();
         document.removeEventListener("keydown", onKey, true);
         open = undefined;
         for (const node of behind) {
-            node.inert = false;
+            setBehindInert(node, false);
             node.removeAttribute("aria-hidden");
         }
         if (opener?.isConnected) {
@@ -196,7 +209,7 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
     document.addEventListener("keydown", onKey, true);
 
     for (const node of behind) {
-        node.inert = true;
+        setBehindInert(node, true);
         node.setAttribute("aria-hidden", "true");
     }
     document.body.append(backdrop);

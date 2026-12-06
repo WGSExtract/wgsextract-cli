@@ -76,6 +76,23 @@ function setBundleSwitchingUI(busy: boolean) {
     }
 }
 
+/** Updates `#app`'s overlay inert lock without overriding an active bundle-switching inert gate. */
+export function setAppOverlayInert(locked: boolean) {
+    if (typeof document === "undefined") {
+        return;
+    }
+    const app = document.querySelector<HTMLElement>("#app");
+    if (!app) {
+        return;
+    }
+    if (app.dataset?.bundleSwitching === "true") {
+        previousAppInert = locked;
+        app.inert = true;
+        return;
+    }
+    app.inert = locked;
+}
+
 /** Re-applies the switching busy/inert state on `#app` (e.g. after closing old-bundle overlays). */
 export function syncBundleSwitchingUI() {
     setBundleSwitchingUI(bundleSwitching || activeSwitchGate !== null);

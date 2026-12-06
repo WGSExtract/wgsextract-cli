@@ -792,20 +792,29 @@ test("#2187 real render() keeps #app inert during pre-commit switch and preserve
     await page.waitForFunction(() => document.querySelector("#app")?.dataset.state === "ready");
 
     let releaseLoad;
-    let loadAttempt = 0;
+    let pauseNextLoad = true;
     await page.route("**/api/path/pick", (route) => route.fulfill({ json: { path: "/fake-bundle-b" } }));
     await page.route("**/api/bundle/load", async (route) => {
-        loadAttempt += 1;
-        if (loadAttempt === 1) {
+        if (pauseNextLoad) {
+            pauseNextLoad = false;
             await new Promise((resolve) => { releaseLoad = resolve; });
         }
         await route.fulfill({ status: 400, json: { error: "Invalid bundle manifest." } });
     });
 
+    const startPausedSwitch = async () => {
+        pauseNextLoad = true;
+        const loadStarted = page.waitForRequest((req) => req.url().endsWith("/api/bundle/load"));
+        await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-load-bundle")));
+        await loadStarted;
+    };
+    const failPausedSwitch = async () => {
+        releaseLoad();
+        await page.waitForFunction(() => document.querySelector("#app")?.dataset.bundleSwitching === undefined);
+    };
+
     // Start a bundle switch and pause inside /api/bundle/load (pre-commit window).
-    const loadStarted = page.waitForRequest((req) => req.url().endsWith("/api/bundle/load"));
-    await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-load-bundle")));
-    await loadStarted;
+    await startPausedSwitch();
 
     // Trigger the REAL render() via scheduleRender() while /api/bundle/load is still in flight.
     const preCommitState = await page.evaluate(async () => {
@@ -836,8 +845,7 @@ test("#2187 real render() keeps #app inert during pre-commit switch and preserve
     assert.equal(preCommitState.cursor, "progress");
 
     // Failing /api/bundle/load before commit clears the switching UI and status region.
-    releaseLoad();
-    await page.waitForFunction(() => document.querySelector("#app")?.dataset.bundleSwitching === undefined);
+    await failPausedSwitch();
     const afterFail = await page.evaluate(() => ({
         inert: document.querySelector("#app")?.inert,
         state: document.querySelector("#app")?.dataset.state,
@@ -847,16 +855,20 @@ test("#2187 real render() keeps #app inert during pre-commit switch and preserve
     assert.equal(afterFail.state, "ready");
     assert.equal(afterFail.statusText, "");
 
-    // Open a result card overlay (sets #app.inert = true), then fail a pre-commit bundle switch:
+    // (c) Open a result card overlay (sets #app.inert = true), then fail a pre-commit bundle switch:
     // #app must remain inert behind the still-open result card, and #bundle-switch-status stays outside inert.
     await page.route("**/api/result/card", (route) => route.fulfill({
         json: { name: "example.card.html", path: "example.card.html", html: "<p>Card</p>" },
     }));
-    await page.evaluate(async () => {
-        const { openResultCard } = await import("/client/result-card-dialog.js");
-        await openResultCard("example.card.html", {});
-    });
-    await page.locator(".result-card-backdrop").waitFor();
+    await page.route("**/viewer", (route) => route.fulfill({ contentType: "text/html", body: "<p>Viewer</p>" }));
+    const openCard = async () => {
+        await page.evaluate(async () => {
+            const { openResultCard } = await import("/client/result-card-dialog.js");
+            await openResultCard("example.card.html", {});
+        });
+        await page.locator(".result-card-backdrop").waitFor();
+    };
+    await openCard();
     assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), true);
     assert.equal(await page.evaluate(() => document.querySelector("#bundle-switch-status")?.inert), false);
 
@@ -873,5 +885,81 @@ test("#2187 real render() keeps #app inert during pre-commit switch and preserve
     // Closing the result card restores #app interactivity.
     await page.keyboard.press("Escape");
     await page.locator(".result-card-backdrop").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), false);
+
+    // (a) Overlay open -> start switch -> close overlay during load -> load fails -> #app is NOT inert.
+    await openCard();
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), true);
+    await startPausedSwitch();
+    await page.keyboard.press("Escape");
+    await page.locator(".result-card-backdrop").waitFor({ state: "detached" });
+    assert.equal(
+        await page.evaluate(() => document.querySelector("#app")?.inert),
+        true,
+        "closing a result card during /api/bundle/load must keep #app inert until the switch finishes",
+    );
+    await failPausedSwitch();
+    assert.equal(
+        await page.evaluate(() => document.querySelector("#app")?.inert),
+        false,
+        "failing /api/bundle/load after closing a result card during load must not leave #app inert",
+    );
+
+    // Same close-during-load guarantee for the gene page and genome viewer overlays.
+    await page.evaluate(async () => {
+        const { openGenePage } = await import("/client/gene-page.js");
+        openGenePage(document.querySelector("#app"));
+    });
+    await page.locator(".gene-page-shell").waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), true);
+    await startPausedSwitch();
+    await page.locator("[data-gene-close]").click();
+    await page.locator(".gene-page-shell").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), true);
+    await failPausedSwitch();
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), false);
+
+    await page.evaluate(async () => {
+        const { openGenomeViewer } = await import("/client/genome-viewer-launcher.js");
+        openGenomeViewer("en", { viewerStrings: { back: "Back" } }, document.querySelector("#app"));
+    });
+    await page.locator(".genome-viewer-shell").waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), true);
+    await startPausedSwitch();
+    await page.locator(".genome-viewer-close").click();
+    await page.locator(".genome-viewer-shell").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), true);
+    await failPausedSwitch();
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), false);
+
+    // (b) Switch starts -> open overlay during load -> load fails -> #app stays inert behind the open modal.
+    await startPausedSwitch();
+    await openCard();
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), true);
+    await failPausedSwitch();
+    assert.equal(
+        await page.evaluate(() => document.querySelector("#app")?.inert),
+        true,
+        "failing /api/bundle/load after opening a result card during load must keep #app inert behind the modal",
+    );
+    await page.keyboard.press("Escape");
+    await page.locator(".result-card-backdrop").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), false);
+
+    // Mirror case for gene page opened during load.
+    await startPausedSwitch();
+    await page.evaluate(async () => {
+        const { openGenePage } = await import("/client/gene-page.js");
+        openGenePage(document.querySelector("#app"));
+    });
+    await page.locator(".gene-page-shell").waitFor();
+    await failPausedSwitch();
+    assert.equal(
+        await page.evaluate(() => document.querySelector("#app")?.inert),
+        true,
+        "failing /api/bundle/load after opening gene page during load must keep #app inert behind the page",
+    );
+    await page.locator("[data-gene-close]").click();
+    await page.locator(".gene-page-shell").waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => document.querySelector("#app")?.inert), false);
 });
