@@ -117,23 +117,6 @@ def _reference_metadata(
     }, sequences
 
 
-def local_t2t_reference(specified: Path | None, guard: PathGuard) -> Path | None:
-    """Installed T2T CHM13 v2.0 FASTA in the reference library; never another build."""
-    from wgsextract_cli.commands._extract_yfull import T2T_FASTA
-
-    libraries = [resolve_reference_library()]
-    if specified is not None and guard.allows(specified) and specified.is_dir():
-        libraries.insert(0, str(specified))
-    folders = [Path(reference_genomes_dir(lib)) for lib in libraries]
-    if specified is not None and guard.allows(specified) and specified.is_dir():
-        folders.insert(0, specified)
-    for folder in dict.fromkeys(folders):
-        candidate = folder / T2T_FASTA
-        if guard.allows(candidate) and candidate.is_file():
-            return candidate
-    return None
-
-
 def t2t_diagnostics(
     path: Path,
     specified: Path | None,
@@ -141,10 +124,14 @@ def t2t_diagnostics(
     prerequisites: set[Asset],
 ) -> list[Diagnostic]:
     """Check that T2T CHM13 v2.0 is installed and indexed for YFull realignment."""
-    from wgsextract_cli.commands._extract_yfull import T2T_CODE, T2T_FASTA
+    from wgsextract_cli.commands._extract_yfull import (
+        T2T_CODE,
+        T2T_FASTA,
+        find_t2t_reference,
+    )
     from wgsextract_cli.core.ref_library.catalog import get_available_genomes
 
-    fasta = local_t2t_reference(specified, guard)
+    fasta = find_t2t_reference(specified, allowed=guard.allows)
     if fasta is None:
         urls = tuple(
             str(row["url"])

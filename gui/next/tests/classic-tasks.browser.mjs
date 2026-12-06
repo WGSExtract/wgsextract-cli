@@ -55,25 +55,28 @@ const catalogOps = [
   { op: "analyze/comprehensive", kind: "job", params: { properties: { input: path } } },
 ];
 
-function mockInventory(t2tInstalled) {
+function mockInventory(t2tState) {
+  const installed = t2tState === true || t2tState === "installed";
+  const missingDict = t2tState === "missing-dict";
   return {
     status: {
       referenceLibrary: { path: "/refs", exists: true },
       referenceGenomeLibrary: { available: true, exists: true, path: "/refs/genomes" },
-      genomes: t2tInstalled
-        ? [
-            {
-              name: "chm13v2.0.fa.gz",
-              sizeBytes: 980_000_000,
-              faiIndex: true,
-              gziIndex: true,
-              dictionary: true,
-              bwaIndex: true,
-              bwaMem2Index: false,
-              bwaMem3Index: false,
-            },
-          ]
-        : [],
+      genomes:
+        installed || missingDict
+          ? [
+              {
+                name: "chm13v2.0.fa.gz",
+                sizeBytes: 980_000_000,
+                faiIndex: true,
+                gziIndex: true,
+                dictionary: !missingDict,
+                bwaIndex: true,
+                bwaMem2Index: false,
+                bwaMem3Index: false,
+              },
+            ]
+          : [],
       annotations: {},
       vepCache: { versions: [] },
     },
@@ -84,7 +87,7 @@ function mockInventory(t2tInstalled) {
           file: "chm13v2.0.fa.gz",
           build: "T2T CHM13",
           description: "T2T CHM13 v2.0 (PGP/HPP chrN) (Rec)",
-          status: t2tInstalled ? "installed" : "missing",
+          status: installed || missingDict ? "installed" : "missing",
           size_bytes: 980_000_000,
         },
       ],
@@ -220,7 +223,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
 
-    let t2tInstalled = false;
+    let t2tState = "missing";
     const openedUrls = [];
     const estimateBodies = [];
     const startedJobs = [];
@@ -250,7 +253,7 @@ test(
         },
       })
     );
-    await page.route("**/api/next/references", (route) => route.fulfill({ json: mockInventory(t2tInstalled) }));
+    await page.route("**/api/next/references", (route) => route.fulfill({ json: mockInventory(t2tState) }));
     await page.route("**/api/docs/open", (route) => {
       openedUrls.push(route.request().postDataJSON()?.url);
       return route.fulfill({ json: { ok: true } });
@@ -270,7 +273,7 @@ test(
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
       estimateBodies.push(body);
-      if (body.op === "extract/y-mt-extract" && body.params?.t2t && !t2tInstalled) {
+      if (body.op === "extract/y-mt-extract" && body.params?.t2t && t2tState === "missing") {
         return route.fulfill({
           json: {
             ready: false,
@@ -288,6 +291,24 @@ test(
                   params: { install: "T2Tv20" },
                   requires_consent: true,
                 },
+              },
+            ],
+            steps: [],
+            uncertainty: [],
+          },
+        });
+      }
+      if (body.op === "extract/y-mt-extract" && body.params?.t2t && t2tState === "missing-dict") {
+        return route.fulfill({
+          json: {
+            ready: false,
+            diagnostics: [
+              {
+                code: "reference_metadata_unavailable",
+                field: "ref",
+                severity: "error",
+                message: "T2T CHM13 v2.0 (chm13v2.0.fa.gz) is missing local sidecars: chm13v2.0.dict.",
+                path: "/refs/genomes/chm13v2.0.fa.gz",
               },
             ],
             steps: [],
@@ -385,10 +406,24 @@ test(
     assert.equal(await main.getByRole("region", { name: "Local reference data" }).count(), 0);
     await t2tSwitch.check();
 
-    // 4. When T2T IS installed, preflight passes and Start submits extract/y-mt-extract with t2t: true.
-    t2tInstalled = true;
+    // 4. When T2T has .fai/.gzi but is missing .dict, banner reports missing index files (not ready)
+    //    and Start stays disabled to match preflight.
+    t2tState = "missing-dict";
     await page.reload();
-    await readiness.getByText(/Installed locally/).waitFor();
+    await readiness.getByText("Installed locally, but its index files are missing.", { exact: true }).waitFor();
+    assert.equal(await readiness.getByText(/ready for realignment/).count(), 0);
+    assert.equal(
+      await readiness.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
+      "#references?genome=T2Tv20"
+    );
+    await main.getByRole("region", { name: "Tool actions" }).getByText("Blocked", { exact: true }).waitFor();
+    assert.equal(await startButton.isDisabled(), true);
+
+    // 5. When T2T IS installed with .fai, .gzi, and .dict, preflight passes and Start submits
+    //    extract/y-mt-extract with t2t: true.
+    t2tState = "installed";
+    await page.reload();
+    await readiness.getByText("Installed locally — ready for realignment.", { exact: true }).waitFor();
     await startButton.waitFor();
     await page.waitForFunction(() => {
       const btn = document.querySelector('section[aria-label="Tool actions"] button[data-kind="primary"]');

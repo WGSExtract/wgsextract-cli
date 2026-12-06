@@ -347,6 +347,11 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
         "wgsextract_cli.server.reference_probe.resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )
+    monkeypatch.setattr(
+        _extract_yfull,
+        "resolve_reference_library",
+        lambda _ref=None: str(ref_lib),
+    )
 
     grch38_bam = sam_to_bam(
         [
@@ -411,13 +416,33 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
         )
         assert status == 200 and t2t_report["ready"], t2t_report
 
-        # Installing T2T CHM13 v2.0 + sidecars makes GRCh38 BAM preflight ready.
+        # Installing T2T CHM13 v2.0 with .fai/.gzi but no .dict blocks preflight.
         plain_t2t = tmp_path / "chm13v2.0.fa"
         plain_t2t.write_text(">chrY\n" + "A" * 100 + "\n", encoding="utf-8")
         t2t_gz = genomes / "chm13v2.0.fa.gz"
         with t2t_gz.open("wb") as out_fh:
             run_command(["bgzip", "-c", str(plain_t2t)], stdout=out_fh)
         run_command(["samtools", "faidx", str(t2t_gz)])
+        status, missing_dict_report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {
+                    "input": str(grch38_bam),
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
+            },
+        )
+        assert status == 200 and not missing_dict_report["ready"], missing_dict_report
+        assert any(
+            d["code"] == "reference_metadata_unavailable"
+            and "chm13v2.0.dict" in d["message"]
+            for d in missing_dict_report["diagnostics"]
+        ), missing_dict_report
+
+        # Adding the sequence dictionary makes GRCh38 BAM preflight ready.
         Path(reference_dict_path(t2t_gz)).write_text(
             "@HD\tVN:1.6\n@SQ\tSN:chrY\tLN:100\n", encoding="utf-8"
         )
@@ -434,3 +459,143 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
             },
         )
         assert status == 200 and ready_report["ready"], ready_report
+
+
+@needs_tools("bwa", "samtools", "bgzip")
+def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When T2T is only in a reference-library dir passed via ref, preflight and execution both find it."""
+    from tests.server_helpers import _serve
+    from wgsextract_cli.core.ref_library.assets import reference_dict_path
+
+    default_lib = tmp_path / "default_lib"
+    (default_lib / "genomes").mkdir(parents=True)
+    monkeypatch.setattr(
+        "wgsextract_cli.server.reference_probe.resolve_reference_library",
+        lambda _ref=None: str(default_lib),
+    )
+    monkeypatch.setattr(
+        _extract_yfull,
+        "resolve_reference_library",
+        lambda _ref=None: str(default_lib),
+    )
+
+    custom_lib = tmp_path / "custom_lib"
+    custom_genomes = custom_lib / "genomes"
+    custom_genomes.mkdir(parents=True)
+
+    rng = random.Random(7)
+    seqs = {c: "".join(rng.choice("ACGT") for _ in range(3000)) for c in CONTIGS}
+    # Put a matching source FASTA in custom_lib so base_args() resolves custom_lib
+    # to that file (not the directory) for base.ref.
+    source_fasta = write_fasta(
+        custom_genomes / "source.fa", {OLD[c]: seqs[c] for c in CONTIGS}
+    )
+    run_command(["samtools", "faidx", str(source_fasta)])
+    run_command(
+        ["samtools", "dict", str(source_fasta), "-o", reference_dict_path(source_fasta)]
+    )
+
+    # Put T2T CHM13 v2.0 only in custom_lib (never in default_lib).
+    plain_t2t = write_fasta(tmp_path / "chm13v2.0.fa", seqs)
+    t2t_gz = custom_genomes / "chm13v2.0.fa.gz"
+    with t2t_gz.open("wb") as out_fh:
+        run_command(["bgzip", "-c", str(plain_t2t)], stdout=out_fh)
+    run_command(["samtools", "faidx", str(t2t_gz)])
+    run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
+
+    lines = ["@HD\tVN:1.6\tSO:coordinate"] + [
+        f"@SQ\tSN:{OLD[c]}\tLN:3000" for c in CONTIGS
+    ]
+    for contig in CONTIGS:
+        genome = seqs[contig]
+        for i, start in enumerate(range(100, 1500, 300)):
+            mate = start + 200
+            name = f"{contig}_{i}"
+            lines += [
+                f"{name}\t99\t{OLD[contig]}\t{start + 1}\t60\t100M\t=\t{mate + 1}\t300\t"
+                f"{genome[start : start + 100]}\t{'I' * 100}",
+                f"{name}\t147\t{OLD[contig]}\t{mate + 1}\t60\t100M\t=\t{start + 1}\t-300\t"
+                f"{genome[mate : mate + 100]}\t{'I' * 100}",
+            ]
+    (tmp_path / "src").mkdir()
+    sample = sam_to_bam(lines, tmp_path / "src" / "old.bam")
+    run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
+
+    # Confirm base_args() resolves custom_lib to source.fa (a file, not the library dir).
+    from wgsextract_cli.commands._extract_helpers import base_args
+
+    resolved = base_args(
+        sample,
+        ref=custom_lib,
+        outdir=tmp_path / "out_check",
+        threads=2,
+        memory=None,
+    )
+    assert resolved.ref == str(source_fasta)
+
+    # Preflight fails without --ref (default_lib has no T2T) and passes with --ref custom_lib.
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, without_ref = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": str(sample), "outdir": str(tmp_path), "t2t": True},
+            },
+        )
+        assert status == 200 and not without_ref["ready"], without_ref
+
+        status, with_ref = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {
+                    "input": str(sample),
+                    "ref": str(custom_lib),
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
+            },
+        )
+        assert status == 200 and with_ref["ready"], with_ref
+
+    # Execution with --ref custom_lib succeeds even though base_args() resolves base.ref to source.fa.
+    out = tmp_path / "out_with_source"
+    run_wgsextract(
+        "extract",
+        "y-mt-extract",
+        "--input",
+        sample,
+        "--ref",
+        str(custom_lib),
+        "--outdir",
+        str(out),
+        "--t2t",
+        "--threads",
+        "2",
+    )
+    final = out / "old_Y_MT_T2T.bam"
+    assert final.is_file()
+    assert {n.split("_")[0] for n in _names(final)} == {"chrY", "chrM"}
+
+    # Also succeeds when custom_lib has no matching source FASTA (so base_args() clears base.ref to None).
+    for sidecar in custom_genomes.glob("source.*"):
+        sidecar.unlink()
+    out_only_t2t = tmp_path / "out_only_t2t"
+    run_wgsextract(
+        "extract",
+        "y-mt-extract",
+        "--input",
+        sample,
+        "--ref",
+        str(custom_lib),
+        "--outdir",
+        str(out_only_t2t),
+        "--t2t",
+        "--threads",
+        "2",
+    )
+    assert (out_only_t2t / "old_Y_MT_T2T.bam").is_file()

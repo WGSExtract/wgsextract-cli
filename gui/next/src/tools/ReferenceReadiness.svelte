@@ -45,7 +45,10 @@
   const genomeState = $derived.by(() => {
     if (!genome || !listing) return undefined;
     if (localGenome) {
-      const indexed = localGenome.faiIndex && (!/\.(?:gz|bgz)$/i.test(localGenome.name) || localGenome.gziIndex);
+      const indexed =
+        localGenome.faiIndex &&
+        Boolean(localGenome.dictionary) &&
+        (!/\.(?:gz|bgz|bgzf)$/i.test(localGenome.name) || Boolean(localGenome.gziIndex));
       return indexed ? ("installed" as const) : ("unindexed" as const);
     }
     return catalogGenome?.status ?? ("missing" as const);
