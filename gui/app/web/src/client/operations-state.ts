@@ -1,10 +1,16 @@
-import { api, ApiResponseError } from "./api.js";
+import {
+    api,
+    ApiResponseError,
+    isStaleBundleGenerationError,
+    registerBundleRequestTracker,
+    STALE_BUNDLE_GENERATION_CODE,
+    STALE_BUNDLE_GENERATION_STATUS,
+} from "./api.js";
 import { desktopText } from "./desktop-text.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 
-export const STALE_BUNDLE_GENERATION_STATUS = 412;
-export const STALE_BUNDLE_GENERATION_CODE = "stale_bundle_generation";
+export { STALE_BUNDLE_GENERATION_CODE, STALE_BUNDLE_GENERATION_STATUS };
 
 export type PersistBundleStateOptions = {
     removeFieldIDs?: string[];
@@ -224,20 +230,32 @@ export function beginBundleSwitch(): BundleSwitchGuard {
     };
 }
 
-function isStaleBundleSaveError(error: unknown): boolean {
-    if (!(error instanceof ApiResponseError)) {
-        return false;
+function markBundleStateStale() {
+    if (!state.bundleStateStale) {
+        state.bundleStateStale = true;
+        scheduleRender();
     }
-    if (error.status === STALE_BUNDLE_GENERATION_STATUS) {
-        return true;
-    }
-    return Boolean(
-        error.body &&
-        typeof error.body === "object" &&
-        "code" in error.body &&
-        error.body.code === STALE_BUNDLE_GENERATION_CODE,
-    );
 }
+
+registerBundleRequestTracker(() => {
+    const saveContext = activeSaveContext;
+    const failedSwitchesBefore = saveContext.failedSwitches;
+    return (error, requestedGeneration) => {
+        if (!isStaleBundleGenerationError(error)) {
+            return;
+        }
+        if (activeSwitchGate !== null || bundleSwitching || saveContext.invalidated || saveContext !== activeSaveContext) {
+            return;
+        }
+        if (saveContext.failedSwitches > failedSwitchesBefore) {
+            return;
+        }
+        if (typeof requestedGeneration === "number" && requestedGeneration !== state.bundleGeneration) {
+            return;
+        }
+        markBundleStateStale();
+    };
+});
 
 async function waitForSwitchGate() {
     while (activeSwitchGate) {
@@ -245,34 +263,42 @@ async function waitForSwitchGate() {
     }
 }
 
-async function sendStatePatch(bundleToken: BundleToken, patch: Record<string, unknown>) {
-    const { saveContext, bundleGeneration } = bundleToken;
+export type BundleSwitchReplayOutcome<T> =
+    | { status: "ok"; value: T }
+    | { status: "discarded" }
+    | { status: "stale"; error: ApiResponseError };
+
+/**
+ * Runs a bundle-bound save and replays it if HTTP 412 arrives because a local bundle switch was in flight
+ * and then failed. Discards silently if the switch commits; flags `state.bundleStateStale` on unexpected 412.
+ */
+export async function withBundleSwitchReplay<T>(
+    bundleToken: BundleToken,
+    send: () => Promise<T>,
+): Promise<BundleSwitchReplayOutcome<T>> {
+    const { saveContext } = bundleToken;
     for (;;) {
         if (!isBundleTokenCurrent(bundleToken)) {
-            return;
+            return { status: "discarded" };
         }
         const failedSwitchesBefore = saveContext.failedSwitches;
         try {
-            await api<void>("/api/state/save", {
-                method: "POST",
-                bundleGeneration,
-                body: {
-                    bundleGeneration,
-                    state: patch,
-                },
-            });
-            return;
+            const value = await send();
+            if (!isBundleTokenCurrent(bundleToken)) {
+                return { status: "discarded" };
+            }
+            return { status: "ok", value };
         }
         catch (error) {
-            if (!isStaleBundleSaveError(error)) {
+            if (!isStaleBundleGenerationError(error)) {
                 throw error;
             }
             // A 412 can happen while a bundle switch is in flight (`setupContextChanging`). Wait for the
-            // switch outcome and replay in queue order if the switch fails, or discard once it commits.
+            // switch outcome and replay if the switch fails, or discard once it commits.
             if (activeSwitchGate !== null) {
                 await waitForSwitchGate();
                 if (!isBundleTokenCurrent(bundleToken)) {
-                    return;
+                    return { status: "discarded" };
                 }
                 continue;
             }
@@ -280,15 +306,24 @@ async function sendStatePatch(bundleToken: BundleToken, patch: Record<string, un
                 continue;
             }
             if (!isBundleTokenCurrent(bundleToken)) {
-                return;
+                return { status: "discarded" };
             }
-            if (!state.bundleStateStale) {
-                state.bundleStateStale = true;
-                scheduleRender();
-            }
-            return;
+            markBundleStateStale();
+            return { status: "stale", error };
         }
     }
+}
+
+async function sendStatePatch(bundleToken: BundleToken, patch: Record<string, unknown>) {
+    const { bundleGeneration } = bundleToken;
+    await withBundleSwitchReplay(bundleToken, () => api<void>("/api/state/save", {
+        method: "POST",
+        bundleGeneration,
+        body: {
+            bundleGeneration,
+            state: patch,
+        },
+    }));
 }
 
 export async function saveStatePatch(patch: Record<string, unknown>, bundleToken: BundleToken = captureBundleToken()) {

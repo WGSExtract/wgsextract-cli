@@ -26,6 +26,9 @@ export async function terminateProcessTree(pid: number, graceMs: number, signal:
         await delay(groupPollIntervalMs, undefined, { signal });
     }
     signalGroup(pid, "SIGKILL");
+    while (groupAlive(pid)) {
+        await delay(groupPollIntervalMs, undefined, { signal });
+    }
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals) {

@@ -3,41 +3,77 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const { createProcessManager } = await import("../dist/web/src/server/process-runner.js");
-const { createJobServer } = await import("../dist/web/src/server/job-server.js");
-const { runActionPreferringServer } = await import("../dist/web/src/server/job-server-action.js");
-const { startJob } = await import("../dist/web/src/server/job-server-client.js");
-const { reviewReferenceDownload } = await import("../dist/web/src/server/routes/reference-download.js");
-const { currentJobResult } = await import("../dist/web/src/server/routes/batch-result-current.js");
-const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
-const { createReferenceFolders, referenceFolders } = await import("../dist/web/src/server/reference-folders.js");
+const { createProcessManager } =
+  await import("../dist/web/src/server/process-runner.js");
+const { createJobServer } =
+  await import("../dist/web/src/server/job-server.js");
+const { runActionPreferringServer } =
+  await import("../dist/web/src/server/job-server-action.js");
+const { startJob } =
+  await import("../dist/web/src/server/job-server-client.js");
+const { reviewReferenceDownload } =
+  await import("../dist/web/src/server/routes/reference-download.js");
+const { currentJobResult } =
+  await import("../dist/web/src/server/routes/batch-result-current.js");
+const { appSettingsPath } =
+  await import("../dist/web/src/server/workspace-location.js");
+const { createReferenceFolders, referenceFolders } =
+  await import("../dist/web/src/server/reference-folders.js");
 
 test("a connected external reference library can download before its genomes folder exists", async (t) => {
-  const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
+  const root = fileURLToPath(
+    new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url),
+  );
   const workspace = path.join(root, "workspace");
   const reference = path.join(root, "external-library");
   const genomes = path.join(reference, "genomes");
-  await Promise.all([mkdir(workspace, { recursive: true }), mkdir(reference, { recursive: true })]);
+  await Promise.all([
+    mkdir(workspace, { recursive: true }),
+    mkdir(reference, { recursive: true }),
+  ]);
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const view = await referenceFolders({ bundleRoot: workspace }, {
-    referenceLibrary: { path: reference, exists: true, allowed: true },
-    referenceGenomeLibrary: { path: genomes, exists: false, available: true, allowed: true },
-  });
+  const view = await referenceFolders(
+    { bundleRoot: workspace },
+    {
+      referenceLibrary: { path: reference, exists: true, allowed: true },
+      referenceGenomeLibrary: {
+        path: genomes,
+        exists: false,
+        available: true,
+        allowed: true,
+      },
+    },
+  );
   assert.equal(view.state, "ready");
   assert.deepEqual(view.missing, []);
   await assert.rejects(stat(genomes), { code: "ENOENT" });
 });
 
 test("first public download needs current desktop consent for the exact selection", async (t) => {
-  const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
-  const variable = process.platform === "win32" ? "LOCALAPPDATA" : process.platform === "darwin" ? "HOME" : "XDG_DATA_HOME";
+  const root = fileURLToPath(
+    new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url),
+  );
+  const variable =
+    process.platform === "win32"
+      ? "LOCALAPPDATA"
+      : process.platform === "darwin"
+        ? "HOME"
+        : "XDG_DATA_HOME";
   const previous = process.env[variable];
   process.env[variable] = root;
   const settings = appSettingsPath();
@@ -48,31 +84,52 @@ test("first public download needs current desktop consent for the exact selectio
     await rm(root, { recursive: true, force: true });
   });
 
-  await t.test("fresh reference folders can be created without replacing an unreachable configured location", async (t) => {
-    const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
-    const workspace = path.join(root, "workspace");
-    await mkdir(workspace, { recursive: true });
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const context = { bundleRoot: workspace };
-    const reference = path.join(workspace, "reference");
-    const genomes = path.join(workspace, "genomes");
-    const folder = (target) => ({ path: target, exists: false, allowed: true });
-    const status = { referenceLibrary: folder(reference), referenceGenomeLibrary: folder(genomes) };
+  await t.test(
+    "fresh reference folders can be created without replacing an unreachable configured location",
+    async (t) => {
+      const root = fileURLToPath(
+        new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url),
+      );
+      const workspace = path.join(root, "workspace");
+      await mkdir(workspace, { recursive: true });
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const context = { bundleRoot: workspace };
+      const reference = path.join(workspace, "reference");
+      const genomes = path.join(workspace, "genomes");
+      const folder = (target) => ({
+        path: target,
+        exists: false,
+        allowed: true,
+      });
+      const status = {
+        referenceLibrary: folder(reference),
+        referenceGenomeLibrary: folder(genomes),
+      };
 
-    assert.equal((await referenceFolders(context, status)).state, "setup");
-    await assert.rejects(createReferenceFolders(context, status, [reference]), { status: 409 });
-    await assert.rejects(stat(reference), { code: "ENOENT" });
-    await createReferenceFolders(context, status, [reference, genomes]);
-    assert.equal((await stat(genomes)).isDirectory(), true);
+      assert.equal((await referenceFolders(context, status)).state, "setup");
+      await assert.rejects(
+        createReferenceFolders(context, status, [reference]),
+        { status: 409 },
+      );
+      await assert.rejects(stat(reference), { code: "ENOENT" });
+      await createReferenceFolders(context, status, [reference, genomes]);
+      assert.equal((await stat(genomes)).isDirectory(), true);
 
-    const missingMount = path.join(root, "unmounted", "genomes");
-    const disconnected = { referenceLibrary: { ...folder(reference), exists: true }, referenceGenomeLibrary: folder(missingMount) };
-    const view = await referenceFolders(context, disconnected);
-    assert.equal(view.state, "unavailable");
-    assert.equal(view.canCreate, false);
-    await assert.rejects(createReferenceFolders(context, disconnected, [missingMount]), { status: 409 });
-    await assert.rejects(stat(missingMount), { code: "ENOENT" });
-  });
+      const missingMount = path.join(root, "unmounted", "genomes");
+      const disconnected = {
+        referenceLibrary: { ...folder(reference), exists: true },
+        referenceGenomeLibrary: folder(missingMount),
+      };
+      const view = await referenceFolders(context, disconnected);
+      assert.equal(view.state, "unavailable");
+      assert.equal(view.canCreate, false);
+      await assert.rejects(
+        createReferenceFolders(context, disconnected, [missingMount]),
+        { status: 409 },
+      );
+      await assert.rejects(stat(missingMount), { code: "ENOENT" });
+    },
+  );
   const launches = [];
   const server = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, "Bearer fixture");
@@ -81,26 +138,54 @@ test("first public download needs current desktop consent for the exact selectio
     const params = JSON.parse(data);
     if (request.url === "/v1/ops/ref/ancestry") {
       launches.push(params);
-      response.writeHead(202).end(JSON.stringify({ id: request.headers["x-wgse-job-id"], status: "queued" }));
+      response
+        .writeHead(202)
+        .end(
+          JSON.stringify({
+            id: request.headers["x-wgse-job-id"],
+            status: "queued",
+          }),
+        );
       return;
     }
     assert.equal(request.url, "/v1/downloads");
     if (request.headers["x-wgse-job-id"]) {
       launches.push(params);
-      response.writeHead(202).end(JSON.stringify({ id: request.headers["x-wgse-job-id"] }));
+      response
+        .writeHead(202)
+        .end(JSON.stringify({ id: request.headers["x-wgse-job-id"] }));
     } else {
-      response.end(JSON.stringify({
-        kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],
-        files: [`${params.id}.fa`], folders: ["/fixtures/references"], download_bytes: null,
-      }));
+      response.end(
+        JSON.stringify({
+          kind: "public-download",
+          plan: "a".repeat(64),
+          origins: ["https://public.example"],
+          files: [`${params.id}.fa`],
+          folders: ["/fixtures/references"],
+          download_bytes: null,
+        }),
+      );
     }
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const address = { url: `http://127.0.0.1:${server.address().port}/v1`, token: "fixture", guardedPublicDownload: true };
-  const review = (input = {}) => reviewReferenceDownload(address, { kind: "reference", id: "first", ...input });
-  const save = (networkMode) => writeFile(settings, JSON.stringify({ networkConsent: "accepted", networkMode }));
+  const address = {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    token: "fixture",
+    guardedPublicDownload: true,
+  };
+  const review = (input = {}) =>
+    reviewReferenceDownload(address, {
+      kind: "reference",
+      id: "first",
+      ...input,
+    });
+  const save = (networkMode) =>
+    writeFile(
+      settings,
+      JSON.stringify({ networkConsent: "accepted", networkMode }),
+    );
 
   assert.equal((await review()).consent.mode, "blocked");
   await save("full");
@@ -108,39 +193,70 @@ test("first public download needs current desktop consent for the exact selectio
   assert.deepEqual(original.origins, ["https://public.example"]);
   assert.deepEqual(original.folders, ["/fixtures/references"]);
   assert.equal(original.downloadBytes, null);
-  const other = (await review({ id: "second", approval: original.approval })).consent;
+  const other = (await review({ id: "second", approval: original.approval }))
+    .consent;
   await save("off");
-  assert.equal((await review({ id: "second", approval: other.approval })).consent.mode, "blocked");
+  assert.equal(
+    (await review({ id: "second", approval: other.approval })).consent.mode,
+    "blocked",
+  );
   assert.equal(launches.length, 0);
 
   await save("low");
   const fresh = (await review({ approval: original.approval })).consent;
   assert.equal(fresh.mode, "low");
   assert.notEqual(fresh.approval, original.approval);
-  assert.equal((await review({ approval: fresh.approval })).job.id, fresh.approval);
+  assert.equal(
+    (await review({ approval: fresh.approval })).job.id,
+    fresh.approval,
+  );
   assert.equal(launches.length, 1);
   assert.equal(launches[0].network, "low");
   assert.equal(launches[0].allow_large_download, true);
   assert.ok((await review({ approval: fresh.approval })).consent.approval);
   assert.equal(launches.length, 1);
-  const file = (folder) => ({ installed: false, file: path.join(root, folder, "ancestry", "wgsextract-ancestry-hgdp1kg-v1.npz") });
-  const ancestry = (data, approval) => reviewReferenceDownload(address, { kind: "ancestry", id: "hgdp1kg-v1", approval }, data);
+  const file = (folder) => ({
+    installed: false,
+    file: path.join(
+      root,
+      folder,
+      "ancestry",
+      "wgsextract-ancestry-hgdp1kg-v1.npz",
+    ),
+  });
+  const ancestry = (data, approval) =>
+    reviewReferenceDownload(
+      address,
+      { kind: "ancestry", id: "hgdp1kg-v1", approval },
+      data,
+    );
   const parent = file("references");
   const { consent } = await ancestry(parent);
   assert.ok(consent.files.includes(path.basename(parent.file)));
-  assert.ok(consent.origins.some((origin) => {
-    const url = new URL(origin);
-    return url.protocol === "https:" && url.host === "github.com";
-  }));
+  assert.ok(
+    consent.origins.some((origin) => {
+      const url = new URL(origin);
+      return url.protocol === "https:" && url.host === "github.com";
+    }),
+  );
   const changed = await ancestry(file("changed"), consent.approval);
   assert.ok(changed.consent.approval);
   assert.equal(launches.length, 1);
-  assert.equal((await ancestry(file("changed"), changed.consent.approval)).job.id, changed.consent.approval);
-  assert.deepEqual(launches[1], { ref: path.join(root, "changed"), network: "low", allow_large_download: true });
+  assert.equal(
+    (await ancestry(file("changed"), changed.consent.approval)).job.id,
+    changed.consent.approval,
+  );
+  assert.deepEqual(launches[1], {
+    ref: path.join(root, "changed"),
+    network: "low",
+    allow_large_download: true,
+  });
 });
 
 test("batch freshness refuses moved artifacts, changed content and files outside the allowed roots", async (t) => {
-  const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
+  const root = fileURLToPath(
+    new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url),
+  );
   const folder = path.join(root, "allowed");
   await mkdir(folder, { recursive: true });
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -149,7 +265,10 @@ test("batch freshness refuses moved artifacts, changed content and files outside
     await utimes(target, 1_700_000_000, 1_700_000_000);
     const info = await stat(target);
     return {
-      path: target, mtime: info.mtime.toISOString(), exists: true, size_bytes: info.size,
+      path: target,
+      mtime: info.mtime.toISOString(),
+      exists: true,
+      size_bytes: info.size,
       fingerprint: `wgse-fp1:${createHash("sha256").update(`wgse-fp1\0${info.size}\0${text}`).digest("hex")}`,
     };
   };
@@ -158,18 +277,27 @@ test("batch freshness refuses moved artifacts, changed content and files outside
   const fasta = await record(path.join(folder, "reference.fa"), ">1\nAAAA\n");
   const reference = { path: fasta.path, fingerprint: fasta.fingerprint };
   const snapshot = {
-    status: "succeeded", finished: new Date().toISOString(), params: { input: input.path },
+    status: "succeeded",
+    finished: new Date().toISOString(),
+    params: { input: input.path },
     result: { inputs: [input], outputs: [output], provenance: { reference } },
   };
-  const check = () => currentJobResult(snapshot, [folder], AbortSignal.timeout(5_000));
+  const check = () =>
+    currentJobResult(snapshot, [folder], AbortSignal.timeout(5_000));
   assert.equal(await check(), true);
   await record(fasta.path, ">1\nTTTT\n");
   assert.equal(await check(), false);
   await record(fasta.path, ">1\nAAAA\n");
   snapshot.result.provenance.reference = { path: fasta.path };
   assert.equal(await check(), false);
-  const outsideFasta = await record(path.join(root, "reference.fa"), ">1\nAAAA\n");
-  snapshot.result.provenance.reference = { path: outsideFasta.path, fingerprint: outsideFasta.fingerprint };
+  const outsideFasta = await record(
+    path.join(root, "reference.fa"),
+    ">1\nAAAA\n",
+  );
+  snapshot.result.provenance.reference = {
+    path: outsideFasta.path,
+    fingerprint: outsideFasta.fingerprint,
+  };
   assert.equal(await check(), false);
   snapshot.result.provenance.reference = reference;
   const outside = await record(path.join(root, "outside.tsv"), "output");
@@ -307,30 +435,60 @@ server.listen(0, "127.0.0.1", () => {
 `;
 
 async function withBundle(t) {
-  const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-job-server-"));
-  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
+  const bundleRoot = await mkdtemp(
+    path.join(tmpdir(), "wgsextract-gui-job-server-"),
+  );
+  const manager = createProcessManager({
+    maxOutputBytes: 1_048_576,
+    maxErrorBytes: 65_536,
+  });
   // Windows can't remove the folder while the server still runs in it.
   t.after(async () => {
     await manager.terminateAllProcesses();
-    await rm(bundleRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await rm(bundleRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 200,
+    });
   });
   await writeFile(path.join(bundleRoot, "server.mjs"), fakeServer);
   const startServer = (args = ["{{bundleRoot}}/server.mjs"]) =>
-    createJobServer({ command: { executable: process.execPath, arguments: args }, startupTimeoutSeconds: 10 }, bundleRoot, manager.runProcess);
+    createJobServer(
+      {
+        command: { executable: process.execPath, arguments: args },
+        startupTimeoutSeconds: 10,
+      },
+      bundleRoot,
+      manager.runProcess,
+    );
   return { bundleRoot, manager, startServer };
 }
 
 test("#1173: a locally launched server cannot publish an external job destination", async (t) => {
   const bundle = await withBundle(t);
-  await writeFile(path.join(bundle.bundleRoot, "server.mjs"),
-    'console.log(JSON.stringify({url:"https://genomes.example/v1",token:"synthetic-token"}));');
+  await writeFile(
+    path.join(bundle.bundleRoot, "server.mjs"),
+    'console.log(JSON.stringify({url:"https://genomes.example/v1",token:"synthetic-token"}));',
+  );
   assert.equal(await bundle.startServer().address(), undefined);
 });
 
 test("#1173: job credentials and sample parameters never reach a non-loopback URL", async (t) => {
-  t.mock.method(globalThis, "fetch", () => { throw new Error("unexpected network request"); });
-  for (const url of ["https://genomes.example/v1", "http://localhost:8080/v1", "http://0.0.0.0:8080/v1"]) {
-    const result = await startJob({ url, token: "synthetic-token" }, randomUUID(), "quick", { input: "/private/sample.bam" });
+  t.mock.method(globalThis, "fetch", () => {
+    throw new Error("unexpected network request");
+  });
+  for (const url of [
+    "https://genomes.example/v1",
+    "http://localhost:8080/v1",
+    "http://0.0.0.0:8080/v1",
+  ]) {
+    const result = await startJob(
+      { url, token: "synthetic-token" },
+      randomUUID(),
+      "quick",
+      { input: "/private/sample.bam" },
+    );
     assert.equal(result.kind, "rejected");
     assert.match(result.reason, /loopback/);
   }
@@ -343,9 +501,13 @@ test("#1173: redirects cannot forward a local job's sample parameters to another
     response.end();
   });
   await new Promise((resolve) => sink.listen(0, "127.0.0.1", resolve));
-  const redirect = createServer((_request, response) => response.writeHead(307, {
-    location: `http://127.0.0.1:${sink.address().port}/unapproved`,
-  }).end());
+  const redirect = createServer((_request, response) =>
+    response
+      .writeHead(307, {
+        location: `http://127.0.0.1:${sink.address().port}/unapproved`,
+      })
+      .end(),
+  );
   await new Promise((resolve) => redirect.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     for (const server of [redirect, sink]) {
@@ -354,8 +516,13 @@ test("#1173: redirects cannot forward a local job's sample parameters to another
     }
   });
   const result = await startJob(
-    { url: `http://127.0.0.1:${redirect.address().port}/v1`, token: "synthetic-token" },
-    randomUUID(), "quick", { input: "/private/sample.bam" },
+    {
+      url: `http://127.0.0.1:${redirect.address().port}/v1`,
+      token: "synthetic-token",
+    },
+    randomUUID(),
+    "quick",
+    { input: "/private/sample.bam" },
   );
   assert.equal(result.kind, "indeterminate");
   assert.equal(unwantedRequests, 0);
@@ -365,24 +532,59 @@ function action(operation, parameters = {}) {
   return {
     id: "coverage",
     title: "Coverage",
-    command: { executable: process.execPath, arguments: ["-e", "require('node:fs').appendFileSync('executions', 'direct\\n'); console.log('ran the command')"] },
+    command: {
+      executable: process.execPath,
+      arguments: [
+        "-e",
+        "require('node:fs').appendFileSync('executions', 'direct\\n'); console.log('ran the command')",
+      ],
+    },
     serverOperation: { operation, parameters },
   };
 }
 
-async function run(bundle, spec, jobServer, signal, resultSpec, onEvent, registerStop) {
+async function run(
+  bundle,
+  spec,
+  jobServer,
+  signal,
+  resultSpec,
+  onEvent,
+  registerStop,
+) {
   const events = [];
   const context = { fieldValues: { bam: "/data/sample.bam", ref: "" } };
-  const result = await runActionPreferringServer(spec, context, signal, bundle.bundleRoot, bundle.manager.runProcess, jobServer, (event) => {
-    events.push(event);
-    onEvent?.(event);
-  }, resultSpec, registerStop);
-  return { result, events, output: events.filter((event) => event.type === "output").map((event) => event.text).join("") };
+  const result = await runActionPreferringServer(
+    spec,
+    context,
+    signal,
+    bundle.bundleRoot,
+    bundle.manager.runProcess,
+    jobServer,
+    (event) => {
+      events.push(event);
+      onEvent?.(event);
+    },
+    resultSpec,
+    registerStop,
+  );
+  return {
+    result,
+    events,
+    output: events
+      .filter((event) => event.type === "output")
+      .map((event) => event.text)
+      .join(""),
+  };
 }
 
 test("an action with a serverOperation runs as a job, with its progress in the output", async (t) => {
   const bundle = await withBundle(t);
-  const { result, events, output } = await run(bundle, action("quick", { input: "{{bam}}", ref: "{{ref}}", bins: true }), bundle.startServer());
+  const { result, events, output } = await run(
+    bundle,
+    action("quick", { input: "{{bam}}", ref: "{{ref}}", bins: true }),
+    bundle.startServer(),
+  );
 
   assert.equal(result.exitCode, 0);
   assert.ok(events.some((event) => event.type === "start"));
@@ -398,12 +600,23 @@ test("#1591 a running CLI job server applies a changed network mode to the next 
   const bundle = await withBundle(t);
   const script = path.join(bundle.bundleRoot, "run-wgsextract.sh");
   await writeFile(script, 'exec "$@"\n');
-  await writeFile(path.join(bundle.bundleRoot, "run-wgsextract.ps1"), "$node, $rest = $args\n& $node @rest\nexit $LASTEXITCODE\n");
+  await writeFile(
+    path.join(bundle.bundleRoot, "run-wgsextract.ps1"),
+    "$node, $rest = $args\n& $node @rest\nexit $LASTEXITCODE\n",
+  );
   let mode = "full";
-  const jobServer = createJobServer({
-    command: { executable: script, arguments: [process.execPath, "{{bundleRoot}}/server.mjs"] },
-    startupTimeoutSeconds: 10,
-  }, bundle.bundleRoot, bundle.manager.runProcess, async () => mode);
+  const jobServer = createJobServer(
+    {
+      command: {
+        executable: script,
+        arguments: [process.execPath, "{{bundleRoot}}/server.mjs"],
+      },
+      startupTimeoutSeconds: 10,
+    },
+    bundle.bundleRoot,
+    bundle.manager.runProcess,
+    async () => mode,
+  );
   const first = await run(bundle, action("quick", {}), jobServer);
   const address = await jobServer.address();
   mode = "low";
@@ -417,23 +630,50 @@ test("#1591 a running CLI job server applies a changed network mode to the next 
 test("an action with resultCard asks the job server for the job's card; others don't", async (t) => {
   const bundle = await withBundle(t);
   const jobServer = bundle.startServer();
-  const plain = await run(bundle, action("quick", { input: "{{bam}}" }), jobServer);
-  const carded = await run(bundle, { ...action("quick", { input: "{{bam}}" }), resultCard: true }, jobServer);
+  const plain = await run(
+    bundle,
+    action("quick", { input: "{{bam}}" }),
+    jobServer,
+  );
+  const carded = await run(
+    bundle,
+    { ...action("quick", { input: "{{bam}}" }), resultCard: true },
+    jobServer,
+  );
 
   assert.doesNotMatch(plain.output, /query/);
-  assert.match(carded.output, /params \{"input":"\/data\/sample\.bam"\} query \?card=1/);
+  assert.match(
+    carded.output,
+    /params \{"input":"\/data\/sample\.bam"\} query \?card=1/,
+  );
 });
 
 test("a job's result document is read from its record, which wgsextract serve sends without its schema", async (t) => {
   const bundle = await withBundle(t);
-  const resultSpec = { format: "wgsextract.result/1", executables: [process.execPath] };
+  const resultSpec = {
+    format: "wgsextract.result/1",
+    executables: [process.execPath],
+  };
   const jobServer = bundle.startServer();
 
-  const declared = await run(bundle, action("quick"), jobServer, undefined, resultSpec);
+  const declared = await run(
+    bundle,
+    action("quick"),
+    jobServer,
+    undefined,
+    resultSpec,
+  );
   const undeclared = await run(bundle, action("quick"), jobServer);
 
   assert.equal(declared.result.resultDocument.status, "ok");
-  assert.deepEqual(declared.result.resultDocument.outputs.map((output) => [output.role, output.path, output.sizeBytes]), [["coverage", "/data/sample.bam.cov.csv", 12]]);
+  assert.deepEqual(
+    declared.result.resultDocument.outputs.map((output) => [
+      output.role,
+      output.path,
+      output.sizeBytes,
+    ]),
+    [["coverage", "/data/sample.bam.cov.csv", 12]],
+  );
   assert.deepEqual(declared.result.resultDocument.warnings, []);
   assert.equal(declared.events.at(-1).result.resultDocument.status, "ok");
   assert.equal(undeclared.result.resultDocument, undefined);
@@ -441,7 +681,11 @@ test("a job's result document is read from its record, which wgsextract serve se
 
 test("a job's result keeps the end of a large log, and streams all of it", async (t) => {
   const bundle = await withBundle(t);
-  const { result, output } = await run(bundle, action("noisy"), bundle.startServer());
+  const { result, output } = await run(
+    bundle,
+    action("noisy"),
+    bundle.startServer(),
+  );
 
   assert.equal(result.exitCode, 0);
   assert.ok(output.length > 2 * 1024 * 1024);
@@ -450,61 +694,117 @@ test("a job's result keeps the end of a large log, and streams all of it", async
   assert.match(result.stdout, /last line\n$/);
 });
 
-for (const fault of ["malformed", "missing", "lost", "gateway-error", "unconfirmed"]) {
+for (const fault of [
+  "malformed",
+  "missing",
+  "lost",
+  "gateway-error",
+  "unconfirmed",
+]) {
   test(`#1235: an accepted job runs once when the submission reply is ${fault}`, async (t) => {
     const bundle = await withBundle(t);
     const running = run(bundle, action(fault), bundle.startServer());
     if (fault === "unconfirmed") {
-      await assert.rejects(running, (error) => typeof error.jobID === "string" && error.message.includes(error.jobID));
+      await assert.rejects(
+        running,
+        (error) =>
+          typeof error.jobID === "string" &&
+          error.message.includes(error.jobID),
+      );
     } else {
       const { result, output } = await running;
       assert.equal(result.exitCode, 0);
       assert.match(output, /\[job\] succeeded/);
     }
-    assert.equal(await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"), "server\n");
+    assert.equal(
+      await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"),
+      "server\n",
+    );
   });
 }
 
 test("#1235: a successful submission with a server-assigned ID still follows the job", async (t) => {
   const bundle = await withBundle(t);
-  const { result, output } = await run(bundle, action("quick"), bundle.startServer(["{{bundleRoot}}/server.mjs", "--server-ids"]));
+  const { result, output } = await run(
+    bundle,
+    action("quick"),
+    bundle.startServer(["{{bundleRoot}}/server.mjs", "--server-ids"]),
+  );
   assert.equal(result.exitCode, 0);
   assert.match(output, /\[job\] succeeded/);
-  assert.equal(await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"), "server\n");
+  assert.equal(
+    await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"),
+    "server\n",
+  );
 });
 
 test("#1235: an older server's lost reply does not report a fictitious recovery ID or rerun the command", async (t) => {
   const bundle = await withBundle(t);
-  const jobServer = bundle.startServer(["{{bundleRoot}}/server.mjs", "--server-ids"]);
-  await assert.rejects(run(bundle, action("lost"), jobServer), (error) => error.jobID === null);
-  assert.equal(await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"), "server\n");
+  const jobServer = bundle.startServer([
+    "{{bundleRoot}}/server.mjs",
+    "--server-ids",
+  ]);
+  await assert.rejects(
+    run(bundle, action("lost"), jobServer),
+    (error) => error.jobID === null,
+  );
+  assert.equal(
+    await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"),
+    "server\n",
+  );
 });
 
 test("cancelling a server action cancels its job", async (t) => {
   const bundle = await withBundle(t);
   const jobServer = bundle.startServer();
   const controller = new AbortController();
-  const running = run(bundle, action("slow"), jobServer, controller.signal, undefined, (event) => {
-    if (event.type === "start") controller.abort();
-  });
+  const running = run(
+    bundle,
+    action("slow"),
+    jobServer,
+    controller.signal,
+    undefined,
+    (event) => {
+      if (event.type === "start") controller.abort();
+    },
+  );
 
   await assert.rejects(running, /Process cancelled\./);
   const address = await jobServer.address();
-  const { jobs } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
-  assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
+  const { jobs } = await (
+    await fetch(`${address.url}/jobs`, {
+      headers: { authorization: `Bearer ${address.token}` },
+    })
+  ).json();
+  assert.deepEqual(
+    jobs.map((job) => job.status),
+    ["cancelled"],
+  );
 });
 
 test("#1970: a late Stop and missing final log don't override a confirmed success", async (t) => {
   const bundle = await withBundle(t);
   const fetchJob = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (new URL(url).pathname.endsWith("/log")) throw new TypeError("log connection failed");
+    if (new URL(url).pathname.endsWith("/log"))
+      throw new TypeError("log connection failed");
     return fetchJob(url, options);
   });
   let stop, stopResult;
-  const { result, output } = await run(bundle, action("quick"), bundle.startServer(), undefined, undefined, (event) => {
-    if (event.type === "output" && event.text.includes("[job] succeeded")) stopResult = stop();
-  }, (handler) => { stop = handler; });
+  const { result, output } = await run(
+    bundle,
+    action("quick"),
+    bundle.startServer(),
+    undefined,
+    undefined,
+    (event) => {
+      if (event.type === "output" && event.text.includes("[job] succeeded"))
+        stopResult = stop();
+    },
+    (handler) => {
+      stop = handler;
+    },
+  );
   await stopResult;
   assert.equal(result.exitCode, 0);
   assert.match(output, /\[job\] succeeded/);
@@ -522,7 +822,15 @@ test("#1970: a rejected Stop does not drop the running job and can be retried", 
     return fetchJob(url, options);
   });
   const ready = Promise.withResolvers();
-  const running = run(bundle, action("slow"), bundle.startServer(), undefined, undefined, undefined, ready.resolve);
+  const running = run(
+    bundle,
+    action("slow"),
+    bundle.startServer(),
+    undefined,
+    undefined,
+    undefined,
+    ready.resolve,
+  );
   const stop = await ready.promise;
   await assert.rejects(stop(), /HTTP 500/);
   await stop();
@@ -531,16 +839,34 @@ test("#1970: a rejected Stop does not drop the running job and can be retried", 
 
 test("#1970: an accepted Stop that stalls is bounded and keeps the server recovery ID", async (t) => {
   const bundle = await withBundle(t);
-  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--stall-cancel"]);
+  const server = bundle.startServer([
+    "{{bundleRoot}}/server.mjs",
+    "--stall-cancel",
+  ]);
   const ready = Promise.withResolvers();
   const started = Promise.withResolvers();
-  const running = run(bundle, action("slow"), server, undefined, undefined, (event) => {
-    if (event.type === "output" && event.text.includes("[job] running")) started.resolve();
-  }, ready.resolve);
+  const running = run(
+    bundle,
+    action("slow"),
+    server,
+    undefined,
+    undefined,
+    (event) => {
+      if (event.type === "output" && event.text.includes("[job] running"))
+        started.resolve();
+    },
+    ready.resolve,
+  );
   const stop = await ready.promise;
   await started.promise;
   const address = await server.address();
-  const { jobs: [job] } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
+  const {
+    jobs: [job],
+  } = await (
+    await fetch(`${address.url}/jobs`, {
+      headers: { authorization: `Bearer ${address.token}` },
+    })
+  ).json();
   const outcome = assert.rejects(running, (error) => error.jobID === job.id);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
@@ -554,25 +880,51 @@ test("#1970: an accepted Stop that stalls is bounded and keeps the server recove
 
 test("#1711: busy event streams and transient poll failures keep following the original job", async (t) => {
   const bundle = await withBundle(t);
-  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--events-busy", "--drop-job-reads"]);
+  const server = bundle.startServer([
+    "{{bundleRoot}}/server.mjs",
+    "--events-busy",
+    "--drop-job-reads",
+  ]);
   const { result, output } = await run(bundle, action("quick"), server);
   assert.equal(result.exitCode, 0);
   assert.match(output, /\[progress\] reading: chr1 \(50%\)/);
   assert.match(output, /\[job\] succeeded/);
-  assert.equal(await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"), "server\n");
+  assert.equal(
+    await readFile(path.join(bundle.bundleRoot, "executions"), "utf8"),
+    "server\n",
+  );
 });
 
 test("#1711: cancelling an action while polling still cancels its job", async (t) => {
   const bundle = await withBundle(t);
-  const server = bundle.startServer(["{{bundleRoot}}/server.mjs", "--events-busy", "--drop-cancel"]);
+  const server = bundle.startServer([
+    "{{bundleRoot}}/server.mjs",
+    "--events-busy",
+    "--drop-cancel",
+  ]);
   const controller = new AbortController();
-  const running = run(bundle, action("slow"), server, controller.signal, undefined, (event) => {
-    if (event.type === "output" && event.text.includes("[job] running")) controller.abort();
-  });
+  const running = run(
+    bundle,
+    action("slow"),
+    server,
+    controller.signal,
+    undefined,
+    (event) => {
+      if (event.type === "output" && event.text.includes("[job] running"))
+        controller.abort();
+    },
+  );
   await assert.rejects(running, /Process cancelled\./);
   const address = await server.address();
-  const { jobs } = await (await fetch(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
-  assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
+  const { jobs } = await (
+    await fetch(`${address.url}/jobs`, {
+      headers: { authorization: `Bearer ${address.token}` },
+    })
+  ).json();
+  assert.deepEqual(
+    jobs.map((job) => job.status),
+    ["cancelled"],
+  );
 });
 
 test("#1235: a recovered job is cancelled even when the action stream has already closed", async (t) => {
@@ -585,17 +937,38 @@ test("#1235: a recovered job is cancelled even when the action stream has alread
     if (options?.method === "POST") controller.abort();
     return response;
   });
-  await assert.rejects(run(bundle, action("cancel-recovered"), jobServer, controller.signal, undefined, (event) => {
-    assert.notEqual(event.type, "start");
-  }), /Process cancelled/);
+  await assert.rejects(
+    run(
+      bundle,
+      action("cancel-recovered"),
+      jobServer,
+      controller.signal,
+      undefined,
+      (event) => {
+        assert.notEqual(event.type, "start");
+      },
+    ),
+    /Process cancelled/,
+  );
   const address = await jobServer.address();
-  const { jobs } = await (await fetchJob(`${address.url}/jobs`, { headers: { authorization: `Bearer ${address.token}` } })).json();
-  assert.deepEqual(jobs.map((job) => job.status), ["cancelled"]);
+  const { jobs } = await (
+    await fetchJob(`${address.url}/jobs`, {
+      headers: { authorization: `Bearer ${address.token}` },
+    })
+  ).json();
+  assert.deepEqual(
+    jobs.map((job) => job.status),
+    ["cancelled"],
+  );
 });
 
 test("an action runs its command when the job server refuses the job", async (t) => {
   const bundle = await withBundle(t);
-  const { result, output } = await run(bundle, action("refused"), bundle.startServer());
+  const { result, output } = await run(
+    bundle,
+    action("refused"),
+    bundle.startServer(),
+  );
 
   assert.equal(result.exitCode, 0);
   assert.match(output, /ran the command/);
@@ -603,7 +976,11 @@ test("an action runs its command when the job server refuses the job", async (t)
 
 test("an action runs its command when the job server can't start", async (t) => {
   const bundle = await withBundle(t);
-  const { result, output } = await run(bundle, action("quick"), bundle.startServer(["-e", "process.exit(3)"]));
+  const { result, output } = await run(
+    bundle,
+    action("quick"),
+    bundle.startServer(["-e", "process.exit(3)"]),
+  );
 
   assert.equal(result.exitCode, 0);
   assert.match(output, /ran the command/);
@@ -611,13 +988,22 @@ test("an action runs its command when the job server can't start", async (t) => 
 
 test("a job server refusing to start is reported as such, and the action runs its command", async (t) => {
   const bundle = await withBundle(t);
-  const warn = t.mock.method(console, "warn", () => { });
-  const { result, output } = await run(bundle, action("quick"), bundle.startServer(["{{bundleRoot}}/server.mjs", "--refuse"]));
+  const warn = t.mock.method(console, "warn", () => {});
+  const { result, output } = await run(
+    bundle,
+    action("quick"),
+    bundle.startServer(["{{bundleRoot}}/server.mjs", "--refuse"]),
+  );
 
   assert.equal(result.exitCode, 0);
   assert.match(output, /ran the command/);
   const warnings = warn.mock.calls.map((call) => String(call.arguments[0]));
-  assert.ok(warnings.some((text) => /refused to start: Another server is using the state folder/.test(text)), warnings.join("\n"));
+  assert.ok(
+    warnings.some((text) =>
+      /refused to start: Another server is using the state folder/.test(text),
+    ),
+    warnings.join("\n"),
+  );
 });
 
 // #523 review: a server outliving a hard-killed app kept its state locked, so later ones couldn't start.
@@ -630,11 +1016,16 @@ test("a job server given {{appPid}} exits when the app is killed", async (t) => 
     const server = createJobServer({ command: { executable: process.execPath, arguments: ["{{bundleRoot}}/server.mjs", "--parent-pid", "{{appPid}}"] } }, process.cwd(), runProcess);
     console.log((await server.address()) ? "ready" : "unavailable");
   `;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", app], { cwd: bundle.bundleRoot, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["--input-type=module", "-e", app], {
+    cwd: bundle.bundleRoot,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   t.after(() => child.kill("SIGKILL"));
   const [line] = await once(child.stdout, "data");
   assert.equal(String(line).trim(), "ready");
-  const serverPid = Number(await readFile(path.join(bundle.bundleRoot, "server.pid"), "utf8"));
+  const serverPid = Number(
+    await readFile(path.join(bundle.bundleRoot, "server.pid"), "utf8"),
+  );
   assert.ok(isAlive(serverPid));
 
   child.kill("SIGKILL");
@@ -649,8 +1040,7 @@ function isAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  }
-  catch {
+  } catch {
     return false;
   }
 }
@@ -662,11 +1052,332 @@ test("#1459: the next job succeeds on a new server immediately after terminate-a
   assert.ok(first);
   await bundle.manager.terminateAllProcesses();
 
-  const { result, events, output } = await run(bundle, action("quick"), jobServer);
+  const { result, events, output } = await run(
+    bundle,
+    action("quick"),
+    jobServer,
+  );
   assert.equal(result.exitCode, 0);
   assert.match(output, /\[job\] succeeded/);
-  assert.equal(events.filter((event) => event.type === "submission-pending").length, 1, "no retry against a stale address");
+  assert.equal(
+    events.filter((event) => event.type === "submission-pending").length,
+    1,
+    "no retry against a stale address",
+  );
   const replacement = await jobServer.address();
   assert.ok(replacement);
   assert.notEqual(replacement.token, first.token);
+});
+
+// POSIX-only: Windows stops the tree with `taskkill /T /F`, so the fixture's SIGTERM
+// handler never runs to release its lock file.
+test(
+  "#2197: stop awaits a slow-exiting server before starting a replacement with exclusive lock",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const bundleRoot = await mkdtemp(
+      path.join(tmpdir(), "wgsextract-gui-slow-stop-"),
+    );
+    const manager = createProcessManager({
+      maxOutputBytes: 65_536,
+      maxErrorBytes: 65_536,
+      terminationGraceMs: 250,
+    });
+    t.after(async () => {
+      await manager.terminateAllProcesses();
+      await rm(bundleRoot, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
+    });
+    const lockedServer = String.raw`
+    import { randomUUID } from "node:crypto";
+    import { closeSync, openSync, unlinkSync, writeFileSync } from "node:fs";
+    import { createServer } from "node:http";
+    const lockFile = "jobs.lock";
+    let fd;
+    try {
+      fd = openSync(lockFile, "wx");
+    } catch {
+      console.log(JSON.stringify({ error: { message: "jobs directory lock held" } }));
+      process.exit(1);
+    }
+    writeFileSync("server.pid", String(process.pid));
+    const release = () => {
+      try { closeSync(fd); } catch {}
+      try { unlinkSync(lockFile); } catch {}
+    };
+    if (process.argv.includes("--slow-exit")) {
+      process.on("SIGTERM", () => {
+        setTimeout(() => { release(); process.exit(0); }, 200);
+      });
+    } else if (process.argv.includes("--ignore-term")) {
+      process.on("SIGTERM", () => {});
+    } else {
+      process.on("SIGTERM", () => { release(); process.exit(0); });
+    }
+    const server = createServer((_req, res) => res.writeHead(200).end("{}"));
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + "/v1", token: randomUUID() }));
+    });
+  `;
+    await writeFile(path.join(bundleRoot, "locked.mjs"), lockedServer);
+
+    const slowServer = createJobServer(
+      {
+        command: {
+          executable: process.execPath,
+          arguments: ["{{bundleRoot}}/locked.mjs", "--slow-exit"],
+        },
+        startupTimeoutSeconds: 10,
+      },
+      bundleRoot,
+      manager.runProcess,
+    );
+    const first = await slowServer.address();
+    assert.ok(first);
+    const firstPid = Number(
+      await readFile(path.join(bundleRoot, "server.pid"), "utf8"),
+    );
+    assert.equal(isAlive(firstPid), true);
+
+    // Request a replacement concurrently while stop() is still awaiting the slow exit.
+    const stopPromise = slowServer.stop(first);
+    const replacementPromise = slowServer.address();
+    await stopPromise;
+    assert.equal(
+      isAlive(firstPid),
+      false,
+      "stop() must not resolve before the old server exits",
+    );
+    const replacement = await replacementPromise;
+    assert.ok(
+      replacement,
+      "replacement must acquire the exclusive lock cleanly after the old server exits",
+    );
+    assert.notEqual(replacement.token, first.token);
+    await slowServer.stop(replacement);
+
+    if (process.platform !== "win32") {
+      const stubborn = createJobServer(
+        {
+          command: {
+            executable: process.execPath,
+            arguments: ["{{bundleRoot}}/locked.mjs", "--ignore-term"],
+          },
+          startupTimeoutSeconds: 10,
+        },
+        bundleRoot,
+        manager.runProcess,
+      );
+      const stubbornAddr = await stubborn.address();
+      assert.ok(stubbornAddr);
+      const stubbornPid = Number(
+        await readFile(path.join(bundleRoot, "server.pid"), "utf8"),
+      );
+      assert.equal(isAlive(stubbornPid), true);
+      await stubborn.stop(stubbornAddr);
+      assert.equal(
+        isAlive(stubbornPid),
+        false,
+        "stop() escalates a SIGTERM-ignoring server to SIGKILL",
+      );
+    }
+  },
+);
+
+test("#2197: stop rejects when a hung process never exits and blocks restarts until it exits", async (t) => {
+  const bundleRoot = await mkdtemp(
+    path.join(tmpdir(), "wgsextract-gui-hung-stop-"),
+  );
+  t.after(() => rm(bundleRoot, { recursive: true, force: true }));
+  let aborted = false;
+  let spawnCount = 0;
+  let releaseFirst;
+  let releaseSecond;
+  const hungRunProcess = (_exec, _args, options) => {
+    spawnCount += 1;
+    const generation = spawnCount;
+    return new Promise((resolve) => {
+      if (generation === 1) {
+        releaseFirst = () =>
+          resolve({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+        options.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+          },
+          { once: true },
+        );
+      } else {
+        releaseSecond = () =>
+          resolve({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+        options.signal?.addEventListener("abort", () => releaseSecond(), {
+          once: true,
+        });
+      }
+      queueMicrotask(() => {
+        options.onStdout?.(
+          JSON.stringify({
+            url: `http://127.0.0.1:${41233 + generation}/v1`,
+            token: `hung-token-${generation}`,
+          }) + "\n",
+        );
+      });
+    });
+  };
+  const server = createJobServer(
+    {
+      command: { executable: process.execPath, arguments: ["-e", ""] },
+      startupTimeoutSeconds: 5,
+    },
+    bundleRoot,
+    hungRunProcess,
+    undefined,
+    { stopTimeoutMs: 80 },
+  );
+  const addr = await server.address();
+  assert.equal(addr?.token, "hung-token-1");
+  assert.equal(spawnCount, 1);
+
+  await assert.rejects(
+    server.stop(addr),
+    /Timed out waiting for job server to stop/,
+  );
+  assert.equal(aborted, true);
+  assert.equal(server.activeAddress(), undefined);
+
+  // While the first server has not exited, neither address() nor another stop() starts a second server.
+  await assert.rejects(
+    server.address(),
+    (error) =>
+      error.status === 503 &&
+      error.code === "job_server_stopping" &&
+      /Job server is still stopping/.test(error.message),
+  );
+  assert.equal(
+    spawnCount,
+    1,
+    "must not start a second server before the first process exits",
+  );
+
+  await assert.rejects(
+    server.stop(),
+    (error) =>
+      error.status === 503 &&
+      error.code === "job_server_stopping" &&
+      /Job server is still stopping/.test(error.message),
+  );
+  assert.equal(
+    spawnCount,
+    1,
+    "retrying stop must keep the startup barrier while the first process is alive",
+  );
+
+  // Once the first server finally exits, a replacement starts cleanly.
+  releaseFirst();
+  await server.stop();
+  const replacement = await server.address();
+  assert.equal(replacement?.token, "hung-token-2");
+  assert.equal(spawnCount, 2);
+  await server.stop(replacement);
+});
+
+test("#2197: job server stop fails and blocks restart when process-tree termination fails while child stays alive", async (t) => {
+  const bundleRoot = await mkdtemp(
+    path.join(tmpdir(), "wgsextract-gui-kill-fail-"),
+  );
+  let failKill = true;
+  const manager = createProcessManager({
+    maxOutputBytes: 65_536,
+    maxErrorBytes: 65_536,
+    terminateTree: async (pid) => {
+      if (failKill) throw new Error("simulated tree kill failure");
+      try {
+        process.kill(pid, process.platform === "win32" ? undefined : "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    },
+  });
+  let firstPid;
+  t.after(async () => {
+    failKill = false;
+    if (firstPid != null && isAlive(firstPid)) {
+      try {
+        process.kill(
+          firstPid,
+          process.platform === "win32" ? undefined : "SIGKILL",
+        );
+      } catch {
+        // Already exited.
+      }
+    }
+    await manager.terminateAllProcesses().catch(() => undefined);
+    await rm(bundleRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 200,
+    });
+  });
+
+  await writeFile(
+    path.join(bundleRoot, "stubborn.mjs"),
+    String.raw`
+    import { randomUUID } from "node:crypto";
+    import { writeFileSync } from "node:fs";
+    import { createServer } from "node:http";
+    writeFileSync("server.pid", String(process.pid));
+    const server = createServer((_req, res) => res.writeHead(200).end("{}"));
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + "/v1", token: randomUUID() }));
+    });
+  `,
+  );
+
+  const server = createJobServer(
+    {
+      command: {
+        executable: process.execPath,
+        arguments: ["{{bundleRoot}}/stubborn.mjs"],
+      },
+      startupTimeoutSeconds: 10,
+    },
+    bundleRoot,
+    manager.runProcess,
+    undefined,
+    { stopTimeoutMs: 120 },
+  );
+  const first = await server.address();
+  assert.ok(first);
+  firstPid = Number(
+    await readFile(path.join(bundleRoot, "server.pid"), "utf8"),
+  );
+  assert.equal(isAlive(firstPid), true);
+
+  // Even though runProcess rejects with "Process cancelled." after terminateTree fails,
+  // stop() must wait on confirmed exit, time out, and keep blocking replacements.
+  await assert.rejects(
+    server.stop(first),
+    /Timed out waiting for job server to stop/,
+  );
+  assert.equal(isAlive(firstPid), true);
+  await assert.rejects(server.address(), /Job server is still stopping/);
+  assert.equal(
+    Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8")),
+    firstPid,
+    "no second server spawned",
+  );
+
+  // Once the first child actually exits, the barrier clears and a replacement starts cleanly.
+  failKill = false;
+  process.kill(firstPid, process.platform === "win32" ? undefined : "SIGKILL");
+  await server.stop();
+  const replacement = await server.address();
+  assert.ok(replacement);
+  assert.notEqual(replacement.token, first.token);
+  await server.stop(replacement);
 });

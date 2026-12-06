@@ -176,6 +176,16 @@ end) as its `locus` ID.
   clipped reads suggest an expansion. The personal report reads this
   manifest without running a caller.
 
+### Y-STR concordance
+
+When `lineage y-str` runs with `--compare FTDNA_CSV`, the manifest adds input
+role `ystr_compare_csv`, output roles `ystr_concordance_tsv` and
+`ystr_concordance_json`, headline metrics (`compare_lab_markers`,
+`compare_called`, `compare_matched`, `compare_off_by`, `compare_mismatched`,
+`compare_not_called`, `compare_agreement_called`, `compare_agreement_all_lab`,
+`compare_consistent_offsets`), and `details.comparison` (matching the
+concordance JSON's `source`, `lab_panel`, `summary` and `markers`).
+
 ### Fingerprints
 
 Inputs, outputs and the reference carry a `wgse-fp1:<sha256 hex>` fingerprint.

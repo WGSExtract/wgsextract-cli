@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { Check, ChevronLeft, File, Folder } from "@lucide/svelte";
   import { browse, sameBrowseFile, type BrowseEntry, type FolderListing } from "./library-edit.ts";
+  import AllowFolderShortcut from "./settings/AllowFolderShortcut.svelte";
   import { text } from "./strings.ts";
 
   let {
@@ -105,6 +106,7 @@
   {:else if !pending && !error}<p>{trail.length ? text.noBrowseEntries : text.noBrowseRoots}</p>{/if}
   {#if listing?.truncated}<p role="status">{text.browseTruncated}</p>{/if}
   {#if !folderMode || !trail.length}<p role="status">{text.addSelected(selected.length, limit)}</p>{/if}
+  <AllowFolderShortcut disabled={pending || locked} {signal} onAllowed={() => open([], true)} />
   <div class="library-actions">
     {#if selectable.length > (folderMode ? 0 : 1)}
       <button

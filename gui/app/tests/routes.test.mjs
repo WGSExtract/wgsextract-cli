@@ -1316,11 +1316,12 @@ test("#2009: the report bridge only opens the redacted draft after consent and n
   assert.deepEqual(opened, [draftURL.href]);
 });
 
-test("#1992: Next folder edits preserve other settings and announce that permissions still need a restart", async (t) => {
+test("#1992: Next folder edits preserve other settings and need no restart when the CLI is idle", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
-  const jobServer = { activeAddress: () => undefined };
-  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest, jobServer });
+  let stops = 0;
+  const jobServer = { activeAddress: () => undefined, stop: () => { stops += 1; } };
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
   const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
   const folder = path.join(tempRoot, "lab");
   const config = path.join(tempRoot, "config.toml");
@@ -1334,7 +1335,8 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   assert.equal((await change("add", folder, initial.allowedRoots)).status, 200);
   const added = await read();
   assert.deepEqual(added.allowedRoots, [await realpath(folder)]);
-  assert.equal(added.rootsRestartRequired, true);
+  assert.equal(added.rootsRestartRequired, false);
+  assert.equal(stops, 1);
   assert.equal((await change("remove", folder, initial.allowedRoots)).status, 409);
 
   const concurrency = (maximum) => apiFetch(baseURL, "/api/next/settings/save", {
@@ -1344,10 +1346,367 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   assert.equal((await concurrency(2)).status, 200);
   assert.equal((await change("remove", added.allowedRoots[0], added.allowedRoots)).status, 200);
   assert.deepEqual((await read()).allowedRoots, []);
+  assert.equal((await read()).rootsRestartRequired, false);
   assert.equal((await read()).values.server_max_jobs, 2);
   assert.match(await readFile(config, "utf8"), /threads = 8/);
-  context.jobServer = { activeAddress: () => undefined };
+});
+
+test("#2197: allowed-roots restarts an idle job server immediately and defers while a job is active", async (t) => {
+  const cliToken = "live-roots-cli-token";
+  let listedJobs = [{ id: "done-1", status: "succeeded" }];
+  let failJobs = false;
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.setHeader("content-type", "application/json");
+    if (request.method === "GET" && request.url === "/v1/jobs") {
+      if (failJobs) return response.writeHead(500).end(JSON.stringify({ error: { message: "boom" } }));
+      return response.end(JSON.stringify({ jobs: listedJobs }));
+    }
+    return response.writeHead(404).end("{}");
+  });
+  t.after(() => upstream.close());
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const baseAddress = () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken });
+  let current = baseAddress();
+  const stopped = [];
+  let starts = 0;
+  const jobServer = {
+    activeAddress: () => current,
+    stop: (onlyAddress) => {
+      if (onlyAddress && current !== onlyAddress) return;
+      stopped.push(onlyAddress);
+      current = undefined;
+    },
+    address: async () => {
+      starts += 1;
+      current = baseAddress();
+      return current;
+    },
+  };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const folder = path.join(tempRoot, "genomes");
+  await mkdir(folder);
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const initial = await read();
+  const send = (payload) => apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { path: initial.path, target: initial.target, ...payload },
+  });
+
+  // Idle server (only terminal jobs): adding restarts immediately.
+  const firstAddress = current;
+  const addedResponse = await send({ action: "add", folder, expected: initial.allowedRoots });
+  assert.equal(addedResponse.status, 200);
+  const added = await addedResponse.json();
+  assert.deepEqual(added.allowedRoots, [await realpath(folder)]);
+  assert.equal(added.rootsRestartRequired, false);
+  assert.equal(stopped.length, 1);
+  assert.equal(stopped[0], firstAddress);
+  assert.equal(starts, 1);
+  assert.ok(current && current !== firstAddress);
+
+  // Idle server: removing also restarts immediately.
+  const secondAddress = current;
+  const removedResponse = await send({ action: "remove", folder: added.allowedRoots[0], expected: added.allowedRoots });
+  assert.equal(removedResponse.status, 200);
+  assert.equal((await removedResponse.json()).rootsRestartRequired, false);
+  assert.equal(stopped.length, 2);
+  assert.equal(stopped[1], secondAddress);
+  assert.equal(starts, 2);
+
+  // Active running job: change is saved, but restart is deferred without interrupting the job.
+  listedJobs = [{ id: "run-1", status: "running" }];
+  const deferredResponse = await send({ action: "add", folder, expected: [] });
+  assert.equal(deferredResponse.status, 200);
+  const deferred = await deferredResponse.json();
+  assert.deepEqual(deferred.allowedRoots, [await realpath(folder)]);
+  assert.equal(deferred.rootsRestartRequired, true);
+  assert.equal(stopped.length, 2);
+  assert.equal((await read()).rootsRestartRequired, true);
+
+  // Explicit apply while running or queued still defers without stopping the server.
+  assert.equal((await (await send({ action: "apply" })).json()).rootsRestartRequired, true);
+  listedJobs = [{ id: "q-1", status: "queued" }];
+  assert.equal((await (await send({ action: "apply" })).json()).rootsRestartRequired, true);
+  assert.equal(stopped.length, 2);
+
+  // Once jobs finish, apply restarts the server and clears rootsRestartRequired.
+  listedJobs = [{ id: "q-1", status: "succeeded" }];
+  const applied = await (await send({ action: "apply" })).json();
+  assert.equal(applied.rootsRestartRequired, false);
+  assert.equal(stopped.length, 3);
+  assert.equal(starts, 3);
   assert.equal((await read()).rootsRestartRequired, false);
+
+  // Fail closed when job status cannot be read: do not kill the running server.
+  failJobs = true;
+  const unknownResponse = await send({ action: "remove", folder: deferred.allowedRoots[0], expected: deferred.allowedRoots });
+  assert.equal(unknownResponse.status, 200);
+  assert.equal((await unknownResponse.json()).rootsRestartRequired, true);
+  assert.equal(stopped.length, 3);
+});
+
+test("#2197: remote/non-loopback requests cannot change allowed roots or invoke the native folder picker", async (t) => {
+  let stops = 0;
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined, stop: () => { stops += 1; } };
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, hostnames: ["review.test"], jobServer });
+  const folder = path.join(tempRoot, "remote-blocked");
+  await mkdir(folder);
+  const localSettings = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const remoteHost = `review.test:${new URL(baseURL).port}`;
+  const remotePost = (pathname, payload) => new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = httpRequest(baseURL, {
+      path: pathname,
+      method: "POST",
+      headers: {
+        host: remoteHost,
+        "x-gfc-token": apiToken,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(body),
+      },
+    }, async (response) => {
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        resolve({ status: response.statusCode, json: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+
+  const remoteSettings = await remotePost("/api/next/settings", {});
+  assert.equal(remoteSettings.status, 200);
+  assert.equal(remoteSettings.json.remote, true);
+
+  const remoteAdd = await remotePost("/api/next/settings/allowed-roots", {
+    action: "add",
+    folder,
+    expected: localSettings.allowedRoots,
+    path: localSettings.path,
+    target: localSettings.target,
+  });
+  assert.equal(remoteAdd.status, 403);
+  const remoteApply = await remotePost("/api/next/settings/allowed-roots", {
+    action: "apply",
+    path: localSettings.path,
+    target: localSettings.target,
+  });
+  assert.equal(remoteApply.status, 403);
+  const remotePick = await remotePost("/api/path/pick", { kind: "directory", title: "Add a folder" });
+  assert.equal(remotePick.status, 403);
+
+  assert.equal(stops, 0);
+  assert.deepEqual((await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json()).allowedRoots, []);
+});
+
+test("#2197: job admission gate serializes submissions against allowed-roots restarts", async (t) => {
+  const { withJobServerRestart, withJobSubmission } = await import("../dist/web/src/server/job-admission-gate.js");
+  let activeGeneration = 1;
+  let listedJobs = [];
+  let holdSubmission = undefined;
+  let submissionEntered = undefined;
+  let holdJobsCheck = undefined;
+  let jobsCheckEntered = undefined;
+  const submittedTo = [];
+
+  const startUpstream = async (generation, token) => {
+    const srv = createServer((request, response) => {
+      if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+      response.setHeader("content-type", "application/json");
+      if (request.method === "GET" && request.url === "/v1/jobs") {
+        jobsCheckEntered?.();
+        const respond = () => response.end(JSON.stringify({ jobs: listedJobs }));
+        if (holdJobsCheck) void holdJobsCheck.promise.then(respond);
+        else respond();
+        return;
+      }
+      if (request.method === "POST" && request.url === "/v1/ops/quick") {
+        submittedTo.push(generation);
+        submissionEntered?.();
+        const respond = () => {
+          listedJobs.push({ id: `job-gen-${generation}-${submittedTo.length}`, status: "running" });
+          response.writeHead(202).end(JSON.stringify({ id: listedJobs.at(-1).id, status: "running" }));
+        };
+        if (holdSubmission) void holdSubmission.promise.then(respond);
+        else respond();
+        return;
+      }
+      response.writeHead(404).end("{}");
+    });
+    t.after(() => srv.close());
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    return { url: `http://127.0.0.1:${srv.address().port}/v1`, token };
+  };
+
+  const gen1 = await startUpstream(1, "tok-gen-1");
+  const gen2 = await startUpstream(2, "tok-gen-2");
+  let current = gen1;
+  let stopCount = 0;
+  const jobServer = {
+    activeAddress: () => current,
+    stop: async (onlyAddress) => {
+      if (onlyAddress && current !== onlyAddress) return;
+      stopCount += 1;
+      current = undefined;
+    },
+    address: async () => {
+      if (!current) {
+        activeGeneration = 2;
+        current = gen2;
+      }
+      return current;
+    },
+  };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const folder = path.join(tempRoot, "raced-folder");
+  await mkdir(folder);
+  const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+
+  // Race A: a submission is already in flight when allowed-roots runs.
+  // The restart waits for the submission to finish, then checks /v1/jobs, sees the new job, and defers.
+  holdSubmission = Promise.withResolvers();
+  const inFlightEntered = Promise.withResolvers();
+  submissionEntered = inFlightEntered.resolve;
+  let jobsCheckedEarly = false;
+  jobsCheckEntered = () => { jobsCheckedEarly = true; };
+
+  const submitA = apiFetch(baseURL, "/v1/ops/quick", { body: { sample: "a" } });
+  await inFlightEntered.promise;
+  const rootsA = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { action: "add", folder, expected: initial.allowedRoots, path: initial.path, target: initial.target },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(jobsCheckedEarly, false, "idle check must not run while a submission is in flight");
+  holdSubmission.resolve();
+  holdSubmission = undefined;
+  submissionEntered = undefined;
+  jobsCheckEntered = undefined;
+
+  const [submitARes, rootsARes] = await Promise.all([submitA, rootsA]);
+  assert.equal(submitARes.status, 202);
+  assert.equal(rootsARes.status, 200);
+  assert.equal((await rootsARes.json()).rootsRestartRequired, true);
+  assert.equal(stopCount, 0, "server must not stop after an in-flight submission created a running job");
+  assert.deepEqual(submittedTo, [1]);
+
+  // Race B: restart holds the gate (mid idle-check) when a new submission arrives.
+  // The submission pauses until the restart finishes and then submits to the replacement server (gen 2).
+  listedJobs = [];
+  holdJobsCheck = Promise.withResolvers();
+  const checkEntered = Promise.withResolvers();
+  jobsCheckEntered = checkEntered.resolve;
+
+  const applyB = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { action: "apply", path: initial.path, target: initial.target },
+  });
+  await checkEntered.promise;
+  const submitB = apiFetch(baseURL, "/v1/ops/quick", { body: { sample: "b" } });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(submittedTo, [1], "submission must wait while restart holds the gate");
+  holdJobsCheck.resolve();
+  holdJobsCheck = undefined;
+  jobsCheckEntered = undefined;
+
+  const [applyBRes, submitBRes] = await Promise.all([applyB, submitB]);
+  assert.equal(applyBRes.status, 200);
+  assert.equal((await applyBRes.json()).rootsRestartRequired, false);
+  assert.equal(submitBRes.status, 202);
+  assert.equal(stopCount, 1);
+  assert.equal(activeGeneration, 2);
+  assert.deepEqual(submittedTo, [1, 2], "waiting submission must land on the replacement server");
+
+  // Race C: if a restart exceeds the submission wait bound, the submission gets a clear 503.
+  const holdGate = Promise.withResolvers();
+  const gateEntered = Promise.withResolvers();
+  const restartHold = withJobServerRestart(jobServer, async () => {
+    gateEntered.resolve();
+    await holdGate.promise;
+  });
+  await gateEntered.promise;
+  await assert.rejects(
+    withJobSubmission(jobServer, async () => "never", { waitMs: 40 }),
+    (error) => error.status === 503 && error.code === "job_server_restarting" && /Applying folder permissions/.test(error.message),
+  );
+  holdGate.resolve();
+  await restartHold;
+});
+
+test("#2197: failed replacement start or stop timeout reports restart failure and keeps rootsRestartRequired set", async (t) => {
+  const cliToken = "fail-restart-token";
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.setHeader("content-type", "application/json");
+    if (request.method === "GET" && request.url === "/v1/jobs") return response.end(JSON.stringify({ jobs: [] }));
+    return response.writeHead(404).end("{}");
+  });
+  t.after(() => upstream.close());
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const freshAddress = () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken });
+  let current = freshAddress();
+  let nextAddressResult = undefined;
+  let stopError = undefined;
+  let addressCalls = 0;
+  const jobServer = {
+    activeAddress: () => current,
+    stop: async (onlyAddress) => {
+      if (onlyAddress && current !== onlyAddress) return;
+      if (stopError) throw stopError;
+      current = undefined;
+    },
+    address: async () => {
+      addressCalls += 1;
+      current = nextAddressResult;
+      return current;
+    },
+  };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const folder = path.join(tempRoot, "fail-restart-folder");
+  await mkdir(folder);
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const initial = await read();
+  const send = (payload) => apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { path: initial.path, target: initial.target, ...payload },
+  });
+
+  // Replacement returns undefined: folder is saved, but failure is reported explicitly and rootsRestartRequired stays set.
+  const failedAdd = await (await send({ action: "add", folder, expected: initial.allowedRoots })).json();
+  assert.deepEqual(failedAdd.allowedRoots, [await realpath(folder)]);
+  assert.equal(failedAdd.rootsRestartRequired, true);
+  assert.equal(failedAdd.rootsRestartFailed, true);
+  assert.equal(addressCalls, 1);
+  assert.equal((await read()).rootsRestartRequired, true);
+
+  // Retrying apply while replacement still fails does NOT clear rootsRestartRequired just because activeAddress() is undefined.
+  const failedApply = await (await send({ action: "apply" })).json();
+  assert.equal(failedApply.rootsRestartRequired, true);
+  assert.equal(failedApply.rootsRestartFailed, true);
+  assert.equal(addressCalls, 2);
+
+  // Once replacement can start, apply recovers and clears rootsRestartRequired.
+  nextAddressResult = freshAddress();
+  const recovered = await (await send({ action: "apply" })).json();
+  assert.equal(recovered.rootsRestartRequired, false);
+  assert.equal(recovered.rootsRestartFailed, undefined);
+  assert.equal(addressCalls, 3);
+
+  // Stop timeout: reports failure explicitly, keeps rootsRestartRequired set, and never calls address().
+  stopError = new Error("Timed out waiting for job server to stop");
+  const timedOut = await (await send({ action: "remove", folder: failedAdd.allowedRoots[0], expected: failedAdd.allowedRoots })).json();
+  assert.equal(timedOut.rootsRestartRequired, true);
+  assert.equal(timedOut.rootsRestartFailed, true);
+  assert.equal(addressCalls, 3, "must not start a colliding replacement after stop times out");
+  assert.equal((await read()).rootsRestartRequired, true);
 });
 
 test("#2101: Next Settings shows German job history labels for German Accept-Language", async (t) => {

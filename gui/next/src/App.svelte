@@ -123,7 +123,6 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(desktopSettings?.remote === true);
-  setDesktopLocation({ remote: () => remote, installed, network: () => desktopSettings?.network });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
@@ -221,6 +220,7 @@
     );
   }
 
+  setDesktopLocation({ installed, settings: () => desktopSettings, patchSettings: patchDesktop, jobs });
   const batch = createBatchRun(
     () => jobs.jobs,
     () => {
