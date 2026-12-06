@@ -100,7 +100,7 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(desktopSettings?.remote === true);
-  setDesktopLocation({ remote: () => remote, installed });
+  setDesktopLocation({ remote: () => remote, installed, network: () => desktopSettings?.network });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
@@ -333,14 +333,14 @@
   }
 
   const openViewer: OpenViewer = (entry, opener) => {
-    if (!installed || remote || viewerEntry) return;
+    if (!installed || remote || viewerEntry) return false;
     viewerScroll = main.scrollTop;
-    viewerOpener = opener;
-    viewerEntry = entry;
+    [viewerOpener, viewerEntry] = [opener, entry];
     void tick().then(() => {
       main.scrollTop = 0;
       viewerBack?.focus({ preventScroll: true });
     });
+    return true;
   };
 
   async function returnFromViewer() {
