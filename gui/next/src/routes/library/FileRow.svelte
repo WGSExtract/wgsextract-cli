@@ -20,6 +20,7 @@
     buildReference,
     coverageDepth,
     fileIssue,
+    fileUnverified,
     guidedFileHref,
     isAlignment,
     referenceHref,
@@ -73,10 +74,7 @@
   const reference = $derived(related.find((candidate) => candidate.ref && referenceIssue(candidate))?.ref);
   const assigned = $derived(assign && group.files.find((candidate) => candidate.selection));
   const folder = $derived(sourceFolder(file));
-  const unverified = $derived(
-    (isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
-      related.some(({ readiness }) => readiness?.variant_check_pending)
-  );
+  const unverified = $derived(related.some(fileUnverified));
   const status = $derived(
     building ? "being_made" : issue ? "needs_fix" : pending || unverified || file.tag === "FASTQ" ? "neutral" : "ready"
   );
