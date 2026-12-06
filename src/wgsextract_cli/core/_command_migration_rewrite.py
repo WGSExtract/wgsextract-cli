@@ -88,6 +88,19 @@ def _rewrite_command_field(
     return False
 
 
+def _rewrite_command_prefix(
+    value: str, renamed_commands: Mapping[str, str]
+) -> str | None:
+    prefix = "wgsextract " if value.startswith("wgsextract ") else ""
+    body = value[len(prefix) :]
+    for old, new in sorted(
+        renamed_commands.items(), key=lambda item: len(item[0]), reverse=True
+    ):
+        if body == old or (body.startswith(old) and body[len(old)].isspace()):
+            return f"{prefix}{new}{body[len(old) :]}"
+    return None
+
+
 def _rewrite_report_sections(
     sections: object, renamed_commands: Mapping[str, str]
 ) -> bool:
@@ -95,12 +108,29 @@ def _rewrite_report_sections(
         return False
     changed = False
     for section in sections.values():
-        sources = section.get("sources") if isinstance(section, dict) else None
+        if not isinstance(section, dict):
+            continue
+        sources = section.get("sources")
         if isinstance(sources, list):
             for source in sources:
                 if isinstance(source, dict) and _rewrite_command_field(
                     source, renamed_commands
                 ):
+                    changed = True
+        missing = section.get("missing")
+        if isinstance(missing, list):
+            for item in missing:
+                if not isinstance(item, dict):
+                    continue
+                command = item.get("command")
+                if (
+                    isinstance(command, str)
+                    and (
+                        rewritten := _rewrite_command_prefix(command, renamed_commands)
+                    )
+                    is not None
+                ):
+                    item["command"] = rewritten
                     changed = True
     return changed
 
@@ -297,6 +327,12 @@ def _atomic_rewrite_text(path: Path, text: str, *, mode: int | None = None) -> N
         raise
 
 
+def _is_excluded(path: Path, excluded: frozenset[Path]) -> bool:
+    return bool(excluded) and (
+        path in excluded or any(parent in excluded for parent in path.parents)
+    )
+
+
 def _resolve_root(
     root: Path, excluded: frozenset[Path], *, check_network: bool = True
 ) -> Path | None:
@@ -309,7 +345,7 @@ def _resolve_root(
         resolved = root.resolve(strict=True)
     except OSError:
         return None
-    return None if resolved in excluded else resolved
+    return None if _is_excluded(resolved, excluded) else resolved
 
 
 def _resolved_excludes(exclude_dirs: Sequence[Path]) -> frozenset[Path]:

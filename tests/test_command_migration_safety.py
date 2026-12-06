@@ -23,8 +23,11 @@ from wgsextract_cli.core.command_migration import (
     migrate_paths,
     migrate_workspace,
 )
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.personal_report import SCHEMA_ID as REPORT_SCHEMA
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
+from wgsextract_cli.server import job_record
 
 
 def _retired_for(current: str) -> str:
@@ -563,3 +566,307 @@ def test_sign_verify_skips_automatic_migration_and_protected_bundles_stay_intact
     assert custom_summary.rewritten == 0
     assert custom_summary.skipped == 1
     assert custom_manifest.read_bytes() == custom_bytes
+
+
+def test_explicit_job_file_path_respects_server_owner_lock_and_excludes_descendants(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit migration path inside ``state/server/jobs`` (or any other
+    excluded directory) must be rejected by ``_resolve_root`` so it cannot
+    bypass the server's ``owner.guard`` lock."""
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    retired_cmd = _retired_for("health hla")
+    retired_op = retired_cmd.replace(" ", "/")
+    job_file = jobs_dir / "job-live.json"
+    job_file.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.job/1",
+                "id": "job-live",
+                "op": retired_op,
+                "kind": "job",
+                "params": {},
+                "status": "succeeded",
+                "created": "2026-12-01T00:00:00+00:00",
+                "result": _manifest(retired_cmd),
+            }
+        ),
+        encoding="utf-8",
+    )
+    job_orig_bytes = job_file.read_bytes()
+
+    temp_dir = tmp_path / "tmp_excluded"
+    nested_temp_manifest = temp_dir / "sub" / "temp.manifest.json"
+    nested_temp_manifest.parent.mkdir(parents=True)
+    nested_temp_manifest.write_text(
+        json.dumps(_manifest(retired_cmd)), encoding="utf-8"
+    )
+    temp_orig_bytes = nested_temp_manifest.read_bytes()
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"temp_directory": str(temp_dir)}
+    )
+
+    # Direct migrate_paths excludes descendants of exclude_dirs as well.
+    direct = migrate_paths(
+        [job_file, nested_temp_manifest], exclude_dirs=[jobs_dir, temp_dir]
+    )
+    assert direct.scanned == 0
+    assert direct.rewritten == 0
+    assert job_file.read_bytes() == job_orig_bytes
+    assert nested_temp_manifest.read_bytes() == temp_orig_bytes
+
+    # While a server holds owner.guard, passing state/server/jobs/<id>.json explicitly
+    # must not rewrite the job file in Pass 2.
+    with exclusive_lock(jobs_dir / "owner", timeout=0):
+        locked_summary = migrate_workspace(
+            [job_file, nested_temp_manifest], state_dir=state_dir
+        )
+        assert locked_summary.rewritten == 0
+        assert locked_summary.skipped_roots == (str(jobs_dir.resolve()),)
+        assert job_file.read_bytes() == job_orig_bytes
+        assert nested_temp_manifest.read_bytes() == temp_orig_bytes
+
+        cli_result = api.mygenomes.migrate(
+            api.mygenomes.MyGenomesMigrateParams(paths=(job_file,))
+        )
+        assert cli_result.status == "ok"
+        assert cli_result.details is not None
+        assert cli_result.details["rewritten"] == 0
+        assert cli_result.details["skipped_roots"] == [str(jobs_dir.resolve())]
+        assert job_file.read_bytes() == job_orig_bytes
+
+    # Once the server releases owner.guard, Pass 1 migrates the job record normally,
+    # while descendants of temp_directory remain excluded.
+    unlocked_summary = migrate_workspace(
+        [job_file, nested_temp_manifest], state_dir=state_dir
+    )
+    assert unlocked_summary.rewritten == 1
+    assert unlocked_summary.skipped_roots == ()
+    assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "health/hla"
+    assert nested_temp_manifest.read_bytes() == temp_orig_bytes
+
+
+def test_digest_journal_write_failure_skips_manifest_instead_of_replacing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """If appending/fsyncing the digest journal fails with OSError, migration
+    must skip the manifest rather than replacing it without a recovery record."""
+    lib = tmp_path / "mygenomes"
+    lib.mkdir()
+    state_dir = tmp_path / "state"
+    retired_cmd = _retired_for("ancestry admixture")
+    manifest = lib / "alice.ancestry.manifest.json"
+    manifest.write_text(json.dumps(_manifest(retired_cmd)), encoding="utf-8")
+    orig_bytes = manifest.read_bytes()
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
+    )
+
+    journal_path = state_dir / DIGEST_JOURNAL_FILENAME
+    journal_fds: set[int] = set()
+    real_open = Path.open
+    real_fsync = os.fsync
+
+    def _tracking_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        stream = real_open(self, *args, **kwargs)
+        if self == journal_path and args and "a" in str(args[0]):
+            journal_fds.add(stream.fileno())
+        return stream
+
+    def _failing_journal_fsync(fd: int) -> None:
+        if fd in journal_fds:
+            raise OSError("simulated journal fsync failure")
+        real_fsync(fd)
+
+    monkeypatch.setattr(Path, "open", _tracking_open)
+    monkeypatch.setattr(os, "fsync", _failing_journal_fsync)
+
+    with caplog.at_level(logging.WARNING):
+        failed_summary = ensure_migrated(state_dir=state_dir)
+
+    assert failed_summary is not None
+    assert failed_summary.rewritten == 0
+    assert failed_summary.skipped == 1
+    assert str(manifest) in failed_summary.skipped_files
+    assert manifest.read_bytes() == orig_bytes
+    messages = "\n".join(r.message for r in caplog.records)
+    assert "Could not append command migration digest journal" in messages
+    assert "Could not rewrite" in messages
+
+    # Once journal writes succeed, explicit migration rewrites the manifest cleanly.
+    monkeypatch.setattr(Path, "open", real_open)
+    monkeypatch.setattr(os, "fsync", real_fsync)
+    recovered = migrate_workspace([lib], state_dir=state_dir)
+    assert recovered.rewritten == 1
+    assert recovered.skipped == 0
+    assert (
+        json.loads(manifest.read_text(encoding="utf-8"))["command"]
+        == "ancestry admixture"
+    )
+
+
+def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
+    tmp_path: Path,
+) -> None:
+    """Migration rewrites retired ``missing[*].command`` prefixes while preserving
+    arguments in standalone reports, report result manifests and saved report jobs."""
+    retired_callability = _retired_for("health callability")
+    retired_acmg = _retired_for("health acmg")
+    retired_cyp2d6 = _retired_for("health cyp2d6")
+    retired_pgx = _retired_for("health pgx")
+
+    standalone = tmp_path / "personal.report.json"
+    standalone.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "exon_callability": {
+                        "missing": [
+                            {
+                                "what": "Exon callability",
+                                "command": f'wgsextract {retired_callability} --vcf-input "my sample.vcf.gz" --panel acmg',
+                            },
+                            {
+                                "what": "Bare command without args",
+                                "command": f"wgsextract {retired_acmg}",
+                            },
+                            {
+                                "what": "Without binary prefix",
+                                "command": f"{retired_cyp2d6} -i sample.cram",
+                            },
+                            {
+                                "what": "Non-renamed command",
+                                "command": "wgsextract info --detailed -i sample.cram",
+                            },
+                            {
+                                "what": "Non-boundary prefix",
+                                "command": f"wgsextract {retired_acmg}-extra --vcf-input a.vcf.gz",
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result_manifest = tmp_path / "report.manifest.json"
+    result_manifest.write_text(
+        json.dumps(
+            {
+                **_manifest("report"),
+                "details": {
+                    "schema": REPORT_SCHEMA,
+                    "sections": {
+                        "exon_callability": {
+                            "missing": [
+                                {
+                                    "what": "Exon callability",
+                                    "command": f"wgsextract {retired_callability} --vcf-input sample.vcf.gz",
+                                }
+                            ]
+                        }
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    saved_job = tmp_path / "job-report.json"
+    job_invocation = {
+        "argv": ["wgsextract", "report", "--workspace", "/tmp/sample"],
+        "shell": "posix",
+        "command": "wgsextract report --workspace /tmp/sample",
+    }
+    saved_job.write_text(
+        json.dumps(
+            {
+                "schema": job_record.RECORD_SCHEMA,
+                "id": "job-report",
+                "op": "report",
+                "kind": "job",
+                "params": {"workspace": "/tmp/sample"},
+                "status": "succeeded",
+                "created": "2026-12-01T00:00:00+00:00",
+                "invocation": job_invocation,
+                "result": {
+                    **_manifest("report"),
+                    "details": {
+                        "schema": REPORT_SCHEMA,
+                        "sections": {
+                            "pharmacogenomics": {
+                                "missing": [
+                                    {
+                                        "what": "PharmCAT diplotypes",
+                                        "command": f"wgsextract {retired_pgx} --vcf-input sample.vcf.gz",
+                                    }
+                                ]
+                            }
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    first = migrate_paths([tmp_path])
+    assert first.scanned == 3
+    assert first.rewritten == 3
+    assert first.skipped == 0
+
+    standalone_missing = json.loads(standalone.read_text(encoding="utf-8"))["sections"][
+        "exon_callability"
+    ]["missing"]
+    assert [m["command"] for m in standalone_missing] == [
+        'wgsextract health callability --vcf-input "my sample.vcf.gz" --panel acmg',
+        "wgsextract health acmg",
+        "health cyp2d6 -i sample.cram",
+        "wgsextract info --detailed -i sample.cram",
+        f"wgsextract {retired_acmg}-extra --vcf-input a.vcf.gz",
+    ]
+
+    manifest_missing = json.loads(result_manifest.read_text(encoding="utf-8"))[
+        "details"
+    ]["sections"]["exon_callability"]["missing"]
+    assert (
+        manifest_missing[0]["command"]
+        == "wgsextract health callability --vcf-input sample.vcf.gz"
+    )
+
+    loaded_job = job_record.read_record(saved_job)
+    assert loaded_job is not None
+    assert loaded_job.op == "report"
+    assert loaded_job.invocation == job_invocation
+    assert loaded_job.result is not None
+    job_missing = loaded_job.result["details"]["sections"]["pharmacogenomics"][
+        "missing"
+    ]
+    assert (
+        job_missing[0]["command"] == "wgsextract health pgx --vcf-input sample.vcf.gz"
+    )
+
+    second = migrate_paths([tmp_path])
+    assert second.scanned == 3
+    assert second.rewritten == 0
+    assert second.unchanged == 3

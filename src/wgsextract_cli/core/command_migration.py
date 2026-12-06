@@ -292,6 +292,7 @@ def _append_digest_journal(path: Path, old_sha: str, new_sha: str) -> None:
         logging.warning(
             "Could not append command migration digest journal %s: %s", path, exc
         )
+        raise
 
 
 def _write_marker(
