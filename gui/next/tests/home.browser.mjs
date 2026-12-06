@@ -560,6 +560,7 @@ for (const reload of [false, true])
       const url = await startPreview(t);
       const browser = await openBrowser(t);
       const page = await browser.newPage();
+      if (!reload) await page.clock.install();
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
       });
@@ -582,6 +583,22 @@ for (const reload of [false, true])
           },
         ],
       }));
+      await page.route(`${url}/api/manifest`, (route) => route.fulfill({ json: { localizationCode: "en" } }));
+      await page.route(`${url}/api/next/settings`, (route) =>
+        route.fulfill({
+          json: {
+            ui: "next",
+            workspace: "/fixture",
+            bundleWorkspace: "/fixture/app",
+            path: "/fixture/config.toml",
+            target: "/fixture/config.toml",
+            network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+            values: { keep_awake: false },
+          },
+        })
+      );
+      await page.route(`${url}/v1/disks`, (route) => route.fulfill({ json: { disks: [] } }));
+      await page.route(`${url}/v1/jobs?source=*`, (route) => route.fulfill({ json: { jobs: [] } }));
       await page.route(`${url}/v1/library?include_unlisted=1`, (route) =>
         route.fulfill({ json: { version: "fixture", unassigned: [], people } })
       );
@@ -634,7 +651,11 @@ for (const reload of [false, true])
       await confirm.getByRole("button", { name: "Cancel" }).click();
       preflightMissing = false;
       await review.click();
+      const queuedSnapshot = page.waitForResponse(
+        (response) => response.url() === `${url}/api/next/jobs?detail=1` && jobs.length === 3
+      );
       await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+      await queuedSnapshot;
       await page.getByText("Batch results · 0 of 3 finished").click();
       await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
       for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Queued`, { exact: true }).waitFor();
@@ -652,6 +673,9 @@ for (const reload of [false, true])
             status: "cancelled",
             error: { code: "public_data_missing", message: "Cancelled because this batch needs the fixture asset." },
           });
+        const updatedSnapshot = page.waitForResponse(`${url}/api/next/jobs?detail=1`);
+        await page.clock.fastForward(5_000);
+        await updatedSnapshot;
         await page.getByText("Cancelled because this batch needs the fixture asset.", { exact: true }).nth(1).waitFor();
       }
       assert.equal(jobs.length, 3);
