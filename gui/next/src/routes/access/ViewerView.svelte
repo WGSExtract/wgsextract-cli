@@ -1,12 +1,14 @@
 <script lang="ts">
   import { isRecord } from "../../json.ts";
   import { onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { TriangleAlert } from "@lucide/svelte";
   import { localViewerOverlays, type LocalTrack } from "../../../../app/shared/genome-viewer.js";
   import { escapeHTML } from "../../../../app/web/src/client/dom.js";
   import { text } from "../../strings.ts";
   import { learnHref } from "../learn/routes.ts";
   import { accessText } from "./text.ts";
+  import { remoteViewerProblemMessage } from "./remote-viewer.ts";
   import {
     resolveViewer,
     viewerFileProblem,
@@ -50,8 +52,12 @@
   let reopenedPosition = $state("");
   const session = $derived(result && "files" in result ? result : undefined);
   const problem = $derived(result && "problem" in result ? result.problem : undefined);
+  const remoteSession = $derived(entry.source === "remote");
+  const revoked = new SvelteSet<string>();
 
   function revoke(id: string, keepalive = false) {
+    if (revoked.has(id)) return;
+    revoked.add(id);
     void viewerPost("close", { id }, keepalive).catch(() => {});
   }
 
@@ -64,13 +70,23 @@
     trackPending = false;
     busy = true;
     try {
+      if (entry.source === "remote" && revoked.has(entry.presentation.id)) {
+        result = { problem: "remoteGrantExpired" };
+        return;
+      }
       labels ??= await viewerLabels();
-      if (!current || attempt !== request) return;
+      if (!current || attempt !== request) {
+        if (entry.source === "remote") revoke(entry.presentation.id);
+        return;
+      }
       const opened = await resolveViewer(entry);
       if (current && attempt === request) result = opened;
       else if ("id" in opened && opened.id) revoke(opened.id);
     } catch {
-      if (current && attempt === request) result = { problem: "libraryUnavailable" };
+      if (current && attempt === request) {
+        if (entry.source === "remote") revoke(entry.presentation.id);
+        result = { problem: "libraryUnavailable" };
+      }
     } finally {
       if (current && attempt === request) busy = false;
     }
@@ -163,7 +179,8 @@
   onMount(() => {
     const unload = () => {
       current = false;
-      if (session?.id) revoke(session.id, true);
+      const activeId = session?.id ?? (entry.source === "remote" ? entry.presentation.id : undefined);
+      if (activeId) revoke(activeId, true);
     };
     const reload = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -250,7 +267,7 @@
       </form>
     {/if}
   </div>
-  {#if session && labels}
+  {#if session && labels && !remoteSession}
     <details class="viewer-options">
       <summary>{labels.strings.nextOverlays}</summary>
       <form
@@ -286,12 +303,18 @@
           <dd class="filename"><bdi>{entry.name}</bdi></dd>
         </div>
       {/if}
+      {#if entry.source === "remote"}
+        <div>
+          <dt>{t.remote.destinationLabel}</dt>
+          <dd class="filename"><bdi>{entry.destination}</bdi></dd>
+        </div>
+      {/if}
       {#if session}<div>
-          <dt>{t.reference}</dt>
+          <dt>{remoteSession ? t.remote.referenceLabel : t.reference}</dt>
           <dd class="filename"><bdi>{session.files.reference.name}</bdi></dd>
         </div>{/if}
     </dl>
-    {#if session}<p>{t.local}</p>{/if}
+    {#if session}<p>{entry.source === "remote" ? t.remote.notice(entry.destination) : t.local}</p>{/if}
   </div>
   {#if busy}
     <p class="sheet viewer-loading" role="status">{t.loading}</p>
@@ -300,7 +323,10 @@
       <TriangleAlert size={18} aria-hidden="true" />
       <div>
         <p role="alert">
-          {t.problems[problem as keyof typeof t.problems] ?? labels?.strings[problem] ?? t.problems.libraryUnavailable}
+          {t.problems[problem as keyof typeof t.problems] ??
+            (problem.startsWith("remote") ? remoteViewerProblemMessage(problem) : undefined) ??
+            labels?.strings[problem] ??
+            t.problems.libraryUnavailable}
         </p>
         <div class="viewer-recovery">
           {#if problem === "indexMissing"}
@@ -317,7 +343,7 @@
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
             <a class="ui-button" data-size="small" href="#library">{t.library}</a>
           {/if}
-          <button class="quiet" type="button" onclick={load}>{t.retry}</button>
+          {#if !remoteSession}<button class="quiet" type="button" onclick={load}>{t.retry}</button>{/if}
         </div>
       </div>
     </div>

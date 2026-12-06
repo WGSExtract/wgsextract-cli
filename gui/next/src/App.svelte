@@ -100,7 +100,6 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(desktopSettings?.remote === true);
-  setDesktopLocation({ remote: () => remote, installed, patchSettings: patchDesktop, hasJobs: () => jobs.hasActive });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
@@ -206,6 +205,7 @@
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, desktopToken);
   const jobs = createJobsStore(jobsApi);
+  setDesktopLocation({ installed, settings: () => desktopSettings, patchSettings: patchDesktop, jobs });
   const batch = createBatchRun(
     () => jobs.jobs,
     () => {
@@ -333,14 +333,14 @@
   }
 
   const openViewer: OpenViewer = (entry, opener) => {
-    if (!installed || remote || viewerEntry) return;
+    if (!installed || remote || viewerEntry) return false;
     viewerScroll = main.scrollTop;
-    viewerOpener = opener;
-    viewerEntry = entry;
+    [viewerOpener, viewerEntry] = [opener, entry];
     void tick().then(() => {
       main.scrollTop = 0;
       viewerBack?.focus({ preventScroll: true });
     });
+    return true;
   };
 
   async function returnFromViewer() {

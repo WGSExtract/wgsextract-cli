@@ -701,6 +701,16 @@
 "next.access.viewer.readsLesson" = "Erfahren Sie mehr über Lesen und Tiefe"  # i18n-source-hash:1a7c3849
 "next.access.viewer.reference" = "Lokale Referenz"  # i18n-source-hash:4b090806
 "next.access.viewer.references" = "Referenzdaten"  # i18n-source-hash:1891b677
+"next.access.viewer.remoteConnecting" = "Entfernte Dateien werden geprüft und der Betrachter wird geöffnet…"  # i18n-source-hash:d7fc95e6
+"next.access.viewer.remoteConnectionChanged" = "Die Konfiguration des entfernten Servers hat sich geändert. Wählen Sie die Konfiguration vor dem Verbinden erneut."  # i18n-source-hash:f862a0c7
+"next.access.viewer.remoteConsentRequired" = "Bestätigen Sie den Übertragungshinweis, bevor Sie sich mit dem entfernten Server verbinden."  # i18n-source-hash:7fd6bcba
+"next.access.viewer.remoteDestinationLabel" = "Entfernter Server"  # i18n-source-hash:16c93be4
+"next.access.viewer.remoteGrantExpired" = "Diese entfernte Betrachtersitzung ist abgelaufen oder wurde widerrufen. Kehren Sie zum Genom-Betrachter zurück und bestätigen Sie erneut, um sich wieder zu verbinden."  # i18n-source-hash:d8c6fbee
+"next.access.viewer.remoteNotice" = "Ausgewählte Bytebereiche werden von %{destination} gelesen. Das Schließen dieser Ansicht widerruft den Zugriff."  # i18n-source-hash:09870e70
+"next.access.viewer.remoteOffline" = "Die Fernansicht ist durch Ihre Netzwerkeinstellungen ausgeschaltet. Erlauben Sie den Netzwerkzugriff in den Einstellungen, bevor Sie sich verbinden."  # i18n-source-hash:619a0f05
+"next.access.viewer.remotePathInvalid" = "Geben Sie absolute Pfade innerhalb der erlaubten Ordner des entfernten Servers ohne ..-Abschnitte oder UNC-Pfade ein."  # i18n-source-hash:aeae33d5
+"next.access.viewer.remoteReference" = "Entfernte Referenz"  # i18n-source-hash:e1cafc6f
+"next.access.viewer.remoteReferenceInvalid" = "Geben Sie einen entfernten FASTA-Pfad ein, der auf .fa, .fasta, .fna oder eine mit .gz komprimierte FASTA endet."  # i18n-source-hash:4915b6ab
 "next.access.viewer.repair" = "Überprüfungsindex Reparatur"  # i18n-source-hash:5e6a9cec
 "next.access.viewer.retry" = "Erneut versuchen"  # i18n-source-hash:042c862e
 "next.access.viewer.setupTools" = "Installierte Tools prüfen"  # i18n-source-hash:c211bec7
