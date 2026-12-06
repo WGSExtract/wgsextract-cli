@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4-viewer/", import.meta.url));
@@ -71,7 +71,7 @@ test(
     );
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
     await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "trackMissing" } }));
-    await page.goto(`${url}/next/people/local-person`);
+    await page.goto(`${url}/next/people/${slugFor("local-person")}`);
     const button = page.getByRole("button", { name: "Open moved.cram in genome viewer" });
     await button.press("Enter");
     await page
@@ -190,7 +190,7 @@ test("#2064: Viewer and person pages offer View for compressed VCFs only", { tim
       },
     })
   );
-  for (const route of ["viewer", "people/local-person"]) {
+  for (const route of ["viewer", `people/${slugFor("local-person")}`]) {
     await page.goto(`${url}/next/${route}`);
     for (const name of compressed) {
       await page.getByRole("button", { name: `Open ${name} in genome viewer`, exact: true }).waitFor();
@@ -233,7 +233,7 @@ test(
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
     await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "trackMissing" } }));
     for (const [routePath, name] of [
-      ["/next/people/local-person", "Local person"],
+      [`/next/people/${slugFor("local-person")}`, "Local person"],
       ["/next/viewer", "Genome viewer"],
     ]) {
       const location = `${url}${routePath}`;

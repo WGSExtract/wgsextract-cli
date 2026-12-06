@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
@@ -117,7 +117,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     await page.getByRole("link", { name: "Back to single-recipe options" }).click();
     await page.getByRole("link", { name: "Run several callers" }).waitFor();
   }
-  await page.goto(`${url}/next/tools/call-variants/fixture/alignment`);
+  await page.goto(`${url}/next/tools/call-variants/${slugFor("fixture")}/${slugFor("alignment")}`);
   await page.getByRole("link", { name: "Run several callers" }).click();
   const matrix = page.getByRole("region", { name: "Run several callers" });
   assert.equal(await matrix.getByRole("textbox", { name: "Alignment (BAM or CRAM)" }).inputValue(), reads);
@@ -361,7 +361,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: ["Compare relatedness"], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/tools/relatedness/child/cram`);
+    await page.goto(`${url}/next/tools/relatedness/${slugFor("child")}/${slugFor("cram")}`);
     const checkbox = (name) => page.getByRole("checkbox", { name, exact: true });
     await page.getByText("1 file selected", { exact: true }).waitFor();
     assert.ok(await checkbox("Child").isChecked());
@@ -555,7 +555,7 @@ test(
     assert.equal(estimateCalls.length, 3);
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
-    await page.goto(`${url}/next/tools/y-str/example/reads`);
+    await page.goto(`${url}/next/tools/y-str/${slugFor("example")}/${slugFor("reads")}`);
     await strip.getByText(/No Y chromosome detected/).waitFor();
     await page.clock.runFor(450);
     assert.equal(estimateCalls.length, 3);

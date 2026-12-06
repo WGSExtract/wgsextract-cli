@@ -415,7 +415,7 @@
         linkNames = desktopSettings.useNamesInLinks;
         setUseNamesInLinks(linkNames);
       }
-      if (initial && route === "library" && desktopSettings.network.consent === "pending") {
+      if (initial && parsed.isLibrary && desktopSettings.network.consent === "pending") {
         navigate("setup", { replace: true });
       }
     } catch {
@@ -502,7 +502,7 @@
 
   function refreshLibrary() {
     dismissEditor();
-    if (adding) navigate("library");
+    if (adding) navigate("");
     void load();
   }
 
@@ -511,7 +511,7 @@
     undoError = "";
     feedback = message;
     undo = options?.undo;
-    if (options?.removed) navigate("library");
+    if (options?.removed) navigate("");
     await load(false);
     if (options?.removed || options?.undo) main.focus();
   }
@@ -541,7 +541,7 @@
   }
 
   async function refreshDisks() {
-    if (remote || route !== "library" || loadState !== "ready" || document.hidden) return;
+    if (remote || !parsed.isLibrary || loadState !== "ready" || document.hidden) return;
     try {
       disks = await readDisks(AbortSignal.any([scope.signal, AbortSignal.timeout(3_000)]));
       disksStale = false;
@@ -556,7 +556,7 @@
       systemDark = systemTheme.matches;
     };
     const stopRouter = installRouter(({ route: next, fromPopState, state }) => {
-      if (route === "library" && !viewerEntry) libraryScroll = main.scrollTop;
+      if (parsed.isLibrary && !viewerEntry) libraryScroll = main.scrollTop;
       viewerEntry = undefined;
       viewerOpener = undefined;
       dismissEditor();
@@ -567,7 +567,7 @@
       if (!learnLocation(next))
         void tick().then(() => {
           main.focus({ preventScroll: true });
-          main.scrollTop = next === "library" ? libraryScroll : 0;
+          main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
     });

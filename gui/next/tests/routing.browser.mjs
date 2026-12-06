@@ -126,6 +126,7 @@ test(
     await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, initialHref);
     assert.equal(new URL(page.url()).hash, "");
+    assert.equal(await page.title(), "Minoo Bassari · WGS Extract");
 
     const ancestryLink = page.getByRole("link", { name: "Ancestry and lineage", exact: true });
     const ancestryHref = await ancestryLink.getAttribute("href");
@@ -198,6 +199,7 @@ test(
     await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, `/next/people/${suffix}`);
     assert.equal(page.url().toLowerCase().includes("minoo"), false);
+    assert.equal(await page.title(), "Person · WGS Extract");
 
     const opaqueAncestryHref = await page
       .getByRole("link", { name: "Ancestry and lineage", exact: true })
@@ -205,10 +207,16 @@ test(
     assert.match(opaqueAncestryHref, new RegExp(`^/next/ancestry/${suffix}/[0-9a-z]{6}$`));
     assert.equal(opaqueAncestryHref.toLowerCase().includes("minoo"), false);
 
-    // Reloading with privacy mode off still resolves the person and keeps the opaque URL.
+    // Reloading with privacy mode off still resolves the person and keeps the opaque URL and generic title.
     await page.reload();
     await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, `/next/people/${suffix}`);
+    assert.equal(await page.title(), "Person · WGS Extract");
+
+    // Unknown top-level path falls back safely to Library.
+    await page.goto(`${url}/next/foo`);
+    await page.getByRole("heading", { level: 1, name: "Library", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/next/foo");
 
     // Turning "Use names in links" back on restores readable name slugs.
     await nav.getByRole("link", { name: "Settings", exact: true }).click();
@@ -483,6 +491,12 @@ test(
       return u.searchParams.get("tool") === "freebayes" && u.searchParams.get("from") === expected;
     }, expectedFrom);
     assert.equal(page.url().toLowerCase().includes("minoo"), false);
+
+    // 5. Unresolved deleted person URL strips the name down to its suffix when names are off.
+    await page.goto(`${url}/next/people/deleted-person-abc123`);
+    await page.waitForFunction((expected) => globalThis.location.pathname === expected, "/next/people/abc123");
+    await page.getByText("This person isn’t available in the library.").waitFor();
+    assert.equal(page.url().toLowerCase().includes("deleted"), false);
   }
 );
 

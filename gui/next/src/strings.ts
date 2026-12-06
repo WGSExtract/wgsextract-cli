@@ -45,6 +45,9 @@ export const text = {
   get people() {
     return message("next.shell.people");
   },
+  get person() {
+    return message("next.library.summary.person");
+  },
   get jobs() {
     return message("next.shell.jobs");
   },

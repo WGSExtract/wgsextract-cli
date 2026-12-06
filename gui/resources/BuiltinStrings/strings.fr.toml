@@ -3653,7 +3653,7 @@
 "next.settings.updateDestination" = "Contactez GitHub Releases pour vérifier une nouvelle version de l'application."  # i18n-source-hash:523ba19c
 "next.settings.updateInSetup" = "Mettre à jour dans Configuration"  # i18n-source-hash:16821735
 "next.settings.useNamesInLinks" = "Utiliser les noms dans les liens"  # i18n-source-hash:9cda37e0
-"next.settings.useNamesInLinksHelp" = "Inclure les noms de personnes et de fichiers dans les URL locales. Désactivez cette option lors du partage d’écran ou de liens afin que l’historique et les journaux ne contiennent que des identifiants courts."  # i18n-source-hash:c939f4cd
+"next.settings.useNamesInLinksHelp" = "Inclure désormais les noms de personnes et de fichiers dans les adresses de page locales. Désactivez cette option lors du partage d’écran ou de liens afin que les nouvelles adresses et les titres de page n’utilisent que des identifiants courts."  # i18n-source-hash:38bea5f9
 "next.settings.workspace" = "Espace de travail des utilisateurs"  # i18n-source-hash:ebc347b6
 "next.settings.workspaceHelp" = "Paramètres, Mon Génomes, bibliothèques de référence et travail temporaire. Déplacement de l'espace de travail déplace les dossiers à l'intérieur."  # i18n-source-hash:22f8fb22
 "next.shell.aboutAppVersion" = "Version de l’application"  # i18n-source-hash:0e25be38

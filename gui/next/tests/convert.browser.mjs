@@ -7,7 +7,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5c/", import.meta.url));
@@ -123,7 +123,7 @@ test(
     const person = library.people.find((person) =>
       person.files.find((file) => file.tag === "BAM" && file.status === "ready")
     );
-    await page.goto(`${url}/next/people/${encodeURIComponent(person.id)}`);
+    await page.goto(`${url}/next/people/${slugFor(person.id)}`);
     await page.getByRole("link", { name: "Convert", exact: true }).click();
     await page.getByRole("heading", { name: `Convert ${person.name}’s BAM` }).waitFor();
     await page
@@ -267,7 +267,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     })
   );
 
-  await page.goto(`${url}/next/convert/alice/reads`);
+  await page.goto(`${url}/next/convert/${slugFor("alice")}/${slugFor("reads")}`);
   await page.reload();
   await page.getByText("More options", { exact: true }).click();
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
@@ -276,7 +276,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   assert.equal(await saved.getAttribute("href"), `/next/jobs/${summary.id}`);
   assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
 
-  await page.goto(`${url}/next/people/alice`);
+  await page.goto(`${url}/next/people/${slugFor("alice")}`);
   const row = page.getByRole("row").filter({ hasText: "Unaligned BAM conversion" });
   await row.waitFor();
   assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `/next/jobs/${summary.id}`);

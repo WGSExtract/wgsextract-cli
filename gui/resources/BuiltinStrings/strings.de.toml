@@ -3653,7 +3653,7 @@
 "next.settings.updateDestination" = "Kontaktieren Sie GitHub Releases, um nach einer neuen App-Version zu suchen."  # i18n-source-hash:523ba19c
 "next.settings.updateInSetup" = "In Einrichtung aktualisieren"  # i18n-source-hash:16821735
 "next.settings.useNamesInLinks" = "Namen in Links verwenden"  # i18n-source-hash:9cda37e0
-"next.settings.useNamesInLinksHelp" = "Namen von Personen und Dateien in lokalen Seiten-URLs anzeigen. Beim Teilen von Bildschirmen oder Links deaktivieren, damit Browserverlauf und Protokolle nur kurze IDs enthalten."  # i18n-source-hash:c939f4cd
+"next.settings.useNamesInLinksHelp" = "Namen von Personen und Dateien ab jetzt in lokalen Seitenadressen anzeigen. Beim Teilen von Bildschirmen oder Links deaktivieren, damit neue Seitenadressen und Titel nur kurze IDs verwenden."  # i18n-source-hash:38bea5f9
 "next.settings.workspace" = "Benutzerarbeitsbereich"  # i18n-source-hash:ebc347b6
 "next.settings.workspaceHelp" = "Einstellungen, Meine Genome, Referenzbibliotheken und temporäre Arbeit. Das Verschieben des Arbeitsbereichs bewegt die Ordner darin."  # i18n-source-hash:22f8fb22
 "next.shell.aboutAppVersion" = "App-Version"  # i18n-source-hash:0e25be38

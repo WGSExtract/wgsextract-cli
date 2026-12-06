@@ -11,6 +11,7 @@ import {
   extractSuffix,
   fileSlug,
   findBySlug,
+  idKey,
   idSuffix,
   isShortJobSlug,
   personSlug,
@@ -37,7 +38,13 @@ import {
 } from "../src/router.ts";
 
 test("#2190: sha256Hex matches Node crypto SHA-256", () => {
-  for (const input of ["", "reginald", "0652636882e74a1b9c5c2e2037aabb07", "550e8400-e29b-41d4-a716-446655440000"]) {
+  for (const input of [
+    "",
+    "reginald",
+    "0652636882e74a1b9c5c2e2037aabb07",
+    "550e8400-e29b-41d4-a716-446655440000",
+    "9c5c2e2037aabb070652636882e74a1b9c5c2e2037aabb070652636882e74a1b",
+  ]) {
     assert.equal(sha256Hex(input), createHash("sha256").update(input).digest("hex"));
   }
 });
@@ -103,12 +110,14 @@ test("#2190: colliding 6-char suffixes extend until unique and reject ambiguous 
   assert.equal(findBySlug([first, second], "5qwz0y"), undefined);
   assert.equal(findBySlug([first, second], "alice-one-5qwz0y"), undefined);
 
-  // Extended unique suffixes and full IDs always resolve uniquely.
+  // Extended unique suffixes and full base36 keys always resolve uniquely; raw IDs do not match.
   assert.deepEqual(resolveBySlug([first, second], "5qwz0yp"), { status: "matched", item: first });
   assert.deepEqual(resolveBySlug([first, second], "5qwz0y3"), { status: "matched", item: second });
   assert.deepEqual(resolveBySlug([first, second], "renamed-person-5qwz0y3"), { status: "matched", item: second });
-  assert.deepEqual(resolveBySlug([first, second], first.id), { status: "matched", item: first });
-  assert.deepEqual(resolveBySlug([first, second], second.id), { status: "matched", item: second });
+  assert.deepEqual(resolveBySlug([first, second], idKey(first.id)), { status: "matched", item: first });
+  assert.deepEqual(resolveBySlug([first, second], idKey(second.id)), { status: "matched", item: second });
+  assert.deepEqual(resolveBySlug([first, second], first.id), { status: "not_found" });
+  assert.deepEqual(resolveBySlug([first, second], second.id), { status: "not_found" });
 });
 
 test("#2190: slugifyName normalizes diacritics, punctuation and non-Latin names cleanly", () => {
@@ -134,7 +143,7 @@ test("#2190: personSlug and fileSlug respect useNames and omit names when privac
   assert.equal(fileSlug({ id: fileId, name: "Minoo_30x.cram" }, true).includes("."), false);
 });
 
-test("#2190: findBySlug resolves by suffix across renames, privacy links and exact IDs", () => {
+test("#2190: findBySlug resolves by suffix across renames and privacy links, rejecting raw IDs", () => {
   const minoo = { id: "0652636882e74a1b9c5c2e2037aabb07", name: "Minoo K. Bassari" };
   const helen = { id: "9c5c2e2037aabb070652636882e74a1b", name: "Helen McDonald" };
   const oldSlug = personSlug({ id: minoo.id, name: "Minoo Bassari" }, true);
@@ -146,7 +155,8 @@ test("#2190: findBySlug resolves by suffix across renames, privacy links and exa
   assert.equal(findBySlug([minoo, helen], oldSlug), minoo);
   assert.equal(findBySlug([minoo, helen], newSlug), minoo);
   assert.equal(findBySlug([minoo, helen], opaqueSlug), minoo);
-  assert.equal(findBySlug([minoo, helen], minoo.id), minoo);
+  assert.equal(findBySlug([minoo, helen], idKey(minoo.id)), minoo);
+  assert.equal(findBySlug([minoo, helen], minoo.id), undefined);
   assert.equal(findBySlug([minoo, helen], "not-in-library"), undefined);
   assert.equal(entitySlug(minoo.id, undefined, true), idSuffix(minoo.id));
 });
@@ -289,6 +299,116 @@ test("#2190: privacy-off canonicalization strips names from tools, add-person, f
   assert.equal(resolved.canonicalDependencyFrom, canonicalTool);
 });
 
+test("#2190: privacy-off canonicalization rewrites unresolved person/file segments to their suffix", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  const person = {
+    id: "0652636882e74a1b9c5c2e2037aabb07",
+    name: "Minoo Bassari",
+    files: [{ id: "file-present", name: "present.cram" }],
+  };
+  const entities = { people: [person], unassigned: [] };
+  syncRouteEntities([person], []);
+  const minooSuf = idSuffix(person.id);
+
+  // With names on, unresolved segments are left untouched.
+  setUseNamesInLinks(true);
+  assert.equal(canonicalizeRoute("people/deleted-person-abc123", entities), undefined);
+  assert.equal(canonicalizeRoute("ancestry/deleted-person-abc123/deleted-file-def456", entities), undefined);
+  assert.equal(canonicalizeRoute("tools/call-variants/deleted-person-abc123/deleted-file-def456", entities), undefined);
+
+  // With names off, unresolved named segments are stripped to their suffix.
+  setUseNamesInLinks(false);
+  assert.equal(canonicalizeRoute("people/deleted-person-abc123", entities), "people/abc123");
+  assert.equal(canonicalizeRoute("people/abc123", entities), undefined);
+  assert.equal(
+    canonicalizeRoute("ancestry/deleted-person-abc123/deleted-file-def456", entities),
+    "ancestry/abc123/def456"
+  );
+  assert.equal(
+    canonicalizeRoute(`convert/minoo-bassari-${minooSuf}/deleted-file-def456`, entities),
+    `convert/${minooSuf}/def456`
+  );
+  assert.equal(canonicalizeRoute("dna-test/deleted-person-abc123", entities), "dna-test/abc123");
+  assert.equal(canonicalizeRoute("add/deleted-person-abc123", entities), "add/abc123");
+  assert.equal(canonicalizeRoute("add/file/deleted-file-def456", entities), "add/file/def456");
+  assert.equal(
+    canonicalizeRoute("tools/file-info/unassigned/deleted-file-def456", entities),
+    "tools/file-info/unassigned/def456"
+  );
+  assert.equal(
+    canonicalizeRoute(
+      "tools/call-variants/deleted-person-abc123/deleted-file-def456?op=vcf%2Fcall&source=deleted-src-ghi789",
+      entities
+    ),
+    "tools/call-variants/abc123/def456?op=vcf%2Fcall&source=ghi789"
+  );
+});
+
+test("#2190: person document title hides person name when useNamesInLinks is false", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  const person = {
+    id: "0652636882e74a1b9c5c2e2037aabb07",
+    name: "Minoo Bassari",
+    files: [],
+  };
+  const route = `people/${personSlug(person, false)}`;
+  setUseNamesInLinks(true);
+  const named = resolveAppRoute({
+    route,
+    parsed: parseRoute(route),
+    people: [person],
+    unassigned: [],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(named.title, "Minoo Bassari · WGS Extract");
+
+  setUseNamesInLinks(false);
+  const hidden = resolveAppRoute({
+    route,
+    parsed: parseRoute(route),
+    people: [person],
+    unassigned: [],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(hidden.title, "Person · WGS Extract");
+  assert.equal(hidden.title.includes("Minoo"), false);
+});
+
+test("#2190: unknown top-level path /next/foo falls back safely to Library", () => {
+  assert.equal(routeFromLocation("/next/foo"), "foo");
+  const parsed = parseRoute("foo");
+  assert.equal(parsed.isLibrary, false);
+  assert.equal(parsed.personSlug, undefined);
+  assert.equal(parsed.jobsRoute, false);
+  assert.equal(parsed.tools, false);
+  assert.equal(parsed.settings, false);
+  assert.equal(parsed.access, null);
+  const resolved = resolveAppRoute({
+    route: "foo",
+    parsed,
+    people: [],
+    unassigned: [],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(resolved.title, "Library · WGS Extract");
+  assert.equal(resolved.canonicalHref, undefined);
+});
+
 test("#2190: toolHrefFor preserves unresolved path segments verbatim without double-hashing", () => {
   assert.equal(
     toolHrefFor("deepvariant", {
@@ -306,21 +426,22 @@ test("#2190: toolHrefFor preserves unresolved path segments verbatim without dou
 
 test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths and query params", () => {
   assert.equal(routeHref(""), "/next/");
-  assert.equal(routeHref("library"), "/next/");
   assert.equal(routeHref("/next/"), "/next/");
+  assert.equal(routeHref("library"), "/next/library");
   assert.equal(routeHref("people/minoo-bassari-8dsaf2"), "/next/people/minoo-bassari-8dsaf2");
   assert.equal(
     routeHref("tools/sort-index/minoo-bassari-8dsaf2", new URLSearchParams({ op: "bam/index" })),
     "/next/tools/sort-index/minoo-bassari-8dsaf2?op=bam%2Findex"
   );
 
-  assert.equal(routeFromLocation("/next"), "library");
-  assert.equal(routeFromLocation("/next/"), "library");
+  assert.equal(routeFromLocation("/next"), "");
+  assert.equal(routeFromLocation("/next/"), "");
   assert.equal(routeFromLocation("/next/library"), "library");
   assert.equal(routeFromLocation("/next/people/minoo-8dsaf2"), "people/minoo-8dsaf2");
   assert.equal(routeFromLocation("/next/tools/call-variants", "?op=vcf%2Fcall"), "tools/call-variants?op=vcf%2Fcall");
 
-  assert.equal(parseRoute("library").isLibrary, true);
+  assert.equal(parseRoute("").isLibrary, true);
+  assert.equal(parseRoute("library").isLibrary, false);
   assert.equal(parseRoute("people/minoo-8dsaf2").personSlug, "minoo-8dsaf2");
   assert.deepEqual(parseRoute("ancestry/minoo-8dsaf2/sample-4k9p2a").ancestry, {
     personSlug: "minoo-8dsaf2",
@@ -371,4 +492,23 @@ test("#2190: syncRouteEntities and setUseNamesInLinks control personLinkSlug and
   assert.equal(useNamesInLinks(), false);
   assert.equal(personLinkSlug(person), idSuffix(person.id));
   assert.equal(fileLinkSlug("f1"), idSuffix("f1"));
+});
+
+test("#2190: syncRouteEntities precomputes unique suffixes beyond the 2048 fallback cache without thrashing", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  const people = Array.from({ length: 2200 }, (_, i) => ({
+    id: `person-${i}`,
+    name: `Person ${i}`,
+    files: [{ id: `file-${i}`, name: `sample-${i}.cram` }],
+  }));
+  syncRouteEntities(people, []);
+  setUseNamesInLinks(false);
+  const seen = new Set<string>();
+  for (const person of people) seen.add(personLinkSlug(person));
+  assert.equal(seen.size, people.length);
+  assert.equal(fileLinkSlug(people[0].files[0]), idSuffix(people[0].files[0].id));
+  assert.equal(fileLinkSlug(people[2199].files[0]), idSuffix(people[2199].files[0].id));
 });

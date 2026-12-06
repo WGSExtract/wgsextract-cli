@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
@@ -52,7 +52,7 @@ test(
     });
     await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
     await page.reload();
-    await page.goto(`${url}/next/dna-test/${person.id}`);
+    await page.goto(`${url}/next/dna-test/${slugFor(person.id)}`);
     await page.getByRole("heading", { name: `DNA-test files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
     const source = page.getByRole("region", { name: "Source file" });

@@ -13,13 +13,24 @@ const MAX_KEY_CACHE = 2048;
 
 const keyCache = new Map<string, string>();
 
+function computeKey(id: string): string {
+  return BigInt(`0x${sha256Hex(id)}`)
+    .toString(36)
+    .padStart(FULL_KEY_WIDTH, "0");
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  return i;
+}
+
 /** Full 256-bit deterministic lowercase base36 key derived from an internal ID. */
 export function idKey(id: string): string {
   const cached = keyCache.get(id);
   if (cached) return cached;
-  const key = BigInt(`0x${sha256Hex(id)}`)
-    .toString(36)
-    .padStart(FULL_KEY_WIDTH, "0");
+  const key = computeKey(id);
   if (keyCache.size >= MAX_KEY_CACHE) {
     const oldest = keyCache.keys().next().value;
     if (oldest !== undefined) keyCache.delete(oldest);
@@ -28,20 +39,68 @@ export function idKey(id: string): string {
   return key;
 }
 
-/** Deterministic base36 suffix derived from the full ID, extended until unique among known IDs. */
-export function idSuffix(id: string, knownIds?: Iterable<string>): string {
+/** Precomputes an id -> full base36 key map, reusing prior entries without thrashing the bounded fallback cache. */
+export function buildKeyMap(ids: Iterable<string>, previous?: ReadonlyMap<string, string>): Map<string, string> {
+  const keys = new Map<string, string>();
+  for (const id of ids) {
+    if (keys.has(id)) continue;
+    keys.set(id, previous?.get(id) ?? keyCache.get(id) ?? computeKey(id));
+  }
+  return keys;
+}
+
+/** Precomputes the shortest unique base36 suffix (min 6 chars) for every ID in a key map in O(n log n). */
+export function buildSuffixMap(keyMap: ReadonlyMap<string, string>): Map<string, string> {
+  const entries = [...keyMap.entries()].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  const suffixes = new Map<string, string>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const [id, key] = entries[i];
+    const prevLcp = i > 0 ? commonPrefixLength(key, entries[i - 1][1]) : 0;
+    const nextLcp = i + 1 < entries.length ? commonPrefixLength(key, entries[i + 1][1]) : 0;
+    const len = Math.min(key.length, Math.max(SUFFIX_WIDTH, Math.max(prevLcp, nextLcp) + 1));
+    suffixes.set(id, key.slice(0, len));
+  }
+  return suffixes;
+}
+
+function isKeyMap(value: Iterable<string> | ReadonlyMap<string, string>): value is ReadonlyMap<string, string> {
+  return value instanceof Map;
+}
+
+/** Deterministic base36 suffix derived from the full ID, extended until unique among known IDs or a precomputed key map. */
+export function idSuffix(id: string, known?: Iterable<string> | ReadonlyMap<string, string>): string {
+  if (!known) return idKey(id).slice(0, SUFFIX_WIDTH);
+  if (isKeyMap(known)) {
+    const key = known.get(id) ?? idKey(id);
+    let maxLcp = 0;
+    for (const [otherId, otherKey] of known) {
+      if (otherId !== id) {
+        const lcp = commonPrefixLength(key, otherKey);
+        if (lcp > maxLcp) maxLcp = lcp;
+      }
+    }
+    return key.slice(0, Math.min(key.length, Math.max(SUFFIX_WIDTH, maxLcp + 1)));
+  }
   const key = idKey(id);
-  if (!knownIds) return key.slice(0, SUFFIX_WIDTH);
-  const otherKeys: string[] = [];
-  for (const other of knownIds) {
-    if (other !== id) otherKeys.push(idKey(other));
+  let maxLcp = 0;
+  for (const other of known) {
+    if (other !== id) {
+      const lcp = commonPrefixLength(key, idKey(other));
+      if (lcp > maxLcp) maxLcp = lcp;
+    }
   }
-  if (!otherKeys.length) return key.slice(0, SUFFIX_WIDTH);
-  for (let len = SUFFIX_WIDTH; len < key.length; len += 1) {
-    const prefix = key.slice(0, len);
-    if (!otherKeys.some((other) => other.startsWith(prefix))) return prefix;
-  }
-  return key;
+  return key.slice(0, Math.min(key.length, Math.max(SUFFIX_WIDTH, maxLcp + 1)));
+}
+
+/** Formats `<name>-<suffix>` from a precomputed suffix when names are enabled, or `<suffix>` when names are hidden. */
+export function formatEntitySlug(suffix: string, name: string | undefined, useNames: boolean): string {
+  if (!useNames || !name) return suffix;
+  const stem = slugifyName(name);
+  return stem ? `${stem}-${suffix}` : suffix;
+}
+
+export function isValidSuffix(suffix: string): boolean {
+  return VALID_SUFFIX.test(suffix);
 }
 
 /** Lowercase ASCII URL slug from a display or file name, or empty when no Latin alphanumerics remain. */
@@ -61,24 +120,25 @@ export function entitySlug(
   id: string,
   name: string | undefined,
   useNames: boolean,
-  knownIds?: Iterable<string>
+  known?: Iterable<string> | ReadonlyMap<string, string>
 ): string {
-  const suffix = idSuffix(id, knownIds);
-  if (!useNames || !name) return suffix;
-  const stem = slugifyName(name);
-  return stem ? `${stem}-${suffix}` : suffix;
+  return formatEntitySlug(idSuffix(id, known), name, useNames);
 }
 
 export function personSlug(
   person: { id: string; name?: string },
   useNames = true,
-  knownIds?: Iterable<string>
+  known?: Iterable<string> | ReadonlyMap<string, string>
 ): string {
-  return entitySlug(person.id, person.name, useNames, knownIds);
+  return entitySlug(person.id, person.name, useNames, known);
 }
 
-export function fileSlug(file: { id: string; name?: string }, useNames = true, knownIds?: Iterable<string>): string {
-  return entitySlug(file.id, file.name, useNames, knownIds);
+export function fileSlug(
+  file: { id: string; name?: string },
+  useNames = true,
+  known?: Iterable<string> | ReadonlyMap<string, string>
+): string {
+  return entitySlug(file.id, file.name, useNames, known);
 }
 
 export function decodeSegment(segment: string): string {
@@ -98,18 +158,16 @@ export function extractSuffix(segment: string): string {
 export type SlugResolution<T> =
   { status: "empty" } | { status: "matched"; item: T } | { status: "not_found" } | { status: "ambiguous" };
 
-/** Resolves a person or file from a path segment by exact full ID (preferred) or unique full-ID suffix prefix. */
+/** Resolves a person or file from a path segment by unique full-ID suffix prefix. */
 export function resolveBySlug<T extends { id: string; name?: string }>(
   items: readonly T[],
-  segment: string | undefined
+  segment: string | undefined,
+  keys?: ReadonlyMap<string, string>
 ): SlugResolution<T> {
   if (!segment) return { status: "empty" };
-  const decoded = decodeSegment(segment);
-  const exact = items.find((item) => item.id === decoded);
-  if (exact) return { status: "matched", item: exact };
-  const suffix = extractSuffix(decoded);
+  const suffix = extractSuffix(segment);
   if (!VALID_SUFFIX.test(suffix)) return { status: "not_found" };
-  const matches = items.filter((item) => idKey(item.id).startsWith(suffix));
+  const matches = items.filter((item) => (keys?.get(item.id) ?? idKey(item.id)).startsWith(suffix));
   if (matches.length === 1) return { status: "matched", item: matches[0] };
   if (matches.length > 1) return { status: "ambiguous" };
   return { status: "not_found" };
@@ -118,9 +176,10 @@ export function resolveBySlug<T extends { id: string; name?: string }>(
 /** Returns the uniquely matched item for a path segment, or undefined when missing or ambiguous. */
 export function findBySlug<T extends { id: string; name?: string }>(
   items: readonly T[],
-  segment: string | undefined
+  segment: string | undefined,
+  keys?: ReadonlyMap<string, string>
 ): T | undefined {
-  const resolved = resolveBySlug(items, segment);
+  const resolved = resolveBySlug(items, segment, keys);
   return resolved.status === "matched" ? resolved.item : undefined;
 }
 
@@ -166,10 +225,6 @@ function loadCachedJobIds(): string[] {
       const parsed: unknown = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         for (const value of parsed) {
-          if (typeof value === "string") knownCachedJobs.add(value);
-        }
-      } else if (parsed && typeof parsed === "object") {
-        for (const value of Object.values(parsed as Record<string, unknown>)) {
           if (typeof value === "string") knownCachedJobs.add(value);
         }
       }

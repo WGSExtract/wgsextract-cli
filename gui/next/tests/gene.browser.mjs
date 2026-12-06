@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { launchBrowser, assertMainFits } from "./browser.mjs";
+import { launchBrowser, assertMainFits, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test(
@@ -62,7 +62,7 @@ test(
       return route.fulfill({ json: { problem: "trackMissing" } });
     });
 
-    await page.goto(`${url}/next/tools/gene/first`);
+    await page.goto(`${url}/next/tools/gene/${slugFor("first")}`);
     await page.getByLabel("Gene symbol").fill("RNF53");
     await page.getByLabel("Aligned reads (BAM or CRAM)").selectOption(reads.id);
     const vcf = page.getByLabel("Variants (VCF)");

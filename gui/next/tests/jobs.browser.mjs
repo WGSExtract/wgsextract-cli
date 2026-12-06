@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
@@ -591,7 +591,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
       },
     });
   });
-  await page.goto(`${url}/next/people/ada`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${url}/next/people/${slugFor("ada")}`, { waitUntil: "domcontentloaded" });
   const banner = page.getByRole("complementary", { name: "Job needs attention" });
   await banner.getByText("Required public data is missing", { exact: true }).waitFor();
   assert.equal(await banner.getByText(/wgsextract score pgs --download/).isVisible(), false);
@@ -1023,7 +1023,7 @@ test(
         }
       }
     }
-    await page.goto(`${url}/next/people/relative-0`);
+    await page.goto(`${url}/next/people/${slugFor("relative-0")}`);
     const card = page.getByRole("listitem").filter({ hasText: "Input files: 3" });
     await card.getByText(/finch\.cram/).waitFor();
     await card.getByRole("link", { name: "View result" }).click();

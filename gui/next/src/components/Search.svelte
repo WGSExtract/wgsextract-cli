@@ -12,14 +12,9 @@
   let dialog: HTMLDialogElement;
   let query = $state("");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  const destinations = $derived([
-    ...people.map((person) => ({
-      key: `person:${person.id}`,
-      name: person.name,
-      detail: person.relationship,
-      href: personHref(person),
-    })),
-    ...[
+  const fileInfoOps = catalog.find(({ slug }) => slug === "file-info")?.ops ?? [];
+  const staticPages = $derived(
+    [
       [text.library, "/next/"],
       [text.jobs, "/next/jobs"],
       [text.allTools, "/next/tools"],
@@ -31,44 +26,76 @@
       [accessText.phone.title, "/next/phone"],
       [text.settings, "/next/settings"],
       ...(canAdd ? [[text.add, "/next/add"]] : []),
-    ].map(([name, href]) => ({ key: href, name, href, detail: undefined })),
-  ]);
-  const results = $derived.by(() => {
-    const term = query.trim().toLocaleLowerCase();
-    if (!term) return destinations.slice(0, 30);
-    const files = [
-      ...people.flatMap((person) => person.files.map((file) => fileEntry(file, person))),
-      ...unassigned.map((file) => fileEntry(file)),
-    ];
-    const tools = catalog.map(({ slug, label, group, keywords }) => ({
-      key: `tool:${slug}`,
-      name: label,
-      detail: group,
-      keywords,
-      href: `/next/tools/${slug}`,
-    }));
-    return [...destinations, ...files, ...tools]
-      .filter(
-        (entry) =>
-          entry.href &&
-          `${entry.name} ${entry.detail ?? ""} ${"keywords" in entry && typeof entry.keywords === "string" ? entry.keywords : ""}`
-            .toLocaleLowerCase()
-            .includes(term)
-      )
-      .slice(0, 30);
-  });
+    ].map(([name, href]) => ({ key: href, name, href, detail: undefined as string | undefined }))
+  );
 
-  function fileEntry(file: GenomeFile, person?: Person) {
-    const inspect = catalog
-      .find(({ slug }) => slug === "file-info")
-      ?.ops.some((op) => compatibleFile(file, op, "input"));
-    return {
-      key: `file:${file.id}`,
-      name: file.name,
-      detail: person?.name ?? text.unassigned,
-      href: inspect ? toolHrefFor("file-info", { person, file }) : person ? personHref(person) : "/next/",
-    };
+  function matchesTerm(term: string, name: string, detail?: string, keywords?: string): boolean {
+    return `${name} ${detail ?? ""} ${keywords ?? ""}`.toLocaleLowerCase().includes(term);
   }
+
+  function fileHref(file: GenomeFile, person?: Person): string {
+    const inspect = fileInfoOps.some((op) => compatibleFile(file, op, "input"));
+    return inspect ? toolHrefFor("file-info", { person, file }) : person ? personHref(person) : "/next/";
+  }
+
+  const results = $derived.by(() => {
+    const limit = 30;
+    const term = query.trim().toLocaleLowerCase();
+    const shown: { key: string; name: string; detail?: string; href: string }[] = [];
+    if (!term) {
+      for (const person of people) {
+        if (shown.length >= limit) return shown;
+        shown.push({
+          key: `person:${person.id}`,
+          name: person.name,
+          detail: person.relationship,
+          href: personHref(person),
+        });
+      }
+      for (const page of staticPages) {
+        if (shown.length >= limit) return shown;
+        shown.push(page);
+      }
+      return shown;
+    }
+    for (const person of people) {
+      if (shown.length >= limit) return shown;
+      if (matchesTerm(term, person.name, person.relationship)) {
+        shown.push({
+          key: `person:${person.id}`,
+          name: person.name,
+          detail: person.relationship,
+          href: personHref(person),
+        });
+      }
+    }
+    for (const page of staticPages) {
+      if (shown.length >= limit) return shown;
+      if (matchesTerm(term, page.name, page.detail)) shown.push(page);
+    }
+    for (const person of people) {
+      for (const file of person.files) {
+        if (shown.length >= limit) return shown;
+        if (matchesTerm(term, file.name, person.name)) {
+          shown.push({ key: `file:${file.id}`, name: file.name, detail: person.name, href: fileHref(file, person) });
+        }
+      }
+    }
+    for (const file of unassigned) {
+      if (shown.length >= limit) return shown;
+      const detail = text.unassigned;
+      if (matchesTerm(term, file.name, detail)) {
+        shown.push({ key: `file:${file.id}`, name: file.name, detail, href: fileHref(file) });
+      }
+    }
+    for (const { slug, label, group, keywords } of catalog) {
+      if (shown.length >= limit) return shown;
+      if (matchesTerm(term, label, group, keywords)) {
+        shown.push({ key: `tool:${slug}`, name: label, detail: group, href: `/next/tools/${slug}` });
+      }
+    }
+    return shown;
+  });
 
   function open() {
     if (dialog.open) return;

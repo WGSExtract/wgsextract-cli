@@ -1,5 +1,14 @@
 import { createSubscriber } from "svelte/reactivity";
-import { fileSlug, findBySlug, personSlug, rememberShortJobId } from "./slugs.ts";
+import {
+  buildKeyMap,
+  buildSuffixMap,
+  extractSuffix,
+  findBySlug,
+  formatEntitySlug,
+  idSuffix,
+  isValidSuffix,
+  rememberShortJobId,
+} from "./slugs.ts";
 
 export const BASE_PATH = "/next";
 export const LINK_NAMES_STORAGE_KEY = "wgse-next-link-names";
@@ -16,9 +25,13 @@ export interface RoutePerson {
 }
 
 let namesInLinks = true;
-let activeRoute = "library";
+let activeRoute = "";
 const personNames = new Map<string, string>();
 const fileNames = new Map<string, string>();
+let personKeys = new Map<string, string>();
+let personSuffixes = new Map<string, string>();
+let fileKeys = new Map<string, string>();
+let fileSuffixes = new Map<string, string>();
 const knownJobIds = new Set<string>();
 let syncedPeople: readonly RoutePerson[] = [];
 let syncedUnassigned: readonly RouteFile[] = [];
@@ -73,16 +86,20 @@ export function syncRouteEntities(people: readonly RoutePerson[], unassigned: re
   syncedPeople = people;
   syncedUnassigned = unassigned;
   let changed = false;
+  let personIdsChanged = false;
+  let fileIdsChanged = false;
   const seenPeople = new Set<string>();
   const seenFiles = new Set<string>();
   for (const person of people) {
     seenPeople.add(person.id);
+    if (!personNames.has(person.id)) personIdsChanged = true;
     if (personNames.get(person.id) !== person.name) {
       personNames.set(person.id, person.name);
       changed = true;
     }
     for (const file of person.files) {
       seenFiles.add(file.id);
+      if (!fileNames.has(file.id)) fileIdsChanged = true;
       if (fileNames.get(file.id) !== file.name) {
         fileNames.set(file.id, file.name);
         changed = true;
@@ -91,6 +108,7 @@ export function syncRouteEntities(people: readonly RoutePerson[], unassigned: re
   }
   for (const file of unassigned) {
     seenFiles.add(file.id);
+    if (!fileNames.has(file.id)) fileIdsChanged = true;
     if (fileNames.get(file.id) !== file.name) {
       fileNames.set(file.id, file.name);
       changed = true;
@@ -99,14 +117,24 @@ export function syncRouteEntities(people: readonly RoutePerson[], unassigned: re
   for (const id of [...personNames.keys()]) {
     if (!seenPeople.has(id)) {
       personNames.delete(id);
+      personIdsChanged = true;
       changed = true;
     }
   }
   for (const id of [...fileNames.keys()]) {
     if (!seenFiles.has(id)) {
       fileNames.delete(id);
+      fileIdsChanged = true;
       changed = true;
     }
+  }
+  if (personIdsChanged) {
+    personKeys = buildKeyMap(seenPeople, personKeys);
+    personSuffixes = buildSuffixMap(personKeys);
+  }
+  if (fileIdsChanged) {
+    fileKeys = buildKeyMap(seenFiles, fileKeys);
+    fileSuffixes = buildSuffixMap(fileKeys);
   }
   if (changed) notifyLinks?.();
 }
@@ -133,14 +161,16 @@ export function personLinkSlug(person: { id: string; name?: string } | string): 
   trackLinks();
   const id = typeof person === "string" ? person : person.id;
   const name = typeof person === "string" ? personNames.get(id) : (person.name ?? personNames.get(id));
-  return personSlug({ id, name }, namesInLinks, personNames.keys());
+  const suffix = personSuffixes.get(id) ?? idSuffix(id, personKeys);
+  return formatEntitySlug(suffix, name, namesInLinks);
 }
 
 export function fileLinkSlug(file: { id: string; name?: string } | string): string {
   trackLinks();
   const id = typeof file === "string" ? file : file.id;
   const name = typeof file === "string" ? fileNames.get(id) : (file.name ?? fileNames.get(id));
-  return fileSlug({ id, name }, namesInLinks, fileNames.keys());
+  const suffix = fileSuffixes.get(id) ?? idSuffix(id, fileKeys);
+  return formatEntitySlug(suffix, name, namesInLinks);
 }
 
 export function jobLinkSlug(id: string): string {
@@ -163,42 +193,73 @@ export function canonicalizeRoute(
   const people = entities?.people ?? syncedPeople;
   const unassigned = entities?.unassigned ?? syncedUnassigned;
   const allFiles = [...people.flatMap((person) => person.files), ...unassigned];
-  const personIds = people.map((person) => person.id);
-  const fileIds = allFiles.map((file) => file.id);
-  const pSlug = (person: RoutePerson) => encodeURIComponent(personSlug(person, namesInLinks, personIds));
-  const fSlug = (file: RouteFile) => encodeURIComponent(fileSlug(file, namesInLinks, fileIds));
-  const fQuerySlug = (file: RouteFile) => fileSlug(file, namesInLinks, fileIds);
+  const useSynced = !entities || (people === syncedPeople && unassigned === syncedUnassigned);
+  const pKeys = useSynced
+    ? personKeys
+    : buildKeyMap(
+        people.map((person) => person.id),
+        personKeys
+      );
+  const pSuffixes = useSynced ? personSuffixes : buildSuffixMap(pKeys);
+  const fKeys = useSynced
+    ? fileKeys
+    : buildKeyMap(
+        allFiles.map((file) => file.id),
+        fileKeys
+      );
+  const fSuffixes = useSynced ? fileSuffixes : buildSuffixMap(fKeys);
+  const pSlug = (person: RoutePerson) =>
+    encodeURIComponent(
+      formatEntitySlug(pSuffixes.get(person.id) ?? idSuffix(person.id, pKeys), person.name, namesInLinks)
+    );
+  const fQuerySlug = (file: RouteFile) =>
+    formatEntitySlug(fSuffixes.get(file.id) ?? idSuffix(file.id, fKeys), file.name, namesInLinks);
+  const fSlug = (file: RouteFile) => encodeURIComponent(fQuerySlug(file));
+  const fallbackQuery = (value: string): string | undefined => {
+    if (namesInLinks) return undefined;
+    const suffix = extractSuffix(value);
+    return isValidSuffix(suffix) && suffix !== value ? suffix : undefined;
+  };
+  const fallbackSegment = (segment: string): string | undefined => {
+    const suffix = fallbackQuery(segment);
+    return suffix ? encodeURIComponent(suffix) : undefined;
+  };
+  const canonicalizeGuided = (
+    prefix: "ancestry" | "convert",
+    section: { personSlug?: string; fileSlug?: string }
+  ): string | undefined => {
+    if (!section.personSlug) return undefined;
+    const person = findBySlug(people, section.personSlug, pKeys);
+    const nextPerson = person ? pSlug(person) : fallbackSegment(section.personSlug);
+    const file = person && section.fileSlug ? findBySlug(person.files, section.fileSlug, fKeys) : undefined;
+    const nextFile = section.fileSlug ? (file ? fSlug(file) : fallbackSegment(section.fileSlug)) : undefined;
+    if (!nextPerson && !nextFile) return undefined;
+    const filePart = section.fileSlug ? `/${nextFile ?? section.fileSlug}` : "";
+    return appendQuery(`${prefix}/${nextPerson ?? section.personSlug}${filePart}`, parsed.query);
+  };
 
   const parsed = parseRoute(route);
   if (parsed.personSlug) {
-    const person = findBySlug(people, parsed.personSlug);
-    return person ? appendQuery(`people/${pSlug(person)}`, parsed.query) : undefined;
+    const person = findBySlug(people, parsed.personSlug, pKeys);
+    const nextSlug = person ? pSlug(person) : fallbackSegment(parsed.personSlug);
+    return nextSlug ? appendQuery(`people/${nextSlug}`, parsed.query) : undefined;
   }
-  if (parsed.ancestry?.personSlug) {
-    const person = findBySlug(people, parsed.ancestry.personSlug);
-    if (!person) return undefined;
-    const file = parsed.ancestry.fileSlug ? findBySlug(person.files, parsed.ancestry.fileSlug) : undefined;
-    const filePart = parsed.ancestry.fileSlug ? `/${file ? fSlug(file) : parsed.ancestry.fileSlug}` : "";
-    return appendQuery(`ancestry/${pSlug(person)}${filePart}`, parsed.query);
-  }
-  if (parsed.convert?.personSlug) {
-    const person = findBySlug(people, parsed.convert.personSlug);
-    if (!person) return undefined;
-    const file = parsed.convert.fileSlug ? findBySlug(person.files, parsed.convert.fileSlug) : undefined;
-    const filePart = parsed.convert.fileSlug ? `/${file ? fSlug(file) : parsed.convert.fileSlug}` : "";
-    return appendQuery(`convert/${pSlug(person)}${filePart}`, parsed.query);
-  }
+  if (parsed.ancestry?.personSlug) return canonicalizeGuided("ancestry", parsed.ancestry);
+  if (parsed.convert?.personSlug) return canonicalizeGuided("convert", parsed.convert);
   if (parsed.dnaTest?.personSlug) {
-    const person = findBySlug(people, parsed.dnaTest.personSlug);
-    return person ? appendQuery(`dna-test/${pSlug(person)}`, parsed.query) : undefined;
+    const person = findBySlug(people, parsed.dnaTest.personSlug, pKeys);
+    const nextSlug = person ? pSlug(person) : fallbackSegment(parsed.dnaTest.personSlug);
+    return nextSlug ? appendQuery(`dna-test/${nextSlug}`, parsed.query) : undefined;
   }
   if (parsed.addPersonSlug) {
-    const person = findBySlug(people, parsed.addPersonSlug);
-    return person ? appendQuery(`add/${pSlug(person)}`, parsed.query) : undefined;
+    const person = findBySlug(people, parsed.addPersonSlug, pKeys);
+    const nextSlug = person ? pSlug(person) : fallbackSegment(parsed.addPersonSlug);
+    return nextSlug ? appendQuery(`add/${nextSlug}`, parsed.query) : undefined;
   }
   if (parsed.assignFileSlug) {
-    const file = findBySlug(unassigned, parsed.assignFileSlug);
-    return file ? appendQuery(`add/file/${fSlug(file)}`, parsed.query) : undefined;
+    const file = findBySlug(unassigned, parsed.assignFileSlug, fKeys);
+    const nextSlug = file ? fSlug(file) : fallbackSegment(parsed.assignFileSlug);
+    return nextSlug ? appendQuery(`add/file/${nextSlug}`, parsed.query) : undefined;
   }
   if (parsed.tools && parsed.toolSlug) {
     const segments = ["tools", parsed.toolSlug];
@@ -206,26 +267,30 @@ export function canonicalizeRoute(
     if (parsed.toolPersonSlug === "unassigned") {
       segments.push("unassigned");
       if (parsed.toolFileSlug) {
-        const file = findBySlug(unassigned, parsed.toolFileSlug);
-        if (file) touched = true;
-        segments.push(file ? fSlug(file) : parsed.toolFileSlug);
+        const file = findBySlug(unassigned, parsed.toolFileSlug, fKeys);
+        const nextFile = file ? fSlug(file) : fallbackSegment(parsed.toolFileSlug);
+        if (nextFile) touched = true;
+        segments.push(nextFile ?? parsed.toolFileSlug);
       }
     } else if (parsed.toolPersonSlug) {
-      const person = findBySlug(people, parsed.toolPersonSlug);
-      if (person) touched = true;
-      segments.push(person ? pSlug(person) : parsed.toolPersonSlug);
+      const person = findBySlug(people, parsed.toolPersonSlug, pKeys);
+      const nextPerson = person ? pSlug(person) : fallbackSegment(parsed.toolPersonSlug);
+      if (nextPerson) touched = true;
+      segments.push(nextPerson ?? parsed.toolPersonSlug);
       if (parsed.toolFileSlug) {
-        const file = person ? findBySlug(person.files, parsed.toolFileSlug) : undefined;
-        if (file) touched = true;
-        segments.push(file ? fSlug(file) : parsed.toolFileSlug);
+        const file = person ? findBySlug(person.files, parsed.toolFileSlug, fKeys) : undefined;
+        const nextFile = file ? fSlug(file) : fallbackSegment(parsed.toolFileSlug);
+        if (nextFile) touched = true;
+        segments.push(nextFile ?? parsed.toolFileSlug);
       }
     }
     const nextQuery = new URLSearchParams();
     for (const [key, value] of parsed.query.entries()) {
       if (key === "source" && value) {
-        const file = findBySlug(allFiles, value);
-        if (file) touched = true;
-        nextQuery.append("source", file ? fQuerySlug(file) : value);
+        const file = findBySlug(allFiles, value, fKeys);
+        const nextSource = file ? fQuerySlug(file) : fallbackQuery(value);
+        if (nextSource) touched = true;
+        nextQuery.append("source", nextSource ?? value);
       } else {
         nextQuery.append(key, value);
       }
@@ -264,7 +329,7 @@ export function routeHref(target: string, query?: URLSearchParams | string): str
       : typeof query === "string"
         ? query.replace(/^\?/, "")
         : existingQuery;
-  const base = !clean || clean === "library" ? `${BASE_PATH}/` : `${BASE_PATH}/${clean}`;
+  const base = clean ? `${BASE_PATH}/${clean}` : `${BASE_PATH}/`;
   return queryText ? `${base}?${queryText}` : base;
 }
 
@@ -274,9 +339,8 @@ export function routeFromLocation(pathname: string, search = ""): string {
   if (clean === BASE_PATH || clean === `${BASE_PATH}/`) clean = "";
   else if (clean.startsWith(`${BASE_PATH}/`)) clean = clean.slice(BASE_PATH.length + 1);
   clean = clean.replace(/^\/+|\/+$/g, "");
-  const route = !clean || clean === "library" ? "library" : clean;
   const query = search.startsWith("?") ? search : search ? `?${search}` : "";
-  return query ? `${route}${query}` : route;
+  return query ? `${clean}${query}` : clean;
 }
 
 export function currentPath(): string {
@@ -334,7 +398,7 @@ export function parseRoute(route: string): ParsedRoute {
   const segments = path ? path.split("/") : [];
   const [head, second, third, fourth] = segments;
 
-  const isLibrary = path === "" || path === "library";
+  const isLibrary = path === "";
   const personSlug = head === "people" && segments.length === 2 && second ? second : undefined;
   const isAdding =
     head === "add" && (segments.length === 1 || segments.length === 2 || (segments.length === 3 && second === "file"));

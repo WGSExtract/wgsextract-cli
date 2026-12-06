@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chromium, webkit } from "playwright";
+
+/** Derives the default 6-char base36 URL suffix for a test fixture person or file ID. */
+export function slugFor(id) {
+  return BigInt(`0x${createHash("sha256").update(id).digest("hex")}`)
+    .toString(36)
+    .padStart(50, "0")
+    .slice(0, 6);
+}
 
 let engine = chromium;
 

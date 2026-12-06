@@ -5,7 +5,7 @@ import { accessText } from "./routes/access/text.ts";
 import type { ViewerEntry } from "./routes/access/viewer.ts";
 import { learnHref, learnLocation } from "./routes/learn/routes.ts";
 import { assignmentFiles, personHref } from "./routes/library/model.ts";
-import { canonicalizeRoute, routeHref, type ParsedRoute } from "./router.ts";
+import { canonicalizeRoute, routeHref, useNamesInLinks, type ParsedRoute } from "./router.ts";
 import { saveDesktopState, type Theme } from "./settings/api.ts";
 import { isShortJobSlug, resolveBySlug, resolveJob } from "./slugs.ts";
 import { text } from "./strings.ts";
@@ -177,7 +177,7 @@ export function resolveAppRoute(input: {
     access: parsed.access,
     convert: Boolean(parsed.convert),
     adding,
-    personName: selection?.name,
+    personName: selection ? (useNamesInLinks() ? selection.name : text.person) : undefined,
   });
 
   return {

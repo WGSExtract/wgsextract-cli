@@ -157,7 +157,7 @@
 
 <nav class="sidebar" aria-label={text.title}>
   <a class="brand" href="/next/"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
-  <a class="nav" href="/next/" aria-current={route === "library" ? "page" : undefined}>
+  <a class="nav" href="/next/" aria-current={route === "" || route.startsWith("?") ? "page" : undefined}>
     <LibraryBig size={17} aria-hidden="true" />{text.library}
   </a>
   {#if !compact}{@render personLinks()}{/if}

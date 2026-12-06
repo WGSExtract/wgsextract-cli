@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, webkit } from "playwright";
+import { slugFor } from "./browser.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -99,7 +100,7 @@ try {
   await result.getByRole("table", { name: "Depth bands" }).getByRole("cell", { name: "99.17%" }).waitFor();
   await shot("exact-job-result");
 
-  await go(`people/${person.id}`);
+  await go(`people/${slugFor(person.id)}`);
   await page.getByRole("heading", { name: "Reginald", exact: true }).waitFor();
   const coverage = page.getByRole("region", { name: "Coverage", exact: true });
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
