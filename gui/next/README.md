@@ -62,9 +62,8 @@ npm --prefix gui/next ci --include=dev --include=optional
 # Dev server with built-in demo data, at http://127.0.0.1:5173/next/
 npm --prefix gui/next run dev
 
-# Build into the desktop app and run it
+# Run the desktop app (builds Classic and the New UI first)
 npm --prefix gui/app ci
-npm --prefix gui/app run build && npm --prefix gui/app run build:next
 npm --prefix gui/app run tauri:dev
 ```
 
