@@ -1,0 +1,757 @@
+"""Document rewriting, cohort SHA-256 repair and safe directory walking for command migration."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import re
+import shlex
+import stat
+import sys
+import tempfile
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+from wgsextract_cli.core.folder_scope import is_network_path
+
+_RESULT_SCHEMA = "wgsextract.result/1"
+_JOB_SCHEMA = "wgsextract.job/1"
+_LAST_RUN_SCHEMA = "wgsextract.last-run/1"
+_REPORT_SCHEMA = "wgsextract.report/1"
+_COHORT_SCHEMA = "wgsextract.cohort/1"
+
+_SCHEMA_PREFIX_BYTES = b'"wgsextract.'
+_COHORT_SCHEMA_BYTES = b'"wgsextract.cohort/1"'
+_HEX64_RX = re.compile(r"^[a-f0-9]{64}$")
+_SHA256SUMS_LINE_RX = re.compile(r"^([0-9a-fA-F]{64}) [ *](.+)$")
+_CHECKSUM_MANIFEST_NAME = "SHA256SUMS"
+_MAX_CHECKSUM_BYTES = 10 * 1024 * 1024
+_REMOTE_SCHEME_RX = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]+:/")
+_PS_BARE = re.compile(r"[a-zA-Z0-9_/.:+=-]+")
+_PS_QUOTES = str.maketrans({quote: quote * 2 for quote in "'‘’‚‛"})
+
+_INVOCATION_VALUE_FLAGS = frozenset(
+    {
+        "--config",
+        "--working-copies",
+        "--working-copy-dir",
+        "--working-copy-max-size",
+        "--working-copy-idle-hours",
+    }
+)
+_INVOCATION_BOOL_FLAGS = frozenset(
+    {"--debug", "--card", "--no-card", "--quiet", "--json"}
+)
+_MAX_JSON_BYTES = 50 * 1024 * 1024
+_SKIP_DIR_NAMES = frozenset(
+    {
+        ".git",
+        ".pixi",
+        "node_modules",
+        "__pycache__",
+        ".venv",
+        "venv",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".pytest_cache",
+    }
+)
+
+
+@dataclass(frozen=True)
+class MigrationSummary:
+    """Outcome of one on-disk manifest and job-record migration pass."""
+
+    version: int
+    scanned: int
+    rewritten: int
+    unchanged: int
+    skipped: int
+    roots: tuple[str, ...]
+    skipped_files: tuple[str, ...] = ()
+    missing_roots: tuple[str, ...] = ()
+    skipped_roots: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "scanned": self.scanned,
+            "rewritten": self.rewritten,
+            "unchanged": self.unchanged,
+            "skipped": self.skipped,
+            "roots": list(self.roots),
+            "skipped_files": list(self.skipped_files),
+            "missing_roots": list(self.missing_roots),
+            "skipped_roots": list(self.skipped_roots),
+        }
+
+
+def _powershell_quote(value: str) -> str:
+    if _PS_BARE.fullmatch(value):
+        return value
+    return "'" + value.translate(_PS_QUOTES) + "'"
+
+
+def _rewrite_command_field(
+    mapping: dict[str, Any],
+    renamed_commands: Mapping[str, str],
+    key: str = "command",
+) -> bool:
+    value = mapping.get(key)
+    if isinstance(value, str) and value in renamed_commands:
+        mapping[key] = renamed_commands[value]
+        return True
+    return False
+
+
+def _rewrite_report_sections(
+    sections: object, renamed_commands: Mapping[str, str]
+) -> bool:
+    if not isinstance(sections, dict):
+        return False
+    changed = False
+    for section in sections.values():
+        sources = section.get("sources") if isinstance(section, dict) else None
+        if isinstance(sources, list):
+            for source in sources:
+                if isinstance(source, dict) and _rewrite_command_field(
+                    source, renamed_commands
+                ):
+                    changed = True
+    return changed
+
+
+def _rewrite_result_dict(
+    document: dict[str, Any], renamed_commands: Mapping[str, str]
+) -> bool:
+    changed = _rewrite_command_field(document, renamed_commands)
+
+    run = document.get("run")
+    children = run.get("children") if isinstance(run, dict) else None
+    if isinstance(children, list):
+        for child in children:
+            if isinstance(child, dict) and _rewrite_command_field(
+                child, renamed_commands
+            ):
+                changed = True
+
+    for list_key in ("inputs", "outputs"):
+        entries = document.get(list_key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            artifact = entry.get("artifact") if isinstance(entry, dict) else None
+            producer = artifact.get("producer") if isinstance(artifact, dict) else None
+            if isinstance(producer, dict) and _rewrite_command_field(
+                producer, renamed_commands
+            ):
+                changed = True
+
+    metrics = document.get("metrics")
+    result_runs = metrics.get("result_runs") if isinstance(metrics, dict) else None
+    if isinstance(result_runs, list):
+        for item in result_runs:
+            if isinstance(item, dict) and _rewrite_command_field(
+                item, renamed_commands
+            ):
+                changed = True
+
+    details = document.get("details")
+    if isinstance(details, dict) and _rewrite_report_sections(
+        details.get("sections"), renamed_commands
+    ):
+        changed = True
+    return changed
+
+
+def _rewrite_job_invocation(document: dict[str, Any], old_op: str, new_op: str) -> None:
+    """Update a job's Copy Command ``invocation`` when ``op`` changed, else drop it."""
+    invocation = document.get("invocation")
+    if invocation is None:
+        return
+    if not isinstance(invocation, dict):
+        document.pop("invocation", None)
+        return
+
+    argv, shell = invocation.get("argv"), invocation.get("shell")
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not all(isinstance(token, str) for token in argv)
+        or argv[0] != "wgsextract"
+        or shell not in ("posix", "powershell")
+    ):
+        document.pop("invocation", None)
+        return
+
+    old_words, new_words = old_op.split("/"), new_op.split("/")
+    index = 1
+    while index < len(argv) and argv[index].startswith("-"):
+        token = argv[index]
+        if "=" in token or token in _INVOCATION_BOOL_FLAGS:
+            index += 1
+        elif token in _INVOCATION_VALUE_FLAGS:
+            index += 2
+        else:
+            break
+
+    if argv[index : index + len(old_words)] != old_words:
+        document.pop("invocation", None)
+        return
+
+    updated_argv = [*argv[:index], *new_words, *argv[index + len(old_words) :]]
+    invocation["argv"] = updated_argv
+    invocation["command"] = (
+        " ".join(_powershell_quote(t) for t in updated_argv)
+        if shell == "powershell"
+        else shlex.join(updated_argv)
+    )
+
+
+def _rewrite_document(
+    document: dict[str, Any],
+    renamed_commands: Mapping[str, str],
+    renamed_ops: Mapping[str, str],
+) -> bool:
+    """Rewrite retired command/op names in ``document`` in place."""
+    schema = document.get("schema")
+    if schema == _RESULT_SCHEMA:
+        return _rewrite_result_dict(document, renamed_commands)
+    if schema == _JOB_SCHEMA:
+        changed = False
+        op = document.get("op")
+        if isinstance(op, str) and op in renamed_ops:
+            new_op = renamed_ops[op]
+            document["op"] = new_op
+            _rewrite_job_invocation(document, op, new_op)
+            changed = True
+        result = document.get("result")
+        if isinstance(result, dict) and _rewrite_result_dict(result, renamed_commands):
+            changed = True
+        return changed
+    if schema == _LAST_RUN_SCHEMA:
+        result = document.get("result")
+        return isinstance(result, dict) and _rewrite_result_dict(
+            result, renamed_commands
+        )
+    if schema == _REPORT_SCHEMA:
+        return _rewrite_report_sections(document.get("sections"), renamed_commands)
+    return False
+
+
+def _is_remote_cohort_path(value: str) -> bool:
+    return (
+        "://" in value
+        or _REMOTE_SCHEME_RX.match(value) is not None
+        or "##idx##" in value
+        or value.replace("\\", "/").startswith("//")
+    )
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        if not path.is_file():
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            while chunk := stream.read(1 << 20):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    participants = document.get("participants")
+    if isinstance(participants, list):
+        for row in participants:
+            if not isinstance(row, dict):
+                continue
+            for key in ("ancestry", "contamination"):
+                if isinstance(binding := row.get(key), dict):
+                    yield binding
+    relatedness = document.get("relatedness")
+    if isinstance(relatedness, dict) and isinstance(
+        result_binding := relatedness.get("result"), dict
+    ):
+        yield result_binding
+
+
+def _rewrite_cohort_bindings(
+    cohort_path: Path,
+    document: dict[str, Any],
+    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    prior_digests: Mapping[str, str],
+) -> bool:
+    """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched."""
+    changed = False
+    base = cohort_path.parent
+    for binding in _cohort_result_bindings(document):
+        raw_path, raw_sha = binding.get("path"), binding.get("sha256")
+        if (
+            not isinstance(raw_path, str)
+            or not raw_path.strip()
+            or not isinstance(raw_sha, str)
+            or _is_remote_cohort_path(raw_path)
+        ):
+            continue
+        recorded_sha = raw_sha.strip().lower()
+        if _HEX64_RX.fullmatch(recorded_sha) is None:
+            continue
+        try:
+            target = (base / Path(raw_path).expanduser()).resolve()
+        except (OSError, ValueError, RuntimeError):
+            continue
+        if _is_remote_cohort_path(str(target)):
+            continue
+
+        if target in rewritten_by_path:
+            old_sha, new_sha = rewritten_by_path[target]
+            if recorded_sha == old_sha:
+                binding["sha256"] = new_sha
+                changed = True
+        elif recorded_sha in prior_digests:
+            expected_new = prior_digests[recorded_sha]
+            if _file_sha256(target) == expected_new:
+                binding["sha256"] = expected_new
+                changed = True
+    return changed
+
+
+def _is_network_root(raw: str | os.PathLike[str]) -> bool:
+    """Reject UNC and Windows device paths lexically before any filesystem probe."""
+    text = os.fspath(raw)
+    return is_network_path(text) or is_network_path(os.path.expanduser(text))
+
+
+def _check_writable_regular_file(path: Path) -> int:
+    """Verify ``path`` is a writable regular file and return its permission mode."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise PermissionError(f"Not a regular file: {path}")
+    mode = stat.S_IMODE(info.st_mode)
+    if not (mode & 0o222) or not os.access(path, os.W_OK):
+        raise PermissionError(f"File is read-only: {path}")
+    return mode
+
+
+def _atomic_rewrite_text(path: Path, text: str, *, mode: int | None = None) -> None:
+    """Atomically replace ``path`` with UTF-8 ``text``, preserving mode and refusing read-only."""
+    file_mode = _check_writable_regular_file(path) if mode is None else mode
+
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            if hasattr(os, "fchmod"):
+                os.fchmod(stream.fileno(), file_mode)
+            else:
+                os.chmod(temporary, file_mode)
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def _resolve_root(root: Path, excluded: frozenset[Path]) -> Path | None:
+    """Resolve an existing non-excluded root, following top-level directory symlinks only."""
+    if _is_network_root(root):
+        return None
+    try:
+        if not root.exists() or (root.is_file() and root.is_symlink()):
+            return None
+        resolved = root.resolve(strict=True)
+    except OSError:
+        return None
+    return None if resolved in excluded else resolved
+
+
+def _resolved_excludes(exclude_dirs: Sequence[Path]) -> frozenset[Path]:
+    excluded: set[Path] = set()
+    for folder in exclude_dirs:
+        if _is_network_root(folder):
+            continue
+        with contextlib.suppress(OSError):
+            if folder.exists():
+                excluded.add(folder.resolve())
+    return frozenset(excluded)
+
+
+def _read_checksum_manifest_targets(manifest: Path) -> set[Path]:
+    """Return resolved file paths listed in a ``SHA256SUMS``-format checksum manifest."""
+    if _is_network_root(manifest):
+        return set()
+    try:
+        info = manifest.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_CHECKSUM_BYTES:
+            return set()
+        raw_bytes = manifest.read_bytes()
+    except OSError:
+        return set()
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        if sys.platform != "win32":
+            return set()
+        try:
+            text = raw_bytes.decode("mbcs")
+        except UnicodeDecodeError:
+            return set()
+
+    base = manifest.parent
+    targets: set[Path] = set()
+    for raw_line in text.splitlines():
+        if not raw_line:
+            continue
+        match = _SHA256SUMS_LINE_RX.fullmatch(raw_line)
+        if match is None:
+            return set()
+        rel_name = match.group(2)
+        if is_network_path(rel_name):
+            continue
+        try:
+            targets.add(base.joinpath(*rel_name.split("/")).resolve())
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return targets
+
+
+def _collect_walk_targets(
+    roots: Sequence[Path], *, exclude_dirs: frozenset[Path] = frozenset()
+) -> tuple[list[Path], dict[Path, Path]]:
+    """Collect candidate JSON files and any paths protected by ``SHA256SUMS`` manifests."""
+    seen_dirs: set[Path] = set()
+    seen_files: set[Path] = set()
+    seen_manifests: set[Path] = set()
+    json_files: list[Path] = []
+    manifest_files: list[Path] = []
+
+    def _record_manifest(candidate: Path) -> None:
+        try:
+            if candidate.is_symlink() or not candidate.is_file():
+                return
+            resolved = candidate.resolve()
+        except OSError:
+            return
+        if resolved not in seen_manifests:
+            seen_manifests.add(resolved)
+            manifest_files.append(candidate)
+
+    for root in roots:
+        resolved_root = _resolve_root(root, exclude_dirs)
+        if resolved_root is None:
+            continue
+        for parent in resolved_root.parents:
+            _record_manifest(parent / _CHECKSUM_MANIFEST_NAME)
+        try:
+            if root.is_file():
+                if resolved_root not in seen_files:
+                    seen_files.add(resolved_root)
+                    json_files.append(root)
+                continue
+            if not root.is_dir():
+                continue
+        except OSError:
+            continue
+
+        if resolved_root in seen_dirs:
+            continue
+        for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
+            current = Path(dirpath)
+            try:
+                resolved_dir = current.resolve()
+            except OSError:
+                dirnames[:] = []
+                continue
+            if resolved_dir in seen_dirs or resolved_dir in exclude_dirs:
+                dirnames[:] = []
+                continue
+            seen_dirs.add(resolved_dir)
+
+            kept: list[str] = []
+            for name in sorted(dirnames):
+                if name in _SKIP_DIR_NAMES:
+                    continue
+                child = current / name
+                try:
+                    if child.is_symlink() or child.resolve() in exclude_dirs:
+                        continue
+                except OSError:
+                    continue
+                kept.append(name)
+            dirnames[:] = kept
+
+            filename_set = set(filenames)
+            for name in sorted(filenames):
+                if name == _CHECKSUM_MANIFEST_NAME:
+                    _record_manifest(current / name)
+                elif name.endswith(".sig") and name[:-4] in filename_set:
+                    _record_manifest(current / name[:-4])
+                if not name.lower().endswith(".json"):
+                    continue
+                candidate = current / name
+                try:
+                    if candidate.is_symlink():
+                        continue
+                    resolved_file = candidate.resolve()
+                except OSError:
+                    continue
+                if resolved_file not in seen_files:
+                    seen_files.add(resolved_file)
+                    json_files.append(candidate)
+
+    protected: dict[Path, Path] = {}
+    for manifest in manifest_files:
+        for target in _read_checksum_manifest_targets(manifest):
+            protected.setdefault(target, manifest)
+    return json_files, protected
+
+
+def _migrate_paths_with_digests(
+    roots: Sequence[Path],
+    *,
+    version: int,
+    renamed_commands: Mapping[str, str],
+    renamed_ops: Mapping[str, str],
+    exclude_dirs: Sequence[Path] = (),
+    prior_digests: Mapping[str, str] = MappingProxyType({}),
+    missing_roots: tuple[str, ...] = (),
+    on_before_rewrite: Callable[[str, str], None] | None = None,
+) -> tuple[MigrationSummary, dict[str, str], dict[Path, tuple[str, str]]]:
+    excluded = _resolved_excludes(exclude_dirs)
+    scanned = rewritten = unchanged = skipped = 0
+    skipped_files: list[str] = []
+    existing_roots: list[str] = []
+    seen_roots: set[Path] = set()
+    for root in roots:
+        resolved = _resolve_root(root, excluded)
+        if resolved is not None and resolved not in seen_roots:
+            seen_roots.add(resolved)
+            existing_roots.append(str(resolved))
+
+    rewritten_by_path: dict[Path, tuple[str, str]] = {}
+    rewritten_digests: dict[str, str] = {}
+    cohort_docs: list[tuple[Path, dict[str, Any]]] = []
+    json_files, protected = _collect_walk_targets(roots, exclude_dirs=excluded)
+
+    for path in json_files:
+        scanned += 1
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_JSON_BYTES:
+                unchanged += 1
+                continue
+            raw_bytes = path.read_bytes()
+        except OSError as exc:
+            logging.warning(
+                "Skipping unreadable file during migration %s: %s", path, exc
+            )
+            skipped += 1
+            skipped_files.append(str(path))
+            continue
+
+        # Fast path: skip foreign JSON files without UTF-8 decoding or parsing.
+        if _SCHEMA_PREFIX_BYTES not in raw_bytes:
+            unchanged += 1
+            continue
+
+        try:
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            logging.warning(
+                "Skipping unreadable file during migration %s: %s", path, exc
+            )
+            skipped += 1
+            skipped_files.append(str(path))
+            continue
+
+        try:
+            document = json.loads(raw)
+        except (ValueError, RecursionError):
+            unchanged += 1
+            continue
+
+        if not isinstance(document, dict):
+            unchanged += 1
+            continue
+        if document.get("schema") == _COHORT_SCHEMA:
+            cohort_docs.append((path, document))
+            continue
+        if not _rewrite_document(document, renamed_commands, renamed_ops):
+            unchanged += 1
+            continue
+
+        resolved_path: Path | None = None
+        with contextlib.suppress(OSError):
+            resolved_path = path.resolve()
+        if resolved_path is not None and resolved_path in protected:
+            logging.warning(
+                "Skipping checksum-protected file %s during migration (covered by %s); "
+                "copy it outside the signed bundle before running "
+                "'wgsextract mygenomes migrate'.",
+                path,
+                protected[resolved_path],
+            )
+            skipped += 1
+            skipped_files.append(str(path))
+            continue
+
+        old_sha = hashlib.sha256(raw_bytes).hexdigest()
+        indent = 1 if document.get("schema") == _JOB_SCHEMA else 2
+        try:
+            updated = json.dumps(document, indent=indent) + "\n"
+            file_mode = _check_writable_regular_file(path)
+            new_sha = hashlib.sha256(updated.encode("utf-8")).hexdigest()
+            if on_before_rewrite is not None:
+                on_before_rewrite(old_sha, new_sha)
+            _atomic_rewrite_text(path, updated, mode=file_mode)
+        except (OSError, ValueError, RecursionError) as exc:
+            logging.warning("Could not rewrite %s during migration: %s", path, exc)
+            skipped += 1
+            skipped_files.append(str(path))
+            continue
+        if resolved_path is not None:
+            rewritten_by_path[resolved_path] = (old_sha, new_sha)
+        rewritten_digests[old_sha] = new_sha
+        rewritten += 1
+
+    for cohort_path, document in cohort_docs:
+        if not (rewritten_by_path or prior_digests) or not _rewrite_cohort_bindings(
+            cohort_path, document, rewritten_by_path, prior_digests
+        ):
+            unchanged += 1
+            continue
+        resolved_cohort: Path | None = None
+        with contextlib.suppress(OSError):
+            resolved_cohort = cohort_path.resolve()
+        if resolved_cohort is not None and resolved_cohort in protected:
+            logging.warning(
+                "Skipping checksum-protected cohort manifest %s during migration "
+                "(covered by %s); copy it outside the signed bundle before running "
+                "'wgsextract mygenomes migrate'.",
+                cohort_path,
+                protected[resolved_cohort],
+            )
+            skipped += 1
+            skipped_files.append(str(cohort_path))
+            continue
+        try:
+            updated_cohort = json.dumps(document, indent=2) + "\n"
+            _atomic_rewrite_text(cohort_path, updated_cohort)
+        except (OSError, ValueError, RecursionError) as exc:
+            logging.warning(
+                "Could not rewrite cohort manifest %s during migration: %s",
+                cohort_path,
+                exc,
+            )
+            skipped += 1
+            skipped_files.append(str(cohort_path))
+            continue
+        rewritten += 1
+
+    return (
+        MigrationSummary(
+            version=version,
+            scanned=scanned,
+            rewritten=rewritten,
+            unchanged=unchanged,
+            skipped=skipped,
+            roots=tuple(existing_roots),
+            skipped_files=tuple(skipped_files),
+            missing_roots=missing_roots,
+        ),
+        rewritten_digests,
+        rewritten_by_path,
+    )
+
+
+def _repair_cohorts_in_roots(
+    roots: Sequence[Path],
+    *,
+    version: int,
+    exclude_dirs: Sequence[Path],
+    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    prior_digests: Mapping[str, str],
+) -> MigrationSummary:
+    """Rescan cohort files in already-migrated roots when new digests were produced."""
+    excluded = _resolved_excludes(exclude_dirs)
+    scanned = rewritten = unchanged = skipped = 0
+    skipped_files: list[str] = []
+    json_files, protected = _collect_walk_targets(roots, exclude_dirs=excluded)
+
+    for path in json_files:
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_JSON_BYTES:
+                continue
+            raw_bytes = path.read_bytes()
+        except OSError:
+            continue
+
+        if _COHORT_SCHEMA_BYTES not in raw_bytes:
+            continue
+
+        try:
+            document = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            continue
+
+        if not isinstance(document, dict) or document.get("schema") != _COHORT_SCHEMA:
+            continue
+
+        scanned += 1
+        if not _rewrite_cohort_bindings(
+            path, document, rewritten_by_path, prior_digests
+        ):
+            unchanged += 1
+            continue
+
+        resolved_cohort: Path | None = None
+        with contextlib.suppress(OSError):
+            resolved_cohort = path.resolve()
+        if resolved_cohort is not None and resolved_cohort in protected:
+            logging.warning(
+                "Skipping checksum-protected cohort manifest %s during migration "
+                "(covered by %s); copy it outside the signed bundle before running "
+                "'wgsextract mygenomes migrate'.",
+                path,
+                protected[resolved_cohort],
+            )
+            skipped += 1
+            skipped_files.append(str(path))
+            continue
+
+        try:
+            updated_cohort = json.dumps(document, indent=2) + "\n"
+            _atomic_rewrite_text(path, updated_cohort)
+        except (OSError, ValueError, RecursionError) as exc:
+            logging.warning(
+                "Could not rewrite cohort manifest %s during migration: %s",
+                path,
+                exc,
+            )
+            skipped += 1
+            skipped_files.append(str(path))
+            continue
+        rewritten += 1
+
+    return MigrationSummary(
+        version=version,
+        scanned=scanned,
+        rewritten=rewritten,
+        unchanged=unchanged,
+        skipped=skipped,
+        roots=(),
+        skipped_files=tuple(skipped_files),
+    )

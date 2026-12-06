@@ -120,6 +120,54 @@ def _worker_hold_lock(
         release_event.wait(timeout=15.0)
 
 
+def _worker_hold_owner_lock(
+    jobs_dir_str: str,
+    acquired_event: Any,
+    release_event: Any,
+) -> None:
+    """Spawned child that holds ``jobs_dir/owner.guard`` until ``release_event``."""
+    jobs_dir = Path(jobs_dir_str)
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    with exclusive_lock(jobs_dir / "owner", timeout=5.0):
+        acquired_event.set()
+        release_event.wait(timeout=15.0)
+
+
+def _worker_slow_library_migration(
+    config_path_str: str,
+    workspace_str: str,
+    state_dir_str: str,
+    lib_str: str,
+    in_library_event: Any,
+    release_library_event: Any,
+    results: Any,
+) -> None:
+    """Spawned CLI migration that pauses while walking ``lib`` after finishing jobs."""
+    from wgsextract_cli.core import command_migration as cm
+    from wgsextract_cli.core.config import scoped_config
+
+    _configure_worker(Path(workspace_str))
+    resolved_lib = Path(lib_str).resolve()
+    real_walk = os.walk
+
+    def _pausing_walk(top: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(top).resolve() == resolved_lib:
+            in_library_event.set()
+            release_library_event.wait(timeout=20.0)
+        return real_walk(top, *args, **kwargs)
+
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(os, "walk", _pausing_walk)
+            with scoped_config(Path(config_path_str)):
+                summary = cm.ensure_migrated(
+                    state_dir=Path(state_dir_str), lock_timeout=15.0
+                )
+        results.put(("ok", None if summary is None else summary.rewritten))
+    except BaseException as exc:  # pragma: no cover - surfaced in parent assertion
+        results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+
 def _write_config(config_path: Path, lib: Path) -> None:
     config_path.write_text(
         f'mygenomes_library = "{lib.as_posix()}"\n',
@@ -551,8 +599,14 @@ def test_jobs_dir_owner_lock_held_while_migrating_jobs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Migration holds ``state/server/jobs/owner.guard`` across the jobs scan so
-    no server can start and rebuild summaries mid-migration."""
+    """Migration holds ``state/server/jobs/owner.guard`` only for the jobs pass,
+    and releases it before walking library/output roots."""
+    lib = tmp_path / "mygenomes"
+    lib.mkdir()
+    manifest = lib / "sample.manifest.json"
+    manifest.write_text(
+        json.dumps(_manifest(_retired_for("health smn"))), encoding="utf-8"
+    )
     state_dir = tmp_path / "state"
     jobs_dir = state_dir / "server" / "jobs"
     jobs_dir.mkdir(parents=True)
@@ -577,26 +631,360 @@ def test_jobs_dir_owner_lock_held_while_migrating_jobs(
         "wgsextract_cli.core.users_workspace.users_workspace",
         lambda: tmp_path / "workspace",
     )
-    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
+    )
 
     real_walk = os.walk
     resolved_jobs = jobs_dir.resolve()
-    saw_locked: list[bool] = []
+    resolved_lib = lib.resolve()
+    owner_locked_during: dict[str, bool] = {}
 
     def _check_owner_lock(top: Any, *args: Any, **kwargs: Any) -> Any:
-        if Path(top).resolve() == resolved_jobs:
+        resolved = Path(top).resolve()
+        if resolved in (resolved_jobs, resolved_lib):
+            label = "jobs" if resolved == resolved_jobs else "lib"
             try:
                 with exclusive_lock(jobs_dir / "owner", timeout=0):
-                    saw_locked.append(False)
+                    owner_locked_during[label] = False
             except WGSExtractError:
-                saw_locked.append(True)
+                owner_locked_during[label] = True
         return real_walk(top, *args, **kwargs)
 
     monkeypatch.setattr(os, "walk", _check_owner_lock)
     summary = ensure_migrated(state_dir=state_dir)
-    assert summary is not None and summary.rewritten == 1
-    assert saw_locked == [True]
+    assert summary is not None and summary.rewritten == 2
+    assert owner_locked_during == {"jobs": True, "lib": False}
 
     # Owner lock is released after migration finishes.
     with exclusive_lock(jobs_dir / "owner", timeout=0):
         pass
+
+
+def test_serve_starts_during_long_cli_migration_of_library_roots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long CLI migration walking library roots does not hold ``owner.guard``,
+    so a concurrently starting ``wgsextract serve`` starts cleanly even if its
+    startup migration times out waiting for the migration lock."""
+    import signal
+    import threading
+    import urllib.request
+
+    from wgsextract_cli.cli import parser as cli_parser
+    from wgsextract_cli.commands import serve as serve_cmd
+    from wgsextract_cli.core import command_migration as cm
+    from wgsextract_cli.core import stop
+
+    lib = tmp_path / "mygenomes"
+    lib.mkdir()
+    lib_manifest = lib / "sample.manifest.json"
+    lib_manifest.write_text(
+        json.dumps(_manifest(_retired_for("health acmg"))), encoding="utf-8"
+    )
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    job_file = jobs_dir / "job-1.json"
+    job_file.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.job/1",
+                "id": "job-1",
+                "op": _retired_for("health hla").replace(" ", "/"),
+                "kind": "job",
+                "params": {},
+                "status": "succeeded",
+                "created": "2026-12-01T00:00:00+00:00",
+                "result": _manifest(_retired_for("health hla")),
+            }
+        ),
+        encoding="utf-8",
+    )
+    workspace_dir = tmp_path / "workspace"
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, lib)
+
+    ctx = multiprocessing.get_context("spawn")
+    in_lib = ctx.Event()
+    release_lib = ctx.Event()
+    results: Any = ctx.Queue()
+
+    cli_proc = ctx.Process(
+        target=_worker_slow_library_migration,
+        args=(
+            str(config_path),
+            str(workspace_dir),
+            str(state_dir),
+            str(lib),
+            in_lib,
+            release_lib,
+            results,
+        ),
+    )
+    cli_proc.start()
+    probe_errors: list[BaseException] = []
+    observed_ops: list[str] = []
+    probe_thread: threading.Thread | None = None
+    try:
+        assert in_lib.wait(timeout=15), "CLI worker did not reach library walk"
+
+        real_ensure_migrated = cm.ensure_migrated
+
+        def _short_timeout_ensure_migrated(*args: Any, **kwargs: Any) -> Any:
+            kwargs.setdefault("lock_timeout", 0.15)
+            return real_ensure_migrated(*args, **kwargs)
+
+        monkeypatch.setattr(cm, "ensure_migrated", _short_timeout_ensure_migrated)
+        monkeypatch.setattr(
+            "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
+        )
+        monkeypatch.setattr(
+            "wgsextract_cli.core.users_workspace.users_workspace",
+            lambda: workspace_dir,
+        )
+        monkeypatch.setattr(
+            "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
+        )
+
+        parser, base = cli_parser.build_parser()
+        args, _ = cli_parser.parse_args(
+            parser, base, ["serve", "--allow", str(lib), "--port", "0"]
+        )
+        discovery_path = state_dir / "server" / "server.json"
+
+        def _probe_and_stop() -> None:
+            try:
+                deadline = time.monotonic() + 15.0
+                while not discovery_path.is_file():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("serve did not publish server.json")
+                    time.sleep(0.05)
+                discovery = json.loads(discovery_path.read_text(encoding="utf-8"))
+                req = urllib.request.Request(
+                    f"{discovery['url']}/jobs",
+                    headers={"Authorization": f"Bearer {discovery['token']}"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    if resp.status != 200:
+                        raise AssertionError(f"unexpected HTTP status {resp.status}")
+                    payload = json.loads(resp.read().decode("utf-8"))
+                observed_ops.extend(job["op"] for job in payload["jobs"])
+            except BaseException as exc:  # pragma: no cover - surfaced below
+                probe_errors.append(exc)
+            finally:
+                stop.signum = signal.SIGTERM
+
+        with stop.signal_handlers():
+            probe_thread = threading.Thread(target=_probe_and_stop, daemon=True)
+            probe_thread.start()
+            serve_cmd.run(args)
+            probe_thread.join(timeout=10)
+            assert not probe_thread.is_alive()
+
+        assert not probe_errors, probe_errors
+        assert observed_ops == ["health/hla"]
+    finally:
+        stop.signum = signal.SIGTERM
+        if probe_thread is not None and probe_thread.is_alive():
+            probe_thread.join(timeout=5)
+        stop.reset()
+        release_lib.set()
+        cli_proc.join(timeout=20)
+        if cli_proc.is_alive():
+            cli_proc.terminate()
+            cli_proc.join(timeout=5)
+
+    assert cli_proc.exitcode == 0
+    status, rewritten = results.get(timeout=5)
+    assert status == "ok", rewritten
+    assert rewritten == 2
+    assert (
+        json.loads(lib_manifest.read_text(encoding="utf-8"))["command"] == "health acmg"
+    )
+
+
+def test_job_manager_owner_lock_retry_tolerates_brief_migration_overlap(
+    tmp_path: Path,
+) -> None:
+    """``JobManager(..., owner_lock_timeout>0)`` waits briefly for a finishing
+    jobs-folder migration pass before acquiring ``owner.guard``."""
+    import threading
+
+    from wgsextract_cli.server.jobs import JobManager
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+
+    ctx = multiprocessing.get_context("spawn")
+    acquired = ctx.Event()
+    release = ctx.Event()
+    holder = ctx.Process(
+        target=_worker_hold_owner_lock, args=(str(jobs_dir), acquired, release)
+    )
+    holder.start()
+    try:
+        assert acquired.wait(timeout=10)
+        # Default timeout=0 still fails immediately when another owner holds the lock.
+        with pytest.raises(WGSExtractError, match="Another wgsextract server"):
+            JobManager(jobs_dir, config_path=None)
+
+        timer = threading.Timer(0.2, release.set)
+        timer.start()
+        try:
+            manager = JobManager(jobs_dir, config_path=None, owner_lock_timeout=2.0)
+            manager.shutdown()
+        finally:
+            timer.cancel()
+            release.set()
+    finally:
+        holder.join(timeout=10)
+        if holder.is_alive():
+            holder.terminate()
+            holder.join(timeout=5)
+    assert holder.exitcode == 0
+
+
+def test_reverse_order_cohort_repair_rescans_already_migrated_roots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a cohort's root was migrated before its manifests' root appeared,
+    migrating the later root rescans cohorts in already-migrated roots and
+    repairs valid SHA-256 bindings while leaving tampered hashes untouched."""
+    cohort_dir = tmp_path / "cohorts"
+    cohort_dir.mkdir()
+    missing_out = tmp_path / "later_drive" / "out"
+    state_dir = tmp_path / "state"
+
+    ancestry_path = missing_out / "alice.ancestry.manifest.json"
+    relate_path = missing_out / "family.relate.manifest.json"
+    ancestry_raw = json.dumps(_manifest(_retired_for("ancestry admixture"))).encode(
+        "utf-8"
+    )
+    relate_raw = json.dumps(_manifest(_retired_for("ancestry relate"))).encode("utf-8")
+    orig_ancestry_sha = hashlib.sha256(ancestry_raw).hexdigest()
+    orig_relate_sha = hashlib.sha256(relate_raw).hexdigest()
+
+    cohort_file = cohort_dir / "family.cohort.json"
+    cohort_file.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "participants": [
+                    {
+                        "id": "p1",
+                        "ancestry": {
+                            "path": str(ancestry_path),
+                            "sha256": orig_ancestry_sha,
+                        },
+                    },
+                    {
+                        "id": "p2",
+                        "ancestry": {"path": str(ancestry_path), "sha256": "0" * 64},
+                    },
+                ],
+                "relatedness": {
+                    "result": {"path": str(relate_path), "sha256": orig_relate_sha}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {
+            "mygenomes_library": str(cohort_dir),
+            "output_directory": str(missing_out),
+        },
+    )
+
+    # Pass 1: cohort_dir is migrated while output_directory is still missing.
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    assert first.rewritten == 0
+    assert str(missing_out) in first.missing_roots
+
+    # Later, output_directory appears with the retired-command manifests.
+    missing_out.mkdir(parents=True)
+    ancestry_path.write_bytes(ancestry_raw)
+    relate_path.write_bytes(relate_raw)
+
+    # Pass 2: output_directory is migrated and cohort_dir is automatically rescanned.
+    second = ensure_migrated(state_dir=state_dir)
+    assert second is not None
+    assert second.rewritten == 3
+    assert second.scanned == second.rewritten + second.unchanged + second.skipped
+
+    new_ancestry_sha = hashlib.sha256(ancestry_path.read_bytes()).hexdigest()
+    new_relate_sha = hashlib.sha256(relate_path.read_bytes()).hexdigest()
+    repaired = json.loads(cohort_file.read_text(encoding="utf-8"))
+    assert repaired["participants"][0]["ancestry"]["sha256"] == new_ancestry_sha
+    assert repaired["participants"][1]["ancestry"]["sha256"] == "0" * 64
+    assert repaired["relatedness"]["result"]["sha256"] == new_relate_sha
+
+
+def test_jobs_lock_warning_silenced_after_first_when_marker_already_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """If a marker already exists before a server creates ``jobs_dir``, automatic
+    CLI invocations warn once about the server lock and stay quiet afterwards."""
+    lib = tmp_path / "mygenomes"
+    lib.mkdir()
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
+    )
+
+    # Initial migration completes before any server has created state/server/jobs.
+    assert ensure_migrated(state_dir=state_dir) is not None
+
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    job_file = jobs_dir / "job-later.json"
+    job_file.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.job/1",
+                "id": "job-later",
+                "op": _retired_for("health hla").replace(" ", "/"),
+                "kind": "job",
+                "params": {},
+                "status": "succeeded",
+                "created": "2026-12-01T00:00:00+00:00",
+                "result": _manifest(_retired_for("health hla")),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with exclusive_lock(jobs_dir / "owner", timeout=0):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir) is None
+        assert any("holds its lock" in r.message for r in caplog.records)
+
+        # Second invocation while server still runs emits no warning at WARNING level.
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir) is None
+        assert not any("holds its lock" in r.message for r in caplog.records)
+
+    # After server stops, jobs_dir migrates cleanly and clears skipped_roots.
+    after = ensure_migrated(state_dir=state_dir)
+    assert after is not None and after.rewritten == 1
+    assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "health/hla"
+    marker_doc = json.loads((state_dir / MARKER_FILENAME).read_text(encoding="utf-8"))
+    assert marker_doc["skipped_roots"] == []

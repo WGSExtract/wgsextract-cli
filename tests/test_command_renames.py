@@ -664,37 +664,66 @@ def test_migrate_follows_top_level_symlink_but_not_nested_symlinks(
 
 
 def test_migrate_skips_foreign_json_without_parsing_and_survives_recursion_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     foreign = tmp_path / "huge_foreign.json"
     foreign.write_text('{"tool": "other", "values": [1, 2, 3]}\n', encoding="utf-8")
 
-    deep = tmp_path / "deep_nested.json"
-    depth = 2500
-    deep.write_text(
-        "[" * depth + '"wgsextract.result/1"' + "]" * depth, encoding="utf-8"
+    deep_load = tmp_path / "deep_load.json"
+    deep_load.write_text(
+        '{"schema": "wgsextract.result/1", "tag": "load_boom"}', encoding="utf-8"
+    )
+
+    deep_dump = tmp_path / "deep_dump.manifest.json"
+    deep_dump.write_text(
+        json.dumps(_manifest("qc roh", details={"tag": "dump_boom"})), encoding="utf-8"
     )
 
     valid = tmp_path / "valid.manifest.json"
     valid.write_text(json.dumps(_manifest("typing smn")), encoding="utf-8")
 
     real_loads = json.loads
+    real_dumps = json.dumps
     parsed_payloads: list[str] = []
+    loads_recursion_hits = 0
+    dumps_recursion_hits = 0
 
     def tracking_loads(text: str) -> object:
+        nonlocal loads_recursion_hits
         parsed_payloads.append(text)
+        if "load_boom" in text:
+            loads_recursion_hits += 1
+            raise RecursionError("maximum recursion depth exceeded")
         return real_loads(text)
 
-    monkeypatch.setattr(
-        "wgsextract_cli.core.command_migration.json.loads", tracking_loads
-    )
+    def tracking_dumps(obj: object, *args: object, **kwargs: object) -> str:
+        nonlocal dumps_recursion_hits
+        if (
+            isinstance(obj, dict)
+            and isinstance(obj.get("details"), dict)
+            and obj["details"].get("tag") == "dump_boom"
+        ):
+            dumps_recursion_hits += 1
+            raise RecursionError("maximum recursion depth exceeded in encoder")
+        return real_dumps(obj, *args, **kwargs)  # type: ignore[arg-type]
 
-    summary = migrate_paths([tmp_path])
-    assert summary.scanned == 3
+    monkeypatch.setattr(json, "loads", tracking_loads)
+    monkeypatch.setattr(json, "dumps", tracking_dumps)
+
+    with caplog.at_level(logging.WARNING):
+        summary = migrate_paths([tmp_path])
+    assert loads_recursion_hits == 1
+    assert dumps_recursion_hits == 1
+    assert summary.scanned == 4
     assert summary.rewritten == 1
     assert summary.unchanged == 2
-    assert summary.skipped == 0
-    assert json.loads(valid.read_text(encoding="utf-8"))["command"] == "health smn"
+    assert summary.skipped == 1
+    assert str(deep_dump) in summary.skipped_files
+    assert any("Could not rewrite" in r.message for r in caplog.records)
+    assert real_loads(valid.read_text(encoding="utf-8"))["command"] == "health smn"
+    assert real_loads(deep_dump.read_text(encoding="utf-8"))["command"] == "qc roh"
     assert not any("other" in payload for payload in parsed_payloads)
 
 
@@ -751,13 +780,29 @@ def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
     finally:
         os.chmod(readonly, 0o644)
 
-    # Unwritable marker location logs a warning (not debug).
+    # Unwritable marker path (a directory named command-migration.json) exercises
+    # _write_marker's real warning after acquiring the sibling .guard lock.
+    unwritable_marker_state = tmp_path / "unwritable_marker_state"
+    (unwritable_marker_state / MARKER_FILENAME).mkdir(parents=True)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        result_unwritable = ensure_migrated(state_dir=unwritable_marker_state)
+    assert result_unwritable is not None
+    assert any(
+        "Could not write command migration marker" in r.message for r in caplog.records
+    )
+
+    # Uncreatable state_dir fails at lock acquisition with a lock-specific warning.
     blocked_state = tmp_path / "state_is_a_file"
     blocked_state.write_text("not a dir", encoding="utf-8")
     caplog.clear()
     with caplog.at_level(logging.WARNING):
-        ensure_migrated(state_dir=blocked_state)
+        assert ensure_migrated(state_dir=blocked_state) is None
     assert any(
+        "Could not acquire command-name migration lock" in r.message
+        for r in caplog.records
+    )
+    assert not any(
         "Could not write command migration marker" in r.message for r in caplog.records
     )
 
@@ -917,26 +962,46 @@ def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
         json.dumps(_job_doc("job-live", "typing/hla", "typing hla")), encoding="utf-8"
     )
     monkeypatch.setattr(
+        "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
+    )
+    monkeypatch.setattr(
         "wgsextract_cli.core.users_workspace.users_workspace",
         lambda: tmp_path / "workspace",
     )
     monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
 
-    with (
-        exclusive_lock(jobs_dir / "owner", timeout=0),
-        caplog.at_level(logging.WARNING),
-    ):
-        first = ensure_migrated(state_dir=state_dir)
-    assert first is not None
-    assert first.rewritten == 0
-    assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "typing/hla"
-    assert any("holds its lock" in r.message for r in caplog.records)
+    with exclusive_lock(jobs_dir / "owner", timeout=0):
+        with caplog.at_level(logging.WARNING):
+            first = ensure_migrated(state_dir=state_dir)
+        assert first is not None
+        assert first.rewritten == 0
+        assert first.skipped_roots == (str(jobs_dir.resolve()),)
+        assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "typing/hla"
+        assert any("holds its lock" in r.message for r in caplog.records)
 
-    # Once the server releases its lock, jobs_dir is migrated cleanly.
+        # Subsequent automatic invocations while the server still runs stay quiet at WARNING.
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir) is None
+        assert not any("holds its lock" in r.message for r in caplog.records)
+
+        # Explicit migrate reports the skipped jobs folder in both details and human output.
+        explicit = api.mygenomes.migrate(api.mygenomes.MyGenomesMigrateParams())
+        assert explicit.status == "ok"
+        assert explicit.details is not None
+        assert explicit.details["skipped_roots"] == [str(jobs_dir.resolve())]
+        assert "Skipped 1 locked folder(s)" in explicit.text
+        assert str(jobs_dir.resolve()) in explicit.text
+
+    # Once the server releases its lock, jobs_dir is migrated cleanly and cleared from skipped_roots.
     second = ensure_migrated(state_dir=state_dir)
     assert second is not None
     assert second.rewritten == 1
+    assert second.skipped_roots == ()
     assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "health/hla"
+    marker_doc = json.loads((state_dir / MARKER_FILENAME).read_text(encoding="utf-8"))
+    assert str(jobs_dir.resolve()) in marker_doc["migrated_roots"]
+    assert marker_doc["skipped_roots"] == []
 
 
 def test_cohort_migration_two_phase_and_tampered_hash_preserved(

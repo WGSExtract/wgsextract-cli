@@ -344,13 +344,20 @@ def run_migrate(params: MyGenomesMigrateParams) -> None:
         library=params.mygenomes_library,
     )
     current_result().set_details(summary_result.to_dict())
-    human_output(
+    message = (
         f"Command-name migration (v{summary_result.version}): "
         f"scanned {summary_result.scanned} JSON file(s), "
         f"rewrote {summary_result.rewritten}, "
         f"left {summary_result.unchanged} unchanged, "
         f"skipped {summary_result.skipped}."
     )
+    if summary_result.skipped_roots:
+        skipped_list = ", ".join(summary_result.skipped_roots)
+        message += (
+            f" Skipped {len(summary_result.skipped_roots)} locked folder(s): "
+            f"{skipped_list} (stop the running server and re-run to migrate it)."
+        )
+    human_output(message)
 
 
 __all__ = [
