@@ -21,12 +21,16 @@ from tests.server_helpers import work as work
 from wgsextract_cli.core.folder_scope import FolderScope
 from wgsextract_cli.core.person_photo import (
     MAX_PHOTO_BYTES,
+    PhotoChangedError,
+    _open_person_photo_windows,
     detect_person_photo,
+    open_person_photo,
     remove_person_photo,
     sniff_image_type,
     write_person_photo,
 )
 from wgsextract_cli.main import main
+from wgsextract_cli.server import library_photo as library_photo_mod
 from wgsextract_cli.server import library_registry as library_registry_mod
 from wgsextract_cli.server.library_registry import LibraryRegistry
 from wgsextract_cli.server.operations import PathGuard
@@ -724,5 +728,210 @@ def test_2191_photo_endpoints_reuse_snapshot_person_folder_index_with_invalidati
         guard_b = PathGuard([other_root])
         assert reg.resolve_person_folder(people["Ada"], guard_a) is not None
         assert reg.resolve_person_folder(people["Ada"], guard_b) is None
+    finally:
+        reg.close()
+
+
+def test_2191_read_side_symlink_and_file_swaps_after_detection_are_rejected(
+    client: Client, work: Path
+) -> None:
+    ada_dir = work / "Ada"
+    grace_dir = work / "Grace"
+    ada_dir.mkdir()
+    grace_dir.mkdir()
+    (ada_dir / "ada.bam").write_bytes(b"fixture")
+    (grace_dir / "grace.bam").write_bytes(b"fixture")
+    ada_photo = ada_dir / "Ada.png"
+    grace_photo = grace_dir / "Grace.jpg"
+    ada_photo.write_bytes(PNG_BYTES)
+    grace_photo.write_bytes(JPEG_BYTES)
+
+    status, library = client.request("GET", "/library")
+    assert status == 200
+    people = {person["name"]: person["id"] for person in library["people"]}
+    ada_id = people["Ada"]
+
+    def run_with_swap(method: str, swap_fn: object) -> tuple[int, bytes]:
+        swapped = False
+
+        def intercepted_open(
+            folder: Path, detected: object, *, allowed: object = None
+        ) -> object:
+            nonlocal swapped
+            if not swapped:
+                swapped = True
+                swap_fn()  # type: ignore[operator]
+            return open_person_photo(folder, detected, allowed=allowed)  # type: ignore[arg-type]
+
+        with patch.object(
+            library_photo_mod, "open_person_photo", side_effect=intercepted_open
+        ):
+            code, _, body = _raw_http(client, method, f"/library/people/{ada_id}/photo")
+        assert swapped
+        return code, body
+
+    # 1. Swap detected photo for a symlink to another person's image inside the allowed root.
+    symlink_probe = work / ".symlink_probe"
+    try:
+        os.symlink(grace_photo, symlink_probe)
+        symlink_probe.unlink()
+        symlinks_supported = True
+    except (OSError, NotImplementedError):
+        symlinks_supported = False
+
+    if symlinks_supported:
+        for method in ("GET", "HEAD"):
+            ada_photo.unlink(missing_ok=True)
+            ada_photo.write_bytes(PNG_BYTES)
+
+            def swap_to_grace_symlink() -> None:
+                ada_photo.unlink()
+                os.symlink(grace_photo, ada_photo)
+
+            code, body = run_with_swap(method, swap_to_grace_symlink)
+            assert code == 409
+            assert JPEG_BYTES not in body
+
+    # 2. Swap detected photo for a different regular file (inode/size/content mismatch).
+    ada_photo.unlink(missing_ok=True)
+    ada_photo.write_bytes(PNG_BYTES)
+
+    def swap_to_other_regular() -> None:
+        replacement = ada_dir / ".replacement.tmp"
+        replacement.write_bytes(WEBP_BYTES)
+        os.replace(replacement, ada_photo)
+
+    code, body = run_with_swap("GET", swap_to_other_regular)
+    assert code == 409
+    assert WEBP_BYTES not in body
+
+    # 3. Delete detected photo between detection and open -> 404.
+    ada_photo.unlink(missing_ok=True)
+    ada_photo.write_bytes(PNG_BYTES)
+    code, _ = run_with_swap("GET", lambda: ada_photo.unlink())
+    assert code == 404
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX dir_fd pinning test")
+def test_2191_detect_person_photo_rejects_swapped_parent_symlink(
+    tmp_path: Path,
+) -> None:
+    allowed_root = tmp_path / "allowed"
+    parent = allowed_root / "family"
+    person_dir = parent / "Ada"
+    person_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside_ada = outside / "Ada"
+    outside_ada.mkdir(parents=True)
+    (outside_ada / "Ada.png").write_bytes(PNG_BYTES)
+    scope = FolderScope([allowed_root])
+
+    real_open = os.open
+    swapped = False
+
+    def swap_before_dir_open(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        *args: object,
+        **kwargs: object,
+    ) -> int:
+        nonlocal swapped
+        if (
+            not swapped
+            and not kwargs.get("dir_fd")
+            and Path(os.fsdecode(path)) == person_dir
+        ):
+            swapped = True
+            parent.rename(allowed_root / "family_real")
+            os.symlink(outside, parent)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.open", side_effect=swap_before_dir_open
+    ):
+        assert (
+            detect_person_photo(person_dir, person_name="Ada", allowed=scope.allows)
+            is None
+        )
+    assert swapped
+
+
+def test_2191_windows_open_person_photo_verifies_identity_and_refuses_swaps(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "library"
+    ada_dir = root / "Ada"
+    grace_dir = root / "Grace"
+    ada_dir.mkdir(parents=True)
+    grace_dir.mkdir(parents=True)
+    ada_photo = ada_dir / "Ada.png"
+    grace_photo = grace_dir / "Grace.jpg"
+    ada_photo.write_bytes(PNG_BYTES)
+    grace_photo.write_bytes(JPEG_BYTES)
+    scope = FolderScope([root])
+
+    detected = detect_person_photo(ada_dir, person_name="Ada", allowed=scope.allows)
+    assert detected is not None
+
+    # Intact file opens and matches detected identity.
+    with _open_person_photo_windows(ada_dir, detected, scope.allows) as (file, info):
+        assert file.read() == PNG_BYTES
+        assert info.st_dev == detected.dev
+        assert info.st_ino == detected.ino
+
+    # Replacing with a symlink to another person's photo is refused.
+    try:
+        ada_photo.unlink()
+        os.symlink(grace_photo, ada_photo)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        with (
+            pytest.raises(PhotoChangedError),
+            _open_person_photo_windows(ada_dir, detected, scope.allows),
+        ):
+            pass
+
+    # Replacing with a different regular file fails identity check.
+    ada_photo.unlink(missing_ok=True)
+    replacement = ada_dir / ".swap.tmp"
+    replacement.write_bytes(WEBP_BYTES)
+    os.replace(replacement, ada_photo)
+    with (
+        pytest.raises(PhotoChangedError),
+        _open_person_photo_windows(ada_dir, detected, scope.allows),
+    ):
+        pass
+
+    # Missing file raises FileNotFoundError.
+    ada_photo.unlink()
+    with (
+        pytest.raises(FileNotFoundError),
+        _open_person_photo_windows(ada_dir, detected, scope.allows),
+    ):
+        pass
+
+
+def test_2191_removing_person_evicts_folder_index_entry(
+    tmp_path: Path, work: Path
+) -> None:
+    ada_dir = work / "Ada"
+    ada_dir.mkdir()
+    (ada_dir / "ada.bam").write_bytes(b"fixture")
+    (ada_dir / "Ada.png").write_bytes(PNG_BYTES)
+
+    reg = LibraryRegistry(tmp_path / "registry.json")
+    guard = PathGuard([work])
+    try:
+        library = reg.snapshot(
+            guard, guard, include_unlisted=True, results=lambda _: ()
+        )
+        ada_id = library["people"][0]["id"]
+        assert reg._folder_index is not None
+        assert ada_id in reg._folder_index.entries
+
+        reg.edit_person(ada_id, library["version"], {"removed": True}, guard, guard)
+        assert reg._folder_index is not None
+        assert ada_id not in reg._folder_index.entries
     finally:
         reg.close()

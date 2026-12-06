@@ -13,7 +13,9 @@ from wgsextract_cli.core.person_photo import (
     ALLOWED_EXTENSIONS,
     MAX_PHOTO_BYTES,
     SNIFF_BYTES,
+    PhotoChangedError,
     detect_person_photo,
+    open_person_photo,
     photo_etag,
     remove_person_photo,
     sniff_image_type,
@@ -23,7 +25,7 @@ from wgsextract_cli.core.person_photo import (
 from .http_request import body_length, read_request_body
 from .library_browse import canonical_library_scope
 from .operations import PathGuard, RequestError
-from .viewer_files import CHUNK_BYTES, open_viewer_file
+from .viewer_files import CHUNK_BYTES
 
 if TYPE_CHECKING:
     from .http_api import Handler
@@ -158,61 +160,75 @@ def _serve_person_photo(
     if detected is None or detected.path.parent != owner:
         raise RequestError(404, "not_found", "No photo found for this person.")
 
-    with open_viewer_file(str(detected.path), guard) as file:
-        descriptor = file.fileno()
-        info = os.fstat(descriptor)
-        if not 0 < info.st_size <= MAX_PHOTO_BYTES:
-            raise RequestError(
-                404, "not_found", "No valid photo found for this person."
-            )
-        head = file.read(SNIFF_BYTES)
-        media_type = sniff_image_type(head)
-        if media_type is None:
-            raise RequestError(
-                404, "not_found", "No valid photo found for this person."
-            )
-        version = _file_version(info)
-        etag = f'"{photo_etag(info)}"'
-        last_modified = formatdate(info.st_mtime, usegmt=True)
+    try:
+        with open_person_photo(owner, detected, allowed=guard.allows) as (file, info):
+            descriptor = file.fileno()
+            head = file.read(SNIFF_BYTES)
+            media_type = sniff_image_type(head)
+            if media_type is None or media_type != detected.media_type:
+                raise RequestError(
+                    409,
+                    "file_changed",
+                    "Person photo changed while reading; try again.",
+                )
+            version = _file_version(info)
+            if _file_version(os.fstat(descriptor)) != version:
+                raise RequestError(
+                    409,
+                    "file_changed",
+                    "Person photo changed while reading; try again.",
+                )
+            etag = f'"{photo_etag(info)}"'
+            last_modified = formatdate(info.st_mtime, usegmt=True)
 
-        if_none_match = http.headers.get("If-None-Match")
-        not_modified = (
-            _etag_matches(if_none_match, etag)
-            if if_none_match is not None
-            else _not_modified_since(
-                http.headers.get("If-Modified-Since"), info.st_mtime
+            if_none_match = http.headers.get("If-None-Match")
+            not_modified = (
+                _etag_matches(if_none_match, etag)
+                if if_none_match is not None
+                else _not_modified_since(
+                    http.headers.get("If-Modified-Since"), info.st_mtime
+                )
             )
-        )
-        if not_modified:
-            http.send_response(304)
+            if not_modified:
+                http.send_response(304)
+                http.send_header("ETag", etag)
+                http.send_header("Last-Modified", last_modified)
+                http.send_header("Cache-Control", _CACHE_CONTROL)
+                http.send_header("X-Content-Type-Options", "nosniff")
+                http.send_header("Content-Length", "0")
+                http.end_headers()
+                return
+
+            http.send_response(200)
+            http.send_header("Content-Type", media_type)
+            http.send_header("Content-Length", str(info.st_size))
+            http.send_header("X-Content-Type-Options", "nosniff")
+            http.send_header("Cache-Control", _CACHE_CONTROL)
             http.send_header("ETag", etag)
             http.send_header("Last-Modified", last_modified)
-            http.send_header("Cache-Control", _CACHE_CONTROL)
-            http.send_header("X-Content-Type-Options", "nosniff")
-            http.send_header("Content-Length", "0")
             http.end_headers()
-            return
-
-        http.send_response(200)
-        http.send_header("Content-Type", media_type)
-        http.send_header("Content-Length", str(info.st_size))
-        http.send_header("X-Content-Type-Options", "nosniff")
-        http.send_header("Cache-Control", _CACHE_CONTROL)
-        http.send_header("ETag", etag)
-        http.send_header("Last-Modified", last_modified)
-        http.end_headers()
-        if http.command == "HEAD":
-            return
-
-        file.seek(0)
-        remaining = info.st_size
-        while remaining:
-            chunk = file.read(min(CHUNK_BYTES, remaining))
-            if not chunk or _file_version(os.fstat(descriptor)) != version:
-                http.abort_response()
+            if http.command == "HEAD":
                 return
-            http.wfile.write(chunk)
-            remaining -= len(chunk)
+
+            file.seek(0)
+            remaining = info.st_size
+            while remaining:
+                chunk = file.read(min(CHUNK_BYTES, remaining))
+                if not chunk or _file_version(os.fstat(descriptor)) != version:
+                    http.abort_response()
+                    return
+                http.wfile.write(chunk)
+                remaining -= len(chunk)
+    except FileNotFoundError:
+        raise RequestError(
+            404, "not_found", "No photo found for this person."
+        ) from None
+    except PhotoChangedError:
+        raise RequestError(
+            409, "file_changed", "Person photo changed while reading; try again."
+        ) from None
+    except PermissionError as error:
+        raise RequestError(403, "path_not_allowed", str(error)) from None
 
 
 def upload_person_photo(

@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import { initials, type Person } from "../library.ts";
-  import { cachedPersonPhoto, loadPersonPhoto, photoCacheKey } from "../person-photo.ts";
+  import { acquirePersonPhoto, photoCacheKey, retainPersonPhoto, type PhotoLease } from "../person-photo.ts";
 
   let {
     person,
@@ -32,27 +32,36 @@
       return;
     }
 
-    const cached = cachedPersonPhoto(personId, avatar);
+    const cached = retainPersonPhoto(personId, avatar);
     if (cached) {
-      photoUrl = cached;
+      photoUrl = cached.url;
       untrack(() => onDecodeError?.(failedKey === key));
-      return;
+      return () => cached.release();
     }
 
+    let lease: PhotoLease | null = null;
     const controller = new AbortController();
     photoUrl = null;
     untrack(() => onDecodeError?.(false));
-    void loadPersonPhoto(personId, avatar, remote, controller.signal)
-      .then((url) => {
-        if (controller.signal.aborted) return;
-        photoUrl = url;
+    void acquirePersonPhoto(personId, avatar, remote, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) {
+          next?.release();
+          return;
+        }
+        lease = next;
+        photoUrl = next?.url ?? null;
       })
       .catch(() => {
         if (controller.signal.aborted) return;
         photoUrl = null;
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      lease?.release();
+      lease = null;
+    };
   });
 
   const showImage = $derived(Boolean(photoUrl) && failedKey !== avatarKey);

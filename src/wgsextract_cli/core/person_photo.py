@@ -2,77 +2,91 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
-import re
 import secrets
 import stat
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import BinaryIO
 
-from wgsextract_cli.core.paths import stat_identity_time_ns
-
-AvatarMediaType = Literal[
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/gif",
-    "image/avif",
-    "image/heic",
-    "image/heif",
-]
-
-
-class PersonPhotoWire(TypedDict):
-    path: str
-    mtime: int
-    media_type: AvatarMediaType
-    etag: str
-    removable: bool
-
-
-MAX_PHOTO_BYTES = 20 << 20
-SNIFF_BYTES = 512
-UPLOAD_STEM = "person_photo"
-GENERIC_STEMS: tuple[str, ...] = (
-    "avatar",
-    "person",
-    "photo",
-    "profile",
-    "picture",
+from ._person_photo_common import (
+    ALLOWED_EXTENSIONS as ALLOWED_EXTENSIONS,
 )
-
-ALLOWED_EXTENSIONS: dict[str, AvatarMediaType] = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-    ".avif": "image/avif",
-    ".heic": "image/heic",
-    ".heif": "image/heif",
-}
-
-MEDIA_TYPE_EXTENSION: dict[AvatarMediaType, str] = {
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-    "image/gif": ".gif",
-    "image/avif": ".avif",
-    "image/heic": ".heic",
-    "image/heif": ".heif",
-}
-
-_NAME_SEPARATORS = re.compile(r"[\s_-]+")
-_AVIF_BRANDS = frozenset({b"avif", b"avis"})
-_HEIC_BRANDS = frozenset({b"heic", b"heix", b"hevc", b"hevx"})
-_HEIF_CONTAINERS = frozenset({b"mif1", b"msf1"})
-_HEIF_BRANDS = frozenset({b"mif1", b"msf1", b"heim", b"heis", b"hevm", b"hevs"})
+from ._person_photo_common import (
+    GENERIC_STEMS as GENERIC_STEMS,
+)
+from ._person_photo_common import (
+    MAX_PHOTO_BYTES as MAX_PHOTO_BYTES,
+)
+from ._person_photo_common import (
+    MEDIA_TYPE_EXTENSION as MEDIA_TYPE_EXTENSION,
+)
+from ._person_photo_common import (
+    SNIFF_BYTES as SNIFF_BYTES,
+)
+from ._person_photo_common import (
+    UPLOAD_STEM as UPLOAD_STEM,
+)
+from ._person_photo_common import (
+    AvatarMediaType as AvatarMediaType,
+)
+from ._person_photo_common import (
+    DetectedPhoto as DetectedPhoto,
+)
+from ._person_photo_common import (
+    PersonPhotoWire as PersonPhotoWire,
+)
+from ._person_photo_common import (
+    PhotoChangedError as PhotoChangedError,
+)
+from ._person_photo_common import (
+    assert_real_dir as _assert_real_dir,
+)
+from ._person_photo_common import (
+    checked_directory as _checked_directory,
+)
+from ._person_photo_common import (
+    checked_photo_name as _checked_photo_name,
+)
+from ._person_photo_common import (
+    detected_photo as _detected_photo,
+)
+from ._person_photo_common import (
+    eligible_photo_rank as _eligible_photo_rank,
+)
+from ._person_photo_common import (
+    is_linked as _is_linked,
+)
+from ._person_photo_common import (
+    is_regular_photo_stat as _is_regular_photo_stat,
+)
+from ._person_photo_common import (
+    is_swap_errno as _is_swap_errno,
+)
+from ._person_photo_common import (
+    is_upload_photo_name as is_upload_photo_name,
+)
+from ._person_photo_common import (
+    matches_detected_photo as _matches_detected_photo,
+)
+from ._person_photo_common import (
+    person_name_keys as _person_name_keys,
+)
+from ._person_photo_common import (
+    photo_etag as photo_etag,
+)
+from ._person_photo_common import (
+    sniff_image_type as sniff_image_type,
+)
+from ._person_photo_common import (
+    sniff_open_fd as _sniff_open_fd,
+)
+from ._person_photo_common import (
+    write_fd_all as _write_fd_all,
+)
 
 _FOLDER_LOCKS_GUARD = threading.Lock()
 _FOLDER_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
@@ -101,138 +115,6 @@ def _person_folder_lock(folder: Path) -> Iterator[None]:
                 _FOLDER_LOCKS[key] = (cur_lock, cur_refs - 1)
 
 
-def _is_linked(info: os.stat_result) -> bool:
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
-
-
-def _name_key(value: str) -> str:
-    return _NAME_SEPARATORS.sub("_", value.casefold()).strip("_")
-
-
-def sniff_image_type(head: bytes) -> AvatarMediaType | None:
-    """Identify a supported raster image format from its leading bytes.
-
-    Rejects non-images and active formats such as SVG regardless of filename.
-    """
-    if len(head) < 3:
-        return None
-    if head.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if head.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if head.startswith((b"GIF87a", b"GIF89a")):
-        return "image/gif"
-    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return "image/webp"
-    if len(head) >= 16 and head[4:8] == b"ftyp":
-        box_size = int.from_bytes(head[:4], "big")
-        if box_size != 0 and (box_size < 16 or box_size % 4 != 0):
-            return None
-        end = len(head) if box_size == 0 else min(len(head), box_size)
-        major = head[8:12]
-        compat = [head[i : i + 4] for i in range(16, end, 4) if i + 4 <= end]
-        if major in _AVIF_BRANDS or (
-            major in _HEIF_CONTAINERS and any(b in _AVIF_BRANDS for b in compat)
-        ):
-            return "image/avif"
-        if major in _HEIC_BRANDS or (
-            major in _HEIF_CONTAINERS and any(b in _HEIC_BRANDS for b in compat)
-        ):
-            return "image/heic"
-        if major in _HEIF_BRANDS:
-            return "image/heif"
-    return None
-
-
-def photo_etag(info: os.stat_result) -> str:
-    """Stable content-version token for HTTP cache validators and cache-busting."""
-    version = (
-        info.st_dev,
-        info.st_ino,
-        info.st_size,
-        info.st_mtime_ns,
-        stat_identity_time_ns(info),
-    )
-    return hashlib.sha256(repr(version).encode("ascii")).hexdigest()[:32]
-
-
-def is_upload_photo_name(name: str) -> bool:
-    stem, ext = os.path.splitext(name)
-    return stem.casefold() == UPLOAD_STEM and ext.casefold() in ALLOWED_EXTENSIONS
-
-
-@dataclass(frozen=True)
-class DetectedPhoto:
-    path: Path
-    rel_path: str
-    media_type: AvatarMediaType
-    size_bytes: int
-    mtime_ns: int
-    mtime_ms: int
-    etag: str
-    removable: bool
-
-    def to_wire(self) -> PersonPhotoWire:
-        return {
-            "path": self.rel_path,
-            "mtime": self.mtime_ms,
-            "media_type": self.media_type,
-            "etag": self.etag,
-            "removable": self.removable,
-        }
-
-
-def _candidate_rank(stem: str, person_keys: tuple[str, ...]) -> tuple[int, int] | None:
-    folded = stem.casefold()
-    if folded == UPLOAD_STEM:
-        return (0, 0)
-    key = _name_key(stem)
-    if key and key in person_keys:
-        return (1, person_keys.index(key))
-    if folded in GENERIC_STEMS:
-        return (2, GENERIC_STEMS.index(folded))
-    return None
-
-
-def _sniff_regular_file(
-    path: Path,
-) -> tuple[AvatarMediaType, os.stat_result] | None:
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    if hasattr(os, "O_NONBLOCK"):
-        flags |= os.O_NONBLOCK
-    try:
-        fd = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_PHOTO_BYTES:
-            return None
-        head = os.read(fd, SNIFF_BYTES)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-    media_type = sniff_image_type(head)
-    if media_type is None:
-        return None
-    return media_type, info
-
-
-def _checked_directory(folder: Path, allowed: Callable[[Path], bool] | None) -> bool:
-    if allowed is not None and not allowed(folder):
-        return False
-    try:
-        info = folder.lstat()
-    except OSError:
-        return False
-    return not _is_linked(info) and stat.S_ISDIR(info.st_mode)
-
-
 def _has_reparse_ancestor(path: Path) -> bool:
     """Return True if ``path`` or any ancestor is a symlink or reparse point."""
     current = path
@@ -249,41 +131,20 @@ def _has_reparse_ancestor(path: Path) -> bool:
         current = parent
 
 
-def _assert_real_dir(path: Path) -> os.stat_result:
-    try:
-        info = path.lstat()
-    except OSError:
-        raise PermissionError("Person folder is not writable or not allowed.") from None
-    if _is_linked(info) or not stat.S_ISDIR(info.st_mode):
-        raise PermissionError("Person folder is not writable or not allowed.")
-    return info
-
-
-def _write_fd_all(fd: int, data: bytes) -> None:
-    try:
-        view = memoryview(data)
-        written = 0
-        while written < len(view):
-            written += os.write(fd, view[written:])
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def _validate_windows_dir(
     folder: Path, allowed: Callable[[Path], bool] | None
 ) -> tuple[Path, os.stat_result]:
     if not _checked_directory(folder, allowed) or _has_reparse_ancestor(folder):
-        raise PermissionError("Person folder is not writable or not allowed.")
+        raise PermissionError("Person folder is not accessible or not allowed.")
     real_folder = Path(os.path.realpath(folder))
     if (allowed is not None and not allowed(real_folder)) or _has_reparse_ancestor(
         real_folder
     ):
-        raise PermissionError("Person folder is not writable or not allowed.")
+        raise PermissionError("Person folder is not accessible or not allowed.")
     folder_stat = _assert_real_dir(folder)
     expected_stat = _assert_real_dir(real_folder)
     if not os.path.samestat(folder_stat, expected_stat):
-        raise PermissionError("Person folder is not writable or not allowed.")
+        raise PermissionError("Person folder is not accessible or not allowed.")
     return real_folder, expected_stat
 
 
@@ -297,7 +158,30 @@ def _revalidate_windows_dir(
     if real_folder != expected_real or not os.path.samestat(
         current_stat, expected_stat
     ):
-        raise PermissionError("Person folder changed during photo update.")
+        raise PermissionError("Person folder changed during photo operation.")
+
+
+def _windows_read_flags() -> int:
+    return (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+
+
+def _open_windows_candidate_fd(candidate: Path) -> int:
+    linfo = candidate.lstat()
+    if _is_linked(linfo) or not stat.S_ISREG(linfo.st_mode):
+        raise PhotoChangedError("Person photo changed while opening.")
+    try:
+        return os.open(candidate, _windows_read_flags())
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        if _is_swap_errno(exc.errno):
+            raise PhotoChangedError("Person photo changed while opening.") from None
+        raise
 
 
 if sys.platform != "win32":
@@ -324,7 +208,7 @@ if sys.platform != "win32":
             post_stat = _assert_real_dir(post_real)
         except OSError:
             raise PermissionError(
-                "Person folder is not writable or not allowed."
+                "Person folder is not accessible or not allowed."
             ) from None
         if (
             not stat.S_ISDIR(fd_stat.st_mode)
@@ -340,19 +224,19 @@ if sys.platform != "win32":
         folder: Path, allowed: Callable[[Path], bool] | None
     ) -> Iterator[tuple[int, Path]]:
         if not _checked_directory(folder, allowed):
-            raise PermissionError("Person folder is not writable or not allowed.")
+            raise PermissionError("Person folder is not accessible or not allowed.")
         real_folder = Path(os.path.realpath(folder))
         if allowed is not None and not allowed(real_folder):
-            raise PermissionError("Person folder is not writable or not allowed.")
+            raise PermissionError("Person folder is not accessible or not allowed.")
         lstat_before = _assert_real_dir(folder)
         real_stat = _assert_real_dir(real_folder)
         if not os.path.samestat(lstat_before, real_stat):
-            raise PermissionError("Person folder is not writable or not allowed.")
+            raise PermissionError("Person folder is not accessible or not allowed.")
         try:
             dir_fd = os.open(real_folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
             raise PermissionError(
-                "Person folder is not writable or not allowed."
+                "Person folder is not accessible or not allowed."
             ) from None
         try:
             _verify_pinned_dir_fd(dir_fd, folder, real_folder, real_stat, allowed)
@@ -367,6 +251,91 @@ if sys.platform != "win32":
                 return [entry.name for entry in listing]
         finally:
             os.close(list_fd)
+
+    def _sniff_regular_file_posix(
+        dir_fd: int, name: str
+    ) -> tuple[AvatarMediaType, os.stat_result] | None:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(name, flags, dir_fd=dir_fd)
+        except OSError:
+            return None
+        try:
+            return _sniff_open_fd(fd)
+        finally:
+            os.close(fd)
+
+    def _detect_person_photo_posix(
+        folder: Path,
+        person_keys: tuple[str, ...],
+        allowed: Callable[[Path], bool] | None,
+    ) -> DetectedPhoto | None:
+        try:
+            with _open_pinned_dir(folder, allowed) as (dir_fd, _real_folder):
+                candidates: list[tuple[tuple[int, int], str, str]] = []
+                for name in _list_dir_fd(dir_fd):
+                    rank = _eligible_photo_rank(name, person_keys)
+                    if rank is None:
+                        continue
+                    try:
+                        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if not _is_regular_photo_stat(info):
+                        continue
+                    if allowed is not None and not allowed(folder / name):
+                        continue
+                    candidates.append((rank, name.casefold(), name))
+                candidates.sort()
+                for rank, _, name in candidates:
+                    sniffed = _sniff_regular_file_posix(dir_fd, name)
+                    if sniffed is not None:
+                        media_type, info = sniffed
+                        return _detected_photo(
+                            folder, name, media_type, info, removable=rank[0] == 0
+                        )
+        except (OSError, PermissionError):
+            return None
+        return None
+
+    @contextmanager
+    def _open_person_photo_posix(
+        folder: Path,
+        detected: DetectedPhoto,
+        allowed: Callable[[Path], bool] | None,
+    ) -> Iterator[tuple[BinaryIO, os.stat_result]]:
+        name = _checked_photo_name(folder, detected)
+        if allowed is not None and not allowed(folder / name):
+            raise PermissionError("Person photo is outside allowed folders.")
+        with _open_pinned_dir(folder, allowed) as (dir_fd, _real_folder):
+            flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+            try:
+                fd = os.open(name, flags, dir_fd=dir_fd)
+            except FileNotFoundError:
+                raise
+            except OSError as exc:
+                if _is_swap_errno(exc.errno):
+                    raise PhotoChangedError(
+                        "Person photo changed while opening."
+                    ) from None
+                raise
+            file: BinaryIO | None = None
+            try:
+                info = os.fstat(fd)
+                if not _matches_detected_photo(info, detected):
+                    raise PhotoChangedError("Person photo changed while opening.")
+                file = os.fdopen(fd, "rb")
+                fd = -1
+            except BaseException:
+                if file is not None:
+                    file.close()
+                elif fd >= 0:
+                    os.close(fd)
+                raise
+        try:
+            yield file, info
+        finally:
+            file.close()
 
     def _cleanup_uploads_posix(
         dir_fd: int, target_name: str, target_stat: os.stat_result
@@ -426,15 +395,8 @@ if sys.platform != "win32":
 
             target_stat = os.stat(target_name, dir_fd=dir_fd, follow_symlinks=False)
             _cleanup_uploads_posix(dir_fd, target_name, target_stat)
-            return DetectedPhoto(
-                path=target,
-                rel_path=target_name,
-                media_type=media_type,
-                size_bytes=target_stat.st_size,
-                mtime_ns=target_stat.st_mtime_ns,
-                mtime_ms=target_stat.st_mtime_ns // 1_000_000,
-                etag=photo_etag(target_stat),
-                removable=True,
+            return _detected_photo(
+                folder, target_name, media_type, target_stat, removable=True
             )
 
     def _remove_person_photo_posix(
@@ -494,18 +456,12 @@ def _cleanup_uploads_windows(
         _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
 
 
-def _write_person_photo_windows(
+def _check_windows_write_target(
     folder: Path,
-    data: bytes,
-    media_type: AvatarMediaType,
+    real_folder: Path,
     target_name: str,
     allowed: Callable[[Path], bool] | None,
-) -> DetectedPhoto:
-    # Python's Windows os.open/os.replace/os.unlink lack dir_fd support, so a narrow
-    # TOCTOU window remains if an ancestor is renamed to a reparse point between
-    # validation and the syscall; re-validating every component before and after each
-    # step and rejecting reparse points mitigates this as far as portable APIs allow.
-    real_folder, expected_stat = _validate_windows_dir(folder, allowed)
+) -> Path:
     target = real_folder / target_name
     if target.parent != real_folder or (
         allowed is not None
@@ -520,7 +476,22 @@ def _write_person_photo_windows(
         _is_linked(existing) or not stat.S_ISREG(existing.st_mode)
     ):
         raise PermissionError("Refusing to replace a non-regular file or symlink.")
+    return target
 
+
+def _write_person_photo_windows(
+    folder: Path,
+    data: bytes,
+    media_type: AvatarMediaType,
+    target_name: str,
+    allowed: Callable[[Path], bool] | None,
+) -> DetectedPhoto:
+    # Python's Windows os.open/os.replace/os.unlink lack dir_fd support, so a narrow
+    # TOCTOU window remains if an ancestor is renamed to a reparse point between
+    # validation and the syscall; re-validating every component before and after each
+    # step and rejecting reparse points mitigates this as far as portable APIs allow.
+    real_folder, expected_stat = _validate_windows_dir(folder, allowed)
+    target = _check_windows_write_target(folder, real_folder, target_name, allowed)
     tmp = real_folder / f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
     if allowed is not None and not allowed(tmp):
         raise PermissionError("Temporary photo path is outside allowed folders.")
@@ -547,19 +518,12 @@ def _write_person_photo_windows(
         raise
 
     target_stat = target.lstat()
+    if _is_linked(target_stat) or not stat.S_ISREG(target_stat.st_mode):
+        raise PermissionError("Person photo changed during upload.")
     _cleanup_uploads_windows(
         folder, real_folder, expected_stat, target_name, target_stat, allowed
     )
-    return DetectedPhoto(
-        path=folder / target_name,
-        rel_path=target_name,
-        media_type=media_type,
-        size_bytes=target_stat.st_size,
-        mtime_ns=target_stat.st_mtime_ns,
-        mtime_ms=target_stat.st_mtime_ns // 1_000_000,
-        etag=photo_etag(target_stat),
-        removable=True,
-    )
+    return _detected_photo(folder, target_name, media_type, target_stat, removable=True)
 
 
 def _remove_person_photo_windows(
@@ -595,6 +559,129 @@ def _remove_person_photo_windows(
     return removed
 
 
+def _verify_windows_opened_stat(
+    folder: Path,
+    real_folder: Path,
+    expected_stat: os.stat_result,
+    candidate: Path,
+    info: os.stat_result,
+    allowed: Callable[[Path], bool] | None,
+) -> bool:
+    _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+    post_linfo = candidate.lstat()
+    return (
+        not _is_linked(post_linfo)
+        and stat.S_ISREG(post_linfo.st_mode)
+        and os.path.samestat(info, post_linfo)
+    )
+
+
+def _sniff_regular_file_windows(
+    folder: Path,
+    real_folder: Path,
+    expected_stat: os.stat_result,
+    name: str,
+    allowed: Callable[[Path], bool] | None,
+) -> tuple[AvatarMediaType, os.stat_result] | None:
+    candidate = real_folder / name
+    try:
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        fd = _open_windows_candidate_fd(candidate)
+    except (OSError, PermissionError):
+        return None
+    try:
+        sniffed = _sniff_open_fd(fd)
+        if sniffed is None:
+            return None
+        media_type, info = sniffed
+        if not _verify_windows_opened_stat(
+            folder, real_folder, expected_stat, candidate, info, allowed
+        ):
+            return None
+        return media_type, info
+    except (OSError, PermissionError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _detect_person_photo_windows(
+    folder: Path,
+    person_keys: tuple[str, ...],
+    allowed: Callable[[Path], bool] | None,
+) -> DetectedPhoto | None:
+    try:
+        real_folder, expected_stat = _validate_windows_dir(folder, allowed)
+        candidates: list[tuple[tuple[int, int], str, str]] = []
+        with os.scandir(real_folder) as listing:
+            for entry in listing:
+                name = entry.name
+                rank = _eligible_photo_rank(name, person_keys)
+                if rank is None:
+                    continue
+                try:
+                    info = (real_folder / name).lstat()
+                except OSError:
+                    continue
+                if not _is_regular_photo_stat(info):
+                    continue
+                if allowed is not None and (
+                    not allowed(folder / name) or not allowed(real_folder / name)
+                ):
+                    continue
+                candidates.append((rank, name.casefold(), name))
+    except (OSError, PermissionError):
+        return None
+
+    candidates.sort()
+    for rank, _, name in candidates:
+        sniffed = _sniff_regular_file_windows(
+            folder, real_folder, expected_stat, name, allowed
+        )
+        if sniffed is not None:
+            media_type, info = sniffed
+            return _detected_photo(
+                folder, name, media_type, info, removable=rank[0] == 0
+            )
+    return None
+
+
+@contextmanager
+def _open_person_photo_windows(
+    folder: Path,
+    detected: DetectedPhoto,
+    allowed: Callable[[Path], bool] | None,
+) -> Iterator[tuple[BinaryIO, os.stat_result]]:
+    name = _checked_photo_name(folder, detected)
+    real_folder, expected_stat = _validate_windows_dir(folder, allowed)
+    candidate = real_folder / name
+    if candidate.parent != real_folder or (
+        allowed is not None and (not allowed(folder / name) or not allowed(candidate))
+    ):
+        raise PermissionError("Person photo is outside allowed folders.")
+    _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+    fd = _open_windows_candidate_fd(candidate)
+    file: BinaryIO | None = None
+    try:
+        info = os.fstat(fd)
+        if not _verify_windows_opened_stat(
+            folder, real_folder, expected_stat, candidate, info, allowed
+        ) or not _matches_detected_photo(info, detected):
+            raise PhotoChangedError("Person photo changed while opening.")
+        file = os.fdopen(fd, "rb")
+        fd = -1
+    except BaseException:
+        if file is not None:
+            file.close()
+        elif fd >= 0:
+            os.close(fd)
+        raise
+    try:
+        yield file, info
+    finally:
+        file.close()
+
+
 def detect_person_photo(
     folder: Path,
     *,
@@ -609,69 +696,26 @@ def detect_person_photo(
          ``-`` and ``_`` treated alike)
       3. ``avatar.*``, ``person.*``, ``photo.*``, ``profile.*``, ``picture.*``
     """
-    if not _checked_directory(folder, allowed):
-        return None
-    keys: list[str] = []
-    for raw_name in (person_name, folder.name):
-        if raw_name:
-            key = _name_key(raw_name)
-            if key and key not in keys:
-                keys.append(key)
-    person_keys = tuple(keys)
+    person_keys = _person_name_keys(folder, person_name)
+    if sys.platform != "win32" and _SUPPORTS_POSIX_DIR_FD:
+        return _detect_person_photo_posix(folder, person_keys, allowed)
+    return _detect_person_photo_windows(folder, person_keys, allowed)
 
-    candidates: list[tuple[tuple[int, int], str, str, Path]] = []
-    try:
-        with os.scandir(folder) as listing:
-            for entry in listing:
-                name = entry.name
-                if name.startswith("."):
-                    continue
-                stem, ext = os.path.splitext(name)
-                if ext.casefold() not in ALLOWED_EXTENSIONS:
-                    continue
-                rank = _candidate_rank(stem, person_keys)
-                if rank is None:
-                    continue
-                try:
-                    if entry.is_symlink():
-                        continue
-                    info = (
-                        (folder / name).lstat()
-                        if os.name == "nt"
-                        else entry.stat(follow_symlinks=False)
-                    )
-                except OSError:
-                    continue
-                if (
-                    _is_linked(info)
-                    or not stat.S_ISREG(info.st_mode)
-                    or not 0 < info.st_size <= MAX_PHOTO_BYTES
-                ):
-                    continue
-                candidate = folder / name
-                if allowed is not None and not allowed(candidate):
-                    continue
-                candidates.append((rank, name.casefold(), name, candidate))
-    except OSError:
-        return None
 
-    candidates.sort()
-    for rank, _, name, candidate in candidates:
-        sniffed = _sniff_regular_file(candidate)
-        if sniffed is None:
-            continue
-        media_type, info = sniffed
-        return DetectedPhoto(
-            path=candidate,
-            rel_path=name,
-            media_type=media_type,
-            size_bytes=info.st_size,
-            mtime_ns=info.st_mtime_ns,
-            mtime_ms=info.st_mtime_ns // 1_000_000,
-            etag=photo_etag(info),
-            removable=rank[0] == 0,
-        )
-    return None
+@contextmanager
+def open_person_photo(
+    folder: Path,
+    detected: DetectedPhoto,
+    *,
+    allowed: Callable[[Path], bool] | None = None,
+) -> Iterator[tuple[BinaryIO, os.stat_result]]:
+    """Open a detected photo without following symlinks and verify its identity."""
+    if sys.platform != "win32" and _SUPPORTS_POSIX_DIR_FD:
+        cm = _open_person_photo_posix(folder, detected, allowed)
+    else:
+        cm = _open_person_photo_windows(folder, detected, allowed)
+    with cm as result:
+        yield result
 
 
 def write_person_photo(

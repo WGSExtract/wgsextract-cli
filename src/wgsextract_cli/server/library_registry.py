@@ -667,6 +667,19 @@ class LibraryRegistry:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
             self._write(registry)
+            if changes.get("removed"):
+                with self._folder_index_lock:
+                    index = self._folder_index
+                    if index is not None and person_id in index.entries:
+                        self._folder_index = _PersonFolderIndex(
+                            roots=index.roots,
+                            recorded_at=index.recorded_at,
+                            entries={
+                                pid: entry
+                                for pid, entry in index.entries.items()
+                                if pid != person_id
+                            },
+                        )
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_visibility(
