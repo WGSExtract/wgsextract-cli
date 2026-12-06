@@ -83,9 +83,12 @@ def apply_genome_selection(
         if "input" not in explicit_dests:
             with contextlib.suppress(WGSExtractError):
                 args.input = str(_resolve_alignment(genome_dir, config))
+    elif single_vcf_override or (
+        command == "reads" and getattr(args, "reads_cmd", None) == "archive"
+    ):
+        pass
     elif command == "vcf" or getattr(args, "qc_cmd", None) == "vcf":
-        if not single_vcf_override:
-            _set_vcf_input(args, genome_dir, config, explicit_dests)
+        _set_vcf_input(args, genome_dir, config, explicit_dests)
     elif (
         (command == "reads" and getattr(args, "reads_cmd", None) == "align")
         or command == "pet-align"
@@ -232,7 +235,11 @@ def _set_alignment_input(
     config: dict[str, Any],
     explicit_dests: set[str],
 ) -> None:
-    if "input" in explicit_dests or not hasattr(args, "input"):
+    if (
+        "input" in explicit_dests
+        or ("inputs" in explicit_dests and bool(getattr(args, "inputs", None)))
+        or not hasattr(args, "input")
+    ):
         return
     args.input = str(_resolve_alignment(genome_dir, config))
 

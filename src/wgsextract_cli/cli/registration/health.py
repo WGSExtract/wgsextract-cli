@@ -285,9 +285,10 @@ def register(
     )
     add_arguments(panel_audit, HealthPanelAuditParams)
     panel_audit.set_defaults(
+        _one_vcf_input=True,
         func=command_handler(
             "wgsextract_cli.commands.health._panel_audit",
             "run_panel_audit",
             HealthPanelAuditParams,
-        )
+        ),
     )
