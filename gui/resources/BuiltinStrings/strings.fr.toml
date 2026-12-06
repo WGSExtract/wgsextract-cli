@@ -703,6 +703,16 @@
 "next.access.viewer.readsLesson" = "En savoir plus sur les lectures et la profondeur"  # i18n-source-hash:1a7c3849
 "next.access.viewer.reference" = "Référence locale"  # i18n-source-hash:4b090806
 "next.access.viewer.references" = "Données de référence"  # i18n-source-hash:1891b677
+"next.access.viewer.remoteConnecting" = "Vérification des fichiers distants et ouverture du visualiseur…"  # i18n-source-hash:d7fc95e6
+"next.access.viewer.remoteConnectionChanged" = "La configuration du serveur distant a changé. Choisissez de nouveau la configuration avant de vous connecter."  # i18n-source-hash:f862a0c7
+"next.access.viewer.remoteConsentRequired" = "Confirmez l’avis de transfert avant de vous connecter au serveur distant."  # i18n-source-hash:7fd6bcba
+"next.access.viewer.remoteDestinationLabel" = "Serveur distant"  # i18n-source-hash:16c93be4
+"next.access.viewer.remoteGrantExpired" = "Cette session du visualiseur distant a expiré ou a été révoquée. Revenez au visualiseur de génome et confirmez de nouveau pour vous reconnecter."  # i18n-source-hash:d8c6fbee
+"next.access.viewer.remoteNotice" = "Lecture des plages d’octets sélectionnées depuis %{destination}. Fermer cette vue révoque l’accès."  # i18n-source-hash:09870e70
+"next.access.viewer.remoteOffline" = "La consultation distante est désactivée par vos paramètres réseau. Autorisez l’accès réseau dans les Paramètres avant de vous connecter."  # i18n-source-hash:619a0f05
+"next.access.viewer.remotePathInvalid" = "Saisissez des chemins absolus dans les dossiers autorisés du serveur distant, sans segments .. ni chemins UNC."  # i18n-source-hash:aeae33d5
+"next.access.viewer.remoteReference" = "Référence distante"  # i18n-source-hash:e1cafc6f
+"next.access.viewer.remoteReferenceInvalid" = "Saisissez un chemin FASTA distant se terminant par .fa, .fasta, .fna ou un fichier FASTA compressé en .gz."  # i18n-source-hash:4915b6ab
 "next.access.viewer.repair" = "Réparation de l'indice d'examen"  # i18n-source-hash:5e6a9cec
 "next.access.viewer.retry" = "Réessayer"  # i18n-source-hash:042c862e
 "next.access.viewer.setupTools" = "Vérifier les outils installés"  # i18n-source-hash:c211bec7

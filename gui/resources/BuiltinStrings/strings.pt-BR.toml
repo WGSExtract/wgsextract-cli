@@ -703,6 +703,16 @@
 "next.access.viewer.readsLesson" = "Saiba mais sobre leituras e profundidade"  # i18n-source-hash:1a7c3849
 "next.access.viewer.reference" = "Referência local"  # i18n-source-hash:4b090806
 "next.access.viewer.references" = "Dados de referência"  # i18n-source-hash:1891b677
+"next.access.viewer.remoteConnecting" = "Verificando os arquivos remotos e abrindo o visualizador…"  # i18n-source-hash:d7fc95e6
+"next.access.viewer.remoteConnectionChanged" = "A configuração do servidor remoto mudou. Escolha a configuração novamente antes de conectar."  # i18n-source-hash:f862a0c7
+"next.access.viewer.remoteConsentRequired" = "Confirme o aviso de transferência antes de conectar ao servidor remoto."  # i18n-source-hash:7fd6bcba
+"next.access.viewer.remoteDestinationLabel" = "Servidor remoto"  # i18n-source-hash:16c93be4
+"next.access.viewer.remoteGrantExpired" = "Esta sessão do visualizador remoto expirou ou foi revogada. Volte ao visualizador de genoma e confirme novamente para reconectar."  # i18n-source-hash:d8c6fbee
+"next.access.viewer.remoteNotice" = "Lendo intervalos de bytes selecionados de %{destination}. Fechar esta visualização revoga o acesso."  # i18n-source-hash:09870e70
+"next.access.viewer.remoteOffline" = "A visualização remota está desativada nas suas configurações de rede. Permita o acesso à rede em Configurações antes de conectar."  # i18n-source-hash:619a0f05
+"next.access.viewer.remotePathInvalid" = "Informe caminhos absolutos dentro das pastas permitidas do servidor remoto, sem segmentos .. nem caminhos UNC."  # i18n-source-hash:aeae33d5
+"next.access.viewer.remoteReference" = "Referência remota"  # i18n-source-hash:e1cafc6f
+"next.access.viewer.remoteReferenceInvalid" = "Informe um caminho FASTA remoto que termine em .fa, .fasta, .fna ou um FASTA compactado com .gz."  # i18n-source-hash:4915b6ab
 "next.access.viewer.repair" = "Rever a reparação do índice"  # i18n-source-hash:5e6a9cec
 "next.access.viewer.retry" = "Tentar novamente"  # i18n-source-hash:042c862e
 "next.access.viewer.setupTools" = "Verificar as ferramentas instaladas"  # i18n-source-hash:c211bec7
