@@ -84,8 +84,11 @@ test(
 
     const directory = fileURLToPath(new URL("../../../out/ancestry-colours/", import.meta.url));
     await mkdir(directory, { recursive: true });
-    const colourOf = (locator) =>
-      locator.evaluate((element) => element.ownerDocument.defaultView.getComputedStyle(element).backgroundColor);
+    const colourOf = (locator, pseudo = null) =>
+      locator.evaluate(
+        (element, pseudo) => element.ownerDocument.defaultView.getComputedStyle(element, pseudo).backgroundColor,
+        pseudo
+      );
     const european = [];
     for (const { person, file } of profiles) {
       await page.goto(`${url}/next/#ancestry/${person.id}/${file.id}`);
@@ -109,6 +112,20 @@ test(
       await capture(page, `${person.id}-k12`, directory);
       await page.emulateMedia({ colorScheme: "light" });
       await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+
+      await page.goto(`${url}/next/#person/${person.id}`);
+      const summary = page.getByRole("region", { name: "Ancestry and lineage results" });
+      const legend = summary.getByRole("list", { name: "Largest reported components" });
+      const librarySegments = summary.locator(".ancestry-chart > span");
+      const leadingRegions = person.id === "alex" ? ["european", "middle eastern"] : ["middle eastern", "european"];
+      for (const [index, region] of leadingRegions.entries()) {
+        const entry = legend.getByRole("listitem").filter({ hasText: new RegExp(`^${region}\\b`, "i") });
+        const legendColour = await colourOf(entry, "::before");
+        assert.equal(await colourOf(librarySegments.nth(index)), legendColour, `${person.name}: ${region}`);
+        if (region === "european") assert.equal(legendColour, swatch);
+      }
+      await capture(page, `${person.id}-library`, directory);
+      await page.emulateMedia({ colorScheme: "light" });
     }
     assert.equal(european[0], european[1]);
   }
