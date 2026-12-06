@@ -21,7 +21,6 @@ export const bundleGenerationExemptRoutes = new Set([
     "/api/gene/iobio/open",
     "/api/remote-access/login",
     "/api/remote-access/logout",
-    "/api/remote-access/config",
     "/api/remote-access/sessions/revoke",
 ]);
 

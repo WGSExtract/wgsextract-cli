@@ -31,6 +31,10 @@ async function oneAtATime(server: JobServer, send: () => Promise<void>) {
 }
 
 async function forwardResponse(upstream: Response, response: ServerResponse, attachment?: string) {
+    if (response.destroyed) {
+        await upstream.body?.cancel().catch(() => undefined);
+        return;
+    }
     const truncated = upstream.headers.get("x-wgse-log-truncated");
     response.writeHead(upstream.status, {
         "content-type": upstream.headers.get("content-type") ?? "application/json",

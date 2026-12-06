@@ -12,6 +12,15 @@ const DEFAULT_MAX_ATTEMPTS_PER_IP = 5;
 const DEFAULT_MAX_GLOBAL_ATTEMPTS = 20;
 const MAX_ACTIVE_SESSIONS = 64;
 const LAST_SEEN_PERSIST_INTERVAL_MS = 30_000;
+const DEFAULT_EXPIRY_CHECK_INTERVAL_MS = 30_000;
+
+export interface TrackedRemoteResponse {
+    readonly destroyed?: boolean;
+    readonly writableEnded?: boolean;
+    destroy?: (error?: Error) => unknown;
+    once?: (event: string, listener: () => void) => unknown;
+    off?: (event: string, listener: () => void) => unknown;
+}
 
 const SESSION_VALUE_PATTERN = /^([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/;
 const SESSION_ID_PATTERN = /^[a-f0-9]{32}$/;
@@ -37,6 +46,7 @@ export interface RemoteAccessStoreOptions {
     maxAttempts?: number;
     maxGlobalAttempts?: number;
     windowMs?: number;
+    expiryCheckIntervalMs?: number;
 }
 
 function hashSecret(secret: string): Buffer {
@@ -145,10 +155,13 @@ export class RemoteAccessStore {
     private readonly maxAttempts: number;
     private readonly maxGlobalAttempts: number;
     private readonly windowMs: number;
+    private readonly expiryCheckIntervalMs: number;
     private loadedPath: string | undefined;
     private loadingPath: string | undefined;
     private loadingPromise: Promise<void> | undefined;
     private sessions = new Map<string, StoredSession>();
+    private activeResponses = new Map<string, Set<TrackedRemoteResponse>>();
+    private expiryTimer: ReturnType<typeof setTimeout> | undefined;
     private writeChain = Promise.resolve();
     private failedByClient = new Map<string, number[]>();
     private failedGlobal: number[] = [];
@@ -161,6 +174,7 @@ export class RemoteAccessStore {
         this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS_PER_IP;
         this.maxGlobalAttempts = options.maxGlobalAttempts ?? DEFAULT_MAX_GLOBAL_ATTEMPTS;
         this.windowMs = options.windowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS;
+        this.expiryCheckIntervalMs = options.expiryCheckIntervalMs ?? DEFAULT_EXPIRY_CHECK_INTERVAL_MS;
     }
 
     private async ensureLoaded(): Promise<void> {
@@ -228,14 +242,145 @@ export class RemoteAccessStore {
         return write;
     }
 
+    private isSessionExpired(session: StoredSession, nowMs = this.now()): boolean {
+        const expiresMs = Date.parse(session.expiresAt);
+        return !Number.isFinite(expiresMs) || expiresMs <= nowMs;
+    }
+
+    private destroyResponse(response: TrackedRemoteResponse): void {
+        if (!response.destroyed && !response.writableEnded && typeof response.destroy === "function") {
+            response.destroy();
+        }
+    }
+
+    private destroySessionResponses(sessionId: string): void {
+        const responses = this.activeResponses.get(sessionId);
+        if (!responses) return;
+        this.activeResponses.delete(sessionId);
+        for (const response of [...responses]) {
+            this.destroyResponse(response);
+        }
+        this.updateExpiryTimer();
+    }
+
+    destroyActiveResponses(): void {
+        if (this.activeResponses.size === 0) return;
+        const all = [...this.activeResponses.values()].flatMap((set) => [...set]);
+        this.activeResponses.clear();
+        for (const response of all) {
+            this.destroyResponse(response);
+        }
+        this.updateExpiryTimer();
+    }
+
+    private updateExpiryTimer(): void {
+        if (this.expiryTimer) {
+            clearTimeout(this.expiryTimer);
+            this.expiryTimer = undefined;
+        }
+        if (this.activeResponses.size === 0) return;
+        const nowMs = this.now();
+        let earliestRemaining = this.expiryCheckIntervalMs;
+        for (const sessionId of this.activeResponses.keys()) {
+            const session = this.sessions.get(sessionId);
+            if (!session) {
+                earliestRemaining = 0;
+                break;
+            }
+            const expiresMs = Date.parse(session.expiresAt);
+            const remaining = Number.isFinite(expiresMs) ? expiresMs - nowMs : 0;
+            if (remaining < earliestRemaining) {
+                earliestRemaining = remaining;
+            }
+        }
+        const delay = Math.max(1, Math.min(earliestRemaining, this.expiryCheckIntervalMs));
+        this.expiryTimer = setTimeout(() => {
+            this.expiryTimer = undefined;
+            void this.sweepExpired();
+        }, delay);
+        this.expiryTimer.unref?.();
+    }
+
+    /**
+     * Tracks an open HTTP response/stream belonging to a remote session so it is destroyed
+     * immediately when that session is revoked, expires, or remote access is rotated/disabled.
+     * Returns a release callback, or undefined if the session is no longer active.
+     */
+    trackResponse(sessionId: string, response: TrackedRemoteResponse): (() => void) | undefined {
+        const session = this.sessions.get(sessionId);
+        if (!session || this.isSessionExpired(session)) {
+            if (session) {
+                this.sessions.delete(sessionId);
+                void this.persist().catch(() => undefined);
+            }
+            this.destroySessionResponses(sessionId);
+            return undefined;
+        }
+        if (response.destroyed || response.writableEnded) {
+            return () => {};
+        }
+        let responses = this.activeResponses.get(sessionId);
+        if (!responses) {
+            responses = new Set();
+            this.activeResponses.set(sessionId, responses);
+        }
+        responses.add(response);
+        let released = false;
+        const release = () => {
+            if (released) return;
+            released = true;
+            response.off?.("close", release);
+            response.off?.("finish", release);
+            const current = this.activeResponses.get(sessionId);
+            if (current) {
+                current.delete(response);
+                if (current.size === 0) {
+                    this.activeResponses.delete(sessionId);
+                }
+            }
+            this.updateExpiryTimer();
+        };
+        response.once?.("close", release);
+        response.once?.("finish", release);
+        this.updateExpiryTimer();
+        return release;
+    }
+
+    async sweepExpired(): Promise<void> {
+        const nowMs = this.now();
+        const expiredIds: string[] = [];
+        for (const sessionId of [...this.activeResponses.keys()]) {
+            const session = this.sessions.get(sessionId);
+            if (!session || this.isSessionExpired(session, nowMs)) {
+                expiredIds.push(sessionId);
+            }
+        }
+        let removedAny = false;
+        for (const sessionId of expiredIds) {
+            if (this.sessions.delete(sessionId)) {
+                removedAny = true;
+            }
+            this.destroySessionResponses(sessionId);
+        }
+        if (removedAny) {
+            await this.persist().catch(() => undefined);
+        }
+        this.updateExpiryTimer();
+    }
+
     private prune(currentPasswordFingerprint: string): boolean {
         const currentMs = this.now();
         let changed = false;
         for (const [id, session] of this.sessions) {
-            const expiresMs = Date.parse(session.expiresAt);
-            if (!Number.isFinite(expiresMs) || expiresMs <= currentMs || session.passwordFingerprint !== currentPasswordFingerprint) {
+            if (this.isSessionExpired(session, currentMs) || session.passwordFingerprint !== currentPasswordFingerprint) {
                 this.sessions.delete(id);
+                this.destroySessionResponses(id);
                 changed = true;
+            }
+        }
+        for (const id of [...this.activeResponses.keys()]) {
+            if (!this.sessions.has(id)) {
+                this.destroySessionResponses(id);
             }
         }
         return changed;
@@ -257,7 +402,10 @@ export class RemoteAccessStore {
         this.prune(currentPasswordFingerprint);
         if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
             const oldest = [...this.sessions.values()].sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt))[0];
-            if (oldest) this.sessions.delete(oldest.id);
+            if (oldest) {
+                this.sessions.delete(oldest.id);
+                this.destroySessionResponses(oldest.id);
+            }
         }
         const nowMs = this.now();
         const id = randomBytes(16).toString("hex");
@@ -291,9 +439,9 @@ export class RemoteAccessStore {
         const hashMatches = storedHash.length === suppliedHash.length && timingSafeEqual(suppliedHash, storedHash);
         if (!candidate || !hashMatches) return undefined;
         const nowMs = this.now();
-        const expiresMs = Date.parse(candidate.expiresAt);
-        if (!Number.isFinite(expiresMs) || expiresMs <= nowMs || candidate.passwordFingerprint !== currentPasswordFingerprint) {
+        if (this.isSessionExpired(candidate, nowMs) || candidate.passwordFingerprint !== currentPasswordFingerprint) {
             this.sessions.delete(candidate.id);
+            this.destroySessionResponses(candidate.id);
             await this.persist();
             return undefined;
         }
@@ -306,17 +454,21 @@ export class RemoteAccessStore {
     }
 
     async revokeSession(id: string): Promise<boolean> {
+        this.destroySessionResponses(id);
         await this.ensureLoaded();
         const removed = this.sessions.delete(id);
+        this.destroySessionResponses(id);
         if (removed) await this.persist();
         return removed;
     }
 
     async revokeAll(): Promise<void> {
+        this.destroyActiveResponses();
         await this.ensureLoaded();
-        if (this.sessions.size === 0) return;
+        const hadSessions = this.sessions.size > 0;
         this.sessions.clear();
-        await this.persist();
+        this.destroyActiveResponses();
+        if (hadSessions) await this.persist();
     }
 
     checkRateLimit(clientKey: string): { allowed: true } | { allowed: false; retryAfterSeconds: number } {

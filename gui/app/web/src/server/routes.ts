@@ -98,6 +98,9 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 && suppliedToken !== undefined && tokenMatches(suppliedToken, context.apiToken);
             const needsRemoteConfig = !isTrustedDesktopRequest(request) || url.pathname.startsWith("/api/remote-access/");
             const remoteConfig = needsRemoteConfig ? await loadRemoteAccessState(context) : { enabled: false };
+            if (needsRemoteConfig && (!remoteConfig.enabled || !remoteConfig.passwordHash)) {
+                remoteAccessStore.destroyActiveResponses();
+            }
             const remoteSession = !desktopAuthenticated && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
                 ? await remoteAccessStore.authenticate(request.headers.cookie, passwordFingerprint(remoteConfig.passwordHash))
                 : undefined;
@@ -120,52 +123,63 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 remoteSession,
                 allowNavigation: () => hasFileNavigationGrant(request, url.pathname, context),
             });
-            if (method === "GET" && url.pathname === "/api/remote-access/status") {
-                await serveRemoteAccessStatus(request, response, context, remoteAccessStore, authInfo);
-                return;
+            const trackRemoteResponse = Boolean(remoteSession) && url.pathname !== "/api/remote-access/logout";
+            const untrackRemoteResponse = trackRemoteResponse && remoteSession
+                ? remoteAccessStore.trackResponse(remoteSession.id, response)
+                : undefined;
+            if (trackRemoteResponse && !untrackRemoteResponse) {
+                throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
             }
-            if (isNextFilesPath(url.pathname)) {
-                await serveNextFiles(request, response, url, context, remoteSession);
-                return;
-            }
-            if (jobServerRequest) {
-                await serveJobServerBridge(request, response, url, context);
-                return;
-            }
-            const headOnly = method === "HEAD";
-            if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/") || nextFullLog.test(url.pathname)) {
-                await serveNextJobs(request, response, url, context);
-                return;
-            }
-            if (url.pathname.startsWith("/viewer-remote-data/")) {
-                await viewer.serveRemoteData(request, response, url.pathname);
-                return;
-            }
-            if (url.pathname.startsWith("/viewer-data/")) {
-                await viewer.serveLocalData(request, response, url.pathname);
-                return;
-            }
-            if (method === "GET" || method === "HEAD") {
-                if (await serveAsset(url, request, response, headOnly, remoteConfig.enabled)) return;
-                if (await serveBundleInfo(url, request, response, context)) return;
-                if (url.pathname.startsWith("/api/")) throw new HttpError(404, "Not found");
-                notFound(response);
-                return;
-            }
-            const postRoute = postRoutes[url.pathname];
-            if (method === "POST" && postRoute) {
-                if (nativeRoutes.has(url.pathname)) requireLocalDesktopRequest(request);
-                if (networkChoiceRoutes.has(url.pathname)) await requireNetworkChoice();
-                if (externalNetworkRoutes.has(url.pathname)) await requireNetworkChoice("external");
-                assertCurrentBundleGeneration(context, request, url.pathname);
-                if (independentlyGuardedRoutes.has(url.pathname)) {
-                    await postRoute(request, response);
-                } else {
-                    await withCurrentWorkspace(context, () => postRoute(request, response), request);
+            try {
+                if (method === "GET" && url.pathname === "/api/remote-access/status") {
+                    await serveRemoteAccessStatus(request, response, context, remoteAccessStore, authInfo);
+                    return;
                 }
-                return;
+                if (isNextFilesPath(url.pathname)) {
+                    await serveNextFiles(request, response, url, context, remoteSession);
+                    return;
+                }
+                if (jobServerRequest) {
+                    await serveJobServerBridge(request, response, url, context);
+                    return;
+                }
+                const headOnly = method === "HEAD";
+                if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/") || nextFullLog.test(url.pathname)) {
+                    await serveNextJobs(request, response, url, context);
+                    return;
+                }
+                if (url.pathname.startsWith("/viewer-remote-data/")) {
+                    await viewer.serveRemoteData(request, response, url.pathname);
+                    return;
+                }
+                if (url.pathname.startsWith("/viewer-data/")) {
+                    await viewer.serveLocalData(request, response, url.pathname);
+                    return;
+                }
+                if (method === "GET" || method === "HEAD") {
+                    if (await serveAsset(url, request, response, headOnly, remoteConfig.enabled)) return;
+                    if (await serveBundleInfo(url, request, response, context)) return;
+                    if (url.pathname.startsWith("/api/")) throw new HttpError(404, "Not found");
+                    notFound(response);
+                    return;
+                }
+                const postRoute = postRoutes[url.pathname];
+                if (method === "POST" && postRoute) {
+                    if (nativeRoutes.has(url.pathname)) requireLocalDesktopRequest(request);
+                    if (networkChoiceRoutes.has(url.pathname)) await requireNetworkChoice();
+                    if (externalNetworkRoutes.has(url.pathname)) await requireNetworkChoice("external");
+                    assertCurrentBundleGeneration(context, request, url.pathname);
+                    if (independentlyGuardedRoutes.has(url.pathname)) {
+                        await postRoute(request, response);
+                    } else {
+                        await withCurrentWorkspace(context, () => postRoute(request, response), request);
+                    }
+                    return;
+                }
+                throw new HttpError(url.pathname in postRoutes ? 405 : 404, "Not found");
+            } finally {
+                untrackRemoteResponse?.();
             }
-            throw new HttpError(url.pathname in postRoutes ? 405 : 404, "Not found");
         }
         catch (error) {
             if (response.destroyed) {

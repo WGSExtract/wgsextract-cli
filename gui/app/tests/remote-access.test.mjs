@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,9 +13,9 @@ const { createRequestHandler } = await import("../dist/web/src/server/routes.js"
 const { RemoteAccessStore } = await import("../dist/web/src/server/remote-access.js");
 const { buildRemoteAddresses } = await import("../dist/web/src/server/remote-addresses.js");
 const { createRemoteListener } = await import("../dist/web/src/server/remote-listener.js");
-const { passwordFingerprint } = await import("../dist/web/src/server/remote-access-config.js");
+const { hashRemotePassword, passwordFingerprint, verifyRemotePassword } = await import("../dist/web/src/server/remote-access-config.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
-const { usersWorkspaceFor } = await import("../dist/web/src/server/users-workspace.js");
+const { recordWorkspaceMove, registerUsersWorkspace, usersWorkspaceFor } = await import("../dist/web/src/server/users-workspace.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
 
 const apiToken = "test-desktop-token-0123456789abcdefghijklmnop";
@@ -82,7 +82,13 @@ async function rawRequest(baseURL, target, { method = "GET", headers = {}, body 
     });
 }
 
-async function setupServer(t, { allowedFiles = true } = {}) {
+async function setupServer(t, {
+    allowedFiles = true,
+    expiryCheckIntervalMs,
+    remoteAccessCrypto,
+    moveWorkspace,
+    remoteListener,
+} = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => "unconstrained");
     const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-remote-access-"));
     for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
@@ -110,14 +116,18 @@ async function setupServer(t, { allowedFiles = true } = {}) {
     await mkdir(allowedRoot, { recursive: true });
     const reportPath = path.join(allowedRoot, "report.html");
     const vcfPath = path.join(allowedRoot, "variants.vcf.gz");
+    const largePath = path.join(allowedRoot, "large-download.bin");
     const outsidePath = path.join(await realpath(tempRoot), "secret.txt");
     const linkPath = path.join(allowedRoot, "escape.txt");
     await writeFile(reportPath, "<!doctype html><h1>QC Report</h1><script>alert(1)</script>");
     await writeFile(vcfPath, "vcf-binary-payload-bytes");
+    await writeFile(largePath, "start");
+    await truncate(largePath, 32 * 1024 * 1024);
     await writeFile(outsidePath, "top-secret-outside-root");
     if (process.platform !== "win32") await symlink(outsidePath, linkPath);
 
     const libraryId = createHash("sha256").update(vcfPath).digest("hex");
+    const largeLibraryId = createHash("sha256").update(largePath).digest("hex");
     const outputs = [
         { path: reportPath },
         { path: vcfPath },
@@ -126,9 +136,20 @@ async function setupServer(t, { allowedFiles = true } = {}) {
     ];
     let allowedPaths = allowedFiles ? [allowedRoot] : [];
     const cliToken = "fake-cli-bearer-token-never-exposed";
+    const sseClients = new Set();
     const upstream = createServer((req, res) => {
         if (req.headers.authorization !== `Bearer ${cliToken}`) {
             res.writeHead(401).end();
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs/qc1/events")) {
+            res.writeHead(200, {
+                "content-type": "text/event-stream",
+                "cache-control": "no-store",
+            });
+            res.write('event: status\nid: 1\ndata: {"status":"running"}\n\n');
+            sseClients.add(res);
+            res.on("close", () => sseClients.delete(res));
             return;
         }
         res.setHeader("content-type", "application/json");
@@ -145,7 +166,14 @@ async function setupServer(t, { allowedFiles = true } = {}) {
         }
         if (req.url === "/v1/library?include_unlisted=1") {
             res.end(JSON.stringify({
-                people: [{ id: "p1", name: "Alice", files: [{ id: libraryId, name: "variants.vcf.gz", location: vcfPath, size_bytes: 24, status: "ready" }] }],
+                people: [{
+                    id: "p1",
+                    name: "Alice",
+                    files: [
+                        { id: libraryId, name: "variants.vcf.gz", location: vcfPath, size_bytes: 24, status: "ready" },
+                        { id: largeLibraryId, name: "large-download.bin", location: largePath, size_bytes: 32 * 1024 * 1024, status: "ready" },
+                    ],
+                }],
                 unassigned: [],
             }));
             return;
@@ -162,15 +190,21 @@ async function setupServer(t, { allowedFiles = true } = {}) {
     }).listen(0, "127.0.0.1");
     await once(upstream, "listening");
     t.after(() => {
+        for (const client of sseClients) client.destroy();
         upstream.closeAllConnections();
         return new Promise((resolve) => upstream.close(resolve));
     });
-    const upstreamAddress = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken };
+    const upstreamAddress = {
+        url: `http://127.0.0.1:${upstream.address().port}/v1`,
+        token: cliToken,
+        concurrentJobEvents: true,
+    };
 
     let nowMs = Date.parse("2026-12-06T12:00:00.000Z");
     const remoteAccessStore = new RemoteAccessStore({
         storePath: () => path.join(tempRoot, "remote-sessions.json"),
         now: () => nowMs,
+        ...(expiryCheckIntervalMs !== undefined ? { expiryCheckIntervalMs } : {}),
     });
     const manifest = wgsManifest();
     const context = {
@@ -187,9 +221,12 @@ async function setupServer(t, { allowedFiles = true } = {}) {
         jobServer: { activeAddress: () => upstreamAddress, address: async () => upstreamAddress },
         localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
         async loadBundle() { return {}; },
+        ...(moveWorkspace ? { moveWorkspace } : { async moveWorkspace() {} }),
         manifest,
         maxBodyBytes: 1_048_576,
         remoteAccessStore,
+        ...(remoteAccessCrypto ? { remoteAccessCrypto } : {}),
+        ...(remoteListener ? { remoteListener } : {}),
         repoRoot: path.resolve(".."),
         async runProcess() { return { exitCode: 0, stdout: "", stderr: "" }; },
         shutdown() {},
@@ -197,7 +234,8 @@ async function setupServer(t, { allowedFiles = true } = {}) {
         webRoot: tempRoot,
     };
 
-    const server = createServer(createRequestHandler(context)).listen(0, "127.0.0.1");
+    const handler = createRequestHandler(context);
+    const server = createServer(handler).listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => {
         server.closeAllConnections();
@@ -214,6 +252,17 @@ async function setupServer(t, { allowedFiles = true } = {}) {
         remoteHost,
         configFile,
         libraryId,
+        largeLibraryId,
+        tempRoot,
+        context,
+        handler,
+        remoteAccessStore,
+        sseClients,
+        pushJobEvent(seq, message) {
+            for (const client of sseClients) {
+                client.write(`event: progress\nid: ${seq}\ndata: ${JSON.stringify({ message })}\n\n`);
+            }
+        },
         advanceMs(ms) { nowMs += ms; },
         setAllowedPaths(paths) { allowedPaths = paths; },
         desktop(target, { method = "POST", body = {}, headers = {} } = {}) {
@@ -1057,3 +1106,491 @@ test("#2260: remote listener starts on enable with scoped Host allow-list, honor
     assert.equal(wildcardEvil.json().code, "bad_host");
     context.wildcardHost = false;
 });
+
+function openRemoteStream(baseURL, remoteHost, target, cookie, { pauseAfterFirstChunk = false } = {}) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let settled = false;
+        let closedResolve;
+        const closed = new Promise((res) => { closedResolve = res; });
+        const req = httpRequest(baseURL, {
+            path: target,
+            method: "GET",
+            headers: { host: remoteHost, cookie },
+        }, (response) => {
+            if (response.statusCode !== 200) {
+                reject(new Error(`Expected 200 for ${target}, got ${response.statusCode}`));
+                response.resume();
+                return;
+            }
+            let closedFlag = false;
+            const markClosed = () => {
+                if (closedFlag) return;
+                closedFlag = true;
+                closedResolve();
+            };
+            response.on("close", markClosed);
+            response.on("aborted", markClosed);
+            response.on("end", markClosed);
+            response.on("error", markClosed);
+            response.socket?.on("close", markClosed);
+            response.on("data", (chunk) => {
+                chunks.push(chunk);
+                if (!settled) {
+                    settled = true;
+                    if (pauseAfterFirstChunk) response.pause();
+                    resolve({
+                        response,
+                        closed,
+                        isClosed: () => closedFlag,
+                        text: () => Buffer.concat(chunks).toString("utf8"),
+                        bytes: () => Buffer.concat(chunks).length,
+                        waitForMatch(pattern, timeoutMs = 2000) {
+                            if (pattern.test(Buffer.concat(chunks).toString("utf8"))) return Promise.resolve();
+                            return new Promise((res, rej) => {
+                                const timer = setTimeout(() => {
+                                    response.off("data", onData);
+                                    rej(new Error(`Timed out waiting for ${pattern}`));
+                                }, timeoutMs);
+                                const onData = () => {
+                                    if (pattern.test(Buffer.concat(chunks).toString("utf8"))) {
+                                        clearTimeout(timer);
+                                        response.off("data", onData);
+                                        res();
+                                    }
+                                };
+                                response.on("data", onData);
+                            });
+                        },
+                        close() {
+                            req.destroy();
+                            response.destroy();
+                        },
+                    });
+                }
+            });
+        });
+        req.on("error", (error) => {
+            if (!settled) reject(error);
+            else closedResolve();
+        });
+        req.end();
+    });
+}
+
+async function waitClosed(stream, label, timeoutMs = 2000) {
+    let timer;
+    try {
+        await Promise.race([
+            stream.closed,
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label} stream to close`)), timeoutMs);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+test("#2260/#2273: open remote job-event streams and downloads are destroyed on revokeSession, revokeAll, password change, logout, expiry, and disable", async (t) => {
+    const env = await setupServer(t, { expiryCheckIntervalMs: 20 });
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "stream-password-1" } });
+
+    const signIn = async (password, ua) => {
+        const res = await env.remote("/api/remote-access/login", {
+            method: "POST",
+            body: { password },
+            headers: { "user-agent": ua },
+        });
+        assert.equal(res.status, 200);
+        return { id: res.json().session.id, cookie: cookiePair(res.headers["set-cookie"]) };
+    };
+
+    const largeDlPath = `/api/next/files/library/${env.largeLibraryId}/download`;
+    const openPausedDownload = async (cookie) => {
+        const prep = await env.remote(largeDlPath, { method: "POST", cookie });
+        assert.equal(prep.status, 200);
+        const grant = cookiePair(prep.headers["set-cookie"]);
+        return openRemoteStream(env.baseURL, env.remoteHost, largeDlPath, `${cookie}; ${grant}`, {
+            pauseAfterFirstChunk: true,
+        });
+    };
+
+    // 1. revokeSession destroys session A's open SSE stream & paused download, while leaving session B's stream alive.
+    const sessA = await signIn("stream-password-1", "Mozilla/5.0 (iPhone) Safari/604.1");
+    const sessB = await signIn("stream-password-1", "Mozilla/5.0 (Android 15) Chrome/130.0.0.0");
+    const sseA = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessA.cookie);
+    const dlA = await openPausedDownload(sessA.cookie);
+    const sseB = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessB.cookie);
+    t.after(() => { sseA.close(); dlA.close(); sseB.close(); });
+    assert.match(sseA.text(), /"running"/);
+    assert.match(sseB.text(), /"running"/);
+    assert.ok(dlA.bytes() > 0 && dlA.bytes() < 4 * 1024 * 1024);
+
+    const revokeA = await env.desktop("/api/remote-access/sessions/revoke", { body: { id: sessA.id } });
+    assert.equal(revokeA.status, 200);
+    await waitClosed(sseA, "session A SSE after revokeSession");
+    dlA.response.resume();
+    await waitClosed(dlA, "session A download after revokeSession");
+    assert.equal(dlA.response.complete, false, "Revoked download must abort before completing");
+    assert.ok(dlA.bytes() < 32 * 1024 * 1024, "Revoked download must stop transferring remaining bytes");
+
+    // Push a new event: B must receive it, A must not.
+    env.pushJobEvent(2, "after-revoke-A");
+    await sseB.waitForMatch(/after-revoke-A/);
+    assert.ok(!sseA.text().includes("after-revoke-A"));
+
+    // 2. Password change destroys remaining open SSE stream (session B).
+    const changed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "stream-password-2" },
+    });
+    assert.equal(changed.status, 200);
+    await waitClosed(sseB, "session B SSE after password change");
+    env.pushJobEvent(3, "after-password-change");
+    assert.ok(!sseB.text().includes("after-password-change"));
+
+    // 3. revokeAll destroys open SSE stream (session C).
+    const sessC = await signIn("stream-password-2", "Mozilla/5.0 (iPad) Safari/604.1");
+    const sseC = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessC.cookie);
+    t.after(() => sseC.close());
+    assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { all: true } })).status, 200);
+    await waitClosed(sseC, "session C SSE after revokeAll");
+
+    // 4. Self-logout succeeds with 200 + clearing Set-Cookie AND destroys the session's open SSE stream.
+    const sessD = await signIn("stream-password-2", "Mozilla/5.0 (Linux) Firefox/130.0");
+    const sseD = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessD.cookie);
+    t.after(() => sseD.close());
+    const logoutD = await env.remote("/api/remote-access/logout", { method: "POST", body: {}, cookie: sessD.cookie });
+    assert.equal(logoutD.status, 200);
+    assert.match(String(logoutD.headers["set-cookie"]), /Max-Age=0/);
+    await waitClosed(sseD, "session D SSE after self-logout");
+
+    // 5. Expiry destroys open SSE stream & download automatically without any follow-up HTTP request.
+    const sessE = await signIn("stream-password-2", "Mozilla/5.0 (Macintosh) Safari/605.1");
+    const sseE = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessE.cookie);
+    const dlE = await openPausedDownload(sessE.cookie);
+    t.after(() => { sseE.close(); dlE.close(); });
+    env.advanceMs(31 * 24 * 60 * 60 * 1000);
+    await waitClosed(sseE, "session E SSE after expiry");
+    dlE.response.resume();
+    await waitClosed(dlE, "session E download after expiry");
+    assert.equal(dlE.response.complete, false, "Expired download must abort before completing");
+    assert.ok(dlE.bytes() < 32 * 1024 * 1024, "Expired download must stop transferring remaining bytes");
+
+    // 6. Disable destroys open SSE stream & download.
+    const sessF = await signIn("stream-password-2", "Mozilla/5.0 (Windows) Edge/130.0");
+    const sseF = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessF.cookie);
+    const dlF = await openPausedDownload(sessF.cookie);
+    t.after(() => { sseF.close(); dlF.close(); });
+    const disabled = await env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    assert.equal(disabled.status, 200);
+    await waitClosed(sseF, "session F SSE after disable");
+    dlF.response.resume();
+    await waitClosed(dlF, "session F download after disable");
+    assert.equal(dlF.response.complete, false, "Disabled download must abort before completing");
+    assert.ok(dlF.bytes() < 32 * 1024 * 1024, "Disabled download must stop transferring remaining bytes");
+});
+
+test("#2260: delayed password change overlapping disable is serialized and never re-enables remote access or listener", async (t) => {
+    let pauseNextHash = false;
+    let hashStartedResolve;
+    let releaseHashResolve;
+    const resetHashGate = () => {
+        const hashStarted = new Promise((resolve) => { hashStartedResolve = resolve; });
+        const releaseHash = new Promise((resolve) => { releaseHashResolve = resolve; });
+        return { hashStarted, releaseHash };
+    };
+    let gate = resetHashGate();
+
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+
+    const env = await setupServer(t, {
+        remoteListener,
+        remoteAccessCrypto: {
+            async hashPassword(password) {
+                if (pauseNextHash) {
+                    pauseNextHash = false;
+                    hashStartedResolve();
+                    await gate.releaseHash;
+                }
+                return hashRemotePassword(password);
+            },
+        },
+    });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const enableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "initial-password-1" },
+    });
+    assert.equal(enableRes.status, 200);
+    assert.equal(enableRes.json().remoteListening, true);
+    const remotePort = enableRes.json().remotePort;
+
+    // Overlap 1: slow change_password starts hashing; disable arrives before hashing completes.
+    pauseNextHash = true;
+    const changePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "slow-rotated-password-2" },
+    });
+    await gate.hashStarted;
+
+    let disableFinishedEarly = false;
+    const disablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "disable" },
+    }).then((res) => {
+        disableFinishedEarly = true;
+        return res;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(disableFinishedEarly, false, "Disable must wait for the in-flight transition mutex");
+
+    releaseHashResolve();
+    const [changeRes, disableRes] = await Promise.all([changePromise, disablePromise]);
+    assert.equal(changeRes.status, 200);
+    assert.equal(disableRes.status, 200);
+    assert.equal(disableRes.json().enabled, false);
+    assert.equal(disableRes.json().remoteListening, false);
+
+    // Final disk & listener state must stay disabled (change_password must NEVER overwrite disable).
+    const tomlAfter = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlAfter.remote_access.enabled, false);
+    assert.equal(tomlAfter.remote_access.password_hash, undefined);
+    const statusAfter = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusAfter.enabled, false);
+    assert.equal(statusAfter.remoteListening, false);
+    await assert.rejects(() => rawRequest(`http://127.0.0.1:${remotePort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // Overlap 2: disable starts first (holding mutex through listener stop); concurrent change_password runs after and fails 409.
+    const reEnable = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "re-enabled-password-3" },
+    });
+    assert.equal(reEnable.status, 200);
+    const origSync = remoteListener.sync.bind(remoteListener);
+    let stopStartedResolve;
+    let releaseStopResolve;
+    const stopStarted = new Promise((resolve) => { stopStartedResolve = resolve; });
+    const releaseStop = new Promise((resolve) => { releaseStopResolve = resolve; });
+    let interceptStop = true;
+    remoteListener.sync = async (opts) => {
+        if (!opts.enabled && interceptStop) {
+            interceptStop = false;
+            stopStartedResolve();
+            await releaseStop;
+        }
+        return origSync(opts);
+    };
+    const disable2Promise = env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    await stopStarted;
+    const changeAfterDisablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "late-change-password-4" },
+    });
+    releaseStopResolve();
+    const [disable2Res, changeAfterDisableRes] = await Promise.all([disable2Promise, changeAfterDisablePromise]);
+    assert.equal(disable2Res.status, 200);
+    assert.equal(changeAfterDisableRes.status, 409);
+    assert.equal(changeAfterDisableRes.json().code, "remote_access_disabled");
+    const tomlFinal = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlFinal.remote_access.enabled, false);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+});
+
+test("#2260: delayed old-password login across rotation fails without pruning new-password sessions", async (t) => {
+    let pausePassword;
+    let verifyStartedResolve;
+    let releaseVerifyResolve;
+    const resetVerifyGate = (targetPassword) => {
+        pausePassword = targetPassword;
+        const started = new Promise((resolve) => { verifyStartedResolve = resolve; });
+        const release = new Promise((resolve) => { releaseVerifyResolve = resolve; });
+        return { started, release };
+    };
+    let gate = resetVerifyGate("old-password-1");
+
+    const env = await setupServer(t, {
+        remoteAccessCrypto: {
+            async verifyPassword(password, storedHash) {
+                const ok = await verifyRemotePassword(password, storedHash);
+                if (password === pausePassword) {
+                    pausePassword = undefined;
+                    verifyStartedResolve();
+                    await gate.release;
+                }
+                return ok;
+            },
+        },
+    });
+
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "old-password-1" } });
+
+    // Client 1 starts signing in with the old password and pauses after scrypt verification.
+    const staleLoginPromise = env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "old-password-1" },
+    });
+    await gate.started;
+
+    // Desktop rotates the password, then Client 2 signs in successfully with the new password.
+    const rotateRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "new-password-2" },
+    });
+    assert.equal(rotateRes.status, 200);
+
+    const newLoginRes = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "new-password-2" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone) Safari/604.1" },
+    });
+    assert.equal(newLoginRes.status, 200);
+    const newCookie = cookiePair(newLoginRes.headers["set-cookie"]);
+    const newSessionId = newLoginRes.json().session.id;
+    assert.equal((await env.remote("/api/next/library", { cookie: newCookie })).status, 200);
+
+    // Release Client 1's stale verification: it MUST fail 401 without issuing a cookie or pruning Client 2's session.
+    releaseVerifyResolve();
+    const staleLoginRes = await staleLoginPromise;
+    assert.equal(staleLoginRes.status, 401);
+    assert.equal(staleLoginRes.json().code, "invalid_password");
+    assert.equal(staleLoginRes.headers["set-cookie"], undefined);
+
+    // Client 2's session must still be active and untouched.
+    assert.equal((await env.remote("/api/next/library", { cookie: newCookie })).status, 200);
+    const desktopStatus = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.deepEqual(desktopStatus.sessions.map((s) => s.id), [newSessionId]);
+
+    // Also test delayed login overlapping disable: must fail 403 without creating a session.
+    gate = resetVerifyGate("new-password-2");
+    const loginBeforeDisable = env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "new-password-2" },
+    });
+    await gate.started;
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "disable" } })).status, 200);
+    releaseVerifyResolve();
+    const lateDisableLogin = await loginBeforeDisable;
+    assert.equal(lateDisableLogin.status, 403);
+    assert.equal(lateDisableLogin.json().code, "remote_access_disabled");
+    assert.equal(lateDisableLogin.headers["set-cookie"], undefined);
+});
+
+test("#2260: remote-access config holds workspace-use lease and rejects stale bundle/settings target across workspace moves", async (t) => {
+    // Part A: An active workspace move blocks enabling remote access with 409 workspaceMoveInProgress.
+    let moveStartedResolve;
+    let releaseMoveResolve;
+    const moveStarted = new Promise((resolve) => { moveStartedResolve = resolve; });
+    const releaseMove = new Promise((resolve) => { releaseMoveResolve = resolve; });
+
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+
+    let pauseNextHash = false;
+    let hashStartedResolve;
+    let releaseHashResolve;
+    const resetHashGate = () => {
+        const started = new Promise((resolve) => { hashStartedResolve = resolve; });
+        const release = new Promise((resolve) => { releaseHashResolve = resolve; });
+        return { started, release };
+    };
+    let hashGate = resetHashGate();
+
+    let blockMove = true;
+    const env = await setupServer(t, {
+        remoteListener,
+        async moveWorkspace() {
+            if (blockMove) {
+                moveStartedResolve();
+                await releaseMove;
+            }
+        },
+        remoteAccessCrypto: {
+            async hashPassword(password) {
+                if (pauseNextHash) {
+                    pauseNextHash = false;
+                    hashStartedResolve();
+                    await hashGate.release;
+                }
+                return hashRemotePassword(password);
+            },
+        },
+    });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const movePromise = env.desktop("/api/workspace-location/move", { body: { folder: "/elsewhere" } });
+    await moveStarted;
+
+    const blockedEnable = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "during-move-password" },
+    });
+    assert.equal(blockedEnable.status, 409);
+    assert.equal(blockedEnable.json().error, "workspaceMoveInProgress");
+    await assert.rejects(() => readFile(env.configFile, "utf8"), /ENOENT/);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+
+    releaseMoveResolve();
+    const moveText = (await movePromise).text;
+    assert.match(moveText, /"type":"complete"/);
+    blockMove = false;
+
+    // Part B: While enable is hashing, it holds a workspace-use lease that rejects a concurrent workspace move.
+    pauseNextHash = true;
+    const enablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "holds-lease-password" },
+    });
+    await hashGate.started;
+
+    const blockedMove = await env.desktop("/api/workspace-location/move", { body: { folder: "/elsewhere" } });
+    assert.match(blockedMove.text, /"type":"error".*"workspaceMoveBusy"/);
+
+    releaseHashResolve();
+    assert.equal((await enablePromise).status, 200);
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "disable" } })).status, 200);
+
+    // Part C: If the workspace / settings target relocates mid-hash (e.g. another window moved it),
+    // enable rejects with 409 without recreating the old config.toml or starting the listener.
+    const oldUsersDir = path.join(env.tempRoot, "old-users-workspace");
+    const newUsersDir = path.join(env.tempRoot, "new-users-workspace");
+    await mkdir(oldUsersDir, { recursive: true });
+    await mkdir(newUsersDir, { recursive: true });
+    registerUsersWorkspace(env.context.bundleRoot, oldUsersDir, false);
+    const oldConfigFile = path.join(oldUsersDir, "config.toml");
+
+    hashGate = resetHashGate();
+    pauseNextHash = true;
+    const staleEnablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "stale-workspace-password" },
+    });
+    await hashGate.started;
+
+    // Simulate the workspace moving to newUsersDir and removing the old folder while hashing is in flight.
+    await rm(oldUsersDir, { recursive: true, force: true });
+    registerUsersWorkspace(env.context.bundleRoot, newUsersDir, false);
+    await recordWorkspaceMove(env.context.manifest, newUsersDir);
+
+    releaseHashResolve();
+    const staleEnableRes = await staleEnablePromise;
+    assert.equal(staleEnableRes.status, 409);
+    await assert.rejects(() => readFile(oldConfigFile, "utf8"), /ENOENT/, "Old config.toml must not be recreated");
+    await assert.rejects(() => readFile(path.join(newUsersDir, "config.toml"), "utf8"), /ENOENT/);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+});
+

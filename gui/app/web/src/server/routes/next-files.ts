@@ -151,6 +151,7 @@ export async function serveNextFiles(
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     response.once("close", disconnect);
+    if (response.destroyed) disconnect();
     try {
         const picker = context.nativePicker;
         if (save && !picker) throw new HttpError(404, "Native Save As is not available.");
@@ -240,6 +241,10 @@ export async function serveNextFiles(
         }, request);
         if (checked?.kind === "log") {
             const { log, status, logId } = checked;
+            if (response.destroyed) {
+                log.destroy();
+                return;
+            }
             for (const header of ["accept-ranges", "content-range", "content-length", "etag"]) {
                 const value = log.headers[header];
                 if (value !== undefined) response.setHeader(header, value);
@@ -250,8 +255,11 @@ export async function serveNextFiles(
                 "cache-control": "no-store",
             });
             await pipeline(log, response);
-        } else if (checked?.kind === "file") await streamArtifact(request, response, checked.resolved, checked.identity,
-            checked.contentType, action === "view", checked.name);
+        } else if (checked?.kind === "file") {
+            if (response.destroyed) return;
+            await streamArtifact(request, response, checked.resolved, checked.identity,
+                checked.contentType, action === "view", checked.name);
+        }
     } finally {
         response.off("close", disconnect);
     }

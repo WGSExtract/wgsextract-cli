@@ -51,6 +51,11 @@ export interface RequestHandlerContext {
     remoteViewerConfigFile?: string;
     /** Optional remote-access session store override for tests. */
     remoteAccessStore?: RemoteAccessStore;
+    /** Optional password hash/verify overrides for deterministic concurrency tests. */
+    remoteAccessCrypto?: {
+        hashPassword?: (password: string) => Promise<string>;
+        verifyPassword?: (password: string, storedHash: string) => Promise<boolean>;
+    };
     /** Optional dedicated all-interfaces listener managed when remote access is enabled. */
     remoteListener?: RemoteListener;
     /** True when the primary server was explicitly launched on a wildcard interface (0.0.0.0 or ::). */
