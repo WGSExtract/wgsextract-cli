@@ -33,7 +33,7 @@ ENTRIES: dict[str, CommandHelp] = {
         'wgsextract mygenomes set "Joe Bloggs" --sex Male --first-tested 2021',
     ),
     "mygenomes migrate": _h(
-        "Rewrites retired command and op names in result manifests and saved job records.",
+        "Rewrites retired command names in manifests and job records.",
         "wgsextract mygenomes migrate",
     ),
 }

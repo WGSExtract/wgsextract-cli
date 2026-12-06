@@ -18,14 +18,14 @@ distinguishes exact coverage from a sampled estimate. `info --csv` retains
 pure CSV output for regional requests.
 Run `info --detailed` separately for global metrics.
 
-`lineage y-haplogroup` likewise extracts evidence only on chrY. Its sex guard
+`lineage y` likewise extracts evidence only on chrY. Its sex guard
 uses an existing sample fact or current info cache; without one, sex remains
 unknown rather than triggering a whole-CRAM scan. Its `Total_reads` field says
 `not assessed (regional Y query)`, not a fabricated whole-genome read count.
 
 Before `microarray`, the `vcf` callers (`snp`, `indel`, `freebayes`, `gatk`,
 `deepvariant`, `sv`, `cnv`) and the haplogroup commands (`lineage
-y-haplogroup`, `lineage mt-haplogroup`), a BAM/CRAM input's mean depth is
+y-haplogroup`, `lineage mt`), a BAM/CRAM input's mean depth is
 checked for the targets the command uses: the autosomes for whole-genome runs,
 or chrX, chrY or mtDNA when `--region` names them, chrY for `y-haplogroup` and
 mtDNA for `mt-haplogroup`.
@@ -103,7 +103,7 @@ workspace; nothing is measured unless you run `qc contamination`.
 
 ### Y-haplogroup VCF evidence
 
-`lineage y-haplogroup` counts only `FILTER=PASS` haploid or homozygous
+`lineage y` counts only `FILTER=PASS` haploid or homozygous
 genotypes. Missing calls, heterozygotes (in either allele order), failed
 filters and unassessed positions are unknown, never ancestral or derived
 evidence. The `.fmf` report explains rejected markers and the structured
@@ -143,7 +143,7 @@ threshold suitable for your data, for example:
 bcftools filter --exclude 'QUAL<20' --soft-filter LowQual --mode + \
   -Oz -o assessed.vcf.gz snps.vcf.gz
 bcftools index assessed.vcf.gz
-wgsextract lineage y-haplogroup --input assessed.vcf.gz --ref reference.fa
+wgsextract lineage y --input assessed.vcf.gz --ref reference.fa
 ```
 
 This preserves existing failed filters and marks assessed passing sites

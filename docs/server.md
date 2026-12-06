@@ -220,7 +220,7 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`info/chip`, `vcf/snp`, `lineage/mt-haplogroup`, `sample/show`. Parameters
+`info/chip`, `vcf/snp`, `lineage/mt`, `sample/show`. Parameters
 are the API's Params fields, for example:
 
 ```sh
@@ -371,7 +371,7 @@ The worker can still find evidence the bounded check missed.
 The loopback analysis-batch endpoint accepts two distinct request shapes:
 
 - `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}` for
-  `lineage/mt-haplogroup`, `lineage/y-haplogroup`, or `microarray`, with
+  `lineage/mt`, `lineage/y`, or `microarray`, with
   the same operation on every member.
 - `{"jobs": [{"id": "<UUIDv4>", "op": "...", "params": {...}}]}` to choose
   the operation per member. This also accepts `vcf/snp`, `vcf/indel`,
@@ -388,7 +388,7 @@ members of the same batch, including the diagnostic reason in their saved
 records. A running member isn't interrupted. Normal server shutdown still
 interrupts work as it does for other jobs.
 
-For `qc/relate`, set `require_pair` to check for at least two samples, which
+For `ancestry/relate`, set `require_pair` to check for at least two samples, which
 can come from one joint VCF. Leave it omitted for single-sample QC.
 A client can send `pedigree_records` instead of `ped`.
 Each string is `INPUT,FATHER,MOTHER,SEX`: the first three columns refer to
@@ -839,7 +839,7 @@ collisions).
   SQLite also interrupts long internal scans. If a query returns `query_limit`,
   try an indexed gene or region filter on the SQLite table.
   A page whose rows have automated ACMG classes
-  (`acmg_*` columns, from [`vcf acmg`](acmg.md)) also has `disclaimer`: they
+  (`acmg_*` columns, from [`health acmg`](acmg.md)) also has `disclaimer`: they
   are research only, not a diagnosis. Boolean query parameters take
   `true`/`false`, `yes`/`no` or `1`/`0`.
 - **Report.** `path` is a sample folder, whose newest
@@ -959,7 +959,7 @@ curl -H "Authorization: ******" \
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
 
-For new `qc/ancestry` results, `result.details.reference_populations` maps
+For new `ancestry/admixture` results, `result.details.reference_populations` maps
 each reported `ancestry_k7_*` or `ancestry_k12_*` component metric to the
 ordered names of the top populations recorded by that run's reference
 panel. These names describe the reference component, not the sample or

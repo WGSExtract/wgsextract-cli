@@ -147,7 +147,7 @@ manifests and hand them to any MultiQC run, such as sarek's own:
 
 ```bash
 wgsextract info --detailed --json --input sample.cram > runs/sample.info.json
-wgsextract lineage mt-haplogroup --input sample.cram --outdir runs
+wgsextract lineage mt --input sample.cram --outdir runs
 wgsextract qc multiqc-metrics --input runs --outdir runs/multiqc
 multiqc sarek/ runs/multiqc            # our sections join sarek's report
 ```

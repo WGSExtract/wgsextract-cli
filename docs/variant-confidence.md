@@ -4,7 +4,7 @@ A ClinVar "pathogenic" match or an allele missing from gnomAD is only as good
 as the variant call under it. A 30x genome still has stretches at 5x, collapsed
 duplications where reads map ambiguously, and strand-specific artifacts, and
 the rarest variants in any genome are disproportionately calling errors. So
-`vcf clinvar`, `vcf gnomad --max-af`, `vcf pharmcat` and the `analyze`
+`vcf clinvar`, `vcf gnomad --max-af`, `health pgx` and the `analyze`
 SNP/indel discovery report label every call they report. (Structural-variant
 and CNV calls are not labelled: these rules read short-variant evidence.)
 

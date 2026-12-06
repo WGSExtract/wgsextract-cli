@@ -15,11 +15,8 @@ ENTRIES: dict[str, CommandHelp] = {
         f"wgsextract health pgx {_VCF_IN}",
     ),
     "health callability": _h(
-        "exon_callability.json (per gene: callable, partial, not readable or not "
-        "run, with the sources and thresholds) and exon_callability.tsv (one row "
-        "per coding exon).",
+        "exon_callability.json (per-gene status) and exon_callability.tsv (per exon).",
         "wgsextract health callability --vcf-input snps.vcf.gz",
-        "wgsextract health callability --vcf-input sample.g.vcf.gz --genes BRCA1,STAR --download",
     ),
     "health cyp2d6": _h(
         "<stem>.cyrius.tsv/.json and <stem>.cyp2d6.pharmcat.tsv.",
@@ -53,15 +50,13 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract health pgs --input sample.g.vcf.gz --build GRCh38 --pgs-id PGS000018 --download",
     ),
     "health panel bed": _h(
-        "<name>.<build>.bed (merged, sorted BED of gene targets, or exact RefSeq spans with --no-merge).",
+        "<name>.<build>.bed (merged gene BED, or exact spans with --no-merge).",
         "wgsextract health panel bed --preset pharmacogenes --build hg38",
         "wgsextract health panel bed --genes BRCA1,BRCA2,CYP2D6 --pad-kb 50",
-        "wgsextract health panel bed --panel panel.toml --no-merge --control-pool 10 --seed 7",
     ),
     "health panel check": _h(
-        "Prints the resolved genes, coding lengths and any errors; writes no files.",
+        "Prints resolved genes, coding lengths and errors; writes no files.",
         "wgsextract health panel check --panel my_panel.toml",
-        "wgsextract health panel check --panel my_panel.toml --build hg19",
     ),
     "health panel audit": _h(
         "<stem>.panel_audit.json and <stem>.panel_audit.tsv (or .parquet); research only.",

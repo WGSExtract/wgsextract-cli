@@ -59,7 +59,7 @@ is not a QC pass. No ancestry or QC threshold excludes participants.
 For contamination, give both `alignment` (the original BAM/CRAM) and
 `contamination` (the `qc contamination` result manifest) in the participant's
 entry. For relatedness and sex, give a top-level `relatedness` object with
-`result`, `samples`, and `pairs` artifact bindings from the same `qc relate`
+`result`, `samples`, and `pairs` artifact bindings from the same `ancestry relate`
 run; use its TSV outputs. Match input paths and sample names to the
 participants. An identified same-person pair fails; other flags and
 uncertainty are preserved privately, not used as exclusion criteria. See
@@ -225,11 +225,11 @@ a gene is covered and favor variants with better callability. Mask definitions
 omit categories that have no retained variants, and masks left with no
 categories are left out. A result warning records how many were omitted.
 
-Each participant needs a fingerprint-verified `qc ancestry` result with
+Each participant needs a fingerprint-verified `ancestry admixture` result with
 PC1–10 from the same reference panel and at least 50% PCA site overlap by
 default (`--min-pca-overlap`). That floor is a quality screen, not proof of
 adequate adjustment. The optional categorical `ANCESTRY` column is the
-matched `qc relate` superpopulation label, or `NA` if unavailable. It is
+matched `ancestry relate` superpopulation label, or `NA` if unavailable. It is
 not inferred from a haplogroup or from the largest admixture component.
 `PCA_OVERLAP` is included for review; do not treat it or the ancestry label
 as an adjustment covariate by default.
