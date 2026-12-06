@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -22,6 +24,31 @@ from wgsextract_cli.core.ystr_compare import (
 )
 from wgsextract_cli.ydna.ystr.analysis import Call
 from wgsextract_cli.ydna.ystr.panel import markers, select, tracts
+
+# Markers these tests treat as having an unverified FTDNA counting convention.
+# #2221 verified them in markers.tsv, so pin the convention here instead of
+# depending on the current verification state of the shared panel.
+_UNVERIFIED_FOR_TESTS = frozenset({"DYS607", "DYS552"})
+_PANEL_MARKERS = markers
+
+
+def _test_markers():
+    return tuple(
+        dataclasses.replace(
+            m, value_source=f"unverified: test fixture ({m.value_source})"
+        )
+        if m.name in _UNVERIFIED_FOR_TESTS
+        else m
+        for m in _PANEL_MARKERS()
+    )
+
+
+@pytest.fixture
+def unverified_conventions(monkeypatch: pytest.MonkeyPatch) -> None:
+    import wgsextract_cli.core.ystr_compare as ystr_compare
+
+    monkeypatch.setattr(ystr_compare, "markers", _test_markers)
+    monkeypatch.setattr(sys.modules[__name__], "markers", _test_markers)
 
 
 def _marker(name: str):
@@ -207,7 +234,7 @@ def test_parse_errors_for_missing_empty_multikit_and_unrecognized(
 
 
 def test_concordance_classification_summary_and_consistent_offsets(
-    tmp_path: Path,
+    tmp_path: Path, unverified_conventions: None
 ) -> None:
     csv_path = tmp_path / "synthetic_kit.csv"
     # Synthetic profile covering match, off_by_N, NIST convention offset,
@@ -339,7 +366,9 @@ def test_concordance_classification_summary_and_consistent_offsets(
     assert payload["source"] == "synthetic_kit.csv"
 
 
-def test_multicopy_clean_consistent_offset_and_cohort_summary(tmp_path: Path) -> None:
+def test_multicopy_clean_consistent_offset_and_cohort_summary(
+    tmp_path: Path, unverified_conventions: None
+) -> None:
     kit1 = tmp_path / "kit1.csv"
     kit1.write_text(
         "DYS393,DYS385,DYS607\n13,11-14,14\n", encoding="utf-8", newline="\n"
@@ -672,7 +701,7 @@ def test_parse_vertical_rejects_multiple_kit_ids_and_allows_single_kit(
 
 
 def test_consistent_offset_requires_80pct_per_part_without_unverified_bypass(
-    tmp_path: Path,
+    tmp_path: Path, unverified_conventions: None
 ) -> None:
     csv_path = tmp_path / "offset_thresholds.csv"
     csv_path.write_text(
