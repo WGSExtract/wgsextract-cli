@@ -1,19 +1,8 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import {
-    ArrowRightLeft,
-    ChevronRight,
-    Dna,
-    Gauge,
-    GitFork,
-    Globe,
-    HeartPulse,
-    ListFilter,
-    Pill,
-    SlidersHorizontal,
-    Table2,
-    Workflow,
-  } from "@lucide/svelte";
+  import { ArrowRightLeft, ChevronRight, HeartPulse, Pill, SlidersHorizontal, Table2 } from "@lucide/svelte";
+  import WgseIcon from "../../icons/WgseIcon.svelte";
+  import type { WgseIconName } from "../../icons/wgse-icons.ts";
   import type { Job } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -54,17 +43,26 @@
   const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", alignmentInputs[0] ?? calls[0]).blocked);
 </script>
 
-{#snippet item(href: string, label: string, note: string, Icon: typeof Table2)}
-  <a {href} class="sheet-row" aria-label={label}>
+{#snippet taskIcon(icon: WgseIconName | typeof Table2)}
+  {#if typeof icon === "string"}
+    <WgseIcon name={icon} size={16} aria-hidden="true" />
+  {:else}
+    {@const Icon = icon}
     <Icon size={16} aria-hidden="true" />
+  {/if}
+{/snippet}
+
+{#snippet item(href: string, label: string, note: string, icon: WgseIconName | typeof Table2)}
+  <a {href} class="sheet-row" aria-label={label}>
+    {@render taskIcon(icon)}
     <span><strong>{label}</strong><small>{note}</small></span>
     <ChevronRight size={14} aria-hidden="true" />
   </a>
 {/snippet}
 
-{#snippet afterFix(label: string, note: string, Icon: typeof Table2)}
+{#snippet afterFix(label: string, note: string, icon: WgseIconName | typeof Table2)}
   <div class="sheet-row waiting-task">
-    <Icon size={16} aria-hidden="true" />
+    {@render taskIcon(icon)}
     <span><strong>{label}</strong><small>{note}</small></span>
   </div>
 {/snippet}
@@ -81,14 +79,14 @@
   </div>
   <div class="sheet sheet-rows person-options">
     {#if exports}
-      {@render item(jobHref(exports.id), text.dnaReady, text.dnaTest, Table2)}
+      {@render item(jobHref(exports.id), text.dnaReady, text.dnaTest, "microarray")}
     {/if}
     {#if sources.some(canMakeDna)}
       {@render item(
         `#dna-test/${id}`,
         exports ? "Make another export" : text.dnaTest,
         transition ? "Use a currently available file" : "Make formats for DNA-testing services",
-        Table2
+        "microarray"
       )}
     {/if}
     {#if alignments.length}
@@ -102,14 +100,14 @@
         toolFileHref("call-variants", person, alignmentInputs),
         "Call variants",
         "Make a VCF of where the genome differs",
-        ListFilter
+        "vcf"
       )}
       {#if coverageInputs.length}
         {@render item(
           toolFileHref("coverage-sample", person, coverageInputs),
           text.estimateDepth,
           "Sample depth across the alignment",
-          Gauge
+          "coverage"
         )}
       {/if}
       {#if !transition}
@@ -117,7 +115,7 @@
           toolFileHref("realign", person, alignmentInputs),
           "Realign to another reference",
           "Align reads against a different reference",
-          Workflow
+          "reference-genome"
         )}
       {/if}
     {/if}
@@ -126,7 +124,7 @@
         toolFileHref("align", person, reads),
         text.alignJob,
         "Map the reads to a reference genome",
-        Workflow
+        "reference-genome"
       )}
     {/if}
     {#if sources.length}
@@ -134,15 +132,15 @@
         guidedFileHref("ancestry", person.id, preferred?.id ?? (sources.length === 1 ? sources[0].id : undefined)),
         text.ancestry,
         yBlocked ? "mtDNA lineage and reference populations" : "Lineage and reference populations",
-        Globe
+        "ancestry"
       )}
       {#if yBlocked && (alignments.length || calls.length)}
-        {@render afterFix("Y-DNA unavailable", yBlocked, Dna)}
+        {@render afterFix("Y-DNA unavailable", yBlocked, "y-chromosome")}
         {@render item(
           toolFileHref("mt-haplogroup", person, [...alignmentInputs, ...calls]),
           "Find mtDNA haplogroup",
           "Use mitochondrial DNA instead",
-          Dna
+          "mtdna"
         )}
       {/if}
     {/if}
@@ -169,17 +167,21 @@
         toolFileHref("relatedness", person, calls),
         "Compare with family",
         "Start a relatedness comparison",
-        GitFork
+        "relatives"
       )}
     {/if}
     {@render item("#tools", text.allTools, "Quality checks, annotation, extracts", SlidersHorizontal)}
     {#if transition && !exports}
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-realign")}</p>
-      {@render item(jobHref(transition.id), "Follow the realign", "Use the new alignment once it’s verified", Dna)}
+      {@render item(jobHref(transition.id), "Follow the realign", "Use the new alignment once it’s verified", "genome")}
     {:else if blockedAlignment}
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
-      {#if !callsOnly && !exports}{@render afterFix(text.makeDna, "Make formats for DNA-testing services", Table2)}{/if}
-      {@render afterFix("Call variants", "Make a VCF of where the genome differs", ListFilter)}
+      {#if !callsOnly && !exports}{@render afterFix(
+          text.makeDna,
+          "Make formats for DNA-testing services",
+          "microarray"
+        )}{/if}
+      {@render afterFix("Call variants", "Make a VCF of where the genome differs", "vcf")}
       {@render afterFix("Convert", "Make a BAM, CRAM or FASTQ", ArrowRightLeft)}
     {/if}
   </div>

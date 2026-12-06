@@ -76,7 +76,7 @@
   {:else}
     <header class="heading">
       <div>
-        <h1>{phone.title}</h1>
+        <h1 class="heading-title"><Smartphone size={20} aria-hidden="true" />{phone.title}</h1>
         <p>{phone.intro}</p>
       </div>
     </header>
@@ -102,6 +102,14 @@
   }
   .heading {
     flex-wrap: wrap;
+  }
+  .heading-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .heading-title :global(svg) {
+    flex: none;
   }
   .access-notes {
     padding: 16px;
