@@ -533,3 +533,41 @@ test("installing an update stops a running Setup first and waits for it", async 
 
   assert.deepEqual(events, ["gfc_update_check", "gfc_update_download", "stop setup", "setup stopped", "gfc_update_install"]);
 });
+
+test("an app installed for every user tells a standard user to ask an administrator, and never downloads", async () => {
+  resetState();
+  const commands = [];
+  setTauriMock(async (command) => {
+    commands.push(command);
+    if (command === "gfc_update_check") {
+      return { currentVersion: "1.0", availableVersion: "1.2", updateRid: 7, updateRights: "needsAdministrator" };
+    }
+    return { bytesRid: 8 };
+  });
+  await checkForUpdates({ revealOnAvailable: true, autoDownloadAndInstall: true });
+  const popover = renderUpdatePopover();
+  assert.ok(popover.includes(english["app.update.needsAdministrator"].replace("%{version}", "1.2")));
+  assert.doesNotMatch(popover, /data-update-download/);
+  assert.deepEqual(commands, ["gfc_update_check"]);
+});
+
+test("an administrator is told Windows will ask them to allow the update", async () => {
+  resetState();
+  setTauriMock(async (command) => command === "gfc_update_check"
+    ? { currentVersion: "1.0", availableVersion: "1.2", updateRid: 7, updateRights: "needsElevation" }
+    : { bytesRid: 8 });
+  await checkForUpdates({ revealOnAvailable: true });
+  const popover = renderUpdatePopover();
+  assert.ok(popover.includes(english["app.update.needsElevation"]));
+  assert.match(popover, /data-update-download/);
+  await downloadUpdate();
+  assert.ok(renderUpdatePopover().includes(english["app.update.needsElevation"]));
+});
+
+test("an app the user installed for themselves says nothing about administrators", async () => {
+  resetState();
+  setTauriMock(async () => ({ currentVersion: "1.0", availableVersion: "1.2", updateRid: 7 }));
+  await checkForUpdates({ revealOnAvailable: true });
+  assert.equal(state.update.rights, "allowed");
+  assert.ok(!renderUpdatePopover().includes(english["app.update.needsElevation"]));
+});

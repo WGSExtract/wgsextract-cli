@@ -6,7 +6,7 @@ use crate::{native_strings::NativeStrings, update_e2e_overlay};
 
 use super::{
     blocking, env_flag, install_and_stop_backend, require_update_network, update_before_exit_hook,
-    write_update_status, AUTO_ACCEPT_UPDATE_ENV,
+    update_rights, write_update_status, UpdateRights, AUTO_ACCEPT_UPDATE_ENV,
 };
 
 /// Tells the web UI what File > Check for Updates found, so the app version turns red (or back) without a second check.
@@ -103,13 +103,30 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                 update.version
             ),
         );
-        let prompt = strings.format(
+        let rights = update_rights();
+        if rights == UpdateRights::NeedsAdministrator {
+            write_update_status("needs-administrator");
+            show_update_message(
+                &app,
+                &strings,
+                "app.update.needsAdministratorTitle",
+                &strings.format("app.update.needsAdministrator", &[("version", &update.version)]),
+                MessageDialogKind::Info,
+            );
+            return;
+        }
+        let mut prompt = strings.format(
             "app.update.nativePrompt",
             &[
                 ("current", &current_version),
                 ("available", &update.version),
             ],
         );
+        if rights == UpdateRights::NeedsElevation {
+            prompt = format!("{prompt}
+
+{}", strings.text("app.update.needsElevation"));
+        }
         let accepted = if env_flag(AUTO_ACCEPT_UPDATE_ENV) {
             write_update_status("accepted:auto");
             update_e2e_overlay::update(

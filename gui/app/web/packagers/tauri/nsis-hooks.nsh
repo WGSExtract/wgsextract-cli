@@ -22,6 +22,48 @@
   DeleteRegKey /ifempty SHCTX "Software\guiforcli"
   DeleteRegKey HKCU "Software\guiforcli\${PRODUCTNAME}"
   DeleteRegKey /ifempty HKCU "Software\guiforcli"
+
+  ; Installed for every user (Program Files) over a copy installed for this user only, as releases up to
+  ; 0.14 always were: remove that copy as an update does, so one copy stays. Its setup's tools and the
+  ; user's data stay where they are and the app keeps using them. Its shortcuts go too, which an
+  ; update's uninstall leaves.
+  ${If} $MultiUser.InstallMode == "AllUsers"
+    ReadRegStr $R8 HKCU "${MANUPRODUCTKEY}" ""
+    ${If} $R8 != ""
+    ${AndIf} $R8 != $INSTDIR
+    ${AndIf} ${FileExists} "$R8\uninstall.exe"
+      !insertmacro CheckIfAppIsRunning "$R8\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+      DetailPrint "Removing the copy installed for this user only in $R8..."
+      ExecWait '"$R8\uninstall.exe" /S /UPDATE _?=$R8'
+      Delete "$R8\uninstall.exe"
+      RmDir "$R8"
+      DeleteRegKey HKCU "${UNINSTKEY}"
+      DeleteRegKey HKCU "${MANUPRODUCTKEY}"
+      DeleteRegKey /ifempty HKCU "${MANUKEY}"
+      SetShellVarContext current
+      Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+      Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+      SetShellVarContext all
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  ; Installed for every user: offer Windows long paths, which let the tools that support them use paths
+  ; longer than 260 characters. A setting for the whole computer, so the administrator is asked; a silent
+  ; install or an update leaves it as it is.
+  ${If} $UpdateMode <> 1
+  ${AndIf} $MultiUser.InstallMode == "AllUsers"
+    ClearErrors
+    ReadRegDWORD $R7 HKLM "SYSTEM\CurrentControlSet\Control\FileSystem" "LongPathsEnabled"
+    ${If} ${Errors}
+    ${OrIf} $R7 <> 1
+      ${If} ${Cmd} `MessageBox MB_ICONQUESTION|MB_YESNO "Turn on Windows long paths?$\r$\n$\r$\nWGS Extract's tools can then use file paths longer than 260 characters. This changes a setting for the whole computer (LongPathsEnabled)." /SD IDNO IDYES`
+        WriteRegDWORD HKLM "SYSTEM\CurrentControlSet\Control\FileSystem" "LongPathsEnabled" 1
+        DetailPrint "Turned on Windows long paths."
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

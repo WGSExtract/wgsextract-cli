@@ -33,6 +33,7 @@
     },
     "windows": {
       "nsis": {
+        "installMode": "both",
         "installerHooks": "nsis-hooks.nsh"
       }
     },
