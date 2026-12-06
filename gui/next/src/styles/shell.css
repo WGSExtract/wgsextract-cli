@@ -156,6 +156,8 @@ button:disabled {
   text-align: center;
 }
 .avatar {
+  position: relative;
+  overflow: hidden;
   display: inline-grid;
   place-items: center;
   flex: none;

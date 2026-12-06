@@ -2,6 +2,7 @@
 
 import ntpath
 import os
+import stat
 import sys
 from os import PathLike, fspath
 from pathlib import Path, PurePath, PureWindowsPath
@@ -59,6 +60,35 @@ def stat_identity_time_ns(info: os.stat_result) -> int:
     if os.name == "nt":
         return getattr(info, "st_birthtime_ns", info.st_ctime_ns)
     return info.st_ctime_ns
+
+
+FILE_ATTRIBUTE_OFFLINE = stat.FILE_ATTRIBUTE_OFFLINE
+FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x40000
+FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x400000
+_CLOUD_OFFLINE_ATTRIBUTES = (
+    FILE_ATTRIBUTE_OFFLINE
+    | FILE_ATTRIBUTE_RECALL_ON_OPEN
+    | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+)
+
+
+def is_cloud_offline(info: os.stat_result) -> bool:
+    """Return True when Windows marks a file offline or recall-on-access."""
+    return bool(getattr(info, "st_file_attributes", 0) & _CLOUD_OFFLINE_ATTRIBUTES)
+
+
+def is_cloud_offline_path(path: PathInput) -> bool:
+    """Return True when ``path`` itself is a Windows online-only cloud placeholder.
+
+    Uses ``lstat()`` so it inspects the path entry without following symlinks.
+    Callers that follow symlinks when opening a file must check
+    ``is_cloud_offline()`` on the ``stat()`` result of the file actually opened;
+    person-photo paths reject links separately via ``is_linked()``.
+    """
+    try:
+        return is_cloud_offline(Path(path).lstat())
+    except OSError:
+        return False
 
 
 def file_generation(path: PathInput) -> tuple[int, int, int, int, int]:

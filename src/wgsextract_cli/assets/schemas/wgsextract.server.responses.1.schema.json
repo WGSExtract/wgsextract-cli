@@ -813,6 +813,74 @@
         "status"
       ]
     },
+    "LibraryAvatar": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "mtime": {
+          "type": "integer"
+        },
+        "media_type": {
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "image/avif",
+            "image/heic",
+            "image/heif"
+          ]
+        },
+        "etag": {
+          "type": "string"
+        },
+        "removable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "mtime",
+        "media_type",
+        "etag",
+        "removable"
+      ]
+    },
+    "LibraryAvatarUpdate": {
+      "type": "object",
+      "properties": {
+        "avatar": {
+          "$ref": "#/$defs/LibraryAvatar"
+        }
+      },
+      "required": [
+        "avatar"
+      ]
+    },
+    "LibraryAvatarRemoval": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        },
+        "avatar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LibraryAvatar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "removed",
+        "avatar"
+      ]
+    },
     "LibraryPerson": {
       "type": "object",
       "properties": {
@@ -842,6 +910,9 @@
         },
         "sex_evidence": {
           "$ref": "#/$defs/LibrarySex"
+        },
+        "avatar": {
+          "$ref": "#/$defs/LibraryAvatar"
         }
       },
       "required": [

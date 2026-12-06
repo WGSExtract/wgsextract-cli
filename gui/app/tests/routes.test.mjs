@@ -982,6 +982,201 @@ test("#1992: authenticated library edits forward confirmation and keep the CLI's
   assert.equal((await apiFetch(baseURL, "/v1/library/suggest?id=example", { method: "DELETE" })).status, 200);
 });
 
+test("#2191: person photo routes enforce auth, image types, size limits, cache validators, and remote read-only", async (t) => {
+  const personId = "a".repeat(32);
+  const photoRoute = `/v1/library/people/${personId}/photo`;
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+  const etag = '"photo-v1"';
+  const uploaded = [];
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const raw = Buffer.concat(chunks);
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (request.headers["if-none-match"] === etag) {
+        // Deliberately include a bogus Content-Length: 0 from upstream to prove the bridge strips it on 304.
+        response.writeHead(304, { etag, "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT", "content-length": "0" }).end();
+        return;
+      }
+      response.writeHead(200, {
+        "content-type": "image/png",
+        "content-length": String(png.length),
+        etag,
+        "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT",
+        "set-cookie": "should-never-leak=1",
+      });
+      response.end(request.method === "HEAD" ? undefined : png);
+      return;
+    }
+    if (request.method === "POST") {
+      uploaded.push({ type: request.headers["content-type"], bytes: raw });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ avatar: { path: "person_photo.png", mtime: 123, media_type: "image/png", etag: "photo-v1", removable: true } }));
+      return;
+    }
+    if (request.method === "DELETE") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ removed: true, avatar: null }));
+      return;
+    }
+    response.writeHead(404).end();
+  });
+
+  // Unauthenticated requests are rejected with 401.
+  assert.equal((await fetch(`${baseURL}${photoRoute}`)).status, 401);
+  assert.equal((await fetch(`${baseURL}${remotePhotoRoute}`)).status, 401);
+
+  // Authenticated GET streams image with nosniff, etag, and strips Set-Cookie.
+  const fetched = await fetch(`${baseURL}${photoRoute}?v=1`, { headers: { "x-gfc-token": apiToken } });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get("content-type"), "image/png");
+  assert.equal(fetched.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(fetched.headers.get("etag"), etag);
+  assert.equal(fetched.headers.get("set-cookie"), null);
+  assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), png);
+
+  // Conditional GET/HEAD returns 304 and never forwards a bogus Content-Length (on local or remote routes).
+  for (const route of [photoRoute, remotePhotoRoute]) {
+    for (const method of ["GET", "HEAD"]) {
+      const cached = await fetch(`${baseURL}${route}`, {
+        method,
+        headers: { "x-gfc-token": apiToken, "if-none-match": etag },
+      });
+      assert.equal(cached.status, 304);
+      assert.equal(cached.headers.get("etag"), etag);
+      assert.equal(cached.headers.get("content-length"), null);
+      assert.equal(cached.headers.get("x-content-type-options"), "nosniff");
+    }
+  }
+
+  // HEAD 200 forwards the representation Content-Length without a body.
+  const head = await fetch(`${baseURL}${photoRoute}`, {
+    method: "HEAD",
+    headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-type"), "image/png");
+  assert.equal(head.headers.get("content-length"), String(png.length));
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
+
+  // Remote read-only route proxies GET and refuses POST/DELETE.
+  const remoteGet = await fetch(`${baseURL}${remotePhotoRoute}?v=1`, { headers: { "x-gfc-token": apiToken } });
+  assert.equal(remoteGet.status, 200);
+  assert.equal(remoteGet.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await remoteGet.arrayBuffer()), png);
+  const remoteDelete = await fetch(`${baseURL}${remotePhotoRoute}`, {
+    method: "DELETE", headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(remoteDelete.status, 405);
+
+  // SVG upload is refused with 415 before hitting the CLI server.
+  const svgUpload = await fetch(`${baseURL}${photoRoute}`, {
+    method: "POST",
+    headers: { "x-gfc-token": apiToken, "content-type": "image/svg+xml" },
+    body: "<svg/>",
+  });
+  assert.equal(svgUpload.status, 415);
+  assert.equal(uploaded.length, 0);
+
+  // Valid binary PNG upload forwards raw bytes and content-type.
+  const okUpload = await fetch(`${baseURL}${photoRoute}`, {
+    method: "POST",
+    headers: { "x-gfc-token": apiToken, "content-type": "image/png" },
+    body: png,
+  });
+  assert.equal(okUpload.status, 200);
+  assert.equal((await okUpload.json()).avatar.path, "person_photo.png");
+  assert.equal(uploaded.length, 1);
+  assert.equal(uploaded[0].type, "image/png");
+  assert.deepEqual(uploaded[0].bytes, png);
+
+  // DELETE forwards to the CLI server.
+  const deleted = await fetch(`${baseURL}${photoRoute}`, {
+    method: "DELETE", headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await deleted.json(), { removed: true, avatar: null });
+});
+
+test("#2191: remote photo route bounds only response headers by timeout and streams slow bodies completely", async (t) => {
+  const personId = "b".repeat(32);
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  const part1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const part2 = Buffer.from("rest-of-photo-stream");
+  const full = Buffer.concat([part1, part2]);
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => realTimeout(ms === 15_000 ? 100 : ms));
+
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    const query = new URL(request.url ?? "/", "http://127.0.0.1").searchParams;
+    if (query.get("v") === "stall-headers") {
+      const timer = setTimeout(() => {
+        if (!response.writableEnded) {
+          response.writeHead(200, { "content-type": "image/png" }).end(full);
+        }
+      }, 400);
+      request.once("close", () => clearTimeout(timer));
+      return;
+    }
+    response.writeHead(200, {
+      "content-type": "image/png",
+      "content-length": String(full.length),
+    });
+    response.write(part1);
+    const timer = setTimeout(() => {
+      if (!response.writableEnded) response.end(part2);
+    }, 250);
+    request.once("close", () => clearTimeout(timer));
+  });
+
+  // Headers arrive quickly; body finishes well after the 100 ms header timeout without truncation.
+  const slowBody = await fetch(`${baseURL}${remotePhotoRoute}?v=slow-body`, {
+    headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(slowBody.status, 200);
+  assert.equal(slowBody.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await slowBody.arrayBuffer()), full);
+
+  // Stalling before headers still times out to 502.
+  const stalled = await fetch(`${baseURL}${remotePhotoRoute}?v=stall-headers`, {
+    headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(stalled.status, 502);
+});
+
+test("#2191: person photo bridge rejects disallowed upstream 200 Content-Types with 502", async (t) => {
+  const personId = "c".repeat(32);
+  const photoRoute = `/v1/library/people/${personId}/photo`;
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  let upstreamType = "image/svg+xml";
+  let upstreamBody = "<svg><script>alert(1)</script></svg>";
+
+  const { baseURL } = await bridgeServer(t, async (_request, response) => {
+    response.writeHead(200, {
+      "content-type": upstreamType,
+      "content-length": String(Buffer.byteLength(upstreamBody)),
+    });
+    response.end(upstreamBody);
+  });
+
+  for (const [contentType, payload] of [
+    ["image/svg+xml", "<svg><script>alert(1)</script></svg>"],
+    ["text/html; charset=utf-8", "<html><script>alert(1)</script></html>"],
+  ]) {
+    upstreamType = contentType;
+    upstreamBody = payload;
+    for (const route of [photoRoute, remotePhotoRoute]) {
+      const response = await fetch(`${baseURL}${route}`, {
+        headers: { "x-gfc-token": apiToken },
+      });
+      assert.equal(response.status, 502);
+      const body = await response.text();
+      assert.doesNotMatch(body, /<svg|<html|alert\(1\)/);
+    }
+  }
+});
+
 test("#1992: Next submissions stay offline before consent and keep CLI path and destructive decisions", async (t) => {
   const submissions = [];
   const { baseURL, address } = await bridgeServer(t, async (request, response) => {
