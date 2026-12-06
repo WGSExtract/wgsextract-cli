@@ -18,7 +18,13 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.library import entry_files
-from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file, set_origin
+from wgsextract_cli.core.mygenomes.plan import (
+    add_files,
+    catalog_file,
+    set_entry_metadata,
+    set_origin,
+    set_primary,
+)
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.server.library import MAX_FILES
 from wgsextract_cli.server.library_http import _validate_file_ids
@@ -37,6 +43,43 @@ def _make_file(path: Path, data: bytes = b"synthetic") -> Path:
 
 def _by_name(person: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {item["name"]: item for item in person["files"]}
+
+
+def _post_primary(
+    client: Any, person_id: str, version: str, file_id: str, mate_id: str | None = None
+) -> str:
+    body: dict[str, Any] = {"version": version, "file_id": file_id}
+    if mate_id is not None:
+        body["mate_file_id"] = mate_id
+    status, rev = client.request("POST", f"/library/people/{person_id}/primary", body)
+    assert status == 200
+    return str(rev["version"])
+
+
+def _post_vis(client: Any, version: str, file_ids: list[str], *, listed: bool) -> str:
+    if len(file_ids) == 1:
+        url = f"/library/files/{file_ids[0]}/visibility"
+        body: dict[str, Any] = {
+            "version": version,
+            "confirmed": True,
+            "listed": listed,
+        }
+    else:
+        url = "/library/files/visibility"
+        body = {
+            "version": version,
+            "confirmed": True,
+            "listed": listed,
+            "file_ids": file_ids,
+        }
+    status, rev = client.request("POST", url, body)
+    assert status == 200
+    return str(rev["version"])
+
+
+def _person_files(client: Any, person_id: str) -> dict[str, dict[str, Any]]:
+    inv = _inventory(client, including_unlisted=True)
+    return _by_name(next(p for p in inv["people"] if p["id"] == person_id))
 
 
 def test_2199_first_tested_primary_origin_and_batch_unlist_roundtrip(
@@ -847,3 +890,303 @@ def test_2199_malformed_genome_config_shape_is_skipped_in_library(
         assert (broken_files / GENOME_CONFIG_NAME).read_text(
             encoding="utf-8"
         ) == "files = true\n"
+
+
+def test_2199_unlist_fastq_r1_undo_restores_consistent_pair_and_clears_missing_mate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    entry = create_entry("Nora", "genome", mg_root)
+    a_r1 = _make_file(entry.folder / "pairA_R1.fastq.gz", b"a-r1-larger")
+    a_r2 = _make_file(entry.folder / "pairA_R2.fastq.gz", b"a-r2-larger")
+    b_r1 = _make_file(entry.folder / "pairB_R1.fastq.gz", b"b-r1")
+    b_r2 = _make_file(entry.folder / "pairB_R2.fastq.gz", b"b-r2")
+    add_files(
+        entry,
+        [
+            catalog_file(a_r1, mg_root),
+            catalog_file(a_r2, mg_root),
+            catalog_file(b_r1, mg_root),
+            catalog_file(b_r2, mg_root),
+        ],
+    )
+    entry.set_primary("fastq_r1", a_r1)
+    entry.set_primary("fastq_r2", a_r2)
+    entry.save()
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        files = _by_name(inv["people"][0])
+        assert files["pairA_R1.fastq.gz"].get("primary") is True
+        assert files["pairA_R2.fastq.gz"].get("primary") is True
+
+        # Unlisting A_R1 promotes pair B in TOML; Undo restores BOTH A_R1 and A_R2.
+        unlist_ver = _post_vis(
+            client, inv["version"], [files["pairA_R1.fastq.gz"]["id"]], listed=False
+        )
+        reloaded = load_entry(entry.folder, entry.id)
+        assert reloaded.primary["fastq_r1"] == b_r1
+        assert reloaded.primary["fastq_r2"] == b_r2
+
+        restore_ver = _post_vis(
+            client, unlist_ver, [files["pairA_R1.fastq.gz"]["id"]], listed=True
+        )
+        reloaded = load_entry(entry.folder, entry.id)
+        assert reloaded.primary["fastq_r1"] == a_r1
+        assert reloaded.primary["fastq_r2"] == a_r2
+        after = _inventory(client, including_unlisted=True)
+        assert after["version"] == restore_ver
+        cur = _by_name(after["people"][0])
+        assert cur["pairA_R1.fastq.gz"].get("primary") is True
+        assert cur["pairA_R2.fastq.gz"].get("primary") is True
+        assert cur["pairB_R1.fastq.gz"].get("primary") is None
+        assert cur["pairB_R2.fastq.gz"].get("primary") is None
+
+        # If A_R2 is gone before Undo, restoring A_R1 clears fastq_r2 rather than keeping B_R2.
+        _post_vis(
+            client, after["version"], [cur["pairA_R1.fastq.gz"]["id"]], listed=False
+        )
+        a_r2.unlink()
+        inv2 = _inventory(client, including_unlisted=True)
+        _post_vis(
+            client, inv2["version"], [cur["pairA_R1.fastq.gz"]["id"]], listed=True
+        )
+        reloaded = load_entry(entry.folder, entry.id)
+        assert reloaded.primary["fastq_r1"] == a_r1
+        assert "fastq_r2" not in reloaded.primary
+
+
+def test_2199_user_chosen_default_after_unlist_survives_restore_toml_and_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root, ext_root = tmp_path / "mygenomes", tmp_path / "external"
+    mg_root.mkdir()
+    ext_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    entry = create_entry("Omar", "genome", mg_root)
+    a_bam = _make_file(entry.folder / "a.bam", b"bam-a-largest")
+    b_bam = _make_file(entry.folder / "b.bam", b"bam-b-medium")
+    c_bam = _make_file(entry.folder / "c.bam", b"bam-c")
+    pa1 = _make_file(entry.folder / "pA_R1.fastq.gz", b"pa1-largest")
+    pa2 = _make_file(entry.folder / "pA_R2.fastq.gz", b"pa2-largest")
+    pb1 = _make_file(entry.folder / "pB_R1.fastq.gz", b"pb1-medium")
+    pb2 = _make_file(entry.folder / "pB_R2.fastq.gz", b"pb2-medium")
+    pc1 = _make_file(entry.folder / "pC_R1.fastq.gz", b"pc1")
+    pc2 = _make_file(entry.folder / "pC_R2.fastq.gz", b"pc2")
+    add_files(
+        entry,
+        [
+            catalog_file(p, mg_root)
+            for p in (a_bam, b_bam, c_bam, pa1, pa2, pb1, pb2, pc1, pc2)
+        ],
+    )
+    entry.set_primary("alignment", a_bam)
+    entry.set_primary("fastq_r1", pa1)
+    entry.set_primary("fastq_r2", pa2)
+    entry.save()
+
+    ext_dir = ext_root / "Paula"
+    for fname in (
+        "r1.bam",
+        "r2.bam",
+        "xA_R1.fastq.gz",
+        "xA_R2.fastq.gz",
+        "xB_R1.fastq.gz",
+        "xB_R2.fastq.gz",
+    ):
+        _make_file(ext_dir / fname, fname.encode())
+
+    with _serve(
+        tmp_path, [mg_root, ext_root], browse_roots=[mg_root, ext_root]
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        by_person = {p["name"]: p for p in inv["people"]}
+        omar, paula = by_person["Omar"], by_person["Paula"]
+        of, pf, ver = _by_name(omar), _by_name(paula), inv["version"]
+
+        # TOML: unlist a.bam & pA_R1 (promotes b.bam & pB), user chooses c.bam & pC, restore old files.
+        ver = _post_vis(
+            client, ver, [of["a.bam"]["id"], of["pA_R1.fastq.gz"]["id"]], listed=False
+        )
+        ver = _post_primary(client, omar["id"], ver, of["c.bam"]["id"])
+        ver = _post_primary(
+            client,
+            omar["id"],
+            ver,
+            of["pC_R1.fastq.gz"]["id"],
+            of["pC_R2.fastq.gz"]["id"],
+        )
+        ver = _post_vis(
+            client, ver, [of["a.bam"]["id"], of["pA_R1.fastq.gz"]["id"]], listed=True
+        )
+        reloaded = load_entry(entry.folder, entry.id)
+        assert reloaded.primary["alignment"] == c_bam
+        assert reloaded.primary["fastq_r1"] == pc1
+        assert reloaded.primary["fastq_r2"] == pc2
+
+        # Registry-only: paired Undo restores xA_R1/xA_R2; user-chosen r2.bam & xB survive restore.
+        ver = _post_primary(client, paula["id"], ver, pf["r1.bam"]["id"])
+        ver = _post_primary(
+            client,
+            paula["id"],
+            ver,
+            pf["xA_R1.fastq.gz"]["id"],
+            pf["xA_R2.fastq.gz"]["id"],
+        )
+        ver = _post_vis(client, ver, [pf["xA_R1.fastq.gz"]["id"]], listed=False)
+        assert (
+            _person_files(client, paula["id"])["xA_R2.fastq.gz"].get("primary") is None
+        )
+        ver = _post_vis(client, ver, [pf["xA_R1.fastq.gz"]["id"]], listed=True)
+        after_undo = _person_files(client, paula["id"])
+        assert after_undo["xA_R1.fastq.gz"].get("primary") is True
+        assert after_undo["xA_R2.fastq.gz"].get("primary") is True
+
+        ver = _post_vis(
+            client, ver, [pf["r1.bam"]["id"], pf["xA_R1.fastq.gz"]["id"]], listed=False
+        )
+        ver = _post_primary(client, paula["id"], ver, pf["r2.bam"]["id"])
+        ver = _post_primary(
+            client,
+            paula["id"],
+            ver,
+            pf["xB_R1.fastq.gz"]["id"],
+            pf["xB_R2.fastq.gz"]["id"],
+        )
+        _post_vis(
+            client, ver, [pf["r1.bam"]["id"], pf["xA_R1.fastq.gz"]["id"]], listed=True
+        )
+        final = _person_files(client, paula["id"])
+        assert final["r2.bam"].get("primary") is True
+        assert final["r1.bam"].get("primary") is None
+        assert final["xB_R1.fastq.gz"].get("primary") is True
+        assert final["xB_R2.fastq.gz"].get("primary") is True
+        assert final["xA_R1.fastq.gz"].get("primary") is None
+        assert final["xA_R2.fastq.gz"].get("primary") is None
+
+
+def test_2199_unexpandable_tilde_paths_in_toml_are_skipped_in_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    healthy = create_entry("Healthy", "genome", mg_root)
+    _make_file(healthy.folder / "h.bam", b"h")
+    healthy.first_tested = "2020"
+    healthy.save()
+
+    bad_primary = mg_root / "BadPrimary"
+    _make_file(bad_primary / "p.bam", b"p")
+    bad_primary_toml = 'alignment = "~nosuchuser_wgse_2199/p.bam"\n'
+    (bad_primary / GENOME_CONFIG_NAME).write_text(bad_primary_toml, encoding="utf-8")
+
+    bad_catalog = mg_root / "BadCatalog"
+    _make_file(bad_catalog / "c.bam", b"c")
+    bad_catalog_toml = (
+        '[[files]]\npath = "~nosuchuser_wgse_2199/c.bam"\n'
+        'role = "alignment"\norigin = "lab"\n'
+    )
+    (bad_catalog / GENOME_CONFIG_NAME).write_text(bad_catalog_toml, encoding="utf-8")
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        by_name = {person["name"]: person for person in inv["people"]}
+        assert set(by_name) == {"Healthy", "BadPrimary", "BadCatalog"}
+        assert by_name["Healthy"]["first_tested"] == "2020"
+        assert "first_tested" not in by_name["BadPrimary"]
+        assert "first_tested" not in by_name["BadCatalog"]
+
+        # Editing BadPrimary succeeds via registry fallback without overwriting its TOML.
+        status, _ = client.request(
+            "POST",
+            f"/library/people/{by_name['BadPrimary']['id']}",
+            {
+                "version": inv["version"],
+                "name": "BadPrimary",
+                "note": "ok",
+                "first_tested": "2024",
+            },
+        )
+        assert status == 200
+        assert (bad_primary / GENOME_CONFIG_NAME).read_text(
+            encoding="utf-8"
+        ) == bad_primary_toml
+
+
+def test_2199_cli_first_tested_and_primary_override_ui_edits_after_toml_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    entry = create_entry("Quinn", "genome", mg_root)
+    q_a = _make_file(entry.folder / "quinn_a.bam", b"bam-a")
+    q_b = _make_file(entry.folder / "quinn_b.bam", b"bam-b")
+    add_files(entry, [catalog_file(q_a, mg_root), catalog_file(q_b, mg_root)])
+    entry.first_tested = "2020"
+    entry.set_primary("alignment", q_a)
+    entry.save()
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        files = _by_name(person)
+
+        # UI edits first_tested and primary alignment -> synced to TOML, registry overrides cleared.
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}",
+            {
+                "version": inv["version"],
+                "name": "Quinn",
+                "note": "",
+                "first_tested": "2022-03",
+            },
+        )
+        assert status == 200
+        status, ui_rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {"version": rev["version"], "file_id": files["quinn_a.bam"]["id"]},
+        )
+        assert status == 200
+
+        reg_data = json.loads(
+            (tmp_path / "state" / "library.json").read_text(encoding="utf-8")
+        )
+        person_reg = reg_data["people"].get(person["id"], {})
+        assert "first_tested" not in person_reg
+        assert "primary" not in person_reg
+
+        # CLI changes first_tested and switches primary alignment to quinn_b.bam.
+        reloaded = load_entry(entry.folder, entry.id)
+        set_entry_metadata(reloaded, first_tested="2025")
+        set_primary(reloaded, q_b, library=mg_root)
+        reloaded.save()
+
+        after_cli = _inventory(client, including_unlisted=True)
+        assert after_cli["version"] != ui_rev["version"]
+        assert after_cli["people"][0]["first_tested"] == "2025"
+        cur = _by_name(after_cli["people"][0])
+        assert cur["quinn_b.bam"].get("primary") is True
+        assert cur["quinn_a.bam"].get("primary") is None
+
+        # CLI clears first_tested and alignment primary -> UI reflects cleared values and new version.
+        reloaded = load_entry(entry.folder, entry.id)
+        set_entry_metadata(reloaded, first_tested="")
+        reloaded.set_primary("alignment", None)
+        reloaded.save()
+
+        after_clear = _inventory(client, including_unlisted=True)
+        assert after_clear["version"] != after_cli["version"]
+        assert "first_tested" not in after_clear["people"][0]
+        cur_clear = _by_name(after_clear["people"][0])
+        assert cur_clear["quinn_a.bam"].get("primary") is None
+        assert cur_clear["quinn_b.bam"].get("primary") is None

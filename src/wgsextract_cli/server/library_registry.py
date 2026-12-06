@@ -26,6 +26,7 @@ from .library_metadata import (
     RemovedPrimaryRecord,
     apply_job_origins,
     apply_primary_marks,
+    clear_synced_person_override,
     delete_verified_outputs,
     effective_origin,
     mutate_origins,
@@ -632,15 +633,21 @@ class LibraryRegistry:
             if person_id not in registry.people and len(registry.people) >= MAX_RECORDS:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
-            self._write(registry)
             if "name" in changes or "first_tested" in changes:
-                sync_mygenomes_person(
+                synced = sync_mygenomes_person(
                     scanned.person_folders.get(person_id),
                     guard,
                     name=changes.get("name"),
                     first_tested=changes.get("first_tested"),
                 )
                 refresh_mygenomes_overlays(scanned, [person_id], guard)
+                if (
+                    synced
+                    and "first_tested" in changes
+                    and person_id in scanned.overlays
+                ):
+                    clear_synced_person_override(registry, person_id, "first_tested")
+            self._write(registry)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def removable_outputs(
@@ -786,9 +793,13 @@ class LibraryRegistry:
                 MAX_RECORDS,
                 mate_file_id=mate_file_id,
             )
-            self._write(registry)
-            sync_mygenomes_primary(scanned.person_folders.get(person_id), guard, update)
+            synced = sync_mygenomes_primary(
+                scanned.person_folders.get(person_id), guard, update
+            )
             refresh_mygenomes_overlays(scanned, [person_id], guard)
+            if synced and person_id in scanned.overlays:
+                clear_synced_person_override(registry, person_id, "primary")
+            self._write(registry)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_file_origins(
@@ -850,19 +861,26 @@ class LibraryRegistry:
             unlisted_by_person, restored_by_person = mutate_visibility_batch(
                 file_ids, listed, library, scanned, registry, MAX_RECORDS, guard
             )
-            self._write(registry)
             if not listed:
+                self._write(registry)
                 for pid, paths in unlisted_by_person.items():
                     sync_mygenomes_remove_files(
                         scanned.person_folders.get(pid), guard, paths
                     )
                 refresh_mygenomes_overlays(scanned, unlisted_by_person.keys(), guard)
             else:
-                for pid, restores in restored_by_person.items():
-                    sync_mygenomes_restore_files(
+                synced_pids = [
+                    pid
+                    for pid, restores in restored_by_person.items()
+                    if sync_mygenomes_restore_files(
                         scanned.person_folders.get(pid), guard, restores
                     )
+                ]
                 refresh_mygenomes_overlays(scanned, restored_by_person.keys(), guard)
+                for pid in synced_pids:
+                    if pid in scanned.overlays:
+                        clear_synced_person_override(registry, pid, "primary")
+                self._write(registry)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def register(
