@@ -7,6 +7,7 @@ import { bundleEnvironment } from "./paths.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 import type { NetworkMode } from "../../../shared/network-settings.js";
+import { cliRemovalArguments } from "./allow-removals.js";
 import { cliNetworkArguments, isLegacyBundledCli, isWgsExtractCli } from "./cli-network-policy.js";
 
 const defaultStartupTimeoutSeconds = 60;
@@ -30,8 +31,16 @@ type StartupEntry = "starting" | "ready" | "timed_out" | "exited" | "refused" | 
  * reloads terminate it with every other process. A server that exits is started again
  * on next use.
  */
-export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProcess: RunProcess, readMode?: () => Promise<NetworkMode>): JobServer {
-    const networkMode = isWgsExtractCli(spec.command.executable, spec.command.arguments) ? readMode : undefined;
+export function createJobServer(
+    spec: JobServerSpec,
+    bundleRoot: string,
+    runProcess: RunProcess,
+    readMode?: () => Promise<NetworkMode>,
+    readAllowRemovals?: () => Promise<boolean>,
+): JobServer {
+    const isWgsCli = isWgsExtractCli(spec.command.executable, spec.command.arguments);
+    const networkMode = isWgsCli ? readMode : undefined;
+    const allowRemovalsReader = isWgsCli ? readAllowRemovals : undefined;
     let starting: Promise<JobServerAddress | undefined> | undefined;
     let stopper: AbortController | undefined;
     let currentAddress: JobServerAddress | undefined;
@@ -50,6 +59,8 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
         const executable = isPlatformScriptReference(rendered.executable, bundleRoot)
             ? await resolvePlatformScriptPath(rendered.executable, bundleRoot)
             : rendered.executable;
+        const allowRemovals = allowRemovalsReader ? await allowRemovalsReader().catch(() => false) : false;
+        if (stopper !== controller || controller.signal.aborted) return undefined;
         const timeoutMs = (spec.startupTimeoutSeconds ?? defaultStartupTimeoutSeconds) * 1000;
         return new Promise((resolve) => {
             let pending = "";
@@ -96,10 +107,11 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
                     }
                 }
             };
-            const args = rendered.arguments ?? [];
+            const baseArgs = rendered.arguments ?? [];
             // The listener never transfers data. Its floor must allow all modes so
             // new jobs can tighten or relax their own policy without restarting it.
-            runProcess(executable, networkMode ? cliNetworkArguments(args, "full") : args, {
+            const launchArgs = cliRemovalArguments(networkMode ? cliNetworkArguments(baseArgs, "full") : baseArgs, allowRemovals);
+            runProcess(executable, launchArgs, {
                 cwd: bundleRoot,
                 env,
                 signal: controller.signal,
