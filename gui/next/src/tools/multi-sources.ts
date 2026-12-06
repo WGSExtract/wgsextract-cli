@@ -1,6 +1,6 @@
 import { localPath } from "../guided/operations.ts";
 import { orderPeople, type GenomeFile, type Library, type Person } from "../library.ts";
-import { fileLinkSlug } from "../router.ts";
+import { fileLinkSlug, replaceUrl } from "../router.ts";
 import { fieldType, type InputSchema } from "./schema.ts";
 
 export interface SourceRule {
@@ -240,5 +240,5 @@ export function syncSourcesUrl(selected: PickedSource[]) {
   url.searchParams.delete("source");
   const slugs = selected.flatMap(({ file }) => (file ? [fileLinkSlug(file)] : []));
   for (const slug of slugs.length ? slugs : [""]) url.searchParams.append("source", slug);
-  history.replaceState(history.state, "", `${url.pathname}${url.search}`);
+  replaceUrl(`${url.pathname}${url.search}`);
 }

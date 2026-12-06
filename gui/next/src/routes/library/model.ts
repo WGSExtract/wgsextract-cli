@@ -24,6 +24,8 @@ export function toolHrefFor(
   options?: {
     person?: PersonRef | null;
     file?: FileRef | null;
+    personSegment?: string | null;
+    fileSegment?: string | null;
     op?: string | null;
     callers?: string | null;
     receipt?: string | null;
@@ -31,11 +33,15 @@ export function toolHrefFor(
   }
 ) {
   const segments = ["tools", slug];
-  if (options?.person) {
-    segments.push(encodeURIComponent(personLinkSlug(options.person)));
-    if (options.file) segments.push(encodeURIComponent(fileLinkSlug(options.file)));
-  } else if (options?.file) {
-    segments.push("unassigned", encodeURIComponent(fileLinkSlug(options.file)));
+  const personPart = options?.person
+    ? encodeURIComponent(personLinkSlug(options.person))
+    : options?.personSegment || undefined;
+  const filePart = options?.file ? encodeURIComponent(fileLinkSlug(options.file)) : options?.fileSegment || undefined;
+  if (personPart) {
+    segments.push(personPart);
+    if (filePart) segments.push(filePart);
+  } else if (filePart) {
+    segments.push("unassigned", filePart);
   }
   const query = new URLSearchParams();
   if (options?.op) query.set("op", options.op);

@@ -2087,6 +2087,7 @@
 "next.jobs.rerunWaiting" = "À espera de uma lista de novos trabalhos antes de permitir a repetição."  # i18n-source-hash:badf944b
 "next.jobs.resolved" = "Resolvido"  # i18n-source-hash:d999aeb0
 "next.jobs.result" = "Resultado"  # i18n-source-hash:5faa59d4
+"next.jobs.resultAmbiguous" = "Este link corresponde a mais de uma tarefa. Abra a tarefa em Tarefas."  # i18n-source-hash:af1aa71e
 "next.jobs.resultError" = "Não podia carregar este trabalho."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Este trabalho não foi encontrado."  # i18n-source-hash:216d52ba
 "next.jobs.resume" = "Continuar offline"  # i18n-source-hash:478f006d
@@ -3795,6 +3796,7 @@
 "next.shell.librarySource" = "Fonte da biblioteca"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marcador: %{marker}"  # i18n-source-hash:f5c3dacd
 "next.shell.lineageQuality" = "Qualidade reportada: %{quality}"  # i18n-source-hash:319a7ccf
+"next.shell.linkAmbiguous" = "Este link corresponde a mais de um item na biblioteca. Abra-o novamente a partir da biblioteca."  # i18n-source-hash:59f02d9b
 "next.shell.loading" = "A carregar a biblioteca..."  # i18n-source-hash:78df555a
 "next.shell.local" = "Este computador"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Feito a partir destes arquivos"  # i18n-source-hash:16c51db8

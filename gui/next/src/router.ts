@@ -1,13 +1,27 @@
 import { createSubscriber } from "svelte/reactivity";
-import { fileSlug, personSlug, rememberShortJobId } from "./slugs.ts";
+import { fileSlug, findBySlug, personSlug, rememberShortJobId } from "./slugs.ts";
 
 export const BASE_PATH = "/next";
 export const LINK_NAMES_STORAGE_KEY = "wgse-next-link-names";
+
+export interface RouteFile {
+  id: string;
+  name: string;
+}
+
+export interface RoutePerson {
+  id: string;
+  name: string;
+  files: readonly RouteFile[];
+}
 
 let namesInLinks = true;
 let activeRoute = "library";
 const personNames = new Map<string, string>();
 const fileNames = new Map<string, string>();
+const knownJobIds = new Set<string>();
+let syncedPeople: readonly RoutePerson[] = [];
+let syncedUnassigned: readonly RouteFile[] = [];
 
 let notifyLinks: (() => void) | undefined;
 const trackLinks = createSubscriber((update) => {
@@ -55,10 +69,9 @@ export function writeLinkNamesPreference(next: boolean): void {
   }
 }
 
-export function syncRouteEntities(
-  people: readonly { id: string; name: string; files: readonly { id: string; name: string }[] }[],
-  unassigned: readonly { id: string; name: string }[]
-): void {
+export function syncRouteEntities(people: readonly RoutePerson[], unassigned: readonly RouteFile[]): void {
+  syncedPeople = people;
+  syncedUnassigned = unassigned;
   let changed = false;
   const seenPeople = new Set<string>();
   const seenFiles = new Set<string>();
@@ -98,22 +111,139 @@ export function syncRouteEntities(
   if (changed) notifyLinks?.();
 }
 
+export function syncRouteJobs(jobs: Iterable<{ id: string }>): void {
+  const next = new Set<string>();
+  for (const job of jobs) next.add(job.id);
+  let changed = next.size !== knownJobIds.size;
+  if (!changed) {
+    for (const id of next) {
+      if (!knownJobIds.has(id)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return;
+  knownJobIds.clear();
+  for (const id of next) knownJobIds.add(id);
+  notifyLinks?.();
+}
+
 export function personLinkSlug(person: { id: string; name?: string } | string): string {
   trackLinks();
   const id = typeof person === "string" ? person : person.id;
   const name = typeof person === "string" ? personNames.get(id) : (person.name ?? personNames.get(id));
-  return personSlug({ id, name }, namesInLinks);
+  return personSlug({ id, name }, namesInLinks, personNames.keys());
 }
 
 export function fileLinkSlug(file: { id: string; name?: string } | string): string {
   trackLinks();
   const id = typeof file === "string" ? file : file.id;
   const name = typeof file === "string" ? fileNames.get(id) : (file.name ?? fileNames.get(id));
-  return fileSlug({ id, name }, namesInLinks);
+  return fileSlug({ id, name }, namesInLinks, fileNames.keys());
 }
 
 export function jobLinkSlug(id: string): string {
-  return rememberShortJobId(id);
+  trackLinks();
+  return rememberShortJobId(id, knownJobIds);
+}
+
+function appendQuery(path: string, query: URLSearchParams): string {
+  const text = query.toString();
+  return text ? `${path}?${text}` : path;
+}
+
+/** Canonicalizes person/file segments, `?source=` entries and dependency `?from=` routes for the current privacy mode. */
+export function canonicalizeRoute(
+  route: string,
+  entities?: { people: readonly RoutePerson[]; unassigned: readonly RouteFile[] },
+  allowDependencyFrom = true
+): string | undefined {
+  trackLinks();
+  const people = entities?.people ?? syncedPeople;
+  const unassigned = entities?.unassigned ?? syncedUnassigned;
+  const allFiles = [...people.flatMap((person) => person.files), ...unassigned];
+  const personIds = people.map((person) => person.id);
+  const fileIds = allFiles.map((file) => file.id);
+  const pSlug = (person: RoutePerson) => encodeURIComponent(personSlug(person, namesInLinks, personIds));
+  const fSlug = (file: RouteFile) => encodeURIComponent(fileSlug(file, namesInLinks, fileIds));
+  const fQuerySlug = (file: RouteFile) => fileSlug(file, namesInLinks, fileIds);
+
+  const parsed = parseRoute(route);
+  if (parsed.personSlug) {
+    const person = findBySlug(people, parsed.personSlug);
+    return person ? appendQuery(`people/${pSlug(person)}`, parsed.query) : undefined;
+  }
+  if (parsed.ancestry?.personSlug) {
+    const person = findBySlug(people, parsed.ancestry.personSlug);
+    if (!person) return undefined;
+    const file = parsed.ancestry.fileSlug ? findBySlug(person.files, parsed.ancestry.fileSlug) : undefined;
+    const filePart = parsed.ancestry.fileSlug ? `/${file ? fSlug(file) : parsed.ancestry.fileSlug}` : "";
+    return appendQuery(`ancestry/${pSlug(person)}${filePart}`, parsed.query);
+  }
+  if (parsed.convert?.personSlug) {
+    const person = findBySlug(people, parsed.convert.personSlug);
+    if (!person) return undefined;
+    const file = parsed.convert.fileSlug ? findBySlug(person.files, parsed.convert.fileSlug) : undefined;
+    const filePart = parsed.convert.fileSlug ? `/${file ? fSlug(file) : parsed.convert.fileSlug}` : "";
+    return appendQuery(`convert/${pSlug(person)}${filePart}`, parsed.query);
+  }
+  if (parsed.dnaTest?.personSlug) {
+    const person = findBySlug(people, parsed.dnaTest.personSlug);
+    return person ? appendQuery(`dna-test/${pSlug(person)}`, parsed.query) : undefined;
+  }
+  if (parsed.addPersonSlug) {
+    const person = findBySlug(people, parsed.addPersonSlug);
+    return person ? appendQuery(`add/${pSlug(person)}`, parsed.query) : undefined;
+  }
+  if (parsed.assignFileSlug) {
+    const file = findBySlug(unassigned, parsed.assignFileSlug);
+    return file ? appendQuery(`add/file/${fSlug(file)}`, parsed.query) : undefined;
+  }
+  if (parsed.tools && parsed.toolSlug) {
+    const segments = ["tools", parsed.toolSlug];
+    let touched = false;
+    if (parsed.toolPersonSlug === "unassigned") {
+      segments.push("unassigned");
+      if (parsed.toolFileSlug) {
+        const file = findBySlug(unassigned, parsed.toolFileSlug);
+        if (file) touched = true;
+        segments.push(file ? fSlug(file) : parsed.toolFileSlug);
+      }
+    } else if (parsed.toolPersonSlug) {
+      const person = findBySlug(people, parsed.toolPersonSlug);
+      if (person) touched = true;
+      segments.push(person ? pSlug(person) : parsed.toolPersonSlug);
+      if (parsed.toolFileSlug) {
+        const file = person ? findBySlug(person.files, parsed.toolFileSlug) : undefined;
+        if (file) touched = true;
+        segments.push(file ? fSlug(file) : parsed.toolFileSlug);
+      }
+    }
+    const nextQuery = new URLSearchParams();
+    for (const [key, value] of parsed.query.entries()) {
+      if (key === "source" && value) {
+        const file = findBySlug(allFiles, value);
+        if (file) touched = true;
+        nextQuery.append("source", file ? fQuerySlug(file) : value);
+      } else {
+        nextQuery.append(key, value);
+      }
+    }
+    return touched ? appendQuery(segments.join("/"), nextQuery) : undefined;
+  }
+  if (allowDependencyFrom && (parsed.path === "tools/programs" || parsed.path === "setup")) {
+    const from = parsed.query.get("from");
+    if (!from) return undefined;
+    const canonicalFrom = canonicalizeRoute(from, entities, false);
+    if (!canonicalFrom || canonicalFrom === from) return undefined;
+    const nextQuery = new URLSearchParams();
+    for (const [key, value] of parsed.query.entries()) {
+      nextQuery.append(key, key === "from" ? canonicalFrom : value);
+    }
+    return appendQuery(parsed.path, nextQuery);
+  }
+  return undefined;
 }
 
 /** Builds a canonical `/next/...` path URL from a route string or path and optional query parameters. */
@@ -282,6 +412,11 @@ export function replaceUrl(target: string, state: unknown = history.state): void
   const href = routeHref(target);
   if (href === currentPath()) return;
   history.replaceState(state, "", href);
+  const next = routeFromLocation(location.pathname, location.search);
+  if (next !== activeRoute) {
+    activeRoute = next;
+    notifyRoute?.();
+  }
 }
 
 /** Installs History API listeners (popstate + same-origin `/next/*` anchor click interception). */

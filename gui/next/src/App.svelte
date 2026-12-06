@@ -28,12 +28,14 @@
   import PersonPage from "./routes/library/PersonPage.svelte";
   import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
   import Shell from "./components/Shell.svelte";
+  import StateEmpty from "./components/StateEmpty.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
   import { activeWork } from "./jobs/rail.ts";
   import { createStateSaver, readThemePreference, resolveAppRoute, writeThemePreference } from "./app-routing.ts";
   import {
     currentPath,
+    currentRoute,
     installRouter,
     navigate,
     parseRoute,
@@ -43,6 +45,7 @@
     routeHref,
     setUseNamesInLinks,
     syncRouteEntities,
+    syncRouteJobs,
     writeLinkNamesPreference,
   } from "./router.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
@@ -155,6 +158,7 @@
   const resolved = $derived(
     resolveAppRoute({
       route,
+      liveRoute: currentRoute(),
       parsed,
       people,
       unassigned,
@@ -383,6 +387,7 @@
 
   $effect(() => {
     syncRouteEntities(people, unassigned);
+    syncRouteJobs(jobs.snapshot);
   });
 
   $effect(() => {
@@ -557,7 +562,7 @@
       dismissEditor();
       fixes = undefined;
       learnTraversal = fromPopState && learnHistory(state).learnVisit?.path === currentPath();
-      const returning = dependency?.from === next;
+      const returning = dependency?.from === next || resolved.canonicalDependencyFrom === next;
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
@@ -589,6 +594,16 @@
   });
 </script>
 
+{#snippet missingTarget(heading: string, ambiguous: boolean, href: string)}
+  <h1>{heading}</h1>
+  {#if loadState === "loading"}
+    <p role="status">{text.loading}</p>
+  {:else}
+    <p role="status">{ambiguous ? text.linkAmbiguous : text.personUnavailable}</p>
+    <a class="back" {href}>{text.useDifferentFile}</a>
+  {/if}
+{/snippet}
+
 {#snippet programToolsPage()}
   {#key dependency?.tool}
     <Tools
@@ -596,7 +611,7 @@
       settings={desktopSettings}
       docsAllowed={installAllowed(desktopSettings?.network)}
       requested={dependency?.tool}
-      returnTo={dependency?.from && routeHref(dependency.from)}
+      returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
       changed={() => afterSetup(false)}
     />
   {/key}
@@ -696,6 +711,10 @@
         {/key}
       {:else if toolSettings && !dependency?.from}
         {@render programToolsPage()}
+      {:else if resolved.jobAmbiguous}
+        <StateEmpty title={text.jobAmbiguous}>
+          {#snippet actions()}<a class="job-button" href="/next/jobs">{text.jobs}</a>{/snippet}
+        </StateEmpty>
       {:else if resolved.jobResolving}
         <StateLoading label={text.loading} />
       {:else if resolved.jobId}
@@ -731,13 +750,7 @@
         />
       {:else if parsed.dnaTest}
         {#if parsed.dnaTest.personSlug && !resolved.guidedPerson}
-          <h1>{text.dnaTest}</h1>
-          {#if loadState === "loading"}
-            <p role="status">{text.loading}</p>
-          {:else}
-            <p role="status">{text.personUnavailable}</p>
-            <a class="back" href="/next/dna-test">{text.useDifferentFile}</a>
-          {/if}
+          {@render missingTarget(text.dnaTest, resolved.personAmbiguous, "/next/dna-test")}
         {:else}
           {#key resolved.dnaFormKey}
             <DnaTest
@@ -751,14 +764,8 @@
           {/key}
         {/if}
       {:else if parsed.convert}
-        {#if parsed.convert.personSlug && !resolved.convertPerson}
-          <h1>{text.convert}</h1>
-          {#if loadState === "loading"}
-            <p role="status">{text.loading}</p>
-          {:else}
-            <p role="status">{text.personUnavailable}</p>
-            <a class="back" href="/next/convert">{text.useDifferentFile}</a>
-          {/if}
+        {#if (parsed.convert.personSlug && !resolved.convertPerson) || resolved.convertFileAmbiguous}
+          {@render missingTarget(text.convert, resolved.convertAmbiguous, "/next/convert")}
         {:else}
           {#key parsed.path}
             <Convert
@@ -793,14 +800,8 @@
           <p role="alert">{learnText.loadFailed}</p>
         {/await}
       {:else if parsed.ancestry}
-        {#if parsed.ancestry.personSlug && !resolved.ancestryPerson}
-          <h1>{text.ancestry}</h1>
-          {#if loadState === "loading"}
-            <p role="status">{text.loading}</p>
-          {:else}
-            <p role="status">{text.personUnavailable}</p>
-            <a class="back" href="/next/ancestry">{text.useDifferentFile}</a>
-          {/if}
+        {#if (parsed.ancestry.personSlug && !resolved.ancestryPerson) || resolved.ancestryFileAmbiguous}
+          {@render missingTarget(text.ancestry, resolved.ancestryAmbiguous, "/next/ancestry")}
         {:else}
           {#key parsed.path}<Ancestry
               person={resolved.ancestryPerson}
@@ -812,6 +813,9 @@
         {/if}
       {:else if parsed.settings}
         {@render settingsPage(route)}
+      {:else if adding && resolved.addAmbiguous}
+        <p role="alert">{text.linkAmbiguous}</p>
+        <a class="back" href="/next/add">{text.add}</a>
       {:else if adding && version}
         {#key parsed.path}
           <AddGenome
@@ -878,7 +882,7 @@
             {/snippet}
           </StateNotice>
         {:else if parsed.personSlug && !resolved.selection}
-          <p>{text.personUnavailable}</p>
+          <p>{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
           <a class="back" href="/next/">{text.allPeople}</a>
         {:else}
           {#if resolved.selection}

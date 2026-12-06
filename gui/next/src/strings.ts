@@ -30,6 +30,12 @@ export const text = {
   get personUnavailable() {
     return message("next.shell.personUnavailable");
   },
+  get linkAmbiguous() {
+    return message("next.shell.linkAmbiguous");
+  },
+  get jobAmbiguous() {
+    return message("next.jobs.resultAmbiguous");
+  },
   get useDifferentFile() {
     return message("next.shell.useDifferentFile");
   },

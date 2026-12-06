@@ -1,5 +1,6 @@
 import type { Diagnostic } from "../tools/api.ts";
 import { programsRoute } from "../references/routes.ts";
+import { canonicalizeRoute } from "../router.ts";
 import { settingsText as t } from "./strings.ts";
 
 const toolName = /^[A-Za-z0-9][\w.-]{0,47}$/;
@@ -31,7 +32,8 @@ export function dependencyTarget(diagnostic: Diagnostic, from: string) {
     !isTaskReturnRoute(from)
   )
     return;
-  const search = new URLSearchParams({ tool: diagnostic.tool, from });
+  const canonicalFrom = canonicalizeRoute(from) ?? from;
+  const search = new URLSearchParams({ tool: diagnostic.tool, from: canonicalFrom });
   return { href: `/next/${toolSettingsRoute}?${search}`, label: t.dependencySetup(diagnostic.tool) };
 }
 

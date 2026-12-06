@@ -22,7 +22,8 @@
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import { toolHrefFor } from "../routes/library/model.ts";
   import { navigate, parseRoute } from "../router.ts";
-  import { findBySlug, isShortJobSlug, resolveJobId } from "../slugs.ts";
+  import { isShortJobSlug, resolveBySlug, resolveJob } from "../slugs.ts";
+  import { text } from "../strings.ts";
   import "./tools.css";
   // Stack the catalog above the form when the page is narrow, or when the
   // drawer navigation leaves a wide but touch-sized screen.
@@ -68,34 +69,54 @@
   const preferred = $derived(query.get("op"));
   const personSlug = $derived(parsed.toolPersonSlug);
   const fileSlug = $derived(parsed.toolFileSlug);
-  const personObj = $derived(
-    personSlug && personSlug !== "unassigned" ? findBySlug(library?.people ?? [], personSlug) : undefined
+  const personLookup = $derived(
+    personSlug && personSlug !== "unassigned"
+      ? resolveBySlug(library?.people ?? [], personSlug)
+      : ({ status: "empty" } as const)
   );
+  const personObj = $derived(personLookup.status === "matched" ? personLookup.item : undefined);
   const person = $derived(personObj?.id ?? (personSlug && personSlug !== "unassigned" ? personSlug : null));
-  const fileObj = $derived(
+  const fileLookup = $derived(
     fileSlug
       ? personSlug === "unassigned"
-        ? findBySlug(library?.unassigned ?? [], fileSlug)
+        ? resolveBySlug(library?.unassigned ?? [], fileSlug)
         : personObj
-          ? findBySlug(personObj.files, fileSlug)
-          : undefined
-      : undefined
+          ? resolveBySlug(personObj.files, fileSlug)
+          : ({ status: "empty" } as const)
+      : ({ status: "empty" } as const)
   );
+  const fileObj = $derived(fileLookup.status === "matched" ? fileLookup.item : undefined);
   const file = $derived(fileObj?.id ?? fileSlug ?? null);
-  const linkedFiles = $derived.by(() => {
+  const sourceLookups = $derived.by(() => {
     if (!query.has("source")) return undefined;
     const allFiles = library ? [...library.people.flatMap((entry) => entry.files), ...library.unassigned] : [];
     return query
       .getAll("source")
       .filter(Boolean)
-      .map((item) => findBySlug(allFiles, item)?.id ?? item);
+      .map((item) => ({ item, lookup: resolveBySlug(allFiles, item) }));
   });
-  const receiptSlug = $derived(query.get("receipt"));
-  const resolvedReceipt = $derived(receiptSlug && jobs ? resolveJobId(receiptSlug, jobs.values()) : undefined);
-  const receipt = $derived(
-    receiptSlug ? (resolvedReceipt ?? (jobsReady || !isShortJobSlug(receiptSlug) ? receiptSlug : null)) : null
+  const linkedFiles = $derived(
+    sourceLookups?.map(({ item, lookup }) => (lookup.status === "matched" ? lookup.item.id : item))
   );
-  const receiptResolving = $derived(Boolean(receiptSlug) && receipt === null);
+  const linkAmbiguous = $derived(
+    library !== undefined &&
+      (personLookup.status === "ambiguous" ||
+        fileLookup.status === "ambiguous" ||
+        Boolean(sourceLookups?.some(({ lookup }) => lookup.status === "ambiguous")))
+  );
+  const receiptSlug = $derived(query.get("receipt"));
+  const receiptLookup = $derived(receiptSlug && jobs ? resolveJob(receiptSlug, jobs.values()) : undefined);
+  const receiptAmbiguous = $derived(receiptLookup?.status === "ambiguous");
+  const receipt = $derived(
+    receiptSlug && !receiptAmbiguous
+      ? receiptLookup?.status === "matched"
+        ? receiptLookup.id
+        : jobsReady || !isShortJobSlug(receiptSlug)
+          ? receiptSlug
+          : null
+      : null
+  );
+  const receiptResolving = $derived(Boolean(receiptSlug) && !receiptAmbiguous && receipt === null);
   const matrixEntry = $derived(tool && entrySlugs.has(tool.slug));
   const matrixMode = $derived(matrixEntry && query.get("callers") === "several");
   const librarySource = $derived(libraryChoices(library, person).find((item) => item.file.id === file));
@@ -129,10 +150,12 @@
     return () => scope.abort();
   });
 
-  function toolRoute(slug: string, op?: string, matrix = false) {
-    return toolHrefFor(slug, {
-      person: personObj ?? (personSlug && personSlug !== "unassigned" ? personSlug : undefined),
-      file: fileObj ?? fileSlug,
+  function toolRoute(targetSlug: string, op?: string, matrix = false) {
+    return toolHrefFor(targetSlug, {
+      person: personObj,
+      personSegment: personObj || personSlug === "unassigned" ? undefined : personSlug,
+      file: fileObj,
+      fileSegment: fileObj ? undefined : fileSlug,
       op,
       callers: matrix ? "several" : undefined,
     });
@@ -223,7 +246,12 @@
   <article>
     {#if tool}
       <h2>{tool.label}</h2>
-      {#if tool.slug === "gene" && openViewer && receiptSlug === null && (!preferred || preferred === "info/gene")}
+      {#if linkAmbiguous}
+        <p role="alert">{text.linkAmbiguous}</p>
+        <a class="back" href={`/next/tools/${tool.slug}`}>
+          {message("next.ui.tools.toolsPage.back-to-tool-options")}
+        </a>
+      {:else if tool.slug === "gene" && openViewer && receiptSlug === null && (!preferred || preferred === "info/gene")}
         {#if (!personSlug && !fileSlug) || library !== undefined}
           {#key `${route}:${person ?? ""}:${file ?? ""}`}<GenePage {library} {person} {file} {openViewer} />{/key}
         {:else}
@@ -234,6 +262,11 @@
         <button type="button" class="ui-button" onclick={load}>{message("next.ui.tools.toolsPage.try-again")}</button>
       {:else if !operations || receiptResolving}
         <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
+      {:else if receiptAmbiguous}
+        <a class="back" href={toolRoute(tool.slug, selected)}>
+          {message("next.ui.tools.toolsPage.back-to-tool-options")}
+        </a>
+        <p role="alert">{text.jobAmbiguous}</p>
       {:else if matrixMode && receipt === null}
         <a class="back" href={toolRoute(tool.slug, selected)}>{message("next.callers.back")}</a>
         {#key route}

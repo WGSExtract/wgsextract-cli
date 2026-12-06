@@ -2087,6 +2087,7 @@
 "next.jobs.rerunWaiting" = "Warten auf eine neue jobliste, bevor sie den erneuten versuch aktivieren."  # i18n-source-hash:badf944b
 "next.jobs.resolved" = "Erledigt"  # i18n-source-hash:d999aeb0
 "next.jobs.result" = "Ergebnis"  # i18n-source-hash:5faa59d4
+"next.jobs.resultAmbiguous" = "Dieser Link passt zu mehr als einem Job. Öffnen Sie den Job unter Aufträge."  # i18n-source-hash:af1aa71e
 "next.jobs.resultError" = "Konnte diesen Job nicht laden."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Dieser Job wurde nicht gefunden."  # i18n-source-hash:216d52ba
 "next.jobs.resume" = "Fortsetzen offline"  # i18n-source-hash:478f006d
@@ -3795,6 +3796,7 @@
 "next.shell.librarySource" = "Bibliotheksquelle"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marker: %{marker}"  # i18n-ignore
 "next.shell.lineageQuality" = "Gemeldete Qualität: %{quality}"  # i18n-source-hash:319a7ccf
+"next.shell.linkAmbiguous" = "Dieser Link passt zu mehr als einem Eintrag in der Bibliothek. Öffnen Sie ihn erneut aus der Bibliothek."  # i18n-source-hash:59f02d9b
 "next.shell.loading" = "Bibliothek laden..."  # i18n-source-hash:78df555a
 "next.shell.local" = "Dieser Computer"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Hergestellt aus diesen Dateien"  # i18n-source-hash:16c51db8

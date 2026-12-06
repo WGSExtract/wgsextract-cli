@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
+import { resolveAppRoute } from "../src/app-routing.ts";
+import { toolHrefFor } from "../src/routes/library/model.ts";
+import { dependencyTarget } from "../src/settings/dependency-route.ts";
+import { sha256Hex } from "../src/sha256.ts";
 import {
+  clearJobIdCache,
   entitySlug,
   extractSuffix,
   fileSlug,
@@ -8,32 +14,101 @@ import {
   idSuffix,
   isShortJobSlug,
   personSlug,
+  rememberShortJobId,
+  resolveBySlug,
+  resolveJob,
   resolveJobId,
   shortJobId,
   slugifyName,
 } from "../src/slugs.ts";
 import {
+  canonicalizeRoute,
   fileLinkSlug,
   isInternalNextHref,
+  jobLinkSlug,
   parseRoute,
   personLinkSlug,
   routeFromLocation,
   routeHref,
   setUseNamesInLinks,
   syncRouteEntities,
+  syncRouteJobs,
   useNamesInLinks,
 } from "../src/router.ts";
 
-test("#2190: idSuffix derives stable 6-char base36 suffixes for hex hashes, UUIDs and short IDs", () => {
+test("#2190: sha256Hex matches Node crypto SHA-256", () => {
+  for (const input of ["", "reginald", "0652636882e74a1b9c5c2e2037aabb07", "550e8400-e29b-41d4-a716-446655440000"]) {
+    assert.equal(sha256Hex(input), createHash("sha256").update(input).digest("hex"));
+  }
+});
+
+test("#2190: idSuffix derives stable 6-char full-ID base36 suffixes for hex hashes, UUIDs and short IDs", () => {
   const hash = "0652636882e74a1b9c5c2e2037aabb070652636882e74a1b9c5c2e2037aabb07";
   const uuid = "06526368-82e7-4a1b-9c5c-2e2037aabb07";
   const suffix = idSuffix(hash);
   assert.match(suffix, /^[0-9a-z]{6}$/);
-  assert.equal(idSuffix(uuid), suffix);
+  assert.match(idSuffix(uuid), /^[0-9a-z]{6}$/);
   assert.equal(idSuffix(hash), suffix);
+  assert.notEqual(idSuffix(uuid), suffix);
   assert.match(idSuffix("reginald"), /^[0-9a-z]{6}$/);
   assert.notEqual(idSuffix("reginald"), idSuffix("helen"));
   assert.equal(idSuffix("reginald").includes("reginald"), false);
+});
+
+test("#2190: formerly colliding IDs 06526368... and 06526369... get distinct suffixes across opaque links and renames", () => {
+  const first = { id: "0652636882e74a1b9c5c2e2037aabb07", name: "Minoo Bassari" };
+  const second = { id: "0652636982e74a1b9c5c2e2037aabb07", name: "Helen McDonald" };
+  const known = [first.id, second.id];
+
+  const firstOpaque = personSlug(first, false, known);
+  const secondOpaque = personSlug(second, false, known);
+  assert.notEqual(firstOpaque, secondOpaque);
+  assert.equal(findBySlug([first, second], firstOpaque), first);
+  assert.equal(findBySlug([first, second], secondOpaque), second);
+
+  // Renamed bookmarks still resolve to the exact intended person.
+  const secondOldNamed = personSlug({ id: second.id, name: "Helen Old" }, true, known);
+  const firstRenamed = { ...first, name: "Minoo K. Bassari" };
+  const secondRenamed = { ...second, name: "Helen New" };
+  assert.equal(findBySlug([firstRenamed, secondRenamed], secondOldNamed), secondRenamed);
+  assert.equal(findBySlug([firstRenamed, secondRenamed], secondOpaque), secondRenamed);
+});
+
+test("#2190: colliding 6-char suffixes extend until unique and reject ambiguous lookups instead of returning matches[0]", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  // Real SHA-256 base36 6-char prefix collision: both start with "5qwz0y".
+  const first = { id: "sample-4437", name: "Alice One", files: [{ id: "sample-4437", name: "one.cram" }] };
+  const second = { id: "sample-7446", name: "Bob Two", files: [{ id: "sample-7446", name: "two.cram" }] };
+  assert.equal(idSuffix(first.id), "5qwz0y");
+  assert.equal(idSuffix(second.id), "5qwz0y");
+
+  const extended1 = idSuffix(first.id, [first.id, second.id]);
+  const extended2 = idSuffix(second.id, [first.id, second.id]);
+  assert.equal(extended1, "5qwz0yp");
+  assert.equal(extended2, "5qwz0y3");
+
+  syncRouteEntities([first, second], []);
+  setUseNamesInLinks(false);
+  assert.equal(personLinkSlug(first), "5qwz0yp");
+  assert.equal(personLinkSlug(second), "5qwz0y3");
+  assert.equal(fileLinkSlug(first.files[0]), "5qwz0yp");
+  assert.equal(fileLinkSlug(second.files[0]), "5qwz0y3");
+
+  // Ambiguous 6-char suffix (opaque or named) MUST be rejected, never falling back to matches[0].
+  assert.deepEqual(resolveBySlug([first, second], "5qwz0y"), { status: "ambiguous" });
+  assert.deepEqual(resolveBySlug([first, second], "alice-one-5qwz0y"), { status: "ambiguous" });
+  assert.equal(findBySlug([first, second], "5qwz0y"), undefined);
+  assert.equal(findBySlug([first, second], "alice-one-5qwz0y"), undefined);
+
+  // Extended unique suffixes and full IDs always resolve uniquely.
+  assert.deepEqual(resolveBySlug([first, second], "5qwz0yp"), { status: "matched", item: first });
+  assert.deepEqual(resolveBySlug([first, second], "5qwz0y3"), { status: "matched", item: second });
+  assert.deepEqual(resolveBySlug([first, second], "renamed-person-5qwz0y3"), { status: "matched", item: second });
+  assert.deepEqual(resolveBySlug([first, second], first.id), { status: "matched", item: first });
+  assert.deepEqual(resolveBySlug([first, second], second.id), { status: "matched", item: second });
 });
 
 test("#2190: slugifyName normalizes diacritics, punctuation and non-Latin names cleanly", () => {
@@ -76,19 +151,157 @@ test("#2190: findBySlug resolves by suffix across renames, privacy links and exa
   assert.equal(entitySlug(minoo.id, undefined, true), idSuffix(minoo.id));
 });
 
-test("#2190: shortJobId shortens UUIDs and long hex hashes and resolves back from jobs", () => {
-  const uuid = "550e8400-e29b-41d4-a716-446655440000";
-  const short = shortJobId(uuid);
-  assert.equal(short, "550e8400");
-  assert.equal(isShortJobSlug(short), true);
+test("#2190: shortJobId extends colliding UUIDs and resolveJob rejects ambiguous prefixes", (t) => {
+  t.after(() => {
+    clearJobIdCache();
+    syncRouteJobs([]);
+  });
+  clearJobIdCache();
+  const uuid1 = "550e8400-e29b-41d4-a716-446655440000";
+  const uuid2 = "550e8400-e29b-41d4-a716-446655440001";
+  const uuid3 = "550e8400-aaaa-41d4-a716-446655440000";
+
+  assert.equal(shortJobId(uuid1), "550e8400");
+  assert.equal(isShortJobSlug("550e8400"), true);
   assert.equal(shortJobId("20260105-100425-986af7"), "20260105-100425-986af7");
   assert.equal(shortJobId("saved-qc"), "saved-qc");
   assert.equal(isShortJobSlug("saved-qc"), false);
 
-  assert.equal(resolveJobId("550e8400", [{ id: uuid }]), uuid);
+  // Single job resolves by 8-char prefix.
+  assert.deepEqual(resolveJob("550e8400", [{ id: uuid1 }]), { status: "matched", id: uuid1 });
   assert.equal(resolveJobId("550e8400", []), undefined);
   assert.equal(resolveJobId("saved-qc", []), "saved-qc");
-  assert.equal(resolveJobId(uuid, []), uuid);
+  assert.equal(resolveJobId(uuid1, []), uuid1);
+
+  // Colliding UUIDs differing only at the last nibble extend to full UUIDs.
+  syncRouteJobs([{ id: uuid1 }, { id: uuid2 }]);
+  assert.equal(jobLinkSlug(uuid1), uuid1);
+  assert.equal(jobLinkSlug(uuid2), uuid2);
+  assert.equal(shortJobId(uuid1, [uuid1, uuid2]), uuid1);
+  assert.equal(shortJobId(uuid2, [uuid1, uuid2]), uuid2);
+
+  // Ambiguous 8-char prefix MUST be rejected even when cached.
+  rememberShortJobId(uuid1);
+  rememberShortJobId(uuid2);
+  assert.deepEqual(resolveJob("550e8400", [{ id: uuid1 }, { id: uuid2 }]), { status: "ambiguous" });
+  assert.equal(resolveJobId("550e8400", [{ id: uuid1 }, { id: uuid2 }]), undefined);
+  assert.deepEqual(resolveJob("550e8400", []), { status: "ambiguous" });
+
+  // Full UUID always resolves uniquely even when colliding peers exist.
+  assert.deepEqual(resolveJob(uuid1, [{ id: uuid1 }, { id: uuid2 }]), { status: "matched", id: uuid1 });
+  assert.deepEqual(resolveJob(uuid2, [{ id: uuid1 }, { id: uuid2 }]), { status: "matched", id: uuid2 });
+
+  // UUIDs diverging at char 9 extend to 9-char unique hex prefixes.
+  assert.equal(shortJobId(uuid1, [uuid1, uuid3]), "550e8400e");
+  assert.equal(shortJobId(uuid3, [uuid1, uuid3]), "550e8400a");
+  assert.equal(isShortJobSlug("550e8400e"), true);
+  assert.deepEqual(resolveJob("550e8400e", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid1 });
+  assert.deepEqual(resolveJob("550e8400a", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid3 });
+});
+
+test("#2190: privacy-off canonicalization strips names from tools, add-person, file assignment, ?source= and ?from=", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  const person = {
+    id: "0652636882e74a1b9c5c2e2037aabb07",
+    name: "Minoo Bassari",
+    files: [
+      {
+        id: "9c5c2e2037aabb070652636882e74a1b9c5c2e2037aabb070652636882e74a1b",
+        name: "Minoo_30x.cram",
+        tag: "CRAM",
+      },
+    ],
+  };
+  const unassignedFile = {
+    id: "aaaa1111222233334444555566667777",
+    name: "Unassigned_Reads.bam",
+    tag: "BAM",
+  };
+  syncRouteEntities([person], [unassignedFile]);
+  setUseNamesInLinks(true);
+
+  const namedPerson = personLinkSlug(person);
+  const namedFile = fileLinkSlug(person.files[0]);
+  const namedUnassigned = fileLinkSlug(unassignedFile);
+  assert.ok(namedPerson.includes("minoo"));
+  assert.ok(namedFile.includes("minoo"));
+  assert.ok(namedUnassigned.includes("unassigned-reads"));
+
+  setUseNamesInLinks(false);
+  const opaquePerson = personLinkSlug(person);
+  const opaqueFile = fileLinkSlug(person.files[0]);
+  const opaqueUnassigned = fileLinkSlug(unassignedFile);
+  assert.equal(opaquePerson.includes("minoo"), false);
+  assert.equal(opaqueFile.includes("minoo"), false);
+
+  const entities = { people: [person], unassigned: [unassignedFile] };
+
+  // Tool route with person, file, ?op= and ?source=
+  const namedTool = `tools/call-variants/${namedPerson}/${namedFile}?op=vcf%2Fcall&source=${namedFile}&source=${namedUnassigned}`;
+  const canonicalTool = canonicalizeRoute(namedTool, entities);
+  assert.equal(
+    canonicalTool,
+    `tools/call-variants/${opaquePerson}/${opaqueFile}?op=vcf%2Fcall&source=${opaqueFile}&source=${opaqueUnassigned}`
+  );
+  assert.equal(canonicalTool?.toLowerCase().includes("minoo"), false);
+  assert.equal(canonicalTool?.toLowerCase().includes("unassigned-reads"), false);
+
+  // Unassigned tool route
+  assert.equal(
+    canonicalizeRoute(`tools/file-info/unassigned/${namedUnassigned}`, entities),
+    `tools/file-info/unassigned/${opaqueUnassigned}`
+  );
+
+  // Add-person and file-assignment routes
+  assert.equal(canonicalizeRoute(`add/${namedPerson}`, entities), `add/${opaquePerson}`);
+  assert.equal(canonicalizeRoute(`add/file/${namedUnassigned}`, entities), `add/file/${opaqueUnassigned}`);
+
+  // Dependency route ?from= canonicalization (and dependencyTarget)
+  assert.ok(canonicalTool);
+  const namedDependency = `tools/programs?tool=freebayes&from=${encodeURIComponent(namedTool)}`;
+  const canonicalDependency = canonicalizeRoute(namedDependency, entities);
+  assert.equal(canonicalDependency, `tools/programs?tool=freebayes&from=${encodeURIComponent(canonicalTool)}`);
+  assert.equal(canonicalDependency?.toLowerCase().includes("minoo"), false);
+
+  const target = dependencyTarget(
+    { code: "tool_missing", severity: "error", tool: "freebayes", message: "missing" },
+    namedTool
+  );
+  assert.equal(target?.href, `/next/tools/programs?tool=freebayes&from=${encodeURIComponent(canonicalTool)}`);
+
+  // resolveAppRoute returns canonicalHref and canonicalDependencyFrom for dependency routes
+  const resolved = resolveAppRoute({
+    route: namedTool,
+    liveRoute: namedDependency,
+    parsed: parseRoute(namedTool),
+    people: [person as never],
+    unassigned: [unassignedFile as never],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: true,
+    dependencyFrom: namedTool,
+  });
+  assert.equal(resolved.canonicalHref, `/next/${canonicalDependency}`);
+  assert.equal(resolved.canonicalDependencyFrom, canonicalTool);
+});
+
+test("#2190: toolHrefFor preserves unresolved path segments verbatim without double-hashing", () => {
+  assert.equal(
+    toolHrefFor("deepvariant", {
+      personSegment: "minoo-bassari-abc123",
+      fileSegment: "minoo-30x-cram-def456",
+      op: "vcf/deepvariant",
+    }),
+    "/next/tools/deepvariant/minoo-bassari-abc123/minoo-30x-cram-def456?op=vcf%2Fdeepvariant"
+  );
+  assert.equal(
+    toolHrefFor("file-info", { fileSegment: "reads-def456" }),
+    "/next/tools/file-info/unassigned/reads-def456"
+  );
 });
 
 test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths and query params", () => {
