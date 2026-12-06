@@ -8,6 +8,7 @@ T2T (the X-transposed region, for one) are left out, as they would be from a
 whole-genome T2T alignment."""
 
 import logging
+import os
 import subprocess
 from collections.abc import Callable
 from os import fspath
@@ -44,7 +45,7 @@ def find_t2t_reference(
     library (``ref``'s, when it names a directory), or ``None`` when absent.
     Never returns another build."""
     may_read = allowed or (lambda _path: True)
-    ref_path = Path(fspath(ref)) if ref else None
+    ref_path = Path(os.path.expanduser(fspath(ref))) if ref else None
     ref_dir = (
         ref_path
         if ref_path is not None and may_read(ref_path) and ref_path.is_dir()

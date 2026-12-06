@@ -154,10 +154,24 @@ def t2t_diagnostics(
                 "repair": repair,
             }
         ]
+    sidecars = fasta_sidecars(fasta)
+    if not sidecars:
+        return [
+            {
+                "code": "reference_metadata_unavailable",
+                "field": "ref",
+                "severity": "error",
+                "message": (
+                    f"T2T CHM13 v2.0 ({T2T_FASTA}) cannot be indexed in place "
+                    "(it may be ordinary gzip instead of BGZF, or unreadable). "
+                    "Recompress it as BGZF or decompress it, or reinstall "
+                    f"{T2T_CODE} from Reference data."
+                ),
+                "path": str(fasta),
+            }
+        ]
     missing = [
-        item.name
-        for item in fasta_sidecars(fasta)
-        if guard.allows(item) and not item.exists()
+        item.name for item in sidecars if not guard.allows(item) or not item.is_file()
     ]
     if missing:
         issue: Diagnostic = {
