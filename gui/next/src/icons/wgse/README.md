@@ -4,10 +4,8 @@ Original artwork for WGS Extract, drawn for the New UI (`gui/next`) to cover
 genomics concepts that Lucide doesn't. Licensed under the MIT licence in
 `gui/LICENSE`, like the rest of the `gui/` tree.
 
-Status: design draft for owner review in #2192 (custom genomics icon set). The
-icons aren't wired into the app yet. Names ending in `-a` and `-b` are
-alternative drafts of one concept; once the owner picks one, keep it under the
-plain name (for example `haplogroup.svg`) and delete the other.
+Rendered inline via `../WgseIcon.svelte` with the same props as
+`@lucide/svelte` (`size`, `strokeWidth`, `class`, `aria-hidden`).
 
 ## Grammar
 
@@ -28,37 +26,34 @@ exactly:
 - Prefer one clear silhouette to detail. Check every icon at 16, 20 and 24 px
   on light and dark backgrounds, next to the Lucide icons it sits beside.
 - Reuse shared motifs so the set reads as a family: the two-strand helix
-  (`genome`), the outlined chromatid (`chromosome`, `y-chromosome`,
-  `dfasta-a`) and the read with a one-sided barb (`reads-pileup`, `fastq`).
-  Compositions built on a Lucide shape (`reference-genome` on `book`,
-  `reference-data-a` on `database`, `person-genome` on `user-plus`,
-  `yfull-upload-b` on `upload`, `tools` on `wrench`) keep Lucide's outline
-  geometry so they match their neighbours.
+  (`genome`, `reference-genome`, `person-genome`) and the outlined chromatid
+  (`chromosome`, `y-chromosome`, `dfasta`). Compositions built on a Lucide
+  shape (`reference-genome` on `book`, `person-genome` on `user-plus`,
+  `yfull-upload` on `upload`) keep Lucide's outline geometry so they match
+  their neighbours.
 
 ## Icons
 
-| File                                           | Concept                                                    |
-| ---------------------------------------------- | ---------------------------------------------------------- |
-| `genome.svg`                                   | Whole genome, DNA in general                               |
-| `chromosome.svg`                               | Chromosome, autosomal DNA                                  |
-| `y-chromosome.svg`                             | Y chromosome, paternal line                                |
-| `mtdna.svg`                                    | Mitochondrial DNA (a circular double helix), maternal line |
-| `haplogroup-a.svg`, `haplogroup-b.svg`         | Haplogroup tree with your branch circled                   |
-| `reference-genome.svg`                         | Reference genome (book and helix)                          |
-| `reference-data-a.svg`, `reference-data-b.svg` | Reference data store; annotation                           |
-| `reads-pileup.svg`                             | Aligned reads: BAM and CRAM files                          |
-| `fastq.svg`                                    | Raw reads: FASTQ files                                     |
-| `vcf.svg`                                      | Variants: VCF files and variant calling                    |
-| `dfasta-a.svg`, `dfasta-b.svg`                 | Diploid consensus (dFASTA)                                 |
-| `yfull-upload-a.svg`, `yfull-upload-b.svg`     | Send to YFull                                              |
-| `microarray.svg`                               | Microarray chip: DNA-test files                            |
-| `coverage.svg`                                 | Read depth and coverage                                    |
-| `ancestry.svg`                                 | Ancestry and admixture                                     |
-| `relatives.svg`                                | Relatives (pedigree)                                       |
-| `phone-access.svg`                             | Phone access (custom alternative to Lucide `Smartphone`)   |
-| `jobs.svg`                                     | Running, queued and finished jobs                          |
-| `tools.svg`                                    | Tools and programs                                         |
-| `person-genome.svg`                            | A person with their genome                                 |
+| File                   | Concept                                                    |
+| ---------------------- | ---------------------------------------------------------- |
+| `genome.svg`           | Whole genome, DNA in general, BAM/CRAM rows                |
+| `chromosome.svg`       | Chromosome, autosomal DNA                                  |
+| `y-chromosome.svg`     | Y chromosome, paternal line                                |
+| `mtdna.svg`            | Mitochondrial DNA (a circular double helix), maternal line |
+| `haplogroup.svg`       | Haplogroup tree with your branch circled                   |
+| `reference-genome.svg` | Reference genome (book and helix)                          |
+| `vcf.svg`              | Variants: VCF files and variant calling                    |
+| `dfasta.svg`           | Diploid consensus (dFASTA)                                 |
+| `yfull-upload.svg`     | Send to YFull                                              |
+| `microarray.svg`       | Microarray chip: DNA-test files                            |
+| `coverage.svg`         | Read depth and coverage                                    |
+| `ancestry.svg`         | Ancestry and admixture                                     |
+| `relatives.svg`        | Relatives (pedigree)                                       |
+| `person-genome.svg`    | A person with their genome                                 |
+
+Concepts kept on Lucide: Reference data uses `Database`, Phone access uses
+`Smartphone`, Tools and Jobs keep their existing Lucide icons, and generic
+reads/FASTQ rows keep Lucide without custom read-pileup glyphs.
 
 The classic app's icons in `gui/resources/BuiltinIcons/wgse` are a separate
 set with a 1.75 stroke; don't mix the two in one view.
