@@ -7,6 +7,7 @@ import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
 import { jobServerVersion } from "../job-server-client.js";
+import { phoneSessionFor } from "../phone-access.js";
 import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
@@ -118,6 +119,32 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         "/api/next/settings": withSettingsReady(jsonRoute(context, async (_body, request) => {
             const control = settingsControl();
             const state = await loadBundleState(context.bundleRoot);
+            const phone = phoneSessionFor(request);
+            if (phone) {
+                return {
+                    path: "",
+                    target: "",
+                    values: { keep_awake: false },
+                    workspace: "",
+                    bundleWorkspace: "",
+                    appVersion: nonEmptyVersion(context.appVersion),
+                    ...(context.appVersionDev ? { appVersionDev: true } : {}),
+                    bundleVersion: nonEmptyVersion(context.manifest.version),
+                    cliVersion: await localCliVersion(context),
+                    hostName: hostname(),
+                    remote: true,
+                    phoneSession: {
+                        paired: true,
+                        label: phone.label,
+                        permissions: phone.permissions,
+                        expiresAt: new Date(phone.expiresAt).toISOString(),
+                    },
+                    ui: await savedAppUI(),
+                    colorTheme: state.colorTheme,
+                    dismissedJobIDs: state.dismissedJobIDs,
+                    network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+                };
+            }
             const path = configPath(control, state.configFilePaths[control.id], context.bundleRoot);
             const target = await realPathAllowingMissing(path);
             const config = await loadConfigAtPath(controlFor(path), target, storageTable);

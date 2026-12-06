@@ -656,10 +656,16 @@
 "library.tags.preInstalled" = "Pré-instalado"  # i18n-source-hash:e3498d75
 "library.tags.recommended" = "Recomendado"  # i18n-source-hash:9ef93755
 "next.access.phone.approval" = "Aprovação neste computador para um código de emparelhamento de curta duração, com impressão digital do certificado do computador e uma chave separada e revogável para cada telefone."  # i18n-source-hash:e398e88c
+"next.access.phone.canDownloadOnly" = "Você pode baixar arquivos de resultados concluídos. Visualizações integradas, registros de tarefas e ações de pasta permanecem no computador."  # i18n-source-hash:0fee38eb
+"next.access.phone.canViewAndDownload" = "Você pode visualizar relatórios, imagens e texto no navegador e baixar outros arquivos de resultado. Os registros de tarefas e as ações de pasta permanecem no computador."  # i18n-source-hash:00e8b70b
+"next.access.phone.canViewOnly" = "Você pode visualizar relatórios, imagens e texto no navegador. Downloads, registros de tarefas e ações de pasta permanecem no computador."  # i18n-source-hash:39b9e621
 "next.access.phone.connection" = "Uma conexão criptografada através de um gateway separado, desligada por padrão. O servidor de análise permaneceria neste computador. Use uma rede local ou privada confiável, sem encaminhamento de porta pública ou retransmissão de nuvem."  # i18n-source-hash:17625d3b
 "next.access.phone.explanation" = "Este aplicativo não tem um gateway de pareamento de telefone. Você ainda pode visualizar e gerenciar tarefas neste computador. O ouvinte remoto configurado separadamente do CLI não é pareamento de telefone."  # i18n-source-hash:0b116e14
 "next.access.phone.intro" = "Verifique os trabalhos e inicie-os a partir de um telefone ou tablet na mesma rede, enquanto este computador faz o trabalho."  # i18n-source-hash:86b89ded
 "next.access.phone.log" = "Um registro de acesso e revogação imediata quando um dispositivo é removido. O acesso ao telefone seria desligado após sete dias sem conexão do dispositivo."  # i18n-source-hash:d6a34c25
+"next.access.phone.noFileActions" = "A visualização e o download de arquivos estão desativados para este pareamento."  # i18n-source-hash:0cf3afc6
+"next.access.phone.pairedDevice" = "Pareado como %{label}."  # i18n-source-hash:3b96f0da
+"next.access.phone.pairedTitle" = "Conectado como telefone pareado"  # i18n-source-hash:2acd47e7
 "next.access.phone.permissions" = "Ver resultados e tarefas. Iniciar ou cancelar tarefas precisaria de permissão para esse dispositivo. Um telefone não poderia excluir arquivos sem a aprovação do desktop, alterar configurações ou baixar arquivos do genoma."  # i18n-source-hash:2fec8777
 "next.access.phone.safeguards" = "Que emparelhamento de telefone seria necessário"  # i18n-source-hash:5b5b12c7
 "next.access.phone.title" = "Acesso ao telefone"  # i18n-source-hash:6b243276
@@ -1854,6 +1860,8 @@
 "next.files.needsFix" = "Precisa de correção"  # i18n-source-hash:916c40c7
 "next.files.open" = "Abrir"  # i18n-source-hash:cf9b7706
 "next.files.paired" = "Par R1/R2"  # i18n-source-hash:2937cd57
+"next.files.phonePermissionDenied" = "Este pareamento de telefone não permite essa ação."  # i18n-source-hash:5b82ba4d
+"next.files.phoneSessionExpired" = "Esta sessão do telefone expirou ou foi removida. Pareie este dispositivo novamente no computador."  # i18n-source-hash:ca65d4fc
 "next.files.saveNotAFile" = "Escolha um nome de arquivo: esse caminho é uma pasta ou um link."  # i18n-source-hash:cfb53535
 "next.files.useForAncestry" = "Usar na análise de ancestralidade"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Visualizar"  # i18n-source-hash:69bd4ef9
@@ -3815,6 +3823,7 @@
 "next.shell.openNamedPerson" = "Abrir o %{name}"  # i18n-source-hash:078dbbb3
 "next.shell.openPerson" = "Pessoa aberta"  # i18n-source-hash:f6638b5c
 "next.shell.pairDetected" = "R1 e R2"  # i18n-source-hash:20814467
+"next.shell.pairedPhone" = "Telefone pareado"  # i18n-source-hash:767b5c02
 "next.shell.pairedReads" = "As leituras emparelhadas · dois arquivos, uma pessoa. Cada arquivo é adicionado separadamente."  # i18n-source-hash:5de4663e
 "next.shell.parentFolder" = "Subir uma pasta"  # i18n-source-hash:88011487
 "next.shell.paternal" = "Paterno"  # i18n-source-hash:8eb0a8a6

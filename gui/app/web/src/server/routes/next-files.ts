@@ -9,6 +9,10 @@ import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { pickSavePath } from "../path-picker.js";
+import {
+    attachPhoneSession, extractCookieValue, isEncryptedRequest, phoneAuthError, phonePermissionError,
+    phoneSecretFor, phoneSessionFor,
+} from "../phone-access.js";
 import { requireLocalDesktopRequest } from "../request-guard.js";
 import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
@@ -33,22 +37,76 @@ function grantSignature(context: RequestHandlerContext, pathname: string, host: 
     return createHmac("sha256", context.apiToken).update(JSON.stringify(["next-file", pathname, host, expiry])).digest("base64url");
 }
 
+function phoneGrantSignature(
+    context: RequestHandlerContext, sessionId: string, secret: string,
+    pathname: string, host: string | undefined, expiry: number,
+) {
+    return createHmac("sha256", context.apiToken)
+        .update(JSON.stringify(["next-file-phone", sessionId, secret, pathname, host, expiry]))
+        .digest("base64url");
+}
+
+function currentEpochSeconds(context: RequestHandlerContext) {
+    return Math.floor((context.phoneAccess?.currentTime() ?? Date.now()) / 1000);
+}
+
 export function hasFileNavigationGrant(request: IncomingMessage, pathname: string, context: RequestHandlerContext) {
     if (request.method !== "GET" && request.method !== "HEAD") return false;
-    if (!(routePattern.test(pathname) || logPattern.test(pathname)) || !/\/(?:view|download)$/.test(pathname)) return false;
-    const grant = request.headers.cookie?.split(/;\s*/).find((cookie) => cookie.startsWith(`${cookieName}=`));
-    const match = /^wgse_file=(\d{10})\.([A-Za-z0-9_-]{43})$/.exec(grant ?? "");
-    if (!match) return false;
-    const expires = Number(match[1]);
-    return expires >= Math.floor(Date.now() / 1000) &&
-        tokenMatches(match[2], grantSignature(context, pathname, request.headers.host, expires));
+    const fileMatch = routePattern.exec(pathname);
+    const logMatch = logPattern.exec(pathname);
+    if ((!fileMatch && !logMatch) || !/\/(?:view|download)$/.test(pathname)) return false;
+    const rawCookie = extractCookieValue(request, cookieName);
+    if (typeof rawCookie !== "string") return false;
+    const desktopMatch = /^(\d{10})\.([A-Za-z0-9_-]{43})$/.exec(rawCookie);
+    if (desktopMatch) {
+        const expires = Number(desktopMatch[1]);
+        return expires >= Math.floor(Date.now() / 1000) &&
+            tokenMatches(desktopMatch[2], grantSignature(context, pathname, request.headers.host, expires));
+    }
+    const phoneMatch = /^(\d{10})\.([A-Za-z0-9_-]{32})\.([A-Za-z0-9_-]{43})$/.exec(rawCookie);
+    if (!phoneMatch || !fileMatch || !context.phoneAccess) return false;
+    const action = fileMatch[4];
+    if (action !== "view" && action !== "download") return false;
+    const expires = Number(phoneMatch[1]);
+    const sessionId = phoneMatch[2];
+    const suppliedMac = phoneMatch[3];
+    const record = sessionId ? context.phoneAccess.lookupForGrant(sessionId) : undefined;
+    if (!record || !sessionId) return false;
+    const expectedMac = phoneGrantSignature(context, sessionId, record.secret, pathname, request.headers.host, expires);
+    // Validate the HMAC before inspecting revocation/expiry to avoid status oracles.
+    if (!tokenMatches(suppliedMac, expectedMac)) return false;
+    if (record.status === "revoked") throw phoneAuthError("revoked");
+    if (record.status === "expired" || expires < currentEpochSeconds(context)) throw phoneAuthError("expired");
+    if (action === "view" && !record.session.permissions.viewResults) throw phonePermissionError("view");
+    if (action === "download" && !record.session.permissions.downloadResults) throw phonePermissionError("download");
+    context.phoneAccess.touch(sessionId);
+    attachPhoneSession(request, record.session, record.secret);
+    return true;
 }
 
 function grantNavigation(request: IncomingMessage, response: ServerResponse, pathname: string, context: RequestHandlerContext) {
+    const secure = isEncryptedRequest(request) ? "; Secure" : "";
+    const phone = phoneSessionFor(request);
+    const phoneSecret = phoneSecretFor(request);
+    if (phone && phoneSecret) {
+        const nowSeconds = currentEpochSeconds(context);
+        const sessionExpiry = Math.floor(phone.expiresAt / 1000);
+        const expires = Math.min(nowSeconds + grantLifetime, sessionExpiry);
+        if (expires <= nowSeconds) throw phoneAuthError("expired");
+        const maxAge = Math.max(1, expires - nowSeconds);
+        const grant = phoneGrantSignature(context, phone.id, phoneSecret, pathname, request.headers.host, expires);
+        response.setHeader(
+            "set-cookie",
+            `${cookieName}=${expires}.${phone.id}.${grant}; Path=${pathname}; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure}`,
+        );
+        response.setHeader("cache-control", "no-store");
+        json(response, { ok: true });
+        return;
+    }
     const expires = Math.floor(Date.now() / 1000) + grantLifetime;
     const grant = grantSignature(context, pathname, request.headers.host, expires);
     // Top-level navigation cannot carry the API header. Scope the grant to one action and keep it out of the URL.
-    response.setHeader("set-cookie", `${cookieName}=${expires}.${grant}; Path=${pathname}; Max-Age=${grantLifetime}; HttpOnly; SameSite=Strict`);
+    response.setHeader("set-cookie", `${cookieName}=${expires}.${grant}; Path=${pathname}; Max-Age=${grantLifetime}; HttpOnly; SameSite=Strict${secure}`);
     response.setHeader("cache-control", "no-store");
     json(response, { ok: true });
 }
@@ -108,6 +166,11 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
     const native = action === "open" || action === "reveal" || save;
     const prepare = request.method === "POST";
     if (native || logId) requireLocalDesktopRequest(request);
+    const phone = phoneSessionFor(request);
+    if (phone && (action === "view" || action === "download")) {
+        if (action === "view" && !phone.permissions.viewResults) throw phonePermissionError("view");
+        if (action === "download" && !phone.permissions.downloadResults) throw phonePermissionError("download");
+    }
     if ((library && request.method !== "GET") || (native && !prepare) ||
         (!prepare && request.method !== "HEAD" && request.method !== "GET")) throw new HttpError(405, "Method not allowed.");
     const controller = new AbortController();

@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
+import { phonePermissionError, phoneSessionFor } from "../phone-access.js";
 import { isLocalDesktopRequest } from "../request-guard.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
@@ -56,10 +57,17 @@ export async function serveNextJobs(
     const result = nextResultRoute(path, method);
     const reader = /^\/jobs\/[A-Za-z0-9-]+\/(?:report|variants)$/.test(path) && method === "GET";
     const local = isLocalDesktopRequest(request);
+    const phone = phoneSessionFor(request);
     if (context.manifest.id !== "wgs-extract" || !(
         (method === "GET" && (path === "/jobs" || match)) ||
         (method === "DELETE" && match && !action) || result || reader
     )) throw new HttpError(404, "Not found");
+    if (phone && method === "DELETE") {
+        throw new HttpError(403, "This action is not allowed for phone access.", "phone_route_forbidden");
+    }
+    if (phone && !phone.permissions.viewResults && (reader || result?.action === "relatedness")) {
+        throw phonePermissionError("view");
+    }
     if (action === "log") assertLocalResultRequest(request, "Job logs are only available on this computer.");
     if (download && url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
     if (!download && request.url?.split("?", 1)[0] !== url.pathname) throw new HttpError(404, "Not found");
@@ -110,7 +118,8 @@ export async function serveNextJobs(
             if (result) {
                 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 const read = (suffix: string) => fetch(`${base}${suffix}`, { headers, signal, redirect: "error" });
-                const serve = () => serveNextJobResult(result, response, context, read, signal, local);
+                const canView = !phone || phone.permissions.viewResults;
+                const serve = () => serveNextJobResult(result, response, context, read, signal, local, canView);
                 if (address.concurrentJobEvents) await serve();
                 else await oneAtATime(jobServer, serve);
                 return undefined;

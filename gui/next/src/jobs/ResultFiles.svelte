@@ -251,6 +251,7 @@
   .result-file samp,
   .guides samp {
     font-size: 0.92em;
+    overflow-wrap: anywhere;
   }
   .result-file strong {
     color: var(--c-text);

@@ -3,8 +3,7 @@ import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import { json, readJSONBody } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
-import { isNumericLoopback } from "../local-job-server-url.js";
-import { hasLoopbackRequestHost } from "../request-guard.js";
+import { isLocalDesktopRequest } from "../request-guard.js";
 import { requestObject } from "../request-bodies.js";
 import type { RequestHandlerContext } from "./context.js";
 import { guardedRerun, jobRerunRoute } from "./job-rerun.js";
@@ -46,14 +45,10 @@ function isAllowed(method: string, pathname: string) {
     );
 }
 
-function isLoopback(address: string | undefined) {
-    return address !== undefined && isNumericLoopback(address.replace(/^::ffff:/i, ""));
-}
-
 export async function serveJobServerBridge(
     request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
 ) {
-    if (!hasLoopbackRequestHost(request) || !isLoopback(request.socket.remoteAddress) || !isLoopback(request.socket.localAddress)) {
+    if (!isLocalDesktopRequest(request)) {
         throw new HttpError(403, "The desktop job bridge is only available on loopback.", "bad_host");
     }
     const method = request.method ?? "";

@@ -19,7 +19,16 @@
     open?: OpenViewer;
   } = $props();
   const { viewer, phone } = accessText;
-  const { remote } = desktopLocation();
+  const { remote, phone: currentPhone } = desktopLocation();
+  const phoneSession = $derived(currentPhone?.());
+  const phonePermissionsNote = $derived.by(() => {
+    const perms = phoneSession?.permissions;
+    if (!perms) return "";
+    if (perms.viewResults && perms.downloadResults) return phone.canViewAndDownload;
+    if (perms.viewResults) return phone.canViewOnly;
+    if (perms.downloadResults) return phone.canDownloadOnly;
+    return phone.noFileActions;
+  });
   const tracks = $derived(
     [
       ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
@@ -75,7 +84,16 @@
     </header>
     <aside class="notice">
       <Smartphone size={17} aria-hidden="true" />
-      <div><strong>{phone.unavailable}</strong><span>{phone.explanation}</span></div>
+      {#if phoneSession?.paired}
+        <div>
+          <strong>{phone.pairedTitle}</strong>
+          <span>
+            {phoneSession.label ? `${phone.pairedDevice(phoneSession.label)} ` : ""}{phonePermissionsNote}
+          </span>
+        </div>
+      {:else}
+        <div><strong>{phone.unavailable}</strong><span>{phone.explanation}</span></div>
+      {/if}
     </aside>
     <section class="sheet access-notes" aria-labelledby="phone-safeguards">
       <h2 id="phone-safeguards">{phone.safeguards}</h2>

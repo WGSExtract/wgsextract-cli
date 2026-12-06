@@ -213,6 +213,7 @@ button:disabled {
 .top-back span,
 .computer-label {
   display: block;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

@@ -87,6 +87,9 @@ export const text = {
   get remote() {
     return message("next.shell.remote");
   },
+  get pairedPhone() {
+    return message("next.shell.pairedPhone");
+  },
   get connected() {
     return message("next.shell.connected");
   },

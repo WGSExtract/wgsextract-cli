@@ -1,8 +1,9 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { serveBundleFavicon, serveBundleFile } from "../assets.js";
 import { contentType, fileInfo, serveIndex, staticFile } from "../http.js";
 import { distModulePath } from "../paths.js";
+import { extractPhoneToken } from "../phone-access.js";
 import { contentSecurityPolicy } from "../request-guard.js";
 import type { RequestHandlerContext } from "./context.js";
 import { savedAppUI } from "../ui-preference.js";
@@ -41,8 +42,15 @@ export function assetRoutes(context: RequestHandlerContext) {
         "/viewer.css": (response, headOnly) => staticFile(path.join(context.distRoot, "web", "viewer.css"), "text/css; charset=utf-8", response, headOnly),
     };
 
-    return async (url: URL, response: ServerResponse, headOnly: boolean) => {
+    return async (url: URL, request: IncomingMessage, response: ServerResponse, headOnly: boolean) => {
         if (nextIndex && context.manifest?.id === "wgs-extract" && url.pathname === "/next/" && (await fileInfo(nextIndex))?.isFile()) {
+            const phone = extractPhoneToken(request);
+            if (phone.source) {
+                const auth = !phone.invalid && context.phoneAccess ? context.phoneAccess.authenticate(phone.token) : undefined;
+                const state = auth?.ok ? "1" : (auth?.reason ?? "unpaired");
+                await serveIndex(nextIndex, undefined, response, headOnly, undefined, `<meta name="wgse-phone-session" content="${state}">`);
+                return true;
+            }
             await serveIndex(nextIndex, indexToken(context), response, headOnly);
             return true;
         }

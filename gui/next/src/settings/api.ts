@@ -3,6 +3,16 @@ import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
 
 export type Theme = "system" | "light" | "dark";
+
+export function readStoredTheme(): Theme {
+  try {
+    const saved = localStorage.getItem("wgse-next-theme");
+    if (saved === "system" || saved === "light" || saved === "dark") return saved;
+  } catch {
+    /* The system setting works even with storage disabled. */
+  }
+  return "system";
+}
 export const bytesPerMiB = 1024 ** 2;
 export type Mode = "automatic" | "full" | "low" | "off";
 export type Network = {
@@ -10,6 +20,16 @@ export type Network = {
   mode: Mode;
   detectedCost: "constrained" | "unconstrained" | "unknown";
   allowUpdateChecks: boolean;
+};
+export type PhonePermissions = {
+  viewResults: boolean;
+  downloadResults: boolean;
+};
+export type PhoneSessionInfo = {
+  paired: boolean;
+  label?: string;
+  permissions: PhonePermissions;
+  expiresAt?: string;
 };
 export type DesktopSettings = {
   path: string;
@@ -46,6 +66,7 @@ export type DesktopSettings = {
   cliVersion?: string;
   hostName?: string;
   remote?: boolean;
+  phoneSession?: PhoneSessionInfo;
   ui: "classic" | "next";
   colorTheme?: Theme;
   dismissedJobIDs?: string[];
@@ -60,10 +81,29 @@ export function desktopToken() {
   );
 }
 
+export function phoneToken() {
+  return (window as Window & { __WGSE_PHONE_TOKEN__?: string }).__WGSE_PHONE_TOKEN__ ?? "";
+}
+
+export function hasPhoneSession() {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="wgse-phone-session"]')?.content;
+  return Boolean(
+    phoneToken() || (window as Window & { __WGSE_PHONE_SESSION__?: boolean }).__WGSE_PHONE_SESSION__ || meta === "1"
+  );
+}
+
+export function sessionAuthHeaders(): Record<string, string> {
+  const token = desktopToken();
+  if (token) return { "x-gfc-token": token };
+  const phone = phoneToken();
+  if (phone) return { "x-wgse-phone-token": phone };
+  return {};
+}
+
 function headers(revision?: string) {
   return {
     "content-type": "application/json",
-    "x-gfc-token": desktopToken(),
+    ...sessionAuthHeaders(),
     ...(revision !== undefined ? { "x-wgse-workspace-revision": revision } : {}),
   };
 }
