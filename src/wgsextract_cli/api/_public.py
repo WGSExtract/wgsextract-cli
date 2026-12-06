@@ -11,6 +11,7 @@ from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 
 from ._exports.align import *  # noqa: F403
 from ._exports.analyze import *  # noqa: F403
+from ._exports.ancestry import *  # noqa: F403
 from ._exports.bam import *  # noqa: F403
 from ._exports.benchmark import *  # noqa: F403
 from ._exports.cohort import *  # noqa: F403
@@ -18,14 +19,13 @@ from ._exports.deps import *  # noqa: F403
 from ._exports.examples import *  # noqa: F403
 from ._exports.extract import *  # noqa: F403
 from ._exports.fastq import *  # noqa: F403
-from ._exports.genotyping import *  # noqa: F403
+from ._exports.health import *  # noqa: F403
 from ._exports.info import *  # noqa: F403
 from ._exports.lineage import *  # noqa: F403
 from ._exports.lookup import *  # noqa: F403
 from ._exports.methylation import *  # noqa: F403
 from ._exports.microarray import *  # noqa: F403
 from ._exports.mygenomes import *  # noqa: F403
-from ._exports.panel import *  # noqa: F403
 from ._exports.pet import *  # noqa: F403
 from ._exports.qc import *  # noqa: F403
 from ._exports.raw import *  # noqa: F403
@@ -33,7 +33,6 @@ from ._exports.ref import *  # noqa: F403
 from ._exports.repair import *  # noqa: F403
 from ._exports.report import *  # noqa: F403
 from ._exports.sample import *  # noqa: F403
-from ._exports.score import *  # noqa: F403
 from ._exports.sign import *  # noqa: F403
 from ._exports.support import *  # noqa: F403
 from ._exports.vcf import *  # noqa: F403

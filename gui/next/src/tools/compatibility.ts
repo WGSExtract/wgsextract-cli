@@ -14,7 +14,7 @@ const mainRecipes = new Set([
   "vcf/table",
   "report",
   "vcf/trio",
-  "score/pgs",
+  "health/pgs",
   "microarray",
   "vcf/chain-annotate",
   "vcf/gnomad",

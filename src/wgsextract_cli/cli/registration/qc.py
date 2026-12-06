@@ -11,14 +11,11 @@ from wgsextract_cli.api._specs.qc import (
     FastqcParams,
     MultiqcMetricsParams,
     MultiqcParams,
-    QcAncestryParams,
     QcContaminationParams,
-    QcRohParams,
     QcVcfParams,
-    RelateParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import REPO, experimental, tested
+from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (
     _SMALL,
     HOURS,
@@ -53,23 +50,10 @@ CERTIFICATION = {
         "test_qc_commands.py",
         "bcftools QC statistics checked on fixture VCFs.",
     ),
-    "qc relate": tested(
-        _REVIEWED,
-        "test_somalier_relate.py",
-        "Relatedness inputs and output checked on fixture genotypes.",
-    ),
-    "qc ancestry": experimental(
-        _REVIEWED,
-        "Reference-dependent ancestry estimates are not clinical classifications.",
-        f"{REPO}/blob/main/tests/test_qc_ancestry.py",
-    ),
     "qc contamination": tested(
         _REVIEWED,
         "test_contamination.py",
         "Fixture contamination workflow and report checks.",
-    ),
-    "qc roh": tested(
-        _REVIEWED, "test_qc_roh.py", "ROH calls and abstention checked on fixture VCFs."
     ),
     "qc fake-data": tested(
         _REVIEWED,
@@ -84,12 +68,7 @@ NEEDS = {
     "qc multiqc": _n(SECONDS, "multiqc", optional="bcftools fastqc", scale=""),
     "qc multiqc-metrics": _n(SECONDS, scale=""),
     "qc vcf": _n(MINUTES, "bcftools"),
-    "qc relate": _n(
-        MINUTES, "bcftools", "samtools", "somalier", optional="bgzip tabix"
-    ),
-    "qc ancestry": _n(MINUTES, "samtools", optional="bcftools"),
     "qc contamination": _n(MINUTES, "samtools", "verifybamid2", optional="bcftools"),
-    "qc roh": _n(MINUTES, "bcftools", "bgzip", "tabix"),
     "qc fake-data": _n(
         SECONDS,
         "bcftools",
@@ -102,7 +81,6 @@ NEEDS = {
 }
 
 
-cmd_ancestry = command_handler("wgsextract_cli.commands.qc.ancestry", "cmd_ancestry")
 cmd_contamination = command_handler(
     "wgsextract_cli.commands.qc.contamination", "cmd_contamination"
 )
@@ -113,8 +91,6 @@ cmd_multiqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_multiq
 cmd_multiqc_metrics = command_handler(
     "wgsextract_cli.commands.qc.commands", "cmd_multiqc_metrics"
 )
-cmd_relate = command_handler("wgsextract_cli.commands.qc", "cmd_relate")
-cmd_roh = command_handler("wgsextract_cli.commands.qc.roh", "cmd_roh")
 cmd_vcf_qc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_vcf_qc")
 
 
@@ -140,15 +116,12 @@ def register(
             "Write MultiQC custom-content files (wgsextract_*_mqc.json) from result manifests; MultiQC isn't needed.",
         ),
         ("vcf", QcVcfParams, cmd_vcf_qc, CLI_HELP["cmd_vcf-qc"]),
-        ("relate", RelateParams, cmd_relate, CLI_HELP["cmd_qc-relate"]),
-        ("ancestry", QcAncestryParams, cmd_ancestry, CLI_HELP["cmd_qc-ancestry"]),
         (
             "contamination",
             QcContaminationParams,
             cmd_contamination,
             CLI_HELP["cmd_qc-contamination"],
         ),
-        ("roh", QcRohParams, cmd_roh, CLI_HELP["cmd_qc-roh"]),
         ("fake-data", FakeDataParams, cmd_fake_data, CLI_HELP["cmd_fake-data"]),
     )
     for name, cls, func, help_text in commands:

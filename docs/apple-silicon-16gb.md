@@ -65,9 +65,9 @@ Two passes ran every command family:
   Of the 9 that exited non-zero, 7 stopped for the right reason, with a clear
   message:
   - `vcf deepvariant` needs Docker;
-  - `lineage y-haplogroup` and `lineage y-str` find no usable chrY markers in
+  - `lineage y` and `lineage y-str` find no usable chrY markers in
     the fake genome;
-  - `typing str`, `typing hla` and `typing cyp2d6` refuse it because its
+  - `health repeats`, `health hla` and `health cyp2d6` refuse it because its
     scaled reference is neither GRCh37 nor GRCh38;
   - `microarray` needs the hg38-to-hg19 liftover chain from the reference
     library (`ref bootstrap`).
@@ -91,7 +91,7 @@ Two passes ran every command family:
 | `vcf snp`, whole genome, one stream (before) | 849 s | 0.52 GiB |
 | `vcf cnv` | 182 s | 4.46 GiB |
 | `vcf sv` | 47 s | 1.40 GiB |
-| `typing hla` | 161 s | 2.71 GiB |
+| `health hla` | 161 s | 2.71 GiB |
 | `microarray` | 35 s | 1.05 GiB |
 
 The test suite passed on the M1 (5,826 tests in 6 min 21 s).
@@ -203,14 +203,14 @@ process list every 30 s
 | `vcf snp` | 31 min | 0.53 GiB |
 | `vcf indel` | 37 min | 0.30 GiB |
 | `microarray` | 196 s | 1.51 GiB |
-| `lineage mt-haplogroup` | 3 s | 0.23 GiB |
-| `lineage y-haplogroup` | 11 s | 0.59 GiB |
+| `lineage mt` | 3 s | 0.23 GiB |
+| `lineage y` | 11 s | 0.59 GiB |
 | `lineage y-str` (Y-37) | 1 s | 0.12 GiB |
 | `extract mito-fasta` | 5 s | 0.11 GiB |
 | `extract ydna-vcf` | 69 s | 0.11 GiB |
 | `extract unmapped` | 70 s | 0.12 GiB |
-| `typing hla` | 162 s | 3.60 GiB |
-| `typing cyp2d6` | 25 s | 0.58 GiB |
+| `health hla` | 162 s | 3.60 GiB |
+| `health cyp2d6` | 25 s | 0.58 GiB |
 | `report` | under 1 s | 0.13 GiB |
 
 Peak memory is the largest single process. During `realign` all the user's

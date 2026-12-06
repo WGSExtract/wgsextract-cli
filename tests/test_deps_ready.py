@@ -210,7 +210,7 @@ def test_1183_remote_inputs_and_credentials_are_redacted(offline, capsys):
 
 def test_1183_absent_java_blocks_mt_haplogroups(sample, offline, fake_pixi, capsys):
     """Only the host's own programs, none of them Java."""
-    code, details = ready(capsys, "lineage", "mt-haplogroup", "--input", sample.bam)
+    code, details = ready(capsys, "lineage", "mt", "--input", sample.bam)
 
     java = item(details, "tool", "java")
     assert (code, java["status"], java["blocking"]) == (3, "missing", True)

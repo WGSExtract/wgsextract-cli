@@ -272,7 +272,7 @@ download on demand into the configured reference library, not the app bundle.
 The GATK environment also includes the native Windows GKL sidecar described
 below.
 haplocheck 1.3.3 can't load its HTML report template on Windows, so
-`lineage mt-haplogroup --contamination` writes only its text reports there
+`lineage mt --contamination` writes only its text reports there
 and warns `haplocheck_no_html`.
 `deps check` lists what isn't available on Windows (for example Ensembl VEP,
 DeepVariant, Delly and FreeBayes).
@@ -293,7 +293,7 @@ are preserved.
 Commands needing pyBigWig (bigWig-backed `vcf phylop`, `vcf gerp` and their
 reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), DeepVariant, Delly,
 FreeBayes, Cyrius, SMNCopyNumberCaller, T1K, ExpansionHunter, VerifyBamID2
-(`qc contamination`), somalier (`qc relate`) or PacBio tools are not supported
+(`qc contamination`), somalier (`ancestry relate`) or PacBio tools are not supported
 on Windows. They fail
 before processing inputs or creating output folders, naming the unavailable
 tool. PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
@@ -314,10 +314,10 @@ downloads checkpoints, or uploads sample data.
 
 ## PharmCAT on native Windows
 
-`vcf pharmcat` runs natively. The `pharmcat` Pixi environment supplies Python,
+`health pgx` runs natively. The `pharmcat` Pixi environment supplies Python,
 conda-forge's Java 17 and the same Windows Tools bcftools/htslib builds as the
 default environment; PharmCAT itself is its pipeline release, extracted as on
-the other platforms (see `vcf pharmcat`). The CLI runs the pipeline's Python
+the other platforms (see `health pgx`). The CLI runs the pipeline's Python
 script and PharmCAT's `java -jar` through that environment, with no shell
 wrappers, so paths with spaces work. Install the runtime and check it with:
 
@@ -326,7 +326,7 @@ pixi install --locked -e pharmcat
 pixi run wgsextract deps check --tool pharmcat_python
 ```
 
-`typing cyp2d6` and `typing hla` don't run on Windows, so without
+`health cyp2d6` and `health hla` don't run on Windows, so without
 `--outside-call` files made elsewhere the run logs "CYP2D6 not called" and the
 report has no CYP2D6 or HLA-A/HLA-B calls. The
 [PharmCAT parity CI](../.github/workflows/pharmcat_e2e.yml) checks that a GIAB
@@ -534,7 +534,7 @@ user with no tools preinstalled.
   `qc`, `align`, `realign`, `vcf snp`/`indel`/`gatk`/`annotate`/`filter`/`table`,
   `report` and `report-issue`. All behaved as expected, including the documented
   refusals of DeepVariant, FreeBayes and VEP on native Windows. Only
-  `lineage y-haplogroup` and `lineage y-str` failed, as they do on Linux: the
+  `lineage y` and `lineage y-str` failed, as they do on Linux: the
   mini reference's chrY is a 500 kb slice renumbered from position 1, so the
   hg19 positions these tools look up don't line up with it.
 - **Server mode.** `wgsextract serve` answered `/v1/health`, refused requests

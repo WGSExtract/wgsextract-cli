@@ -38,8 +38,8 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "vcf/impute": {"input": _FILE, "ref": _DATA},
     "vcf/regulatory": {"ref": _DATA},
     "vcf/gtex": {"ref": _DATA},
-    "panel/audit": {"research_panel": True},
-    "panel/bed": {"genes": ["BRCA1"]},
+    "health/panel/audit": {"research_panel": True},
+    "health/panel/bed": {"genes": ["BRCA1"]},
     "qc/vcf": {"input": _FILE},
     # The My Genomes library defaults to one in the home folder; add and set
     # each need one thing to do.
@@ -77,8 +77,8 @@ _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
         "phase_blocks": _DATA + r"\phased.blocks.tsv",
     },
     ("vcf/impute", "vcf_input"): {"input": None, "vcf_input": _FILE},
-    ("panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
-    ("panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
+    ("health/panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
+    ("health/panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
     ("ref/recheck", "save_answers"): {"online": True},
 }
 
@@ -141,14 +141,15 @@ _ALIGN_REQUESTS = {
 
 
 _VCF_FILE_OPS = (
-    "annotate", "filter", "table", "to-fasta", "trio", "clinvar", "revel",
-    "phylop", "cadd", "gerp", "gnomad", "spliceai", "alphamissense", "pharmgkb",
-    "pharmcat", "regulatory", "gtex", "chain-annotate",
+    "vcf/annotate", "vcf/filter", "vcf/table", "vcf/to-fasta", "vcf/trio",
+    "vcf/clinvar", "vcf/revel", "vcf/phylop", "vcf/cadd", "vcf/gerp",
+    "vcf/gnomad", "vcf/spliceai", "vcf/alphamissense", "vcf/pharmgkb",
+    "health/pgx", "vcf/regulatory", "vcf/gtex", "vcf/chain-annotate",
 )  # fmt: skip
 _VCF_PATHS = [
-    (f"vcf/{name}", item)
-    for name in _VCF_FILE_OPS
-    for item in find(f"vcf/{name}").fields()
+    (op, item)
+    for op in _VCF_FILE_OPS
+    for item in find(op).fields()
     if item.spec.path and not item.spec.local_only
 ]
 
@@ -218,11 +219,11 @@ _EXAMPLE_PATHS = [
 _TYPING_PATHS = [
     (op, item)
     for op in (
-        "typing/cyp2d6",
-        "typing/hla",
-        "typing/smn",
-        "typing/str",
-        "typing/target-cnv",
+        "health/cyp2d6",
+        "health/hla",
+        "health/smn",
+        "health/repeats",
+        "health/target-cnv",
     )
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file

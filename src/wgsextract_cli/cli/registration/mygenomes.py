@@ -7,6 +7,7 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesAddParams,
     MyGenomesImportParams,
     MyGenomesListParams,
+    MyGenomesMigrateParams,
     MyGenomesRemoveParams,
     MyGenomesScanParams,
     MyGenomesSetParams,
@@ -31,6 +32,12 @@ _SUBCOMMANDS = (
         "Removing files and entries checked.",
     ),
     ("set", MyGenomesSetParams, "run_set", "Entry changes checked."),
+    (
+        "migrate",
+        MyGenomesMigrateParams,
+        "run_migrate",
+        "One-time manifest and job-record migration checked.",
+    ),
 )
 CERTIFICATION = {
     f"mygenomes {name}": tested(_REVIEWED, "test_mygenomes.py", note)

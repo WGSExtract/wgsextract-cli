@@ -1,4 +1,4 @@
-"""Gene presets of ``panel bed``, each with the source its genes come from.
+"""Gene presets of ``health panel bed``, each with the source its genes come from.
 
 Symbols are HGNC's, as in the bundled NCBI RefSeq annotations
 (assets/panel/genes_<build>.tsv.gz); tests check each one resolves in every
@@ -66,7 +66,7 @@ PRESETS: dict[str, Preset] = {
                 "TPMT",
                 "UGT1A1",
                 "VKORC1",
-                # Diplotypes from outside callers (typing cyp2d6, typing hla,
+                # Diplotypes from outside callers (health cyp2d6, health hla,
                 # the mtDNA haplogroup for MT-RNR1).
                 "CYP2D6",
                 "HLA-A",

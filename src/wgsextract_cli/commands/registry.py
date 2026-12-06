@@ -27,7 +27,6 @@ COMMAND_MODULES = tuple(
         name,
         {
             "examples": "example-genome",
-            "genotyping": "typing",
             "pet": "pet-align",
             "report_issue": "report-issue",
             "report_delta": "report-delta",
@@ -44,6 +43,8 @@ COMMAND_MODULES = tuple(
         "microarray",
         "raw",
         "lineage",
+        "ancestry",
+        "health",
         "vcf",
         "cohort",
         "repair",
@@ -57,15 +58,12 @@ COMMAND_MODULES = tuple(
         "analyze",
         "sample",
         "mygenomes",
-        "score",
         "sign",
-        "genotyping",
         "methylation",
         "report",
         "lookup",
         "report_delta",
         "report_issue",
-        "panel",
         "serve",
     )
 )
@@ -161,6 +159,14 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     ),
     CommandTier("help", SETUP, "List every command, or explain one: 'help vcf snp'."),
     CommandTier("bam", ADVANCED, "Sort, index, convert and merge BAM/CRAM files."),
+    CommandTier(
+        "ancestry", ADVANCED, "Admixture, relatedness and runs of homozygosity."
+    ),
+    CommandTier(
+        "health",
+        ADVANCED,
+        "Research-only clinical, PGx, gene and panel analyses.",
+    ),
     CommandTier("qc", ADVANCED, "Read and VCF quality reports; fake test data."),
     CommandTier(
         "fastq", ADVANCED, "Archive and restore FASTQ reads without changing bytes."
@@ -176,11 +182,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "analyze", ADVANCED, "Run several analyses in one go, for one or many genomes."
     ),
     CommandTier(
-        "typing",
-        ADVANCED,
-        "CYP2D6, SMN1/2, HLA and repeat expansions (30x WGS).",
-    ),
-    CommandTier(
         "methylation",
         ADVANCED,
         "5mC/5hmC methylation from Nanopore and PacBio reads.",
@@ -191,17 +192,9 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Nanopore POD5 signal to reads with Dorado (optional).",
     ),
     CommandTier(
-        "panel",
-        ADVANCED,
-        "Gene lists to BED targets; research panel file checks.",
-    ),
-    CommandTier(
         "pet-align", ADVANCED, "Align and call variants for a cat or dog genome."
     ),
     CommandTier("sign", ADVANCED, "Checksum and sign output files; verify them."),
-    CommandTier(
-        "score", ADVANCED, "Research-only polygenic scores from local genotypes."
-    ),
     CommandTier(
         "lookup",
         ADVANCED,
@@ -234,15 +227,12 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "vcf cnv",
         "vcf sv",
         "vcf trio",
-        "vcf callability",
-        "vcf pharmcat",
         "vcf to-fasta",
         "vcf chain-annotate",
         "vcf cadd",
         "vcf gerp",
         "vcf spliceai",
         "vcf alphamissense",
-        "vcf acmg",
         "vcf phylop",
     }
 )
@@ -300,8 +290,8 @@ JOURNEYS: tuple[Journey, ...] = (
         (
             ("info", "check the reference build, file health and coverage"),
             ("microarray", "make 23andMe/AncestryDNA-style files to upload"),
-            ("lineage y-haplogroup", "find the paternal haplogroup"),
-            ("lineage mt-haplogroup", "find the maternal haplogroup"),
+            ("lineage y", "find the paternal haplogroup"),
+            ("lineage mt", "find the maternal haplogroup"),
             *_THEN_VARIANTS,
         ),
     ),

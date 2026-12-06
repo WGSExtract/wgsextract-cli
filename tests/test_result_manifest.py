@@ -500,7 +500,7 @@ def test_cli_non_executable_haplogrep_exits_3(tmp_path):
         "chrM\t73\t.\tA\tG\t50\tPASS\t.\n", encoding="utf-8"
     )  # fmt: skip
     rc, stdout, stderr = run_cli(
-        ["lineage", "mt-haplogroup", "--input", str(vcf)]
+        ["lineage", "mt", "--input", str(vcf)]
         + ["--haplogrep-path", str(haplogrep), "--outdir", str(tmp_path), "--json"]
     )
     assert rc == 3, stderr
@@ -874,7 +874,7 @@ def test_cli_repair_pipe_mode_refuses_json():
 
 
 def test_missing_optional_typing_environment_is_a_missing_dependency(monkeypatch):
-    from wgsextract_cli.commands.genotyping import common
+    from wgsextract_cli.commands.health import common
 
     monkeypatch.setattr(common, "pixi_env_tool", lambda tool: None)
     with pytest.raises(MissingDependencyError):

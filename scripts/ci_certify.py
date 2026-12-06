@@ -364,7 +364,7 @@ def platform_commands(
         if host == "linux-arm64":
             commands.extend(
                 [
-                    [*pixi, "wgsextract", "lineage", "y-haplogroup", "--help"],
+                    [*pixi, "wgsextract", "lineage", "y", "--help"],
                     ["pixi", "run", "-e", "vep", "--no-install", "vep", "--help"],
                 ]
             )

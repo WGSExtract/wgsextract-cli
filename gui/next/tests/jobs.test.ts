@@ -147,10 +147,10 @@ test("#2009: only later, matching successes resolve independent attempts", () =>
   const created = "2026-01-01T04:20:00Z";
   const later = "2026-01-01T04:25:00Z";
   const jobs: Job[] = [
-    { id: "resolved", op: "score/pgs", status: "failed", created, analysis_key: "height" },
-    { id: "different-score", op: "score/pgs", status: "failed", created, analysis_key: "bmi" },
-    { id: "newer-failure", op: "score/pgs", status: "failed", created: later, analysis_key: "height" },
-    { id: "success", op: "score/pgs", status: "succeeded", created: later, analysis_key: "height" },
+    { id: "resolved", op: "health/pgs", status: "failed", created, analysis_key: "height" },
+    { id: "different-score", op: "health/pgs", status: "failed", created, analysis_key: "bmi" },
+    { id: "newer-failure", op: "health/pgs", status: "failed", created: later, analysis_key: "height" },
+    { id: "success", op: "health/pgs", status: "succeeded", created: later, analysis_key: "height" },
     { id: "dismissed", op: "bam/index", status: "failed", created },
     { id: "ancestor", op: "bam/index", status: "failed", created },
     { id: "retry", op: "bam/index", status: "failed", created, rerun_of: "ancestor" },
@@ -238,7 +238,7 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   };
   assert.equal(needsPublicData(cancelledMicroarray), true);
   assert.equal(publicDataHref(cancelledMicroarray), "#references/data");
-  assert.equal(publicDataHref({ op: "score/pgs" }), "#references/data");
+  assert.equal(publicDataHref({ op: "health/pgs" }), "#references/data");
   assert.equal(publicDataHref({ op: "ref/clinvar" }), "#references/data");
   assert.equal(publicDataHref({ op: "ref/library" }), "#references/genomes");
   assert.equal(

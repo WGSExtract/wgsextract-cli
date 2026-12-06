@@ -98,7 +98,7 @@ test("#2009: paired reads and caller modes check the actual offline request", { 
 test("#2009: ordered scores, explicit builds and offline diagnostics are visible", { timeout: 45_000 }, async (t) => {
   const { page, go } = await setup(t, {
     "vcf/chain-annotate": { vcf_input: path, annotations: text },
-    "score/pgs": {
+    "health/pgs": {
       input: path,
       trait: text,
       pgs_id: text,

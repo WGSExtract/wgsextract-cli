@@ -314,7 +314,7 @@ test(
       return route.fulfill({
         json: {
           id: legacy ? "legacy-y" : "recorded-y",
-          op: "lineage/y-haplogroup",
+          op: "lineage/y",
           status: "succeeded",
           result: { metrics: legacy ? { haplogroup: "R-M269", qc_score: 1 } : currentMetrics },
         },
@@ -484,14 +484,14 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   const jobs = [
     {
       id: originalID,
-      op: "score/pgs",
+      op: "health/pgs",
       status: "interrupted",
       created: "2026-01-01T04:20:00Z",
       review_download: true,
     },
     {
       id: "pgs-needs-catalog",
-      op: "score/pgs",
+      op: "health/pgs",
       status: "failed",
       created: "2026-01-01T04:21:00Z",
       rerun_of: originalID,
@@ -499,7 +499,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
       error: {
         code: "public_data_missing",
         message:
-          "Missing public reference data: PGS Catalog metadata for PGS000297. Rerun 'wgsextract score pgs --download'.",
+          "Missing public reference data: PGS Catalog metadata for PGS000297. Rerun 'wgsextract health pgs --download'.",
       },
       inputs: { paths: ["/fixtures/nucleus_dna_download.vcf.gz"], sample_selected: false },
       origin: { surface: "person", people: ["ada"] },
@@ -568,7 +568,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
     if (approval === "fresh-review") {
       jobs.push({
         id: "approved-pgs",
-        op: "score/pgs",
+        op: "health/pgs",
         status: "succeeded",
         created: "2026-01-01T04:26:00Z",
         rerun_of: "pgs-needs-catalog",
@@ -594,7 +594,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
   const banner = page.getByRole("complementary", { name: "Job needs attention" });
   await banner.getByText("Required public data is missing", { exact: true }).waitFor();
-  assert.equal(await banner.getByText(/wgsextract score pgs --download/).isVisible(), false);
+  assert.equal(await banner.getByText(/wgsextract health pgs --download/).isVisible(), false);
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}person-job-recovery-${page.context().browser().browserType().name()}.png` });
   await banner.getByRole("button", { name: "Review download and run again" }).click();
@@ -800,7 +800,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
           saved,
           {
             id: "pair",
-            op: "qc/relate",
+            op: "ancestry/relate",
             status: "succeeded",
             created: saved.created,
             inputs: { paths: [first, second] },
@@ -924,7 +924,7 @@ test(
     }));
     const job = {
       id,
-      op: "qc/relate",
+      op: "ancestry/relate",
       kind: "job",
       status: "succeeded",
       created: "2026-12-05T15:02:00Z",

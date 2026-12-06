@@ -54,14 +54,14 @@ def test_1093_cross_volume_genotyping_reports_do_not_follow_destination_links(
 
     monkeypatch.setattr(os, "replace", cross_volume)
     if command == "hla":
-        api.genotyping.hla(
-            api.TypingHlaParams(
+        api.health.hla(
+            api.HealthHlaParams(
                 input=source, hla_index=setup.index, outdir=output, threads=1
             )
         )
     else:
-        api.genotyping.cyp2d6(
-            api.TypingCyp2d6Params(input=source, outdir=output, threads=1)
+        api.health.cyp2d6(
+            api.HealthCyp2d6Params(input=source, outdir=output, threads=1)
         )
     assert source.read_bytes() == original
     assert destination.is_file() and not destination.is_symlink()

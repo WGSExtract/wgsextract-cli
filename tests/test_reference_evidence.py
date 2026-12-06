@@ -18,7 +18,7 @@ from tests.htslib_helpers import (
 from tests.test_pharmcat import FAKE_PIPELINE
 from tests.test_pharmcat_resources import update_positions
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import pharmcat
+from wgsextract_cli.commands.health import pharmcat
 from wgsextract_cli.core.reference_evidence import (
     INDEX_ROLE,
     ROLE,
@@ -508,7 +508,7 @@ def _seq(ref: str) -> str:
 def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
     woman: tuple[str, str], tmp_path: Path
 ) -> None:
-    """Issue #863: `score pgs` on a variant-only VCF reads the gVCF its caller
+    """Issue #863: `health pgs` on a variant-only VCF reads the gVCF its caller
     published beside it, so a site the reads covered well is homozygous
     reference while a coverage gap or MAPQ-0 stretch stays missing."""
     _, ref = woman
@@ -526,8 +526,8 @@ def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
     )
 
     def score() -> api.Result:
-        return api.score.pgs(
-            api.ScorePgsParams(
+        return api.health.pgs(
+            api.HealthPgsParams(
                 input=tmp_path / "snps.vcf.gz", build="GRCh38", scoring_file=scoring,
                 ref=Path(ref), outdir=tmp_path / "pgs",
             )
@@ -593,8 +593,8 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
     run_command(["samtools", "faidx", str(release / pharmcat.REFERENCE_FASTA)])
 
     def run() -> tuple[dict[int, str], dict[str, str]]:
-        result = api.vcf.pharmcat(
-            api.VcfPharmcatParams(
+        result = api.health.pgx(
+            api.HealthPgxParams(
                 vcf_input=tmp_path / "snps.vcf.gz", pharmcat_dir=release,
                 outdir=tmp_path / "pgx", absent_to_ref=True,
             )

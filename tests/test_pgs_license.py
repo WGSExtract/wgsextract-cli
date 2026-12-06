@@ -61,8 +61,8 @@ def test_864_1165_trait_warns_only_of_restrictive_author_licences(
         )
 
     monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
-    result = api.score.pgs(
-        api.ScorePgsParams(
+    result = api.health.pgs(
+        api.HealthPgsParams(
             input=FIXTURES / "sample.vcf",
             build="GRCh38",
             trait="bmi",

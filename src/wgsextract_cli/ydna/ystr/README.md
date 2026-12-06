@@ -83,9 +83,9 @@ Build gaps:
 
 * hg19 lacks DYS716.
 
-### Why not `typing str` (ExpansionHunter)
+### Why not `health repeats` (ExpansionHunter)
 
-`typing str` runs ExpansionHunter with a catalog of pathogenic expansions. It
+`health repeats` runs ExpansionHunter with a catalog of pathogenic expansions. It
 needs a separate Pixi environment on Linux or macOS. This counter needs only
 samtools, so it runs on every platform, including Windows. It also handles
 compound and multicopy Y-STRs, and per-marker FTDNA/NIST conventions, which

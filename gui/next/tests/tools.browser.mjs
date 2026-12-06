@@ -298,14 +298,16 @@ test(
       { id: "kit", name: "Kit owner", files: [file("chip", "kit.txt", "KIT")] },
     ];
     await page.route(/\/v1\/library(\?|$)/, (route) => route.fulfill({ json: { people, unassigned: [] } }));
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "qc/relate", kind: "job" }] } }));
+    await page.route("**/v1/ops", (route) =>
+      route.fulfill({ json: { ops: [{ op: "ancestry/relate", kind: "job" }] } })
+    );
     let relatednessRuns = 0;
-    await page.route("**/v1/ops/qc/relate", (route) =>
+    await page.route("**/v1/ops/ancestry/relate", (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ status: 202, json: { id: `relatedness-${++relatednessRuns}` } })
         : route.fulfill({
             json: {
-              op: "qc/relate",
+              op: "ancestry/relate",
               kind: "job",
               params: {
                 required: ["inputs"],
@@ -324,7 +326,7 @@ test(
       return route.fulfill({
         json: {
           id,
-          op: "qc/relate",
+          op: "ancestry/relate",
           status: "succeeded",
           result: {
             outputs: [

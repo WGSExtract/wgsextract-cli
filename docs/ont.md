@@ -46,7 +46,7 @@ merged, say) is reported by `info` (the `Platforms` line, `platforms` in the
 manifest's metrics and details, warning `mixed_platforms`). Commands whose
 defaults depend on the platform refuse it unless an option chooses:
 `align`/`realign` (`--platform`), `vcf deepvariant` (`--model-type`, `--ont`
-or `--pacbio`), `vcf sv` (`--caller`, `--ont` or `--pacbio`) and `typing str`
+or `--pacbio`), `vcf sv` (`--caller`, `--ont` or `--pacbio`) and `health repeats`
 (`--caller`); `vcf clair3` calls `PL:ONT` read groups only. Other callers
 (`vcf snp`, `vcf indel`, `vcf phase` and the like) and `methylation pileup`
 warn `mixed_platforms` and carry on. Or split the reads by read group with `samtools split` and process
@@ -829,7 +829,7 @@ wgsextract methylation regions -i sample.cpg.bedmethyl.gz --ref hg38.fa \
   preset; it never lifts coordinates over. The preset runs locally with no
   download and works with both pooled calls and `--partition-hp`.
   It reports methylation for research, not clinical imprinting results or
-  X-inactivation. These intervals are separate from the broader `qc roh`
+  X-inactivation. These intervals are separate from the broader `ancestry roh`
   review regions. HP1 and HP2 do not identify the parent of origin.
 - BED positions are zero-based and half-open. A CpG belongs to a region when
   its reference C is inside, even when its G is outside. Overlapping regions
@@ -960,7 +960,7 @@ LongPhase would take about 40 minutes on 4 cores.
 
 ## Repeat expansions
 
-`typing str` sizes the disease repeats of ExpansionHunter's catalog (HTT,
+`health repeats` sizes the disease repeats of ExpansionHunter's catalog (HTT,
 FMR1, C9ORF72, ... 31 on hg38, 30 on hg19) and puts each allele in
 [STRchive](https://strchive.org)'s normal, intermediate or pathogenic range.
 Nanopore and PacBio reads go to [LongTR](https://github.com/gymrek-lab/LongTR)
@@ -970,7 +970,7 @@ ExpansionHunter, by the reads' platform. `--caller strkit` uses
 
 ```bash
 pixi install -e longtr           # or -e strkit; checked, not installed
-wgsextract typing str --input sample.cram --ref hs38.fa.gz
+wgsextract health repeats --input sample.cram --ref hs38.fa.gz
 ```
 
 - The output contract is the same for every caller: `<stem>.str.tsv` (or
@@ -991,7 +991,7 @@ wgsextract typing str --input sample.cram --ref hs38.fa.gz
   assigned disease range.
 - `--catalog FILE` accepts [portable custom repeat catalogs](str-catalogs.md)
   across both read types.
-- The bundled catalog (`commands/genotyping/str_catalog/`, rebuilt by
+- The bundled catalog (`commands/health/str_catalog/`, rebuilt by
   `scripts/build_str_catalog.py`) uses ExpansionHunter's reference regions,
   so counts are in the units of the STRchive thresholds, with STRchive's
   extra motifs (RFC1's AAGGG, ACAGG, ...). Its sources are pinned by commit
@@ -1048,14 +1048,14 @@ were flagged by their clipped reads, and STRkit sized most of them.
 
 ## Adaptive sampling targets
 
-`panel bed` turns gene names and curated presets into a BED for MinKNOW's
+`health panel bed` turns gene names and curated presets into a BED for MinKNOW's
 adaptive sampling (or any targeted analysis), and `info calculate-coverage --by`
 reports how well a run covered it.
 
 ```bash
-wgsextract panel bed --list-presets
-wgsextract panel bed --preset pharmacogenes --preset hla --ref hg38.fa
-wgsextract panel bed --genes BRCA1,BRCA2 --gene-file my_genes.txt --pad-kb 50
+wgsextract health panel bed --list-presets
+wgsextract health panel bed --preset pharmacogenes --preset hla --ref hg38.fa
+wgsextract health panel bed --genes BRCA1,BRCA2 --gene-file my_genes.txt --pad-kb 50
 wgsextract info calculate-coverage --input run.bam --by panel_pharmacogenes_hla_hg38_pad100kb.bed
 ```
 
@@ -1177,8 +1177,8 @@ about 51x, GRCh38 analysis set), without realigning it:
 | Command | Result on HG002 | Wall time | Peak RSS |
 | --- | --- | --- | --- |
 | `info --detailed` | Oxford Nanopore, male, hg38, 18,778 bp mean read length | 95 s | 0.5 GB |
-| `lineage y-haplogroup` | J-ZS2721, inside J1-M267 and two levels below YFull's J-ZS2729 for HG002 | 3.5 min | 0.8 GB |
-| `lineage mt-haplogroup` | H5a7 (Haplogrep quality 0.95) | 12 s | 0.2 GB |
+| `lineage y` | J-ZS2721, inside J1-M267 and two levels below YFull's J-ZS2729 for HG002 | 3.5 min | 0.8 GB |
+| `lineage mt` | H5a7 (Haplogrep quality 0.95) | 12 s | 0.2 GB |
 | `microarray --formats 23andme_v5`, 2 threads | 638,466 markers, 0.17% no-calls; 99.82% genotype concordance with v4.2.1 at 2.26 M benchmark sites (99.53% where the truth has a variant) | 31 min | 1.7 GB |
 | `vcf sv`, 4 threads | 25,672 SVs; recall 0.758, precision 0.939 against 28,123 v5.0q SVs (table above) | 24 min | 5.6 GB |
 | `methylation --region chr20` | 65.5% of 746,117 CpGs methylated (>= 5 calls) | 43 s | 1.7 GB |

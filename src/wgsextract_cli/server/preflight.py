@@ -200,7 +200,7 @@ def inspect_submission(
         )
     )
     if (
-        name == "qc/relate"
+        name == "ancestry/relate"
         and values.get("require_pair")
         and not any(item["severity"] == "error" for item in diagnostics)
         and not has_relatedness_pair(checked.get("inputs", []), guard)

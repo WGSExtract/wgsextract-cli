@@ -1,4 +1,4 @@
-"""`vcf acmg` (issue 629: opt-in, research-only ACMG classes from fastVEP) with
+"""`health acmg` (issue 629: opt-in, research-only ACMG classes from fastVEP) with
 the real fastVEP and bcftools on a one-gene genome (tests/fixtures/vep_rs).
 The input is `vep run --engine vep-rs` output for that gene
 (tests/fixtures/acmg/in_vep.vcf), and the databases are built by
@@ -20,7 +20,7 @@ import pytest
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools
 from wgsextract_cli import api
-from wgsextract_cli.api.vcf import VcfAcmgParams
+from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.tool_commands import _tool_command_parts
@@ -100,8 +100,8 @@ def _inputs(tmp_path: Path, vcf_text: str | None = None) -> dict[str, Path]:
 
 def _params(
     tmp_path: Path, sa: Path, site_data: str = "auto", out: str = "out", **inputs: Path
-) -> VcfAcmgParams:
-    return VcfAcmgParams(
+) -> HealthAcmgParams:
+    return HealthAcmgParams(
         research_acmg=True,
         sa_dir=sa,
         outdir=tmp_path / out,
@@ -134,7 +134,7 @@ def test_acmg_classes_go_into_the_vep_rs_vcf_with_the_disclaimer(tmp_path):
     run_command(["tabix", "-C", "-p", "vcf", str(vcf)])
     Path(f"{vcf}.csi").rename(old_index)
 
-    result = api.vcf.acmg(_params(tmp_path, _sa_dir(tmp_path), **inputs))
+    result = api.health.acmg(_params(tmp_path, _sa_dir(tmp_path), **inputs))
 
     # #1215: the old alternate index must not shadow the new VCF's index.
     assert not old_index.exists()
@@ -205,7 +205,7 @@ def test_1630_lowercase_alleles_keep_multiallelic_acmg_classes(tmp_path):
     inputs = _inputs(tmp_path, edited)
     sa = _sa_dir(tmp_path)
 
-    result = api.vcf.acmg(_params(tmp_path, sa, **inputs))
+    result = api.health.acmg(_params(tmp_path, sa, **inputs))
 
     (output,) = (o for o in result.outputs if o.role == "annotated_vcf")
     classes = _acmg(Path(output.path))[2500]
@@ -250,7 +250,7 @@ sys.exit(subprocess.call([*{real_tabix!r}, *sys.argv[1:]]))
         env.setenv("PATH", str(fake.parent), prepend=os.pathsep)
         clear_tool_caches()
         try:
-            result = api.vcf.acmg(params, check=False)
+            result = api.health.acmg(params, check=False)
         finally:
             clear_tool_caches()
 
@@ -274,7 +274,7 @@ def test_acmg_falls_back_to_fastveps_transcript_and_counts_it(tmp_path):
     )
     inputs = _inputs(tmp_path, edited)
 
-    api.vcf.acmg(_params(tmp_path, _sa_dir(tmp_path), **inputs))
+    api.health.acmg(_params(tmp_path, _sa_dir(tmp_path), **inputs))
 
     acmg = _acmg(tmp_path / "out" / "acmg_annotated.vcf.gz")
     assert acmg[1017]["ACMG_TRANSCRIPT"] == "ENST00000000001"
@@ -292,7 +292,7 @@ def test_issue_629_packaged_fastvep_classifies_through_cli(
     sa = _sa_dir(tmp_path)
     outdir = tmp_path / "cli-out"
     main(
-        ["vcf", "acmg", "--vcf-input", str(inputs["input"]),
+        ["health", "acmg", "--vcf-input", str(inputs["input"]),
          "--research-acmg", "--ref", str(inputs["ref"]),
          "--gff3", str(inputs["gff3"]), "--sa-dir", str(sa),
          "--outdir", str(outdir), "--threads", "2", "--json"]
@@ -310,7 +310,7 @@ def test_acmg_refuses_without_the_research_opt_in(tmp_path, capsys):
     inputs = _inputs(tmp_path)
     with pytest.raises(SystemExit) as exited:
         main(
-            ["vcf", "acmg", "--vcf-input", str(inputs["input"]),
+            ["health", "acmg", "--vcf-input", str(inputs["input"]),
              "--sa-dir", str(tmp_path), "--outdir", str(tmp_path / "out"), "--json"]
         )  # fmt: skip
     assert exited.value.code == 2
@@ -330,7 +330,7 @@ def test_acmg_refuses_without_the_research_opt_in(tmp_path, capsys):
 def test_acmg_refuses_databases_missing_a_source(tmp_path, sa_args, named):
     sa = _sa_dir(tmp_path, **sa_args)
     params = _params(tmp_path, sa, site_data="library", **_inputs(tmp_path))
-    result = api.vcf.acmg(params, check=False)
+    result = api.health.acmg(params, check=False)
     assert result.exit_code == 1
     assert result.error is not None and named in result.error.message
     assert not (tmp_path / "out" / "acmg_annotated.vcf.gz").exists()
@@ -343,7 +343,7 @@ def test_acmg_refuses_a_vcf_without_vep_annotation(tmp_path):
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t1017\t.\tC\tT\t50\tPASS\t.\n"
     )
     params = _params(tmp_path, tmp_path, **_inputs(tmp_path, plain))
-    result = api.vcf.acmg(params, check=False)
+    result = api.health.acmg(params, check=False)
     assert result.error is not None and "vep run" in result.error.message
 
 
@@ -355,7 +355,7 @@ def test_acmg_reports_fastveps_own_error_when_it_cannot_start(tmp_path):
     params = _params(tmp_path, _sa_dir(tmp_path), **inputs)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
-        result = api.vcf.acmg(params, check=False)
+        result = api.health.acmg(params, check=False)
         gc.collect()
     # #1473: stopping before setup completes must still close both stderr pipes.
     # #1517: collection can also finalize sockets left by other tests in this worker.
@@ -370,10 +370,10 @@ def test_acmg_reports_fastveps_own_error_when_it_cannot_start(tmp_path):
 
 def test_api_acmg_refuses_without_the_opt_in_before_making_the_outdir(tmp_path):
     # Review of #988: the API made the output folder before refusing.
-    params = VcfAcmgParams(
+    params = HealthAcmgParams(
         input=tmp_path / "in.vcf.gz", sa_dir=tmp_path, outdir=tmp_path / "out"
     )
-    result = api.vcf.acmg(params, check=False)
+    result = api.health.acmg(params, check=False)
     assert result.exit_code == 2
     assert result.error is not None and "--research-acmg" in result.error.message
     assert not (tmp_path / "out").exists()
@@ -381,10 +381,10 @@ def test_api_acmg_refuses_without_the_opt_in_before_making_the_outdir(tmp_path):
 
 def test_acmg_declares_the_gff3_folder_fastvep_writes_its_cache_in(tmp_path):
     # Review of #988: two server jobs could write the same transcript cache.
-    given = VcfAcmgParams(gff3=tmp_path / "given" / "genes.gff3")
+    given = HealthAcmgParams(gff3=tmp_path / "given" / "genes.gff3")
     assert tmp_path / "given" in set(given.write_folders())
     settings["acmg_gff3"] = str(tmp_path / "configured" / "genes.gff3")
-    assert tmp_path / "configured" in set(VcfAcmgParams().write_folders())
+    assert tmp_path / "configured" in set(HealthAcmgParams().write_folders())
 
 
 @needs_fastvep
@@ -399,7 +399,7 @@ def test_acmg_refuses_a_chromosome_the_gnomad_database_lacks(tmp_path):
     text += "Y\t2781480\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\n"
     sa = _sa_dir(tmp_path)
     params = _params(tmp_path, sa, site_data="library", **_inputs(tmp_path, text))
-    result = api.vcf.acmg(params, check=False)
+    result = api.health.acmg(params, check=False)
     assert result.exit_code == 1
     assert result.error is not None
     assert "gnomAD database holds nothing of Y" in result.error.message
@@ -418,7 +418,7 @@ def test_acmg_leaves_chrm_unclassified_when_gnomad_lacks_it(tmp_path):
     text += "MT\t7000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"
     sa = _sa_dir(tmp_path)
 
-    result = api.vcf.acmg(_params(tmp_path, sa, **_inputs(tmp_path, text)))
+    result = api.health.acmg(_params(tmp_path, sa, **_inputs(tmp_path, text)))
 
     acmg = _acmg(tmp_path / "out" / "acmg_annotated.vcf.gz")
     assert acmg[7000] == {}
@@ -435,7 +435,7 @@ def test_acmg_refuses_databases_of_another_assembly(tmp_path):
     # Review of #988: a whole GRCh37 set passed, as fastVEP only warns when
     # the databases disagree with each other.
     sa = _sa_dir(tmp_path, assembly="GRCh37")
-    result = api.vcf.acmg(_params(tmp_path, sa, **_inputs(tmp_path)), check=False)
+    result = api.health.acmg(_params(tmp_path, sa, **_inputs(tmp_path)), check=False)
     assert result.exit_code == 1
     assert result.error is not None
     assert "gnomad.osa2 is built for GRCh37" in result.error.message
@@ -456,7 +456,7 @@ def test_acmg_refuses_to_overwrite_an_input_named_like_its_output(
     inputs["input"].rename(named)
     Path(f"{inputs['input']}.tbi").rename(f"{named}.tbi")
     before = named.read_bytes()
-    params = VcfAcmgParams(
+    params = HealthAcmgParams(
         research_acmg=True,
         sa_dir=_sa_dir(tmp_path),
         input=named,
@@ -464,7 +464,7 @@ def test_acmg_refuses_to_overwrite_an_input_named_like_its_output(
         gff3=inputs["gff3"],
         outdir=destination if explicit_outdir else None,
     )
-    result = api.vcf.acmg(params, check=False)
+    result = api.health.acmg(params, check=False)
     assert result.error is not None and "would overwrite" in result.error.message
     assert named.read_bytes() == before
 
@@ -477,8 +477,8 @@ def test_1087_acmg_default_output_preserves_same_named_lab_input(tmp_path):
     Path(f"{inputs['input']}.tbi").rename(f"{named}.tbi")
     before = named.read_bytes()
 
-    result = api.vcf.acmg(
-        VcfAcmgParams(
+    result = api.health.acmg(
+        HealthAcmgParams(
             research_acmg=True,
             sa_dir=_sa_dir(tmp_path),
             input=named,
@@ -500,7 +500,7 @@ def test_acmg_replaces_the_classes_of_an_earlier_run(tmp_path):
     first = tmp_path / "first"
     first.mkdir()
     sa = _sa_dir(first)
-    api.vcf.acmg(_params(first, sa, **_inputs(first)))
+    api.health.acmg(_params(first, sa, **_inputs(first)))
     with gzip.open(
         first / "out" / "acmg_annotated.vcf.gz", "rt", encoding="utf-8"
     ) as f:
@@ -508,7 +508,7 @@ def test_acmg_replaces_the_classes_of_an_earlier_run(tmp_path):
     # A stale call on a reference-only record, which fastVEP leaves unclassified.
     text += "1\t2900\t.\tA\t.\t50\tPASS\tACMG_CLASS=P;ACMG_TRANSCRIPT=OLD\tGT\t0/0\n"
 
-    api.vcf.acmg(_params(tmp_path, sa, **_inputs(tmp_path, text)))
+    api.health.acmg(_params(tmp_path, sa, **_inputs(tmp_path, text)))
 
     with gzip.open(
         tmp_path / "out" / "acmg_annotated.vcf.gz", "rt", encoding="utf-8"
@@ -528,7 +528,7 @@ def test_acmg_summary_counts_repeatmasker_and_bp3_when_loaded(tmp_path):
     # Review of #988: a loaded RepeatMasker track was reported unused, BP3
     # never evaluated, and the .osi left out of the database inventory.
     sa = _sa_dir(tmp_path, repeatmasker=True)
-    api.vcf.acmg(_params(tmp_path, sa, **_inputs(tmp_path)))
+    api.health.acmg(_params(tmp_path, sa, **_inputs(tmp_path)))
     summary = json.loads(
         (tmp_path / "out" / "acmg_summary.json").read_text(encoding="utf-8")
     )
@@ -559,7 +559,9 @@ def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
     plain = tmp_path / "latin1.vcf"
     plain.write_bytes(header.encode() + body)
     inputs["input"] = Path(bgzip_index(plain))
-    result = api.vcf.acmg(_params(tmp_path, _sa_dir(tmp_path), **inputs), check=False)
+    result = api.health.acmg(
+        _params(tmp_path, _sa_dir(tmp_path), **inputs), check=False
+    )
     assert result.error is not None
     assert result.error.message.startswith("fastVEP failed: ")
     assert "UTF-8" in result.error.message

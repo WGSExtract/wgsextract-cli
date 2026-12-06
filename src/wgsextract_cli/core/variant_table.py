@@ -12,10 +12,10 @@ values. The annotations come from the INFO fields our own commands write:
   gnomAD ones, and 1000 Genomes values never fill ``gnomad_af``.
 - ``CLNSIG``/``CLNDN`` (`vcf clinvar`), ``GNOMAD_AF`` (`vcf gnomad`),
   ``PHARMGKB`` (`vcf pharmgkb`) and ``WGSE_CONF``/``WGSE_CONF_REASONS`` (depth-aware
-  confidence labels, `vcf clinvar`/`vcf gnomad`/`vcf pharmcat`).
+  confidence labels, `vcf clinvar`/`vcf gnomad`/`health pgx`).
 - ``SV_AF``/``SV_FREQ`` (`vcf sv-freq`): structural variants' population
   frequency and class (common, low, rare or novel).
-- ``ACMG_CLASS``/``ACMG_CRITERIA``/``ACMG_TRANSCRIPT`` (`vcf acmg`): fastVEP's
+- ``ACMG_CLASS``/``ACMG_CRITERIA``/``ACMG_TRANSCRIPT`` (`health acmg`): fastVEP's
   automated ACMG/AMP class, research only (core/acmg.py).
 
 An annotation the VCF lacks leaves its column empty. Records are parsed one at
@@ -190,7 +190,7 @@ PANEL_AUDIT_COLUMNS: tuple[Column, ...] = (
         "acmg_class",
         TEXT,
         "Research only, not a diagnosis: fastVEP's automated ACMG/AMP class "
-        "(P, LP, VUS, LB or B; INFO/ACMG_CLASS, `vcf acmg`).",
+        "(P, LP, VUS, LB or B; INFO/ACMG_CLASS, `health acmg`).",
     ),
     Column(
         "acmg_criteria",

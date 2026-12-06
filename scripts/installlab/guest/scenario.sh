@@ -202,7 +202,7 @@ fi
 step update_kept_data cat "$INSTALL_DIR/app/reference/lab-marker"
 # The marker is the lab's own fixture, not something the uninstaller should delete.
 rm -f "$INSTALL_DIR/app/reference/lab-marker"
-step post_update_mt "$WGSE" lineage mt-haplogroup --download --input "$DATA/HG00096.hg19-mini.bam" \
+step post_update_mt "$WGSE" lineage mt --download --input "$DATA/HG00096.hg19-mini.bam" \
     --ref "$DATA/hg19-mini.fa.gz" --outdir "$R/post_update_mt"
 # The workload's library is configured; drop the tree it downloaded into the
 # evidence again (a cache, with this user's private lock), as workload.sh does.

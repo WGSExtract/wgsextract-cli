@@ -88,9 +88,9 @@ def operation_label(op: str) -> str:
     labels = {
         "info/coverage-sample": "Quick coverage estimate",
         "info/calculate-coverage": "Full coverage",
-        "qc/relate": "Relatedness",
-        "lineage/y-haplogroup": "Y haplogroup",
-        "lineage/mt-haplogroup": "mtDNA haplogroup",
+        "ancestry/relate": "Relatedness",
+        "lineage/y": "Y haplogroup",
+        "lineage/mt": "mtDNA haplogroup",
         "microarray": "DNA-test export",
         "bam/sort": "Sort alignment",
         "bam/index": "Index alignment",

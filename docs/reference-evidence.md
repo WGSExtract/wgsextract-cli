@@ -245,14 +245,14 @@ unchanged since (same recorded fingerprint; a manifest without fingerprints
 isn't trusted), the gVCF indexed. A server job follows only manifests and
 files inside the folders it allows. Without one, the command works as before.
 
-- `score pgs` counts a scoring site the VCF doesn't list as homozygous
+- `health pgs` counts a scoring site the VCF doesn't list as homozygous
   reference only where the gVCF calls it `callable_reference` (an indexed
   `--ref` checks the alleles). Anywhere else the site stays missing, counted
   under its state's name in `match_counts`; `details.reference_evidence`
   names the gVCF and counts the scored sites in each state. A gVCF given as
   the input itself is read the same way, its explicit `0/0` records
   included. See [pgs.md](pgs.md#inputs-and-matching).
-- `vcf pharmcat` gives a PharmCAT definition the VCF doesn't list a
+- `health pgx` gives a PharmCAT definition the VCF doesn't list a
   reference genotype only where every base of it is `callable_reference`
   with one ploidy; otherwise it is passed as a no-call (so `--absent-to-ref`
   can't make it reference) with the state as its `PGX_STATE`. See
@@ -270,12 +270,12 @@ files inside the folders it allows. Without one, the command works as before.
   `reference_evidence_unassessed_sites` warning. A site's state is
   `callable_reference` only when every base of it is. See
   [variant-confidence.md](variant-confidence.md#reference-evidence-at-the-sites-checked).
-- `vcf callability` classifies every base of a gene list's coding exons and
+- `health callability` classifies every base of a gene list's coding exons and
   calls an exon callable only when every base is `callable_reference` or a
   call, outside known short-read limitations; the report then tells genes
   with nothing reported from genes it could not read. See
   [exon-callability.md](exon-callability.md).
-- The ancestry projection (`qc ancestry` on a VCF, and `score pgs`'s PCA
+- The ancestry projection (`ancestry admixture` on a VCF, and `health pgs`'s PCA
   projection) fills an ancestry site the VCF doesn't list as hom-ref only
   where the gVCF calls it `callable_reference`, instead of assuming every
   missing site of a whole-genome variants-only VCF is reference. A
@@ -286,7 +286,7 @@ files inside the folders it allows. Without one, the command works as before.
   [ancestry.md](ancestry.md#inputs).
 
 Measured on HG002 chr20 (35x Illumina), with PGS000018 (CAD, 1.75 million
-sites, about 44,000 on chr20): `score pgs` matched 12,723 sites from the
+sites, about 44,000 on chr20): `health pgs` matched 12,723 sites from the
 variant VCF alone and 44,307 with bcftools' gVCF (31,584 more callable
 reference sites; 10 low-quality), 44,185 with DeepVariant's (31,475 more; 56
 low-quality, 31 filtered, 36 no-call, 12 uncovered). Inside GIAB v4.2.1's

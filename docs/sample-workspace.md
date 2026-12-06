@@ -150,14 +150,14 @@ at = "2026-11-04T22:31:02+00:00"
 
 | Fact | Detected by | Used by |
 | :--- | :--- | :--- |
-| `sex` | `info --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y-haplogroup`, `extract ydna`, chrX/chrY ploidy in `vcf snp`/`indel`, `microarray` and `vep`, `typing str`, `vcf trio` (proband) |
+| `sex` | `info --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y`, `extract ydna`, chrX/chrY ploidy in `vcf snp`/`indel`, `microarray` and `vep`, `health repeats`, `vcf trio` (proband) |
 | `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `vcf snp`, `vcf deepvariant`, `vcf sv`, `methylation`, `align` |
 | `build` | header contig MD5s or lengths | reference resolution for every command |
 | `target_depths` | `info --detailed`, else a read count on first use | the low-depth warning of `vcf snp`/`indel`, `microarray` and `lineage` |
 | `read_length`, `mean_coverage` | `info` | `target_depths`; shown by `sample show` |
-| `somalier_sex` | `qc relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
-| `superpopulation` | `qc relate` with `ref somalier --install` | shown by `sample show` |
-| `ancestry` | `qc ancestry` (K=7 reference proportions of at least 0.5%) | the personal report; shown by `sample show` |
+| `somalier_sex` | `ancestry relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
+| `superpopulation` | `ancestry relate` with `ref somalier --install` | shown by `sample show` |
+| `ancestry` | `ancestry admixture` (K=7 reference proportions of at least 0.5%) | the personal report; shown by `sample show` |
 | `contamination` | `qc contamination` (VerifyBamID2 FREEMIX) | the contamination warning of `vcf snp`/`indel`, `microarray` and `lineage`; confidence labels of rare and clinical findings in the genome folder; the personal report |
 
 ### Sex evidence and Unknown ploidy
@@ -214,7 +214,7 @@ sex-independent custom ploidy file. Autosomal-only regions and sex-independent
 ploidy need no sex scan.
 For whole-file calls, the alignment's header supplies the called contigs.
 Autosomal-only trio calls likewise do not require a proband sex.
-`typing str` likewise refuses Unknown sex-dependent repeat ploidy; its
+`health repeats` likewise refuses Unknown sex-dependent repeat ploidy; its
 run-specific `--sex male|female` option is an explicit declaration.
 
 ## Commands

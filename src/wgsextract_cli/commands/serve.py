@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 
 
 MCP_TRANSPORTS = ("stdio", "http")
+# Brief retry for state/server/jobs/owner.guard so startup tolerates a
+# concurrent CLI migration finishing its short jobs-folder pass.
+_OWNER_LOCK_RETRY_SECONDS = 2.0
 
 
 def _explicit_roots(extra: Iterable[str]) -> list[Path]:
@@ -198,8 +201,20 @@ def _run(args: argparse.Namespace) -> None:
         if transport
         else state / "jobs"
     )
+    from wgsextract_cli.core.command_migration import ensure_migrated
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.network_policy import network_mode
+
+    # Read-only MCP sessions must not write to disk (see docs/server.md).
+    if not (transport and not args.allow_jobs):
+        try:
+            ensure_migrated(extra_roots=explicit_roots)
+        except Exception as exc:
+            logging.warning(
+                "Command-name migration failed; continuing startup "
+                "(run 'wgsextract mygenomes migrate' to retry): %s",
+                exc,
+            )
 
     discovery = state / ("mcp.json" if transport == "http" else "server.json")
     manager = JobManager(
@@ -222,6 +237,7 @@ def _run(args: argparse.Namespace) -> None:
         remove_discovery=partial(_remove_discovery, discovery)
         if transport != "stdio"
         else None,
+        owner_lock_timeout=0.0 if transport else _OWNER_LOCK_RETRY_SECONDS,
     )
     try:
         if transport == "stdio":

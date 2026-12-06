@@ -51,17 +51,17 @@ const alignmentInputs = new Set([
   "methylation/pileup",
   "qc/contamination",
   "repair/ftdna-bam",
-  "typing/cyp2d6",
-  "typing/hla",
-  "typing/smn",
-  "typing/str",
+  "health/cyp2d6",
+  "health/hla",
+  "health/smn",
+  "health/repeats",
 ]);
 const variantInputs = new Set([
-  "vcf/acmg",
+  "health/acmg",
   "vcf/alphamissense",
   "vcf/annotate",
   "vcf/cadd",
-  "vcf/callability",
+  "health/callability",
   "vcf/chain-annotate",
   "vcf/clinvar",
   "vcf/filter",
@@ -71,7 +71,7 @@ const variantInputs = new Set([
   "vcf/index",
   "vcf/info",
   "vcf/merge",
-  "vcf/pharmcat",
+  "health/pgx",
   "vcf/pharmgkb",
   "vcf/phylop",
   "vcf/revel",
@@ -85,14 +85,14 @@ const variantInputs = new Set([
   "vcf/variantqc",
   "qc/vcf",
   "repair/ftdna-vcf",
-  "score/pgs",
+  "health/pgs",
 ]);
 const mixedInputs = new Set([
-  "lineage/mt-haplogroup",
-  "lineage/y-haplogroup",
+  "lineage/mt",
+  "lineage/y",
   "lineage/y-private",
   "microarray",
-  "qc/relate",
+  "ancestry/relate",
   "raw/to-fasta",
   "report",
   "vep/run",
@@ -113,11 +113,11 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...reads];
   if (field !== "input" && field !== "inputs") return [];
   if (alignmentInputs.has(op)) return alignment;
-  if (op === "lineage/mt-haplogroup") return [...alignment, "VCF", "GVCF"];
+  if (op === "lineage/mt") return [...alignment, "VCF", "GVCF"];
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit];
-  if (op === "qc/ancestry") return [...alignmentOrVariants, ...kit];
+  if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
   if (["fastq/info", "fastq/merge", "fastq/split"].includes(op)) return reads;

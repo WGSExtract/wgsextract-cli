@@ -10,7 +10,7 @@ import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
-const relate = sourceRule("qc/relate", { properties: { inputs: paths } });
+const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
 const exampleFile = (name: string, tag: string, readiness?: GenomeFile["readiness"]): GenomeFile => ({
   id: name,
   name,
@@ -307,8 +307,8 @@ test("#2009: score source modes follow live fields and order can change without 
     pgs_id: { type: "string" },
     pgs_ids: { type: "array", items: { type: "string" } },
   };
-  assert.equal(recipeMode("score/pgs", { properties: { trait: properties.trait } }), undefined);
-  const mode = recipeMode("score/pgs", { properties });
+  assert.equal(recipeMode("health/pgs", { properties: { trait: properties.trait } }), undefined);
+  const mode = recipeMode("health/pgs", { properties });
   assert.ok(mode);
   assert.equal(activeMode(mode.options, { pgs_id: "PGS000018" }), "pgs_id");
   const ordered = moveValue(["PGS000018", "PGS000002"], 1, -1);

@@ -153,9 +153,7 @@ def medication_review(
 ) -> ReportMedicationReviewDocument:
     """The ``medication_review`` section; ``ctx.pgx_genes`` must already hold
     the pharmacogenomics section's gene results."""
-    pharmcat = ctx.latest_vcf(
-        lambda s: s.command == "vcf pharmcat" and s.status == "ok"
-    )
+    pharmcat = ctx.latest_vcf(lambda s: s.command == "health pgx" and s.status == "ok")
     files = (
         ctx.rel(pharmcat.output("pharmcat_phenotypes")) if pharmcat else None,
         ctx.rel(pharmcat.manifest) if pharmcat else None,
@@ -203,7 +201,7 @@ def medication_review(
         section["missing"].append(
             ReportMissingDocument(
                 what="PharmCAT phenotypes, which the medication review rests on",
-                command=ctx.command_for("vcf pharmcat", ctx.vcf, "vcf.gz"),
+                command=ctx.command_for("health pgx", ctx.vcf, "vcf.gz"),
             )
         )
 
@@ -362,14 +360,14 @@ def _evaluate(
     if missing:
         advisory.status = "not_assessed"
         hint = (
-            " with --outside-call from typing cyp2d6"
+            " with --outside-call from health cyp2d6"
             if "CYP2D6" in missing
-            else " with --outside-call from typing hla"
+            else " with --outside-call from health hla"
             if any(g.startswith("HLA-") for g in missing)
             else ""
         )
         advisory.notes.append(
-            f"No {', '.join(missing)} result: run vcf pharmcat on this sample{hint}."
+            f"No {', '.join(missing)} result: run health pgx on this sample{hint}."
         )
         return advisory
     advisory.notes = [

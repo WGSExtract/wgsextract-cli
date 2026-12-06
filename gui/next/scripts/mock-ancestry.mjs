@@ -16,11 +16,11 @@ const genome = {
 export function guidedAncestryBody(route, body) {
   if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.input !== "string") return body;
   let metrics;
-  if (route === "/v1/ops/qc/ancestry") {
+  if (route === "/v1/ops/ancestry/admixture") {
     metrics = /\.(?:bam|cram|bcf|vcf(?:\.(?:gz|bgz))?)$/i.test(body.input) ? genome : kit;
-  } else if (route === "/v1/ops/lineage/y-haplogroup") {
+  } else if (route === "/v1/ops/lineage/y") {
     metrics = { haplogroup: "R1b1", qc_score: 0.98 };
-  } else if (route === "/v1/ops/lineage/mt-haplogroup") {
+  } else if (route === "/v1/ops/lineage/mt") {
     metrics = { haplogroup: "H1", haplogroup_quality: 0.93 };
   } else {
     return body;

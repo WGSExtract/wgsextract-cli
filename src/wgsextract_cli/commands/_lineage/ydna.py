@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.lineage import YHaplogroupParams
+from wgsextract_cli.api._specs.lineage import LineageYParams
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
@@ -126,8 +126,8 @@ def _yleaf_build(build: str | None) -> str:
     return "hg38"
 
 
-def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> None:
-    """``lineage y-haplogroup``; ``tree_links`` prints tree links (CLI only)."""
+def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> None:
+    """``lineage y``; ``tree_links`` prints tree links (CLI only)."""
     from wgsextract_cli.ydna.yleaf_native.analysis import CREDIT, analyze
     from wgsextract_cli.ydna.yleaf_native.custom_trees import check_tree_id, file_tree
     from wgsextract_cli.ydna.yleaf_native.trees import (
@@ -299,4 +299,4 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     human_output("-" * 30 + "\n")
 
 
-cmd_ydna = cli_handler(YHaplogroupParams, run_y_haplogroup, tree_links="tree_links")
+cmd_ydna = cli_handler(LineageYParams, run_y_haplogroup, tree_links="tree_links")

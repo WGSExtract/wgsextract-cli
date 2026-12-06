@@ -1,4 +1,4 @@
-"""The normalized ``typing paraphase`` output, separate from upstream JSON."""
+"""The normalized ``health paralogs`` output, separate from upstream JSON."""
 
 from typing import Annotated, Literal, TypedDict
 

@@ -1,5 +1,5 @@
 """Reading a bgzipped, tabix-indexed VCF at a list of sites only (issue 629:
-per-run gnomAD and SpliceAI for `vcf acmg`), from a local server standing in
+per-run gnomAD and SpliceAI for `health acmg`), from a local server standing in
 for gnomAD's bucket (the network is the boundary) or a local file. The VCF is
 made with the real bgzip and tabix: two contigs over many 16 kb windows and
 BGZF blocks, with records dense in places and sparse in others."""

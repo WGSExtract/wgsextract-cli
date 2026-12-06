@@ -4,7 +4,7 @@ VEP's CSQ, SnpEff's ANN, SpliceAI's and fastVEP's pipe-delimited INFO fields
 list entries for every ALT of a record, each naming its allele. VEP spells
 indel alleles without their padding base; a record split from a multi-allelic
 one (``bcftools norm -m-``) may keep every original allele's entries. These
-functions pick one ALT's entries for `vcf table` and `vcf acmg`.
+functions pick one ALT's entries for `vcf table` and `health acmg`.
 """
 
 from __future__ import annotations

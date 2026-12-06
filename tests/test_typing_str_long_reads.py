@@ -1,4 +1,4 @@
-"""`typing str` on Nanopore and PacBio reads (#615): real LongTR and samtools
+"""`health repeats` on Nanopore and PacBio reads (#615): real LongTR and samtools
 on a small GRCh38-headed genome with an HTT-like CAG repeat."""
 
 import gzip
@@ -14,9 +14,9 @@ from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_
 from tests.test_genotyping_commands import FAKE_EH, HG38, bam, fake_tools, pair
 from tests.test_genotyping_commands import eh as eh
 from wgsextract_cli import api
-from wgsextract_cli.commands.genotyping import long_read_repeats, repeats
-from wgsextract_cli.commands.genotyping.common import Alignment
-from wgsextract_cli.commands.genotyping.repeats import THRESHOLDS
+from wgsextract_cli.commands.health import long_read_repeats, repeats
+from wgsextract_cli.commands.health.common import Alignment
+from wgsextract_cli.commands.health.repeats import THRESHOLDS
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
 from wgsextract_cli.core.utils import UsageError
 
@@ -76,8 +76,8 @@ def catalog(tmp_path):
 
 
 def _run(bam, ref, catalog, outdir, **extra):
-    return api.genotyping.repeats(
-        api.TypingStrParams(
+    return api.health.repeats(
+        api.HealthRepeatsParams(
             input=bam, ref=ref, catalog=catalog, outdir=outdir, sex="female",
             threads=2, **extra,
         )
@@ -138,8 +138,8 @@ def test_1888_longtr_genotypes_the_same_portable_x_locus(tmp_path, sex, copies):
         [_read(f"n{i}", 20).replace("\tchr4\t", "\tX\t") for i in range(15)],
         contigs={"1": CONTIGS["chr1"], "X": len(GENOME)},
     )
-    result = api.genotyping.repeats(
-        api.TypingStrParams(
+    result = api.health.repeats(
+        api.HealthRepeatsParams(
             input=bam, ref=ref, catalog=catalog, outdir=tmp_path / "out",
             sex=sex, threads=1,
         )
@@ -199,8 +199,8 @@ pathlib.Path({str(received)!r}).write_bytes(pathlib.Path(opt("--variant-catalog"
         pair("p", chrom, 1000),
         contigs={chrom: HG38["chrX"], "1" if chrom == "X" else "chr1": HG38["chr1"]},
     )
-    result = api.genotyping.repeats(
-        api.TypingStrParams(
+    result = api.health.repeats(
+        api.HealthRepeatsParams(
             input=Path(sample), ref=eh.ref, catalog=catalog, loci="my_repeat",
             outdir=tmp_path / "out", threads=1, sex=sex, x_copies=declared_copies,
         )
@@ -251,8 +251,8 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
 """},
     )  # fmt: skip
     sample = bam(tmp_path / "s.bam", pair("p", "chrX", 1000))
-    result = api.genotyping.repeats(
-        api.TypingStrParams(
+    result = api.health.repeats(
+        api.HealthRepeatsParams(
             input=Path(sample), ref=eh.ref, catalog=catalog, caller="strkit",
             outdir=tmp_path / "out", threads=1, sex="male", x_copies=2,
             catalog_format="longtr" if source == "longtr" else None,
@@ -349,8 +349,8 @@ def test_a_comma_in_the_name_and_catalog_comments_are_handled(tmp_path, ref):
 def test_a_bad_catalog_fails_before_sex_inference(tmp_path, ref, caplog):
     bam = _sample(tmp_path, [_read("r", 20)])
     with pytest.raises(api.CommandFailed, match="Repeat catalog not found"):
-        api.genotyping.repeats(
-            api.TypingStrParams(input=bam, ref=ref, catalog=tmp_path / "none.bed",
+        api.health.repeats(
+            api.HealthRepeatsParams(input=bam, ref=ref, catalog=tmp_path / "none.bed",
                                 outdir=tmp_path / "out", caller="longtr")
         )  # fmt: skip
     assert "Sample sex" not in caplog.text
@@ -374,7 +374,7 @@ def test_a_caller_for_the_other_read_type_is_a_usage_error(
 ):
     bam = _sample(tmp_path, [_read("r", 20)], platform=platform)
     with pytest.raises(UsageError, match=advice):
-        run_wgsextract("typing", "str", "-i", str(bam), "--ref", str(ref),
+        run_wgsextract("health", "repeats", "-i", str(bam), "--ref", str(ref),
                        "--catalog", str(catalog), "--caller", caller)  # fmt: skip
     assert not list((tmp_path / "in dir").glob("s.str.*"))
 
@@ -384,11 +384,11 @@ def test_mixed_platform_reads_need_an_explicit_caller(tmp_path, ref, catalog):
     mixed = "ONT\n@RG\tID:ill\tSM:s\tLB:s\tPL:ILLUMINA"
     bam = _sample(tmp_path, [_read("r", 20)], platform=mixed)
     with pytest.raises(UsageError, match="--caller") as error:
-        run_wgsextract("typing", "str", "-i", str(bam), "--ref", str(ref),
+        run_wgsextract("health", "repeats", "-i", str(bam), "--ref", str(ref),
                        "--catalog", str(catalog))  # fmt: skip
     assert "illumina, ont" in str(error.value)
-    result = api.genotyping.repeats(
-        api.TypingStrParams(
+    result = api.health.repeats(
+        api.HealthRepeatsParams(
             input=bam, ref=ref, catalog=catalog, outdir=tmp_path / "out",
             sex="female", caller="expansionhunter",
         ),
@@ -397,14 +397,14 @@ def test_mixed_platform_reads_need_an_explicit_caller(tmp_path, ref, catalog):
     assert result.error is None or "platforms" not in result.error.message
 
 
-CATALOGS = files("wgsextract_cli.commands.genotyping").joinpath("str_catalog")
+CATALOGS = files("wgsextract_cli.commands.health").joinpath("str_catalog")
 
 
 @pytest.mark.parametrize("build", ["hg38", "hg19"])
 @pytest.mark.parametrize("caller", ["longtr", "strkit"])
 def test_bundled_catalogs_hold_every_disease_repeat_their_build_has(build, caller):
     """Only hg19 lacks a repeat: NOTCH2NLC, which GRCh37 doesn't hold (#643
-    review); `typing str` reports it as unavailable."""
+    review); `health repeats` reports it as unavailable."""
     text = CATALOGS.joinpath(f"{build}.{caller}.bed").read_text(encoding="utf-8")
     assert text.startswith("# Modified by WGS Extract")
     alignment = Alignment("sample.bam", CONTIGS, build, True, None, "sample", ".", "1")

@@ -35,12 +35,12 @@ The CLI is built on this layer: each migrated command's options are generated
 from its Params fields, so the API and ``--help`` cannot drift.
 
 Stability: the names exported here and the group modules (``api.extract``,
-``api.info``, ``api.bam``, ``api.qc``, ``api.align``, ``api.vcf``,
-``api.lineage``, ``api.methylation``, ``api.microarray``, ``api.panel``, ``api.raw``, ``api.ref``,
-``api.repair``, ``api.genotyping``, ``api.report``, ``api.lookup``, ``api.sample``,
-``api.mygenomes``,
-``api.support``, ``api.pet``, ``api.analyze``, ``api.sign``, ``api.deps``,
-``api.examples``, ``api.vep``, ``api.benchmark``, ``api.score``, ``api.fastq``) follow
+``api.info``, ``api.bam``, ``api.qc``, ``api.ancestry``, ``api.health``,
+``api.align``, ``api.vcf``, ``api.lineage``, ``api.methylation``,
+``api.microarray``, ``api.raw``, ``api.ref``, ``api.repair``, ``api.report``,
+``api.lookup``, ``api.sample``, ``api.mygenomes``, ``api.support``,
+``api.pet``, ``api.analyze``, ``api.sign``, ``api.deps``, ``api.examples``,
+``api.vep``, ``api.benchmark``, ``api.fastq``) follow
 semantic versioning from the 1.0 release; adding fields with defaults is not
 a breaking change.
 Modules whose names start with ``_`` are private and may change at any time.

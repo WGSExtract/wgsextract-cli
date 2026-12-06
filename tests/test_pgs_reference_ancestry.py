@@ -68,10 +68,10 @@ def test_1928_batch_matches_individual_scores(
             )
         )
 
-    params = api.ScorePgsParams(
+    params = api.HealthPgsParams(
         input=gvcf, build="GRCh38", outdir=tmp_path, ref=_reference(tmp_path)
     )
-    singles = [api.score.pgs(replace(params, pgs_id=pgs_id)) for pgs_id in ids]
+    singles = [api.health.pgs(replace(params, pgs_id=pgs_id)) for pgs_id in ids]
     files = {
         f.path: Path(f.path).read_bytes()
         for result in singles
@@ -81,7 +81,7 @@ def test_1928_batch_matches_individual_scores(
 
     main(
         [
-            "score",
+            "health",
             "pgs",
             "--input",
             str(gvcf),
@@ -115,7 +115,7 @@ def test_1928_batch_matches_individual_scores(
         for f in batch["outputs"]
         if f["role"] in {"pgs", "pgs_table"}
     } == files
-    singleton_batch = api.score.pgs(replace(params, pgs_ids=ids[:1]))
+    singleton_batch = api.health.pgs(replace(params, pgs_ids=ids[:1]))
     assert singleton_batch.metrics["scores_total"] == 1
     assert singleton_batch.details == {"scores": [singles[0].details]}
 
@@ -152,7 +152,7 @@ def test_1928_string_end_deletion_is_not_missed_in_indexed_input(
     )
     gvcf.write_text(text, encoding="utf-8")
 
-    result = api.score.pgs(
+    result = api.health.pgs(
         replace(
             _params(tmp_path), input=Path(bgzip_index(gvcf)), ref=_reference(tmp_path)
         )
@@ -246,7 +246,7 @@ def test_1898_chm13_vcf_is_not_a_supported_scoring_build(
         encoding="utf-8",
     )
     with pytest.raises(api.CommandFailed, match="VCF contig lengths disagree"):
-        api.score.pgs(
+        api.health.pgs(
             replace(_params(tmp_path), input=vcf, scoring_file=scoring, build=build)
         )
 
@@ -265,7 +265,7 @@ def test_1898_chm13_fasta_cannot_supply_grch38_reference_alleles(
     with pytest.raises(
         api.CommandFailed, match="Reference FASTA contig lengths disagree"
     ):
-        api.score.pgs(
+        api.health.pgs(
             replace(_params(tmp_path), input=FIXTURES / "sample.vcf", ref=ref)
         )
 
@@ -279,7 +279,7 @@ def test_1630_lowercase_vcf_alleles_keep_pgs_dosages(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    result = api.score.pgs(replace(_params(tmp_path), input=vcf))
+    result = api.health.pgs(replace(_params(tmp_path), input=vcf))
 
     assert result.metrics["score_sum"] == pytest.approx(1.0)
     assert result.details["match_counts"] == {"called": 2, "missing": 3, "no_call": 1}

@@ -51,8 +51,8 @@ def test_1287_audit_distinguishes_mixed_scores_reference_and_phase(
     )
     table_format: Literal["tsv", "parquet"] = "tsv" if phase_set == "1" else "parquet"
     pq = pytest.importorskip("pyarrow.parquet") if table_format == "parquet" else None
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=vcf,
             gvcf=gvcf,
@@ -127,8 +127,8 @@ def test_1900_panel_audit_uses_the_selected_annotated_genotypes(tmp_path: Path) 
         gvcf.read_text(encoding="utf-8").replace("\tTEST\n", f"\t{sample}\n"),
         encoding="utf-8",
     )
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel, vcf_input=joint, gvcf=gvcf, sample=sample, research_panel=True
         )
     )
@@ -154,8 +154,8 @@ def test_1709_panel_audit_rejects_reference_evidence_from_another_sample(
         encoding="utf-8",
     )
 
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel, vcf_input=vcf, gvcf=gvcf, research_panel=True
         ),
         check=False,
@@ -177,8 +177,8 @@ def test_1630_lowercase_vcf_alleles_keep_watched_diplotype(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel, vcf_input=Path(bgzip_index(lower)), research_panel=True
         )
     )
@@ -194,15 +194,17 @@ def test_1287_deepvariant_variants_only_header_does_not_imply_reference_evidence
     tmp_path: Path,
 ) -> None:
     panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1", undeclared_deepvariant=True)
-    result = api.panel.audit(
-        api.PanelAuditParams(panel=panel, vcf_input=vcf, research_panel=True)
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(panel=panel, vcf_input=vcf, research_panel=True)
     )
     report = next(o for o in result.outputs if o.role == "panel_audit")
     audit = json.loads(Path(report.path).read_text(encoding="utf-8"))
     assert audit["reference_evidence"] is None
     assert audit["sites"][0]["status"] == "not_assessed"
-    mistaken = api.panel.audit(
-        api.PanelAuditParams(panel=panel, vcf_input=vcf, gvcf=vcf, research_panel=True),
+    mistaken = api.health.panel_audit(
+        api.HealthPanelAuditParams(
+            panel=panel, vcf_input=vcf, gvcf=vcf, research_panel=True
+        ),
         check=False,
     )
     assert mistaken.exit_code == 2
@@ -234,8 +236,8 @@ def test_1287_corrupt_deepvariant_probe_reports_read_error(
     body_blocks[-28 - 8] ^= 1
     corrupt = tmp_path / "corrupt.g.vcf.gz"
     corrupt.write_bytes(header_blocks[:-28] + body_blocks)
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=corrupt if as_primary else vcf,
             gvcf=None if as_primary else corrupt,
@@ -256,8 +258,8 @@ def test_1287_deepvariant_blocks_work_in_primary_gvcf(tmp_path: Path) -> None:
     document = json.loads(panel.read_text(encoding="utf-8"))
     del document["groups"], document["haplotypes"]
     panel.write_text(json.dumps(document), encoding="utf-8")
-    result = api.panel.audit(
-        api.PanelAuditParams(panel=panel, vcf_input=gvcf, research_panel=True)
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(panel=panel, vcf_input=gvcf, research_panel=True)
     )
     report = next(o for o in result.outputs if o.role == "panel_audit")
     audit = json.loads(Path(report.path).read_text(encoding="utf-8"))
@@ -328,8 +330,8 @@ def _weighted_audit(
             check=True,
         )
         weighted = split_vcf
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=path,
             vcf_input=Path(bgzip_index(weighted)),
             gvcf=gvcf,

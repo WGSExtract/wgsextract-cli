@@ -77,8 +77,8 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Y+MT BAM for yFull | Tasks: yFull | `extract y-mt-extract --t2t` | New: on T2T CHM13 v2.0, realigned from other builds |
 | Y BAM (Poz) | BAM / CRAM: Extract & Transform | `extract ydna-bam --poz` | |
 | Targeted Y VCF (yBrowse) | BAM / CRAM: Extract & Transform | `extract ydna-vcf --ybrowse` | GRCh38; GRCh37 after `ref ybrowse --install --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
-| Y haplogroup (Yleaf) | BAM / CRAM: Analyze & Report: Run Yleaf | `lineage y-haplogroup` | Yleaf 4.1.6-derived engine; trees selectable |
-| mt haplogroup (Haplogrep) | BAM / CRAM: Analyze & Report: Run Mito Haplogrep | `lineage mt-haplogroup` | Haplogrep 3, not 2.4.0 |
+| Y haplogroup (Yleaf) | BAM / CRAM: Analyze & Report: Run Yleaf | `lineage y` | Yleaf 4.1.6-derived engine; trees selectable |
+| mt haplogroup (Haplogrep) | BAM / CRAM: Analyze & Report: Run Mito Haplogrep | `lineage mt` | Haplogrep 3, not 2.4.0 |
 | Unmapped export | BAM / CRAM: Extract & Transform: Unmapped | `extract unmapped`, `--fastq` | Paired singletons kept as a separate output; the app always writes the FASTQs |
 | Unalign | BAM / CRAM: Extract & Transform: To FASTQ (Advanced) | `bam unalign` | |
 | Align (BWA, minimap2) | FASTQ: Extract & Transform: Run Align | `align` | Also BWA-MEM2 and pbmm2; platform checks |
@@ -113,8 +113,8 @@ wgsextract microarray --input sample.cram --formats 23andme_v3 --call-reasons --
 wgsextract extract mito-vcf --input sample.cram --outdir new_outputs
 wgsextract extract y-mt-extract --input sample.cram --outdir new_outputs
 wgsextract extract y-mt-extract --input sample.cram --t2t --outdir new_outputs
-wgsextract lineage y-haplogroup --input sample.cram --outdir new_outputs
-wgsextract lineage mt-haplogroup --input sample.cram --outdir new_outputs
+wgsextract lineage y --input sample.cram --outdir new_outputs
+wgsextract lineage mt --input sample.cram --outdir new_outputs
 
 # Exome subset: the library's exome BED, or your own
 wgsextract extract bam-subset --input sample.cram --wes --outdir new_outputs

@@ -55,7 +55,7 @@ def test_1087_host_only_defaults_are_not_subject_to_request_path_restrictions(
     host_tool = tmp_path / "host-tools" / "pharmcat"
     monkeypatch.setitem(settings, "pharmcat_directory", str(host_tool))
     monkeypatch.delitem(settings, "output_directory", raising=False)
-    op = find("vcf/pharmcat")
+    op = find("health/pgx")
 
     checked = PathGuard([allowed]).check(
         params_from_json(op, {"vcf_input": str(allowed / "sample.vcf")})
@@ -212,7 +212,7 @@ def test_1287_audit_guards_the_implicit_calibration_model(
         monkeypatch.setenv("USERPROFILE", str(allowed))
         request["panel"] = "~/research.toml"
 
-    op = find("panel/audit")
+    op = find("health/panel/audit")
     with pytest.raises(RequestError) as error:
         PathGuard([allowed]).check(params_from_json(op, request))
     assert error.value.code == "path_not_allowed"
@@ -236,7 +236,7 @@ def test_1287_audit_download_cannot_follow_an_escaping_partial(tmp_path, monkeyp
         (folder / f"{MANE_NAME}.partial.source").symlink_to(outside)
     except OSError:
         pytest.skip("symlinks are unavailable")
-    op = find("panel/audit")
+    op = find("health/panel/audit")
     request = {
         "panel": str(allowed / "research.toml"),
         "vcf_input": str(allowed / "sample.vcf"),
@@ -265,7 +265,7 @@ def test_1429_audit_guards_implicit_gnomad_counts_with_custom_exons(
     reference = tmp_path / "outside"
     monkeypatch.setitem(settings, "reference_library", str(reference))
     params = params_from_json(
-        find("panel/audit"),
+        find("health/panel/audit"),
         {
             "panel": str(panel),
             "vcf_input": str(allowed / "sample.vcf"),
@@ -530,7 +530,7 @@ def test_a_library_list_request_checks_a_configured_fasta_link(
 
 
 def test_path_guard_checks_the_library_hla_typing_builds_its_index_in(tmp_path):
-    # #478: without --hla-index, `typing hla` builds its T1K index in the
+    # #478: without --hla-index, `health hla` builds its T1K index in the
     # reference library above a <library>/genomes FASTA, so that library must
     # be allowed; an explicit index needs no library.
     genomes = tmp_path / "library" / "genomes"
@@ -539,15 +539,15 @@ def test_path_guard_checks_the_library_hla_typing_builds_its_index_in(tmp_path):
     fasta.write_text(">chr1\nA\n", encoding="utf-8")
     request = {"input": str(genomes / "a.bam"), "ref": str(fasta)}
     with pytest.raises(RequestError) as refused:
-        PathGuard([genomes]).check(params_from_json(find("typing/hla"), request))
+        PathGuard([genomes]).check(params_from_json(find("health/hla"), request))
     assert refused.value.code == "path_not_allowed"
     PathGuard([genomes]).check(
         params_from_json(
-            find("typing/hla"), {**request, "hla_index": str(genomes / "i.fa")}
+            find("health/hla"), {**request, "hla_index": str(genomes / "i.fa")}
         )
     )
     PathGuard([tmp_path / "library"]).check(
-        params_from_json(find("typing/hla"), request)
+        params_from_json(find("health/hla"), request)
     )
 
 
@@ -562,13 +562,13 @@ def test_path_guard_checks_where_hla_typing_would_build_its_index(
     fasta = library / "genomes" / "hg38.fa"
     fasta.write_text(">chr1\nA\n", encoding="utf-8")
     request = {"input": str(library / "a.bam"), "ref": str(fasta)}
-    PathGuard([library]).check(params_from_json(find("typing/hla"), request))
+    PathGuard([library]).check(params_from_json(find("health/hla"), request))
 
     monkeypatch.setitem(settings, "reference_fasta", str(fasta))
     without_ref = {"input": str(library / "a.bam")}
     with pytest.raises(RequestError) as refused:
         PathGuard([library / "genomes"]).check(
-            params_from_json(find("typing/hla"), without_ref)
+            params_from_json(find("health/hla"), without_ref)
         )
     assert refused.value.code == "path_not_allowed"
 
@@ -579,5 +579,5 @@ def test_path_guard_checks_where_hla_typing_would_build_its_index(
     except OSError:
         pytest.skip("can't create symlinks here")
     with pytest.raises(RequestError) as refused:
-        PathGuard([library]).check(params_from_json(find("typing/hla"), request))
+        PathGuard([library]).check(params_from_json(find("health/hla"), request))
     assert refused.value.code == "path_not_allowed"

@@ -1,4 +1,4 @@
-"""Bundled gene annotations, and ``panel bed``'s padded, merged target BED.
+"""Bundled gene annotations, and ``health panel bed``'s padded, merged target BED.
 
 Gene spans, HGNC IDs and coding lengths come from the bundled NCBI RefSeq
 annotations (assets/panel/genes_<build>.tsv.gz, made by

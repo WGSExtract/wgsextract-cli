@@ -358,7 +358,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
         human_output(f"  {labels[key]:<14}{cells[0]:<14}{cells[1]}")
     acmg = status["acmgData"]
     human_output(
-        "ACMG data (vcf acmg): "
+        "ACMG data (health acmg): "
         + (
             f"installed for {_chromosome_span(acmg['chromosomes'])}"
             + (
@@ -521,7 +521,7 @@ def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
 
 
 def _pharmcat_status(reflib: str) -> dict[str, Any]:
-    from wgsextract_cli.commands.vcf.pharmcat import PIPELINE_FILES
+    from wgsextract_cli.commands.health.pharmcat import PIPELINE_FILES
 
     path = str(settings.get("pharmcat_directory") or str(Path(reflib, "pharmcat")))
     installed = all(Path(path, n).is_file() for n in PIPELINE_FILES)

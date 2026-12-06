@@ -51,7 +51,7 @@
   );
   const callsOnly = $derived(calls.length > 0 && !alignments.length);
   const id = $derived(encodeURIComponent(person.id));
-  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", alignmentInputs[0] ?? calls[0]).blocked);
+  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0]).blocked);
 </script>
 
 {#snippet item(href: string, label: string, note: string, Icon: typeof Table2)}

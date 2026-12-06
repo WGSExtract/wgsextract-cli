@@ -1,5 +1,5 @@
-"""Build the bundled long-read repeat catalog of `typing str`
-(src/wgsextract_cli/commands/genotyping/str_catalog/).
+"""Build the bundled long-read repeat catalog of `health repeats`
+(src/wgsextract_cli/commands/health/str_catalog/).
 
 Usage (from the repository root):
 
@@ -37,7 +37,7 @@ import re
 import urllib.request
 from pathlib import Path
 
-OUT = Path("src/wgsextract_cli/commands/genotyping/str_catalog")
+OUT = Path("src/wgsextract_cli/commands/health/str_catalog")
 CHANGE_NOTICE = (
     "# Modified by WGS Extract from Illumina ExpansionHunter v5.0.0 (Apache-2.0)\n"
     "# and STRchive v2.28.0 (MIT, Copyright (c) 2023 Harriet Dashnow).\n"

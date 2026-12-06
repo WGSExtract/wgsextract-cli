@@ -180,7 +180,7 @@ class Settings:
     )
     cohort_min_relatedness: float = setting(
         0.09,
-        "Cohort warning cutoff on the qc relate scale (twice kinship)",
+        "Cohort warning cutoff on the ancestry relate scale (twice kinship)",
         minimum=0.0,
         maximum=1.0,
     )
@@ -398,7 +398,7 @@ class Settings:
     )
     y_tree: str | None = setting(
         None,
-        "Y haplogroup tree for `lineage y-haplogroup`: yfull (default), "
+        "Y haplogroup tree for `lineage y`: yfull (default), "
         "yfull_v10, ftdna, isogg or a [y_trees] id",
     )
     # Each tree's own fields are checked when the tree is used.
@@ -596,10 +596,10 @@ class Settings:
     )
     gnomad_vcf_path: str | None = setting(None, "Path to gnomAD VCF data", path=True)
     acmg_sa_dir: str | None = setting(
-        None, "Folder of fastVEP annotation databases for vcf acmg", path=True
+        None, "Folder of fastVEP annotation databases for health acmg", path=True
     )
     acmg_gff3: str | None = setting(
-        None, "Ensembl GFF3 of transcript models for vcf acmg", path=True
+        None, "Ensembl GFF3 of transcript models for health acmg", path=True
     )
     gnomad_sv_path: str | None = setting(
         None, "Path to a gnomAD-SV sites table (ref gnomad-sv)", path=True

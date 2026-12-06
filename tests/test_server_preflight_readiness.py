@@ -273,7 +273,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
             "tree_file": str(assets / "tree.json"),
             "pos_file": str(assets / "hg38/new_positions.txt"),
         }
-        request = {"op": "lineage/y-haplogroup", "params": params}
+        request = {"op": "lineage/y", "params": params}
         status, blocked = client.request("POST", "/estimate", request)
         assert status == 200 and not blocked["ready"]
         row = next(
@@ -288,7 +288,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not (tmp_path / "output").exists()
 
-        status, refused = client.request("POST", "/ops/lineage/y-haplogroup", params)
+        status, refused = client.request("POST", "/ops/lineage/y", params)
         assert (status, refused["error"]["code"]) == (400, row["code"])
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not (tmp_path / "output" / "yleaf").exists()
@@ -309,7 +309,7 @@ def test_2102_y_preflight_does_not_measure_full_low_pass_depth(tmp_path: Path) -
             "POST",
             "/estimate",
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "params": params,
             },
         )
@@ -368,7 +368,7 @@ def test_1993_relatedness_preflight_counts_samples_in_a_joint_vcf(
                 "POST",
                 "/estimate",
                 {
-                    "op": "qc/relate",
+                    "op": "ancestry/relate",
                     "params": {
                         "inputs": [str(path) for path in paths],
                         "require_pair": required,

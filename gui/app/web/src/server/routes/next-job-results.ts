@@ -142,7 +142,7 @@ export async function serveNextJobResult(
     if (job.status === "running" || job.status === "queued") {
         throw new HttpError(409, "This job is still running.");
     }
-    if (action === "relatedness" && (job.op !== "qc/relate" || job.status !== "succeeded")) {
+    if (action === "relatedness" && (job.op !== "ancestry/relate" || job.status !== "succeeded")) {
         throw new HttpError(404, "This job has no saved relatedness result.");
     }
     const outputs = job.result.outputs ?? [];

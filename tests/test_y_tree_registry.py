@@ -67,7 +67,7 @@ def _toml(path: Path) -> str:
 
 def _call(kit: str, outdir: Path, *argv: str) -> tuple[list[str], dict]:
     run_wgsextract(
-        "lineage", "y-haplogroup", "--input", kit, "--outdir", str(outdir),
+        "lineage", "y", "--input", kit, "--outdir", str(outdir),
         "--no-ref-inference", *argv,
     )  # fmt: skip
     rows = (outdir / "yleaf/hg_prediction.hg").read_text(encoding="utf-8").splitlines()
@@ -179,7 +179,7 @@ def test_1729_custom_tree_hint_needs_no_ancient_panel_download(tmp_path, panel):
         f"positions.hg38 = {regular}\n"
         f'positions_ancient.hg38 = {{{location}, sha256 = "{ancient_digest}"}}\n'
     )
-    result = CommandResult(command="lineage y-haplogroup")
+    result = CommandResult(command="lineage y")
     with collecting(result):
         rows, _ = _call(kit, tmp_path / "out", "--tree", "xtree", "--min-reads", "2")
     assert rows[1].split("\t")[1] == "X1a"
