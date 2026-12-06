@@ -533,14 +533,30 @@ test("#1975 Advanced Expand all and explicit collapses survive a reload", browse
     const options = page.locator('[data-section-toggle="settings/standard-ui-options"]');
     await options.click();
     await page.getByLabel("Theme", { exact: true }).waitFor();
-    await page.locator("[data-page-id=home]").click();
-    const sample = page.getByRole("textbox", { name: "Sample name" });
-    const output = page.getByRole("textbox", { name: "Output name" });
-    const expandAll = page.getByRole("button", { name: "Expand all" });
-    await expandAll.waitFor();
-    assert.equal(await sample.count(), 0);
-    await expandAll.click();
-    await output.waitFor();
+    const isHomeSave = (request) => {
+        const { state: saved } = request.postDataJSON();
+        return saved.selectedPageID === "home" && !saved.fieldValues?.sample;
+    };
+    const releaseHomeSave = Promise.withResolvers();
+    const holdHomeSave = async (route) => {
+        if (isHomeSave(route.request())) await releaseHomeSave.promise;
+        await route.continue();
+    };
+    await page.route("**/api/state/save", holdHomeSave);
+    const home = page.locator('[data-page-panel-id="home"]');
+    const sample = home.getByRole("textbox", { name: "Sample name" });
+    const output = home.getByRole("textbox", { name: "Output name" });
+    const expandAll = home.getByRole("button", { name: "Expand all" });
+    try {
+        await page.locator("[data-page-id=home]").click();
+        await expandAll.waitFor();
+        assert.equal(await sample.count(), 0);
+        await expandAll.click();
+        await output.waitFor();
+    } finally {
+        releaseHomeSave.resolve();
+        await page.unroute("**/api/state/save", holdHomeSave);
+    }
     const fieldSaveStarted = Promise.withResolvers();
     const releaseFieldSave = Promise.withResolvers();
     const isFieldSave = (request) => {
