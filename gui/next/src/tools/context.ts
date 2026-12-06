@@ -75,6 +75,7 @@ const variantInputs = new Set([
   "vcf/pharmgkb",
   "vcf/phylop",
   "vcf/revel",
+  "vcf/sort",
   "vcf/spliceai",
   "vcf/sv-freq",
   "vcf/table",
@@ -162,6 +163,7 @@ const repairFields = new Map([
   ["bam/sort", "input"],
   ["vcf/index", "vcf_input"],
   ["vcf/bgzf", "vcf_input"],
+  ["vcf/sort", "vcf_input"],
   ["ref/index", "ref"],
 ]);
 let recentRepair: { op: string; params: Record<string, Draft>; id: string } | undefined;
@@ -190,11 +192,13 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
     label: message(
       op === "bam/sort"
         ? "next.jobs.failure.sortRepair"
-        : op === "vcf/bgzf"
-          ? "next.jobs.failure.compressRepair"
-          : op === "ref/index"
-            ? "next.jobs.failure.referenceIndex"
-            : "next.jobs.failure.indexRepair"
+        : op === "vcf/sort"
+          ? "next.jobs.failure.sortVcfRepair"
+          : op === "vcf/bgzf"
+            ? "next.jobs.failure.compressRepair"
+            : op === "ref/index"
+              ? "next.jobs.failure.referenceIndex"
+              : "next.jobs.failure.indexRepair"
     ),
     remember: params
       ? () => {

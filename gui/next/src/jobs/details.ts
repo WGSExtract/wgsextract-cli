@@ -11,6 +11,7 @@ const taskNames: Record<string, () => string> = {
   "bam/sort": () => message("next.jobs.task.sort"),
   "bam/index": () => message("next.jobs.task.index"),
   "vcf/bgzf": () => message("next.data.catalog.compress-vcf-with-bgzf"),
+  "vcf/sort": () => message("next.data.catalog.sort-vcf"),
   "ref/library": () => message("next.jobs.task.downloadData"),
   "example-genome/download": () => message("next.jobs.task.downloadExample"),
 };
@@ -90,6 +91,7 @@ export function numberReported(value?: number, minimum = 0): value is number {
 
 export function stageLabel(stage: string) {
   if (stage === "Compress variants") return message("next.data.run.vcf-bgzf.action");
+  if (stage === "Sort variants") return message("next.data.run.vcf-sort.action");
   if (stage === "Index variants") return message("next.data.run.vcf-index.action");
   if (stage === "tool") return message("next.jobs.working");
   if (!stage.startsWith("tool:")) return stage;

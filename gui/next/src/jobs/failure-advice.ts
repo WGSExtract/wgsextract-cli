@@ -71,7 +71,9 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
     return { title: message("next.jobs.failure.sort") };
   }
   if (code === "variant_not_indexable" && diagnostic?.repair) {
-    return { title: message("next.jobs.failure.compress") };
+    return {
+      title: message(diagnostic.repair.op === "vcf/sort" ? "next.jobs.failure.sortVcf" : "next.jobs.failure.compress"),
+    };
   }
   if (code === "variant_truncated" || code === "variant_eof_missing") {
     return {

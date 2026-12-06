@@ -146,6 +146,7 @@
             "bam/sort",
             "vcf/index",
             "vcf/bgzf",
+            "vcf/sort",
             "ref/index",
             "ref/library-list",
             "ref/library"
@@ -183,6 +184,7 @@
             "bam/sort",
             "vcf/index",
             "vcf/bgzf",
+            "vcf/sort",
             "ref/index",
             "ref/library-list",
             "ref/library"
@@ -238,6 +240,7 @@
             "bam/sort",
             "vcf/index",
             "vcf/bgzf",
+            "vcf/sort",
             "ref/index",
             "ref/library-list",
             "ref/library"
@@ -489,6 +492,9 @@
           "type": "boolean"
         },
         "quick_compress": {
+          "type": "boolean"
+        },
+        "quick_sort": {
           "type": "boolean"
         },
         "possible_source_names": {
@@ -1625,6 +1631,7 @@
             "bam/sort",
             "vcf/index",
             "vcf/bgzf",
+            "vcf/sort",
             "ref/index",
             "ref/library-list",
             "ref/library"

@@ -174,6 +174,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "match the input.",
         f"wgsextract vcf bgzf {_VCF_IN}",
     ),
+    "vcf sort": _h(
+        "<stem>_sorted.vcf.gz (+ .tbi, or .csi for contigs over 512 Mb).",
+        f"wgsextract vcf sort {_VCF_IN}",
+    ),
     "vcf gvcf-to-vcf": _h(
         "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
         "gVCF's variant calls only. Drops reference blocks and no-calls and "
