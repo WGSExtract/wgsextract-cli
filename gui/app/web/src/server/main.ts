@@ -13,6 +13,7 @@ import { parseArgs } from "./paths.js";
 import { appVersion } from "./app-version.js";
 import { takeNativePickerEndpoint } from "./path-picker.js";
 import { createProcessManager } from "./process-runner.js";
+import { PhoneAccessStore } from "./phone-access.js";
 import { takeApiToken } from "./request-guard.js";
 import { createRequestHandler } from "./routes.js";
 import { forgetSetupWithStaleTools } from "./setup-runner.js";
@@ -98,6 +99,7 @@ const requestContext: RequestHandlerContext = {
     hostnames: ["0.0.0.0", "::", "127.0.0.1", "localhost"].includes(host) ? [] : [host],
     maxBodyBytes: 1_048_576,
     nativePicker,
+    phoneAccess: new PhoneAccessStore(),
     repoRoot,
     runProcess,
     shutdown: shutdownController.shutdown,

@@ -656,10 +656,16 @@
 "library.tags.preInstalled" = "Préinstallé"  # i18n-source-hash:e3498d75
 "library.tags.recommended" = "Recommandé"  # i18n-source-hash:9ef93755
 "next.access.phone.approval" = "Approbation sur cet ordinateur d'un code d'appariement de courte durée, avec l'empreinte digitale du certificat d'ordinateur et une clé révocable séparée pour chaque téléphone."  # i18n-source-hash:e398e88c
+"next.access.phone.canDownloadOnly" = "Vous pouvez télécharger les fichiers de résultats terminés. Les aperçus intégrés, journaux de tâches et actions sur les dossiers restent sur l'ordinateur."  # i18n-source-hash:0fee38eb
+"next.access.phone.canViewAndDownload" = "Vous pouvez afficher les rapports, images et textes dans le navigateur et télécharger d'autres fichiers de résultats. Les journaux de tâches et les actions sur les dossiers restent sur l'ordinateur."  # i18n-source-hash:00e8b70b
+"next.access.phone.canViewOnly" = "Vous pouvez afficher les rapports, images et textes dans le navigateur. Les téléchargements, journaux de tâches et actions sur les dossiers restent sur l'ordinateur."  # i18n-source-hash:39b9e621
 "next.access.phone.connection" = "Une connexion cryptée via une passerelle séparée, désactivée par défaut. Le serveur d'analyse resterait sur cet ordinateur. Utilisez un réseau local ou privé de confiance, sans transfert de port public ou relais cloud."  # i18n-source-hash:17625d3b
 "next.access.phone.explanation" = "Cette application n'a pas de passerelle d'appariement de téléphone. Vous pouvez toujours afficher et gérer les tâches sur cet ordinateur. L'auditeur à distance CLIS configuré séparément n'est pas l'appariement de téléphone."  # i18n-source-hash:0b116e14
 "next.access.phone.intro" = "Vérifiez les tâches et démarrez-les à partir d'un téléphone ou d'une tablette sur le même réseau, tandis que cet ordinateur fait le travail."  # i18n-source-hash:86b89ded
 "next.access.phone.log" = "Un journal d'accès et une révocation immédiate lorsqu'un appareil est retiré. L'accès au téléphone s'éteindrait après sept jours sans connexion de l'appareil."  # i18n-source-hash:d6a34c25
+"next.access.phone.noFileActions" = "L'affichage et le téléchargement de fichiers sont désactivés pour cet appariement."  # i18n-source-hash:0cf3afc6
+"next.access.phone.pairedDevice" = "Associé en tant que %{label}."  # i18n-source-hash:3b96f0da
+"next.access.phone.pairedTitle" = "Connecté en tant que téléphone associé"  # i18n-source-hash:2acd47e7
 "next.access.phone.permissions" = "Afficher les résultats et les tâches. Commencer ou annuler les tâches aurait besoin d'une autorisation pour cet appareil. Un téléphone ne pouvait pas supprimer des fichiers sans approbation de bureau, modifier les paramètres ou transférer des fichiers génomiques."  # i18n-source-hash:2fec8777
 "next.access.phone.safeguards" = "Quels sont les besoins d'appariement téléphonique"  # i18n-source-hash:5b5b12c7
 "next.access.phone.title" = "Accès au téléphone"  # i18n-source-hash:6b243276
@@ -1854,6 +1860,8 @@
 "next.files.needsFix" = "À corriger"  # i18n-source-hash:916c40c7
 "next.files.open" = "Ouvrir"  # i18n-source-hash:cf9b7706
 "next.files.paired" = "Paire R1/R2"  # i18n-source-hash:2937cd57
+"next.files.phonePermissionDenied" = "Cet appariement téléphonique n'autorise pas cette action."  # i18n-source-hash:5b82ba4d
+"next.files.phoneSessionExpired" = "Cette session téléphonique a expiré ou a été supprimée. Associez à nouveau cet appareil sur l'ordinateur."  # i18n-source-hash:ca65d4fc
 "next.files.saveNotAFile" = "Choisissez un nom de fichier : ce chemin est un dossier ou un lien."  # i18n-source-hash:cfb53535
 "next.files.useForAncestry" = "Utiliser pour l’analyse d’ascendance"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Afficher"  # i18n-source-hash:69bd4ef9
@@ -3815,6 +3823,7 @@
 "next.shell.openNamedPerson" = "Ouvrir %{name}"  # i18n-source-hash:078dbbb3
 "next.shell.openPerson" = "Personne ouverte"  # i18n-source-hash:f6638b5c
 "next.shell.pairDetected" = "R1 et R2"  # i18n-source-hash:20814467
+"next.shell.pairedPhone" = "Téléphone associé"  # i18n-source-hash:767b5c02
 "next.shell.pairedReads" = "Lectures jumelées · deux fichiers, une personne. Chaque fichier est ajouté séparément."  # i18n-source-hash:5de4663e
 "next.shell.parentFolder" = "Dans un dossier"  # i18n-source-hash:88011487
 "next.shell.paternal" = "Patternal"  # i18n-source-hash:8eb0a8a6

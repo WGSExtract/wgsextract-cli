@@ -70,6 +70,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
             jobServerRequest = isJobServerBridgePath(url.pathname);
             guardRequest(request, url.pathname, {
                 apiToken: context.apiToken, hostnames: context.hostnames ?? [],
+                phoneAccess: context.phoneAccess,
                 allowNavigation: () => hasFileNavigationGrant(request, url.pathname, context),
             });
             if (isNextFilesPath(url.pathname)) {
@@ -95,7 +96,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 return;
             }
             if (method === "GET" || method === "HEAD") {
-                if (await serveAsset(url, response, headOnly)) return;
+                if (await serveAsset(url, request, response, headOnly)) return;
                 if (await serveBundleInfo(url, request, response, context)) return;
                 if (url.pathname.startsWith("/api/")) throw new HttpError(404, "Not found");
                 notFound(response);

@@ -1,4 +1,5 @@
 import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import { phoneToken } from "../settings/api.ts";
 import type { CoverageOutcome } from "../coverage/model.ts";
 import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
@@ -212,13 +213,15 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
     const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
+    const token = !demo ? getToken() : "";
+    const phone = !demo && !token ? phoneToken() : "";
     const response = await fetch(`${root}${suffix}`, {
       method,
       signal: signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline),
       redirect: "error",
       cache: "no-store",
       headers: {
-        ...(!demo ? { "x-gfc-token": getToken() } : {}),
+        ...(token ? { "x-gfc-token": token } : phone ? { "x-wgse-phone-token": phone } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
         ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
       },

@@ -122,7 +122,8 @@ async function relatednessTable(outputs: FileRecord[], role: string, roots: stri
 
 export async function serveNextJobResult(
     route: NonNullable<ReturnType<typeof nextResultRoute>>, response: ServerResponse,
-    context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal, local: boolean,
+    context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal,
+    local: boolean, canView = true,
 ) {
     const { id, action, receipt } = route;
     const snapshot = await read(`/jobs/${id}${action === "provenance" || action === "current" ? "?full=1" : ""}`);
@@ -198,7 +199,7 @@ export async function serveNextJobResult(
         files.push({
             receipt: receiptFor(context, id, output), outputIndex, name: path.basename(output.path), state: checked.state,
             size_bytes: checked.state === "available" ? Number(checked.identity.size) : output.size_bytes,
-            viewable: checked.state === "available" && !!inlineType(output.path, Number(checked.identity.size)),
+            viewable: canView && checked.state === "available" && !!inlineType(output.path, Number(checked.identity.size)),
             role: output.role, kind: output.kind, label: output.label, format: output.metrics?.format,
         });
     }

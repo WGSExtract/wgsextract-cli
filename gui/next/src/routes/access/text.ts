@@ -169,6 +169,22 @@ export const accessText = {
     get log() {
       return message("next.access.phone.log");
     },
+    get pairedTitle() {
+      return message("next.access.phone.pairedTitle");
+    },
+    pairedDevice: (label: string) => message("next.access.phone.pairedDevice", { label }),
+    get canViewAndDownload() {
+      return message("next.access.phone.canViewAndDownload");
+    },
+    get canViewOnly() {
+      return message("next.access.phone.canViewOnly");
+    },
+    get canDownloadOnly() {
+      return message("next.access.phone.canDownloadOnly");
+    },
+    get noFileActions() {
+      return message("next.access.phone.noFileActions");
+    },
   },
 };
 

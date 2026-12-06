@@ -63,11 +63,18 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
-  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
-  import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
+  import {
+    desktop,
+    desktopToken,
+    hasPhoneSession,
+    readStoredTheme,
+    type DesktopSettings,
+    type Theme,
+  } from "./settings/api.ts";
+  import * as locationState from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
-  const installed = Boolean(desktopToken());
+  const installed = Boolean(desktopToken() || hasPhoneSession());
   const demo = import.meta.env.DEV && !installed;
   const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
@@ -99,8 +106,8 @@
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
-  const remote = $derived(desktopSettings?.remote === true);
-  setDesktopLocation({ remote: () => remote, installed });
+  const remote = $derived(desktopSettings?.remote === true || Boolean(desktopSettings?.phoneSession));
+  locationState.setDesktopLocation({ remote: () => remote, installed, phone: () => desktopSettings?.phoneSession });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
@@ -372,16 +379,6 @@
     );
   }
 
-  function readTheme(): Theme {
-    try {
-      const saved = localStorage.getItem("wgse-next-theme");
-      if (saved === "system" || saved === "light" || saved === "dark") return saved;
-    } catch {
-      /* The system setting works even with storage disabled. */
-    }
-    return "system";
-  }
-
   function saveTheme(next: Theme) {
     theme = next;
     themeChosen = true;
@@ -391,7 +388,7 @@
       /* In-memory only. */
     }
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
-    if (!demo) {
+    if (!demo && !desktopSettings?.phoneSession) {
       themeWrite = themeWrite
         .then(async () => {
           await desktop("state/save", { state: { colorTheme: next } }, scope.signal);
@@ -433,9 +430,7 @@
       setSetupLabels(desktopSettings.setupLabels);
       jobs.restoreDismissals(desktopSettings.dismissedJobIDs);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
-      if (initial && route === "library" && desktopSettings.network.consent === "pending") {
-        location.replace("#setup");
-      }
+      if (locationState.needsInitialSetup(desktopSettings, initial, route)) location.replace("#setup");
     } catch {
       if (!scope.signal.aborted) desktopError = true;
     }
@@ -569,7 +564,7 @@
   }
 
   onMount(() => {
-    theme = readTheme();
+    theme = readStoredTheme();
     const changeTheme = () => {
       systemDark = systemTheme.matches;
     };
@@ -602,7 +597,12 @@
     const aboutEvent = "wgsextract-gui-show-about";
     window.addEventListener(aboutEvent, showAbout);
     // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
-    void startDesktopReads(demo ? undefined : () => loadDesktop(true), load, () => jobs.start(), scope.signal);
+    void locationState.startDesktopReads(
+      demo ? undefined : () => loadDesktop(true),
+      load,
+      () => jobs.start(),
+      scope.signal
+    );
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
       clearInterval(diskTimer);
@@ -659,7 +659,7 @@
   {unassigned}
   canAdd={canEdit}
   ready={loadState === "ready" && !jobs.disconnected}
-  computerLabel={remote ? text.remote : demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
+  computerLabel={locationState.sessionComputerLabel(remote, desktopSettings?.phoneSession, demo, __WGSE_REAL_PREVIEW__)}
   onClose={viewerEntry ? returnFromViewer : undefined}
   bind:closeButton={viewerBack}
   bind:parentLink

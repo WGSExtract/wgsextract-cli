@@ -41,6 +41,7 @@ export function resultTitle(job: Job, person?: Person) {
 }
 
 export function resultError(status?: number) {
+  if (status === 401) return message("next.files.phoneSessionExpired");
   if (status === 404) return message("next.jobs.fileNotFound");
   if (status === 409) return message("next.jobs.fileChanged");
   if (status === 403) return message("next.jobs.fileNotAllowed");

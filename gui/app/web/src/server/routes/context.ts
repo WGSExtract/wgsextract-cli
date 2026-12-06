@@ -4,6 +4,7 @@ import type { JobServer } from "../job-server.js";
 import type { DynamicActions } from "../manifest-lookup.js";
 import type { EmitEvent } from "../ndjson.js";
 import type { NativePickerEndpoint } from "../path-picker.js";
+import type { PhoneAccessStore } from "../phone-access.js";
 import type { WorkspaceMoveTarget } from "../workspace-move.js";
 import type { AppUI } from "../ui-preference.js";
 
@@ -45,6 +46,8 @@ export interface RequestHandlerContext {
     manifest: BundleManifest;
     maxBodyBytes: number;
     nativePicker?: NativePickerEndpoint | undefined;
+    /** Active paired phone-access sessions for remote result viewing and downloading. */
+    phoneAccess?: PhoneAccessStore | undefined;
     /** Backend-only credential storage override for embedding hosts and tests. */
     remoteViewerConfigFile?: string;
     repoRoot: string;

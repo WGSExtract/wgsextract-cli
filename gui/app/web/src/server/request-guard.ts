@@ -2,6 +2,10 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "./errors.js";
 import { isNumericLoopback } from "./local-job-server-url.js";
+import {
+    attachPhoneSession, extractPhoneToken, isAllowedPhoneRoute, isEncryptedRequest, isPhoneSessionRequest,
+    phoneAuthError, type PhoneAccessStore,
+} from "./phone-access.js";
 import { tokenMatches } from "./token-comparison.js";
 
 export const apiTokenHeader = "x-gfc-token";
@@ -49,6 +53,7 @@ export interface RequestGuardOptions {
     apiToken: string;
     /** Extra hostnames the server was explicitly bound to, besides the loopback names. */
     hostnames?: string[];
+    phoneAccess?: PhoneAccessStore | undefined;
     allowNavigation?: () => boolean;
 }
 
@@ -56,6 +61,8 @@ export interface RequestGuardOptions {
  * Throws an HttpError unless the request comes from our own page (or launcher) on this exact origin.
  * The page reads the API token from the served index.html, which a cross-origin page cannot read, and a
  * DNS-rebinding page cannot load because its Host header does not match.
+ * Paired phone-access sessions authenticate with their own revocable per-device credential and are
+ * restricted to an allow-listed subset of read/result routes.
  */
 export function guardRequest(request: IncomingMessage, pathname: string, options: RequestGuardOptions) {
     const host = request.headers.host ?? "";
@@ -63,15 +70,45 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
         throw new HttpError(403, "Request host is not allowed.", "bad_host");
     }
     const origin = request.headers.origin;
-    if (origin != null && origin.toLowerCase() !== `http://${host.toLowerCase()}`) {
+    const scheme = isEncryptedRequest(request) ? "https" : "http";
+    if (origin != null && origin.toLowerCase() !== `${scheme}://${host.toLowerCase()}`) {
         throw new HttpError(403, "Cross-origin requests are not allowed.", "bad_origin");
     }
     if (!pathname.startsWith("/api/") && !isJobServerBridgePath(pathname)) {
         return;
     }
     const supplied = request.headers[apiTokenHeader];
-    if (!tokenMatches(supplied, options.apiToken) && !(supplied === undefined && options.allowNavigation?.())) {
-        throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
+    if (supplied !== undefined) {
+        if (!tokenMatches(supplied, options.apiToken)) {
+            throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
+        }
+    } else {
+        const phone = extractPhoneToken(request);
+        if (phone.source === "header") {
+            if (phone.invalid || !options.phoneAccess) {
+                throw phoneAuthError("unpaired");
+            }
+            const auth = options.phoneAccess.authenticate(phone.token);
+            if (!auth.ok) throw phoneAuthError(auth.reason);
+            if (!isAllowedPhoneRoute(request.method ?? "", pathname)) {
+                throw new HttpError(403, "This action is not allowed for phone access.", "phone_route_forbidden");
+            }
+            attachPhoneSession(request, auth.session, auth.secret);
+        } else if (!options.allowNavigation?.()) {
+            if (phone.source === "cookie") {
+                if (phone.invalid || !options.phoneAccess) {
+                    throw phoneAuthError("unpaired");
+                }
+                const auth = options.phoneAccess.authenticate(phone.token);
+                if (!auth.ok) throw phoneAuthError(auth.reason);
+                if (!isAllowedPhoneRoute(request.method ?? "", pathname)) {
+                    throw new HttpError(403, "This action is not allowed for phone access.", "phone_route_forbidden");
+                }
+                attachPhoneSession(request, auth.session, auth.secret);
+            } else {
+                throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
+            }
+        }
     }
     if (request.method === "POST" && mediaType(request.headers["content-type"]) !== "application/json") {
         throw new HttpError(415, "API requests must use Content-Type: application/json.", "unsupported_media_type");
@@ -87,6 +124,7 @@ export function hasLoopbackRequestHost(request: IncomingMessage) {
 }
 
 export function isLocalDesktopRequest(request: IncomingMessage) {
+    if (isPhoneSessionRequest(request)) return false;
     return hasLoopbackRequestHost(request) &&
         isNumericLoopback(request.socket.remoteAddress?.replace(/^::ffff:/i, "") ?? "") &&
         isNumericLoopback(request.socket.localAddress?.replace(/^::ffff:/i, "") ?? "");

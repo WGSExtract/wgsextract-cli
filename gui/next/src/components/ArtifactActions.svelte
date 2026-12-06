@@ -29,18 +29,22 @@
     extra?: { name: string; target: string }[];
     downloadLabel?: string;
   } = $props();
-  const { remote } = desktopLocation();
+  const { remote, phone } = desktopLocation();
+  const phoneSession = $derived(phone?.());
   const local = $derived(!remote());
   const nativeSave = $derived(local && desktopWebview());
+  const canView = $derived(!phoneSession || phoneSession.permissions.viewResults);
+  const canDownload = $derived(!phoneSession || phoneSession.permissions.downloadResults);
   const actions = $derived<Action[]>([
     ...(local && nativeOpen && (openFirst || nativeSave) ? (["open"] as const) : []),
     ...(nativeSave && !nativeOpen && reveal ? (["reveal"] as const) : []),
-    ...(read || (viewable && !nativeSave) ? (["view"] as const) : []),
-    "download",
+    ...(canView && (read || (viewable && !nativeSave)) ? (["view"] as const) : []),
+    ...(canDownload ? (["download"] as const) : []),
     ...(local && nativeOpen && !openFirst && !nativeSave ? (["open"] as const) : []),
     ...(local && reveal && (!nativeSave || nativeOpen) ? (["reveal"] as const) : []),
     ...(local && viewer ? (["viewer"] as const) : []),
   ]);
+  const extraDownloads = $derived(canDownload ? extra : []);
   const icons = { view: Eye, download: Download, open: ExternalLink, reveal: FolderOpen, viewer: Eye };
   const labels = {
     view: "next.files.view",
@@ -53,8 +57,7 @@
   let details = $state<HTMLDetailsElement>();
   let primary = $state<HTMLButtonElement>();
   let working = $state(false);
-  let error = $state(false);
-  let conflict = $state(false);
+  let errorMessage = $state("");
 
   function dismiss(event: KeyboardEvent | PointerEvent) {
     if (!details?.open) return;
@@ -66,19 +69,25 @@
   }
 
   async function act(action: Action, opener: HTMLButtonElement, file = { name, target }) {
-    if (working || (!local && (action === "open" || action === "reveal" || action === "viewer"))) return;
+    if (
+      working ||
+      (!local && (action === "open" || action === "reveal" || action === "viewer")) ||
+      (action === "view" && !canView) ||
+      (action === "download" && !canDownload)
+    )
+      return;
     if (details?.open) {
       details.open = false;
       details.querySelector("summary")?.focus();
     }
-    error = conflict = false;
+    errorMessage = "";
     if (action === "viewer") return viewer?.(primary ?? opener);
     if (action === "view" && read) return read(primary ?? opener);
     const save = action === "download" && nativeSave;
     // Reserve the tab during the user gesture, then navigate after the authenticated request grants access.
     const tab = action === "view" ? window.open("about:blank", "_blank") : null;
     if (action === "view" && !tab) {
-      error = true;
+      errorMessage = "next.files.actionFailed";
       return;
     }
     if (tab) tab.opener = null;
@@ -87,10 +96,22 @@
       const href = `/api/next/files/${file.target}/${save ? "save" : action}` as const;
       const response = await desktopFetch(href, { method: "POST", headers: { "content-type": "application/json" } });
       if (!response.ok) {
-        if (save && response.status === 409) {
-          const body: unknown = await response.json().catch(() => undefined);
-          conflict =
-            typeof body === "object" && body !== null && "code" in body && body.code === "save_destination_not_file";
+        const body: unknown = await response.json().catch(() => undefined);
+        const code = typeof body === "object" && body !== null && "code" in body ? body.code : undefined;
+        if (save && response.status === 409 && code === "save_destination_not_file") {
+          errorMessage = "next.files.saveNotAFile";
+        } else if (
+          response.status === 401 &&
+          (phoneSession ||
+            code === "phone_session_expired" ||
+            code === "phone_session_revoked" ||
+            code === "phone_session_unauthorized")
+        ) {
+          errorMessage = "next.files.phoneSessionExpired";
+        } else if (response.status === 403 && code === "phone_permission_denied") {
+          errorMessage = "next.files.phonePermissionDenied";
+        } else {
+          errorMessage = "next.files.actionFailed";
         }
         throw new Error("File action failed");
       }
@@ -106,7 +127,7 @@
       await response.body?.cancel();
     } catch {
       tab?.close();
-      error = true;
+      if (!errorMessage) errorMessage = "next.files.actionFailed";
     } finally {
       working = false;
     }
@@ -134,7 +155,7 @@
       <Icon size={15} aria-hidden="true" />{label(action)}
     </button>
   {/if}
-  {#if actions.length > 1 || extra.length}
+  {#if actions.length > 1 || extraDownloads.length}
     <details class="file-overflow" bind:this={details}>
       <summary aria-label={text.fileActions(name)}><Ellipsis size={15} aria-hidden="true" /></summary>
       <div class="file-overflow-menu">
@@ -149,7 +170,7 @@
             {label(action)}
           </button>
         {/each}
-        {#each extra as file (file.target)}
+        {#each extraDownloads as file (file.target)}
           <button
             type="button"
             class="ui-button"
@@ -163,9 +184,7 @@
       </div>
     </details>
   {/if}
-  {#if error}<small role="alert">
-      {message(conflict ? "next.files.saveNotAFile" : "next.files.actionFailed")}
-    </small>{/if}
+  {#if errorMessage}<small role="alert">{message(errorMessage)}</small>{/if}
 </span>
 
 <style>
