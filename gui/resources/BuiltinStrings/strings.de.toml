@@ -3101,7 +3101,6 @@
 "next.library.sex.notMeaningful" = "Nicht sinnvoll: %{reason}"  # i18n-source-hash:05f0e58d
 "next.library.sex.yUnavailable" = "%{reason}. Für Y-DNA-Haplogruppen ist ein Y-Chromosom erforderlich. Verwenden Sie stattdessen mtDNA."  # i18n-source-hash:3453a57a
 "next.library.summary.allFiles" = "Alle Dateien"  # i18n-source-hash:f7857dcc
-"next.library.summary.clearFilters" = "Filter zurücksetzen"  # i18n-source-hash:41222671
 "next.library.summary.coverage" = "Abdeckung"  # i18n-source-hash:80e13549
 "next.library.summary.filterAll" = "Alle"  # i18n-source-hash:6a720856
 "next.library.summary.filterAttention" = "Handlungsbedarf"  # i18n-source-hash:a126722e
@@ -3992,6 +3991,15 @@
 "next.storage.usageUnavailable" = "Die Ordnergrößen konnten nicht ermittelt werden. Versuchen Sie es erneut."  # i18n-source-hash:00444e70
 "next.storage.useDefault" = "Standard verwenden"  # i18n-source-hash:906d22a2
 "next.storage.used" = "%{size} belegt"  # i18n-source-hash:97b00b47
+"next.table.clearFilters" = "Filter zurücksetzen"  # i18n-source-hash:41222671
+"next.table.defaultOrder" = "Standardreihenfolge"  # i18n-source-hash:e869f2d7
+"next.table.resetOrder" = "Reihenfolge zurücksetzen"  # i18n-source-hash:b7422169
+"next.table.showingCount" = "%{shown} von %{total} angezeigt"  # i18n-source-hash:580618d2
+"next.table.sortAscending" = "Aufsteigend"  # i18n-source-hash:2b226c79
+"next.table.sortBy" = "Sortieren"  # i18n-source-hash:adc4e96a
+"next.table.sortColumnTooltip" = "Nach %{column} sortieren"  # i18n-source-hash:67307965
+"next.table.sortDescending" = "Absteigend"  # i18n-source-hash:36377adf
+"next.table.sortDirection" = "Sortierrichtung: %{direction}"  # i18n-source-hash:faad7234
 "next.tools.errors.bed" = "Wählen Sie ein BED-Panel."  # i18n-source-hash:0bb82308
 "next.tools.errors.chooseBuild" = "Wählen Sie den Ziel-Build."  # i18n-source-hash:52a06072
 "next.tools.errors.chooseDnaFile" = "Wählen Sie eine DNA-Testdatei."  # i18n-source-hash:6ef152ee
