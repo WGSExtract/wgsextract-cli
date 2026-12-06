@@ -97,6 +97,39 @@ def parse_listener(value: str, port: int) -> Listener:
         ) from None
 
 
+def advertised_listener_url(
+    public_url: str | None, *, loopback: bool, allowed_hosts: frozenset[str]
+) -> str | None:
+    if public_url is None:
+        if not loopback:
+            raise ValueError(
+                "Non-loopback listening requires a connectable server.public_url."
+            )
+        return None
+    if loopback:
+        raise ValueError("server.public_url is only for non-loopback listeners.")
+    origin = exact_headers((public_url,), origins=True)
+    advertised = urlsplit(next(iter(origin)))
+    hostname = advertised.hostname or ""
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        address = None
+    if address is not None and address.is_unspecified:
+        raise ValueError("server.public_url cannot advertise a wildcard address.")
+    host = (
+        str(address) if address is not None else hostname.encode("idna").decode("ascii")
+    )
+    authority = f"[{host}]" if ":" in host else host
+    if advertised.port is not None and advertised.port != (
+        443 if advertised.scheme == "https" else 80
+    ):
+        authority += f":{advertised.port}"
+    if authority not in allowed_hosts:
+        raise ValueError("server.public_url authority must be in server.allowed_hosts.")
+    return f"{advertised.scheme}://{authority}"
+
+
 def exact_headers(
     values: str | tuple[str, ...] | None, *, origins: bool
 ) -> frozenset[str]:

@@ -9,6 +9,14 @@ when it is out of date: when a newer release is available, and always in a
 development run (a server started from a source checkout), which shows the
 latest release's version followed by **Dev**.
 
+## Desktop interface
+
+Use **Switch to new** in the Classic sidebar or **Switch to classic** in the
+New UI sidebar to switch without restarting the app. Running analysis jobs
+keep going. The app remembers the interface you switch to. To change only the
+next launch, use **Interface** in Settings. If the sidebar switch can't save
+your preference, **Switch once** changes the current window only.
+
 ## Setup
 
 The **Setup** card at the top of Settings installs and verifies the bundled
@@ -42,6 +50,13 @@ WGS Extract CLI and its core bioinformatics tools:
 
 WGS Extract cannot run its commands until setup has completed once.
 
+In the New UI, **Setup** uses the same locked installer as Classic. Check
+installed tools without going online or choose **Run Setup** to allow the
+listed downloads. Installation progress can be expanded and copied. If the
+local job server fails to start, try **Retry**, **Open setup**, or
+**View startup log**. An available app update appears below the sidebar name
+and in **About** when **Allow update checks** is on and network access is allowed.
+
 > **Windows note:** Setup installs Pixi tool environments under
 > `%LOCALAPPDATA%\WGSExtractPixi` for the current Windows user account. If you
 > switch Windows user accounts or delete that folder, rerun **Setup**.
@@ -63,6 +78,33 @@ chevron to open it):
 
 See [Privacy and network access](privacy.md).
 
+## SSD working copies in the New UI
+
+Under **Settings → Folders → SSD working copies**, choose a copy policy, an optional local SSD cache
+folder, a size cap in GiB, and how long an unused copy may stay in the cache.
+**Auto** makes a new copy only for whole-input parallel or multi-pass reads from
+a detected slow drive, when the SSD has room for both the copy and the job.
+A size cap of zero stops new copies and evicts existing copies once they are idle.
+
+The list shows the source filename, size, last use, and current use status.
+**Remove now** and **Remove all idle** show the count and total size before you
+confirm. They skip copies that become busy and never remove originals.
+Changing the cache folder switches the list to that folder; remove any unwanted
+copies from the old cache before switching. Job details record the size and idle
+limit of the copies used by that job.
+
+## Job history in the New UI
+
+Open **Settings → Jobs** to see how much space the CLI's saved job history
+uses in MiB. Set a minimum number of finished jobs to keep and a storage
+target in the same unit. The server applies these settings on its next
+start. Recent jobs and protected records can exceed the target. Pruning
+keeps output files, their result records, and interrupted jobs.
+
+The Classic shell's recent actions and terminal tabs are a separate,
+short list of local UI entries. Their limits don't delete CLI job history
+or apply to the New UI's Jobs page.
+
 ## Report an Issue
 
 Collapsed by default in both Basic and Advanced mode. Expand it when something
@@ -80,6 +122,13 @@ fails and you want to report a bug:
   review and submit it yourself on GitHub.
 - In [Advanced mode](modes.md), you can also customize the issue title, number
   of log lines, and maximum URL length.
+
+In **Next → Settings → Diagnostics**, expand **Problem report** and choose the
+latest or last failed run. Use **Report options** to add a description or change
+the draft settings before selecting **Preview report**. **Copy report** copies the
+title and redacted text. **Open a prefilled GitHub issue** asks separately before
+sending that draft to GitHub in the browser. It respects the app’s Network mode
+and does not submit an issue.
 
 ## Users Workspace vs. Bundle Workspace
 
@@ -126,6 +175,24 @@ Below that, the card edits your shared `config.toml` directly (see the CLI
   - **Atomic outputs** (`atomic_outputs`) — writes main outputs to temporary names and renames atomically when finished.
   - **Keep awake** (`keep_awake`) — best-effort sleep prevention during long runs.
   - **Allow missing public-data downloads** (`allow_reference_downloads`, **off by default**) — lets CLI commands fetch missing public references/trees automatically without prompting. See [Privacy and network access](privacy.md) for the exact hosts and request metadata before enabling.
+
+Next uses the shared CLI configuration for its Library. It includes your My
+Genomes library and other folders allowed by the local CLI server, not your
+whole home directory. To include a separate collection, choose **Settings →
+Folders WGS Extract may read → Add a folder**. **Remove** takes the folder out
+of `server_allowed_paths` in `config.toml` without deleting any files. Restart
+the app to apply either change. Removing a folder does not revoke access
+granted separately through another allowed parent folder or a built-in root.
+
+In **Next → Settings → Folders**, use **Choose folder** beside a setting to
+select the destination. Expand **Library and log folders** to see the My Genomes,
+reference and log locations. **Move contents** uses the same mover as Classic:
+it renames folders on the same volume and checks free space before copying
+to another volume. **Change setting only** leaves the existing files in
+place; restart the app to apply that change to the running CLI. **Check disk
+use** measures the configured folders. Cloud and network filesystem warnings
+are advisory. The users workspace has its own **Move** and **Use default**
+controls; **Write outputs atomically** is under **Jobs**.
 
 Per-command inputs, such as the reference genome or the input, mother and
 father VCFs, are chosen on each command's own page. Haplogrep is part of the

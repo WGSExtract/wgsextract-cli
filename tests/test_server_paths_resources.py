@@ -373,6 +373,34 @@ def test_gtex_1662_1669_refuses_track_and_receipt_symlinks_outside_library(
     assert error.value.code == "path_not_allowed"
 
 
+@pytest.mark.parametrize("op", ["ref/gtex", "ref/regulatory"])
+def test_2009_download_refuses_an_escaping_segment_progress_file(tmp_path, op):
+    # #2009 review: saving segmented-download progress writes this temporary
+    # file, so a link there must not let the download write outside the library.
+    from wgsextract_cli.core import gtex_data, regulatory_data
+
+    library = tmp_path / "library"
+    table = (
+        gtex_data.path(str(library))
+        if op == "ref/gtex"
+        else regulatory_data.path(str(library))
+    )
+    table.parent.mkdir(parents=True)
+    outside = tmp_path / "outside.json"
+    outside.touch()
+    try:
+        table.with_name(f"{table.name}.partial.segments.tmp").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    request = {"ref": str(library)}
+    PathGuard([library]).check(params_from_json(find(op), request))
+    with pytest.raises(RequestError) as error:
+        PathGuard([library]).check(
+            params_from_json(find(op), {**request, "download": True})
+        )
+    assert error.value.code == "path_not_allowed"
+
+
 @pytest.mark.parametrize("op", ["vcf/impute", "ref/imputation"])
 @pytest.mark.parametrize("escape", ["panel-folder", "binary", "marker-path"])
 def test_732_imputation_rejects_escaping_panel_paths(tmp_path, op, escape):

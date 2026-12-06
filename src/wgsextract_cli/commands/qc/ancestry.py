@@ -694,13 +694,16 @@ def run_ancestry(params: QcAncestryParams) -> None:
         "ancestry_reference_version": reference.version,
         "ancestry_confidence": confidence,
     }
+    populations = {}
     for k, projection in projections.items():
         for c, value, lo, hi in zip(reference.components(k), projection.proportions,
                                     projection.lower, projection.upper, strict=True):  # fmt: skip
-            metrics[f"ancestry_k{k}_{_slug(c.name)}"] = round(float(value), 4)
+            component_key = f"ancestry_k{k}_{_slug(c.name)}"
+            metrics[component_key] = round(float(value), 4)
+            populations[component_key] = list(c.top_populations)
             if params.bootstrap:
-                metrics[f"ancestry_k{k}_{_slug(c.name)}_lower"] = round(float(lo), 4)
-                metrics[f"ancestry_k{k}_{_slug(c.name)}_upper"] = round(float(hi), 4)
+                metrics[f"{component_key}_lower"] = round(float(lo), 4)
+                metrics[f"{component_key}_upper"] = round(float(hi), 4)
     if genotypes.reference_evidence is not None:
         states = genotypes.reference_evidence["missing_site_states"]
         for state, count in states.items():
@@ -712,6 +715,7 @@ def run_ancestry(params: QcAncestryParams) -> None:
         for i, value in enumerate(pcs, 1):
             metrics[f"ancestry_pc{i}"] = round(float(value), 4)
     result.add_metrics(**metrics)
+    result.set_details({"reference_populations": populations})
     _report(projections, reference, genotypes, n)
     set_card_title(result, "Ancestral Roots")
     set_card_html(

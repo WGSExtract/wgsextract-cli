@@ -37,9 +37,13 @@ BUDGET_SECONDS = 8.0
 WORKERS = 8
 
 
-def _load(library: Path) -> dict[str, dict[str, float]]:
+def _load(library: Path, *, limit: int | None = None) -> dict[str, dict[str, float]]:
     try:
-        data = json.loads((library / CACHE_FILE).read_text(encoding="utf-8"))
+        with (library / CACHE_FILE).open("rb") as stream:
+            raw = stream.read() if limit is None else stream.read(limit + 1)
+        if limit is not None and len(raw) > limit:
+            return {}
+        data = json.loads(raw)
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
@@ -54,9 +58,11 @@ def _load(library: Path) -> dict[str, dict[str, float]]:
     }
 
 
-def cached_sizes(library: Path) -> dict[str, int]:
+def cached_sizes(library: Path, *, limit: int | None = None) -> dict[str, int]:
     """Every size in the library's cache, however old."""
-    return {url: int(entry["bytes"]) for url, entry in _load(library).items()}
+    return {
+        url: int(entry["bytes"]) for url, entry in _load(library, limit=limit).items()
+    }
 
 
 def _ftp_size(url: str) -> int | None:

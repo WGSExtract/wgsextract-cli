@@ -17,7 +17,7 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam
+from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, sam_to_bam
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
 from wgsextract_cli.core.atomic_output import atomic_output
@@ -25,6 +25,116 @@ from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
+
+
+@pytest.mark.skipif(
+    not shutil.which("setfacl"), reason="needs POSIX ACL tools (setfacl)"
+)
+def test_2009_inherited_acl_cannot_widen_who_reads_a_genomic_copy(
+    tmp_path: Path,
+) -> None:
+    # #2009 review: chmod only sets an ACL's mask, so a folder's default ACL
+    # could let a user read the copy who cannot read the source.
+    from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
+
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    try:
+        subprocess.run(
+            ["setfacl", "-d", "-m", "u:nobody:r", folder],
+            check=True,
+            capture_output=True,
+        )
+    except subprocess.CalledProcessError:
+        pytest.skip("this filesystem doesn't support POSIX ACLs")
+    source = tmp_path / "calls.vcf"
+    source.write_text("source", encoding="utf-8")
+    source.chmod(0o640)
+    copy = folder / "calls.vcf.gz"
+    copy.write_text("copy", encoding="utf-8")
+    apply_source_read_mode(copy, source)
+    acl = subprocess.run(
+        ["getfacl", "-c", "-e", copy], check=True, capture_output=True, text=True
+    ).stdout
+    nobody = next(line for line in acl.splitlines() if line.startswith("user:nobody:"))
+    assert "#effective:---" in nobody, acl
+
+
+@needs_htslib
+@pytest.mark.skipif(os.name == "nt", reason="POSIX read permissions and umask")
+@pytest.mark.parametrize(
+    "source_mode,mask,expected",
+    [
+        (0o644, 0o022, 0o644),
+        (0o644, 0o002, 0o644),
+        (0o644, 0o077, 0o600),
+        (0o640, 0o022, 0o640),
+    ],
+)
+def test_1993_new_indexes_and_bgzf_copies_keep_source_read_permissions(
+    tmp_path: Path, source_mode: int, mask: int, expected: int
+) -> None:
+    def vcf(length: int, pos: int) -> str:
+        return (
+            f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length}>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            f"1\t{pos}\t.\tA\tG\t.\tPASS\t.\n"
+        )
+
+    plain = tmp_path / "calls.vcf"
+    plain.write_text(vcf(1_000, 2), encoding="utf-8")
+    plain.chmod(source_mode)
+    cli = [sys.executable, "-m", "wgsextract_cli.main"]
+
+    def run(*args: str | Path) -> None:
+        subprocess.run([*cli, *args], check=True, umask=mask)
+
+    run("vcf", "bgzf", "--input", plain, "--new-copy")
+    copy = tmp_path / "calls.vcf.gz"
+    tabix = tmp_path / "calls.vcf.gz.tbi"
+    assert stat.S_IMODE(tabix.stat().st_mode) == expected
+    tabix.unlink()
+    run("vcf", "index", "--input", copy)
+
+    large = tmp_path / "large-position.vcf.gz"
+    plain_large = tmp_path / "large-position.vcf"
+    plain_large.write_text(vcf(600_000_000, 550_000_000), encoding="utf-8")
+    run_command(["bgzip", plain_large])
+    large.chmod(source_mode)
+    run("vcf", "index", "--input", large)
+
+    bam = tmp_path / "reads.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:1\tLN:1000",
+            "read\t0\t1\t10\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    Path(f"{bam}.bai").unlink()
+    bam.chmod(source_mode)
+    run("bam", "index", "--input", bam)
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">1\n" + "A" * 1000 + "\n", encoding="utf-8")
+    cram = tmp_path / "reads.cram"
+    run_command(["samtools", "view", "-C", "-T", fasta, "-o", cram, bam])
+    cram.chmod(source_mode)
+    run("bam", "index", "--input", cram)
+    run_command(["bgzip", fasta])
+    reference = tmp_path / "ref.fa.gz"
+    reference.chmod(source_mode)
+    run("ref", "verify", "--ref", reference)
+    for artifact in (
+        copy,
+        tabix,
+        tmp_path / "large-position.vcf.gz.csi",
+        tmp_path / "reads.bam.bai",
+        tmp_path / "reads.cram.crai",
+        tmp_path / "ref.fa.gz.fai",
+        tmp_path / "ref.fa.gz.gzi",
+    ):
+        assert stat.S_IMODE(artifact.stat().st_mode) == expected, artifact.name
 
 
 def test_atomic_writer_failure_keeps_previous_output_and_index(tmp_path):

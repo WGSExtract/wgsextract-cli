@@ -1,4 +1,5 @@
 import { diagnosticDocUrl } from "../../../../shared/docs-links.js";
+import { learnDocUrl } from "../../../../shared/learn-doc-links.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { openSystemBrowser } from "../system-browser.js";
@@ -8,10 +9,17 @@ import { readBody } from "./json.js";
 
 export function docsRoutes(context: RequestHandlerContext): PostRoutes {
     return {
+        "/api/next/docs/link": async (request, response) => {
+            const { url: href } = await readBody(request, context);
+            const url = diagnosticDocUrl(href) ?? learnDocUrl(href);
+            if (!url) throw new HttpError(400, "Invalid documentation URL.");
+            json(response, { href: url.href });
+        },
         "/api/docs/open": async (request, response) => {
             requireViewerLoopback(request);
-            const url = diagnosticDocUrl((await readBody(request, context)).url);
-            if (!url) throw new HttpError(400, "Invalid troubleshooting guide URL.");
+            const { url: href } = await readBody(request, context);
+            const url = diagnosticDocUrl(href) ?? learnDocUrl(href);
+            if (!url) throw new HttpError(400, "Invalid documentation URL.");
             await (context.openBrowser ?? openSystemBrowser)(url);
             json(response, { ok: true });
         },

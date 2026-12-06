@@ -1,0 +1,155 @@
+import { formatList, message } from "../locale.ts";
+import type { Diagnostic } from "../tools/api.ts";
+
+export type FailureAdvice = {
+  reason:
+    | "missing_tool"
+    | "reference_missing"
+    | "reference_mismatch"
+    | "input_unreadable"
+    | "no_y_markers"
+    | "disk_full"
+    | "memory"
+    | "killed"
+    | "interrupted"
+    | "public_data"
+    | "offline";
+  tools?: string[];
+};
+
+const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
+  missing_dependency: "missing_tool",
+  tool_missing: "missing_tool",
+  reference_missing: "reference_missing",
+  reference_unconfirmed: "reference_missing",
+  reference_metadata_unavailable: "reference_missing",
+  vep_cache_missing: "reference_missing",
+  reference_mismatch: "reference_mismatch",
+  input_unavailable: "input_unreadable",
+  fastq_input_missing: "input_unreadable",
+  missing_input: "input_unreadable",
+  alignment_quickcheck_failed: "input_unreadable",
+  roh_input_unreadable: "input_unreadable",
+  no_y_chromosome: "no_y_markers",
+  disk_full: "disk_full",
+  output_disk_full: "disk_full",
+  public_data_missing: "public_data",
+  analysis_data_missing: "public_data",
+  network_off: "offline",
+  network_disabled: "offline",
+  job_network_disabled: "offline",
+  download_network_blocked: "offline",
+};
+
+export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: FailureAdvice) {
+  const code = diagnostic?.code;
+  if (code === "estimated_disk_shortfall") {
+    return { title: message("next.jobs.failure.diskEstimate"), help: message("next.jobs.failure.diskHelp") };
+  }
+  if (code === "path_not_allowed" || code === "index_destination_unavailable") {
+    return {
+      title: message("next.jobs.failure.destination"),
+      href: "#settings",
+      label: message("next.jobs.failure.allowedFolders"),
+    };
+  }
+  if (code === "workspace_busy") {
+    return { title: message("next.shell.indexWorkspaceBusy") };
+  }
+  if (code === "output_exists" || code === "fastq_output_conflict") {
+    return { title: message("next.jobs.failure.outputExists") };
+  }
+  if (code === "assembly_mismatch" && !advice && !diagnostic?.repair) {
+    return { title: message("next.jobs.failure.assemblyMismatch") };
+  }
+  if (code === "index_missing" || code === "index_stale" || code === "index_mismatch") {
+    return {
+      title: message(code === "index_missing" ? "next.jobs.failure.indexMissing" : "next.jobs.failure.indexInvalid"),
+    };
+  }
+  if (code === "alignment_not_coordinate_sorted") {
+    return { title: message("next.jobs.failure.sort") };
+  }
+  if (code === "variant_not_indexable" && diagnostic?.repair) {
+    return { title: message("next.jobs.failure.compress") };
+  }
+  if (code === "variant_truncated" || code === "variant_eof_missing") {
+    return {
+      title: message("next.jobs.failure.variantDamaged"),
+      help: message("next.jobs.failure.variantDamagedHelp"),
+    };
+  }
+  const reason =
+    code === "assembly_mismatch"
+      ? "reference_mismatch"
+      : code && Object.hasOwn(reasons, code)
+        ? reasons[code]
+        : undefined;
+  return explainFailure(
+    advice ?? (reason ? { reason, tools: diagnostic?.tool ? [diagnostic.tool] : undefined } : undefined)
+  );
+}
+
+export function plainFailure(diagnostic?: Partial<Diagnostic>, advice?: FailureAdvice, fallback = "") {
+  return (
+    diagnosticAdvice(diagnostic, advice)?.title ??
+    (diagnostic?.message && !/\b(?:rerun|run|try)\s+['"`]?wgsextract\b/i.test(diagnostic.message)
+      ? diagnostic.message
+      : fallback)
+  );
+}
+
+export function explainFailure(advice?: FailureAdvice) {
+  switch (advice?.reason) {
+    case "missing_tool":
+      return {
+        title: advice.tools?.length
+          ? message("next.jobs.failure.toolsNamed", { tools: formatList(advice.tools) })
+          : message("next.jobs.failure.tools"),
+        help: message("next.jobs.failure.toolsHelp"),
+        href: "#settings/tools",
+        label: message("next.jobs.failure.analysisTools"),
+      };
+    case "reference_missing":
+    case "reference_mismatch":
+      return {
+        title: message(
+          advice.reason === "reference_missing"
+            ? "next.jobs.failure.referenceMissing"
+            : "next.jobs.failure.referenceMismatch"
+        ),
+        help: message("next.jobs.failure.referenceHelp"),
+        href: "#references",
+        label: message("next.settings.reviewReferences"),
+      };
+    case "input_unreadable":
+      return {
+        title: message("next.jobs.failure.input"),
+        help: message("next.jobs.failure.inputHelp"),
+        href: "#library",
+        label: message("next.jobs.failure.openLibrary"),
+      };
+    case "no_y_markers":
+      return { title: message("next.jobs.failure.noY"), help: message("next.jobs.failure.noYHelp") };
+    case "disk_full":
+      return { title: message("next.jobs.failure.disk"), help: message("next.jobs.failure.diskHelp") };
+    case "memory":
+      return { title: message("next.jobs.failure.memory"), help: message("next.jobs.failure.memoryHelp") };
+    case "killed":
+      return { title: message("next.jobs.failure.killed"), help: message("next.jobs.failure.killedHelp") };
+    case "interrupted":
+      return { title: message("next.jobs.failure.interrupted"), help: message("next.jobs.failure.interruptedHelp") };
+    case "public_data":
+      return {
+        title: message("next.jobs.failure.publicData"),
+        help: message("next.jobs.failure.publicDataHelp"),
+      };
+    case "offline":
+      return {
+        title: message("next.jobs.failure.offline"),
+        help: message("next.jobs.failure.offlineHelp"),
+        href: "#settings/network",
+        label: message("next.settings.networkSettings"),
+      };
+  }
+}

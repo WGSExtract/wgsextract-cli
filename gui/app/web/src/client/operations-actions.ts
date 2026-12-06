@@ -174,6 +174,7 @@ export async function streamCommand(
             endpoint,
             actionRun ? { ...body, runID: runningID } : body,
             (event) => {
+                if (event.type === "stop-available") runControl.canDetach = true;
                 if (event.type === "complete") {
                     exitCode = event.result.exitCode;
                 }

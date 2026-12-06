@@ -23,7 +23,8 @@ powershell -ExecutionPolicy Bypass -File .\make.ps1 setup
 - Installs missing **user-level** uv, Node.js (22+; bootstraps 24.15.0), and
   Rust/Cargo (minimal stable toolchain). uv supplies Python 3.11+ when needed.
   Node archives are verified against the publisher's SHA-256 checksums.
-- Runs `uv sync --locked` and `npm --prefix app ci`; does not rewrite lockfiles.
+- Runs `uv sync --locked` and installs the locked npm dependencies in `app/`
+  and `next/`; does not rewrite lockfiles.
 - Checks tool versions and locked Cargo metadata, compiles TypeScript, starts the
   real GitHelper server on an ephemeral loopback port, verifies HTTP 200, and
   stops it. Smoke children use a private app-support container under
@@ -60,7 +61,7 @@ one branch never spills into another. From the repository root (not `gui/`), run
 reuses the per-user toolchains and does not reinstall them. What each worktree does
 repeat:
 
-- `npm ci` into its own `app/node_modules`, from npm's shared download cache.
+- `npm ci` into its own `app/node_modules` and `next/node_modules`, from npm's shared download cache.
 - The first `make build-tauri` or `make tauri`, which compiles the Rust shell and
   its several hundred crates into that worktree's `target/` directory.
 
@@ -220,6 +221,69 @@ The repository's pre-commit hooks (installed by the root's developer setup,
 when `gui/` changes; CI (`.github/workflows/gui-*.yml`) runs lint and tests on
 every platform. Run `make build-tauri` after changing the Tauri shell or
 packaging. `make tauri` runs the desktop UI.
+
+### Next UI quality checks
+
+After `npm ci` in `gui/next/`, run `npm --prefix gui/next run format` from the
+repository root before committing. This also formats the Learn lesson templates.
+`just gui-lint`, GUI CI and the `gui-lint` pre-commit hook run these checks:
+
+| Check | Command from `gui/` |
+| --- | --- |
+| Prettier and Svelte formatting | `npm --prefix next run format:check` |
+| Type-aware ESLint for Svelte and TypeScript | `npm --prefix next run lint` |
+| Svelte and TypeScript test types | `npm --prefix next run typecheck` |
+| Copy/paste detection, including `.svelte` | `npx --prefix app jscpd --config .jscpd.json --reporters console .` |
+| Next `.svelte` and `.ts` file sizes | `python tools/check_next_size.py` |
+
+The size check warns above 600 physical lines and fails above 800. Existing
+larger files have a ceiling in `tools/next_size_baseline.json`. When one shrinks,
+lower its ceiling to the new line count or remove the entry once it reaches
+800 lines. Do not add exemptions for new files or raise existing ceilings.
+The duplication check looks for matching blocks of at least 25 lines and
+70 tokens, with a 0.5% GUI-wide duplication budget.
+
+To omit the one-time formatting commit from blame locally, run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` from the repository root.
+
+### Next UI browser tests
+
+Run these from `gui/next/` after `npm ci`:
+
+```sh
+npx playwright install chromium
+npm run test:browser
+npx playwright install webkit
+npm run test:browser:webkit
+```
+
+Both npm scripts run the same tests serially against a local preview with
+synthetic data. If Linux browser libraries are missing, use a Playwright-supported
+host such as Ubuntu 24.04; on a hosted Ubuntu runner, provision WebKit with
+`npx playwright install --with-deps webkit`. Playwright WebKit can catch
+engine-specific UI issues, but it does not replace testing the packaged Tauri
+app in WebKitGTK or WKWebView.
+
+On Linux, if the host cannot launch WebKit, use the matching official Playwright
+Docker image. Run `npm ci` in `gui/next/` on the host first, then run these
+commands from the repository root:
+
+```sh
+version=$(cd gui/next && npx playwright --version)
+version=${version#Version }
+mkdir -p out/webkit/docker-home out/webkit/docker-tmp
+docker run --rm --init --network none --cpus 2 --memory 4g \
+  --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/workspace" \
+  --workdir /workspace/gui/next \
+  --env HOME=/workspace/out/webkit/docker-home \
+  --env TMPDIR=/workspace/out/webkit/docker-tmp \
+  "mcr.microsoft.com/playwright:v${version}-noble" \
+  npm run test:browser:webkit
+```
+
+Docker may download the image before starting the container; the tests themselves
+need only the container's loopback interface.
 
 ## Make an AI-directed change
 

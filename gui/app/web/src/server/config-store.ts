@@ -122,7 +122,17 @@ export function configSettingBindings(manifest: BundleManifest, fieldID: string)
         .map((setting) => ({ control, setting })));
 }
 export async function loadConfig(control: ControlSpec, requestedPath: string | undefined, bundleRoot: string) {
-    const filePath = configPath(control, requestedPath, bundleRoot);
+    return loadConfigAtPath(control, configPath(control, requestedPath, bundleRoot));
+}
+type SettingTables = Readonly<Record<string, string>>;
+
+function configTable(value: unknown): Record<string, unknown> | undefined {
+    if (value === null || typeof value !== "object") return undefined;
+    const prototype: unknown = Object.getPrototypeOf(value);
+    return prototype === null || prototype === Object.prototype ? Object.fromEntries(Object.entries(value)) : undefined;
+}
+
+export async function loadConfigAtPath(control: ControlSpec, filePath: string, tables: SettingTables = {}) {
     const warnings: string[] = [];
     let values: Record<string, unknown> = {};
     try {
@@ -133,10 +143,12 @@ export async function loadConfig(control: ControlSpec, requestedPath: string | u
             throw error;
         }
     }
-    const loadedValues = Object.fromEntries((control.settings ?? []).map((setting) => [
-            settingKey(setting),
-            loadedSettingValue(setting, values[settingKey(setting)] ?? setting.value ?? "", warnings),
-        ]));
+    const loadedValues = Object.fromEntries((control.settings ?? []).map((setting) => {
+        const key = settingKey(setting);
+        const table = Object.hasOwn(tables, key) ? tables[key] : undefined;
+        const value = table ? configTable(values[table])?.[key] : values[key];
+        return [key, loadedSettingValue(setting, value ?? setting.value ?? "", warnings)];
+    }));
     return {
         path: filePath,
         values: loadedValues,
@@ -144,10 +156,17 @@ export async function loadConfig(control: ControlSpec, requestedPath: string | u
     };
 }
 export async function saveConfig(control: ControlSpec, requestedPath: string | undefined, values: Readonly<Record<string, unknown>>, bundleRoot: string) {
-    return withWorkspaceUse(() => saveConfigNow(control, requestedPath, values, bundleRoot));
+    return withWorkspaceUse(() => saveConfigAtPath(control, configPath(control, requestedPath, bundleRoot), values, bundleRoot));
 }
-async function saveConfigNow(control: ControlSpec, requestedPath: string | undefined, values: Readonly<Record<string, unknown>>, bundleRoot: string) {
-    const filePath = configPath(control, requestedPath, bundleRoot);
+/** The caller must resolve and check the target under the workspace guard. */
+export async function saveConfigAtPath(
+    control: ControlSpec,
+    filePath: string,
+    values: Readonly<Record<string, unknown>>,
+    bundleRoot: string,
+    checkTarget?: (target: string) => Promise<void>,
+    tables: SettingTables = {},
+) {
     const byKey: Record<string, unknown> = {};
     for (const setting of control.settings ?? []) {
         const key = settingKey(setting);
@@ -164,13 +183,23 @@ async function saveConfigNow(control: ControlSpec, requestedPath: string | undef
     // The CLI and other windows save this file too, including settings the editor doesn't show: merge into
     // what is there now, under the lock they all take.
     await withSettingsFileLock(filePath, async (target) => {
+        await checkTarget?.(target);
         const existing = await readOptionalFlatToml(target) ?? {};
         // Remove former names only when the editor owns their canonical setting.
         if (Object.hasOwn(byKey, "mygenomes_library")) {
             delete existing.dataset_library;
             delete existing.genome_library;
         }
-        await writeFileAtomically(target, serializeToml({ ...existing, ...byKey }));
+        for (const [key, value] of Object.entries(byKey)) {
+            const table = Object.hasOwn(tables, key) ? tables[key] : undefined;
+            if (!table) existing[key] = value;
+            else {
+                const nested = configTable(existing[table]);
+                if (!nested && Object.hasOwn(existing, table)) throw new Error(`Invalid settings table: ${table}`);
+                existing[table] = { ...nested, [key]: value };
+            }
+        }
+        await writeFileAtomically(target, serializeToml(existing));
     });
     return { path: filePath, keyCount: Object.keys(byKey).length };
 }

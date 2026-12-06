@@ -1,6 +1,6 @@
 import { access, readFile, rename } from "node:fs/promises";
 import path from "node:path";
-import { maxSavedJobs, type JobSummary } from "../../../shared/job-history.js";
+import { maxClassicRecentActions, type JobSummary } from "../../../shared/job-history.js";
 import type { LooseRecord, SetupRun, StringMap, ValueMap } from "../../../shared/types.js";
 import { normalizeUIMode, type UIMode } from "../../../shared/ui-mode.js";
 import { writeFileAtomically } from "./atomic-file.js";
@@ -19,6 +19,7 @@ export type BundleState = {
     sectionExpansion: Record<string, boolean>;
     setupRun: SetupRun | null;
     jobHistory: JobSummary[];
+    dismissedJobIDs: string[];
     iconSet: "emoji" | "platform";
     colorTheme: "light" | "dark" | "system";
     webUIFont: "sfPro" | "system";
@@ -27,11 +28,12 @@ export type BundleState = {
 
 /** A partial state update; appearance values are normalized and setup runs are stored as given. */
 export type BundleStateUpdate = {
-    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory">]?: BundleState[Key];
+    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
 } & {
     finishedJob?: JobSummary;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
     removedJobIDs?: string[];
+    dismissJobID?: string;
     setupRun?: SetupRun | LooseRecord | null;
     iconSet?: unknown;
     colorTheme?: unknown;
@@ -64,6 +66,7 @@ export function emptyBundleState(): BundleState {
         sectionExpansion: {},
         setupRun: null,
         jobHistory: [],
+        dismissedJobIDs: [],
         iconSet: "platform",
         colorTheme: "system",
         webUIFont: "system",
@@ -72,6 +75,15 @@ export function emptyBundleState(): BundleState {
 }
 let saveBundleStateQueue: Promise<unknown> = Promise.resolve();
 const bundleStateWarnings = new Map<string, string>();
+const maxDismissedJobs = 512;
+
+export function isJobID(value: unknown): value is string {
+    return typeof value === "string" && /^[A-Za-z0-9-]{1,128}$/.test(value);
+}
+
+function normalizeDismissedJobs(value: unknown): string[] {
+    return Array.isArray(value) ? [...new Set(value.filter(isJobID))].slice(-maxDismissedJobs) : [];
+}
 
 /**
  * Reads state.json. A file that does not parse is moved aside (never silently overwritten) and a warning
@@ -118,6 +130,7 @@ async function loadBundleStateFile(statePath: string, bundleRoot: string): Promi
         sectionExpansion: Object.fromEntries(Object.entries(state.sectionExpansion ?? {}).filter(([, value]) => typeof value === "boolean")),
         setupRun: state.setupRun ?? null,
         jobHistory: normalizeJobHistory(state.jobHistory),
+        dismissedJobIDs: normalizeDismissedJobs(state.dismissedJobIDs),
         iconSet: normalizeIconSet(state.iconSet),
         colorTheme: normalizeColorTheme(state.colorTheme),
         webUIFont: normalizeWebUIFont(state.webUIFont),
@@ -169,8 +182,11 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
             sectionExpansion: { ...current.sectionExpansion, ...partialState.sectionExpansion },
             // Setup runs are validated as objects at the request boundary and stored as reported.
             setupRun: Object.hasOwn(partialState, "setupRun") ? (partialState.setupRun ?? null) as SetupRun | null : current.setupRun,
-            jobHistory: (partialState.finishedJob ? [...current.jobHistory, partialState.finishedJob].slice(-maxSavedJobs) : current.jobHistory)
+            jobHistory: (partialState.finishedJob ? [...current.jobHistory, partialState.finishedJob].slice(-maxClassicRecentActions) : current.jobHistory)
                 .filter((job) => !partialState.removedJobIDs?.includes(job.id)),
+            dismissedJobIDs: partialState.dismissJobID
+                ? normalizeDismissedJobs([...current.dismissedJobIDs.filter((id) => id !== partialState.dismissJobID), partialState.dismissJobID])
+                : current.dismissedJobIDs,
             iconSet: Object.hasOwn(partialState, "iconSet") ? normalizeIconSet(partialState.iconSet) : current.iconSet,
             colorTheme: Object.hasOwn(partialState, "colorTheme")
                 ? normalizeColorTheme(partialState.colorTheme)

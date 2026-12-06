@@ -10,6 +10,7 @@ import { RemoteViewer } from "../remote-viewer.js";
 import { RemoteViewerConnection } from "../remote-viewer-connection.js";
 import { optionalString, requiredString } from "../request-bodies.js";
 import { requireViewerLoopback, ViewerFiles } from "../viewer-files.js";
+import { openContextViewer } from "../viewer-context.js";
 import { lookupViewerRsid } from "../viewer-rsids.js";
 import { checkLibraryTracks, openLibraryViewer, viewerLibraries } from "../viewer-session.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
@@ -25,6 +26,24 @@ export function viewerRoutes(context: RequestHandlerContext) {
         if (context.manifest.id !== "wgs-extract") throw new HttpError(403, "remoteUnavailable");
     };
     const post: PostRoutes = {
+        "/api/viewer/open-context": async (request, response) => {
+            requireViewerLoopback(request);
+            const body = await readBody(request, context);
+            const controller = new AbortController();
+            const abort = () => controller.abort();
+            response.once("close", abort);
+            try {
+                if (response.destroyed) return;
+                const opened = await openContextViewer(body, context, viewerFiles, controller.signal);
+                if (response.destroyed) {
+                    if ("id" in opened) viewerFiles.revoke(opened.id);
+                    return;
+                }
+                json(response, opened);
+            } finally {
+                response.off("close", abort);
+            }
+        },
         "/api/viewer/open": async (request, response) => {
             requireViewerLoopback(request);
             const body = await readBody(request, context);

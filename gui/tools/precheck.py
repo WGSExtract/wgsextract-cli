@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         check_command("Node.js", ["node", "--version"], cwd=repo_root),
         check_command("npm", ["npm", "--version"], cwd=repo_root),
         check_npm_dependencies(repo_root),
+        check_npm_dependencies(repo_root, "next"),
         check_command(
             "Rust Cargo (Tauri builds)", ["cargo", "--version"], cwd=repo_root
         ),
@@ -74,17 +75,16 @@ def check_command(label: str, command: list[str], *, cwd: Path) -> CheckResult:
     return CheckResult(label, result.returncode == 0, first_line(result.stdout))
 
 
-def check_npm_dependencies(repo_root: Path) -> CheckResult:
-    app = repo_root / "app"
+def check_npm_dependencies(repo_root: Path, package: str = "app") -> CheckResult:
+    app = repo_root / package
+    label = "npm dependencies" if package == "app" else f"npm dependencies ({package})"
     repair = (
-        "From the repository root, run 'npm --prefix gui/app ci --include=dev "
+        f"From the repository root, run 'npm --prefix gui/{package} ci --include=dev "
         "--include=optional' to install the locked dependencies. Nothing was "
         "installed automatically."
     )
     if shutil.which("npm") is None:
-        return CheckResult(
-            "npm dependencies", False, "Install Node.js and ensure npm is on PATH."
-        )
+        return CheckResult(label, False, "Install Node.js and ensure npm is on PATH.")
     try:
         manifest = read_package_json(app / "package.json")
         lock = read_package_json(app / "package-lock.json")
@@ -101,24 +101,24 @@ def check_npm_dependencies(repo_root: Path) -> CheckResult:
                     raise ValueError(f"{name} has no package-lock.json entry")
     except (OSError, ValueError) as error:
         return CheckResult(
-            "npm dependencies", False, f"{error}. Restore the checked-in npm manifests."
+            label, False, f"{error}. Restore the checked-in npm manifests."
         )
     try:
         native_compiler = typescript_native_package(app, packages)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return CheckResult("npm dependencies", False, f"{error}. {repair}")
+        return CheckResult(label, False, f"{error}. {repair}")
     try:
         problems = locked_package_problems(
             app, packages, native_compiler=native_compiler
         )
     except ValueError as error:
         return CheckResult(
-            "npm dependencies", False, f"{error}. Restore the checked-in npm manifests."
+            label, False, f"{error}. Restore the checked-in npm manifests."
         )
     if problems:
         detail = "; ".join(problems)
-        return CheckResult("npm dependencies", False, f"{detail}. {repair}")
-    return CheckResult("npm dependencies", True, str(app / "node_modules"))
+        return CheckResult(label, False, f"{detail}. {repair}")
+    return CheckResult(label, True, str(app / "node_modules"))
 
 
 def read_package_json(path: Path) -> dict[str, Any]:

@@ -27,7 +27,7 @@ export function asError(error: unknown): Error {
 
 /** An error whose message is safe to return to the client with a specific HTTP status. */
 export class HttpError extends Error {
-    constructor(readonly status: number, message: string) {
+    constructor(readonly status: number, message: string, readonly code?: string) {
         super(message);
         this.name = "HttpError";
     }

@@ -25,7 +25,7 @@ from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
-from wgsextract_cli.core.file_lock import exclusive_lock, shared_file_lock
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -33,6 +33,7 @@ from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
     reference_dict_path,
     reference_genomes_dir,
+    reference_work_lock,
     sequence_signature,
     verify_sequence_signature,
 )
@@ -127,6 +128,13 @@ def download_gnomad(
                 ):
                     return False
 
+                from wgsextract_cli.core.sidecar_permissions import (
+                    apply_source_read_mode,
+                )
+
+                apply_source_read_mode(
+                    f"{staged}.tbi", dest if dest.exists() else staged
+                )
                 outputs = {Path(f"{staged}.tbi"): Path(f"{dest}.tbi")}
                 digest = recorded_sha256(staged, url=url)
                 if digest is not None:
@@ -204,6 +212,8 @@ def process_reference_file(
     *,
     reference_uri: str | None = None,
 ) -> bool:
+    from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
     logging.info(f"Processing reference: {fasta_path}")
 
     try:
@@ -232,7 +242,9 @@ def process_reference_file(
         logging.info("Indexing FASTA...")
         if status_callback:
             status_callback("Processing: Indexing FASTA...")
-        if not _run_reference_tool(["samtools", "faidx", bgzf_path], cancel_event):
+        if not build_fasta_indexes(
+            bgzf_path, run=lambda command: _run_reference_tool(command, cancel_event)
+        ):
             return False
 
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
@@ -261,13 +273,7 @@ def download_and_process_genome(
     Path(target_dir).mkdir(parents=True, exist_ok=True)
     final_path = str(Path(target_dir, genome_data["final"]))
 
-    with (
-        shared_file_lock(
-            genome_restart_dir(Path(final_path)), timeout=1800, follow_symlinks=False
-        )
-        if restart
-        else contextlib.nullcontext()
-    ):
+    with reference_work_lock(Path(final_path)):
         return _prepare_genome(
             genome_data, reflib_dir, final_path, progress_callback,
             cancel_event, restart, status_callback

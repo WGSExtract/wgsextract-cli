@@ -175,7 +175,9 @@ def region_intervals(region: str, lengths: dict[str, int], tool: str) -> Interva
 def _reference_lengths(ref: str) -> dict[str, int]:
     lengths = read_fai_lengths(ref)
     if not lengths:
-        run_command(["samtools", "faidx", ref])
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref)
         lengths = read_fai_lengths(ref)
     return lengths
 

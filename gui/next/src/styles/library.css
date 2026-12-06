@@ -1,0 +1,174 @@
+.library-heading p {
+  max-inline-size: 63ch;
+}
+.library-notice {
+  align-items: center;
+  padding: 12px 14px;
+  margin-bottom: var(--section-gap);
+  color: var(--c-text);
+  background: color-mix(in srgb, var(--c-warn-soft) 26%, var(--c-surface));
+}
+.library-notice > svg {
+  align-self: center;
+  color: var(--c-warn);
+}
+.library-notice > div {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.library-notice span {
+  margin-top: 2px;
+}
+.library-notice:has(p:not([hidden])) {
+  flex-wrap: wrap;
+}
+.library-notice p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+.genome-sheet table {
+  table-layout: fixed;
+}
+.genome-sheet th {
+  padding: var(--sp-2) var(--sp-4);
+}
+.genome-sheet .genome-row td {
+  padding: 0;
+}
+.genome-sheet .person-row th {
+  background: var(--c-surface-2);
+}
+.genome-sheet .person {
+  flex-wrap: wrap;
+  column-gap: var(--sp-2);
+}
+.genome-sheet .person-action {
+  margin-inline-start: auto;
+}
+.person-lineage {
+  margin-inline-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--c-text-2);
+  font-weight: 400;
+}
+.person-lineage + .person-action {
+  margin-inline-start: 12px;
+}
+.lineage-y {
+  color: var(--v2-y);
+}
+.lineage-mt {
+  color: var(--v2-mt);
+}
+.person-lineage b {
+  margin-inline-start: 4px;
+  font-family: var(--font-mono);
+}
+.filename {
+  font: var(--fs-xs) var(--font-mono);
+}
+.file-overflow {
+  position: relative;
+  flex: none;
+}
+.file-overflow summary {
+  display: inline-grid;
+  place-items: center;
+  inline-size: calc(var(--v2-h) - 6px);
+  min-block-size: calc(var(--v2-h) - 6px);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.file-overflow summary::-webkit-details-marker {
+  display: none;
+}
+.file-overflow summary:hover {
+  background: var(--c-surface-3);
+}
+.file-overflow[open] summary {
+  background: var(--c-surface-3);
+}
+/* A floating menu, so opening it never reflows the file row around it. */
+.file-overflow-menu {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  inline-size: max-content;
+  min-inline-size: 11rem;
+  max-inline-size: 16rem;
+  padding: 4px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-2);
+}
+.file-overflow-menu button {
+  padding: 6px 10px;
+  min-block-size: calc(var(--v2-h) - 6px);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--c-text);
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.file-overflow-menu button:is(:hover, :focus-visible) {
+  background: var(--c-surface-3);
+}
+.library-storage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  margin-block: 10px 0;
+}
+.library-storage li + li::before {
+  content: "·";
+  margin-inline-end: 5px;
+}
+.library-file-help {
+  margin-block: 10px 0;
+}
+.person-section {
+  margin-block-start: var(--section-gap);
+}
+.person-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-block-end: var(--section-heading-gap);
+}
+.person-section-head h2 {
+  margin: 0;
+}
+
+@media (max-width: 740px) {
+  .library-notice {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .file-overflow summary {
+    inline-size: var(--touch-target);
+  }
+  .file-overflow :is(summary, button) {
+    min-block-size: var(--touch-target);
+  }
+  .genome-sheet .person > a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--touch-target);
+    max-inline-size: 100%;
+  }
+}

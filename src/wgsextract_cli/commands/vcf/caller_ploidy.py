@@ -133,7 +133,9 @@ def calling_ploidy(
                 for row in sequence_dictionary(reference) or ()
             }
         else:
-            run_command(["samtools", "faidx", reference])
+            from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+            build_fasta_indexes(reference)
             lengths = read_fai_lengths(reference)
     if not lengths:
         raise WGSExtractError(

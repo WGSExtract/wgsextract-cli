@@ -314,7 +314,7 @@ function restoreEnv(name, value) {
   }
 }
 
-test("#1975 saving separate section choices preserves both choices and the selected page", async () => {
+test("#1975 saving separate section choices and Jobs dismissals preserves workspace state", async () => {
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-state-"));
 
   try {
@@ -336,8 +336,13 @@ test("#1975 saving separate section choices preserves both choices and the selec
     );
 
     await saveBundleState({ sectionExpansion: { "library/import": true } }, tempRoot);
+    await Promise.all([
+        saveBundleState({ dismissJobID: "dismiss-first" }, tempRoot),
+        saveBundleState({ dismissJobID: "dismiss-second" }, tempRoot),
+    ]);
     await saveBundleState({ sectionExpansion: { "library/export": false } }, tempRoot);
     const state = await loadBundleState(tempRoot);
+    assert.deepEqual(state.dismissedJobIDs, ["dismiss-first", "dismiss-second"]);
     assert.deepEqual(state.sectionExpansion, { "library/import": true, "library/export": false });
     assert.equal(state.selectedPageID, "library");
     assert.equal(state.setupRun.status, "ok");

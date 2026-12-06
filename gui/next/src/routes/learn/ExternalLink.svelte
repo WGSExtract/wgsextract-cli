@@ -1,0 +1,62 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
+  import { desktopToken } from "../../settings/api.ts";
+  import { text } from "./text.ts";
+
+  let { href, children }: { href: string; children: Snippet } = $props();
+  const { remote } = desktopLocation();
+  let failure = $state<"blocked" | "open" | "preview" | undefined>();
+  let pending = $state(false);
+  async function open(event: MouseEvent) {
+    if (!event.isTrusted || pending) return;
+    const token = desktopToken();
+    if (!token) {
+      failure = "preview";
+      return;
+    }
+    failure = undefined;
+    pending = true;
+    const tab = remote() ? window.open("about:blank", "_blank") : null;
+    if (remote() && !tab) {
+      pending = false;
+      failure = "open";
+      return;
+    }
+    if (tab) tab.opener = null;
+    try {
+      const response = await fetch(tab ? "/api/next/docs/link" : "/api/docs/open", {
+        method: "POST",
+        redirect: "error",
+        headers: { "content-type": "application/json", "x-gfc-token": token },
+        body: JSON.stringify({ url: href }),
+      });
+      if (!response.ok) {
+        tab?.close();
+        failure = response.status === 403 ? "blocked" : "open";
+      } else if (tab) {
+        const target = (await response.json()) as { href: string };
+        tab.location.replace(target.href);
+      }
+    } catch {
+      tab?.close();
+      failure = "open";
+    } finally {
+      pending = false;
+    }
+  }
+</script>
+
+<button class="v2-link learn-external" type="button" aria-busy={pending} onclick={open}>
+  {@render children()}
+</button>{#if failure}
+  <small class="learn-link-error" role="status">
+    {#if failure === "blocked"}
+      {text.linkBlocked} <a class="v2-link" href="#settings">{text.openSettings}</a>
+    {:else if failure === "preview"}
+      {text.previewDocs}
+    {:else}
+      {text.linkFailed}
+    {/if}
+  </small>
+{/if}

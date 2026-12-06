@@ -120,11 +120,13 @@ fn handle_native_picker_request<R: tauri::Runtime>(
             strings.text(match kind {
                 "directory" | "folder" => "app.desktop.picker.directory",
                 "file" if multiple => "app.desktop.picker.files",
+                "save" => "app.desktop.picker.save",
                 _ => "app.desktop.picker.file",
             })
         });
     let default_path = values.get("defaultPath").map(String::as_str).unwrap_or("");
-    if !valid_dialog_options(title, default_path) {
+    let filename = values.get("filename").map(String::as_str).unwrap_or("");
+    if !valid_dialog_options(title, default_path) || (kind == "save" && !valid_filename(filename)) {
         write_json_response(
             &mut stream,
             400,
@@ -185,6 +187,7 @@ fn handle_native_picker_request<R: tauri::Runtime>(
     let picked = match kind {
         "directory" | "folder" => dialog.blocking_pick_folder(),
         "file" => dialog.blocking_pick_file(),
+        "save" => dialog.set_file_name(filename).blocking_save_file(),
         "bundle" => dialog
             .add_filter(strings.text("app.desktop.picker.bundle"), BUNDLE_EXTENSIONS)
             .blocking_pick_file(),
@@ -192,7 +195,7 @@ fn handle_native_picker_request<R: tauri::Runtime>(
             write_json_response(
                 &mut stream,
                 400,
-                serde_json::json!({"error": "Path picker kind must be file, directory, or bundle."}),
+                serde_json::json!({"error": "Invalid path picker kind."}),
             );
             return;
         }
@@ -214,6 +217,14 @@ fn handle_native_picker_request<R: tauri::Runtime>(
             serde_json::json!({"kind": kind, "cancelled": true}),
         ),
     }
+}
+
+fn valid_filename(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && name.len() <= 1024
+        && !name
+            .chars()
+            .any(|ch| ch.is_control() || "\\/:*?\"<>|".contains(ch))
 }
 
 fn valid_dialog_options(title: &str, default_path: &str) -> bool {
@@ -354,6 +365,21 @@ mod tests {
             "Choose file",
             long_path.to_str().unwrap()
         ));
+    }
+
+    #[test]
+    fn save_dialog_accepts_a_basename_only() {
+        assert!(valid_filename("résumé.log"));
+        for name in [
+            "",
+            ".",
+            "..",
+            "../report.html",
+            "C:\\report.html",
+            "bad\nname",
+        ] {
+            assert!(!valid_filename(name));
+        }
     }
 
     #[test]

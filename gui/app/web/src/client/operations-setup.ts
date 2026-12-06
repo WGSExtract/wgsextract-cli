@@ -6,7 +6,6 @@ import { state } from "./state.js";
 import { appendTerminal, appendTerminalOutput } from "./terminal.js";
 import { runningJobControls } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
-import { persistBundleState } from "./operations-state.js";
 import { clearActionPrecheckCache, clearDataSourceCache } from "./operations-data.js";
 import { clearSetupPreflight, resolveSetupPreflight } from "./operations-setup-preflight.js";
 import { effectiveNetworkMode, networkAllowed } from "../../../shared/network-settings.js";
@@ -92,7 +91,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             ...(preflight.message != null ? { error: preflight.message } : {}),
             completedAt: new Date().toISOString(),
         };
-        await persistBundleState();
+        await persistSetupRun();
         scheduleRender();
         return;
     }
@@ -122,7 +121,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             },
         );
         if (!signal.aborted && state.setupRun?.status && state.setupRun.status !== "running") {
-            await persistBundleState();
+            await persistSetupRun();
         }
     }
     catch (error) {
@@ -136,7 +135,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             tab.body = [tab.body, message].filter(Boolean).join("\n");
         }
         state.setupRun = { status: "failed", results: state.setupRun?.results ?? [], error: message, completedAt: new Date().toISOString() };
-        if (!contextChanged && !stoppedForUpdate) await persistBundleState();
+        if (!contextChanged && !stoppedForUpdate) await persistSetupRun();
     }
     finally {
         runningJobControls.delete(setupID);
@@ -148,6 +147,9 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
         }
         scheduleRender();
     }
+}
+function persistSetupRun() {
+    return api<void>("/api/state/save", { body: { state: { setupRun: state.setupRun } } });
 }
 /** Cancels the running setup, if any; the server terminates the current step's process tree. */
 export function cancelSetup() {

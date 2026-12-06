@@ -1,0 +1,314 @@
+"""Job listing and rerun options for the HTTP transport."""
+
+import os
+from typing import Any
+
+from wgsextract_cli.core.result_files import FileRecord
+
+from .guided_results import GUIDED_OPERATIONS, available
+from .job_record import JobSnapshot, supports_step_resume
+from .job_rerun_plan import check_finished, describe_rerun
+from .jobs import JobManager
+from .library_lineage import lineage_path_resolver
+from .operations import PathGuard, RequestError, find
+from .transport import DetailedJobs, Jobs, JobSummary
+
+
+def flag(query: dict[str, list[str]], name: str) -> bool:
+    return query.get(name, ["0"])[-1].lower() in ("1", "true", "yes")
+
+
+def list_jobs(
+    manager: JobManager,
+    query: dict[str, list[str]],
+    *,
+    guard: PathGuard | None,
+    authenticated: bool,
+    include_inputs: bool = False,
+) -> DetailedJobs | Jobs:
+    if "source" in query:
+        if guard is None:
+            raise RequestError(
+                403, "bad_host", "Source results require a local server."
+            )
+        if not authenticated:
+            raise RequestError(
+                401, "unauthorized", "Source results require a server token."
+            )
+        return source_results(manager, guard, query)
+    filters = {
+        key: nonblank
+        for key, values in query.items()
+        if (nonblank := [value for value in values if value])
+    }
+    status = filters.get("status", [None])[-1]
+    if flag(filters, "detail"):
+        jobs = manager.details(status)
+        if not (include_inputs and guard is not None and authenticated):
+            for job in jobs:
+                job.pop("inputs", None)
+                job.pop("analysis_key", None)
+                if origin := job.get("origin"):
+                    origin.pop("people", None)
+        return DetailedJobs(jobs=jobs)
+    return Jobs(jobs=manager.summaries(status))
+
+
+def source_results(
+    manager: JobManager, guard: PathGuard, query: dict[str, list[str]]
+) -> Jobs:
+    sources = query["source"]
+    if len(sources) != 1 or not sources[0] or set(query) != {"source"}:
+        raise RequestError(400, "usage", "Expected one absolute source path.")
+    resolve = lineage_path_resolver(map(os.fspath, guard.roots))
+    if (path := resolve(sources[0], None)) is None:
+        raise RequestError(
+            403, "path_not_allowed", "Source is outside allowed folders."
+        )
+    candidates = manager.history.guided_candidates(path)
+    source = FileRecord.describe(path, "input") if candidates else None
+    found: list[JobSummary] = []
+    seen: set[str] = set()
+    if source and source.fingerprint:
+        for job_id in candidates:
+            snapshot = manager.get(job_id)
+            if snapshot is None or snapshot.status != "succeeded":
+                continue
+            job = snapshot.view()
+            op = job["op"]
+            if op in seen or not available(
+                job, source, resolve, manager.history.matches_guided_alignment
+            ):
+                continue
+            seen.add(op)
+            found.append(
+                {
+                    "id": job_id,
+                    "op": op,
+                    "status": "succeeded",
+                    "created": job["created"],
+                    "finished": job.get("finished", job["created"]),
+                }
+            )
+            if seen == GUIDED_OPERATIONS:
+                break
+    return Jobs(jobs=found)
+
+
+def rerun(
+    manager: JobManager, guard: PathGuard, job: JobSnapshot, query: dict[str, list[str]]
+) -> JobSnapshot:
+    check_finished(job)
+    op = find(job.op)
+    values = job.params
+    resume = flag(query, "resume")
+    offline = flag(query, "offline")
+    download = flag(query, "download")
+    plan = query.get("plan", [None])[-1]
+    mode = query.get("network", [None])[-1]
+    if plan is not None or mode is not None:
+        if not (resume == job.is_download and download and not offline and plan) or (
+            mode not in {"low", "full"}
+        ):
+            raise RequestError(
+                400, "usage", "Expected an approved public download plan."
+            )
+        current = describe_rerun(job, guard, review=not job.is_download)
+        if current["kind"] != "public-download" or current["plan"] != plan:
+            raise RequestError(
+                409, "download_plan_changed", "Review the download again."
+            )
+        # Use the caller's current policy, never a saved mode or bulk approval.
+        values["network"] = mode
+    if job.is_download:
+        if not (resume and download) or offline:
+            raise RequestError(
+                403,
+                "download_confirmation_required",
+                "Resume this transfer with resume=1&download=1, without offline=1.",
+            )
+        if job.status not in {"cancelled", "interrupted", "failed"}:
+            raise RequestError(409, "resume_unavailable", "This download finished.")
+        if values.get("force"):
+            raise RequestError(
+                409,
+                "resume_unavailable",
+                "A forced download may not have replaced every selected file; "
+                "start a new forced download to replace them all.",
+            )
+        values["allow_large_download"] = flag(query, "allow_large_download")
+    else:
+        if (download or flag(query, "allow_large_download")) and not plan:
+            raise RequestError(
+                400, "usage", "Expected an approved public download plan."
+            )
+        values["network"] = mode if plan else "off"
+        values["allow_large_download"] = bool(
+            plan and flag(query, "allow_large_download")
+        )
+        if "download" in values or plan:
+            values["download"] = bool(plan)
+        if resume:
+            if job.status != "interrupted" or not supports_step_resume(values):
+                raise RequestError(
+                    409, "resume_unavailable", "This job does not support step resume."
+                )
+            values.update(restart=False, force_steps=[])
+    if offline:
+        values["network"] = "off"
+    return manager.submit(
+        op,
+        values,
+        guard=guard,
+        card=job.card,
+        rerun_of=job.id,
+        origin=job.origin,
+        approved_download_plan=plan,
+    )
+
+
+def boolean_query(name: str, description: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "in": "query",
+        "schema": {"type": "boolean"},
+        "description": description,
+    }
+
+
+REVIEW_DOWNLOAD = boolean_query(
+    "download", "Review public data for a failed or interrupted analysis."
+)
+
+
+def alternate_output_path(
+    job_id: dict[str, Any],
+    preflight_response: dict[str, Any],
+    job_response: dict[str, Any],
+    errors: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "parameters": [job_id],
+        "post": {
+            "operationId": "alternate_output",
+            "summary": "Check or submit an offline attempt with a different output folder",
+            "description": "Supply X-WGSE-Job-ID when starting a new attempt.",
+            "parameters": [
+                boolean_query(
+                    "check", "Check the folder and inputs without starting a job."
+                ),
+                {
+                    "name": "X-WGSE-Job-ID",
+                    "in": "header",
+                    "schema": {"type": "string", "format": "uuid"},
+                },
+            ],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {"outdir": {"type": "string"}},
+                            "required": ["outdir"],
+                            "additionalProperties": False,
+                        }
+                    }
+                },
+            },
+            "responses": {"200": preflight_response, "202": job_response, **errors},
+        },
+    }
+
+
+DETAIL = boolean_query(
+    "detail", "Include progress, error and output and warning counts."
+)
+SOURCE = {
+    "name": "source",
+    "in": "query",
+    "schema": {"type": "string"},
+    "description": "Absolute allowed source path. Return the latest compatible saved result per guided operation, without status or detail filters.",
+}
+MAX_WAIT_SECONDS = 600.0
+WAIT = {
+    "name": "wait",
+    "in": "query",
+    "description": "Wait up to this many seconds for the job to finish.",
+    "schema": {"type": "number", "minimum": 0, "maximum": MAX_WAIT_SECONDS},
+}
+FULL = boolean_query("full", "Include the params and the result's provenance.")
+CARD = boolean_query(
+    "card",
+    "Write this job's result card (<name>.card.html), or not; "
+    "without it, as `serve --card` or result_card says.",
+)
+RESUME = boolean_query(
+    "resume", "Resume an interrupted workflow or an explicitly confirmed download."
+)
+OFFLINE = boolean_query("offline", "Restrict the rerun to offline operation.")
+DOWNLOAD = boolean_query("download", "Confirm a new attempt to resume a download.")
+LARGE_DOWNLOAD = boolean_query(
+    "allow_large_download", "Confirm a bulk download in low network mode."
+)
+DOWNLOAD_PLAN = {
+    "name": "plan",
+    "in": "query",
+    "schema": {"type": "string"},
+    "description": "Approved public download plan returned by GET.",
+}
+NETWORK = {
+    "name": "network",
+    "in": "query",
+    "schema": {"enum": ["low", "full"]},
+    "description": "Current network mode for the approved public download.",
+}
+PLAN_RESPONSE = {
+    "description": "Offline rerun or public download disclosure; no job is started.",
+    "content": {
+        "application/json": {
+            "schema": {
+                "anyOf": [
+                    {"$ref": "#/components/schemas/OfflineRerun"},
+                    {"$ref": "#/components/schemas/DownloadRerun"},
+                ]
+            }
+        }
+    },
+}
+INPUTS_HEADER = {
+    "name": "X-WGSE-Job-Inputs",
+    "in": "header",
+    "description": "Set to 1 on authenticated loopback reads to include the job's recorded input paths.",
+    "schema": {"type": "string", "enum": ["1"]},
+}
+
+LIST_RESPONSE = {
+    "description": "The jobs (DetailedJobs with detail=1).",
+    "content": {
+        "application/json": {
+            "schema": {
+                "anyOf": [
+                    {"$ref": "#/components/schemas/Jobs"},
+                    {"$ref": "#/components/schemas/DetailedJobs"},
+                ]
+            }
+        }
+    },
+}
+
+
+def list_contract(errors: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "get": {
+            "operationId": "list_jobs",
+            "summary": "List jobs; detail=1 adds progress and result summary",
+            "parameters": [
+                {"name": "status", "in": "query", "schema": {"type": "string"}},
+                DETAIL,
+                SOURCE,
+                INPUTS_HEADER,
+            ],
+            "responses": {"200": LIST_RESPONSE, **errors},
+        }
+    }

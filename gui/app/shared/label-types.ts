@@ -76,6 +76,12 @@ export type LabelTextKey =
     | "jobsMessagesLabel"
     | "sidebarShowLabel"
     | "sidebarHideLabel"
+    | "uiSwitchBusyLabel"
+    | "uiSwitchDetachError"
+    | "uiSwitchHelp"
+    | "uiSwitchNewLabel"
+    | "uiSwitchOnceLabel"
+    | "uiSwitchSaveError"
     | "openBundleWorkspaceTitle"
     | "openBundleWorkspaceTooltip"
     | "workspaceLocationTitle"
@@ -225,6 +231,10 @@ export interface Labels extends Partial<Record<LabelTextKey, string>> {
     desktopStrings?: StringMap;
     viewerTitle?: string;
     viewerStrings?: StringMap;
+    jobHistoryStrings?: StringMap;
+    workingCopyStrings?: StringMap;
+    nextSettingsStrings?: StringMap;
+    nextSetupStrings?: StringMap;
     geneTitle?: string;
     geneStrings?: StringMap;
     libraryStatusLabels?: StringMap;

@@ -102,16 +102,20 @@ def extract_archive(archive: Path, root: Path, files: dict[str, Any]) -> None:
         raise WGSExtractError("Yleaf data failed extracted-file SHA-256 verification.")
 
 
+def archive_root(metadata: dict[str, Any], library: Path | None = None) -> Path:
+    return (
+        (library or Path(resolve_reference_library()))
+        / "yleaf"
+        / str(metadata["upstream"]["tag"])
+    )
+
+
 def ensure_data(build: str | None, library: Path | None = None) -> Path:
     """Yleaf's prediction tables, plus ``build``'s marker tables unless None."""
     if build not in (None, "hg19", "hg38", "t2t"):
         raise WGSExtractError(f"Unsupported Yleaf build: {build}")
     metadata = manifest()
-    root: Path = (
-        (library or Path(resolve_reference_library()))
-        / "yleaf"
-        / str(metadata["upstream"]["tag"])
-    )
+    root = archive_root(metadata, library)
     root.mkdir(parents=True, exist_ok=True)
     with build_lock(str(root / "data.lock")):
         for key in (*([build] if build else []), "hg_prediction_tables"):

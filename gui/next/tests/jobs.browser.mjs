@@ -1,0 +1,1788 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
+
+async function openBrowser(t) {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light", locale: "en-US" });
+  return { page, url };
+}
+
+test(
+  "#2009: remote files open in the browser or download while local folder actions remain",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const context = page.context();
+    let remote = true;
+    const report = "qc-report.html";
+    const archive = "qc-bundle.zip";
+    const reportId = "a".repeat(43);
+    const archiveId = "b".repeat(43);
+    const job = {
+      id: "saved-qc",
+      op: "fastq/fastqc",
+      status: "succeeded",
+      created: "2026-12-04",
+      result: { outputs: [{ path: `/allowed/${report}` }, { path: `/allowed/${archive}` }] },
+    };
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote, network: { consent: "deferred" } } })
+    );
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people: [], unassigned: [] } })
+    );
+    await page.route("**/api/next/library", (route) =>
+      route.fulfill({
+        json: {
+          people: [],
+          unassigned: [{ id: "c".repeat(64), name: "example.vcf.gz", kind: "VCF", size_bytes: 100, status: "ready" }],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+    await page.route("**/api/next/jobs/saved-qc?connect=1", (route) => route.fulfill({ json: job }));
+    await page.route("**/api/next/jobs/saved-qc/outputs", (route) =>
+      route.fulfill({
+        json: {
+          folderReceipt: reportId,
+          files: [
+            { name: report, receipt: reportId, state: "available", viewable: true, size_bytes: 110 },
+            { name: archive, receipt: archiveId, state: "available", viewable: false, size_bytes: 420 },
+          ],
+        },
+      })
+    );
+    await context.route("**/api/next/files/jobs/saved-qc/**", (route) => {
+      if (route.request().method() === "POST") {
+        assert.equal(route.request().headers()["x-gfc-token"], "fixture-shell");
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (route.request().url().endsWith("/view")) {
+        return route.fulfill({
+          contentType: "text/html",
+          headers: { "content-security-policy": "sandbox; default-src 'none'" },
+          body: '<h1>QC report contents</h1><script>document.body.dataset.reportScript = "ran"</script>',
+        });
+      }
+      return route.fulfill({
+        contentType: "application/octet-stream",
+        headers: { "content-disposition": `attachment; filename="${archive}"` },
+        body: "archive fixture",
+      });
+    });
+    const region = page.getByRole("region", { name: "Files made" });
+    const nativeFolder = region.getByRole("button", { name: "Show in folder", exact: true });
+    const shots = fileURLToPath(new URL("../../../out/remote-artifacts/", import.meta.url));
+    await mkdir(shots, { recursive: true });
+    await page.goto(`${url}/next/#jobs/saved-qc`);
+    const view = region.getByRole("button", { name: `View: ${report}` });
+    await view.waitFor();
+    assert.equal(await nativeFolder.count(), 0);
+    assert.equal(await region.getByRole("button", { name: /^Open:/ }).count(), 0);
+    await page.getByText("Connected to the app", { exact: true }).waitFor();
+    await page.getByText("Log", { exact: true }).click();
+    await page.getByText(/Job logs can contain private paths/).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Download full log" }).count(), 0);
+    await page.screenshot({ path: `${shots}remote-job-result.png`, fullPage: true });
+    const popup = page.waitForEvent("popup");
+    await view.click();
+    const tab = await popup;
+    await tab.getByRole("heading", { name: "QC report contents" }).waitFor();
+    assert.equal(await tab.locator("body").getAttribute("data-report-script"), null);
+    await tab.close();
+    const download = page.waitForEvent("download");
+    await region.getByRole("button", { name: `Download: ${archive}` }).click();
+    assert.equal((await download).suggestedFilename(), archive);
+    await page.goto(`${url}/next/#library`);
+    await page.getByRole("button", { name: "Download: example.vcf.gz" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Open:/ }).count(), 0);
+    remote = false;
+    await page.goto(`${url}/next/#jobs/saved-qc`);
+    await page.reload();
+    await nativeFolder.waitFor();
+    await assertMainFits(page);
+    await page.screenshot({ path: `${shots}local-job-result.png`, fullPage: true });
+
+    await page.addInitScript(() => {
+      globalThis.__WGSEXTRACT_GUI_TAURI__ = true;
+      globalThis.window.open = () => {
+        throw new Error("The webview does not support browser tabs");
+      };
+    });
+    await page.reload();
+    const row = region.getByRole("listitem").filter({ hasText: report });
+    await row.getByRole("button", { name: `Open: ${report}` }).waitFor();
+    await row.getByLabel(`Actions for ${report}`).click();
+    assert.equal(await row.getByRole("button", { name: "View", exact: true }).count(), 0);
+    const save = page.waitForRequest((request) => request.url().endsWith(`/${reportId}/save`));
+    await row.getByRole("button", { name: "Download", exact: true }).click();
+    assert.equal((await save).method(), "POST");
+    // #2009 review: only a folder or link at the chosen path gets that message.
+    for (const [code, shown] of [
+      ["source_changed", "Couldn't open or download this file."],
+      ["save_destination_not_file", "Choose a file name: that path is a folder or link."],
+    ]) {
+      await page.route(`**/${reportId}/save`, (route) =>
+        route.fulfill({ status: 409, json: { error: "Conflict", code } })
+      );
+      await row.getByLabel(`Actions for ${report}`).click();
+      await row.getByRole("button", { name: "Download", exact: true }).click();
+      await row.getByRole("alert").getByText(shown, { exact: false }).waitFor();
+      await page.unroute(`**/${reportId}/save`);
+    }
+    await page.route("**/api/next/jobs/saved-qc/log", (route) =>
+      route.fulfill({ body: "Local log\n", headers: { "x-wgse-full-log": `/next-job-log/saved-qc/${reportId}` } })
+    );
+    await page.route("**/api/next/files/logs/saved-qc/save", (route) => route.fulfill({ json: { ok: true } }));
+    await page.getByText("Log", { exact: true }).click();
+    const saveLog = page.waitForRequest((request) => request.url().endsWith("/logs/saved-qc/save"));
+    await page.getByRole("button", { name: "Download full log" }).click();
+    assert.equal((await saveLog).method(), "POST");
+  }
+);
+
+test("#2009: a reference-blocked job links to recovery without claiming a result", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(15_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const job = {
+    id: "reference-needed",
+    op: "realign",
+    status: "failed",
+    kind: "job",
+    created: "2026-12-04",
+    output_count: 0,
+    error: { code: "reference_missing", message: "The matching reference is not installed." },
+  };
+  await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.route("**/api/next/jobs/reference-needed?connect=1", (route) => route.fulfill({ json: job }));
+  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+  const work = page.getByRole("region", { name: "Needs you" }).getByRole("article", { name: "Realign genome" });
+  await work.getByRole("link", { name: "Review reference data" }).waitFor();
+  assert.equal(await work.getByRole("link", { name: "View result" }).count(), 0);
+  await work.getByRole("link", { name: "View job", exact: true }).press("Enter");
+  await page.getByText("No result manifest was recorded for this job.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
+  await page.getByRole("main").getByRole("link", { name: "Review reference data" }).press("Enter");
+  await page.waitForURL(/#references$/);
+});
+
+test(
+  "#2009: live job output pauses scrollback and exposes a bounded copy and full log",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+      Object.defineProperty(globalThis.navigator, "clipboard", {
+        value: {
+          async writeText(value) {
+            globalThis.sessionStorage.setItem("clipboard", value);
+          },
+        },
+      });
+    });
+    const command = "wgsextract bam sort --input '/allowed/resolved with spaces.bam' --network off";
+    const job = {
+      id: "live-output",
+      op: "bam/sort",
+      status: "running",
+      created: "2026-12-04T00:00:00Z",
+      invocation: { shell: "posix", command },
+    };
+    await page.route("**/api/next/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [job] } }));
+    await page.route("**/api/next/jobs/live-output?connect=1", (route) => route.fulfill({ json: job }));
+    await page.route("**/api/next/jobs/live-output/events", (route) => route.fulfill({ status: 503 }));
+    const lines = Array.from({ length: 60 }, (_, n) => `First pass ${n}\n`).join("");
+    const full = `/next-job-log/${job.id}/${"A".repeat(43)}`;
+    let body = lines;
+    await page.route("**/api/next/jobs/live-output/log", (route) =>
+      route.fulfill({ body, headers: { "x-wgse-full-log": full } })
+    );
+    await page.goto(`${url}/next/#jobs/${job.id}`);
+    assert.equal(await page.getByLabel("Recorded command").textContent(), command);
+    await page.getByRole("button", { name: "Copy command" }).click();
+    await page.getByText("Command copied.").waitFor();
+    assert.equal(await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard")), command);
+    await page.getByText("Log", { exact: true }).click();
+    const output = page.getByRole("region", { name: "Job output" });
+    await output.getByText(/First pass 59/).waitFor();
+    await page.waitForFunction(() => document.querySelector("pre[aria-label='Job output']").scrollTop > 0);
+    await output.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    const follow = page.getByRole("button", { name: "Jump to latest output" });
+    await follow.waitFor();
+    body = "Older text".repeat(35_000) + "\nA new line from stderr\n";
+    await page.waitForResponse("**/api/next/jobs/live-output/log");
+    assert.match(await output.textContent(), /First pass 0/);
+    await follow.click();
+    await output.getByText(/A new line from stderr/).waitFor();
+    await assertMainFits(page);
+    await page.getByText(/Earlier output isn’t shown/).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Download full log" }).getAttribute("href"), full);
+    await page.getByRole("button", { name: "Copy visible log" }).click();
+    await page.getByText("Log copied.").waitFor();
+    const copied = await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard"));
+    assert.ok(copied.length <= 256 * 1024);
+    assert.match(copied, /A new line from stderr\n$/);
+  }
+);
+
+test(
+  "#2117: the Y job result reports recorded support and keeps QC in the marker disclosure",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const currentMetrics = {
+      haplogroup: "BT*",
+      path_derived_markers: 12,
+      path_ancestral_markers: 3,
+      terminal_derived_markers: 2,
+      terminal_ancestral_markers: 0,
+      qc1_score: 1,
+      qc2_score: 1,
+      qc3_score: 0.5,
+    };
+    await page.route(/\/api\/next\/jobs\/(?:recorded|legacy)-y\?connect=1$/, (route) => {
+      const legacy = route.request().url().includes("/legacy-y");
+      return route.fulfill({
+        json: {
+          id: legacy ? "legacy-y" : "recorded-y",
+          op: "lineage/y-haplogroup",
+          status: "succeeded",
+          result: { metrics: legacy ? { haplogroup: "R-M269", qc_score: 1 } : currentMetrics },
+        },
+      });
+    });
+    await page.goto(`${url}/next/#jobs/recorded-y`);
+    const result = page.getByRole("region", { name: "Saved Y haplogroup" });
+    await result
+      .getByText("Supported by 12 derived markers along the path (3 ancestral); 2 on the final branch.")
+      .waitFor();
+    await result.getByText("Low confidence: basal call").waitFor();
+    await result.getByText("Few supporting markers").waitFor();
+    await result.getByText("Conflicting markers along the path").waitFor();
+    const qc = result.getByText(/QC1 \(1\): Agreement/);
+    await qc.waitFor({ state: "hidden" });
+    await result.getByText("Marker evidence", { exact: true }).click();
+    await qc.waitFor();
+    await result.getByText(/QC2 \(1\): Share of derived markers on the final branch/).waitFor();
+    await result.getByText(/QC3 \(0.5\): Share of informative ancestor branches/).waitFor();
+    await result.getByText("On the final branch: 0 ancestral.").waitFor();
+    await result.getByText(/QC scores are not confidence estimates/).waitFor();
+
+    await page.goto(`${url}/next/#jobs/legacy-y`);
+    await result.getByText("R-M269", { exact: true }).waitFor();
+    assert.doesNotMatch(
+      await result.innerText(),
+      /Marker evidence|Supported by|Few supporting markers|Conflicting markers|QC/
+    );
+  }
+);
+
+test(
+  "#2083: Jobs shows working-copy progress and the saved path-free size after reload",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          network: { mode: "off", consent: "deferred" },
+          workingCopyLabels: {
+            copying: "Preparing a working copy on SSD…",
+            jobUsage: "Working copy on SSD: %{size}, removed after %{hours} h idle.",
+          },
+        },
+      })
+    );
+    let phase = "first";
+    const firstCopy = { bytes: 2e9, idle_hours: 6 };
+    const copying = { stage: "working_copy", message: "/private/tmp/cache/sensitive.cram" };
+    const phases = {
+      first: { status: "running", progress: copying },
+      ready: {
+        status: "running",
+        progress: { stage: "working_copy", working_copy: firstCopy },
+        working_copy: firstCopy,
+      },
+      second: { status: "running", progress: copying, working_copy: firstCopy },
+      finished: { status: "succeeded", progress: { stage: "finish" }, working_copy: { bytes: 3e9, idle_hours: 6 } },
+    };
+    await page.route("**/api/next/jobs/cache-job?connect=1", (route) =>
+      route.fulfill({
+        json: {
+          id: "cache-job",
+          op: "vcf/snp",
+          created: "2026-01-01",
+          ...phases[phase],
+        },
+      })
+    );
+    await page.goto(`${url}/next/#jobs/cache-job`);
+    const details = page.getByRole("region", { name: "Details" });
+    const preparing = details.getByText("Preparing a working copy on SSD…");
+    const firstSummary = details.getByText("Working copy on SSD: 2 GB, removed after 6 h idle.");
+    const finalSummary = details.getByText("Working copy on SSD: 3 GB, removed after 6 h idle.");
+    await preparing.waitFor();
+    phase = "ready";
+    await firstSummary.waitFor();
+    await preparing.waitFor({ state: "hidden" });
+    phase = "second";
+    await preparing.waitFor();
+    await firstSummary.waitFor();
+    phase = "finished";
+    await finalSummary.waitFor();
+    await page.reload();
+    await finalSummary.waitFor();
+    assert.doesNotMatch(await details.innerText(), /\/private\//);
+  }
+);
+
+test(
+  "#2009: the installed Library starts the CLI before the first passive Jobs snapshot",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    let listening = false;
+    const library = `${url}/v1/library`;
+    await page.route(`${library}?include_unlisted=1`, async (route) => {
+      const response = await route.fetch({ url: library });
+      listening = true;
+      await route.fulfill({ response });
+    });
+    await page.route(`${url}/api/next/jobs?detail=1`, (route) =>
+      listening ? route.fulfill({ json: { jobs: [] } }) : route.fulfill({ status: 503 })
+    );
+    const snapshot = page.waitForResponse(`${url}/api/next/jobs?detail=1`);
+    await page.goto(`${url}/next/`);
+    assert.equal((await snapshot).status(), 200);
+  }
+);
+
+test("Jobs renders live mock progress, confirmation, reconnect and saved results", { timeout: 55_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const mutations = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") mutations.push(request.url());
+  });
+
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.goto(`${url}/next/#jobs`);
+  await page.getByRole("heading", { name: "No jobs yet" }).waitFor();
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/jobs-empty-light.png`, animations: "disabled" });
+  await page.unroute("**/v1/jobs?detail=1");
+
+  await page.route("**/v1/jobs?detail=1", async (route) => {
+    const response = await route.fetch();
+    const { jobs } = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        jobs: [
+          ...jobs,
+          {
+            id: "fixture-download",
+            op: "ref/library",
+            lane: "download",
+            kind: "job",
+            status: "running",
+            created: "2099-01-01",
+            progress: {
+              stage: "download",
+              step: "download:reference.fa.gz",
+              fraction: 0.5,
+              fraction_scope: "step",
+              bytes_done: 512,
+              bytes_total: 1024,
+              eta_s: 30,
+            },
+          },
+        ],
+      },
+    });
+  });
+  await verifyJobsWorkflow(page, url, mutations);
+});
+
+test("#2009: missing PGS data on a person offers download review", { timeout: 60_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const originalID = "aecc8e89-0591-4de8-b19e-c36eb4f2c5d5";
+  const jobs = [
+    {
+      id: originalID,
+      op: "score/pgs",
+      status: "interrupted",
+      created: "2026-01-01T04:20:00Z",
+      review_download: true,
+    },
+    {
+      id: "pgs-needs-catalog",
+      op: "score/pgs",
+      status: "failed",
+      created: "2026-01-01T04:21:00Z",
+      rerun_of: originalID,
+      review_download: true,
+      error: {
+        code: "public_data_missing",
+        message:
+          "Missing public reference data: PGS Catalog metadata for PGS000297. Rerun 'wgsextract score pgs --download'.",
+      },
+      inputs: { paths: ["/fixtures/nucleus_dna_download.vcf.gz"], sample_selected: false },
+      origin: { surface: "person", people: ["ada"] },
+    },
+    {
+      id: "index-first",
+      op: "bam/index",
+      status: "failed",
+      created: "2026-01-01T04:22:00Z",
+      analysis_key: "index-input",
+    },
+    {
+      id: "index-second",
+      op: "bam/index",
+      status: "succeeded",
+      created: "2026-01-01T04:24:00Z",
+      analysis_key: "index-input",
+    },
+    { id: "sort-dismiss", op: "bam/sort", status: "failed", created: "2026-01-01T04:25:00Z" },
+  ].map((job) => ({ kind: "job", output_count: 0, ...job }));
+  const dismissedJobIDs = [];
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route(/\/v1\/library(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: "ada",
+            name: "Ada",
+            files: [
+              {
+                id: "variants",
+                name: "nucleus_dna_download.vcf.gz",
+                kind: "VCF",
+                status: "ready",
+                size_bytes: 120_000_000,
+                location: "/fixtures/nucleus_dna_download.vcf.gz",
+              },
+            ],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+  await page.route("**/api/next/jobs/pgs-needs-catalog?connect=1", (route) =>
+    route.fulfill({ json: jobs.find(({ id }) => id === "pgs-needs-catalog") })
+  );
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: { dismissedJobIDs, network: { mode: "full", consent: "accepted" } },
+    })
+  );
+  await page.route("**/api/state/save", (route) => {
+    const id = route.request().postDataJSON().state.dismissJobID;
+    if (id !== "sort-dismiss") return route.fulfill({ status: 400, json: {} });
+    dismissedJobIDs.push(id);
+    return route.fulfill({ json: { dismissedJobIDs } });
+  });
+  await page.route("**/v1/jobs/pgs-needs-catalog/rerun", (route) => {
+    const { approval, resume, review } = route.request().postDataJSON();
+    if (!review || resume) return route.fulfill({ status: 400, json: {} });
+    if (approval === "fresh-review") {
+      jobs.push({
+        id: "approved-pgs",
+        op: "score/pgs",
+        status: "succeeded",
+        created: "2026-01-01T04:26:00Z",
+        rerun_of: "pgs-needs-catalog",
+        kind: "job",
+        output_count: 1,
+      });
+      return route.fulfill({ status: 202, json: { id: "approved-pgs" } });
+    }
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: { code: "job_network_consent_required" },
+        consent: {
+          mode: "full",
+          approval: "fresh-review",
+          origins: ["https://www.pgscatalog.org"],
+          files: ["PGS000297.json"],
+          folders: ["/fixtures/catalog"],
+        },
+      },
+    });
+  });
+  await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
+  const banner = page.getByRole("complementary", { name: "Job needs attention" });
+  await banner.getByText("Required public data is missing", { exact: true }).waitFor();
+  assert.equal(await banner.getByText(/wgsextract score pgs --download/).isVisible(), false);
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}person-job-recovery-${page.context().browser().browserType().name()}.png` });
+  await banner.getByRole("button", { name: "Review download and run again" }).click();
+  const personConsent = page.getByRole("dialog");
+  await personConsent.getByText("https://www.pgscatalog.org").waitFor();
+  await personConsent.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(
+    jobs.some(({ id }) => id === "approved-pgs"),
+    false
+  );
+  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+  const attention = page.getByRole("region", { name: "Needs you" });
+  const history = page.getByRole("region", { name: "History" });
+  const pgs = attention.getByRole("article", { name: "Polygenic scores" });
+  const reviewRow = pgs.getByRole("button", { name: "Review download and run again" });
+  await reviewRow.waitFor();
+  assert.equal(await reviewRow.getAttribute("data-kind"), null, "Jobs rows use secondary recovery buttons");
+  const previous = pgs.getByRole("link", { name: /Run again of the .+ run/ });
+  assert.equal(await previous.getAttribute("href"), `#jobs/${originalID}`);
+  assert.equal(await pgs.getByText(originalID, { exact: false }).count(), 0);
+  assert.equal(await pgs.getByRole("button", { name: "Run again offline" }).count(), 0);
+  await history.getByText("Failed · Resolved").waitFor();
+  await pgs.getByRole("link", { name: "View job" }).click();
+  await page.getByRole("heading", { name: /Polygenic scores/ }).waitFor();
+  await page.getByRole("button", { name: "Review download and run again" }).click();
+  const resultConsent = page.getByRole("dialog");
+  await resultConsent.getByText("https://www.pgscatalog.org").waitFor();
+  await resultConsent.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+  await reviewRow.click();
+  const consent = page.getByRole("dialog");
+  await consent.getByRole("heading", { name: "Review download and run again" }).waitFor();
+  await consent.getByText("https://www.pgscatalog.org").waitFor();
+  await consent.getByRole("button", { name: "Allow download and run again" }).click();
+  await pgs.waitFor({ state: "hidden" });
+  await attention
+    .getByRole("article", { name: "Sort alignment" })
+    .getByRole("button", { name: "Dismiss from Needs you" })
+    .click();
+  await history.getByText("Failed · Dismissed").waitFor();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await history.getByText("Failed · Dismissed").waitFor();
+  assert.equal(await attention.getByRole("article").count(), 0);
+});
+
+test(
+  "Jobs names known people and never infers queue position, timing or unreported steps",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const created = "2026-01-01";
+    await page.route("**/v1/library", (route) =>
+      route.fulfill({
+        json: {
+          people: [
+            { id: "ada", name: "Ada", files: [{ id: "input", name: "example.bam", status: "ready" }] },
+            {
+              id: "other",
+              name: "Output folder",
+              files: [
+                {
+                  id: "output",
+                  name: "aligned.bam",
+                  status: "ready",
+                  job: "running",
+                  source_ids: ["input"],
+                  person_sources_complete: true,
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    await page.route("**/v1/jobs?detail=1", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            { id: "running", op: "realign", status: "running", created },
+            { id: "background", op: "deps/list", status: "running", created },
+            { id: "queued", op: "bam/sort", status: "queued", created },
+            {
+              id: "transfer",
+              op: "ref/library",
+              lane: "download",
+              status: "queued",
+              created,
+              queue: { position: 2, eta_s: 30, reason: "download_slot" },
+            },
+            {
+              id: "failed-sort",
+              op: "bam/sort",
+              status: "failed",
+              created,
+              error: { message: "Output disk is full." },
+            },
+            {
+              id: "failed-index",
+              op: "bam/index",
+              status: "failed",
+              created,
+              error: { message: "Index couldn’t be written." },
+            },
+            ...Array.from({ length: 8 }, (_, i) => ({
+              id: `saved-${i}`,
+              op: "bam/index",
+              status: "succeeded",
+              created,
+            })),
+            { id: "inventory", op: "ref/library-list", status: "succeeded", created },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/running/events", (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body: [
+          { step: "Extract reads", step_status: "succeeded" },
+          { step: "Align reads", step_status: "running", fraction: 0.4, fraction_scope: "step" },
+        ]
+          .map((data, i) => `id: ${i + 1}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`)
+          .join(""),
+      })
+    );
+    await page.goto(`${url}/next/#jobs`);
+    const running = page.getByRole("article", { name: "Realign Ada" });
+    const timeline = running.getByRole("list", { name: "Reported steps for Realign Ada" });
+    await timeline.getByText("Extract reads").waitFor();
+    await timeline.getByText("Align reads").waitFor();
+    assert.equal(await timeline.getByRole("listitem").count(), 2);
+    assert.equal(await page.getByRole("article", { name: "deps/list" }).count(), 0);
+    const attention = page.getByRole("region", { name: "Needs you" });
+    await attention.getByText("Output disk is full.").waitFor();
+    await attention.getByText("Index couldn’t be written.").waitFor();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    const queued = page.getByRole("region", { name: "Queued", exact: true });
+    await queued.getByText("Waiting to start", { exact: true }).waitFor();
+    assert.doesNotMatch(await queued.innerText(), /Queue position|Starts in/);
+    const downloads = page.getByRole("region", { name: "Downloads", exact: true });
+    await downloads.getByText("Waiting for a download slot · Queue position 2 · Starts in about 30 sec").waitFor();
+    await downloads.getByRole("button", { name: "Remove" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Keep job" }).click();
+    const history = page.getByRole("region", { name: "History" });
+    const more = history.getByRole("button", { name: "Show 3 older jobs" });
+    await more.waitFor();
+    assert.equal(await history.getByRole("listitem").count(), 5);
+    await more.click();
+    assert.equal(await history.getByRole("listitem").count(), 8);
+    await history.getByRole("button", { name: "Show fewer jobs" }).click();
+    assert.equal(await history.getByRole("listitem").count(), 5);
+  }
+);
+
+test("#2009: jobs with the same operation are distinguishable by person and input", { timeout: 60_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const first = "/genomes/ada.cram";
+  const second = "/genomes/grace.cram";
+  const third = "/incoming/grace.cram";
+  const coverage = (id, status, path, extra = {}) => ({
+    id,
+    status,
+    op: "info/coverage-sample",
+    created: "2026-12-04",
+    inputs: { paths: [path] },
+    ...extra,
+  });
+  const saved = coverage("saved", "succeeded", second);
+  await page.route("**/v1/library", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          { id: "ada", name: "Ada Lovelace", files: [{ id: "a", name: "ada.cram", path: first, status: "ready" }] },
+          {
+            id: "grace",
+            name: "Grace Hopper",
+            files: [{ id: "g", name: "grace.cram", path: second, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/jobs?detail=1", (route) =>
+    route.fulfill({
+      json: {
+        jobs: [
+          coverage("running", "running", first, {
+            origin: { surface: "person", people: ["Ada Lovelace"] },
+            progress: { stage: "tool", step: "tool:samtools" },
+          }),
+          coverage("first", "queued", second, {
+            queue: { position: 1, reason: "analysis_slot", blocking_job: "running" },
+          }),
+          coverage("second", "queued", third, {
+            queue: { position: 2, reason: "analysis_slot", blocking_job: "running" },
+          }),
+          coverage("failed", "failed", first, {
+            failure: { reason: "missing_tool", tools: ["samtools"] },
+            error: { message: "Missing required optional tool(s): samtools. Run: /fixture/pixi install" },
+          }),
+          saved,
+          {
+            id: "pair",
+            op: "qc/relate",
+            status: "succeeded",
+            created: saved.created,
+            inputs: { paths: [first, second] },
+            batch_member: true,
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/v1/jobs/running/events", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/v1/jobs/saved", (route) => route.fulfill({ json: saved }));
+  await page.goto(`${url}/next/#jobs`);
+  const running = page
+    .getByRole("region", { name: "Running", exact: true })
+    .getByRole("article", { name: /Quick coverage estimate for Ada Lovelace · ada\.cram/i });
+  await running.getByText("Running samtools", { exact: true }).waitFor();
+  await running.getByText(/From Ada Lovelace’s page/).waitFor();
+  assert.doesNotMatch(await running.innerText(), /tool:/);
+  assert.equal(await running.getByText("ada.cram", { exact: true }).getAttribute("title"), first);
+
+  const rail = page.getByRole("navigation").getByRole("link", { name: /Quick coverage estimate for Ada Lovelace/i });
+  await rail.getByText("ada.cram", { exact: true }).waitFor();
+  const queued = page.getByRole("region", { name: "Queued", exact: true });
+  const grace = queued.getByRole("article", { name: /Grace Hopper · genomes\/grace\.cram/ });
+  await grace
+    .getByText(/Waiting for Quick coverage estimate for Ada Lovelace · ada\.cram · Queue position 1/i)
+    .waitFor();
+  await queued
+    .getByRole("article", { name: /estimate · incoming\/grace\.cram/i })
+    .getByText(/Queue position 2/)
+    .waitFor();
+  const failure = page
+    .getByRole("region", { name: "Needs you" })
+    .getByRole("article", { name: /Ada Lovelace · ada\.cram/ });
+  await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
+  assert.equal(
+    await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
+    "#settings/tools"
+  );
+  const raw = failure.getByText(/\/fixture\/pixi install/);
+  assert.equal(await raw.isVisible(), false);
+  await failure.getByText("Technical details", { exact: true }).click();
+  await raw.waitFor();
+
+  const history = page.getByRole("region", { name: "History" });
+  const pair = history.getByRole("listitem").filter({ hasText: /Ada Lovelace, Grace Hopper/ });
+  await pair.getByText("Batch job · ada.cram · genomes/grace.cram").waitFor();
+  const previous = history.getByRole("listitem").filter({ hasText: /Quick coverage estimate for Grace Hopper/i });
+  await previous.getByText("genomes/grace.cram", { exact: true }).waitFor();
+  await assertMainFits(page);
+  await previous.getByRole("link", { name: "View result" }).click();
+  await page.getByRole("heading", { name: /Quick coverage estimate for Grace Hopper/i }).waitFor();
+  await page.getByText("Input paths", { exact: true }).click();
+  await page.getByText(second, { exact: true }).waitFor();
+});
+
+test(
+  "#2062: a saved variant job opens its existing reader instead of starting a new run",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const job = {
+      id: "saved-variants",
+      op: "vcf/table",
+      status: "succeeded",
+      created: "2026-01-01",
+      result: { outputs: [{ path: "/fixture/reads_variants.sqlite", role: "variant_database" }] },
+    };
+    await page.route("**/v1/jobs/saved-variants", (route) => route.fulfill({ json: job }));
+    await page.route("**/v1/jobs/saved-variants/variants?*", (route) =>
+      route.fulfill({
+        json: {
+          rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062", alt: "A".repeat(180) }],
+        },
+      })
+    );
+    await page.goto(`${url}/next/#jobs/saved-variants`);
+    assert.ok(!(await page.getByRole("link", { name: "Set up a new run" }).getAttribute("href")).includes("receipt="));
+    await page.getByRole("link", { name: "Open saved tool result" }).click();
+    await page.getByRole("cell", { name: "rs2062" }).waitFor();
+    await page.reload();
+    await page.getByRole("cell", { name: "rs2062" }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const variantRows = page.getByRole("region", { name: "Variant rows" });
+    await variantRows.focus();
+    assert.ok(
+      await variantRows.evaluate((rows) => {
+        rows.scrollLeft = rows.scrollWidth;
+        return rows.scrollLeft > 0;
+      }),
+      "The wide variant table scrolls inside its own region"
+    );
+    await assertMainFits(page);
+  }
+);
+
+test(
+  "#2009: a saved relatedness job compares three people with the expected family",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const id = "saved-relatedness";
+    const paths = ["/fixture/finch.cram", "/fixture/reed.cram", "/fixture/fern.cram"];
+    const people = ["Morgan Finch", "Taylor Reed", "Casey Fern"].map((name, i) => ({
+      id: `relative-${i}`,
+      name,
+      ...(i === 1 ? { sex_evidence: { value: "Female", method: "declared", confidence: "high", declared: true } } : {}),
+      files: [
+        {
+          id: `genome-${i}`,
+          name: paths[i].split("/").at(-1),
+          path: paths[i],
+          kind: "CRAM",
+          size_bytes: 1000,
+          status: "ready",
+        },
+      ],
+    }));
+    const job = {
+      id,
+      op: "qc/relate",
+      kind: "job",
+      status: "succeeded",
+      created: "2026-12-05T15:02:00Z",
+      finished: "2026-12-05T15:04:00Z",
+      inputs: { paths },
+      result: {
+        metrics: { samples: 3, pairs: 3, flagged_pairs: 1 },
+        outputs: [
+          { path: "/fixture/relate.pairs.tsv", role: "relate_pairs", kind: "tsv" },
+          { path: "/fixture/relate.samples.tsv", role: "relate_samples", kind: "tsv" },
+          { path: "/fixture/relate.html", role: "somalier_report", kind: "html" },
+        ],
+      },
+    };
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people, unassigned: [] } })
+    );
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+      route.fulfill({ json: { jobs: [job] } })
+    );
+    await page.route(`**/api/next/jobs/${id}?connect=1`, (route) => route.fulfill({ json: job }));
+    await page.route(`**/api/next/jobs/${id}/outputs`, (route) =>
+      route.fulfill({
+        json: {
+          files: job.result.outputs.map(({ path, ...file }, outputIndex) => ({
+            ...file,
+            name: path.split("/").at(-1),
+            outputIndex,
+            receipt: `file-${outputIndex}`,
+            state: "available",
+            viewable: true,
+          })),
+        },
+      })
+    );
+    await page.route(`**/api/next/jobs/${id}/relatedness`, (route) =>
+      route.fulfill({
+        json: {
+          pairs: [
+            "sample_a\tsample_b\trelatedness\trelationship\tibs0\tibs2\tshared_sites\texpected_relatedness\tflagged",
+            "sample-F\tsample-R\t0.506\tparent-child\t3\t12000\t18000\t0.5\tfalse",
+            "sample-F\tsample-C\t0.128\tthird-degree\t987\t10000\t17000\t0.5\ttrue",
+            "sample-R\tsample-C\t0.013\tunrelated\t2100\t9000\t16500\t\tfalse",
+          ].join("\n"),
+          samples: [
+            "sample\tinput\tsex\trecorded_sex\tsuperpopulation\tsuperpopulation_probability\tdepth_mean\tsites_genotyped",
+            `sample-F\t${paths[0]}\tFemale\tFemale\tEUR\t0.98\t31.2\t18500`,
+            `sample-R\t${paths[1]}\tMale\tMale\tEUR\t0.96\t27.8\t18300`,
+            `sample-C\t${paths[2]}\tFemale\t\tAMR\t0.72\t21.4\t17100`,
+          ].join("\n"),
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/#jobs/${id}`);
+    const result = page.getByRole("region", { name: "Relatedness estimates" });
+    const rows = result.getByRole("region", { name: "Pair estimates" }).getByRole("row");
+    const audited = rows.filter({ hasText: "Outside expected range" });
+    await audited.getByText("Morgan Finch").waitFor();
+    await audited.getByText("Casey Fern").waitFor();
+    await audited.getByText("3rd degree").waitFor();
+    await audited.getByRole("cell", { name: "17,000" }).waitFor();
+    assert.equal(await rows.count(), 4);
+    await rows.nth(1).getByText("Parent–child").waitFor();
+    await rows.nth(1).getByText("Within expected range").waitFor();
+    const samples = result.getByRole("region", { name: "Sample checks" });
+    await samples
+      .getByRole("row", { name: /Taylor Reed/ })
+      .getByText("Differs from inferred sex")
+      .waitFor();
+    await samples
+      .getByRole("row", { name: /Casey Fern/ })
+      .getByText("Admixed American (AMR)")
+      .waitFor();
+    assert.equal(
+      await result.getByRole("link", { name: "Ancestry & relatives" }).getAttribute("href"),
+      "#learn/ancestry/relatives"
+    );
+    for (const name of ["relate.html", "relate.pairs.tsv"]) {
+      const file = page.getByRole("listitem").filter({ hasText: name });
+      await file.getByRole("button", { name: `View: ${name}`, exact: true }).waitFor();
+      await file.getByLabel(`Actions for ${name}`, { exact: true }).click();
+      await file.getByRole("button", { name: "Show in folder", exact: true }).waitFor();
+    }
+
+    const snapshots = fileURLToPath(new URL("../../../out/relatedness-results/", import.meta.url));
+    if (page.context().browser().browserType().name() === "chromium") await mkdir(snapshots, { recursive: true });
+    for (const width of [1440, 900]) {
+      await page.setViewportSize({ width, height: 1200 });
+      await assertMainFits(page);
+      if (page.context().browser().browserType().name() === "chromium") {
+        for (const colorScheme of ["light", "dark"]) {
+          await page.emulateMedia({ colorScheme });
+          await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+          await page.screenshot({ path: `${snapshots}/${width}-${colorScheme}.png`, animations: "disabled" });
+        }
+      }
+    }
+    await page.goto(`${url}/next/#person/relative-0`);
+    const card = page.getByRole("listitem").filter({ hasText: "Input files: 3" });
+    await card.getByText(/finch\.cram/).waitFor();
+    await card.getByRole("link", { name: "View result" }).click();
+    await result.getByText("Parent–child", { exact: true }).waitFor();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const pair = result
+      .getByRole("region", { name: "Pair estimates" })
+      .getByRole("listitem")
+      .filter({ hasText: "Parent–child" });
+    await pair.getByRole("heading", { name: "Parent–child" }).waitFor();
+    for (const value of [
+      "sample-F",
+      "sample-R",
+      "0.506",
+      "IBS0",
+      "IBS2",
+      "12,000",
+      "18,000",
+      "Within expected range",
+    ]) {
+      await pair.getByText(value, { exact: true }).waitFor();
+    }
+    await page.getByRole("link", { name: "Jobs", exact: true }).waitFor();
+    await assertMainFits(page);
+  }
+);
+
+test("#2062: report section disclaimers and advisories precede their findings", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const endpoint = "**/v1/jobs/health-report";
+  const reportDisclaimer = "Technical results are not a diagnosis.";
+  const sections = {
+    medication_review: {
+      status: "completed",
+      summary: "Medication review available.",
+      disclaimer: "Never start, stop, or change medication without professional review.",
+      findings: ["Example medication result."],
+    },
+    research_acmg: {
+      status: "completed",
+      summary: "Research classifications available.",
+      disclaimer: "Automated ACMG classifications are for research only.",
+      findings: ["Example ACMG result."],
+    },
+    mitochondrial: {
+      status: "ok",
+      summary: "Mitochondrial review available.",
+      findings: ["Example mitochondrial result."],
+      advisory:
+        "Confirm detected variants in an accredited clinical laboratory. Heteroplasmy can differ between tissues.",
+      warnings: [
+        { code: "newer_attempt_failed", message: "The newer analysis failed; these findings are from an earlier run." },
+      ],
+    },
+  };
+  await page.route(endpoint, (route) =>
+    route.fulfill({ json: { id: "health-report", op: "report", status: "succeeded" } })
+  );
+  await page.route(`${endpoint}/report?*`, (route) => {
+    const selected = new URL(route.request().url()).searchParams.get("section");
+    const summaries = Object.fromEntries(
+      Object.entries(sections).map(([name, { status, summary }]) => [name, { status, summary }])
+    );
+    return route.fulfill({
+      json: { disclaimer: reportDisclaimer, ...(selected ? sections[selected] : { sections: summaries }) },
+    });
+  });
+  await page.goto(`${url}/next/#tools/report?op=report&receipt=health-report`);
+  const reader = page.getByRole("region", { name: "Read saved report" });
+  for (const [label, section, notices] of [
+    [/^Medication review/i, sections.medication_review, [sections.medication_review.disclaimer]],
+    [/^Research acmg/i, sections.research_acmg, [sections.research_acmg.disclaimer]],
+    [
+      /^Mitochondrial/i,
+      sections.mitochondrial,
+      [sections.mitochondrial.advisory, sections.mitochondrial.warnings[0].message],
+    ],
+  ]) {
+    await reader.getByRole("button", { name: label }).click();
+    await reader.getByText(section.findings[0], { exact: true }).waitFor();
+    const contents = await reader.innerText();
+    assert.ok(contents.includes(reportDisclaimer));
+    for (const notice of notices) {
+      assert.equal(await reader.getByText(notice, { exact: true }).count(), 1);
+      assert.ok(contents.indexOf(notice) < contents.indexOf(section.findings[0]));
+    }
+  }
+});
+
+test(
+  "#1992: a saved export reloads with its person, recorded formats and scoped reveal",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const source = "/data/Ada/example.vcf.gz";
+    const sourceReceipt = { id: "source", name: "example.vcf.gz", receipt: "fixture-source-receipt" };
+    const kitName = "example_CombinedKit.txt";
+    let personSafe = true;
+    let listed = true;
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          people: listed
+            ? [
+                {
+                  id: "ada",
+                  name: "Ada",
+                  files: [
+                    {
+                      id: "source",
+                      location: source,
+                      name: "example.vcf.gz",
+                      kind: "VCF",
+                      build: "hg38",
+                      size_bytes: 300,
+                      status: "ready",
+                    },
+                  ],
+                },
+              ]
+            : [],
+          unassigned: [
+            {
+              id: "kit",
+              name: kitName,
+              kind: "RAW",
+              size_bytes: 20,
+              status: "ready",
+              job: "saved-export",
+              source_ids: ["source"],
+              sources_complete: true,
+              person_sources_complete: personSafe,
+            },
+          ],
+        },
+      })
+    );
+    const job = {
+      id: "saved-export",
+      op: "microarray",
+      status: "succeeded",
+      created: "2026-01-01",
+      result: {
+        inputs: [{ path: source, role: "input" }],
+        outputs: [
+          { path: `/data/wgse/${kitName}`, role: "combined_kit" },
+          { path: "/data/wgse/kit_MyHeritage.csv.gz", role: "vendor_kit" },
+          { path: "/data/wgse/audit.json", role: "chm13_report" },
+          { path: "/data/wgse/intermediate.txt", role: "combined_kit_hg19" },
+        ],
+      },
+    };
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+    await page.route("**/api/next/jobs/saved-export?connect=1", (route) => route.fulfill({ json: job }));
+    let state = "available";
+    let verified = sourceReceipt;
+    await page.route("**/api/next/jobs/saved-export/outputs", (route) =>
+      route.fulfill({
+        json: {
+          source: verified,
+          folderReceipt: state === "available" ? "fixture-receipt" : undefined,
+          files: [
+            { name: kitName, role: "combined_kit", receipt: "fixture-receipt", state, size_bytes: 240 },
+            {
+              name: "kit_MyHeritage.csv.gz",
+              role: "vendor_kit",
+              format: "MyHeritage_V2",
+              state: "available",
+              size_bytes: 1,
+            },
+            { name: "not-a-kit_MyHeritage.txt", role: "diagnostics", state: "available" },
+          ],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs/saved-export/outputs/fixture-receipt/reveal", (route) =>
+      route.fulfill({ status: 409, json: { error: "This output receipt is stale." } })
+    );
+    let reuseRequests = 0;
+    await page.route("**/api/next/jobs/saved-export/source/fixture-source-receipt/reuse", (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ status: 405 });
+      reuseRequests++;
+      return route.fulfill({ json: { path: source } });
+    });
+    await page.route("**/api/next/jobs/saved-export/provenance", (route) =>
+      route.fulfill({ json: { provenance: { tools: { bcftools: "fixture-version" } } } })
+    );
+    const outbound = [];
+    page.on("request", (request) => {
+      if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
+    });
+    await page.goto(`${url}/next/#jobs/saved-export`);
+    const heading = page.getByRole("heading", { name: "DNA-test files for Ada are ready" });
+    await heading.waitFor();
+    await page.reload();
+    await heading.waitFor();
+    await page.getByText(/^2 DNA-test files saved locally/).waitFor();
+    const outputs = page.getByRole("region", { name: "Files made" });
+    await outputs
+      .getByRole("listitem")
+      .filter({ hasText: kitName })
+      .getByText(/\b240 bytes$/)
+      .waitFor();
+    await outputs
+      .getByRole("listitem")
+      .filter({ hasText: "kit_MyHeritage.csv.gz" })
+      .getByText(/\b1 byte$/)
+      .waitFor();
+    assert.equal(reuseRequests, 0);
+    const instructions = page.getByRole("region", { name: "What to do next" });
+    await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
+    await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
+    await instructions.getByText(/plain-text file example_CombinedKit\.txt/).waitFor();
+    await outputs.getByText("What are these files?", { exact: true }).click();
+    assert.equal(
+      await outputs.getByRole("link", { name: "DNA-test exports and their limits" }).getAttribute("href"),
+      "#learn/files/kits"
+    );
+    assert.equal(await instructions.getByText("not-a-kit_MyHeritage.txt").count(), 0);
+    assert.equal(await page.getByText("fixture-version").count(), 0);
+    assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+    assert.equal(
+      await page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true }).getAttribute("href"),
+      "#jobs"
+    );
+    await page
+      .getByRole("region", { name: "How it went" })
+      .getByText("Made from example.vcf.gz (VCF, hg38).")
+      .waitFor();
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /\/data\/|\{\{/);
+    assert.ok(
+      await page
+        .locator("main a[href]")
+        .evaluateAll((links) => links.every((link) => link.getAttribute("href").startsWith("#")))
+    );
+    await page.getByText("Run details and provenance").click();
+    await page.getByText("fixture-version").waitFor();
+    await page.getByRole("button", { name: "Show in folder", exact: true }).press("Enter");
+    await page
+      .getByRole("alert")
+      .getByText(/receipt changed/)
+      .waitFor();
+    state = "missing";
+    await page.getByRole("button", { name: "Refresh files" }).click();
+    await page.getByText("Moved or deleted").waitFor();
+    assert.equal(await instructions.getByRole("heading", { name: "GEDmatch" }).count(), 0);
+    await page.getByRole("link", { name: "Make files for another site" }).click();
+    await page.getByRole("region", { name: "Source file" }).getByText("example.vcf.gz", { exact: true }).waitFor();
+    assert.equal(reuseRequests, 1);
+    verified = undefined;
+    await page.goto(`${url}/next/#jobs/saved-export`);
+    await page.getByText("Moved or deleted").waitFor();
+    await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+    assert.equal(
+      await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"),
+      "#dna-test"
+    );
+    verified = sourceReceipt;
+    personSafe = false;
+    await page.reload();
+    await page.getByText("Moved or deleted").waitFor();
+    await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+    listed = false;
+    await page.reload();
+    await page.getByText("Moved or deleted").waitFor();
+    const newExport = page.getByRole("link", { name: "Make files for another site" });
+    assert.equal(await newExport.getAttribute("href"), "#dna-test");
+    await newExport.click();
+    await page.waitForURL(/#dna-test$/);
+    assert.equal(await page.getByRole("textbox", { name: "Made from" }).inputValue(), source);
+    assert.equal(reuseRequests, 2);
+    assert.deepEqual(outbound, []);
+  }
+);
+
+test(
+  "#2053: the Jobs timeline keeps later polled steps and ignores a slow stale snapshot",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.clock.install();
+    const original = {
+      id: "realign-fixture",
+      op: "realign",
+      status: "running",
+      created: "2026-01-01",
+      progress: { step: "extract", step_status: "running" },
+      output_count: 0,
+    };
+    let jobs = [original];
+    let holdNext = false;
+    const streamOpened = Promise.withResolvers();
+    const snapshotStarted = Promise.withResolvers();
+    const releaseSnapshot = Promise.withResolvers();
+    const releaseStream = Promise.withResolvers();
+    t.after(() => {
+      releaseStream.resolve();
+      releaseSnapshot.resolve();
+    });
+    await page.route("**/v1/jobs?detail=1", async (route) => {
+      const snapshot = jobs;
+      if (holdNext) {
+        holdNext = false;
+        snapshotStarted.resolve();
+        await releaseSnapshot.promise;
+      }
+      return route.fulfill({ json: { jobs: snapshot } });
+    });
+    const events = "**/v1/jobs/realign-fixture/events";
+    await page.route(events, (route) => route.fulfill({ contentType: "text/event-stream", body: "" }));
+    await page.route(
+      events,
+      async (route) => {
+        streamOpened.resolve();
+        await releaseStream.promise;
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body: 'id: 5\nevent: progress\ndata: {"step":"extract","step_status":"succeeded"}\n\n',
+        });
+      },
+      { times: 1 }
+    );
+    await page.goto(`${url}/next/#jobs`);
+    const timeline = page.getByRole("list", { name: "Reported steps for Realign genome" });
+    await timeline.getByText("· Started", { exact: true }).waitFor();
+    await streamOpened.promise;
+    jobs = [original, { id: "queued", op: "bam/sort", status: "queued", created: "2026-01-01" }];
+    holdNext = true;
+    await page.clock.fastForward(5000);
+    await snapshotStarted.promise;
+    releaseStream.resolve();
+    await timeline.getByText("· Done", { exact: true }).waitFor();
+    jobs = [{ ...original, progress: { step: "extract", step_status: "succeeded" } }];
+    releaseSnapshot.resolve();
+    await page
+      .getByRole("region", { name: "Queued", exact: true })
+      .getByText("Sort alignment", { exact: true })
+      .waitFor();
+    assert.equal(await timeline.getByText("· Started", { exact: true }).count(), 0);
+
+    jobs = [{ ...original, progress: { step: "align", step_status: "succeeded" } }];
+    await page.clock.fastForward(5000);
+    await timeline.getByText("Align reads").waitFor();
+    jobs = [{ ...original, status: "succeeded", progress: { step: "index", step_status: "succeeded" } }];
+    await page.route("**/v1/jobs/realign-fixture", (route) => route.fulfill({ json: jobs[0] }));
+    await page.clock.fastForward(5000);
+    await page.getByRole("region", { name: "History" }).getByRole("link", { name: "View result" }).click();
+    await page.getByText("Reported steps", { exact: true }).click();
+    const completed = page.getByRole("list", { name: "Reported steps for Realign genome" });
+    await completed.waitFor();
+    assert.deepEqual(
+      (await completed.getByRole("listitem").allTextContents()).map((line) => line.trim()),
+      ["Extract reads · Done", "Align reads · Done", "Index alignment · Done"]
+    );
+  }
+);
+
+test(
+  "Jobs reorders a snapshot-seeded step on replay and ignores repeated events on reconnect",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const job = { id: "realign-replay", op: "realign", status: "running", created: "2026-01-01", output_count: 0 };
+    let progress = { step: "align", step_status: "running" };
+    let reconnect = false;
+    const replay = Promise.withResolvers();
+    t.after(() => replay.resolve());
+    const frame = (id, step, status) =>
+      `id: ${id}\nevent: progress\ndata: ${JSON.stringify({ step, step_status: status })}\n\n`;
+    const extractStarted = frame(3, "extract", "running");
+    const events = "**/v1/jobs/realign-replay/events";
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [{ ...job, progress }] } }));
+    await page.route(events, (route) => {
+      if (!reconnect) return route.fulfill({ contentType: "text/event-stream", body: "" });
+      progress = { step: "index", step_status: "succeeded" };
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: extractStarted + frame(10, "index", "running") + frame(11, "index", "succeeded"),
+      });
+    });
+    await page.route(
+      events,
+      async (route) => {
+        await replay.promise;
+        progress = { step: "index", step_status: "running" };
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body:
+            extractStarted +
+            frame(4, "extract", "succeeded") +
+            frame(7, "align", "running") +
+            frame(8, "align", "succeeded") +
+            frame(10, "index", "running"),
+        });
+      },
+      { times: 1 }
+    );
+    await page.goto(`${url}/next/#jobs`);
+    const steps = page.getByRole("list", { name: "Reported steps for Realign genome" }).getByRole("listitem");
+    await steps.filter({ hasText: "Align reads · Started" }).waitFor();
+    replay.resolve();
+    await steps.filter({ hasText: "Index alignment · Started" }).waitFor();
+    assert.deepEqual(
+      (await steps.allTextContents()).map((line) => line.trim()),
+      ["Extract reads · Done", "Align reads · Done", "Index alignment · Started"]
+    );
+
+    await page.getByRole("link", { name: "Review states" }).click();
+    await steps.first().waitFor({ state: "hidden" });
+    reconnect = true;
+    await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+    await steps.filter({ hasText: "Index alignment · Done" }).waitFor();
+    assert.deepEqual(
+      (await steps.allTextContents()).map((line) => line.trim()),
+      ["Extract reads · Done", "Align reads · Done", "Index alignment · Done"]
+    );
+  }
+);
+
+test(
+  "#2053: a rejected resend permits another folder with the same ID and keeps the original in History",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const original = {
+      id: "original",
+      op: "bam/sort",
+      status: "failed",
+      created: "2026-01-01",
+      output_count: 0,
+      error: { code: "estimated_disk_shortfall", message: "Not enough space." },
+    };
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let jobs = [original];
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+    const attempts = [];
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    await page.route("**/v1/jobs/original/alternate-output", async (route) => {
+      const request = route.request();
+      const id = request.headers()["x-wgse-job-id"];
+      attempts.push({ id, body: request.postDataJSON() });
+      if (attempts.length === 1) {
+        await release.promise;
+        return route.abort();
+      }
+      if (attempts.length === 2) {
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "output_folder_not_empty",
+              message: "Choose an empty or new output folder.",
+            },
+          },
+        });
+      }
+      const replacement = { ...original, id, status: "queued", error: undefined, rerun_of: original.id };
+      jobs = [original, replacement];
+      return route.fulfill({ status: 202, json: replacement });
+    });
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.request().url().includes("/jobs/original?")
+        ? route.fulfill({ json: original })
+        : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
+      const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
+      return route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: rejected
+            ? [{ code: "estimated_disk_shortfall", message: "The alternate disk is also full." }]
+            : [],
+        },
+      });
+    });
+    await page.goto(`${url}/next/#jobs`);
+    await page.getByRole("button", { name: "Choose another output folder" }).click();
+    const recovery = page.getByRole("form", { name: "Choose another output folder" });
+    const field = recovery.getByLabel("Output folder");
+    await field.fill("/fixtures/still-full");
+    await recovery.getByRole("button", { name: "Check folder" }).click();
+    await recovery.getByText("The alternate disk is also full.").waitFor();
+    assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
+    await field.fill("/fixtures/alternate");
+    await recovery.getByRole("button", { name: "Check folder" }).click();
+    await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
+    await recovery.getByText("Starting job…").waitFor();
+    await page.getByRole("link", { name: "View job", exact: true }).click();
+    await page.getByText(/Check the alternate output attempt/).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
+    await recovery.waitFor({ state: "hidden" });
+    release.resolve();
+    await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+    await recovery.getByRole("button", { name: "Resend with the same job ID" }).waitFor();
+    assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
+    await recovery.getByRole("button", { name: "Resend with the same job ID" }).click();
+    await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+    await recovery.getByRole("button", { name: "Find submitted job" }).click();
+    await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+    await recovery.getByRole("button", { name: "Close" }).click();
+    await recovery.waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
+    await page.getByRole("button", { name: "Continue output recovery" }).click();
+    await field.fill("/fixtures/fresh");
+    assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
+    await recovery.getByRole("button", { name: "Check folder" }).click();
+    await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
+    const history = page.getByRole("region", { name: "History" });
+    const result = await history.getByRole("link", { name: "View new job" }).getAttribute("href");
+    assert.equal(attempts.length, 3);
+    assert.ok(attempts[0].id && attempts[0].id !== original.id);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.deepEqual(attempts[1].body, { outdir: "/fixtures/alternate" });
+    assert.deepEqual(attempts[2], { id: attempts[0].id, body: { outdir: "/fixtures/fresh" } });
+    assert.equal(result, `#jobs/${attempts[0].id}`);
+    await page.reload();
+    const originalRow = history.getByRole("listitem").filter({
+      has: page.getByRole("link", { name: "View new job", exact: true }),
+    });
+    await originalRow.getByText("There may not be enough free space", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Needs you" }).getByRole("article").count(), 0);
+    const originalJob = originalRow.getByRole("link", { name: /^View job:/ });
+    assert.equal(await originalJob.getAttribute("href"), "#jobs/original");
+    await originalJob.click();
+    await page.getByText("Technical details", { exact: true }).click();
+    await page.getByText(/Not enough space\./).waitFor();
+  }
+);
+
+test(
+  "#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the reported repair",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "failed",
+              op: "vcf/snp",
+              status: "failed",
+              created: "2026-01-01",
+              output_count: 0,
+              error: { code: "index_missing", repair_op: "bam/index" },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/failed/rerun", (route) => route.fulfill({ status: 202, json: { id: "replacement" } }));
+    await page.route(
+      "**/v1/jobs/failed/rerun",
+      (route) => route.fulfill({ status: 503, json: { error: { code: "job_server_unavailable" } } }),
+      { times: 1 }
+    );
+    await page.goto(`${url}/next/#jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    assert.match(
+      await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
+      /op=bam%2Findex/
+    );
+    const rerun = card.getByRole("button", { name: "Run again offline" });
+    await rerun.click();
+    await page
+      .getByRole("alert")
+      .getByText(/didn’t receive the request/)
+      .waitFor();
+    await rerun.click();
+    await page.getByText("The server accepted the new job.").waitFor();
+  }
+);
+
+test(
+  "A rerun stays reserved across navigation until the accepted attempt is listed",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const original = {
+      id: "interrupted",
+      op: "realign",
+      status: "interrupted",
+      created: "2026-01-01",
+      supports_step_resume: true,
+      output_count: 0,
+    };
+    let jobs = [original];
+    let attempts = 0;
+    let holdListing = false;
+    const sent = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const successSent = Promise.withResolvers();
+    const releaseSuccess = Promise.withResolvers();
+    const listingStarted = Promise.withResolvers();
+    const releaseListing = Promise.withResolvers();
+    t.after(() => {
+      release.resolve();
+      releaseSuccess.resolve();
+      releaseListing.resolve();
+    });
+    await page.route("**/api/next/jobs?*", async (route) => {
+      const snapshot = jobs;
+      if (holdListing) {
+        listingStarted.resolve();
+        await releaseListing.promise;
+      }
+      return route.fulfill({ json: { jobs: snapshot } });
+    });
+    await page.route("**/api/next/jobs/interrupted?connect=1", (route) => route.fulfill({ json: original }));
+    await page.route("**/v1/jobs/interrupted/rerun", async (route) => {
+      attempts++;
+      if (attempts === 1) {
+        sent.resolve();
+        await release.promise;
+        return route.fulfill({ status: 503, json: { error: { code: "job_server_unavailable" } } });
+      }
+      successSent.resolve();
+      await releaseSuccess.promise;
+      const child = { ...original, id: "replacement", status: "queued", rerun_of: original.id };
+      jobs = [original, child];
+      holdListing = true;
+      return route.fulfill({ status: 202, json: child });
+    });
+    await page.goto(`${url}/next/#jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    const resume = card.getByRole("button", { name: "Resume offline" });
+    const back = page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true });
+    const resultRerun = page.getByRole("button", { name: "Run again offline" });
+    await resume.click();
+    await sent.promise;
+    await card.getByRole("link", { name: "View job", exact: true }).click();
+    await page.getByText("Sending rerun request…").waitFor();
+    assert.equal(await resultRerun.isDisabled(), true);
+    await back.click();
+    await card.getByText("Sending rerun request…").waitFor();
+    assert.equal(await resume.count(), 0);
+    assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
+    assert.equal(attempts, 1);
+
+    release.resolve();
+    await resume.waitFor();
+    await card.getByRole("link", { name: "View job", exact: true }).click();
+    await resultRerun.click();
+    await successSent.promise;
+    await back.click();
+    await card.getByText("Sending rerun request…").waitFor();
+    releaseSuccess.resolve();
+    await listingStarted.promise;
+    await card.getByText("Rerun accepted. Waiting for the new job to appear in Jobs.").waitFor();
+    assert.equal(await resume.count(), 0);
+    assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
+    assert.equal(attempts, 2);
+
+    releaseListing.resolve();
+    await page
+      .getByRole("region", { name: "Queued", exact: true })
+      .getByText("Realign genome", { exact: true })
+      .waitFor();
+    const history = page.getByRole("region", { name: "History" });
+    await history.getByText("Recovery options").click();
+    await history.getByRole("button", { name: "Resume offline" }).waitFor();
+  }
+);
+
+test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  const original = {
+    id: "interrupted",
+    op: "realign",
+    status: "interrupted",
+    created: "2026-01-01",
+    supports_step_resume: true,
+    output_count: 0,
+  };
+  let jobs = [original];
+  let hold = "";
+  let attempts = 0;
+  const oldStarted = Promise.withResolvers();
+  const freshStarted = Promise.withResolvers();
+  const releaseOld = Promise.withResolvers();
+  const releaseFresh = Promise.withResolvers();
+  t.after(() => {
+    releaseOld.resolve();
+    releaseFresh.resolve();
+  });
+  await page.route("**/api/next/jobs/interrupted?connect=1", (route) => route.fulfill({ json: original }));
+  await page.route("**/api/next/jobs?*", async (route) => {
+    const snapshot = jobs;
+    if (hold === "old") {
+      hold = "fresh";
+      oldStarted.resolve();
+      await releaseOld.promise;
+    } else if (hold === "fresh") {
+      hold = "";
+      freshStarted.resolve();
+      await releaseFresh.promise;
+    }
+    return route.fulfill({ json: { jobs: snapshot } });
+  });
+  await page.route("**/v1/jobs/interrupted/rerun", (route) => {
+    attempts++;
+    if (attempts === 1) return route.abort();
+    const child = { ...original, id: "replacement", status: "queued", rerun_of: original.id };
+    jobs = [original, child];
+    return route.fulfill({ status: 202, json: child });
+  });
+  await page.goto(`${url}/next/#jobs`);
+  const card = page.getByRole("region", { name: "Needs you" });
+  const resume = card.getByRole("button", { name: "Resume offline" });
+  const alternate = card.getByRole("button", { name: "Choose another output folder" });
+  const allow = card.getByRole("button", { name: "No new job appeared — allow retry" });
+  await resume.waitFor();
+  hold = "old";
+  await page.clock.fastForward(5000);
+  await oldStarted.promise;
+  await resume.click();
+  await card.getByText("Waiting for a fresh job list before enabling retry.").waitFor();
+  assert.equal(await alternate.isDisabled(), true);
+  releaseOld.resolve();
+  await freshStarted.promise;
+  assert.equal(await allow.count(), 0, "A request begun before the failed rerun cannot unlock it");
+  assert.equal(await resume.count(), 0);
+
+  releaseFresh.resolve();
+  await allow.waitFor();
+  assert.equal(await resume.count(), 0, "A fresh snapshot does not automatically unlock rerun");
+  await card.getByRole("link", { name: "View job", exact: true }).click();
+  const resultRerun = page.getByRole("button", { name: "Run again offline" });
+  await resultRerun.waitFor();
+  assert.equal(await resultRerun.isDisabled(), true);
+  await page.getByRole("button", { name: "No new job appeared — allow retry" }).click();
+  assert.equal(await resultRerun.isEnabled(), true);
+  await page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true }).click();
+  await resume.waitFor();
+  assert.equal(await alternate.isEnabled(), true);
+  assert.equal(attempts, 1, "Unlocking retry must not send another job");
+  await resume.click();
+  await page.getByText("The server accepted the new job.").waitFor();
+  assert.equal(attempts, 2);
+});
+
+async function verifyJobsWorkflow(page, url, mutations) {
+  const downloads = page.getByRole("region", { name: "Downloads", exact: true });
+  await downloads.getByText("512 bytes of 1 kB transferred", { exact: false }).waitFor();
+  await downloads.getByRole("button", { name: "Stop job…" }).click();
+  await page
+    .getByRole("dialog")
+    .getByText(/partial download can be reused/)
+    .waitFor();
+  await page.keyboard.press("Escape");
+
+  const running = page.getByRole("region", { name: "Running", exact: true });
+  const progress = running.getByRole("progressbar");
+  await progress.waitFor();
+  const initial = Number(await progress.getAttribute("value"));
+  await page.waitForFunction(
+    (previous) => Number(document.querySelector(".job-progress progress")?.value) > previous,
+    initial
+  );
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: /Jobs.*active/ })
+    .waitFor();
+  await running.getByRole("button", { name: "Stop job…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Keep job" }).waitFor();
+  assert.equal(
+    await dialog.getByRole("button", { name: "Keep job" }).evaluate((button) => button === document.activeElement),
+    true
+  );
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.screenshot({ path: `${output}/jobs-light.png`, animations: "disabled" });
+
+  await page.route("**/v1/jobs?detail=1", (route) => route.abort(), { times: 1 });
+  await page.getByText("Lost the connection to the server").waitFor();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("Lost the connection to the server").waitFor({ state: "hidden" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.screenshot({ path: `${output}/jobs-dark.png`, animations: "disabled" });
+
+  await page.getByRole("region", { name: "History" }).getByRole("link", { name: "View result" }).first().click();
+  await page.getByRole("heading", { name: "Files made" }).waitFor();
+  await page.screenshot({ path: `${output}/result-dark.png`, animations: "disabled" });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  await page.screenshot({ path: `${output}/result-light.png`, animations: "disabled" });
+  assert.deepEqual(mutations, []);
+  assert.equal((await fetch(`${url}/v1/jobs/missing`, { method: "DELETE" })).status, 404);
+}

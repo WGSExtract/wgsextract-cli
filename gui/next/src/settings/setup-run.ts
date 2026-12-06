@@ -1,0 +1,85 @@
+import { holdLocalWork } from "./local-work.ts";
+import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import { networkAllowed } from "../../../app/shared/network-settings.ts";
+import type { Network } from "./api.ts";
+import { setupLabel } from "./setup-labels.ts";
+
+export const installAllowed = (network: Network | undefined) => !!network && networkAllowed(network, "external");
+export type SetupStep = { id: string; label?: string };
+export type SetupRun = {
+  revision: number;
+  steps: SetupStep[];
+  lastRun?: "ok" | "warning" | "failed";
+};
+export type SetupEvent =
+  | { type: "output"; text: string }
+  | { type: "step-start"; step: SetupStep }
+  | { type: "step-complete"; result: SetupStep & { status: "ok" | "warning" | "failed" } }
+  | { type: "complete"; result: { status?: SetupRun["lastRun"]; exitCode?: number | null; error?: string } }
+  | { type: "error"; error: string };
+
+export const logLimit = 64 * 1024;
+export function appendLog(log: string, text: string) {
+  return (log + text).slice(-logLimit);
+}
+
+export function streamSetup(
+  path: "setup/stream" | "next/setup/tool/stream",
+  body: object,
+  signal: AbortSignal,
+  revision: string | undefined,
+  receive: (event: SetupEvent) => void
+) {
+  return holdLocalWork(() => readSetupStream(path, body, signal, revision, receive));
+}
+
+async function readSetupStream(
+  path: "setup/stream" | "next/setup/tool/stream",
+  body: object,
+  signal: AbortSignal,
+  revision: string | undefined,
+  receive: (event: SetupEvent) => void
+) {
+  const response = await desktopFetch(`/api/${path}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(revision !== undefined ? { "x-wgse-workspace-revision": revision } : {}),
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    const problem = await desktopJson<{ error?: string }>(response).catch(() => undefined);
+    throw new Error(problem?.error ?? `HTTP ${response.status}`);
+  }
+  if (!response.body) throw new Error(setupLabel("noProgress", "No installation progress was received."));
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let outcome: Extract<SetupEvent, { type: "complete" }>["result"] | undefined;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      const lines = (buffer + (value ?? "")).split("\n");
+      buffer = done ? "" : (lines.pop() ?? "");
+      if (buffer.length > 2 * 1024 * 1024)
+        throw new Error(setupLabel("progressTooLarge", "Installation progress was too large."));
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as SetupEvent;
+        if (event.type === "error") throw new Error(event.error);
+        if (event.type === "complete") outcome = event.result;
+        receive(event);
+      }
+      if (done) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  if (!outcome)
+    throw new Error(
+      setupLabel("progressClosed", "The progress connection closed. Check installed tools before trying again.")
+    );
+  return outcome;
+}

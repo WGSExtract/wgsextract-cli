@@ -55,6 +55,7 @@ class VcfCompareParams(Params):
         help="Sample for a labelled input with multiple samples.",
         metavar="LABEL=SAMPLE",
         action="append",
+        sample_role="input_selector",
     )
     gvcf: tuple[str, ...] = param(
         (),

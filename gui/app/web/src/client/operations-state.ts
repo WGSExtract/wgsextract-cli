@@ -32,7 +32,6 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
                 colorTheme: state.colorTheme,
                 webUIFont: state.webUIFont,
                 uiMode: state.uiMode,
-                ...(state.setupRun?.status === "running" ? {} : { setupRun: state.setupRun }),
             },
         },
     });

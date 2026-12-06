@@ -241,7 +241,7 @@ NEEDS = {
     "ref clair3-onnx": _n(MINUTES, scale=""),
     "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
     "ref library": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
-    "ref status": _n(SECONDS, scale=""),
+    "ref status": _n(SECONDS, optional="tabix", scale=""),
     "ref needs": _n(SECONDS, optional="bcftools tabix", scale=""),
     "ref recheck": _n(SECONDS, scale=""),
     "ref test-genome": _n(DOWNLOAD),
@@ -525,7 +525,7 @@ def register(
     library.add_argument(
         "--list",
         action="store_true",
-        help="Non-interactively list all available genomes and their status.",
+        help="List catalog genomes and their status.",
     )
     add_arguments(library, RefLibraryListParams)
     add_arguments(library, RefLibraryDeleteParams)
@@ -538,7 +538,7 @@ def register(
     status.add_argument(
         "--values",
         action="store_true",
-        help="Emit a compact values JSON object for GUI data-source consumers.",
+        help="Print compact values JSON for the GUI.",
     )
     add(
         "recheck",

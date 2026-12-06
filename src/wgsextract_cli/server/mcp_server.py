@@ -124,7 +124,12 @@ class McpTools:
         tools = [
             _tool(
                 op.tool_name,
-                f"{op.summary} (`wgsextract {op.command}`"
+                f"{op.summary} ("
+                + (
+                    f"`wgsextract {op.command}`"
+                    if op.params.certification_path()
+                    else "server-only operation"
+                )
                 + (
                     "; waits for the result)"
                     if op.kind == "query"
@@ -230,9 +235,7 @@ class McpTools:
             params = params_from_json(op, arguments, read_only=not self.allow_jobs)
             if not self.allow_jobs:
                 params = replace(params, **op.read_only_values())
-            params = self.guard.check(params)
-            arguments = op.request_values(params)
-            job = self.manager.submit(op, arguments)
+            job = self.manager.submit(op, op.request_values(params), guard=self.guard)
             if op.kind != "query":
                 return job.view(), False
             if started is not None:

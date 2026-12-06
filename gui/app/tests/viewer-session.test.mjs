@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -73,12 +73,243 @@ async function fixture(t) {
         method: "POST", headers: { "x-gfc-token": "viewer-test", "content-type": "application/json" },
         body: JSON.stringify({ path: file, locus, tracks }),
     });
-    return { root, users, config, library, input, fasta, base, open, resolver };
+    return { root, users, config, library, input, fasta, base, open, resolver, context };
+}
+
+test("Next contextual viewer opens only the selected Library file or saved job output", async (t) => {
+    const f = await fixture(t);
+    const fileId = "a".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "ready" }] }], unassigned: [] },
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+    });
+    for (const selection of [{ source: "library", fileId }, { source: "result", jobId: "viewer-job", outputIndex: 0 }]) {
+        const opened = await next({ ...selection, path: "/not-a-selection.bam", tracks: ["/not-a-track.bam"] });
+        assert.equal(opened.status, 200);
+        const { id, files } = await opened.json();
+        assert.deepEqual(files.tracks.map((track) => track.name), ["sample.bam"]);
+        const [track] = files.tracks;
+        assert.doesNotMatch(track.url, /sample|\.bam/);
+        assert.equal((await fetch(`${f.base}${track.url}`)).status, 401);
+        assert.equal(await (await fetch(`${f.base}${track.url}`, { headers: track.headers })).text(), "reads");
+        await fetch(`${f.base}/api/viewer/close`, nextPost({ id }));
+        assert.equal((await fetch(`${f.base}${track.url}`, { headers: track.headers })).status, 401);
+    }
+    assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 1 })).json(), { problem: "trackMissing" });
+    assert.equal((await next({ source: "library", fileId: "../sample.bam" })).status, 400);
+    await writeFile(f.input, "replacement");
+    assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackChanged" });
+});
+
+test("Next opens a saved extraction at its recorded interval and findings against only the recorded input", async (t) => {
+    const f = await fixture(t);
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/extraction": { id: "extraction", status: "succeeded", result: {
+            outputs: [{ path: f.input, metrics: { locus: "chr1:2-3" } }],
+        } },
+        "/v1/jobs/finding": { id: "finding", status: "succeeded", result: {
+            inputs: [{ role: "other", path: "/ignored.bam" }, { role: "input", path: f.input, size_bytes: 5 }],
+        } },
+    });
+    const extraction = await (await next({ source: "result", jobId: "extraction", outputIndex: 0 })).json();
+    assert.equal(extraction.locus, "chr1:2-3");
+    const selection = { source: "job-input", jobId: "finding", locus: "chr1:4-4" };
+    const finding = await (await next({ ...selection, path: "/not-authorized.bam" })).json();
+    assert.equal(finding.locus, "chr1:4-4");
+    assert.equal(finding.files.tracks[0].name, "sample.bam");
+    assert.deepEqual(await (await next({ ...selection, build: "hg19" })).json(), { problem: "buildMismatch" });
+    assert.equal((await next({ ...selection, locus: ["chr1:1-4"] })).status, 400);
+    await writeFile(f.input, "a replacement");
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackChanged" });
+});
+
+test("Next contextual viewer distinguishes an absent index, a missing file and a denied symlink", async (t) => {
+    const f = await fixture(t);
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [{ path: f.input }] } },
+    });
+    await rm(`${f.input}.bai`);
+    assert.equal((await (await next(selection)).json()).problem, "indexMissing");
+    await rm(f.input);
+    assert.equal((await (await next(selection)).json()).problem, "trackMissing");
+    if (process.platform !== "win32") {
+        const outside = path.join(f.root, "outside.bam");
+        await writeFile(outside, "reads");
+        await symlink(outside, f.input);
+        assert.equal((await (await next(selection)).json()).problem, "trackDenied");
+    }
+});
+
+test("#2064: Next follows only index symlinks to regular files in the same allowed root", {
+    skip: process.platform === "win32" && "File symlinks require additional privileges on Windows.",
+}, async (t) => {
+    const f = await fixture(t);
+    const index = `${f.input}.bai`;
+    const sidecars = path.join(f.library, "indexes");
+    const other = path.join(f.root, "also-allowed");
+    await mkdir(sidecars);
+    await mkdir(other);
+    const localIndex = path.join(sidecars, "reads.bai");
+    const otherIndex = path.join(other, "reads.bai");
+    await rename(index, localIndex);
+    await copyFile(localIndex, otherIndex);
+    await symlink(localIndex, index);
+    const fileId = "a".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [], unassigned: [{ id: fileId, location: f.input, status: "ready" }] },
+    }, [other]);
+    const selection = { source: "library", fileId };
+    const result = await (await next(selection)).json();
+    assert.ok(result.files, result.problem);
+    const [track] = result.files.tracks;
+    const readIndex = () => fetch(`${f.base}${track.indexURL}`, { headers: { ...track.headers, range: "bytes=0-4" } });
+    const read = await readIndex();
+    assert.equal(read.status, 206);
+    assert.equal(await read.text(), "index");
+
+    await rm(index);
+    await symlink(otherIndex, index);
+    assert.equal((await (await next(selection)).json()).problem, "trackDenied");
+    assert.equal((await readIndex()).status, 403);
+
+    await rm(index);
+    await symlink(path.join(sidecars, "missing.bai"), index);
+    const dangling = await (await next(selection)).json();
+    assert.equal(dangling.problem, "indexMissing");
+    assert.equal(dangling.files, undefined);
+});
+
+test("#2064: a legacy viewer receipt cannot follow a retargeted parent into another allowed root", async (t) => {
+    const f = await fixture(t);
+    const savedDir = path.join(await realpath(f.library), "saved");
+    const other = path.join(f.root, "also-allowed");
+    const name = "sample.bam";
+    const saved = path.join(savedDir, name);
+    const replacement = path.join(other, name);
+    const seconds = 1_700_000_000;
+    for (const [folder, file] of [[savedDir, saved], [other, replacement]]) {
+        await mkdir(folder);
+        await copyFile(f.input, file);
+        await copyFile(`${f.input}.bai`, `${file}.bai`);
+        await utimes(file, seconds, seconds);
+    }
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const output = { path: saved, exists: true, size_bytes: 5, mtime: new Date(seconds * 1000).toISOString() };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [output] } },
+    }, [other]);
+    const original = await (await next(selection)).json();
+    assert.ok(original.files, original.problem);
+
+    await rename(savedDir, path.join(f.library, "old"));
+    await symlink(other, savedDir, process.platform === "win32" ? "junction" : "dir");
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackChanged" });
+});
+
+test("#2064: viewer receipts reject a same-size output modified within the recorded millisecond", async (t) => {
+    const f = await fixture(t);
+    const seconds = 1_700_000_000;
+    await utimes(f.input, seconds, seconds + 0.123456);
+    const { mtimeNs } = await stat(f.input, { bigint: true });
+    const millis = mtimeNs / 1_000_000n;
+    const residualMicros = String(mtimeNs / 1_000n % 1000n).padStart(3, "0");
+    const mtime = new Date(Number(millis)).toISOString().replace(/Z$/, `${residualMicros}Z`);
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: {
+            outputs: [{ path: await realpath(f.input), exists: true, size_bytes: 5, mtime }],
+        } },
+    });
+    const opened = await (await next(selection)).json();
+    assert.ok(opened.files, opened.problem);
+
+    await utimes(f.input, seconds, seconds + 0.123567);
+    const changed = await stat(f.input, { bigint: true });
+    if (changed.mtimeNs - mtimeNs <= 1_000n || changed.mtimeNs - millis * 1_000_000n >= 1_000_000n) {
+        t.skip("Filesystem does not preserve the fractional timestamp needed for this regression.");
+        return;
+    }
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackChanged" });
+});
+
+test("Next opens a saved output through an approved root alias but rejects a replaced discovery root", async (t) => {
+    const f = await fixture(t);
+    const alias = path.join(f.root, "approved-alias");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    await symlink(f.library, alias, linkType);
+    await writeFile(f.config, `${await readFile(f.config, "utf8")}server_allowed_paths = [${JSON.stringify(alias)}]\n`);
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const output = { path: path.join(alias, "sample.bam"), canonical_path: await realpath(f.input), exists: true };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [output] } },
+    });
+    const opened = await (await next(selection)).json();
+    assert.ok(opened.files, opened.problem);
+    const [track] = opened.files.tracks;
+    assert.equal(await (await fetch(`${f.base}${track.url}`, { headers: track.headers })).text(), "reads");
+
+    await rename(f.library, path.join(f.root, "saved-library"));
+    const replacement = path.join(f.root, "replacement");
+    await mkdir(replacement);
+    await writeFile(path.join(replacement, "sample.bam"), "other");
+    await writeFile(path.join(replacement, "sample.bam.bai"), "index");
+    await symlink(replacement, f.library, linkType);
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackDenied" });
+    assert.equal((await fetch(`${f.base}${track.url}`, { headers: track.headers })).status, 403);
+});
+
+test("Next honors the volume's native case rules and denies traversal even within an allowed root", async (t) => {
+    const f = await fixture(t);
+    const alternateRoot = path.join(path.dirname(f.library), path.basename(f.library).toUpperCase());
+    const caseInsensitive = await stat(alternateRoot).then(() => true, (error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+    });
+    if (!caseInsensitive) {
+        await mkdir(alternateRoot);
+        await writeFile(path.join(alternateRoot, "sample.bam"), "other");
+        await writeFile(path.join(alternateRoot, "sample.bam.bai"), "index");
+    }
+    const alternate = path.join(alternateRoot, "sample.bam");
+    const traversal = `${f.library}${path.sep}..${path.sep}${path.basename(f.library)}${path.sep}sample.bam`;
+    const fileId = "a".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [], unassigned: [{ id: fileId, location: alternate, status: "ready" }] },
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [{ path: traversal }] } },
+    });
+    const result = await (await next({ source: "library", fileId })).json();
+    if (caseInsensitive) {
+        assert.ok(result.files, result.problem);
+        const [track] = result.files.tracks;
+        assert.equal(await (await fetch(`${f.base}${track.url}`, { headers: track.headers })).text(), "reads");
+    } else {
+        assert.deepEqual(result, { problem: "trackDenied" });
+    }
+    assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackDenied" });
+});
+
+function nextPost(body) {
+    return { method: "POST", headers: { "content-type": "application/json", "x-gfc-token": "viewer-test" }, body: JSON.stringify(body) };
+}
+
+async function contextViewer(t, f, snapshots, additionalRoots = []) {
+    const roots = await Promise.all([f.library, ...additionalRoots].map((folder) => realpath(folder)));
+    const cli = createServer((request, response) => {
+        const body = request.url === "/v1" ? { allowed_paths: roots } : snapshots[request.url];
+        response.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+        response.end(JSON.stringify(body ?? {}));
+    });
+    await new Promise((resolve) => cli.listen(0, "127.0.0.1", resolve));
+    t.after(() => new Promise((resolve) => cli.close(resolve)));
+    const address = { url: `http://127.0.0.1:${cli.address().port}/v1`, token: "cli-token" };
+    f.context.jobServer = { activeAddress: () => address };
+    return (selection) => fetch(`${f.base}/api/viewer/open-context`, nextPost(selection));
 }
 
 test("#1090: opening and revoking viewer sessions require the app credential, not a byte grant", async (t) => {
     const f = await fixture(t);
-    for (const route of ["/api/viewer/open", "/api/viewer/close"]) {
+    for (const route of ["/api/viewer/open", "/api/viewer/open-context", "/api/viewer/close"]) {
         for (const headers of [{}, { "x-gfc-token": "wrong" }, { "x-gfc-viewer-token": "wrong" }]) {
             const response = await fetch(`${f.base}${route}`, {
                 method: "POST", headers: { "content-type": "application/json", ...headers },

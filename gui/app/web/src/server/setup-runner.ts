@@ -106,7 +106,7 @@ export async function runSetup(
     labels: Labels = {},
     signal?: AbortSignal,
 ): Promise<SetupSummary> {
-    return withWorkspaceLock(bundleRoot, async () => {
+    return withSetupLock(bundleRoot, async () => {
         const preflight = await evaluateSetupInstallSizePrecheck(manifest, labels, bundleRoot, runProcess);
         if (preflight?.severity === "warning") {
             const summary: SetupSummary = { status: "failed", results: [], error: preflight.message, preflight };
@@ -124,11 +124,11 @@ export async function runUninstall(
     _labels: Labels = {},
     signal?: AbortSignal,
 ): Promise<SetupSummary> {
-    return withWorkspaceLock(bundleRoot, () => runStepSet(setupStepsForPlatform(manifest.uninstall?.steps ?? []), bundleRoot, runProcess, emit, signal));
+    return withSetupLock(bundleRoot, () => runStepSet(setupStepsForPlatform(manifest.uninstall?.steps ?? []), bundleRoot, runProcess, emit, signal));
 }
 
 /** Setup and uninstall mutate the bundle workspace (for example `pixi install`), so only one may run per workspace. */
-async function withWorkspaceLock<T>(bundleRoot: string, run: () => Promise<T>): Promise<T> {
+export async function withSetupLock<T>(bundleRoot: string, run: () => Promise<T>): Promise<T> {
     const key = path.resolve(bundleRoot);
     if (activeWorkspaces.has(key)) {
         throw new Error("Setup is already running for this bundle workspace.");
@@ -166,7 +166,7 @@ async function runStepSet(steps: SetupStep[], bundleRoot: string, runProcess: Ru
  */
 export async function forgetSetupWithStaleTools(manifest: SetupManifest, bundleRoot: string): Promise<boolean> {
     const { setupRun } = await loadBundleState(bundleRoot);
-    if (!setupRun || setupRun.status === "running") {
+    if (setupRun?.status !== "ok" && setupRun?.status !== "warning") {
         return false;
     }
     for (const step of setupStepsForPlatform(manifest.setup?.steps ?? [])) {

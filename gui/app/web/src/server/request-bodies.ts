@@ -1,5 +1,6 @@
 import type { ActionReference, CommandContext, Labels, LooseRecord, ManifestLocation, PrimitiveValue, StringMap, ValueMap } from "../../../shared/types.js";
 import { normalizeUIMode } from "../../../shared/ui-mode.js";
+import { isJobID } from "./bundle-state.js";
 import { HttpError } from "./errors.js";
 
 export type PrecheckTarget = ({ kind: "action" } & ActionReference) | { kind: "setup" };
@@ -19,6 +20,7 @@ export interface BundleStatePatch {
     uiMode?: string;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
     removedJobIDs?: string[];
+    dismissJobID?: string;
 }
 
 export function requestObject(value: unknown, name = "request body"): LooseRecord {
@@ -124,6 +126,10 @@ export function parseBundleStatePatch(value: unknown): BundleStatePatch {
             throw invalid("removedJobIDs must be an array of strings");
         }
         patch.removedJobIDs = ids;
+    }
+    if (record.dismissJobID !== undefined) {
+        if (!isJobID(record.dismissJobID)) throw invalid("dismissJobID must be a job ID");
+        patch.dismissJobID = record.dismissJobID;
     }
     if (record.sectionExpansion != null) {
         patch.sectionExpansion = Object.fromEntries(Object.entries(requestObject(record.sectionExpansion, "sectionExpansion")).map(([key, expanded]) => {

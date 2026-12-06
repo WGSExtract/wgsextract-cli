@@ -16,6 +16,8 @@ from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
+from tests.test_server_contracts import validate
+from tests.test_server_library import _inventory
 from tests.test_vep_run import _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
 from wgsextract_cli.core import results
@@ -46,6 +48,47 @@ JOB_VALIDATOR = Draft202012Validator(
         "$ref": "#/$defs/Job",
     }
 )
+
+
+def test_1992_library_associates_live_realign_only_with_its_unchanged_input(
+    tmp_path: Path, work: Path
+) -> None:
+    source = work / "source.bam"
+    source.write_bytes(b"fixture")
+    (work / "existing.cram").touch()
+    worker = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stdin.readline(); sys.stdin.readline()",
+    ]
+    with _serve(tmp_path, [work], worker_command=worker) as http:
+        status, job = http.request(
+            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+        )
+        assert status == 202
+        assert job["status"] == "running"
+        status, later = http.request(
+            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+        )
+        assert status == 202 and later["status"] == "queued"
+        local = _inventory(http, including_unlisted=True)
+        validate(local, "Library")
+        files = {f["name"]: f for p in local["people"] for f in p["files"]}
+        assert files["source.bam"]["active_job"] == job["id"]
+        assert "active_job" not in files["existing.cram"]
+        assert all(
+            "active_job" not in f
+            for p in _inventory(http)["people"]
+            for f in p["files"]
+        )
+
+        source.write_bytes(b"new input")
+        local = _inventory(http, including_unlisted=True)
+        assert all("active_job" not in f for p in local["people"] for f in p["files"])
+        assert (
+            http.request("DELETE", f"/jobs/{later['id']}")[1]["status"] == "cancelled"
+        )
+        assert http.request("DELETE", f"/jobs/{job['id']}")[0] == 202
 
 
 def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monkeypatch):
@@ -96,6 +139,42 @@ def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monke
         manager.shutdown()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal exit codes")
+@pytest.mark.parametrize(
+    ("signal_name", "status", "reason"),
+    [("SIGTERM", "interrupted", "Run it again"), ("SIGKILL", "failed", "memory")],
+)
+def test_2009_signalled_worker_reports_why_it_stopped(
+    tmp_path, signal_name, status, reason
+):
+    # Restarting the app's service signals every process at once, so a worker can
+    # die from SIGTERM before the server knows it is shutting down.
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=None,
+        worker_command=[
+            sys.executable,
+            "-c",
+            "import os, signal, sys; sys.stdin.readline(); "
+            f"os.kill(os.getpid(), signal.{signal_name})",
+        ],
+    )
+    try:
+        job = manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}
+        )
+        done = manager.wait(job.id, 10)
+        assert done is not None and done.status == status
+        assert done.error is not None
+        message = done.error["message"]
+        assert signal_name in message and reason in message
+        assert "/v1/jobs" not in message
+        log = manager.log_path(job.id).read_text()
+        assert "WGS Extract:" in log and signal_name in log
+    finally:
+        manager.shutdown()
+
+
 def test_1322_failed_worker_start_does_not_keep_workspace_busy(tmp_path):
     (desktop_data_dir() / "workspace-activity").mkdir(parents=True)
     manager = JobManager(tmp_path / "jobs", config_path=None)
@@ -128,10 +207,32 @@ def test_1235_client_job_id_recovers_original_job_and_refuses_duplicate(client, 
     status, error = client.request("POST", path, {"unknown": True}, headers=headers)
     assert (status, error["error"]["code"]) == (409, "job_id_in_use")
     status, error = client.request(
-        "POST", path, params, headers={"X-WGSE-Job-ID": "invalid"}
+        "POST", path, params, headers={"X-WGSE-Job-ID": f"../{job_id}"}
     )
     assert (status, error["error"]["code"]) == (400, "invalid_job_id")
     assert [job["id"] for job in client.request("GET", "/jobs")[1]["jobs"]] == [job_id]
+
+
+def test_2009_job_id_does_not_reuse_a_dangling_record(
+    tmp_path: Path, work: Path
+) -> None:
+    job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
+    record = tmp_path / "state" / "jobs" / f"{job_id}.json"
+    outside = tmp_path / "outside.json"
+    with _serve(tmp_path, [work]) as client:
+        try:
+            record.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            pytest.skip("File symlinks are unavailable")
+        status, error = client.request(
+            "POST",
+            "/ops/example-genome/list",
+            {"target_root": str(work)},
+            headers={"X-WGSE-Job-ID": job_id},
+        )
+        assert (status, error["error"]["code"]) == (409, "job_id_in_use")
+        assert record.is_symlink()
+        assert not outside.exists()
 
 
 def test_jobs_writing_to_one_folder_run_one_at_a_time(
@@ -422,7 +523,9 @@ def test_example_genome_list_answers_with_the_catalog(tmp_path, work):
     assert all("pacbio" in example["tags"] for example in details["examples"])
 
 
-def test_a_vep_folder_run_refuses_a_link_out_of_the_allowed_folders(tmp_path, work):
+def test_a_vep_folder_run_refuses_a_link_out_of_the_allowed_folders(
+    tmp_path, work, fake_data
+):
     # Copilot review of #491: the guard checks the folder, not the files
     # VEP finds in it.
     outside = tmp_path / "outside"
@@ -484,7 +587,9 @@ def test_1238_server_ensembl_requires_local_cache(
     assert vcf_calls(work / "s_vep.vcf.gz") == [("1", "10", "A", "G", "0/1")]
 
 
-def test_home_relative_paths_reach_the_job_expanded(tmp_path, work, monkeypatch):
+def test_home_relative_paths_reach_the_job_expanded(
+    tmp_path, work, fake_data, monkeypatch
+):
     # PR #463 review: the guard approved ~/x as the home folder's; the job
     # must write there too, not in a `~` folder in its working folder.
     for name in ("HOME", "USERPROFILE"):
@@ -581,6 +686,26 @@ def test_a_library_job_waits_for_a_job_writing_its_genomes(
         assert (first["status"], second["status"]) == ("running", "queued")
 
 
+def test_1999_reference_removal_refuses_when_an_existing_job_may_need_it(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path], slow_coverage: Path
+) -> None:
+    bam, ref = fake_data
+    genomes = work / "genomes"
+    genomes.mkdir()
+    installed = genomes / "hs38.fa.gz"
+    installed.write_bytes(b"fixture")
+    with _serve(
+        tmp_path, [work, FAKE_DIR], max_jobs=2, allow_destructive=True
+    ) as server:
+        running = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
+        status, job = server.request("POST", "/ops/info/calculate-coverage", running)
+        assert (status, job["status"]) == (202, "running"), job
+        removal = {"ref": str(work), "genome": "hs38"}
+        status, refused = server.request("POST", "/ops/ref/library-delete", removal)
+        assert (status, refused["error"]["code"]) == (409, "in_use")
+        assert installed.is_file()
+
+
 def test_operations_and_openapi_follow_the_typed_api(client):
     status, body = client.request("GET", "/ops")
     ops = {op["op"]: op["kind"] for op in body["ops"]}
@@ -603,7 +728,9 @@ def test_operations_and_openapi_follow_the_typed_api(client):
     ]["region"]
 
 
-def test_vcf_snp_runs_as_a_job_with_progress_and_a_manifest(client, work, fake_data):
+def test_2001_vcf_snp_reports_scoped_job_progress_and_a_manifest(
+    client, work, fake_data
+):
     bam, ref = fake_data
     params = {
         "input": str(bam),
@@ -624,12 +751,19 @@ def test_vcf_snp_runs_as_a_job_with_progress_and_a_manifest(client, work, fake_d
         event_validator.validate(event)
     statuses = [e["status"] for e in events if e["type"] == "status"]
     assert statuses[0] == "queued" and statuses[-1] == "succeeded"
-    assert any(e["type"] == "progress" for e in events)
+    progress = [e for e in events if e["type"] == "progress"]
+    assert all(e.get("step") for e in progress)
+    assert [
+        (e["stage"], e["step"], e["fraction"])
+        for e in progress
+        if e.get("fraction_scope") == "job"
+    ] == [("start", "vcf/snp", 0), ("finish", "vcf/snp", 1)]
     assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
 
     status, job = client.request("GET", f"/jobs/{job['id']}")
     JOB_VALIDATOR.validate(job)
     assert (status, job["status"], job["exit_code"]) == (200, "succeeded", 0)
+    assert job["progress"]["fraction"] == 1
     vcf = work / "snps.vcf.gz"
     assert str(vcf) in [o["path"] for o in job["result"]["outputs"]]
     calls = subprocess.run(

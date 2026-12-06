@@ -1,0 +1,362 @@
+import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import type { CoverageOutcome } from "../coverage/model.ts";
+import type { RepairHint } from "../repair.ts";
+import type { Estimate } from "../tools/api.ts";
+import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
+import type { FailureAdvice } from "./failure-advice.ts";
+import type { JobOrigin } from "./origin.ts";
+import { readLogSnapshot } from "./log.ts";
+import type { WorkingCopyUsage } from "../working-copies.ts";
+
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+
+export interface JobOutput {
+  path: string;
+  kind?: string;
+  role?: string;
+  size_bytes?: number;
+  label?: string;
+  metrics?: { format?: string; locus?: string };
+}
+
+export interface SavedOutput {
+  receipt?: string;
+  outputIndex?: number;
+  name: string;
+  kind?: string;
+  role?: string;
+  size_bytes?: number;
+  label?: string;
+  format?: string;
+  viewable?: boolean;
+  state?: "available" | "missing" | "changed" | "denied" | "not_saved";
+}
+
+export interface SavedSource {
+  id: string;
+  name: string;
+  receipt: string;
+}
+
+export interface JobProvenance {
+  version?: string;
+  elapsed_s?: number;
+  tools?: Record<string, string>;
+  reference?: { path?: string; build?: string };
+  params?: Record<string, unknown>;
+}
+
+export interface Progress {
+  stage?: string;
+  step?: string;
+  step_status?: "planned" | "running" | "skipped" | "succeeded" | "failed";
+  message?: string;
+  fraction?: number;
+  fraction_scope?: "job" | "step";
+  bytes_done?: number;
+  bytes_total?: number;
+  eta_s?: number;
+  working_copy?: WorkingCopyUsage;
+}
+
+export interface Diagnostic {
+  code?: string;
+  kind?: string;
+  message?: string;
+  repair_op?: string;
+  repair?: RepairHint;
+}
+
+export interface JobInvocation {
+  argv: string[];
+  shell: "posix" | "powershell";
+  command: string;
+}
+
+export interface Job {
+  id: string;
+  op: string;
+  status: JobStatus;
+  y_sex_override?: boolean;
+  kind?: "job" | "query";
+  lane?: "download";
+  created: string;
+  started?: string;
+  finished?: string;
+  progress?: Progress;
+  working_copy?: WorkingCopyUsage;
+  inputs?: { paths: string[]; sample_selected?: boolean };
+  batch_member?: boolean;
+  origin?: JobOrigin;
+  failure?: FailureAdvice;
+  queue?: {
+    position?: number;
+    reason?: string;
+    blocking_job?: string;
+    eta_s?: number;
+  };
+  error?: Diagnostic;
+  cancel_requested?: string;
+  supports_step_resume?: boolean;
+  warning_count?: number;
+  output_count?: number;
+  rerun_of?: string;
+  review_download?: boolean;
+  analysis_key?: string;
+  invocation?: JobInvocation;
+  reference_download?: { code: string; library: string };
+  result?: {
+    inputs?: JobOutput[];
+    details?: Record<string, unknown>;
+    outputs?: JobOutput[];
+    warnings?: Diagnostic[];
+    error?: Diagnostic;
+    metrics?: Record<string, unknown>;
+  };
+}
+
+export type ProgressUpdate = Progress & { seq?: number };
+type StreamUpdate =
+  { type: "progress"; progress: ProgressUpdate } | { type: "status"; status: JobStatus | "cancelling" };
+
+export function active(job: Job) {
+  return job.status === "running" || job.status === "queued";
+}
+
+const backgroundProbes = new Set(["ref/status", "ref/library-list", "example-genome/list", "deps/list"]);
+
+export function userJobs(jobs: Iterable<Job>) {
+  return [...jobs].filter(({ op }) => !backgroundProbes.has(op));
+}
+
+export function fraction(progress: Progress | undefined) {
+  // The initial job-wide zero is a boundary, not a measured total.
+  const value = progress?.stage === "start" ? undefined : progress?.fraction;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
+}
+
+export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
+  const ordered = [...jobs].sort((a, b) => a.created.localeCompare(b.created));
+  const analysis = ordered.filter((job) => job.lane !== "download");
+  const downloads = ordered.filter((job) => job.lane === "download");
+  const handled = new Set(jobs.flatMap((job) => (job.rerun_of ? [job.rerun_of] : [])));
+  const byID = new Map(jobs.map((job) => [job.id, job]));
+  const resolved = new Set<string>();
+  const latestSuccess = new Map<string, Job>();
+  for (const job of ordered) {
+    if (job.status !== "succeeded") continue;
+    if (job.analysis_key) latestSuccess.set(`${job.op}:${job.analysis_key}`, job);
+    for (let id = job.rerun_of; id && !resolved.has(id); id = byID.get(id)?.rerun_of) resolved.add(id);
+  }
+  for (const job of ordered) {
+    const later = job.analysis_key && latestSuccess.get(`${job.op}:${job.analysis_key}`);
+    if (later && later.created > job.created) resolved.add(job.id);
+  }
+  const needsAttention = (job: Job) =>
+    (job.status === "failed" || job.status === "interrupted") &&
+    !handled.has(job.id) &&
+    !resolved.has(job.id) &&
+    !dismissed.has(job.id);
+  return {
+    resolved,
+    running: analysis.filter((job) => job.status === "running"),
+    queued: analysis.filter((job) => job.status === "queued"),
+    downloads: downloads.filter(active),
+    attention: ordered.filter(needsAttention).reverse(),
+    history: ordered
+      .filter((job) => !active(job) && !needsAttention(job))
+      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created))
+      .reverse(),
+  };
+}
+
+export class JobRequestError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly consent?: DownloadConsent;
+
+  constructor(status: number, code?: string, consent?: DownloadConsent, message?: string) {
+    super(message ?? `Job request failed: ${status}`);
+    this.status = status;
+    this.code = code;
+    this.consent = consent;
+  }
+}
+
+export function jobMayHaveStarted(error: unknown) {
+  if (!(error instanceof JobRequestError)) return true;
+  if (error.code === "job_id_in_use") return true;
+  if (error.status === 503 && ["job_server_unavailable", "busy", "stopping"].includes(error.code ?? "")) return false;
+  return error.status >= 500 && !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "");
+}
+
+export function createJobsApi(demo: boolean, getToken: () => string) {
+  const root = demo ? "/v1/jobs" : "/api/next/jobs";
+  const path = (id: string) => `/${encodeURIComponent(id)}`;
+
+  async function alternate(id: string, outdir: string, signal: AbortSignal, jobId?: string) {
+    const response = await desktopFetch(`/v1/jobs${path(id)}/alternate-output${jobId ? "" : "?check=1"}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(jobId ? { "x-wgse-job-id": jobId } : {}) },
+      signal,
+      body: JSON.stringify({ outdir }),
+    });
+    return checked(response);
+  }
+
+  async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
+    const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
+    const response = await fetch(`${root}${suffix}`, {
+      method,
+      signal: signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline),
+      redirect: "error",
+      cache: "no-store",
+      headers: {
+        ...(!demo ? { "x-gfc-token": getToken() } : {}),
+        ...(method === "POST" ? { "content-type": "application/json" } : {}),
+        ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
+      },
+    });
+    return checked(response);
+  }
+
+  return {
+    async list(signal: AbortSignal, connect: boolean): Promise<Job[]> {
+      const response = await send(connect && !demo ? "?detail=1&connect=1" : "?detail=1", "GET", signal);
+      const data = await desktopJson<{ jobs: Job[] }>(response);
+      return data.jobs;
+    },
+    async get(id: string, signal: AbortSignal): Promise<Job> {
+      return desktopJson<Job>(await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal));
+    },
+    async coverage(id: string, signal: AbortSignal): Promise<CoverageOutcome> {
+      return desktopJson(await send(`${path(id)}/coverage`, "GET", signal));
+    },
+    async relatedness(id: string, signal: AbortSignal): Promise<{ pairs?: string; samples?: string }> {
+      return desktopJson(await send(`${path(id)}/relatedness`, "GET", signal));
+    },
+    async outputs(
+      id: string,
+      signal: AbortSignal
+    ): Promise<{ files: SavedOutput[]; source?: SavedSource; folderReceipt?: string }> {
+      return desktopJson(await send(`${path(id)}/outputs`, "GET", signal));
+    },
+    async provenance(id: string, signal: AbortSignal): Promise<JobProvenance | null> {
+      if (demo) {
+        const data = await desktopJson<{ result?: { provenance?: JobProvenance } }>(
+          await send(`${path(id)}?full=1`, "GET", signal)
+        );
+        return data.result?.provenance ?? null;
+      }
+      const data = await desktopJson<{ provenance: JobProvenance | null }>(
+        await send(`${path(id)}/provenance`, "GET", signal)
+      );
+      return data.provenance;
+    },
+    async reveal(id: string, receipt: string, signal: AbortSignal): Promise<void> {
+      await send(`${path(id)}/outputs/${encodeURIComponent(receipt)}/reveal`, "POST", signal);
+    },
+    async reuseSource(id: string, receipt: string, signal: AbortSignal): Promise<{ path: string }> {
+      return desktopJson(await send(`${path(id)}/source/${encodeURIComponent(receipt)}/reuse`, "POST", signal));
+    },
+    async checkAlternate(id: string, outdir: string, signal: AbortSignal): Promise<Estimate> {
+      return desktopJson<Estimate>(await alternate(id, outdir, signal));
+    },
+    async startAlternate(id: string, outdir: string, jobId: string): Promise<Job> {
+      return desktopJson<Job>(await alternate(id, outdir, AbortSignal.timeout(20_000), jobId));
+    },
+    async log(id: string, signal: AbortSignal) {
+      const response = await send(`${path(id)}/log${demo ? "?tail=200&max_bytes=262144" : ""}`, "GET", signal);
+      const full = response.headers.get("x-wgse-full-log");
+      const grantPath = `/next-job-log${path(id)}/`;
+      const fullUrl =
+        full && full.startsWith(grantPath) && /^[A-Za-z0-9_-]{43}$/.test(full.slice(grantPath.length))
+          ? full
+          : demo
+            ? `${root}${path(id)}/log?tail=0`
+            : undefined;
+      return { ...(await readLogSnapshot(response)), fullUrl };
+    },
+    async cancel(id: string) {
+      return send(path(id), "DELETE");
+    },
+    async rerun(id: string, resume: boolean, approval?: string, review = false): Promise<Job> {
+      const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+        body: JSON.stringify({ resume, approval, ...(review ? { review } : {}) }),
+      });
+      return desktopJson<Job>(await checked(response));
+    },
+    async follow(id: string, signal: AbortSignal, update: (event: StreamUpdate) => void, after?: number) {
+      const response = await send(`${path(id)}/events`, "GET", signal, after);
+      if (!response.body) return;
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          buffer += value;
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() ?? "";
+          if (buffer.length > 256_000) throw new Error("Job event exceeded the stream limit");
+          for (const block of blocks) {
+            const event = decodeEvent(block);
+            if (event) update(event);
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    },
+  };
+}
+
+async function checked(response: Response) {
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => undefined)) as
+      { error?: Diagnostic; consent?: unknown } | undefined;
+    throw new JobRequestError(
+      response.status,
+      problem?.error?.code,
+      readDownloadConsent(problem?.consent),
+      problem?.error?.message
+    );
+  }
+  return response;
+}
+
+export type JobsApi = ReturnType<typeof createJobsApi>;
+
+export function decodeEvent(block: string): StreamUpdate | undefined {
+  let event = "";
+  let seq: number | undefined;
+  const data: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    if (line.startsWith("id:") && /^\d+$/.test(line.slice(3).trim())) seq = Number(line.slice(3));
+    if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+  }
+  try {
+    const parsed: unknown = JSON.parse(data.join("\n"));
+    if (!parsed || typeof parsed !== "object") return;
+    if (event === "progress") return { type: event, progress: { ...parsed, seq } };
+    if (event === "status" && "status" in parsed) {
+      switch (parsed.status) {
+        case "queued":
+        case "running":
+        case "cancelling":
+        case "succeeded":
+        case "failed":
+        case "cancelled":
+        case "interrupted":
+          return { type: event, status: parsed.status };
+      }
+    }
+  } catch {
+    /* An incomplete or malformed frame supplies no progress. */
+  }
+}

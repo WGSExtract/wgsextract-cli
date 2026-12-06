@@ -24,7 +24,7 @@ from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.drive_speed import drive_speed
 from wgsextract_cli.core.file_lock import exclusive_lock, try_local_lock
-from wgsextract_cli.core.operation_signals import checkpoint, report
+from wgsextract_cli.core.operation_signals import WorkingCopyUse, checkpoint, report
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.result_files import fingerprint
@@ -634,7 +634,13 @@ class WorkingCopyCache:
                 f"removed after {self.policy.working_copy_idle_hours:g} idle hours."
             )
             logging.info("%s", message)
-            report("working_copy", message)
+            report(
+                "working_copy",
+                message,
+                working_copy=WorkingCopyUse(
+                    key, bundle.size, self.policy.working_copy_idle_hours
+                ),
+            )
             return entry / "data" / files[0].name
 
 

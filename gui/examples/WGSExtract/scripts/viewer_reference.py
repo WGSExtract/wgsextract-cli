@@ -125,7 +125,8 @@ def resolve_reference(
 
     set_config_path(config_path)
     reload_settings()
-    is_alignment = input_path.lower().endswith((".bam", ".cram"))
+    is_cram = input_path.lower().endswith(".cram")
+    is_alignment = is_cram or input_path.lower().endswith(".bam")
     tool = get_tool_path("samtools" if is_alignment else "bcftools")
     if not tool:
         return {"problem": "headerToolMissing"}
@@ -161,6 +162,8 @@ def resolve_reference(
     )
     unverified = False
     sequences = header_sequences(header)
+    if is_cram and any(not row.get("M5") for row in sequences):
+        return {"problem": "referenceUnverified"}
     if lengths:
         for fasta in candidates:
             if not fasta or not any(
@@ -169,7 +172,9 @@ def resolve_reference(
             ):
                 continue
             installed = read_fai_lengths(fasta)
-            if not all(installed.get(name) == length for name, length in lengths.items()):
+            if not all(
+                installed.get(name) == length for name, length in lengths.items()
+            ):
                 continue
             # Never compute a whole-genome dictionary or follow CRAM URs.
             if any(row.get("M5") for row in sequences):
@@ -186,9 +191,6 @@ def resolve_reference(
                     for row in sequences
                 ):
                     continue
-            elif input_path.lower().endswith(".cram"):
-                unverified = True
-                continue
             from viewer_region import choose_initial_locus
 
             return {
@@ -202,7 +204,9 @@ def resolve_reference(
                     reflib_root=root,
                 ),
                 # Only asked for rCRS-numbered positions, such as haplogroup variants.
-                **({"mitoOrigin": mitochondrial_origin(fasta, lengths)} if mito else {}),
+                **(
+                    {"mitoOrigin": mitochondrial_origin(fasta, lengths)} if mito else {}
+                ),
             }
     if not is_alignment:
         matched = _vcf_fallback_fasta(

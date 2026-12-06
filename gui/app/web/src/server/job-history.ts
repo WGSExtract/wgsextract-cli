@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { actionOutcome, jobPrimaryFile, maxSessionJobs, type JobSummary, type SavedResultCard } from "../../../shared/job-history.js";
+import { actionOutcome, jobPrimaryFile, maxClassicSessionEntries, type JobSummary, type SavedResultCard } from "../../../shared/job-history.js";
 import { resultCardOutput } from "../../../shared/result-document.js";
 import type { ActionSpec, BundleManifest, CommandContext } from "../../../shared/types.js";
 import type { ActionRunResult } from "./action-runner.js";
@@ -11,13 +11,13 @@ import { readSavedResultCard, savedResultCard } from "./result-card.js";
 
 type SummaryBase = Pick<JobSummary, "id" | "title" | "primaryFile" | "startedAt">;
 
-/** Keeps links for live Jobs rows after they age out of the shorter history on disk. */
+/** Keeps links for live Classic rows after they age out of the shorter action list on disk. */
 export class LiveJobResultCards {
     private readonly cards = new Map<string, { bundleRoot: string; card?: SavedResultCard }>();
 
     start(bundleRoot: string, id: string) {
         this.cards.set(id, { bundleRoot });
-        if (this.cards.size > maxSessionJobs) {
+        if (this.cards.size > maxClassicSessionEntries) {
             const oldest = this.cards.keys().next().value;
             if (oldest !== undefined) this.cards.delete(oldest);
         }

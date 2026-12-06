@@ -147,6 +147,27 @@ def get_free_space_needed(
     return int(temp_needed_gb), int(final_needed_gb)
 
 
+def expected_seconds(action_key: str, threads: str | None = None) -> float | None:
+    """The CLI's coarse workload-duration heuristic, not a file-size forecast."""
+    wait_time = EXPECTED_TIME.get(action_key)
+    if wait_time is None:
+        return None
+    if threads and action_key in {
+        "ButtonAlignBAM",
+        "ButtonUnalignBAM",
+        "GenSortedBAM",
+        "ButtonSNPVCF",
+        "ButtonInDelVCF",
+    }:
+        try:
+            count = int(threads)
+            if count > 1:
+                return wait_time / math.pow(count, 0.7)
+        except ValueError:
+            pass
+    return wait_time
+
+
 def print_warning(
     action_key: str,
     app_name: str | None = None,
@@ -159,25 +180,7 @@ def print_warning(
     """Prints a warning message and expected time for a given action."""
 
     # 1. Expected Time
-    if action_key in EXPECTED_TIME:
-        wait_time = EXPECTED_TIME[action_key]
-        # Adjust for threads if it's a parallelizable action
-        # This is a rough heuristic as per the original app's logic
-        if threads and action_key in [
-            "ButtonAlignBAM",
-            "ButtonUnalignBAM",
-            "GenSortedBAM",
-            "ButtonSNPVCF",
-            "ButtonInDelVCF",
-        ]:
-            try:
-                t = int(threads)
-                if t > 1:
-                    # Very rough heuristic: speed up but not linearly
-                    wait_time = wait_time / (t**0.7)
-            except ValueError:
-                pass
-
+    if (wait_time := expected_seconds(action_key, threads)) is not None:
         time_str = format_time(int(wait_time))
         logging.warning(
             f"!!! WARNING: {MESSAGES['ExpectedWait'].format(time=time_str)} !!!"

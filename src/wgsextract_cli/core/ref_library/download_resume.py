@@ -3,9 +3,22 @@
 import hashlib
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from .segmented import Revision
+
+
+def partial_paths(destination: PurePath) -> tuple[Path, ...]:
+    """Files a resumable transfer can write beside its target."""
+    return tuple(
+        Path(f"{destination}{suffix}")
+        for suffix in (
+            ".partial",
+            ".partial.source",
+            ".partial.segments",
+            ".partial.segments.tmp",
+        )
+    )
 
 
 def read_source(partial: Path) -> tuple[str, Revision] | None:

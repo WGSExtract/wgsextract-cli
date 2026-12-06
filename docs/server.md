@@ -7,11 +7,9 @@ HTTP/JSON API or the [Model Context Protocol](https://modelcontextprotocol.io)
 
 Both are generated from the [typed Python API](https://wgsextract.github.io/wgsextract-cli/api.html): the same `*Params`
 fields, defaults, config.toml settings, result manifests and error kinds as
-the CLI. So an operation joins the server as soon as its command moves onto
-the API. Today they are `info`, `info calculate-coverage`,
-`info coverage-sample`, `info chip`, `vcf snp`, `vcf indel`, the three
-`lineage` commands, `microarray`, `report`, [`lookup`](lookup.md) and
-`sample show`/`set`/`unset`.
+the CLI. Commands on the typed API can be served unless they are explicitly
+excluded. Use `GET /v1/ops` for the connected server's operation list and
+`GET /v1/ops/{op}` for its parameter schema.
 
 ```console
 $ wgsextract serve --allow ~/wgs
@@ -78,12 +76,15 @@ you start yourself:
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `bam unindex`, `sample unset`,
-  `ref library-delete` (`ref library --delete`), and `ref gene-map`,
+  `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
   `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
-  `ref_library_delete` are offered only then, and their tools carry
+  `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
-  deleting in this sense.
+  deleting in this sense. For loopback HTTP only, the narrower
+  `server.allow_reference_removal = true` also allows `ref/library-delete`
+  without enabling any other deletion. This setting does not opt in for
+  MCP or a non-loopback listener.
 - Parameters that name programs to run, such as `haplogrep_path`, or that
   hide paths inside other text, such as `indel_manifest`, can't be set by a
   request. They come from config.toml as usual.
@@ -121,31 +122,102 @@ Responses are compact JSON, except viewer file bytes. Errors are
 | 401 | Missing or wrong token |
 | 403 | A path outside the allowed folders (`path_not_allowed`), a request that deletes data (`destructive`), or a bad Host or Origin |
 | 404 | Unknown operation or job |
-| 409 | Cancelling a finished job |
+| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, `in_use` during guarded removal, or a stale library edit (`library_changed`) |
 | 411 | Missing `Content-Length` on an operation submission |
 
 A failed analysis is not an HTTP error. Its job finishes with status
 `failed` and the manifest's `error`.
+
+The installed Next desktop interface reaches these routes on the app's own
+loopback origin. It authenticates to the app with its per-launch desktop
+credential (`X-GFC-Token`); the app puts the CLI bearer on a separate server-side
+request. This bridge only forwards catalog and schema reads, system/library
+reads and guarded registration, preflight, typed operation submissions,
+manifest and job reads, job cancellation, offline reruns and approved public
+download resumes.
+Operation submissions set `network: "off"` even when the desktop has permitted
+network use elsewhere. Server path guards and destructive opt-ins still apply.
+The bridge never forwards saved network permissions or arbitrary rerun query
+parameters. For a supported public download, it shows the request recipients
+and local destination before asking for approval. Off mode and pending
+first-launch consent block the transfer; in Low mode approval covers just this
+attempt. The bridge does not send sample-derived data or expose viewer files,
+which have their own sessions. The separate review preview remains read-only.
+Routes the installed CLI does not implement still return its normal 404.
+
+For a first-time transfer in Next, the desktop host uses the guarded
+`POST /v1/downloads` contract. It covers catalog genomes, public examples
+(one, by tag, or all), and selected annotation, VEP, and test-genome installers.
+Review is offline and binds the selected files, origins, destination, and
+transfer options to the request. The generic `/v1/ops/*` desktop bridge stays
+offline; the browser cannot pass a source URL or request a network mode.
+Resource removal other than guarded catalog-genome removal still requires
+the server's explicit destructive-operation opt-in.
+Missing reference folders can be created from Next if the CLI has allowed
+their exact paths and the folders are inside the active users workspace.
+The CLI also allows the missing My Genomes folder inside that workspace so
+an approved example download can create it. Next does not create missing
+external locations or replace config values.
 
 | Request | Does |
 | --- | --- |
 | `GET /v1/health` | `{"ok": true, "version": ...}`; needs no token |
 | `GET /v1` | Index and the allowed folders |
 | `GET /v1/openapi.json` | The OpenAPI 3.1 document, also `wgsextract serve --openapi` |
+| `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
+| `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
+| `POST /v1/library/register` | Associate an existing genome file with a person |
+| `POST /v1/library/people/{id}` | Rename a person or edit their note |
+| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files |
+| `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
+| `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
+| `GET /v1/system` | Local compute capabilities |
+| `POST /v1/estimate` | Check typed inputs and estimate resources without submitting a job |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
-| `GET /v1/jobs?status=` | Jobs, newest last |
+| `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
+| `POST /v1/jobs/analysis-batch` | Queue up to 128 offline jobs before any of the batch starts. Use a shared `op` for Library analyses or an `op` in each job for a mixed batch. Returns `{"ids": [...]}` in request order. |
 | `GET /v1/job-history` | Saved job count and bytes, and the server's effective `min_jobs` and `max_bytes` |
-| `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
+| `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish. On loopback, `X-WGSE-Job-Invocation: 1` includes the recorded CLI equivalent when available. |
+| `GET /v1/jobs/{id}/coverage` | Loopback only. Coverage statistics from the job receipt and depth bands from its verified TSV, when available. |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
-| `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
+| `GET /v1/jobs/{id}/log?tail=N&max_bytes=B` | The last N lines of the job's log (default 200; 0 for all), optionally limited to the last B source bytes (default 0: no byte limit). `X-WGSE-Log-Truncated: 1` means earlier text was omitted. |
+| `GET`, `HEAD /v1/jobs/{id}/log?raw=1` | The exact saved log bytes or metadata, with optional `Range: bytes=…` for a resumable download. Do not combine `raw` with `tail` or `max_bytes`. |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
-| `POST /v1/jobs/{id}/rerun` | Start a new job with the same parameters; no request body |
+| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
+| `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
+| `POST /v1/downloads` | Review a scoped catalog or public resource download offline, or start the reviewed transfer |
+| `POST /v1/jobs/{id}/alternate-output` | Check (`?check=1`) or submit an offline attempt with `{"outdir": "..."}`. Submission requires `X-WGSE-Job-ID`. |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
-| `GET` / `HEAD /v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
+| `GET` / `HEAD` `/v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
+
+Review a download with `{"kind":"reference","id":"hs38"}` or with
+`kind: "example"` and an ID from `example-genome/list`. The review reports
+possible source origins, files, destination folders, and a cached byte estimate
+or `null`. It sends no requests to those sources. To start, send the same
+selection with the returned `plan`, `network: "low"` or `"full"`,
+`allow_large_download: true` when in Low mode, and a new UUIDv4 in
+`X-WGSE-Job-ID`. Neither custom URLs nor destinations can be supplied.
+Catalog references go to the active inventory's reference library, not the
+library of a separately configured input FASTA. Review and launch both read
+the current config. If the destination changed, review the new plan; it must
+still be within the listener's allowed roots. The server enforces its own
+network ceiling, checks the plan again before the worker runs, and restricts
+it to the disclosed origins. The desktop additionally
+requires a short-lived, single-use approval tied to current app settings.
+Detailed job listings include `reference_download` (catalog `code` and the
+resolved `library` directory) for compatible catalog reference transfers. A
+numeric install selector reports its resolved code here, while retries keep the
+original single-mirror selector. The server resolves this metadata once when
+admitting or recovering a job, and omits it if the saved path cannot be
+resolved within its allowed roots. A new destination can be resolved from its
+nearest existing directory. Jobs listings use the cached metadata. Next
+matches those fields against the current inventory to resume a saved attempt
+with `rerun_of`; a partial file with no matching job uses the standalone
+catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
 `info/chip`, `vcf/snp`, `lineage/mt-haplogroup`, `sample/show`. Parameters
@@ -159,6 +231,177 @@ curl -N -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7/even
 curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=600"
 ```
 
+### Form metadata and preflight
+
+The parameter schema may include an ordered `x-ui-groups` list (group `id`,
+fallback `label` and `label-key`) and field annotations `x-ui-group`,
+`x-ui-advanced`, `x-ui-order`, `x-ui-label`, `x-ui-help`, and the corresponding
+`x-ui-label-key` and `x-ui-help-key`. A field with a declared path kind also
+includes `x-ui-path-kind` (`file`, `directory`, or `file_or_directory`), for
+choosing a file or folder picker. For path arrays the hint applies to each
+item. `x-ui-input-alternatives` lists independent groups of mutually exclusive
+choices, including groups declared by the CLI parser. Each group is an array
+of choices, and each choice lists its main field first and any settings
+specific to that choice after it. Choosing a main field can clear fields
+from the other choices in the same group. These annotations do not change
+validation.
+Clients can ignore them; put required fields in Essentials and others in
+Options when an annotation or group is unknown.
+
+With the same bearer token, `GET /v1/system` returns `architecture`,
+`logical_cpus`, `memory_bytes` (capacity visible to the server), and `gpu`
+(`NVIDIA` if a working local probe finds a device). Unavailable readings
+are `null`. No serial numbers, device names, or hostnames are returned.
+
+`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}`. It uses
+the same parameter defaults, path and output-folder checks, destructive
+permissions and network ceiling as `POST /v1/ops/{op}`. It does not start a
+job, create output folders, stage working copies, or contact a download
+source. `params` matches the parameters a new job would save, including its
+resolved output folder and network mode. `working_copy_mode` is the server's
+configured policy, not a prediction that a working copy will be used. Allowed-root
+checks cover paths supplied in the request, the effective output folder and
+bound destinations. Host-only defaults, such as a configured analysis FASTA,
+do not become request paths. The response
+includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, optional
+`path` and a typed `repair`), `steps`, and separate
+`output_bytes`, `temp_bytes`, peak `memory_bytes`, `download_bytes`, `threads`,
+and `wall_time_class` (`under_hour`, `one_to_four_hours`, `over_four_hours`).
+Add `?check_dependencies=1` to include an offline check of optional tools
+required by the selected operation and options. A missing tool adds a
+blocking `tool_missing` diagnostic with its catalog ID in `tool` and, when
+known, the Pixi environment or `jartools` group in `environment`. The
+environment is informational and does not authorize an install. This check
+never installs anything.
+`disk` groups modeled demand by filesystem: each row lists its `paths`,
+`estimated_bytes`, `available_bytes`, and byte counts in `components`. A
+partial row can have components but no total. `unknown` names the dimensions
+that are not estimated, and `uncertainty` explains assumptions and omissions.
+Unavailable numbers are `null`; zero means no modeled demand. `download_bytes`
+sizes identified public prerequisites and supported catalog installs using
+local catalog pins or cached transfer sizes. A missing size makes the total
+`null`. The figure describes one attempt and does not subtract partial
+downloads or grant network permission.
+
+Preflight reuses the CLI's read-only size, RAM and duration models. For
+alignment conversion and variant calling it uses input size and available
+local reference metadata, not a read scan. Model coverage depends on the
+operation: for example, BAM/CRAM indexing has a size bound but targeted
+microarray calling and VCF indexing don't, VEP on a VCF has a RAM estimate, and GLIMPSE2 needs local panel
+metadata. Mixed callers, automatic runtime selection and alignment or
+reference staging can leave part of the footprint unknown. The thread count
+is the resolved setting, not a count of busy cores. A successful preflight is not a
+reservation, integrity check, or substitute for validation by the operation.
+For local BAM/CRAM input, preflight runs a bounded `samtools quickcheck`
+and reads the alignment header without decoding reads. It also checks
+VCF/BCF headers and BGZF end markers. These checks cannot verify every
+record or detect corruption in intervening blocks.
+
+Preflight reports missing or unusable sidecar indexes, declared sort order,
+reference mismatches, and unknown builds or unconfirmed local FASTAs. An
+older index is not necessarily stale: preflight checks what the index
+describes rather than using timestamps alone. Diagnostics name the input
+field and, where applicable, the file path. Errors set `ready` to `false`;
+warnings describe uncertainty (for example, CRAM may embed its reference).
+`repair` contains the allowlisted operation `op`, the affected file `path`,
+and `params` for opening the repair with its input already filled in.
+`repair_op` remains the operation ID for clients that only need navigation.
+For example:
+
+```json
+{
+  "op": "bam/index",
+  "path": "/genomes/sample.bam",
+  "params": {"input": "/genomes/sample.bam"}
+}
+```
+
+| Diagnostic | Repair |
+| --- | --- |
+| `index_missing`, `index_stale`, `index_mismatch` | `bam/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
+| `alignment_not_coordinate_sorted` | `bam/sort` with the mapped alignment. |
+| `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
+| `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
+| `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
+| `reference_missing`, `reference_mismatch`, `assembly_mismatch` against a selected FASTA | `ref/library-list` to choose a compatible reference. An assembly mismatch between input files has no automated repair. |
+
+`ref/library` hints set `requires_consent: true`. They name what to review,
+not permission to download: clients must use the public-download consent
+flow and its `network` and `allow_large_download` flags before submitting. Preflight never runs repairs,
+creates sidecars, or follows reference URIs in headers.
+
+The `vcf/bgzf --new-copy` repair has no input-size cap. It appends `.gz` to
+a plain VCF or uses `_bgzf.vcf.gz` for an ordinary `.vcf.gz` or `.vcf.bgz`.
+For plain VCFs, preflight estimates space on the input's filesystem and
+the active job reserves that estimate. For gzip inputs, the server reports
+an unknown reservation on that filesystem; the expanded size is not known
+without reading through the stream. The worker checks large inputs during
+compression and must index the staged copy before publication. A damaged
+or unsorted input leaves the source unchanged and publishes neither output.
+
+An unreadable, empty, fragmented or truncated input (`alignment_quickcheck_failed`,
+`variant_header_unreadable`, `variant_eof_missing`, `variant_truncated`) has no
+safe index or compression repair. Choose an intact copy. Other path-specific
+diagnostics (`input_unavailable`, `index_destination_unavailable`,
+`index_check_limited`, `alignment_quickcheck_unavailable`, `alignment_header_unavailable`,
+`alignment_sort_order_unknown`, `assembly_unknown`, `variant_reference_metadata_invalid`,
+`relatedness_gvcf_unsupported`, `sample_mismatch`, `y_sex_unknown`,
+`y_sex_forced`, `no_y_chromosome`)
+describe barriers or unknowns without guessing a repair.
+
+Editable Library responses can carry the same `repair` objects in
+`file.readiness.repairs`, for an index, sort, BGZF copy or catalog
+reference action. Basic Library responses do not disclose the repair's
+absolute path. Opening a repair does not run it.
+
+For an ordinary gzip VCF, Library and preflight offer a BGZF copy only
+after reading through the gzip trailer and verifying its CRC and size.
+A damaged stream reports `variant_truncated`; a stream that exceeds the
+16 MiB inspection budget is unverified. Neither gets a copy hint.
+
+Lineage and microarray preflight also report missing local Haplogrep trees,
+Yleaf data, and the GRCh38-to-GRCh37 chain for kit exports. These are local
+availability checks, not verification of the full asset content. An ordinary
+BAM does not need a FASTA for sampled coverage or Y haplogroup prediction.
+Estimate and submission use the same bounded Y-lineage sex check. If it
+finds evidence of no Y chromosome, the estimate includes a blocking
+diagnostic and submission refuses the request unless you set `force`.
+The worker can still find evidence the bounded check missed.
+
+The loopback analysis-batch endpoint accepts two distinct request shapes:
+
+- `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}` for
+  `lineage/mt-haplogroup`, `lineage/y-haplogroup`, or `microarray`, with
+  the same operation on every member.
+- `{"jobs": [{"id": "<UUIDv4>", "op": "...", "params": {...}}]}` to choose
+  the operation per member. This also accepts `vcf/snp`, `vcf/indel`,
+  `vcf/deepvariant`, `vcf/gatk`, `vcf/clair3`, `vcf/freebayes`, `vcf/sv`,
+  and `vcf/cnv`. Use `params.caller` on `vcf/sv` to select a specific caller.
+  Review local caller readiness with `POST /v1/estimate?caller_checks=1`
+  before submitting. Admission repeats those checks.
+
+The endpoint checks every member before saving any job and forces every
+member offline. The normal concurrency and output-folder locks apply.
+After admission, jobs remain in the server queue if the client
+reloads or disconnects. On `public_data_missing`, the server cancels only still-queued
+members of the same batch, including the diagnostic reason in their saved
+records. A running member isn't interrupted. Normal server shutdown still
+interrupts work as it does for other jobs.
+
+For `qc/relate`, set `require_pair` to check for at least two samples, which
+can come from one joint VCF. Leave it omitted for single-sample QC.
+A client can send `pedigree_records` instead of `ped`.
+Each string is `INPUT,FATHER,MOTHER,SEX`: the first three columns refer to
+one-based positions in `inputs`, with `0` for an unknown parent. Sex uses
+PED codes (`0` unknown, `1` male, `2` female). Each referenced parent needs
+its own record. The worker resolves sample IDs from the files. It skips
+records it cannot map to one sample, and only checks explicitly recorded
+parent–child pairs for expected relatedness. The generated PED is written
+to a private temporary directory for the job and removed after use.
+
+Warnings such as an unconfirmed local reference or possible disk shortfall
+do not by themselves block it.
+
 A submission can include `X-WGSE-Job-ID` with a client-generated lowercase
 UUIDv4. The HTTP server advertises this as `"client_job_ids": true` in its
 discovery file and `--ready-json` output. If the reply is lost, look up the
@@ -168,12 +411,109 @@ exists, without decoding the JSON or starting a second job.
 A lookup that does not find the job is not proof that a submission still in
 flight was rejected.
 
+### Reference inventory and removal
+
+Run `POST /v1/ops/ref/status` with `{"inventory_only":true,"network":"off"}` to get the current
+library and local assets in `result.details`. `genomes` includes the FASTA,
+BGZF, dictionary and aligner index flags and marks the configured FASTA and
+any active aligner index build.
+`annotations` distinguishes missing resources from files that exist but
+still need an index. Then call `POST /v1/ops/ref/library-list`, passing
+`details.referenceLibrary.path` as `ref` and leaving `remote_sizes` off, to
+get catalog entries with `installed`, `unindexed`, `incomplete` or `missing`
+status. An installed compressed FASTA has both `.fai` and `.gzi`. Local
+sizes include aligner indexes, not just FASTA bytes. These checks do not
+open FASTAs, download data or verify checksums.
+If the library is not available, `{"catalog_only":true}` lists the shipped
+catalog without checking a local path. Those entries have `unknown` status
+and no removal token. `ref/status` still reports a separately configured
+genome folder when that folder is accessible.
+
+The Library includes an optional `ref` catalog code for a BAM or CRAM when
+its locally read sequence dictionary identifies one catalog FASTA. The field
+is absent for ambiguous or build-only evidence. Next uses it to list the
+references known to be needed by Library files, without guessing from a build.
+
+The HTTP discovery record advertises `"reference_removal": true` only when
+the listener allows `ref/library-delete`. On a local desktop, set
+`allow_reference_removal = true` in the `[server]` section of `config.toml`
+and restart the app to opt in. Send the catalog `genome` code, explicit
+library `ref`, and the selected entry's `removal_token` as `expected` to
+`POST /v1/ops/ref/library-delete` only after confirming the user wants to
+delete the FASTA, indexes and any partial download. The narrower opt-in
+requires this token. If the file, genomes folder or active library changed, refresh the
+inventory and ask for confirmation again.
+The server refuses removals while any job is being submitted, queued or
+running, and admits no other jobs until removal finishes. Removal also
+refuses the configured `reference_fasta`, a dictionary it shares or an
+active index build. This does not track references used by files outside the server's jobs,
+so removing a reference can make their CRAMs unreadable until it is
+reinstalled. Annotation and non-catalog FASTA removal are not offered here.
+
 `POST` answers 200 if the job has finished by the end of `wait`, otherwise
 202. A job record holds `status` (`queued`, `running`, `succeeded`,
 `failed`, `cancelled` or `interrupted`), the latest `progress`, the
 `exit_code` and `error`, and the operation's result manifest as `result`.
 The manifest's `provenance` (tool versions and the full parameters) appears
 only with `full=1`, to keep responses short.
+
+Queued jobs in `GET /v1/jobs?detail=1` and `GET /v1/jobs/{id}` report a `queue`
+with their current one-based `position` within the analysis or download lane,
+their `reason` (slot limit, overlapping output folders, batch preparation or
+shutdown), and a `blocking_job` ID when identifying a running blocker is
+possible. Positions describe the current queue, not a start order or ETA: jobs
+may start out of order if earlier jobs need a busy output folder.
+Authenticated loopback callers may request `X-WGSE-Job-Inputs: 1` on these GETs
+to include the recorded primary input paths and whether a sample was explicitly
+selected. Normal job listings still omit parameters and input paths.
+
+On authenticated loopback submissions, `X-WGSE-Origin` can supply
+percent-encoded JSON with a `surface` (`tools`, `person`, `library`, `guided`,
+`references`, or `batch`) and up to four display names in `people`. The
+origin is optional and is for display, not proof of sample
+identity. The server records batch positions and rerun links itself. Detailed
+reads include the origin; names in it use the same local opt-in as input paths.
+Local job logs start with the operation and submission context, including input
+paths and the recorded command when available. Logs containing this local
+context are not served by a non-loopback CLI listener, the Vite review
+preview, or a remote New UI session. The installed desktop host serves raw
+logs and their previews only to authenticated sessions on the same computer.
+
+Do not put the desktop host behind a reverse proxy that connects over loopback
+and rewrites `Host` to a loopback name. Such a proxy (including a Tailscale
+Serve configuration that does both) can make remote clients look local. Use
+the app's direct, explicitly bound address on a trusted private network.
+Jobs with a recognized failure
+include a `failure.reason` and, for missing dependencies, any recognized tool
+names. The original diagnostic remains in `error`.
+
+The installed Next UI reads saved job outputs through its authenticated desktop
+host. Reveal accepts a job ID and opaque output receipt, not a path; the host
+checks the current job snapshot, recorded canonical path and allowed folders
+again before asking the operating system to show the file. A DNA-test result
+names its Library person only after the recorded source still matches in path,
+size and modification time. The result screen requests full provenance only
+when its details are opened. Export guidance is local text, not an upload.
+
+Failed jobs can provide `error.repair` and `error.repair_op` in the job
+response. These are based on the artifact that failed validation (which may
+not be the main input), not the name of the operation or the text of the
+error. The result manifest is unchanged. Use `error.code` to identify the
+problem without parsing `error.message`.
+
+On an authenticated loopback listener, `GET /v1/jobs?source=<absolute path>`
+lists the latest available successful job per guided ancestry, lineage or
+conversion operation for that source. This query cannot be combined with
+`status` or `detail`. The source and retained outputs must be in allowed
+folders and match the job's recorded file metadata and sampled fingerprints.
+Sample-selected jobs and results marked as multi-sample are not returned by
+this file-only lookup. VCF and BCF jobs are returned only if the result
+explicitly recorded a single-sample input. Ancestry and lineage reports from
+BAM or CRAM require a matching source with complete single-sample read groups.
+An output sample label does not count as selecting a sample from the source.
+It returns `{"jobs":[]}` when no result matches. The response is a job summary
+list: use `GET /v1/jobs/{id}` for metrics and output details. This is a history
+lookup, not an integrity proof or a receipt for moving a source.
 
 Operation submissions require `Content-Length` (use `0` for an empty body).
 Requests using `Transfer-Encoding` are rejected with 400. The server closes
@@ -197,6 +537,22 @@ If the wait slots are busy, the server returns 503
 `busy`; retry later or poll without `wait`. Stalled writes time out after
 10 seconds.
 
+Progress events and the job's latest `progress` share the same fields.
+`step` is an identifier, not a display label. Journaled workflows report their
+step names and `step_status` (`planned`, `running`, `skipped`, `succeeded`,
+`failed`). A failed step may be recovered by the workflow; only the job's
+terminal status determines its outcome.
+Other work uses an operation or activity identifier. `stage` describes the
+activity, and `message` is diagnostic text. If `fraction` (between 0 and 1)
+is present, `fraction_scope` says whether it measures the whole job (`job`)
+or only the current activity (`step`). A step reaching 1 does not mean the job
+finished; use the terminal `status` event. Work without a measurable total
+omits the fraction. Downloads identify the transfer by its destination name
+(`download:<name>`) and can report `bytes_done` (including resumed bytes),
+`bytes_total` if known, and `eta_s` for the current transfer when there is a
+measured rate and a known total. Clients should not infer a job percentage from
+elapsed time or the number of skipped steps.
+
 On shutdown the server gives workers up to 30 seconds to stop, then allows
 five more seconds for job records and cleanup. MCP drains connections and
 tool calls within the same overall deadline. If storage is still blocked,
@@ -209,6 +565,239 @@ writes cannot replace records recovered by a new server. An HTTP/JSON server
 restart preserves saved final records and marks saved queued or running jobs
 `interrupted`. If cleanup also stalls, the discovery file can be left behind;
 the next server replaces it on startup.
+
+### Library and disk inventory
+
+`GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
+an opaque `version`. A person has `id`, `name`, `files`, an optional `note`
+and an optional user-entered `relationship`. A person found from
+a folder also has `folder`, its path from the allowed folder's name (for example
+`people/ladan`); the local view (`include_unlisted=1`) adds its full `location`.
+By default a file belongs to its nearest folder, up to the allowed folder, that
+isn't a category folder: folders named for file types, DNA-test vendors,
+processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,
+`other`, `*_out`, `work_*`, `original-*`, dates and UUIDs) are skipped, so
+`ladan/cram/ladan.cram` belongs to `ladan`. The person's name is tidied from
+that folder (`ken-mcdonald` becomes `Ken McDonald`; mixed-case names keep their
+case). Cache folders and long hexadecimal folder names are also skipped.
+When every candidate is a category folder, the containing folder is used as
+written, except that files without a person ancestor remain unassigned when
+they sit directly in a people container or inside a tool output, cache or
+digest folder. Reference-library layouts and DNA-test header templates are not
+scanned as personal genomes. A file below the person folder has a `folder` field with that
+subfolder path. An enclosing folder with `wgsextract.sample.toml` groups
+its descendants, until another workspace is found. IDs are opaque and stable
+while the folder or file stays at the same path.
+
+Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
+`RAW`), `size_bytes`, and `status`. `ready` means the file is listed, not that
+it passed format validation; `needs_fix` marks a known blocking problem.
+Optional `build`, `depth` (mean coverage) and `sex` can come from an existing
+sample workspace. For an alignment, the latest successful whole-file coverage
+job with a mean depth takes precedence, even outside a sample workspace.
+The Library indexes those receipts and checks the recorded source path, size,
+mtime and fingerprint before exposing `coverage` and `depth`. Regional, BED
+and bands-only jobs do not replace the whole-file summary. A sampled mean
+has `depth_estimated: true`; sampled breadth alone does not make the mean
+sampled. The job coverage route reads breadth and depth from the result
+document. It reads depth bands only from that job's recorded `coverage_bins`
+TSV in the allowed folders, after verifying its identity and limiting the read
+to 1 MiB. A changed or unsupported table does not suppress the other statistics.
+A cached, bounded header read can identify the build
+and, when the sequence dictionary identifies one catalog FASTA, `ref`
+(the reference code). If several FASTAs share the same sequence names and
+lengths, a header URI or complete checksums compared with local dictionaries
+can identify the copy. `readiness.catalog_reference` reports the status of the
+identified copy. If the match is ambiguous, it reports `installed` only when
+at least one copy not ruled out by checksum evidence is installed and
+otherwise stays unknown.
+`reference_download_bytes` comes from the existing local size cache
+for an identified copy. These facts do not validate local alternatives or
+fetch size information.
+`readiness.index` reports `present` or `missing` for
+alignments and BGZF variants, without validating the index. For alignments
+with a recognized sort order, `readiness.coordinate_sorted` reports what the
+header declares. Missing facts are unknown or inapplicable. Use preflight to
+check what a specific operation needs, including a usable reference or index.
+`readiness.index_blocker` explains why an adjacent index cannot be made
+(for example, a read-only folder or a VCF that needs BGZF compression).
+`readiness.quick_compress` marks a valid plain `.vcf` of at most 16 MiB
+that can get a new `.vcf.gz` and index beside it. Contig blocks must be
+contiguous and positions must not decrease within a contig. The size limit
+keeps batch repairs short. Comparisons against an existing sibling also
+cap its compressed size, with room for BGZF block overhead. Submit `vcf/bgzf`
+with `new_copy: true` to require both outputs and refuse to replace any
+existing file. The successful job records the original as the copy's source.
+`compressed_copy_id` points to a visible sibling in the same Library group
+whose BGZF contents match the original. Next groups them in one row. If the sibling needs
+an index, the index is offered instead of another copy.
+New indexes and compressed copies inherit the source's read bits, subject
+to the process umask. They never add group or other write access.
+`readiness.variant_problem` explains unusable VCF input. The Library only
+checks the bounded VCF header (up to 16 MiB) and BGZF terminator.
+`readiness.variant_check_pending` means that
+review or `/v1/estimate` can run a bounded local scan of the final VCF record.
+The server stores that verdict in its private Library state and reuses it
+only while the file stamp and diagnostic rules match. The Library skips this
+check for hidden VCFs. Empty trailing contigs are evidence only when the
+final record stops more than both 1 Mb and 1% short of a known contig length
+and at least one of the empty contigs is a primary chromosome (1–22, X, or Y)
+or is declared longer than 1 Mb. Even if the final record is complete,
+indexing is refused without the marker.
+Listed local Library rows include an opaque `generation` that changes when the
+file stamp changes, so clients can keep outcomes attached to the original copy.
+The authenticated local Library may report `readiness.possible_source_names`
+for a cut-off merge or concat whose header names Ready files with compatible
+sample columns in the same person's Library. These are possible inputs, not
+proof of identical content. Header paths are never followed or returned.
+
+`source_ids` and `result_ids`, when present, identify related files in the
+same response. The server uses this workspace's successful job manifests,
+matching resolved local paths, sizes and modification times. A result file's
+`job` identifies the latest matching successful attempt that made it. The
+server omits relationships to absent files, including unlisted files unless explicitly
+requested. `sources_complete` indicates that the recorded source identities
+were all matched in this view. It does not prove sample identity.
+`person_sources_complete` marks complete lineage eligible for a person page.
+It is `false` for sample-selected results or when a genomic input or output
+lacks evidence of a single sample. A `sample` value that only labels the
+output (for example, in `bam merge`) is not sample selection. Next withholds
+inferred result ownership without changing a file's folder grouping or explicit
+assignment. Saved alignment sample lists name known samples but do not prove
+every read group has an SM tag. The server checks completeness separately
+from a bounded header after verifying the saved path, file metadata and
+fingerprint. For CRAMs this check is local to Library lineage; shared artifact
+facts remain unchanged. Library requests reuse that evidence for files still
+in the inventory while their file stamps match. The inventory
+does not run tools, scan intact genomes end to end for readiness or lineage,
+create workspaces or indexes, or send file contents anywhere.
+RAW finds `.raw` files, text with a recognizable microarray header and common
+vendor ZIP names.
+
+The scan ignores hidden and temporary entries, symbolic links and junctions
+beneath the allowed roots, and unreadable entries. It reports `truncated` if it
+skips a deeper subtree or reaches its entry/file budget. Limits per request:
+eight directory levels below each root, 20,000 entries and 2,000 files.
+
+The local view includes a `selection` on a listed file if it can be
+registered through an explicit browse root. It has the same root ID,
+root-relative path and file version as a browse result; pass them with the
+library version to register it. Intake also matches the selection's file version
+to the local inventory before using its build or readiness facts in review.
+The default listing does not expose this selection.
+
+The local view may also attach `active_job` to an unchanged alignment input
+of live realignment work. This is a link to the current job, not proof that
+an output exists. After restart or completion, only verified result/source
+relationships from the saved job history remain.
+
+The Library can report `caller` from recognized VCF header declarations and
+`kit` (vendor and declared chip, when present) plus a declared `build` from a
+plain or gzipped raw kit header. It reads a bounded prefix offline and caches
+the facts against the file stamp. It does not derive these labels from filenames
+or inspect raw-kit ZIP contents.
+
+`GET /v1/browse` without parameters returns the folders explicitly enabled
+by `--allow` or `server_allowed_paths`; implicit reference, output and
+My Genomes folders aren't included. Pass a folder entry's `root` and `path`
+as query parameters to browse it. A response contains `entries` (`root`,
+root-relative `path`, display `name`, and `kind`) and `truncated`. Each entry
+is a directory or a supported genome file. File entries also include an opaque
+`file_version` for registration, based on file metadata and up to 12 KiB of
+sampled bytes. No file contents are returned. The server lists a single folder
+at a time, skips hidden and temporary entries, and does not follow symlinks
+or junctions. It examines up to 2,000 entries per request. Absolute paths
+aren't needed or accepted.
+
+To register an existing file, send its `root`, `path` and `file_version` from
+the directory listing with a library `version` and exactly one of `person_id`
+(from `GET /v1/library`) or `name` (to create a new person). The response contains
+`person_id`, `file_id`, and the resulting library `version`. Use that version
+for the next file in the same reviewed selection. Do not fetch a newer version
+and continue automatically if the server reports a conflict. An exact replay
+of a receipt saved by an older server may omit `version`.
+The assignment overrides the automatic folder grouping for that file.
+If the selected file changed since browsing, choose it again (409 `file_changed`).
+The server checks the file size, modification time and sampled bytes before
+reusing an assignment. A replacement with a different fingerprint reverts
+to automatic grouping and must be assigned again.
+Registering does not move, copy, index or upload any genome files. It does
+not infer a person's identity.
+
+Library edits require a token on a loopback listener. The server's state
+directory must be outside the allowed genome folders. Every edit, including
+registration, takes the `version` from the inventory the user reviewed. If
+another client has made an edit or the scan has changed, the server refuses
+the request (409 `library_changed`). Refresh the inventory and review the
+change again; don't resubmit with a new version automatically. An exact
+retry of the latest successful registration can recover its receipt
+without making another edit.
+
+- To rename a person or change their note, send `{version, name, note}` to
+  their edit route. Use an empty string to clear a note.
+- To remove a person, send `{version, confirmed: true}` to their removal
+  route. Their files become unassigned, and the same folder group doesn't
+  recreate the person automatically. No genome files or results are deleted.
+- To unlist a file, send `{version, confirmed: true, listed: false}` to its
+  visibility route. This hides the file's location, including on later scans,
+  without altering the file or its association. To see the hidden entries on
+  the local server, request `GET /v1/library?include_unlisted=1`; otherwise
+  `unlisted` is empty. This local view adds the filesystem `location` so you
+  can distinguish files with the same name. Send `listed: true` to restore an
+  entry. A replaced file doesn't inherit the previous manual assignment, and
+  restoring a file doesn't change future automatic grouping.
+
+Person and visibility edits return the resulting `{version}`, which can also
+be used for an immediate undo of unlisting. These operations only write the
+server's private registry, not the genome folders, and make no network calls.
+
+`GET /v1/disks` returns one entry per filesystem containing an allowed
+folder. `id` and `name` use the first allowed path on that filesystem.
+`free_bytes` and `total_bytes` are live filesystem capacity, not estimates.
+`reserved_bytes` is the sum of estimated output and temporary budgets for
+running jobs on that filesystem, or `null` if one or more running jobs
+could use it but lack an estimate. `known_reserved_bytes` and
+`unestimated_jobs` report what is known even then. Only allowed filesystems
+are reported; add a separate scratch filesystem explicitly to see it.
+
+The budgets use the same local resource planner as preflight checks for
+sorting, conversion, and supported alignment and realignment modes. Plans
+that depend on read inspection or a worker's backend choice stay unknown.
+Budgets neither allocate space nor
+prevent a submission. A growing partial already reduces `free_bytes`, so
+do not subtract the whole budget from it. Queued and finished (including
+cancelled/interrupted) jobs do not reserve space; leftover partials still
+count toward filesystem use. Restart recovery does not restore reservations
+for interrupted jobs. Both endpoints require the server token; the
+responses may reveal private names and metadata.
+
+On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
+the browser listing and a client-generated lowercase UUIDv4 as `id`. The
+request never registers a file. `DELETE /v1/library/suggest?id=<id>` cancels
+that comparison, including if the cancellation arrives before its submission.
+Only one comparison runs at a time, with a 12-second deadline and no network
+access. It examines up to 1,000 library entries and compares up to six other
+files. It only opens small single-sample VCFs (plain or gzip, at most 4 MiB on
+disk and 8 MiB uncompressed) on local storage, using already installed, verified Somalier panels
+from the configured reference library. It does not install a missing panel or
+write anything beside a genome. Pair summary statistics, not genotypes, are
+cached privately in the server's state directory against both file fingerprints
+and the panel version.
+
+The answer has `status`, `reason`, `compared`, `matches` and `incomplete`.
+`match` and `ambiguous` return ranked people from eligible files along with
+jointly callable sites, autosomes represented, opposite homozygous genotypes
+and a Somalier relatedness score. The comparison requires at least 500 shared
+sites across five autosomes, diploid calls with depth ≥8 and genotype
+quality ≥20, and callable reference genotypes in both files. Calls can be
+unfiltered (`.`) or `PASS`; `RefCall` counts only for explicit `0/0`. A score of 0.75
+or higher signals strong genetic similarity, not a probability of identity:
+identical twins may be indistinguishable and close relatives may be similar.
+`no_match` describes only the eligible files compared; `insufficient_data`
+means the server couldn't make that judgment. `incomplete` flags skipped files
+or a limit, even if a suggestion was possible. Review the evidence and choose
+the person before sending a separate registration request.
+
 
 ### Lookups
 
@@ -267,20 +856,92 @@ curl -H "Authorization: ******" \
 
 ### Jobs
 
+- **Bulk details.** `GET /v1/jobs?detail=1` returns the same rows and status
+  filter as the compact list, plus job kind, progress, error, start/cancel
+  times, output and warning counts, and whether the operation supports
+  step resume. It does not include parameters or result manifests; fetch the
+  individual job for those. The list includes saved jobs after restart.
+- **Rerun and resume.** Rerunning leaves the original job unchanged and
+  records its ID as `rerun_of` on the new job. It checks the current allowed
+  folders before starting and rejects queued or running jobs with
+  `active_job`. `resume=1` is available only for interrupted workflows that
+  support step resume; it clears the saved restart and forced-step options.
+  Other requests retain their analysis parameters and can still reuse steps
+  under those parameters. Analysis reruns start offline unless the caller
+  explicitly approves a fresh, scoped download plan. No saved network mode,
+  download flag, or large-transfer approval is reused. Desktop
+  clients can check for `"offline_job_rerun": true` in HTTP discovery and
+  `--ready-json` before sending offline reruns. Rerun lineage is kept beside
+  the job record so older versions still read both attempts if you roll back.
+  HTTP discovery also reports `concurrent_job_events`; use job snapshots
+  rather than an event stream if only one connection is available.
+- **Alternate output.** A failed or interrupted Align, Realign, BAM sort or
+  microarray job with a saved output location can use `alternate-output`.
+  Choose an empty or new allowed folder. The server resolves aliases and
+  checks the destination again at
+  submission, keeps the saved parameters on the original job, and does not
+  copy transfer approval or forced-step options. Preflight starts no job;
+  submission uses a fresh UUIDv4 (`X-WGSE-Job-ID`) and records `rerun_of`. After
+  an uncertain response, look up that ID before explicitly resending it. If
+  the resend is refused, changing folders still uses the same ID, so a late
+  original attempt cannot create two jobs.
+
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
-  `ref/status`, `ref/library-list`) start at once. Other operations queue: `--max-jobs`
-  (setting `server_max_jobs`, default 1) of them run at a time. Jobs that save to
-  the same folder run one after another, since commands use fixed file
-  names there. `ref/index`, `ref/count-ns` and `ref/verify` save beside
-  their FASTA, so they need no `outdir`; given a library folder, they also
-  hold its `genomes` folder. The library installers hold their library and
-  its `genomes` folder.
+  `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated
+  downloads have independent limits (`--max-jobs`, default 1, and
+  `--max-downloads`, default 3). The job response and both job listings mark
+  dedicated downloads with `"lane": "download"`. These include explicit catalog
+  installs (`ref/library`, `vep/download`, `example-genome/download`) and
+  dedicated resource fetches (for example `ref/cytobands` with `download: true`).
+  Local indexing, imports, deletion and analysis that may fetch prerequisites
+  stay in the analysis lane. An install can still verify and prepare its own
+  download locally. Jobs that save to the same folder run one after another
+  across both lanes because commands use fixed file names there. `ref/index`,
+  `ref/count-ns` and `ref/verify` save beside their FASTA; given a library folder
+  they also hold its `genomes` folder. Library installers hold both folders.
+- **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1&download=1`
+  explicitly starts a new attempt for a cancelled, failed or interrupted
+  download. It never accepts a source URL from the caller. The installer uses
+  its existing partial only when it matches the source URL and integrity
+  checks; when it cannot resume, it starts again. `offline=1` cannot be used to
+  authorize a transfer. The original job's network mode (bounded by the current
+  server's mode) still applies. In Low mode, also send `allow_large_download=1`
+  after confirming the bulk transfer; the old job's bulk consent isn't reused.
+  A forced example download can leave some previous files untouched; restart it
+  with `force` rather than resuming it here. Aspera does not report live byte
+  counts or ETA, and older Aspera partials with no source record restart once
+  rather than reusing bytes from an unknown URL.
+- **Guarded download plan.** HTTP discovery and `--ready-json` advertise
+  `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
+  public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
+  Plans are available for previously started, unfinished catalog reference
+  installs and HTTP example downloads, not forced replacements or Aspera
+  transfers. After disclosing the plan and obtaining fresh consent, add its
+  `plan` ID and the current `network=low` or `network=full` to the explicit
+  download-resume request. The server rejects a changed plan and restricts
+  the worker to public reads at the disclosed origins, including redirects.
+  For failed or interrupted Polygenic scores or Ancestry analyses, use
+  `GET /v1/jobs/{id}/rerun?download=1` to review the possible catalog and
+  reference downloads. After fresh consent, submit `download=1` with the
+  current `network` and plan ID, without `resume=1`. This starts the saved
+  analysis again; it does not promise to resume partial downloads. Other
+  analyses may require installing the reference data separately.
+  The caller still enforces consent and supplies `allow_large_download=1`
+  when approved in Low mode; a plan ID is not a credential.
 - **Isolation.** Each job runs the API function in its own worker process.
   A crash or a cancel affects only that job. Its log, at the CLI's log level
   (`--debug` for more), is `<state>/server/jobs/<id>.log`. A worker gets its
   job only once the job is recorded as running. If the worker can't be
   started, recorded or given its job (a full disk, say), the job fails with
   the reason in its `error`, the worker is stopped and the slot freed.
+- **Command receipts.** The worker records a CLI invocation from the typed
+  arguments it received. `invocation.argv` is the argument vector, and
+  `invocation.command` quotes it for `invocation.shell` (POSIX shell or
+  PowerShell 7). This is the equivalent `wgsextract` command, not the internal
+  Python worker process. Running it in a terminal uses your CLI configuration
+  and permissions, not the server's folder scope. The optional field is not
+  sent in job listings, remote reads, or the LAN review preview. Older jobs
+  and operations without reproducible public CLI arguments do not have it.
 - **Cancelling.** A queued job is cancelled immediately. A running job gets
   the API's `CancelToken`: tools stop, including running containers, and the
   manifest is written with status `cancelled` (exit code 130). If the job is
@@ -298,7 +959,78 @@ curl -H "Authorization: ******" \
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
 
-#### Job history retention
+For new `qc/ancestry` results, `result.details.reference_populations` maps
+each reported `ancestry_k7_*` or `ancestry_k12_*` component metric to the
+ordered names of the top populations recorded by that run's reference
+panel. These names describe the reference component, not the sample or
+its relatives. Older results may omit this field.
+
+### Verify a conversion before removing its source
+
+Conversion never removes its input. Submit `POST /v1/ops/bam/verify-conversion`
+with `{"conversion_job_id":"<id>"}` after a supported conversion job
+succeeds. The server uses its own job records, not paths or a manifest
+supplied by the client. A conversion and its verification must run in the
+same server session. CLI conversions and jobs from a prior server session
+have no usable receipt. The conversion records each source's identity before
+running and each output's afterward: absolute path, byte size, nanosecond
+mtime, filesystem identity and whole-file SHA-256. Files must be regular files
+at direct paths in allowed folders, not symlinks. Verification reads the files
+back and refuses any change.
+
+The verification job reports `result.details.verification`:
+
+| Conversion | What the server verifies | Can remove source? |
+| --- | --- | --- |
+| Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must match a freshly rebuilt index and have no competing sidecar. | Yes, only if all checks pass. |
+| `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
+| `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
+| `extract/bam-subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
+
+An equivalent job reports `status: "equivalent"`, `removable: true`, the
+source, output and index identities, and `records` and `flag_counts` (counts
+by exact decimal SAM flag). A deliberately lossy operation reports
+`status: "not_equivalent"` and `removable: false`. Failed checks leave
+`removable: false` and fail the job. No job ID for a failed or ineligible
+verification can authorize removal.
+
+Server BAM → CRAM conversions store existing `MD` and `NM` tags, and compare
+the stored tags without asking the CRAM reader to fill in missing tags.
+CRAM → BAM compares against the same decoded records the conversion reads,
+including any `MD` or `NM` tags synthesized from the reference. A BAM with
+no original contig MD5s cannot prove it used the FASTA that now encodes the
+CRAM, even if its sequence names and lengths match, so keep that BAM.
+
+Only present removal after successful verification, and confirm the exact
+source path with the user first. `GET /v1/ops/bam/remove-source` reports
+`destructive_allowed` for the current server session; a client should only
+offer the move when it is `true`. This is not authorization for a later
+request: the server checks its opt-in and the receipt again on submission.
+Then send
+`POST /v1/ops/bam/remove-source` with
+`{"verification_job_id":"<verification job ID>","confirmed":true}`.
+The server must have been started with `--allow-destructive`. It refuses the
+operation if any job is being submitted, queued or running, and admits no other
+jobs until the move is complete. This also covers other HTTP and MCP servers
+using this version of WGS Extract under the same local account and user
+state folder. It rechecks the verified source, replacement,
+output index and local decoding reference files against the receipt;
+changed, missing or unverifiable files leave the source in place.
+The generic job `rerun` endpoint cannot repeat source removal.
+
+Removal moves only the original alignment into a private `.wgse-removed-*`
+folder beside it on the same filesystem; it does not permanently erase it
+or reclaim its space. Original indexes and other sidecars stay where they
+are. `result.details.removal.recovery_path` gives the path to move back if
+needed. WGS Extract never purges that folder. Cancellation is honored up to
+the move; once it starts, the job reports the outcome of the move. If the
+process is forcibly stopped, check the last progress message and the recovery
+folder before retrying. Avoid other programs writing to
+the files during verification or removal. If an external change is detected
+while moving the source, the job reports a failure and preserves the moved
+file in the recovery folder, even when it cannot restore the original name.
+
+### Job history retention
 
 The HTTP server checks history at startup and after jobs finish. It keeps
 at least the 100 most recently finished jobs with their logs, even if they
@@ -306,8 +1038,9 @@ exceed the 64 MiB storage target. When above the target, it works oldest
 first outside that minimum:
 
 - Keep records for published outputs (including completed files from failed
-  batches and written result cards), conversion or verification evidence,
-  linked reruns, and failed or cancelled downloads that can be resumed.
+  batches and written result cards), Library lineage and guided results,
+  conversion and recovery receipts, linked reruns, analysis batch members,
+  and failed or cancelled downloads that can be resumed.
   Only their worker logs can be removed; a retained job with no log returns
   an empty log response.
 - Remove other old records and their logs, including jobs that only return
@@ -335,6 +1068,10 @@ missing or out-of-scope copies. Both routes require the usual bearer token
 and are disabled on non-loopback listeners.
 
 Jobs can emit `working_copy` progress events while staging or reusing a copy.
+Once a copy is ready, the event's `working_copy` reports `bytes` across the
+distinct copies used so far and the job's `idle_hours` limit. `GET /v1/jobs/{id}`
+retains this summary after later progress events and after the job finishes.
+It contains no source or cache paths.
 The server checks for expired entries once a minute. Explicit working-copy
 flags on `serve` apply to its jobs and cache management. Manage policy in the
 `[storage]` table of the [configuration reference](https://wgse.bio/wgsextract-cli/configuration.html).
@@ -544,11 +1281,13 @@ running ones and removes the job records, as on stdio.
 | `server.public_url` | `--public-url ORIGIN` | unset; required for non-loopback |
 | `server.max_connections` | | 32 |
 | `server.header_timeout_seconds` | | 10 seconds, headers and keep-alive idle only |
+| `server.allow_reference_removal` | | `false`; opt in to catalog reference removal on loopback HTTP |
 | `server.allowed_hosts` | | none; required for non-loopback |
 | `server.allowed_origins` | | none; exact app-origin CORS for viewer files |
 | `server.viewer_files` | | false |
 | `server_allowed_paths` | `--allow DIR` (adds) | none, plus the library and output folders |
 | `server_max_jobs` | `--max-jobs` | 1 |
+| `server_max_downloads` | `--max-downloads` | 3 |
 | `server_job_history_min_jobs` | `--job-history-min-jobs COUNT` | 100 |
 | `server_job_history_max_bytes` | `--job-history-max-bytes BYTES` | 67108864 (64 MiB, soft limit) |
 | `server_mcp_transport` | `--mcp-transport stdio\|http` (implies `--mcp`) | stdio |
@@ -558,6 +1297,14 @@ running ones and removes the job records, as on stdio.
 
 Workers use the same config.toml as the server (`--config`). A request
 parameter that is left out takes its setting, as on the CLI.
+
+In the Next desktop app, Settings writes additional folders to
+`server_allowed_paths` and the analysis job limit to `server_max_jobs` in
+the users workspace's `config.toml`. Restart the desktop app to apply these
+changes to an existing listener; until then, it keeps its previous
+permissions and limit. Removing an additional folder does not revoke access
+provided by a built-in root or a different allowed parent, and never deletes
+the folder or its files.
 
 A program that starts the server itself, such as a desktop app, passes
 `--ready-json`. Once the server listens, it prints

@@ -56,7 +56,7 @@ def _check_crc(stream: BinaryIO, start: int) -> None:
     stream.seek(4, os.SEEK_CUR)
 
 
-def _sam_header(stream: BinaryIO) -> str | None:
+def _sam_header(stream: BinaryIO, limit: int) -> str | None:
     definition = _read(stream, 26)
     if definition[:4] != b"CRAM" or definition[4:6] not in (
         b"\x02\x00", b"\x02\x01", b"\x03\x00", b"\x03\x01"
@@ -84,8 +84,8 @@ def _sam_header(stream: BinaryIO) -> str | None:
         return None
     size, raw_size = _itf8(stream), _itf8(stream)
     if not (
-        0 <= size <= _HEADER_LIMIT
-        and 4 <= raw_size <= _HEADER_LIMIT
+        0 <= size <= limit
+        and 4 <= raw_size <= limit
         and stream.tell() - start + size + (4 if checksummed else 0) <= length
     ):
         return None
@@ -105,10 +105,10 @@ def _sam_header(stream: BinaryIO) -> str | None:
     return data[4 : 4 + text_size].rstrip(b"\0").decode("utf-8")
 
 
-def read_cram_header(path: Path) -> str | None:
+def read_cram_header(path: Path, *, limit: int = _HEADER_LIMIT) -> str | None:
     """Return local SAM text from the first block, or None if unverified."""
     try:
         with path.open("rb") as stream:
-            return _sam_header(stream)
+            return _sam_header(stream, limit)
     except (OSError, ValueError, zlib.error):
         return None

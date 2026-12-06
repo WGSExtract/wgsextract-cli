@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "./errors.js";
+import { isNumericLoopback } from "./local-job-server-url.js";
 import { tokenMatches } from "./token-comparison.js";
 
 export const apiTokenHeader = "x-gfc-token";
@@ -48,6 +49,7 @@ export interface RequestGuardOptions {
     apiToken: string;
     /** Extra hostnames the server was explicitly bound to, besides the loopback names. */
     hostnames?: string[];
+    allowNavigation?: () => boolean;
 }
 
 /**
@@ -58,21 +60,40 @@ export interface RequestGuardOptions {
 export function guardRequest(request: IncomingMessage, pathname: string, options: RequestGuardOptions) {
     const host = request.headers.host ?? "";
     if (!allowedHosts(request, options.hostnames ?? []).has(host.toLowerCase())) {
-        throw new HttpError(403, "Request host is not allowed.");
+        throw new HttpError(403, "Request host is not allowed.", "bad_host");
     }
     const origin = request.headers.origin;
     if (origin != null && origin.toLowerCase() !== `http://${host.toLowerCase()}`) {
-        throw new HttpError(403, "Cross-origin requests are not allowed.");
+        throw new HttpError(403, "Cross-origin requests are not allowed.", "bad_origin");
     }
-    if (!pathname.startsWith("/api/")) {
+    if (!pathname.startsWith("/api/") && !isJobServerBridgePath(pathname)) {
         return;
     }
-    if (!tokenMatches(request.headers[apiTokenHeader], options.apiToken)) {
-        throw new HttpError(401, "Missing or invalid API token.");
+    const supplied = request.headers[apiTokenHeader];
+    if (!tokenMatches(supplied, options.apiToken) && !(supplied === undefined && options.allowNavigation?.())) {
+        throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
     }
     if (request.method === "POST" && mediaType(request.headers["content-type"]) !== "application/json") {
-        throw new HttpError(415, "API requests must use Content-Type: application/json.");
+        throw new HttpError(415, "API requests must use Content-Type: application/json.", "unsupported_media_type");
     }
+}
+
+export function isJobServerBridgePath(pathname: string) {
+    return pathname === "/v1" || pathname.startsWith("/v1/");
+}
+
+export function hasLoopbackRequestHost(request: IncomingMessage) {
+    return allowedHosts(request, []).has(request.headers.host?.toLowerCase() ?? "");
+}
+
+export function isLocalDesktopRequest(request: IncomingMessage) {
+    return hasLoopbackRequestHost(request) &&
+        isNumericLoopback(request.socket.remoteAddress?.replace(/^::ffff:/i, "") ?? "") &&
+        isNumericLoopback(request.socket.localAddress?.replace(/^::ffff:/i, "") ?? "");
+}
+
+export function requireLocalDesktopRequest(request: IncomingMessage) {
+    if (!isLocalDesktopRequest(request)) throw new HttpError(403, "This action is only available on this computer.");
 }
 
 function allowedHosts(request: IncomingMessage, hostnames: string[]) {

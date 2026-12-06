@@ -153,15 +153,17 @@ export function takeNativePickerEndpoint(token: string, environment: NodeJS.Proc
     return { port, token };
 }
 
-async function runTauriNativePicker(endpoint: NativePickerEndpoint, kind: PathPickerKind, title: string, defaultLocation: string, multiple: boolean): Promise<{ path: string; paths: string[] } | null> {
+async function runTauriNativePicker(endpoint: NativePickerEndpoint, kind: PathPickerKind | "save", title: string, defaultLocation: string, multiple: boolean, filename?: string, signal?: AbortSignal): Promise<{ path: string; paths: string[] } | null> {
     const params = new URLSearchParams({
         kind,
         title,
         defaultPath: defaultLocation ? path.resolve(defaultLocation) : "",
         ...(multiple ? { multiple: "true" } : {}),
+        ...(filename ? { filename } : {}),
     });
     const response = await fetch(`http://127.0.0.1:${endpoint.port}/pick?${params}`, {
         headers: { [apiTokenHeader]: endpoint.token },
+        ...(signal ? { signal } : {}),
     });
     const payload = await response.json() as { cancelled?: boolean; path?: unknown; paths?: unknown; error?: unknown };
     if (!response.ok) {
@@ -170,6 +172,14 @@ async function runTauriNativePicker(endpoint: NativePickerEndpoint, kind: PathPi
     if (payload.cancelled) {
         return null;
     }
+    if (kind === "save") {
+        if (typeof payload.path !== "string" || !path.isAbsolute(payload.path) || payload.path.includes("\0") ||
+            /^[/\\]{2}/.test(payload.path) ||
+            (process.platform === "win32" && (!/^[A-Za-z]:[\\/]/.test(payload.path) || payload.path.slice(2).includes(":")))) {
+            throw new Error("Native picker did not return an absolute save path.");
+        }
+        return { path: payload.path, paths: [payload.path] };
+    }
     const paths = Array.isArray(payload.paths)
         ? payload.paths.map((entry) => String(entry || "").trim()).filter(Boolean)
         : String(payload.path || "").split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
@@ -177,6 +187,10 @@ async function runTauriNativePicker(endpoint: NativePickerEndpoint, kind: PathPi
         return null;
     }
     return { path: paths[0] ?? "", paths };
+}
+
+export async function pickSavePath(endpoint: NativePickerEndpoint, filename: string, signal: AbortSignal) {
+    return (await runTauriNativePicker(endpoint, "save", "", "", false, filename, signal))?.path;
 }
 
 function isUserCancelled(error: { code?: string | number | null } | null, stderr: string | Buffer | undefined): boolean {

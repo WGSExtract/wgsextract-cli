@@ -66,14 +66,12 @@ def genome_bytes(final_name: str, reflib_dir: str) -> int:
     """Bytes on disk of a library genome, its partial download and indexes."""
     if not reflib_dir:
         return 0
-    from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
-
-    base_path = str(Path(reference_genomes_dir(reflib_dir), final_name))
-    return sum(
-        path.stat().st_size
-        for ext in ("", ".partial", ".fai", ".gzi", ".dict")
-        if (path := Path(base_path + ext)).is_file()
+    from wgsextract_cli.core.ref_library.assets import (
+        genome_asset_bytes,
+        reference_genomes_dir,
     )
+
+    return genome_asset_bytes(Path(reference_genomes_dir(reflib_dir), final_name))
 
 
 def get_genome_size(final_name: str, reflib_dir: str) -> str:
@@ -189,6 +187,33 @@ _ALPHAMISSENSE = _AnnotationResource(
 _REVEL = _AnnotationResource(
     "REVEL", REVEL_URLS, "revel_{build}.tsv.gz", _TABIX_POS_TSV, sha256=REVEL_SHA256
 )
+
+
+def annotation_download_urls(command: str, library: str) -> list[str] | None:
+    """Files an annotation installer can transfer, without validating content."""
+    from wgsextract_cli.core import read_scope
+
+    resource = {
+        "ref clinvar": _CLINVAR,
+        "ref revel": _REVEL,
+        "ref alphamissense": _ALPHAMISSENSE,
+        "ref spliceai": _SPLICEAI,
+    }.get(command)
+    if resource is None:
+        return None
+    result = []
+    for build, url in resource.urls.items():
+        if not url:
+            continue
+        dest = Path(download_path(library, resource.dest_name.format(build=build)))
+        if not read_scope.may_follow(dest):
+            return None
+        if resource.published_index and dest.exists():
+            continue  # Checks the existing pair or rebuilds the index locally.
+        result.append(url)
+        if resource.published_index:
+            result.append(f"{url}.tbi")
+    return result
 
 
 def _has_gzip_magic(path: str) -> bool:

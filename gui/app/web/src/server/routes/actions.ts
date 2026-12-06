@@ -18,7 +18,8 @@ import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute, readBody } from "./json.js";
 
 export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
-    const activeRuns = new Map<string, { stop?: () => void | Promise<void> }>();
+    type ActiveRun = { stop?: () => void | Promise<void>; detached?: boolean };
+    const activeRuns = new Map<string, ActiveRun>();
     const liveCards = new LiveJobResultCards();
     return {
         "/api/datasource": jsonRoute(context, async (body) => {
@@ -41,13 +42,18 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             const runID = optionalString(body, "runID");
             if (runID && activeRuns.has(runID)) throw new HttpError(409, "Run ID is already in use.");
             const stop = new AbortController();
-            const active: { stop?: () => void | Promise<void> } = {};
+            const active: ActiveRun = {};
             if (runID) activeRuns.set(runID, active);
             try {
                 await streamNDJSON(
                     response,
                     async (emit, disconnect) => {
-                        const signal = AbortSignal.any([disconnect, stop.signal]);
+                        // Only an explicit UI switch detaches the run without cancelling it.
+                        const interrupted = new AbortController();
+                        disconnect.addEventListener("abort", () => {
+                            if (!active.detached) interrupted.abort();
+                        }, { once: true });
+                        const signal = AbortSignal.any([interrupted.signal, stop.signal]);
                         const job = newJobSummary(action, actionContext, manifest);
                         liveCards.start(bundleRoot, job.id);
                         let completed = false;
@@ -87,6 +93,16 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
         },
         "/api/run/stop": jsonRoute(context, async (body) => {
             await activeRuns.get(requiredString(body, "runID"))?.stop?.();
+            return { ok: true };
+        }),
+        "/api/run/detach": jsonRoute(context, async ({ runIDs }) => {
+            if (!Array.isArray(runIDs) || runIDs.some((id) => typeof id !== "string" || !id)) {
+                throw new HttpError(400, "Expected run IDs.");
+            }
+            for (const id of runIDs) {
+                const active = activeRuns.get(id);
+                if (active) active.detached = true;
+            }
             return { ok: true };
         }),
         "/api/result/open": jsonRoute(context, async (body) => {

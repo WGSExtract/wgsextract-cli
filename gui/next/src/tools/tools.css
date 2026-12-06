@@ -1,0 +1,36 @@
+.tool-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--v2-h);
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--v2-r);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font: inherit;
+}
+
+.tool-disclosure {
+  border-block: 1px solid var(--c-border);
+  padding: 9px 0;
+  margin-top: 12px;
+}
+.tool-disclosure summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.tool-disclosure[open] > summary svg {
+  transform: rotate(90deg);
+}
+.tool-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+.tool-disclosure a {
+  color: var(--c-primary);
+}

@@ -7,8 +7,9 @@ import { isSameOrInsidePath, relocatePath } from "../../../shared/workspace-path
 import { writeFileAtomically } from "./atomic-file.js";
 import { bundleStatePath } from "./bundle-state.js";
 import { errnoCode, errorMessage, HttpError } from "./errors.js";
-import { configPath, expandWorkspaceToken } from "./paths.js";
-import { withSettingsFileLock } from "./settings-lock.js";
+import { configPath, expandWorkspaceToken, resolveUserPath } from "./paths.js";
+import { resolveNextLocalPath } from "./next-local-path.js";
+import { realPathAllowingMissing, withSettingsFileLock } from "./settings-lock.js";
 import { relocateSettingsFile, relocateStrings, restoreRewrittenFile, type RewrittenFile } from "./settings-relocation.js";
 import { assertSettingsFileUnlocked, withWorkspaceMove, workspaceActivityDirectory } from "./workspace-activity.js";
 import { createLink, type FolderMove, type PlannedLink, planLink, planLinks, type RelinkedLink, relinkMovedFolder, restoreLinks } from "./workspace-links.js";
@@ -19,7 +20,10 @@ import { assertCurrentUsersWorkspace, defaultUsersWorkspaceRoot, recordWorkspace
 /** What to move: the users workspace to `folder` (null: its default location), or with `setting`, that setting's folder. */
 export interface WorkspaceMoveTarget {
     folder: string | null;
-    setting?: { controlID: string; key: string } | undefined;
+    setting?: {
+        controlID: string; key: string;
+        expected?: { path: string; target: string; value: string };
+    } | undefined;
 }
 
 export interface WorkspaceMoveRequest extends WorkspaceMoveTarget {
@@ -64,7 +68,7 @@ async function moveWorkspaceNow(request: WorkspaceMoveRequest) {
 }
 
 /** Moves what one path setting names to `folder`, then saves the setting; a missing or empty one only saves it. */
-async function moveSettingFolder(request: WorkspaceMoveRequest, setting: { controlID: string; key: string }) {
+async function moveSettingFolder(request: WorkspaceMoveRequest, setting: NonNullable<WorkspaceMoveTarget["setting"]>) {
     const { manifest, bundleRoot, folder } = request;
     const control = configEditorControls(manifest).find((candidate) => candidate.id === setting.controlID);
     const spec = control?.settings?.find((candidate) => (candidate.key ?? candidate.id) === setting.key);
@@ -81,7 +85,13 @@ async function moveSettingFolder(request: WorkspaceMoveRequest, setting: { contr
     }
     await assertSettingsFileUnlocked(settingsFile);
     const values = parseToml(await readSettingsText(settingsFile) ?? "");
-    const current = typeof values[setting.key] === "string" ? expandWorkspaceToken(String(values[setting.key]), bundleRoot) : "";
+    const raw = values[setting.key] ?? spec.value;
+    const current = typeof raw === "string" ? expandWorkspaceToken(raw, bundleRoot) : "";
+    const { expected } = setting;
+    if (expected && (settingsFile !== expected.path || await realPathAllowingMissing(settingsFile) !== expected.target ||
+        resolveUserPath(resolveNextLocalPath(expected.value), bundleRoot) !== resolveUserPath(current, bundleRoot))) {
+        throw new HttpError(409, "workspaceMoveStale");
+    }
     const target = path.resolve(expandedFolder);
     await prepareMove(request, [...(path.isAbsolute(current) ? [current] : []), expandedFolder, target]);
     const save = async () => {

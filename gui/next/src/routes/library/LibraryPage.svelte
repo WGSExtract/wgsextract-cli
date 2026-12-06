@@ -1,0 +1,270 @@
+<script lang="ts">
+  import { message } from "../../locale.ts";
+  import { ListChecks, Terminal, Wrench } from "@lucide/svelte";
+  import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
+  import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
+  import { batchText as batchCopy } from "../../batch/strings.ts";
+  import type { BatchPlan } from "../../batch/plan.ts";
+  import type { BatchOutcome, createBatchRun } from "../../batch/run.svelte.ts";
+  import GenomeTable from "../../GenomeTable.svelte";
+  import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
+  import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
+  import type { Job, Progress } from "../../jobs/api.ts";
+  import { bytes, jobHref } from "../../jobs/format.ts";
+  import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
+  import { preferredLineage, type LineageSummary } from "../../y-result.ts";
+  import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
+  import { text } from "../../strings.ts";
+  import type { OpenViewer } from "../access/viewer.ts";
+  import LibraryEmpty from "./LibraryEmpty.svelte";
+  import { fileIssue, needsReferenceDownload } from "./model.ts";
+  import { repairKey, type QuickFix } from "./repair-plan.ts";
+
+  let {
+    people,
+    unassigned,
+    unlisted,
+    files,
+    jobs,
+    liveWork,
+    attentionJobs,
+    jobProgress,
+    progress,
+    disks,
+    disksStale,
+    canAdd,
+    review,
+    unlist,
+    restore,
+    installed,
+    historyRevision,
+    quickFix,
+    batch,
+    openViewer,
+    confirmAnalysis,
+    outputRoot,
+  }: {
+    people: Person[];
+    unassigned: GenomeFile[];
+    unlisted: GenomeFile[];
+    files: GenomeFile[];
+    jobs: ReadonlyMap<string, Job>;
+    liveWork: ReadonlyMap<string, Job>;
+    attentionJobs: number;
+    jobProgress: (job: Job) => Progress | undefined;
+    progress: Record<string, JobUpdate>;
+    disks: Disk[];
+    disksStale: boolean;
+    canAdd: boolean;
+    review: (files: GenomeFile[]) => void;
+    unlist?: (file: GenomeFile) => void;
+    restore?: (file: GenomeFile) => void;
+    installed: boolean;
+    historyRevision: string;
+    quickFix?: QuickFix;
+    batch: ReturnType<typeof createBatchRun>;
+    openViewer?: OpenViewer;
+    confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
+    outputRoot?: string;
+  } = $props();
+  const needsFix = $derived(files.filter(fileIssue));
+  const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
+  const downloadSize = $derived(
+    singleFix && needsReferenceDownload(singleFix) ? singleFix.readiness?.reference_download_bytes : undefined
+  );
+  const history = useSavedResults(
+    () =>
+      people.flatMap(({ files }) =>
+        files.flatMap((file) =>
+          file.status === "ready" && file.path && ancestrySource(file.path) && supportsLineage(file.path, "y")
+            ? [file.path]
+            : []
+        )
+      ),
+    () => historyRevision,
+    () => installed
+  );
+  let details = $state(false);
+
+  function lineage(person: Person, line: "y" | "mt"): LineageSummary | undefined {
+    const operation = lineageOptions.find(({ key }) => key === line)?.op;
+    if (!operation) return;
+    const candidates: { job: SavedResult; file: GenomeFile }[] = [];
+    let checking = false;
+    for (const file of person.files) {
+      const { path, status } = file;
+      if (status !== "ready" || !path || !supportsLineage(path, line)) continue;
+      const lookup = history.forSource(path);
+      if (lookup.state === "ready")
+        candidates.push(...lookup.jobs.filter(({ op }) => op === operation).map((job) => ({ job, file })));
+      else if (lookup.state === "checking") checking = true;
+    }
+    const saved = preferredLineage(candidates, person, checking);
+    if (!saved) return;
+    const notice = historicYResultNotice(saved.job, person, saved.file);
+    if (notice) return { notice, href: jobHref(saved.job.id) };
+    const value = saved.job.result?.metrics?.haplogroup;
+    if (typeof value === "string")
+      return { value, note: yResultForceNote(saved.job), metrics: saved.job.result?.metrics };
+  }
+
+  function diskBudget(disk: Disk) {
+    if (disk.reserved_gb === null)
+      return disk.known_reserved_gb > 0
+        ? text.diskSomeEstimated(diskSize(disk.known_reserved_gb))
+        : text.diskBudgetUnknown;
+    return disk.reserved_gb > 0 ? text.diskBudget(diskSize(disk.reserved_gb)) : "";
+  }
+</script>
+
+{#if attentionJobs}
+  <aside class="notice library-notice">
+    <Terminal size={19} aria-hidden="true" />
+    <div><strong>{message("next.intake.attentionCount", { count: attentionJobs })}</strong></div>
+    <a class="ui-button" data-size="small" href="#jobs">{message("next.intake.reviewJobs")}</a>
+  </aside>
+{/if}
+{#if !people.length && !files.length}
+  <LibraryEmpty {canAdd} />
+{:else}
+  {#if needsFix.length || batch.progress}
+    <aside class="notice library-notice">
+      {#if batch.plan?.staleReason && batch.progress}<ListChecks size={19} aria-hidden="true" />
+      {:else}<Wrench size={19} aria-hidden="true" />{/if}
+      <div>
+        {#if batch.progress}
+          <strong role="status">{batch.progress.label}</strong>
+          <progress aria-label={batch.progress.label} max={batch.progress.total} value={batch.progress.complete}
+          ></progress>
+        {:else}
+          <strong>{text.reviewCount(needsFix.length)}</strong>
+          <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
+        {/if}
+      </div>
+      {#if batch.progress}
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          disabled={batch.stopping && !batch.cancelError}
+          onclick={batch.cancel}
+        >
+          {batchCopy.cancelRemaining}
+        </button>
+      {/if}
+      {#if quickFix && quickFix.count() && !batch.busy}
+        <button
+          type="button"
+          class="ui-button"
+          data-kind="primary"
+          data-size="small"
+          onclick={(event) => quickFix?.open(event.currentTarget)}
+        >
+          {text.quickFix(quickFix.count())}
+        </button>
+      {/if}
+      {#if batch.cancelError}<p role="alert">{batch.cancelError}</p>{/if}
+      {#if needsFix.length}
+        <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
+          {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}
+        </button>
+        <button
+          type="button"
+          class="ui-button"
+          data-kind="quiet"
+          data-size="small"
+          aria-expanded={details}
+          aria-controls="library-repair-details"
+          onclick={() => {
+            details = !details;
+          }}
+        >
+          {text.details}
+        </button>
+        <p id="library-repair-details" hidden={!details}>{text.repairDetails}</p>
+      {/if}
+    </aside>
+  {/if}
+  {#if confirmAnalysis && people.length}
+    <BatchAnalysisPicker
+      {people}
+      {jobs}
+      {outputRoot}
+      busy={batch.busy}
+      reserved={batch.isReserved}
+      confirm={confirmAnalysis}
+    />
+  {/if}
+  {#if batch.outcomes.length}
+    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
+      {#snippet action(outcome: BatchOutcome)}
+        {@const file = !outcome.item.resultHref && needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
+        {#if file && outcome.state === "failed"}
+          <button type="button" class="ui-button" data-size="small" onclick={() => review([file])}>
+            {text.reviewFix}
+          </button>
+        {:else if batch.canRetry(outcome.item)}
+          <button type="button" class="ui-button" data-size="small" onclick={() => batch.retry(outcome.item)}>
+            {message("next.ui.routes.libraryPage.retry-submission")}
+          </button>
+        {/if}
+      {/snippet}
+    </BatchOutcomes>
+  {/if}
+  <GenomeTable
+    {people}
+    {unassigned}
+    inventory={files}
+    {jobs}
+    {liveWork}
+    {jobProgress}
+    {progress}
+    {review}
+    {unlist}
+    {lineage}
+    {quickFix}
+    {openViewer}
+  />
+{/if}
+{#if disks.length || files.length}
+  <ul class="disk-note library-storage" aria-label={text.diskSpace}>
+    {#if files.length}<li>
+        {bytes(files.reduce((sum, file) => sum + file.size_gb, 0) * 1e9)}
+        {message("next.ui.routes.libraryPage.of-genome-files")}
+      </li>{/if}
+    {#each disks as disk (disk.id)}
+      {@const budget = diskBudget(disk)}
+      <li>{text.freeOn(diskSize(disk.free_gb), volumeName(disk.name) || text.local)}{budget ? ` · ${budget}` : ""}</li>
+    {/each}
+  </ul>
+  {#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
+{/if}
+{#if files.length}
+  <p class="disk-note library-file-help">
+    <a href="#learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
+    {message("next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not")}
+  </p>
+{/if}
+{#if restore && unlisted.length}
+  <details class="unlisted-files">
+    <summary>{text.unlistedFiles} ({unlisted.length})</summary>
+    <ul>
+      {#each unlisted as file (file.id)}
+        <li>
+          <div>
+            <span class="tag">{file.tag}</span> <span class="filename">{file.name}</span>
+            {#if file.location}<div class="library-path">{file.location}</div>{/if}
+          </div>
+          <button
+            type="button"
+            class="ui-button"
+            aria-label={text.restoreNamed(file.name, file.location)}
+            onclick={() => restore?.(file)}
+          >
+            {text.restoreFile}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  </details>
+{/if}

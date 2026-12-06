@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { GenomeFile } from "../src/library.ts";
+import { genomeGroups } from "../src/routes/library/model.ts";
+import { parentPath, readGroups } from "../src/routes/library/read-pairs.ts";
+
+const entry = (name: string, folder = "/samples/input/") => ({ name, path: `${folder}${name}` });
+const group = (files: ReturnType<typeof entry>[]) => readGroups(files, ({ path }) => parentPath(path));
+
+for (const [r1, r2, label] of [
+  ["sample_R1.fq.bgz", "sample_R2.fq.bgz", "sample_R1/R2.fq.bgz"],
+  ["sample_1.fastq", "sample_2.fastq", "sample_1/2.fastq"],
+  ["sample.1.fq.gz", "sample.2.fq.gz", "sample.1/2.fq.gz"],
+  ["sample_L001_R1_001.fastq.gz", "sample_L001_R2_001.fastq.gz", "sample_L001_R1/R2_001.fastq.gz"],
+  ["sample.R1", "sample.R2", "sample.R1/R2"],
+]) {
+  test(`FASTQ mates with matching stems group in R1/R2 order: ${label}`, () => {
+    const files = [entry(r2), entry(r1)];
+    assert.deepEqual(group(files), [{ name: label, files: [files[1], files[0]] }]);
+  });
+}
+
+test("FASTQ mates retain a matching postprocessing suffix", () => {
+  const files = [entry("sample_read1.trimmed.fq.gz"), entry("sample_read2.trimmed.fq.gz")];
+  assert.deepEqual(group(files), [{ name: "sample_read1/read2.trimmed.fq.gz", files }]);
+  const trimmed = [entry("sample_R1_val_1.fq.gz"), entry("sample_R2_val_2.fq.gz")];
+  assert.deepEqual(group(trimmed), [{ name: "sample_R1/R2_val_1/2.fq.gz", files: trimmed }]);
+});
+
+test("FASTQ grouping leaves competing or mismatched names separate", () => {
+  for (const files of [
+    [entry("sample.1.fq.gz"), entry("sample.2.fq.gz", "/other/input/")],
+    [entry("sample_12.fq"), entry("sample_22.fq"), entry("chr1.fq"), entry("chr2.fq")],
+    [entry("sample_A_1.fq"), entry("sample_a_2.fq"), entry("sample-A-2.fq")],
+    [entry("sample_R1_001.fq.gz"), entry("sample_R2_002.fq.gz"), entry("sample_R2_001.fq")],
+    [entry("sample_R1_val_1.fq.gz"), entry("sample_R2_val_1.fq.gz")],
+    [entry("sample_R1.fq"), entry("sample_r1.fq"), entry("sample_R2.fq")],
+  ]) {
+    assert.deepEqual(
+      group(files),
+      files.map((file) => ({ name: file.name, files: [file] }))
+    );
+  }
+});
+
+test("Library groups by selection root and folder when no full path is known", () => {
+  const file = (name: string, root: string): GenomeFile => ({
+    id: name,
+    name,
+    path: name,
+    tag: "FASTQ",
+    size_gb: 0.1,
+    status: "ready",
+    selection: { root, path: `fastq/${name}`, file_version: name },
+  });
+  const first = file("sample.1.fq.gz", "root1");
+  const second = file("sample.2.fq.gz", "root2");
+  assert.equal(genomeGroups([first, second]).length, 2);
+  const sameRoot = file(second.name, "root1");
+  assert.deepEqual(genomeGroups([first, sameRoot]), [{ name: "sample.1/2.fq.gz", files: [first, sameRoot] }]);
+});

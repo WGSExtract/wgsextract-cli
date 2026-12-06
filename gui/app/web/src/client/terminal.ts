@@ -1,5 +1,5 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
-import { maxSessionJobs } from "../../../shared/job-history.js";
+import { maxClassicSessionEntries } from "../../../shared/job-history.js";
 import type { TerminalEntry, TerminalStatus } from "../../../shared/types.js";
 import { formatLabel, renderIcon } from "./model.js";
 import { state } from "./state.js";
@@ -114,7 +114,7 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
         entry.startedAt = Date.now();
         const history = [...state.jobHistory, entry];
         // Trim older finished jobs without losing reopenable logs or recovery IDs.
-        let excess = history.length - maxSessionJobs;
+        let excess = history.length - maxClassicSessionEntries;
         state.jobHistory = excess > 0
             ? history.filter((job) => job.kind === "command" || job.kind === "unknown" || excess-- <= 0)
             : history;

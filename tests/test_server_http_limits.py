@@ -1,5 +1,6 @@
 """#1173 review: bounded peers, offline binds and uncorrupted range responses."""
 
+import contextlib
 import errno
 import http.client
 import json
@@ -22,7 +23,7 @@ import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
-from tests.server_helpers import TOKEN
+from tests.server_helpers import TOKEN, Client
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from tests.smoke_utils import get_cli_command
@@ -33,9 +34,10 @@ from tests.test_server_remote_viewer import (
     requires_safe_reads,
 )
 from wgsextract_cli.core.config import get_config_path
-from wgsextract_cli.server import http_api, http_limits
-from wgsextract_cli.server.http_api import Server
+from wgsextract_cli.server import http_limits
+from wgsextract_cli.server.http_api import Handler, Server
 from wgsextract_cli.server.http_limits import LimitedHTTPServer
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.listener import exact_headers
 from wgsextract_cli.server.operations import PathGuard
@@ -185,6 +187,34 @@ def test_1711_expect_continue_validates_before_first_response(
 def test_1711_allow_lists_require_exact_host_or_origin(entry, origins):
     with pytest.raises(ValueError, match="exact"):
         exact_headers(entry, origins=origins)
+
+
+def test_2009_response_headers_cannot_contain_cr_or_lf() -> None:
+    class HeaderFixture(Handler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(204)
+            self.send_safe_header("X-Fixture\r\n", "line1\rline2\nline3")
+            self.end_headers()
+
+    with LimitedHTTPServer(
+        ("127.0.0.1", 0),
+        HeaderFixture,
+        max_connections=1,
+        header_timeout_seconds=5,
+    ) as server:
+        server.timeout = 5
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        try:
+            with contextlib.closing(
+                http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            ) as connection:
+                connection.request("GET", "/", headers={"Connection": "close"})
+                response = connection.getresponse()
+                assert response.status == 204
+                assert response.getheader("X-Fixture") == "line1line2line3"
+        finally:
+            thread.join()
 
 
 def test_1711_thread_start_failure_closes_accepted_peer(tmp_path, monkeypatch):
@@ -465,7 +495,21 @@ def test_1173_review_explicit_cli_port_overrides_saved_listen_port(
 def test_1173_review_advertised_url_connects_through_allowlisted_proxy(
     tmp_path: Path,
 ) -> None:
-    manager = JobManager(tmp_path / "jobs", config_path=get_config_path())
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    job = Job(
+        id="local-context",
+        op="bam/sort",
+        kind="job",
+        params={},
+        status="succeeded",
+        origin={"surface": "person", "people": ["Example Person"]},
+    )
+    save_record(directory, job.record())
+    (directory / f"{job.id}.log").write_text(
+        "Origin: From Example Person's page\n", encoding="utf-8"
+    )
+    manager = JobManager(directory, config_path=get_config_path())
 
     class Proxy(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -524,6 +568,14 @@ def test_1173_review_advertised_url_connects_through_allowlisted_proxy(
             response = connection.getresponse()
             assert response.status == 200
             assert json.loads(response.read())["ok"]
+            connection.request(
+                "GET",
+                f"/v1/jobs/{job.id}/log",
+                headers={"Authorization": f"Bearer {backend.token}"},
+            )
+            response = connection.getresponse()
+            assert response.status == 403
+            assert "Example Person" not in response.read().decode()
         finally:
             connection.close()
         assert (
@@ -590,7 +642,9 @@ def test_1297_duplicate_job_reply_checks_body_framing(
     client, work, length, expected, monkeypatch
 ):
     if expected is None:
-        monkeypatch.setattr(http_api, "BODY_TIMEOUT_SECONDS", 0.5)
+        from wgsextract_cli.server import http_request
+
+        monkeypatch.setattr(http_request, "BODY_TIMEOUT_SECONDS", 0.5)
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
     path = "/ops/example-genome/list"
     status, job = client.request(
@@ -647,16 +701,84 @@ def test_1209_job_log_tails_text_and_disallows_caching(client, tmp_path, work):
     path = f"/jobs/{job_id}/log"
 
     assert client.request("GET", f"{path}?tail=-1")[0] == 400
+    assert client.request("GET", f"{path}?max_bytes=-1")[0] == 400
     request = urllib.request.Request(
         client.url + path + "?tail=2", headers={"Authorization": f"Bearer {TOKEN}"}
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["X-WGSE-Log-Truncated"] == "1"
         assert response.read() == b"x" * 65_530 + b"\nend\n"
+    assert client.request("GET", f"{path}?tail=2&max_bytes=8") == (
+        200,
+        "xxx\nend\n",
+    )
     assert client.request("GET", f"{path}?tail=0") == (
         200,
         content.decode().replace("\r\n", "\n") + "\n",
     )
+
+
+def test_2009_raw_job_log_supports_resume_and_refuses_an_external_log(
+    client: Client, tmp_path: Path, work: Path
+) -> None:
+    status, job = client.request(
+        "POST", "/ops/example-genome/list?wait=10", {"target_root": str(work)}
+    )
+    assert status == 200
+    job_id = job["id"]
+    log = tmp_path / "state" / "jobs" / f"{job_id}.log"
+    log.write_bytes(b"first\r\nsecond")
+    path = f"/jobs/{job_id}/log"
+    url = client.url + path + "?raw=1"
+    headers = {"Authorization": f"Bearer {TOKEN}", "Range": "bytes=4-8"}
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers=headers), timeout=10
+    ) as response:
+        assert response.status == 206
+        assert response.headers["Content-Range"] == "bytes 4-8/13"
+        assert response.read() == b"t\r\nse"
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers=headers, method="HEAD"), timeout=10
+    ) as response:
+        assert response.headers["Content-Length"] == "5"
+        assert response.read() == b""
+    assert client.request("GET", f"{path}?raw=1&tail=2")[0] == 400
+    assert client.request("GET", f"{path}?raw=1", token=None)[0] == 401
+    outside = tmp_path / "outside.log"
+    outside.write_text("private", encoding="utf-8")
+    log.unlink()
+    try:
+        log.symlink_to(outside)
+    except OSError:
+        log.mkdir()
+    assert client.request("GET", f"{path}?raw=1")[0] == 403
+    assert client.request("GET", path)[0] == 403
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows file sharing")
+def test_2009_windows_can_read_and_download_a_log_while_a_writer_holds_it(
+    client: Client, tmp_path: Path, work: Path
+) -> None:
+    status, job = client.request(
+        "POST", "/ops/example-genome/list?wait=10", {"target_root": str(work)}
+    )
+    assert status == 200
+    job_id = job["id"]
+    log = tmp_path / "state" / "jobs" / f"{job_id}.log"
+    path = f"/jobs/{job_id}/log"
+    with log.open("wb") as writer:
+        writer.write(b"live log\r\n")
+        writer.flush()
+        assert client.request("GET", path) == (200, "live log\n")
+        request = urllib.request.Request(
+            client.url + path + "?raw=1", headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.read() == b"live log\r\n"
+        writer.write(b"more\r\n")
+        writer.flush()
+        assert client.request("GET", path) == (200, "live log\nmore\n")
 
 
 def test_a_client_resetting_its_connection_prints_no_traceback(client, capfd):

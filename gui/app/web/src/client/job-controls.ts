@@ -10,6 +10,7 @@ export interface JobControl {
     controller: AbortController;
     stop?: () => void | Promise<void>;
     stopRequested?: boolean;
+    canDetach?: boolean;
 }
 
 export const runningJobControls = new Map<string, JobControl>();

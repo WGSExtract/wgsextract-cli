@@ -44,6 +44,7 @@ class RangeServer:
     dates: send a Last-Modified date that changes with the content.
     redirects[path]: send a 302 to this URL instead of serving a body.
     weak_etags: send ETags marked weak (W/"...").
+    close_delimited_ranges: send 206 without Content-Length and close after the body.
     fixed_date: send it as every reply's Date and, with dates, as the
     Last-Modified of any content: a file rewritten within the second.
     An If-Range naming another version than the served one gets the whole
@@ -53,6 +54,8 @@ class RangeServer:
     None as the prefix size stalls before headers instead.
     body_pause_timeout: maximum pause duration, or None to wait for release.
     body_disconnects[path]: signal if a client disconnects during the pause.
+    resume_body_paths: send the rest of these bodies on explicit release.
+    body_chunk_delay: seconds between 64 KiB chunks of a GET body.
     headers[path]: extra headers sent with path (as x-goog-hash on GCS).
     transform_get: alter a response body without changing its reported revision.
     """
@@ -74,6 +77,7 @@ class RangeServer:
         self.dates = False
         self.ignore_if_range = False
         self.keep_alive = False
+        self.close_delimited_ranges = False
         self.weak_etags = False
         self.fixed_date: str | None = None
         self.delays: dict[str, float] = {}
@@ -82,6 +86,8 @@ class RangeServer:
         ] = {}
         self.body_pause_timeout: float | None = 10
         self.body_disconnects: dict[str, threading.Event] = {}
+        self.resume_body_paths: set[str] = set()
+        self.body_chunk_delay = 0.0
         self.headers: dict[str, dict[str, str]] = {}
         self.transform_get: Callable[[int, bytes], bytes] | None = None
         self.requests: list[tuple[str, str | None]] = []
@@ -164,6 +170,17 @@ class RangeServer:
                             break
                 else:
                     release.wait(timeout)
+
+            def _write_body(self, body: bytes) -> None:
+                delay = server.body_chunk_delay
+                if not delay:
+                    self.wfile.write(body)
+                    return
+                chunk_size = 64 * 1024
+                for offset in range(0, len(body), chunk_size):
+                    if offset:
+                        time.sleep(delay)
+                    self.wfile.write(body[offset : offset + chunk_size])
 
             def do_HEAD(self):
                 path = self._own_path()
@@ -249,7 +266,11 @@ class RangeServer:
                     self.send_header(
                         "Content-Range", f"bytes {start}-{last}/{len(data)}"
                     )
-                self.send_header("Content-Length", str(len(body)))
+                if code == 206 and server.close_delimited_ranges:
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
+                else:
+                    self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 if cut:
                     if not cut_path:
@@ -259,11 +280,13 @@ class RangeServer:
                     return
                 if pause:
                     length, started, release = pause
-                    self.wfile.write(body[:length])
+                    self._write_body(body[:length])
                     self.wfile.flush()
                     self._pause(path, started, release)
+                    if path in server.resume_body_paths and release.is_set():
+                        self._write_body(body[length:])
                     return
-                self.wfile.write(body)
+                self._write_body(body)
 
         self.httpd = DownloadHTTPServer(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.httpd.server_port}{self.prefix[:-1]}"

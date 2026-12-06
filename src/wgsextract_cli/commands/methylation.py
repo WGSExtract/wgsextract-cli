@@ -559,7 +559,9 @@ def index_fasta(fasta: str) -> None:
     if Path(f"{fasta}.fai").is_file():
         return
     try:
-        run_command(["samtools", "faidx", fasta], capture_output=True)
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(fasta)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(
             f"Could not index {fasta}: {e}. Run samtools faidx on it first."

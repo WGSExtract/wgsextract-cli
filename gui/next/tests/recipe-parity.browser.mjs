@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const path = { type: "string", format: "path" };
+const text = { type: "string" };
+const toggle = { type: "boolean", default: false };
+const enumField = (...values) => ({ type: "string", enum: values });
+
+async function chooseRadio(page, name) {
+  const radio = page.getByRole("radio", { name, exact: true });
+  await radio.press("Space");
+  assert.ok(await radio.isChecked());
+}
+
+async function setup(t, schemas) {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const descriptions = Object.fromEntries(
+    Object.entries(schemas).map(([op, properties]) => [
+      op,
+      { op, kind: "job", params: { properties: { ...properties, network: text, download: toggle } } },
+    ])
+  );
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(descriptions) } }));
+  await page.route("**/v1/ops/**", (route) =>
+    route.fulfill({ json: descriptions[new URL(route.request().url()).pathname.slice(8)] })
+  );
+  await page.route("**/v1/system", (route) =>
+    route.fulfill({ json: { architecture: "x86_64", gpu: "none", logical_cpus: 4, memory_bytes: null } })
+  );
+  await page.route("**/v1/estimate", (route) =>
+    route.fulfill({
+      json: {
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        uncertainty: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+      },
+    })
+  );
+  const go = async (route) => {
+    await page.goto(`${url}/next/#tools/${route}`);
+    await page.getByRole("region", { name: "Input compatibility" }).waitFor();
+  };
+  return { page, go, url };
+}
+
+test("#2009: paired reads and caller modes check the actual offline request", { timeout: 45_000 }, async (t) => {
+  const evidence = enumField("none", "gvcf");
+  const { page, go } = await setup(t, {
+    align: { r1: path, r2: path, ref: path, format: enumField("BAM", "CRAM") },
+    realign: { input: path, ref: path, dry_run: toggle, format: enumField("BAM", "CRAM") },
+    "vcf/call": { input: path, types: { ...text, default: "snp,indel" }, reference_evidence: evidence },
+    "vcf/deepvariant": {
+      input: path,
+      region: text,
+      reference_evidence: evidence,
+      model_type: enumField("WGS", "PACBIO"),
+      gpu: toggle,
+      dry_run: toggle,
+    },
+    "vcf/gatk": { input: path, region: text, reference_evidence: evidence, gpu: toggle },
+    "vcf/clair3": { input: path, region: text, reference_evidence: evidence, model: text },
+  });
+  await go("align");
+  await chooseRadio(page, "Paired-end");
+  await page.getByRole("button", { name: "Check inputs" }).click();
+  await page.getByText("Choose the matching Read 2.", { exact: true }).waitFor();
+  await page.locator("#tool-field-r1").fill("/allowed/sample_R1.fq.gz");
+  const mate = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/v1/estimate") && request.postDataJSON()?.params?.r2 === "/allowed/sample_R2.fq.gz"
+  );
+  await page.locator("#tool-field-r2").fill("/allowed/sample_R2.fq.gz");
+  assert.equal((await mate).postDataJSON().params.network, "off");
+  await go("realign");
+  assert.ok(await page.getByRole("button", { name: "Dry run" }).isDisabled());
+  for (const slug of ["call-variants", "deepvariant", "gatk", "clair3"]) {
+    await go(slug);
+    await chooseRadio(page, /gVCF/);
+    const request = page.waitForRequest(
+      (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.reference_evidence === "gvcf"
+    );
+    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+    assert.equal((await request).postDataJSON().params.download, false);
+    assert.match(await page.getByRole("region", { name: "Input compatibility" }).innerText(), /BAM.*CRAM/);
+  }
+  await assertMainFits(page);
+});
+
+test("#2009: ordered scores, explicit builds and offline diagnostics are visible", { timeout: 45_000 }, async (t) => {
+  const { page, go } = await setup(t, {
+    "vcf/chain-annotate": { vcf_input: path, annotations: text },
+    "score/pgs": {
+      input: path,
+      trait: text,
+      pgs_id: text,
+      pgs_ids: { type: "array", items: text },
+      scoring_file: path,
+      build: enumField("GRCh37", "GRCh38"),
+    },
+    "vep/run": {
+      input: path,
+      engine: enumField("ensembl", "vep-rs"),
+      format: enumField("vcf", "tab", "json"),
+      vep_assembly: enumField("GRCh38"),
+    },
+    "vcf/trio": { proband: path, mother: path, father: path, mode: enumField("denovo", "all"), region: text },
+    microarray: { input: path, formats: text, assume_hom_ref: toggle },
+  });
+  await go("scores");
+  await page.getByRole("checkbox", { name: /gnomAD/ }).check();
+  await page.getByRole("checkbox", { name: /REVEL/ }).check();
+  await page.getByRole("button", { name: "Move REVEL earlier" }).click();
+  assert.match(
+    await page.getByRole("list", { name: "Processing order" }).getByRole("listitem").first().innerText(),
+    /REVEL/
+  );
+  await go("pgs");
+  await chooseRadio(page, "Multiple Catalog IDs");
+  await page.locator("#tool-field-pgs_ids").fill("PGS000018\nPGS000002");
+  await page.getByRole("button", { name: "Move PGS000002 earlier" }).click();
+  assert.equal(await page.locator("#tool-field-pgs_ids").inputValue(), "PGS000002\nPGS000018");
+  await chooseRadio(page, "Local file");
+  assert.ok(await page.locator("#tool-field-scoring_file").isVisible());
+  assert.equal(await page.getByRole("list", { name: "Processing order" }).count(), 0);
+  await page.locator("#tool-field-scoring_file").fill("https://example.invalid/score.tsv");
+  await page.getByRole("button", { name: "Check inputs" }).click();
+  await page.getByText("Choose a local file or folder for an offline check.").first().waitFor();
+  await go("vep");
+  await chooseRadio(page, "vep-rs");
+  await chooseRadio(page, "Table");
+  assert.match(await page.getByRole("region", { name: "Input compatibility" }).innerText(), /GRCh38/);
+  await go("trio");
+  await chooseRadio(page, "New in the child");
+  await page.getByRole("button", { name: "Check inputs" }).click();
+  await page.getByText("Choose the mother’s file.", { exact: true }).first().waitFor();
+  await go("microarray");
+  assert.ok(await page.getByRole("checkbox", { name: /Assume unreported sites/ }).isVisible());
+});
+
+test(
+  "#2009: saved recipes show typed facts and only search a manifest-indexed variant table",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await setup(t, {
+      align: { r1: path },
+      "vcf/table": { vcf_input: path },
+      report: { input: path },
+    });
+    const jobs = {
+      alignment: { op: "align", result: { metrics: { records: 12, mapped_records: "90" } } },
+      table: {
+        op: "vcf/table",
+        result: { metrics: { rows: 4 }, outputs: [{ path: "/fixture/file.tsv", role: "variant_table" }] },
+      },
+      report: {
+        op: "report",
+        result: { metrics: { findings: 0 }, outputs: [{ path: "/fixture/report.json", role: "report_json" }] },
+      },
+    };
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(alignment|table|report)$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      return route.fulfill({ json: { id, status: "succeeded", ...jobs[id] } });
+    });
+    await page.route("**/v1/jobs/report/report?*", (route) =>
+      route.fulfill({
+        json: { sections: { clinvar: { status: "available", summary: "Evidence recorded" } } },
+      })
+    );
+    await page.goto(`${url}/next/#tools/align?receipt=alignment`);
+    const outcome = page.getByRole("region", { name: "Recorded outcome" });
+    await outcome.getByText("12", { exact: true }).waitFor();
+    assert.equal(await outcome.getByText("Mapped records").count(), 0);
+    await page.goto(`${url}/next/#tools/align?receipt=report`);
+    await page
+      .getByRole("alert")
+      .getByText(/belongs to another operation/)
+      .waitFor();
+    await page.goto(`${url}/next/#tools/variant-table?receipt=table`);
+    await page.getByText(/did not save a search index/).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Search saved variants" }).count(), 0);
+    await page.goto(`${url}/next/#tools/report?receipt=report`);
+    await page.getByRole("button", { name: /Evidence recorded/ }).waitFor();
+  }
+);
+
+test(
+  "#2009: Quality, Files, Extract and Lineage recipes share compact modes and read recorded outcomes",
+  {
+    timeout: 45_000,
+  },
+  async (t) => {
+    const { page, go, url } = await setup(t, {
+      "qc/contamination": { input: path, sites: enumField("100k", "10k") },
+      "bam/to-cram": { input: path, cram_version: enumField("3.0", "3.1") },
+      "bam/to-bam": { input: path },
+      "extract/mito-fasta": { input: path },
+      "extract/mito-vcf": { input: path },
+      "lineage/y-str": { input: path },
+      info: { input: path },
+    });
+    await go("contamination");
+    await chooseRadio(page, "10k");
+    const request = page.waitForRequest(
+      (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.sites === "10k"
+    );
+    await page.locator("#tool-field-input").fill("/allowed/reads.bam");
+    assert.equal((await request).postDataJSON().params.network, "off");
+    await go("convert-format");
+    await chooseRadio(page, "3.1");
+    await chooseRadio(page, "Make BAM");
+    await page.waitForURL(/op=bam%2Fto-bam/);
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("button", { name: "Make BAM", exact: true })
+      .waitFor();
+    assert.equal(await page.getByRole("radio", { name: "3.1" }).count(), 0);
+    await go("mtdna");
+    await chooseRadio(page, "Call mitochondrial variants");
+    await page.waitForURL(/op=extract%2Fmito-vcf/);
+
+    const outcomes = {
+      ystr: {
+        op: "lineage/y-str",
+        result: {
+          details: {
+            calls: [{ marker: "DYS393", value: 12, status: "called", support: 4, value_verified: false }],
+          },
+        },
+      },
+      chromosomes: {
+        op: "info",
+        result: {
+          details: {
+            chromosomes: [
+              { "Seq Name": "chr1", "Map ARD": "2", "# Segs Map": "4", "Breadth Coverage": "30%" },
+              { "Seq Name": "chr2", "Map ARD": "0", "# Segs Map": "0", "Breadth Coverage": "" },
+            ],
+          },
+        },
+      },
+    };
+    await page.route(/\/v1\/jobs\/(ystr|chromosomes)$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      return route.fulfill({ json: { id, status: "succeeded", ...outcomes[id] } });
+    });
+    await page.goto(`${url}/next/#tools/y-str?receipt=ystr`);
+    const marker = page.getByRole("row", { name: /DYS393/ });
+    await marker.getByText("Repeat convention not verified").waitFor();
+    await page.goto(`${url}/next/#tools/file-info?receipt=chromosomes`);
+    const chromosome = page.getByRole("row", { name: /chr2/ });
+    await chromosome.getByText("Not measured").waitFor();
+    assert.match(await chromosome.innerText(), /0×/);
+  }
+);

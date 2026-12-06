@@ -3,23 +3,190 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from typing import Any
 
+from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._ref_genomes import RefIndexParams
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.network_options import NETWORK_MODES
+from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+from wgsextract_cli.core.utils import UsageError
 
-from .operations import Operation, RequestError, is_network_path, params_from_json
+from .download_jobs import bind_destination, is_download
+from .operations import (
+    Operation,
+    PathGuard,
+    RequestError,
+    expand_paths,
+    is_network_path,
+    operations,
+    params_from_json,
+)
+from .preflight_sex import sex_diagnostic
+from .repair_hints import safe_ref_index_destination
+from .transport import Diagnostic, JobInputs
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
+# Main data inputs, not reference assets, output paths, or auxiliary options.
+_DISPLAY_INPUTS = {
+    *INPUT_NAMES,
+    "alignment",
+    "directory",
+    "father",
+    "gvcf",
+    "input2",
+    "mother",
+    "paths",
+    "r2",
+    "vcf_inputs",
+}
 
 
-def folder_key(folder: str) -> str:
+def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
+    operation = operations().get(op)
+    if operation is None:
+        return None
+    paths: dict[str, None] = {}
+    sample_selected = False
+    for field in operation.fields():
+        value = params.get(field.name)
+        if field.spec.sample_role == "input_selector" and value:
+            sample_selected = True
+        if field.name not in _DISPLAY_INPUTS or not field.spec.path:
+            continue
+        for path in value if isinstance(value, list) else (value,):
+            if (
+                isinstance(path, str)
+                and os.path.isabs(path)
+                and not is_network_path(path)
+            ):
+                paths[os.path.normpath(path)] = None
+    if paths:
+        return {"paths": list(paths), "sample_selected": sample_selected}
+    return None
+
+
+@dataclass(frozen=True)
+class Submission:
+    values: dict[str, Any]
+    params: Params
+    outdir: str
+    diagnostic: Diagnostic | None
+
+    def require_admissible(self) -> None:
+        if (issue := self.diagnostic) and issue["severity"] == "error":
+            raise RequestError(400, issue["code"], issue["message"])
+
+
+def prepare_submission(
+    op: Operation,
+    raw: object,
+    guard: PathGuard | None,
+    *,
+    allowed: list[str] | None,
+    network: str | None,
+    allow_large_download: bool,
+    rerun: bool,
+    default_outdir: str | None,
+) -> Submission:
+    """Resolve and check the same request for a job or an offline estimate."""
+    original = params_from_json(op, raw)
+    if guard is not None:
+        guard.check_request(original)
+    values = op.request_values(original)
+    if default_outdir and "outdir" in values and not values["outdir"]:
+        values["outdir"] = default_outdir
+    filled = with_config_defaults(params_from_json(op, values))
+    # Keep host defaults for execution without turning them into requested paths.
+    values = op.request_values(filled)
+    if guard is not None:
+        guard.check_request(params_from_json(op, values))
+    bound = bind_destination(filled) if op.kind != "query" else {}
+    values.update(bound)
+    ceiling = network or network_mode()
+    values["network"] = max(
+        ceiling, values.get("network") or ceiling, key=NETWORK_MODES.index
+    )
+    if allow_large_download and not (rerun and is_download(op.name, values)):
+        values["allow_large_download"] = True
+    values = expand_paths(op, values)
+    checked = params_from_json(op, values)
+    if guard is not None:
+        guard.check_effective_locations(checked)
+    elif bound and allowed is not None:
+        PathGuard(allowed).check_effective_locations(checked)
+    effective = with_config_defaults(checked)
+    require_output_folder(op, values, default_outdir)
+    try:
+        if guard is None:
+            effective.preflight()
+        else:
+            with read_scope.limited_to(guard.allows):
+                effective.preflight()
+    except UsageError as error:
+        raise RequestError(400, "usage", str(error)) from None
+    issue = sex_diagnostic(effective, guard) if guard is not None else None
+    if (
+        guard is not None
+        and isinstance(effective, RefIndexParams)
+        and effective.ref is not None
+        and effective.ref.is_file()
+        and not safe_ref_index_destination(effective.ref, guard, effective.aligner)
+    ):
+        issue = {
+            "code": "index_destination_unavailable",
+            "field": "ref",
+            "message": "Reference index files must be writable and must not replace links or nonstandard files.",
+            "severity": "error",
+            "path": str(effective.ref),
+        }
+    return Submission(
+        values,
+        effective,
+        output_folder(op, values, default_outdir),
+        issue,
+    )
+
+
+def require_uuid4(job_id: str) -> None:
+    if not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        job_id,
+    ):
+        raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
+
+
+def _canonical_folder(folder: str) -> str:
     folder = os.path.expanduser(folder)
     # Requests were checked, but never open a network path (see PathGuard).
     if not is_network_path(folder):
         folder = os.path.realpath(folder)
-    return os.path.normcase(folder)
+    return folder
+
+
+def folder_key(folder: str) -> str:
+    return os.path.normcase(_canonical_folder(folder))
+
+
+def folders_overlap(left: Collection[str], right: Collection[str]) -> bool:
+    return any(
+        a == b
+        or (
+            a
+            and b
+            and (
+                a.startswith(b.rstrip(os.sep) + os.sep)
+                or b.startswith(a.rstrip(os.sep) + os.sep)
+            )
+        )
+        for a in left
+        for b in right
+    )
 
 
 def beside_folder(op: Operation, params: Mapping[str, Any]) -> str:
@@ -70,8 +237,10 @@ def output_folder(
     if not folder and op.params.WRITES_BESIDE:
         folder = beside_folder(op, params)
     elif not folder:
-        folder = default_outdir or os.path.dirname(first_input(params))
-    return folder_key(folder) if folder else ""
+        if any(f.name == "outdir" for f in op.fields()):
+            folder = default_outdir
+        folder = folder or os.path.dirname(first_input(params))
+    return _canonical_folder(folder) if folder else ""
 
 
 def require_output_folder(
@@ -100,7 +269,7 @@ def write_folders(
     op: Operation, params: Mapping[str, Any], default_outdir: str | None
 ) -> frozenset[str]:
     """All folders the operation may write to, including beside its inputs."""
-    folders = {output_folder(op, params, default_outdir)}
+    folders = {os.path.normcase(output_folder(op, params, default_outdir))}
     try:
         typed_params = params_from_json(op, params)
     except RequestError:
@@ -124,4 +293,6 @@ def write_folders(
             and os.path.isdir(value)
         ):
             folders.add(folder_key(value))
-    return frozenset(folders)
+    # Omitted outdir isn't a common destination when the operation reports
+    # the folders it actually writes (such as an explicit reference library).
+    return frozenset(folders - {""} or folders)

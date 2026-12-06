@@ -1,0 +1,205 @@
+import { holdLocalWork } from "./local-work.ts";
+import type { WorkingCopyPolicy } from "../working-copies.ts";
+import type { FolderSetting, StoragePlacement } from "./folders.ts";
+
+export type Theme = "system" | "light" | "dark";
+export const bytesPerMiB = 1024 ** 2;
+export type Mode = "automatic" | "full" | "low" | "off";
+export type Network = {
+  consent: "pending" | "accepted" | "deferred";
+  mode: Mode;
+  detectedCost: "constrained" | "unconstrained" | "unknown";
+  allowUpdateChecks: boolean;
+};
+export type DesktopSettings = {
+  path: string;
+  target: string;
+  displayPath?: string;
+  values: Partial<Record<FolderSetting, string>> & {
+    atomic_outputs?: boolean;
+    keep_awake: boolean;
+    server_max_jobs?: number;
+    server_job_history_min_jobs?: number;
+    server_job_history_max_bytes?: number;
+    working_copies?: WorkingCopyPolicy;
+    working_copy_dir?: string;
+    working_copy_max_size?: number;
+    working_copy_idle_hours?: number;
+  };
+  jobHistoryLabels?: Record<string, string>;
+  workingCopyLabels?: Record<string, string>;
+  parityLabels?: Record<string, string>;
+  workspace: string;
+  workspaceLabel?: string;
+  workspaceFreeBytes?: number;
+  workspaceDefault?: string;
+  bundleWorkspace: string;
+  allowedRoots?: string[];
+  allowedRootLabels?: string[];
+  rootsRestartRequired?: boolean;
+  workspaceRevision?: string;
+  setupRevision?: number;
+  setupLabels?: Record<string, string>;
+  appVersion?: string;
+  hostName?: string;
+  remote?: boolean;
+  ui: "classic" | "next";
+  colorTheme?: Theme;
+  dismissedJobIDs?: string[];
+  network: Network;
+};
+
+export function desktopToken() {
+  return (
+    (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__ ??
+    document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ??
+    ""
+  );
+}
+
+function headers(revision?: string) {
+  return {
+    "content-type": "application/json",
+    "x-gfc-token": desktopToken(),
+    ...(revision !== undefined ? { "x-wgse-workspace-revision": revision } : {}),
+  };
+}
+
+export class DesktopResponseError extends Error {}
+
+async function post(path: string, body: object, signal?: AbortSignal, revision?: string) {
+  const response = await fetch(`/api/${path}`, {
+    method: "POST",
+    redirect: "error",
+    headers: headers(revision),
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+    if (typeof body?.error === "string" && body.error.trim()) throw new DesktopResponseError(body.error);
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return response;
+}
+
+export async function desktop<T>(path: string, body: object = {}, signal?: AbortSignal, revision?: string): Promise<T> {
+  return (await post(path, body, signal, revision)).json() as Promise<T>;
+}
+
+let uiWrite = Promise.resolve();
+
+export function saveUIPreference(ui: DesktopSettings["ui"]) {
+  const write = uiWrite.then(async () => {
+    await desktop("ui-preference", { ui });
+  });
+  uiWrite = write.catch(() => {});
+  return write;
+}
+
+export async function pickFolder(title: string, defaultPath?: string) {
+  const { cancelled, path } = await desktop<{ cancelled: boolean; path?: string }>("path/pick", {
+    kind: "directory",
+    title,
+    defaultPath,
+  });
+  return cancelled ? undefined : path;
+}
+
+export async function candidatePlacement(candidate: string, revision?: string) {
+  try {
+    const result = await desktop<{ placement: { candidate: StoragePlacement } }>(
+      "next/settings/storage",
+      { candidate },
+      AbortSignal.timeout(12_000),
+      revision
+    );
+    return result.placement.candidate;
+  } catch {
+    return undefined;
+  }
+}
+
+type MoveEvent =
+  | { type: "progress"; percent: number }
+  | { type: "error"; error: string }
+  | { type: "complete"; remainingSource?: string };
+
+export function moveWorkspace(
+  folder: string | null,
+  revision: string | undefined,
+  progress: (percent: number) => void,
+  setting?: { key: FolderSetting; expected: { path: string; target: string; value: string } }
+) {
+  return holdLocalWork(() => readWorkspaceMove(folder, revision, progress, setting));
+}
+
+async function readWorkspaceMove(
+  folder: string | null,
+  revision: string | undefined,
+  progress: (percent: number) => void,
+  setting?: { key: FolderSetting; expected: { path: string; target: string; value: string } }
+) {
+  const response = await post(
+    "workspace-location/move",
+    { folder, ...(setting && { controlID: "wgs_settings", ...setting }) },
+    undefined,
+    revision
+  );
+  if (!response.body) throw new Error("Missing workspace move status");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let result: Extract<MoveEvent, { type: "complete" }> | undefined;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as MoveEvent;
+        if (event.type === "progress") progress(event.percent);
+        if (event.type === "error") throw new DesktopResponseError(event.error);
+        if (event.type === "complete") result = event;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  if (!result) throw new Error("Missing workspace move status");
+  return result;
+}
+
+export const moveReceiptKey = "wgse-workspace-move-receipt";
+
+export function rememberMoveReceipt(remainingSource?: string) {
+  try {
+    sessionStorage.setItem(moveReceiptKey, remainingSource ?? "");
+    return true;
+  } catch {
+    return !remainingSource;
+  }
+}
+
+export type Tool = {
+  name: string;
+  group: "mandatory" | "optional";
+  status: "installed" | "missing" | "blocked" | "unavailable";
+  version?: string;
+  location?: string;
+  note?: string;
+  environment?: string;
+  canInstall?: boolean;
+  canUninstall?: boolean;
+  licenseAcceptanceRequired?: boolean;
+  license?: { name: string; terms: string; url: string };
+  provenance?: { summary: string; source: string; organization: string; license: string };
+  environmentTools?: string[];
+  downloadSize?: string;
+};
+export type Inventory =
+  | { status: "ok"; cliVersion?: string; tools: Tool[] }
+  | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };

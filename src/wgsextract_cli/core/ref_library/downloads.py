@@ -111,7 +111,11 @@ def resolve_github_release_asset_sha256(
         "User-Agent": "wgsextract-cli",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    github_token = os.environ.get("GITHUB_TOKEN")
+    github_token = (
+        os.environ.get("GITHUB_TOKEN")
+        if current().public_http_origins is None
+        else None
+    )
     if github_token:
         headers["Authorization"] = f"Bearer {github_token}"
 
@@ -651,6 +655,7 @@ def _urllib_download(
                         response,
                         f,
                         initial_size=initial_size,
+                        resource_size=served.size,
                         progress_callback=progress_callback,
                         progress_label=Path(dest).name,
                         cancel_event=cancel_event,

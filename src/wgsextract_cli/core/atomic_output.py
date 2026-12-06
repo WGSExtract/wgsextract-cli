@@ -16,11 +16,13 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
 
 _enabled: ContextVar[bool | None] = ContextVar("atomic_outputs", default=None)
 _publication_locks: ContextVar[contextlib.ExitStack | None] = ContextVar(
     "publication_locks", default=None
 )
+_INDEX_EXTENSIONS = {".bai", ".crai", ".fai", ".gzi"}
 
 
 @contextlib.contextmanager
@@ -224,7 +226,7 @@ def atomic_write(path: PathInput, data: bytes, *, new_mode: int = 0o600) -> None
 
 
 def publication_lock(
-    final: Path, *, checkpoint: Callable[[], None] | None = None
+    final: Path, *, checkpoint: Callable[[], None] | None = None, timeout: float = 30
 ) -> contextlib.AbstractContextManager[None]:
     """The lock cooperating publishers hold while they put a file at ``final``."""
     from wgsextract_cli.core.file_lock import exclusive_lock
@@ -232,7 +234,9 @@ def publication_lock(
     # Normalize case and Unicode for output directories on insensitive filesystems.
     name = unicodedata.normalize("NFC", final.name.casefold())
     key = hashlib.sha256(os.fsencode(name)).hexdigest()[:32]
-    return exclusive_lock(final.parent / f".wgse_publish-{key}", checkpoint=checkpoint)
+    return exclusive_lock(
+        final.parent / f".wgse_publish-{key}", timeout=timeout, checkpoint=checkpoint
+    )
 
 
 def publish_output_set(
@@ -272,6 +276,35 @@ def publish_output_set(
                 allow_empty,
                 retain_staged_on_error,
             )
+
+
+def publish_new_output_set(files: Mapping[Path, Path]) -> None:
+    """Publish siblings in order without ever replacing an existing path."""
+    from .temp_directory import link_new_file
+
+    ordered = list(files.items())
+    if not ordered:
+        return
+    primary = ordered[-1][1]
+    with contextlib.ExitStack() as local:
+        scope = _publication_locks.get()
+        (local if scope is None else scope).enter_context(publication_lock(primary))
+        published: list[tuple[Path, os.stat_result]] = []
+        try:
+            for staged, final in ordered:
+                identity = link_new_file(staged, final, locked=final != primary)
+                published.append((final, identity))
+        except BaseException:
+            for final, identity in reversed(published):
+                lock = (
+                    publication_lock(final)
+                    if final != primary
+                    else contextlib.nullcontext()
+                )
+                with lock, contextlib.suppress(FileNotFoundError):
+                    if os.path.samestat(final.lstat(), identity):
+                        final.unlink()
+            raise
 
 
 def _preserve_output_permissions(
@@ -335,6 +368,14 @@ def _publish_output_set(
         try:
             info = final.lstat()
         except FileNotFoundError:
+            if staged is not None and final.suffix in _INDEX_EXTENSIONS:
+                data = final.with_suffix("")
+                staged_data = sources.get(data)
+                if staged_data is not None and staged_data.is_file():
+                    mode_source = (
+                        data if preserve_permissions and data.is_file() else staged_data
+                    )
+                    apply_source_read_mode(staged, mode_source)
             continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
             raise WGSExtractError(

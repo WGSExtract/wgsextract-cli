@@ -13,11 +13,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
+from tests.htslib_helpers import needs_tools
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import (
@@ -32,8 +34,10 @@ from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
+from tests.test_realign import _old_alignment, _write_realign_reference
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 pytestmark = pytest.mark.shared_fake_data
@@ -78,6 +82,12 @@ def test_cancel_stops_running_jobs_and_drops_queued_ones(
     _, job = client.request("GET", f"/jobs/{running['id']}?wait=60")
     assert (job["status"], job["exit_code"]) == ("cancelled", 130)
     assert job["result"]["status"] == "cancelled"
+    events = client.events(running["id"])
+    assert events[-1]["status"] == "cancelled"
+    assert not any(
+        event.get("fraction_scope") == "job" and event.get("fraction") == 1
+        for event in events
+    )
     assert not psutil.pid_exists(tool_pid) or (
         psutil.Process(tool_pid).status() == psutil.STATUS_ZOMBIE
     )
@@ -104,6 +114,8 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
         _, listed = client.request("GET", "/jobs")
         statuses = {job["id"]: job["status"] for job in listed["jobs"]}
         assert statuses == {done["id"]: "succeeded", running["id"]: "interrupted"}
+        _, log = client.request("GET", f"/jobs/{running['id']}/log")
+        assert "Stopped because WGS Extract shut down or restarted" in log
         _, job = client.request("GET", f"/jobs/{done['id']}")
         assert job["result"]["metrics"]["sorted"] is True
 
@@ -124,10 +136,190 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
                 assert json.load(refused)["error"]["code"] == "bad_length"
         _, listed = client.request("GET", "/jobs")
         assert len(listed["jobs"]) == 2
+        status, refusal = client.request("POST", f"{path}?resume=1")
+        assert (status, refusal["error"]["code"]) == (409, "resume_unavailable")
         status, rerun = client.request("POST", f"/jobs/{running['id']}/rerun")
         assert status == 202 and rerun["id"] != running["id"]
+        assert rerun["rerun_of"] == running["id"]
         _, rerun = client.request("GET", f"/jobs/{rerun['id']}?wait=1")
         assert rerun["status"] == "running"
+        status, refusal = client.request("POST", f"/jobs/{rerun['id']}/rerun")
+        assert (status, refusal["error"]["code"]) == (409, "active_job")
+
+
+def test_2000_offline_rerun_checks_current_guards_and_preserves_original(
+    tmp_path, work
+):
+    with _serve(tmp_path, [work]) as client:
+        status, original = client.request(
+            "POST",
+            "/ops/example-genome/list?wait=15",
+            {"target_root": str(work), "network": "full"},
+        )
+        assert status == 200 and original["status"] == "succeeded"
+        path = f"/jobs/{original['id']}"
+        status, again = client.request("POST", f"{path}/rerun?offline=1&full=1")
+        assert status == 202 and again["rerun_of"] == original["id"]
+        assert again["params"]["network"] == "off"
+        _, original = client.request("GET", f"{path}?full=1")
+        assert original["params"]["network"] == "full"
+        _, done = client.request("GET", f"/jobs/{again['id']}?wait=15")
+        assert done["status"] == "succeeded"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    with _serve(tmp_path, [other]) as client:
+        _, saved = client.request("GET", f"/jobs/{again['id']}")
+        assert saved["rerun_of"] == original["id"]
+        status, refusal = client.request("POST", f"{path}/rerun?offline=1")
+        assert (status, refusal["error"]["code"]) == (403, "path_not_allowed")
+    # Older CLI versions can still read the attempt after a rollback.
+    saved_path = tmp_path / "state" / "jobs" / f"{again['id']}.json"
+    assert "rerun_of" not in json.loads(saved_path.read_text(encoding="utf-8"))
+
+
+@needs_tools("samtools")
+def test_2053_alternate_output_rechecks_folder_aliases_before_start(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path]
+) -> None:
+    bam, _ = fake_data
+    original = work / "original"
+    original.mkdir()
+    existing = original / "keep.txt"
+    existing.write_text("original data", encoding="utf-8")
+    interrupted = Job(
+        id="interrupted-sort",
+        op="bam/sort",
+        kind="job",
+        params={
+            "input": str(bam),
+            "outdir": str(original),
+            "network": "full",
+            "allow_large_download": True,
+            "threads": 1,
+        },
+        status="running",
+    )
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    save_record(saved, interrupted.record())
+    with _serve(tmp_path, [work, bam.parent]) as http:
+        route = f"/jobs/{interrupted.id}/alternate-output"
+        headers = {"X-WGSE-Job-ID": str(uuid4())}
+        body = {"outdir": f"{original}{os.sep}."}
+        for suffix in ("?check=1", ""):
+            status, refused = http.request(
+                "POST", route + suffix, body, headers=headers
+            )
+            assert (status, refused["error"]["code"]) == (409, "same_output_folder")
+
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        status, refused = http.request(
+            "POST", route, {"outdir": str(work / ".." / outside.name)}, headers=headers
+        )
+        assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+
+        alternate = work / "alternate"
+        alternate.mkdir()
+        alias = work / "selected"
+        try:
+            alias.symlink_to(alternate, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            status, estimate = http.request(
+                "POST", route + "?check=1", {"outdir": str(alias)}
+            )
+            assert status == 200 and estimate["ready"]
+            alias.unlink()
+            alias.symlink_to(original, target_is_directory=True)
+            status, refused = http.request(
+                "POST", route, {"outdir": str(alias)}, headers=headers
+            )
+            assert (status, refused["error"]["code"]) == (409, "same_output_folder")
+            alias.unlink()
+            alias.symlink_to(outside, target_is_directory=True)
+            status, refused = http.request(
+                "POST", route + "?check=1", {"outdir": str(alias)}
+            )
+            assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+
+        assert [row["id"] for row in http.request("GET", "/jobs")[1]["jobs"]] == [
+            interrupted.id
+        ]
+        body = {"outdir": str(alternate)}
+        status, accepted = http.request("POST", route, body, headers=headers)
+        assert status == 202 and accepted["id"] == headers["X-WGSE-Job-ID"]
+        assert accepted["rerun_of"] == interrupted.id
+        status, finished = http.request("GET", f"/jobs/{accepted['id']}?wait=30&full=1")
+        assert (status, finished["status"], finished["params"]["network"]) == (
+            200,
+            "succeeded",
+            "off",
+        )
+        assert not finished["params"]["allow_large_download"]
+        assert any(alternate.glob("*.bam"))
+        other = work / "another"
+        status, refused = http.request(
+            "POST", route, {"outdir": str(other)}, headers=headers
+        )
+        assert (status, refused["error"]["code"]) == (409, "job_id_in_use")
+        status, refused = http.request(
+            "POST", route, body, headers={"X-WGSE-Job-ID": str(uuid4())}
+        )
+        assert (status, refused["error"]["code"]) == (409, "output_folder_not_empty")
+        assert existing.read_text(encoding="utf-8") == "original data"
+        assert not other.exists()
+    with _serve(tmp_path, [work, bam.parent]) as http:
+        _, listing = http.request("GET", "/jobs?detail=1")
+        rows = {row["id"]: row for row in listing["jobs"]}
+        assert rows[interrupted.id]["status"] == "interrupted"
+        assert rows[accepted["id"]]["rerun_of"] == interrupted.id
+
+
+@needs_tools("bwa", "samtools")
+def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
+    data = tmp_path / "synthetic"
+    data.mkdir()
+    genome, ref = _write_realign_reference(data)
+    bam, _ = _old_alignment(data, genome, pairs=12)
+    params = {
+        "input": str(bam),
+        "ref": str(ref),
+        "outdir": str(work),
+        "aligner": "bwa",
+        "platform": "illumina",
+        "threads": 1,
+        "memory": "100M",
+        "no_preflight": True,
+        "native_aligners": "off",
+    }
+    with _serve(tmp_path, [work, data]) as client:
+        status, first = client.request("POST", "/ops/realign?wait=30", params)
+        assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
+    alignment = next(work.glob("*_aligned.bam"))
+    modified = alignment.stat().st_mtime_ns
+    interrupted = Job(
+        id="interrupted-realign",
+        op="realign",
+        kind="job",
+        params={**params, "restart": True, "force_steps": ["align"]},
+        status="running",
+    )
+    save_record(tmp_path / "state" / "jobs", interrupted.record())
+    with _serve(tmp_path, [work, data]) as client:
+        _, listing = client.request("GET", "/jobs?detail=1&status=interrupted")
+        (row,) = listing["jobs"]
+        assert row["id"] == interrupted.id and row["supports_step_resume"]
+        status, resumed = client.request(
+            "POST", f"/jobs/{interrupted.id}/rerun?resume=1&offline=1"
+        )
+        assert status == 202
+        _, done = client.request("GET", f"/jobs/{resumed['id']}?wait=30")
+        assert done["status"] == "succeeded", _job_logs(tmp_path)
+        assert done["rerun_of"] == interrupted.id
+        assert alignment.stat().st_mtime_ns == modified
 
 
 @pytest.mark.usefixtures("slow_coverage")
@@ -187,9 +379,26 @@ def test_1711_single_connection_server_supports_job_wait(tmp_path, work):
         assert status == 200 and job.get("status") == "succeeded", job
 
 
-def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
+@pytest.mark.parametrize("reference_removal", [False, True])
+def test_serve_command_publishes_its_address_and_cleans_up(
+    tmp_path: Path, work: Path, reference_removal: bool
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + ("[server]\nallow_reference_removal = true\n" if reference_removal else ""),
+        encoding="utf-8",
+    )
     proc = subprocess.Popen(
-        [*get_cli_command(), "serve", "--allow", str(work), "--ready-json"],
+        [
+            *get_cli_command(),
+            "--config",
+            str(config),
+            "serve",
+            "--allow",
+            str(work),
+            "--ready-json",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -210,11 +419,58 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
         assert proc.stdout is not None
         assert json.loads(proc.stdout.readline()) == info
         assert info["client_job_ids"] is True
+        assert info.get("reference_removal", False) is reference_removal
+        assert info["concurrent_job_events"] is True
         if sys.platform != "win32":
             assert discovery.stat().st_mode & 0o777 == 0o600
         client = Client(info["url"].removesuffix("/v1"))
         status, index = client.request("GET", "", token=info["token"])
         assert status == 200 and str(work.resolve()) in index["allowed_paths"]
+        genomes = work / "genomes"
+        genomes.mkdir()
+        fasta = genomes / "hs38.fa.gz"
+        fasta.write_bytes(b"reference")
+        status, listed = client.request(
+            "POST",
+            "/ops/ref/library-list?wait=30",
+            {"ref": str(work)},
+            token=info["token"],
+        )
+        assert (status, listed["status"]) == (200, "succeeded"), listed
+        expected = next(
+            row["removal_token"]
+            for row in listed["result"]["details"]["genomes"]
+            if row["code"] == "hs38"
+        )
+        removal = {"ref": str(work), "genome": "hs38"}
+        if reference_removal:
+            status, refused = client.request(
+                "POST",
+                "/ops/ref/library-delete",
+                removal,
+                token=info["token"],
+            )
+            assert (status, refused["error"]["code"]) == (400, "usage")
+            assert fasta.is_file()
+        status, result = client.request(
+            "POST",
+            "/ops/ref/library-delete?wait=30",
+            {**removal, "expected": expected},
+            token=info["token"],
+        )
+        if reference_removal:
+            assert (status, result["status"]) == (200, "succeeded"), result
+            assert not fasta.exists()
+        else:
+            assert (status, result["error"]["code"]) == (403, "destructive")
+            assert fasta.is_file()
+        status, result = client.request(
+            "POST",
+            "/ops/bam/unindex",
+            {"input": str(work / "sample.bam")},
+            token=info["token"],
+        )
+        assert (status, result["error"]["code"]) == (403, "destructive")
     finally:
         proc.send_signal(signal.SIGINT if sys.platform != "win32" else signal.SIGTERM)
         proc.wait(30)

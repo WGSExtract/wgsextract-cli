@@ -1,0 +1,118 @@
+import type { GenomeFile, Person } from "../library.ts";
+import { catalog } from "../tools/catalog.ts";
+import { message } from "../locale.ts";
+import { text } from "../strings.ts";
+import type { Job, Progress, ProgressUpdate } from "./api.ts";
+
+const taskNames: Record<string, () => string> = {
+  align: () => text.alignJob,
+  realign: () => text.realignJob,
+  microarray: () => text.makeDna,
+  "bam/sort": () => message("next.jobs.task.sort"),
+  "bam/index": () => message("next.jobs.task.index"),
+  "vcf/bgzf": () => message("next.data.catalog.compress-vcf-with-bgzf"),
+  "ref/library": () => message("next.jobs.task.downloadData"),
+  "example-genome/download": () => message("next.jobs.task.downloadExample"),
+};
+const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
+
+export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
+  if (job.op === "realign" && person) return message("next.jobs.task.realignPerson", { person });
+  if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
+  if (job.reference_download) {
+    const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
+    return person ? message("next.jobs.task.forPerson", { task, person }) : task;
+  }
+  const task = (Object.hasOwn(taskNames, job.op) ? taskNames[job.op]() : toolFor(job.op)?.label) ?? job.op;
+  return person ? message("next.jobs.task.forPerson", { task, person }) : task;
+}
+
+export function jobOwners(people: readonly Person[], includeProvisional = true, inventory: readonly GenomeFile[] = []) {
+  const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
+  const owners = new Map<string, Person | undefined>();
+  const outputs = new Map(inventory.map((file) => [file.id, file]));
+
+  function rememberOwner(job: string, person: Person) {
+    if (!owners.has(job)) owners.set(job, person);
+    else if (owners.get(job)?.id !== person.id) owners.set(job, undefined);
+  }
+
+  for (const person of people) {
+    for (const file of person.files) {
+      outputs.set(file.id, file);
+      if (includeProvisional && file.active_job) rememberOwner(file.active_job, person);
+    }
+  }
+  for (const { id, job, status, source_ids, person_sources_complete } of outputs.values()) {
+    if (!job || person_sources_complete === false) continue;
+    const source = source_ids?.length
+      ? person_sources_complete
+        ? files.get(source_ids[0])
+        : undefined
+      : includeProvisional && status === "being_made"
+        ? files.get(id)
+        : undefined;
+    if (!source || source_ids?.some((sourceId) => files.get(sourceId)?.id !== source.id)) continue;
+    rememberOwner(job, source);
+  }
+  return owners;
+}
+
+export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
+export type ObservedStep = Step & { revision: number; sequence?: number };
+
+export function rememberStep(
+  steps: readonly ObservedStep[],
+  progress: ProgressUpdate | undefined,
+  revision: number
+): readonly ObservedStep[] {
+  if (!progress?.step || !progress.step_status) return steps;
+  const index = steps.findIndex(({ name }) => name === progress.step);
+  const previous = steps[index];
+  if (previous && previous.revision >= revision) return steps;
+  const sequence = previous?.sequence ?? progress.seq;
+  const step = { name: progress.step, status: progress.step_status, revision, sequence };
+  const next = index < 0 ? [...steps, step] : steps.map((entry, i) => (i === index ? step : entry));
+  if (sequence === undefined || previous?.sequence !== undefined) return next.slice(-50);
+
+  // Replay can give a snapshot-seeded step its first sequence number later.
+  // Leave steps with no sequence in their observed slots.
+  const sequenced = next
+    .flatMap((entry) => (entry.sequence === undefined ? [] : [{ entry, sequence: entry.sequence }]))
+    .sort((a, b) => a.sequence - b.sequence);
+  let slot = 0;
+  return next.map((entry) => (entry.sequence === undefined ? entry : sequenced[slot++].entry)).slice(-50);
+}
+
+export function numberReported(value?: number, minimum = 0): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= minimum;
+}
+
+export function stageLabel(stage: string) {
+  if (stage === "Compress variants") return message("next.data.run.vcf-bgzf.action");
+  if (stage === "Index variants") return message("next.data.run.vcf-index.action");
+  if (stage === "tool") return message("next.jobs.working");
+  if (!stage.startsWith("tool:")) return stage;
+  const tool = stage.slice("tool:".length);
+  return tool ? message("next.jobs.runningTool", { tool }) : message("next.jobs.working");
+}
+
+export function toolHref(op: string) {
+  const tool = toolFor(op);
+  return tool ? `#tools/${tool.slug}?op=${encodeURIComponent(op)}` : undefined;
+}
+
+export function recoveryLink(code?: string, repair?: string) {
+  if (code === "path_not_allowed") return { href: "#settings", label: message("next.jobs.failure.allowedFolders") };
+  if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {
+    return { href: "#library", label: message("next.jobs.failure.openLibrary") };
+  }
+  if (code === "reference_missing" || code === "reference_mismatch" || code === "vep_cache_missing") {
+    return { href: "#references", label: message("next.settings.reviewReferences") };
+  }
+  if (code === "missing_dependency") return { href: "#settings/tools", label: message("next.settings.reviewTools") };
+  const href = repair && toolHref(repair);
+  if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
+    return { href, label: message("next.jobs.failure.indexRepair") };
+  }
+}

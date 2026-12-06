@@ -3,7 +3,7 @@ import { DataSourceProcessError } from "./action-runner.js";
 import { errorMessage, HttpError } from "./errors.js";
 import { json, notFound } from "./http.js";
 import { requireNetworkChoice } from "./network-settings.js";
-import { applySecurityHeaders, guardRequest } from "./request-guard.js";
+import { applySecurityHeaders, guardRequest, isJobServerBridgePath, requireLocalDesktopRequest } from "./request-guard.js";
 import { ResultPaths } from "./result-paths.js";
 import { actionRoutes } from "./routes/actions.js";
 import { assetRoutes } from "./routes/assets.js";
@@ -11,6 +11,14 @@ import { bundleRoutes, serveBundleInfo } from "./routes/bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./routes/context.js";
 import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
+import { serveJobServerBridge } from "./routes/job-server.js";
+import { nextReferenceRoutes } from "./routes/next-references.js";
+import { nextFullLog, serveNextJobs } from "./routes/next-jobs.js";
+import { hasFileNavigationGrant, isNextFilesPath, serveNextFiles } from "./routes/next-files.js";
+import { nextProblemReportRoutes } from "./routes/next-problem-report.js";
+import { nextSettingsRoutes } from "./routes/next-settings.js";
+import { nextSetupRoutes } from "./routes/next-setup.js";
+import { nextStorageRoutes } from "./routes/next-storage.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -21,11 +29,18 @@ const networkChoiceRoutes = new Set([
     "/api/gene/prerequisites/install/stream", "/api/prerequisites/install/stream",
     "/api/run/stream", "/api/datasource", "/api/precheck",
 ]);
-const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open"]);
+const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
+    "/api/next/docs/link", "/api/next/problem-report/open"]);
+const nativeRoutes = new Set([
+    "/api/open-bundle-workspace", "/api/path/pick", "/api/result/open",
+    "/api/config/save", "/api/next/settings/allowed-roots", "/api/workspace-location/move",
+]);
 
 const independentlyGuardedRoutes = new Set([
     "/api/workspace-location/move", "/api/setup/stream", "/api/uninstall/stream",
-    "/api/path/pick", "/api/shutdown", "/api/run/stop", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
+    "/api/next/settings", "/api/next/settings/save", "/api/next/settings/allowed-roots",
+    "/api/path/pick", "/api/shutdown", "/api/run/stop", "/api/run/detach", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
+    "/api/ui-preference",
 ]);
 
 export function createRequestHandler(context: RequestHandlerContext) {
@@ -41,14 +56,36 @@ export function createRequestHandler(context: RequestHandlerContext) {
         ...bundleRoutes(context),
         ...workspaceRoutes(context),
         ...settingsRoutes(context),
+        ...nextReferenceRoutes(context),
+        ...nextSettingsRoutes(context),
+        ...nextSetupRoutes(context),
+        ...nextStorageRoutes(context),
+        ...nextProblemReportRoutes(context),
     };
     return async (request: IncomingMessage, response: ServerResponse) => {
         applySecurityHeaders(response);
+        let jobServerRequest = false;
         try {
             const url = new URL(request.url ?? "/", "http://localhost");
-            guardRequest(request, url.pathname, { apiToken: context.apiToken, hostnames: context.hostnames ?? [] });
+            jobServerRequest = isJobServerBridgePath(url.pathname);
+            guardRequest(request, url.pathname, {
+                apiToken: context.apiToken, hostnames: context.hostnames ?? [],
+                allowNavigation: () => hasFileNavigationGrant(request, url.pathname, context),
+            });
+            if (isNextFilesPath(url.pathname)) {
+                await serveNextFiles(request, response, url, context);
+                return;
+            }
+            if (jobServerRequest) {
+                await serveJobServerBridge(request, response, url, context);
+                return;
+            }
             const method = request.method ?? "GET";
             const headOnly = method === "HEAD";
+            if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/") || nextFullLog.test(url.pathname)) {
+                await serveNextJobs(request, response, url, context);
+                return;
+            }
             if (url.pathname.startsWith("/viewer-remote-data/")) {
                 await viewer.serveRemoteData(request, response, url.pathname);
                 return;
@@ -66,6 +103,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
             }
             const postRoute = postRoutes[url.pathname];
             if (method === "POST" && postRoute) {
+                if (nativeRoutes.has(url.pathname)) requireLocalDesktopRequest(request);
                 if (networkChoiceRoutes.has(url.pathname)) await requireNetworkChoice();
                 if (externalNetworkRoutes.has(url.pathname)) await requireNetworkChoice("external");
                 if (independentlyGuardedRoutes.has(url.pathname)) {
@@ -87,10 +125,18 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 }
                 return;
             }
+            const status = error instanceof HttpError ? error.status : 500;
+            if (jobServerRequest) {
+                const code = error instanceof HttpError ? error.code : undefined;
+                json(response, { error: { code: code ?? "bridge_request_failed",
+                    message: error instanceof HttpError ? error.message : "The desktop job-server request failed." } }, status);
+                return;
+            }
             json(response, {
                 error: errorMessage(error),
+                ...(error instanceof HttpError && error.code ? { code: error.code } : {}),
                 ...(error instanceof DataSourceProcessError ? { dataSourceError: error.diagnostic } : {}),
-            }, error instanceof HttpError ? error.status : 500);
+            }, status);
         }
     };
 }

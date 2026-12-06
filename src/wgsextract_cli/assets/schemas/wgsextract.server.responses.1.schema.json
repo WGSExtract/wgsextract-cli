@@ -28,6 +28,424 @@
         "error"
       ]
     },
+    "OfflineRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "offline"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "DownloadRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "public-download"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "download_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "plan",
+        "origins",
+        "files",
+        "folders",
+        "download_bytes"
+      ]
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "architecture": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logical_cpus": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gpu": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "architecture",
+        "logical_cpus",
+        "memory_bytes",
+        "gpu"
+      ]
+    },
+    "RepairTarget": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "bam/index",
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "op",
+        "path",
+        "params"
+      ]
+    },
+    "RepairHint": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "bam/index",
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        "requires_consent": {
+          "const": true
+        }
+      },
+      "required": [
+        "op",
+        "path",
+        "params"
+      ]
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "repair_op": {
+          "enum": [
+            "bam/index",
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
+          ]
+        },
+        "repair": {
+          "$ref": "#/$defs/RepairHint"
+        },
+        "path": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "field",
+        "severity",
+        "message"
+      ]
+    },
+    "DiskEstimate": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "estimated_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "available_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "components": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "paths",
+        "estimated_bytes",
+        "available_bytes",
+        "components"
+      ]
+    },
+    "Estimate": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "working_copy_mode": {
+          "type": "string"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "memory_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "temp_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "download_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncertainty": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "disk": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DiskEstimate"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "threads": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wall_time_class": {
+          "anyOf": [
+            {
+              "enum": [
+                "under_hour",
+                "one_to_four_hours",
+                "over_four_hours"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "disk",
+              "memory_bytes",
+              "output_bytes",
+              "temp_bytes",
+              "download_bytes",
+              "threads",
+              "wall_time_class"
+            ]
+          }
+        }
+      },
+      "required": [
+        "ready",
+        "params",
+        "working_copy_mode",
+        "diagnostics",
+        "steps",
+        "memory_bytes",
+        "output_bytes",
+        "temp_bytes",
+        "download_bytes",
+        "uncertainty",
+        "disk",
+        "threads",
+        "wall_time_class",
+        "unknown"
+      ]
+    },
     "Health": {
       "type": "object",
       "properties": {
@@ -42,6 +460,731 @@
         "ok",
         "version"
       ]
+    },
+    "LibraryReadiness": {
+      "type": "object",
+      "properties": {
+        "repairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepairHint"
+          }
+        },
+        "index": {
+          "enum": [
+            "present",
+            "missing"
+          ]
+        },
+        "index_blocker": {
+          "type": "string"
+        },
+        "variant_problem": {
+          "type": "string"
+        },
+        "variant_check_pending": {
+          "type": "boolean"
+        },
+        "plain_vcf": {
+          "type": "boolean"
+        },
+        "quick_compress": {
+          "type": "boolean"
+        },
+        "possible_source_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "coordinate_sorted": {
+          "type": "boolean"
+        },
+        "catalog_reference": {
+          "enum": [
+            "installed",
+            "unindexed",
+            "incomplete",
+            "missing"
+          ]
+        },
+        "reference_download_bytes": {
+          "type": "integer"
+        }
+      }
+    },
+    "LibrarySelection": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "file_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "file_version"
+      ]
+    },
+    "LibrarySex": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "confidence": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "declared": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "method",
+        "confidence",
+        "declared"
+      ]
+    },
+    "CoverageChromosome": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "breadth_pct": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "CoverageSummary": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "whole_file",
+            "region",
+            "targets"
+          ]
+        },
+        "sampled": {
+          "type": "boolean"
+        },
+        "chromosomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageChromosome"
+          }
+        },
+        "region": {
+          "type": "string"
+        },
+        "depth_method": {
+          "enum": [
+            "read_counts",
+            "sampled_windows"
+          ]
+        },
+        "breadth_method": {
+          "enum": [
+            "exact",
+            "sampled_windows"
+          ]
+        },
+        "n_gaps_excluded": {
+          "type": "boolean"
+        },
+        "mean_depth": {
+          "type": "number"
+        },
+        "mapped_pct": {
+          "type": "number"
+        },
+        "read_length": {
+          "type": "number"
+        },
+        "paired": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "job_id",
+        "scope",
+        "sampled",
+        "chromosomes"
+      ]
+    },
+    "CoverageBandRow": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fractions": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "fractions"
+      ]
+    },
+    "CoverageBands": {
+      "type": "object",
+      "properties": {
+        "n_gaps_excluded": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageBandRow"
+          }
+        }
+      },
+      "required": [
+        "n_gaps_excluded",
+        "rows"
+      ]
+    },
+    "CoverageOutcome": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/CoverageSummary"
+        },
+        "bands": {
+          "$ref": "#/$defs/CoverageBands"
+        },
+        "bands_unavailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "LibraryFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "BAM",
+            "CRAM",
+            "VCF",
+            "gVCF",
+            "FASTQ",
+            "RAW"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "ready",
+            "needs_fix"
+          ]
+        },
+        "generation": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "depth_estimated": {
+          "type": "boolean"
+        },
+        "coverage": {
+          "$ref": "#/$defs/CoverageSummary"
+        },
+        "sex": {
+          "type": "string"
+        },
+        "sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
+        },
+        "y_sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
+        },
+        "observed_sex": {
+          "$ref": "#/$defs/LibrarySex"
+        },
+        "sex_pending": {
+          "type": "boolean"
+        },
+        "sex_refreshing": {
+          "type": "boolean"
+        },
+        "caller": {
+          "type": "string"
+        },
+        "kit": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "readiness": {
+          "$ref": "#/$defs/LibraryReadiness"
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources_complete": {
+          "type": "boolean"
+        },
+        "person_sources_complete": {
+          "type": "boolean"
+        },
+        "result_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "selection": {
+          "$ref": "#/$defs/LibrarySelection"
+        },
+        "job": {
+          "type": "string"
+        },
+        "active_job": {
+          "type": "string"
+        },
+        "compressed_copy_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "size_bytes",
+        "status"
+      ]
+    },
+    "LibraryPerson": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "note": {
+          "type": "string"
+        },
+        "relationship": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "files"
+      ]
+    },
+    "Library": {
+      "type": "object",
+      "properties": {
+        "people": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryPerson"
+          }
+        },
+        "unassigned": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "unlisted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "people",
+        "unassigned",
+        "unlisted",
+        "truncated",
+        "version"
+      ]
+    },
+    "LibraryDisk": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "free_bytes": {
+          "type": "integer"
+        },
+        "total_bytes": {
+          "type": "integer"
+        },
+        "reserved_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "known_reserved_bytes": {
+          "type": "integer"
+        },
+        "unestimated_jobs": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "free_bytes",
+        "total_bytes",
+        "reserved_bytes",
+        "known_reserved_bytes",
+        "unestimated_jobs"
+      ]
+    },
+    "LibraryDisks": {
+      "type": "object",
+      "properties": {
+        "disks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryDisk"
+          }
+        }
+      },
+      "required": [
+        "disks"
+      ]
+    },
+    "BrowseEntry": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "BAM",
+                "CRAM",
+                "VCF",
+                "gVCF",
+                "FASTQ",
+                "RAW"
+              ]
+            },
+            {
+              "const": "directory"
+            }
+          ]
+        },
+        "file_version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "name",
+        "kind"
+      ]
+    },
+    "LibraryBrowse": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BrowseEntry"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "truncated"
+      ]
+    },
+    "LibraryRegistrationIds": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person_id",
+        "file_id"
+      ]
+    },
+    "LibraryRegistration": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "person_id",
+        "file_id"
+      ]
+    },
+    "LibrarySuggestionEvidence": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "confidence": {
+          "const": "strong_similarity"
+        },
+        "shared_sites": {
+          "type": "integer"
+        },
+        "chromosomes": {
+          "type": "integer"
+        },
+        "relatedness": {
+          "type": "number"
+        },
+        "opposing_genotypes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "person_id",
+        "confidence",
+        "shared_sites",
+        "chromosomes",
+        "relatedness",
+        "opposing_genotypes"
+      ]
+    },
+    "LibrarySuggestion": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "match",
+            "ambiguous",
+            "no_match",
+            "insufficient_data"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "unsupported_format",
+                "panel_unavailable",
+                "size_limit",
+                "time_limit",
+                "cancelled"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compared": {
+          "type": "integer"
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibrarySuggestionEvidence"
+          }
+        },
+        "incomplete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "reason",
+        "compared",
+        "matches",
+        "incomplete"
+      ]
+    },
+    "LibraryRevision": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "LibraryPersonUpdate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^.{1,120}$"
+        },
+        "note": {
+          "type": "string",
+          "pattern": "^.{0,500}$"
+        },
+        "relationship": {
+          "type": "string",
+          "pattern": "^.{0,60}$"
+        }
+      },
+      "required": [
+        "version",
+        "name",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryConfirmation": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        }
+      },
+      "required": [
+        "version",
+        "confirmed"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryVisibility": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        },
+        "listed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "confirmed",
+        "listed"
+      ],
+      "additionalProperties": false
     },
     "Index": {
       "type": "object",
@@ -152,6 +1295,9 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "destructive_allowed": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -203,6 +1349,9 @@
         "finished": {
           "type": "string",
           "format": "date-time"
+        },
+        "lane": {
+          "const": "download"
         }
       },
       "required": [
@@ -313,6 +1462,21 @@
         "removed"
       ]
     },
+    "WorkingCopyUsage": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "idle_hours": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "bytes",
+        "idle_hours"
+      ]
+    },
     "JobProgress": {
       "type": "object",
       "properties": {
@@ -324,6 +1488,36 @@
         },
         "fraction": {
           "type": "number"
+        },
+        "fraction_scope": {
+          "enum": [
+            "job",
+            "step"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "step_status": {
+          "enum": [
+            "planned",
+            "running",
+            "skipped",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "eta_s": {
+          "type": "number"
+        },
+        "working_copy": {
+          "$ref": "#/$defs/WorkingCopyUsage"
         }
       }
     },
@@ -338,6 +1532,36 @@
         },
         "fraction": {
           "type": "number"
+        },
+        "fraction_scope": {
+          "enum": [
+            "job",
+            "step"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "step_status": {
+          "enum": [
+            "planned",
+            "running",
+            "skipped",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "eta_s": {
+          "type": "number"
+        },
+        "working_copy": {
+          "$ref": "#/$defs/WorkingCopyUsage"
         },
         "seq": {
           "type": "integer"
@@ -394,8 +1618,277 @@
               "type": "null"
             }
           ]
+        },
+        "repair_op": {
+          "enum": [
+            "bam/index",
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
+          ]
+        },
+        "repair": {
+          "$ref": "#/$defs/RepairHint"
         }
       }
+    },
+    "ReferenceDownload": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "library": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "library"
+      ]
+    },
+    "JobInputs": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sample_selected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "paths",
+        "sample_selected"
+      ]
+    },
+    "JobQueue": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "integer"
+        },
+        "reason": {
+          "enum": [
+            "analysis_slot",
+            "download_slot",
+            "output_folder",
+            "batch_pending",
+            "stopping"
+          ]
+        },
+        "blocking_job": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "reason"
+      ]
+    },
+    "JobOrigin": {
+      "type": "object",
+      "properties": {
+        "surface": {
+          "enum": [
+            "tools",
+            "person",
+            "library",
+            "guided",
+            "references",
+            "batch",
+            "api",
+            "automatic"
+          ]
+        },
+        "people": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "position": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "surface"
+      ]
+    },
+    "FailureAdvice": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "enum": [
+            "missing_tool",
+            "reference_missing",
+            "reference_mismatch",
+            "input_unreadable",
+            "no_y_markers",
+            "disk_full",
+            "memory",
+            "killed",
+            "interrupted",
+            "public_data",
+            "offline"
+          ]
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "JobDetail": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ]
+        },
+        "created": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "enum": [
+            "query",
+            "job"
+          ]
+        },
+        "supports_step_resume": {
+          "type": "boolean"
+        },
+        "output_count": {
+          "type": "integer"
+        },
+        "warning_count": {
+          "type": "integer"
+        },
+        "lane": {
+          "const": "download"
+        },
+        "started": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cancel_requested": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "progress": {
+          "$ref": "#/$defs/JobProgress"
+        },
+        "error": {
+          "$ref": "#/$defs/JobError"
+        },
+        "rerun_of": {
+          "type": "string"
+        },
+        "reference_download": {
+          "$ref": "#/$defs/ReferenceDownload"
+        },
+        "inputs": {
+          "$ref": "#/$defs/JobInputs"
+        },
+        "batch_member": {
+          "const": true
+        },
+        "queue": {
+          "$ref": "#/$defs/JobQueue"
+        },
+        "origin": {
+          "$ref": "#/$defs/JobOrigin"
+        },
+        "failure": {
+          "$ref": "#/$defs/FailureAdvice"
+        },
+        "review_download": {
+          "const": true
+        },
+        "analysis_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "op",
+        "status",
+        "created",
+        "kind",
+        "supports_step_resume",
+        "output_count",
+        "warning_count"
+      ]
+    },
+    "DetailedJobs": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobDetail"
+          }
+        }
+      },
+      "required": [
+        "jobs"
+      ]
+    },
+    "JobInvocation": {
+      "type": "object",
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "shell": {
+          "enum": [
+            "posix",
+            "powershell"
+          ]
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "argv",
+        "shell",
+        "command"
+      ]
     },
     "Job": {
       "type": "object",
@@ -426,6 +1919,9 @@
             "job"
           ]
         },
+        "lane": {
+          "const": "download"
+        },
         "started": {
           "type": "string",
           "format": "date-time"
@@ -443,6 +1939,9 @@
         "progress": {
           "$ref": "#/$defs/JobProgress"
         },
+        "working_copy": {
+          "$ref": "#/$defs/WorkingCopyUsage"
+        },
         "result": {
           "type": "object",
           "additionalProperties": {}
@@ -454,6 +1953,33 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "y_sex_override": {
+          "const": true
+        },
+        "rerun_of": {
+          "type": "string"
+        },
+        "invocation": {
+          "$ref": "#/$defs/JobInvocation"
+        },
+        "inputs": {
+          "$ref": "#/$defs/JobInputs"
+        },
+        "batch_member": {
+          "const": true
+        },
+        "queue": {
+          "$ref": "#/$defs/JobQueue"
+        },
+        "origin": {
+          "$ref": "#/$defs/JobOrigin"
+        },
+        "failure": {
+          "$ref": "#/$defs/FailureAdvice"
+        },
+        "review_download": {
+          "const": true
         }
       },
       "required": [

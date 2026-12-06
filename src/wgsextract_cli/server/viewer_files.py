@@ -32,7 +32,9 @@ def safe_viewer_reads() -> bool:
 
 
 @contextmanager
-def open_viewer_file(value: str, guard: PathGuard) -> Iterator[BinaryIO]:
+def open_viewer_file(
+    value: str, guard: PathGuard, *, share_write: bool = False
+) -> Iterator[BinaryIO]:
     if not safe_viewer_reads():
         raise RequestError(
             503,
@@ -42,7 +44,7 @@ def open_viewer_file(value: str, guard: PathGuard) -> Iterator[BinaryIO]:
     if "\0" in value or ".." in re.split(r"[\\/]", value):
         raise RequestError(403, "path_not_allowed", "Viewer traversal is refused.")
     if sys.platform == "win32":
-        opener = _open_windows_viewer(value, guard)
+        opener = _open_windows_viewer(value, guard, share_write=share_write)
     else:
         opener = _open_posix_viewer(value, guard)
     with opener as file:
@@ -52,7 +54,9 @@ def open_viewer_file(value: str, guard: PathGuard) -> Iterator[BinaryIO]:
 if sys.platform == "win32":
 
     @contextmanager
-    def _open_windows_viewer(value: str, guard: PathGuard) -> Iterator[BinaryIO]:
+    def _open_windows_viewer(
+        value: str, guard: PathGuard, *, share_write: bool
+    ) -> Iterator[BinaryIO]:
         expanded = os.path.expanduser(value)
         if is_network_path(value) or is_network_path(expanded):
             raise RequestError(
@@ -80,7 +84,9 @@ if sys.platform == "win32":
         with ExitStack() as stack:
             try:
                 file = stack.enter_context(
-                    open_windows_viewer(root, path.relative_to(root).parts)
+                    open_windows_viewer(
+                        root, path.relative_to(root).parts, share_write=share_write
+                    )
                 )
             except FileNotFoundError:
                 raise RequestError(
@@ -167,11 +173,15 @@ def _open_posix_viewer(value: str, guard: PathGuard) -> Iterator[BinaryIO]:
 
 
 def byte_range(
-    header: str | None, size: int, *, bodyless: bool = False
+    header: str | None, size: int, *, bodyless: bool = False, unlimited: bool = False
 ) -> tuple[int, int, bool] | None:
     """Bound ranged bodies; a HEAD can report a file or range of any size."""
     if not header:
-        return (0, size - 1, False) if bodyless or size <= MAX_FALLBACK_BYTES else None
+        return (
+            (0, size - 1, False)
+            if bodyless or unlimited or size <= MAX_FALLBACK_BYTES
+            else None
+        )
     match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", header)
     if not match or not any(match.groups()) or size == 0:
         return None
@@ -184,6 +194,10 @@ def byte_range(
     )
     explicit = first is not None and last is not None
     maximum = MAX_CLOSED_RANGE_BYTES if explicit else MAX_FALLBACK_BYTES
-    if start > end or start >= size or (not bodyless and end - start + 1 > maximum):
+    if (
+        start > end
+        or start >= size
+        or (not (bodyless or unlimited) and end - start + 1 > maximum)
+    ):
         return None
     return start, end, True

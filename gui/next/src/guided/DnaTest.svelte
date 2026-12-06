@@ -1,0 +1,404 @@
+<script lang="ts">
+  import { message } from "../locale.ts";
+  import { text } from "../strings.ts";
+  import { untrack } from "svelte";
+  import { watchJob, type Person } from "../library.ts";
+  import { fileIssue } from "../routes/library/model.ts";
+  import SourceField from "./SourceField.svelte";
+  import Segmented from "../components/Segmented.svelte";
+  import EstimateSummary from "./EstimateSummary.svelte";
+  import Preflight from "./Preflight.svelte";
+  import { usePreflight } from "./preflight.svelte.ts";
+  import { JobRequestError, type JobsApi } from "../jobs/api.ts";
+  import { newJobId } from "../tools/api.ts";
+  import {
+    acceptsDna,
+    chips,
+    defaultDnaOptions,
+    destinations,
+    dnaRequest,
+    dnaSourcePath,
+    isVcf,
+    type DnaAttempt,
+    type DnaExportOptions,
+    type DnaSubmission,
+  } from "./dna-test.ts";
+  import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
+  import "./guided.css";
+
+  let {
+    person,
+    formKey,
+    sources,
+    submissions,
+    api,
+    demo,
+  }: {
+    person?: Person;
+    formKey: string;
+    sources: Map<string, string>;
+    submissions: Map<string, DnaSubmission>;
+    api: JobsApi;
+    demo: boolean;
+  } = $props();
+  const initialInput = untrack(() => sources.get(formKey) ?? "");
+  let input = $state(initialInput);
+  let options = $state<DnaExportOptions>(untrack(() => savedOptions(initialInput) ?? defaultDnaOptions));
+  let available = $state<"checking" | "ready" | "missing" | "error">("checking");
+  let checking = $state(0);
+  const title = $derived(person ? message("next.guided.dna.personTitle", { person: person.name }) : text.dnaTest);
+  const selectableFiles = $derived(
+    person?.files
+      .flatMap((file) => {
+        const path = dnaSourcePath(file);
+        return path && file.status === "ready" && localPath(path) && acceptsDna(path) ? [{ ...file, path }] : [];
+      })
+      .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
+  );
+  const sourcePerson = $derived(person && { ...person, files: selectableFiles });
+  const params = $derived(
+    person && !selectableFiles.some((file) => file.path === input) ? undefined : dnaRequest({ input, ...options })
+  );
+  const submission = $derived(submissions.get(input.trim()));
+  const locked = $derived(submission !== undefined && submission.state !== "rejected");
+  const preflight = usePreflight(
+    () => "microarray",
+    () => (available === "ready" && !locked ? params : undefined)
+  );
+  const outputFormats = $derived(
+    destinations
+      .filter((item) => options.selected.includes(item.key))
+      .map((item) =>
+        item.key === "myheritage" ? (chips.find((value) => value.value === options.chip)?.name ?? item.name) : item.name
+      )
+  );
+  const addsCombined = $derived(outputFormats.length > 0 && !options.selected.includes("all"));
+  const fileCount = $derived(outputFormats.length + Number(addsCombined));
+  const chipOptions = chips.map(({ value, name }) => ({ value, label: name.replace("MyHeritage: ", "") }));
+
+  function savedOptions(path: string) {
+    const saved = submissions.get(path.trim())?.options;
+    return saved && { ...saved, selected: [...saved.selected] };
+  }
+
+  function setInput(path: string) {
+    if (path === input) return;
+    input = path;
+    sources.set(formKey, path);
+    options = savedOptions(path) ?? { ...options, sample: "", reference: "" };
+  }
+
+  $effect(() => {
+    const files = selectableFiles;
+    untrack(() => {
+      if (person && !files.some((file) => file.path === input)) setInput(files[0]?.path ?? "");
+    });
+  });
+
+  $effect(() => {
+    const source = input.trim();
+    const job = submission;
+    if (job?.state !== "submitted" || job.terminal) return;
+    return watchJob(
+      job.id,
+      () => {},
+      (terminal) => {
+        if (submissions.get(source) === job) submissions.set(source, { ...job, terminal });
+      }
+    );
+  });
+
+  $effect(() => {
+    if (checking >= 0) {
+      const controller = new AbortController();
+      available = "checking";
+      void offersOperation("microarray", controller.signal)
+        .then((offered) => {
+          if (!controller.signal.aborted) available = offered ? "ready" : "missing";
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) available = "error";
+        });
+      return () => controller.abort();
+    }
+  });
+
+  function run(event: SubmitEvent) {
+    event.preventDefault();
+    if (available !== "ready" || !params || locked || !preflight.ready) return;
+    void submit(input.trim(), { id: newJobId(), options: $state.snapshot(options), params });
+  }
+
+  async function submit(source: string, attempt: DnaAttempt, retry = false) {
+    submissions.set(source, { ...attempt, state: "pending" });
+    try {
+      const id = await startOperation("microarray", attempt.params, demo ? undefined : attempt.id, {
+        surface: "guided",
+        people: person ? [person.name] : undefined,
+      });
+      if (!demo && id !== attempt.id) throw new Error("Unexpected job ID");
+      submissions.set(source, { state: "submitted", id, options: attempt.options });
+    } catch (cause) {
+      submissions.set(
+        source,
+        retry || !(cause instanceof RequestError) || cause.status >= 500 || cause.code === "job_id_in_use"
+          ? { ...attempt, state: "uncertain" }
+          : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed", options: attempt.options }
+      );
+    }
+  }
+
+  async function findSubmission() {
+    const attempt = submission;
+    if (attempt?.state !== "uncertain") return;
+    const source = input.trim();
+    submissions.set(source, { ...attempt, state: "checking" });
+    try {
+      const job = await api.get(attempt.id, AbortSignal.timeout(20_000));
+      if (job.id !== attempt.id || job.op !== "microarray") throw new Error("Unexpected job receipt");
+      const { status } = job;
+      submissions.set(source, {
+        state: "submitted",
+        id: job.id,
+        options: attempt.options,
+        terminal: status === "queued" || status === "running" ? undefined : status,
+      });
+    } catch (failure) {
+      const missing = failure instanceof JobRequestError && failure.code === "unknown_job";
+      submissions.set(source, { ...attempt, state: missing ? "resend" : "uncertain" });
+    }
+  }
+</script>
+
+<article class="guided guided-task">
+  <header class="heading">
+    <div>
+      <h1>{title}</h1>
+      <p>
+        {message("next.ui.guided.dnaTest.make-raw-data-files-in-dna")}
+      </p>
+    </div>
+  </header>
+
+  <section class="sheet sheet-pad guided-source-card" aria-label={message("next.ui.guided.dnaTest.source-file")}>
+    {#if person && !selectableFiles.length}<p>
+        {message("next.ui.guided.dnaTest.no-ready-genome-file-is-assigned")}
+      </p>{/if}
+    <SourceField
+      person={sourcePerson}
+      bind:input={() => input, setInput}
+      accepts={acceptsDna}
+      hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
+      manualHref="#dna-test"
+    />
+    <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
+  </section>
+
+  <details class="guided-more">
+    <summary>{message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}</summary>
+    <p>
+      {message("next.ui.guided.dnaTest.testing-companies-such-as-andme-ancestrydna")}
+    </p>
+    <p>
+      {message("next.ui.guided.dnaTest.wgs-extract-builds-marker-tables-from")}
+    </p>
+    <p>{message("next.ui.guided.dnaTest.uploading-shares-the-person-s-genotypes")}</p>
+  </details>
+
+  <form onsubmit={run}>
+    <fieldset disabled={locked}>
+      <legend>{message("next.ui.guided.dnaTest.which-formats-do-you-need")}</legend>
+      <div class="sheet guided-choices">
+        {#each destinations as item (item.key)}
+          {#if item.key === "23andme_v5"}<div class="guided-divider">
+              {message("next.ui.guided.dnaTest.other-file-formats")}
+            </div>{/if}
+          <label class="guided-choice">
+            <input type="checkbox" bind:group={options.selected} value={item.key} />
+            <span class="choice-copy"><strong>{item.name}</strong><small>{item.description}</small></span>
+            <small class="choice-meta">
+              {["23andme_v5", "ancestry_v2"].includes(item.key)
+                ? message("next.ui.guided.dnaTest.tool-format")
+                : message("next.ui.guided.dnaTest.file")}
+            </small>
+          </label>
+        {/each}
+      </div>
+
+      <style>
+        .source-caveat {
+          margin-block: 6px 0;
+          color: var(--c-text-2);
+          font-size: 13px;
+        }
+      </style>
+      <p class="guided-note">
+        {message("next.ui.guided.dnaTest.each-format-has-its-own-marker")}
+      </p>
+    </fieldset>
+
+    <details class="guided-more">
+      <summary>{message("next.ui.guided.dnaTest.more-options")}</summary>
+      <fieldset class="guided-fields" disabled={locked}>
+        <legend class="guided-visually-hidden">{message("next.ui.guided.dnaTest.export-options")}</legend>
+        <div class="guided-segment">
+          <span>{message("next.ui.guided.dnaTest.myheritage-chip-version")}</span>
+          <Segmented
+            label={message("next.ui.guided.dnaTest.myheritage-chip-version")}
+            value={options.chip}
+            options={chipOptions}
+            change={(value: DnaExportOptions["chip"]) => {
+              options.chip = value;
+            }}
+            disabled={!options.selected.includes("myheritage")}
+          />
+        </div>
+        <div class="guided-segment">
+          <span>{message("next.ui.guided.dnaTest.a-t-and-c-g-markers")}</span>
+          <Segmented
+            label={message("next.ui.guided.dnaTest.a-t-and-c-g-markers")}
+            value={options.strand}
+            options={[
+              { value: "", label: "Server default" },
+              { value: "keep", label: "Keep" },
+              { value: "no-call", label: "Leave blank" },
+            ] as const}
+            change={(value: DnaExportOptions["strand"]) => {
+              options.strand = value;
+            }}
+          />
+        </div>
+        <label>
+          {message("next.ui.guided.dnaTest.minimum-genotype-quality")}
+          <input
+            type="number"
+            min="0"
+            placeholder={message("next.ui.guided.dnaTest.default")}
+            bind:value={options.quality}
+          />
+        </label>
+        <label>
+          {message("next.ui.guided.dnaTest.minimum-depth")}
+          <input
+            type="number"
+            min="0"
+            placeholder={message("next.ui.guided.dnaTest.default")}
+            bind:value={options.depth}
+          />
+        </label>
+        <label>
+          {message("next.ui.guided.dnaTest.explain-blanks")} <input type="checkbox" bind:checked={options.reasons} />
+        </label>
+        <label>
+          {message("next.ui.guided.dnaTest.reference-fasta")}
+          <input
+            type="text"
+            bind:value={options.reference}
+            placeholder={message("next.ui.guided.dnaTest.automatic-unless-specified")}
+            spellcheck="false"
+          />
+        </label>
+        {#if isVcf(input)}
+          <label>
+            {message("next.ui.guided.dnaTest.vcf-sample")}
+            <input
+              type="text"
+              bind:value={options.sample}
+              placeholder={message("next.ui.guided.dnaTest.required-for-multi-sample-files")}
+            />
+          </label>
+        {/if}
+      </fieldset>
+    </details>
+
+    {#if submission?.state === "uncertain"}
+      <p role="alert">{message("next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check")}</p>
+      {#if !demo}<button type="button" onclick={findSubmission}>
+          {message("next.ui.guided.dnaTest.find-submitted-job")}
+        </button>{/if}
+      <a href="#jobs">{message("next.ui.guided.dnaTest.open-jobs")}</a>
+    {:else if submission?.state === "checking"}
+      <p role="status">{message("next.ui.guided.dnaTest.looking-for-the-submitted-job")}</p>
+    {:else if submission?.state === "resend"}
+      <p role="status">{message("next.ui.guided.dnaTest.the-server-hasn-t-recorded-this")}</p>
+      <button
+        type="button"
+        onclick={() => {
+          if (submission?.state === "resend") void submit(input.trim(), submission, true);
+        }}
+      >
+        {message("next.ui.guided.dnaTest.resend-export")}
+      </button>
+    {:else if submission?.state === "rejected"}
+      <p role="alert">
+        {submission.pathNotAllowed
+          ? message("next.ui.guided.dnaTest.the-input-or-output-is-outside")
+          : message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
+      </p>
+    {/if}
+    <Preflight check={preflight} op="microarray" part="notices" />
+    <div class="guided-action sticky-actions">
+      <section class="guided-action-copy" aria-label={message("next.ui.guided.dnaTest.output-preview")}>
+        <strong>
+          {fileCount
+            ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}`
+            : message("next.ui.guided.dnaTest.choose-at-least-one-format")}
+        </strong>
+        {#if fileCount}
+          <small>
+            {[...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])].join(" · ")}{options.reasons
+              ? message("next.ui.guided.dnaTest.blank-call-table")
+              : ""}
+          </small>
+          <small class="guided-destination">{message("next.context.exportDestination")}</small>
+          {#if !locked}<EstimateSummary check={preflight} />{/if}
+        {/if}
+        {#if available === "checking"}<small role="status">
+            {message("next.ui.guided.dnaTest.checking-export-availability")}
+          </small>
+        {:else if available === "missing"}<small role="status">
+            {message("next.ui.guided.dnaTest.dna-test-export-isn-t-available")}
+          </small>
+        {:else if available === "error"}
+          <small role="alert">{message("next.ui.guided.dnaTest.couldn-t-check-whether-dna-test")}</small>
+          <button
+            class="ui-button"
+            data-size="small"
+            type="button"
+            onclick={() => {
+              checking += 1;
+            }}
+          >
+            {message("next.ui.guided.dnaTest.try-again")}
+          </button>
+        {:else if !locked && fileCount}
+          {#if params}<Preflight check={preflight} op="microarray" compact part="summary" />
+          {:else}<small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>{/if}
+        {/if}
+      </section>
+      {#if submission?.state === "submitted"}
+        <a class="ui-button" data-kind="primary" href={jobLink(submission.id)}>
+          {submission.terminal === "succeeded"
+            ? message("next.ui.guided.dnaTest.view-result")
+            : message("next.ui.guided.dnaTest.view-job")}
+        </a>
+        {#if submission.terminal}
+          <button class="ui-button" data-kind="quiet" type="button" onclick={() => submissions.delete(input.trim())}>
+            {message("next.ui.guided.dnaTest.start-a-new-export")}
+          </button>
+        {/if}
+      {:else}
+        <button
+          class="ui-button"
+          data-kind="primary"
+          type="submit"
+          disabled={!params || locked || available !== "ready" || !preflight.ready}
+        >
+          {submission?.state === "pending"
+            ? message("next.ui.guided.dnaTest.starting")
+            : message("next.ui.guided.dnaTest.make-the-files")}
+        </button>
+      {/if}
+    </div>
+  </form>
+</article>

@@ -88,7 +88,7 @@ def _serve_file(handler: Handler, query: dict[str, list[str]]) -> None:
         handler.send_header("ETag", f'"{etag}"')
         origin = handler.headers.get("Origin")
         if origin:
-            handler.send_header("Access-Control-Allow-Origin", origin)
+            handler.send_safe_header("Access-Control-Allow-Origin", origin)
             handler.send_header(
                 "Access-Control-Expose-Headers",
                 "Content-Length, Content-Range, Accept-Ranges, ETag",

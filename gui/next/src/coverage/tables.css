@@ -1,0 +1,20 @@
+.coverage-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.coverage-table :is(th, td) {
+  border-block-end: 1px solid var(--c-border);
+  padding: 5px 8px;
+  text-align: start;
+}
+
+.coverage-table :is(th, td):not(:first-child) {
+  text-align: end;
+}
+
+.coverage-table tbody th {
+  font-weight: 500;
+}

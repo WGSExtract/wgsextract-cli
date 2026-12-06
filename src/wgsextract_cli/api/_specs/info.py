@@ -69,6 +69,7 @@ class CalculateCoverageParams(Params):
     reports ``with_bins`` writes are ``current`` (both newer than the input)."""
 
     COMMAND = "info calculate-coverage"
+    UI_INPUT_ALTERNATIVES = (("with_bins",), ("bins",), ("by",))
 
     input: Path | None = optional_input_param(_ALIGNMENT + " Required unless status.")
     ref: Path | None = ref_param()
@@ -208,7 +209,9 @@ class InfoGeneParams(Params):
         choices=("hg38", "hg19", "t2t"),
     )
     sample: str | None = param(
-        None, help="VCF sample whose genotypes to use (default: the first)."
+        None,
+        help="VCF sample whose genotypes to use (default: the first).",
+        sample_role="input_selector",
     )
     min_depth: float | None = param(
         None,

@@ -53,6 +53,14 @@ def same_path(first: PathInput, second: PathInput) -> bool:
         return absolute_path(first) == absolute_path(second)
 
 
+def stat_identity_time_ns(info: os.stat_result) -> int:
+    # Windows pathname stat uses creation time for ctime, but fstat can report
+    # the change time instead. Use creation time when comparing the two.
+    if os.name == "nt":
+        return getattr(info, "st_birthtime_ns", info.st_ctime_ns)
+    return info.st_ctime_ns
+
+
 def file_generation(path: PathInput) -> tuple[int, int, int, int, int]:
     """A stat-based fingerprint that detects ordinary writes and replacements."""
     info = os.stat(path)
