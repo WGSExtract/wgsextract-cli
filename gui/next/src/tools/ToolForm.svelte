@@ -27,6 +27,7 @@
   import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
   import {
     initialRecipeDrafts,
+    normalizeRecipeParams,
     recipeErrors,
     recipeFor,
     regionErrors,
@@ -51,7 +52,6 @@
   import ModeChooser from "./ModeChooser.svelte";
   import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
   import { provideMicroarrayResources } from "../guided/microarray-resources.svelte.ts";
-  import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
   import { forceOffline, nonLocalFields, preflightFailure } from "./offline-preflight.ts";
 
@@ -110,7 +110,12 @@
   let selectedMode = $state("");
   let paired = $state(false);
   const controller = new AbortController();
-  const microarray = provideMicroarrayResources(untrack(() => op === "microarray"));
+  const microarray = provideMicroarrayResources({
+    enabled: untrack(() => op === "microarray"),
+    onResourceUpdate: () => {
+      if (validation && !incomplete && !job && !busy && !blocked) void checkInputs(validation, false);
+    },
+  });
   const recipe = $derived(recipeFor(op, slug));
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
@@ -446,6 +451,7 @@
     const values = activeDrafts();
     const validated = collectParams(details.params, values);
     forceOffline(op, details.params, validated.params);
+    normalizeRecipeParams(op, validated.params);
     if (requirePair) validated.params.require_pair = true;
     const problems = {
       ...validated.errors,
@@ -456,15 +462,6 @@
     };
     if (modeValue && !values[modeValue]) problems[modeValue] = uiText("next.recipe.chooseScore");
     if (mate && paired && !values.r2) problems.r2 = uiText("next.recipe.chooseMate");
-    if (
-      values.pgs_ids &&
-      !validPgsIds(
-        String(values.pgs_ids)
-          .split(/\r?\n/)
-          .filter((line) => line.trim())
-      )
-    )
-      problems.pgs_ids = uiText("next.recipe.invalidPgsIds");
     if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
       problems.output = formText.chooseANewOutputFileFor;
     }

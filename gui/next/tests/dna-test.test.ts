@@ -4,7 +4,9 @@ import test from "node:test";
 import { analyses } from "../src/batch/analyses.ts";
 import {
   AADR_FILES_PER_PANEL,
+  AADR_SAMPLE_ID_PATTERN,
   aadrInstallOutcome,
+  aadrSampleIdError,
   defaultDnaOptions,
   dnaRequest,
   filterEnabledFormats,
@@ -12,6 +14,7 @@ import {
   microarrayOutputPreview,
   presetSelection,
   recommendedMicroarrayFormats,
+  referenceResourceRevision,
   unavailableFormats,
   type DnaOptions,
 } from "../src/guided/dna-test.ts";
@@ -129,6 +132,66 @@ test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includ
   const nonAadr = dnaRequest({ ...options, aadrSampleId: "ignored", aadrSex: "M" });
   assert.equal(nonAadr?.aadr_sample_id, undefined);
   assert.equal(nonAadr?.aadr_sex, undefined);
+});
+
+test("#2201: AADR sample label validation matches CLI rule and blocks invalid labels before preflight", () => {
+  assert.equal(AADR_SAMPLE_ID_PATTERN.source, "^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$");
+  for (const valid of ["", "   ", "a", "0", "research_01", " sample-1.a ", "A" + "0".repeat(38)]) {
+    assert.equal(aadrSampleIdError(valid), undefined, `expected valid: ${JSON.stringify(valid)}`);
+  }
+  for (const invalid of ["research 01", "-sample", "_sample", ".sample", "a" + "0".repeat(39), "sample/1", "café"]) {
+    assert.match(aadrSampleIdError(invalid) ?? "", /1–39 ASCII letters, digits, dots, underscores, or hyphens/);
+  }
+  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "research 01" }), undefined);
+  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "-bad" }), undefined);
+  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "a".repeat(40) }), undefined);
+  assert.deepEqual(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "  research_01  " }), {
+    input: "/samples/input.vcf.gz",
+    formats: "aadr_1240k",
+    download: false,
+    call_reasons: false,
+    sample: "S2",
+    aadr_sample_id: "research_01",
+  });
+  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "   " })?.aadr_sample_id, undefined);
+  // Invalid AADR sample label does not block consumer-only exports where AADR metadata is omitted.
+  assert.deepEqual(dnaRequest({ ...options, selected: ["23andme_v5"], aadrSampleId: "research 01" }), {
+    input: "/samples/input.vcf.gz",
+    formats: "23andme_v5",
+    download: false,
+    call_reasons: false,
+    sample: "S2",
+  });
+});
+
+test("#2201: referenceResourceRevision tracks succeeded reference jobs and ignores probes or active runs", () => {
+  assert.equal(referenceResourceRevision([]), "");
+  assert.equal(
+    referenceResourceRevision([
+      { id: "probe-1", op: "ref/status", status: "succeeded" },
+      { id: "probe-2", op: "ref/library-list", status: "succeeded" },
+      { id: "running-aadr", op: "ref/aadr", status: "running" },
+      { id: "failed-targets", op: "ref/microarray-targets", status: "failed" },
+      { id: "export-1", op: "microarray", status: "succeeded" },
+    ]),
+    ""
+  );
+  const rev = referenceResourceRevision([
+    { id: "targets-1", op: "ref/microarray-targets", status: "succeeded" },
+    { id: "aadr-2", op: "ref/aadr", status: "succeeded" },
+    { id: "lib-3", op: "ref/library", status: "succeeded" },
+    { id: "probe-3", op: "ref/status", status: "succeeded" },
+  ]);
+  assert.equal(rev, "aadr-2,lib-3,targets-1");
+  // Order-independent.
+  assert.equal(
+    referenceResourceRevision([
+      { id: "lib-3", op: "ref/library", status: "succeeded" },
+      { id: "targets-1", op: "ref/microarray-targets", status: "succeeded" },
+      { id: "aadr-2", op: "ref/aadr", status: "succeeded" },
+    ]),
+    rev
+  );
 });
 
 test("#2201: output preview models research panels separately and omits CombinedKit v5 beside AADR", () => {

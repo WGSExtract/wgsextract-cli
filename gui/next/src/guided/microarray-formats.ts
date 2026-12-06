@@ -8,6 +8,15 @@ export type MicroarrayOutputKind = "combined" | "kit" | "aadr_panel";
 /** Each AADR panel writes six files: .bed, .bim, .fam, .geno, .snp, .ind. */
 export const AADR_FILES_PER_PANEL = 6;
 
+/** Matches `validate_aadr_sample_id` in `src/wgsextract_cli/core/microarray/aadr.py`. */
+export const AADR_SAMPLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$/;
+
+export function aadrSampleIdError(value: string | undefined): string | undefined {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed || AADR_SAMPLE_ID_PATTERN.test(trimmed)) return undefined;
+  return message("next.ui.guided.dnaTest.aadr-sample-label-invalid");
+}
+
 export interface MicroarrayFormatSpec {
   readonly id: MicroarrayFormatId;
   readonly version: string;

@@ -1,12 +1,18 @@
-import { recommendedMicroarrayFormats, unavailableFormats } from "../guided/microarray-formats.ts";
+import {
+  aadrSampleIdError,
+  hasAadrFormat,
+  recommendedMicroarrayFormats,
+  unavailableFormats,
+} from "../guided/microarray-formats.ts";
 import { recipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
-import { fieldType, groupedFields, type Draft, type Field, type InputSchema } from "./schema.ts";
+import { fieldType, groupedFields, type Draft, type Field, type InputSchema, type Params } from "./schema.ts";
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
 import { primaryInputs } from "./context.ts";
 import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
+import { validPgsIds } from "./ordered-values.ts";
 
 export const scoresOp = "vcf/chain-annotate";
 const registry: Readonly<Record<string, Recipe | undefined>> = { ...recipes, ...fileRecipes };
@@ -150,6 +156,14 @@ export function initialRecipeDrafts(op: string, slug: string): Record<string, Dr
   return {};
 }
 
+export function normalizeRecipeParams(op: string, params: Params) {
+  if (op === "microarray" && typeof params.aadr_sample_id === "string") {
+    const trimmed = params.aadr_sample_id.trim();
+    if (trimmed) params.aadr_sample_id = trimmed;
+    else delete params.aadr_sample_id;
+  }
+}
+
 function checklistFieldError(
   op: string,
   slug: string,
@@ -182,11 +196,36 @@ export function recipeErrors(
 ) {
   const errors = fileRecipeErrors(op, drafts);
   const recipe = recipeFor(op, slug);
-  for (const field of resolveRows(schema, recipe, op)) {
+  const rows = resolveRows(schema, recipe, op);
+  for (const field of rows) {
     const problem = checklistFieldError(op, slug, field, drafts, options);
     if (problem) errors[field.name] = problem;
   }
+  if (op === "microarray" && typeof drafts.aadr_sample_id === "string") {
+    const formatsField = rows.find((field) => field.name === "formats");
+    const selectedFormats = formatsField
+      ? listValue(formatsField, drafts.formats).values
+      : typeof drafts.formats === "string"
+        ? drafts.formats
+            .split(",")
+            .map((part) => part.trim())
+            .filter(Boolean)
+        : [];
+    if (hasAadrFormat(selectedFormats)) {
+      const sampleProblem = aadrSampleIdError(drafts.aadr_sample_id);
+      if (sampleProblem) errors.aadr_sample_id = sampleProblem;
+    }
+  }
   if (op === "vcf/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
     errors.research_acmg = "Confirm research-only use before checking inputs.";
+  if (
+    drafts.pgs_ids &&
+    !validPgsIds(
+      String(drafts.pgs_ids)
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+    )
+  )
+    errors.pgs_ids = message("next.recipe.invalidPgsIds");
   return errors;
 }

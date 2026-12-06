@@ -1,3 +1,4 @@
+import { getContext, setContext } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { desktop } from "../settings/api.ts";
 import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
@@ -261,3 +262,14 @@ export function createJobsStore(api: JobsApi) {
 }
 
 export type JobsStore = ReturnType<typeof createJobsStore>;
+
+const JOBS_STORE_CONTEXT = Symbol("jobs-store");
+
+export function provideJobsStore(store: JobsStore): JobsStore {
+  setContext(JOBS_STORE_CONTEXT, store);
+  return store;
+}
+
+export function sharedJobsStore(): JobsStore | undefined {
+  return getContext<JobsStore | undefined>(JOBS_STORE_CONTEXT);
+}

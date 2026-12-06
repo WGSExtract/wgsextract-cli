@@ -1,7 +1,10 @@
+import type { Job } from "../jobs/api.ts";
 import type { GenomeFile, TerminalJobStatus } from "../library.ts";
 import { message } from "../locale.ts";
 import {
   AADR_FILES_PER_PANEL,
+  AADR_SAMPLE_ID_PATTERN,
+  aadrSampleIdError,
   filterEnabledFormats,
   formatDisplayName,
   hasAadrFormat,
@@ -19,6 +22,8 @@ import { localPath, type Parameters } from "./operations.ts";
 
 export {
   AADR_FILES_PER_PANEL,
+  AADR_SAMPLE_ID_PATTERN,
+  aadrSampleIdError,
   filterEnabledFormats,
   formatDisplayName,
   hasAadrFormat,
@@ -32,6 +37,18 @@ export {
   type MicroarrayFormatId,
   type MicroarrayOutputPreview,
 };
+
+/**
+ * Stable revision string of succeeded reference-modifying jobs, matching
+ * `References.svelte`'s filter (excluding read-only `ref/status` and `ref/library-list` probes).
+ */
+export function referenceResourceRevision(jobs: readonly Pick<Job, "id" | "op" | "status">[]): string {
+  return jobs
+    .filter((job) => job.status === "succeeded" && /^ref\/(?!status$|library-list$)/.test(job.op))
+    .map(({ id }) => id)
+    .sort()
+    .join(",");
+}
 
 export type AadrInstallOutcome =
   { kind: "succeeded" } | { kind: "status"; message: string } | { kind: "error"; message: string };
@@ -102,6 +119,7 @@ export function dnaRequest(options: DnaOptions): Parameters | undefined {
   if (reference?.trim()) params.ref = reference.trim();
   if (sample.trim() && isVcf(input)) params.sample = sample.trim();
   if (hasAadrFormat(formats)) {
+    if (aadrSampleIdError(aadrSampleId)) return;
     if (aadrSampleId?.trim()) params.aadr_sample_id = aadrSampleId.trim();
     if (aadrSex) params.aadr_sex = aadrSex;
   }

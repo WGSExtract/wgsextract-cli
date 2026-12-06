@@ -1,9 +1,10 @@
-import { getContext, onMount, setContext } from "svelte";
+import { getContext, onMount, setContext, untrack } from "svelte";
 import type { DownloadConsent } from "../jobs/consent.ts";
 import { jobHref } from "../jobs/format.ts";
+import { sharedJobsStore, type JobsStore } from "../jobs/store.svelte.ts";
 import { watchJob } from "../library.ts";
 import { message } from "../locale.ts";
-import { aadrInstallOutcome } from "./dna-test.ts";
+import { aadrInstallOutcome, referenceResourceRevision } from "./dna-test.ts";
 import {
   downloadReference,
   readReferences,
@@ -14,6 +15,12 @@ import {
 import { referenceText as t } from "../references/strings.ts";
 
 const MICROARRAY_RESOURCES_CONTEXT = Symbol("microarray-resources");
+
+export interface MicroarrayResourcesOptions {
+  enabled?: boolean;
+  store?: JobsStore;
+  onResourceUpdate?: () => void;
+}
 
 export interface MicroarrayResources {
   readonly aadrState: ResourceState | undefined;
@@ -30,7 +37,8 @@ export interface MicroarrayResources {
   refresh(): Promise<void>;
 }
 
-export function useMicroarrayResources(enabled = true): MicroarrayResources {
+export function useMicroarrayResources(options: MicroarrayResourcesOptions = {}): MicroarrayResources {
+  const { enabled = true, store = sharedJobsStore(), onResourceUpdate } = options;
   let inventory = $state<Inventory>();
   let reviewing = $state(false);
   let disclosure = $state<DownloadConsent>();
@@ -38,6 +46,11 @@ export function useMicroarrayResources(enabled = true): MicroarrayResources {
   let error = $state("");
   let jobId = $state<string>();
   let stopWatch: (() => void) | undefined;
+  let loading = false;
+  let reloadQueued = false;
+  let notifyQueued = false;
+  let initialized = false;
+  let seenRevision = "";
   const controller = new AbortController();
 
   const aadrState = $derived(inventory?.status.managedResources?.shared?.aadr);
@@ -50,18 +63,54 @@ export function useMicroarrayResources(enabled = true): MicroarrayResources {
     );
   });
   const downloadsAvailable = $derived(inventory?.downloadsAvailable === true);
+  const resourceRevision = $derived(store ? referenceResourceRevision(store.snapshot) : "");
 
-  async function refresh() {
+  async function refresh(notify = false) {
+    if (loading) {
+      reloadQueued = true;
+      notifyQueued = notifyQueued || notify;
+      return;
+    }
+    loading = true;
+    let updated = false;
     try {
       const result = await readReferences(controller.signal);
-      if (!controller.signal.aborted) inventory = result;
+      if (!controller.signal.aborted) {
+        inventory = result;
+        updated = true;
+        if (result.status.managedResources?.shared?.aadr === "installed") {
+          stopWatch?.();
+          stopWatch = undefined;
+          status = "";
+          error = "";
+          jobId = undefined;
+        }
+      }
     } catch {
       // Standalone previews without /api/next/references keep safe offline defaults.
+    } finally {
+      loading = false;
+      if (reloadQueued && !controller.signal.aborted) {
+        const nextNotify = notifyQueued;
+        reloadQueued = false;
+        notifyQueued = false;
+        void refresh(nextNotify);
+      } else if (notify && updated && !controller.signal.aborted) {
+        onResourceUpdate?.();
+      }
     }
   }
 
+  $effect(() => {
+    if (!enabled) return;
+    const current = resourceRevision;
+    const changed = initialized && current !== seenRevision;
+    initialized = true;
+    seenRevision = current;
+    untrack(() => void refresh(changed));
+  });
+
   onMount(() => {
-    if (enabled) void refresh();
     return () => {
       controller.abort();
       stopWatch?.();
@@ -91,7 +140,8 @@ export function useMicroarrayResources(enabled = true): MicroarrayResources {
           status = "";
           error = outcome.message;
         }
-        void refresh();
+        void refresh(outcome.kind === "succeeded");
+        void store?.refresh();
       }
     );
   }
@@ -125,9 +175,11 @@ export function useMicroarrayResources(enabled = true): MicroarrayResources {
         stopWatch?.();
         stopWatch = undefined;
         jobId = undefined;
-        await refresh();
+        void store?.refresh();
+        await refresh(true);
       } else if (result.kind === "started") {
         watchInstallJob(result.id);
+        void store?.refresh();
       } else {
         if (!stopWatch) jobId = undefined;
         error = t.startUncertain;
@@ -176,13 +228,13 @@ export function useMicroarrayResources(enabled = true): MicroarrayResources {
     },
     reviewAadr,
     dismiss,
-    refresh,
+    refresh: () => refresh(false),
   };
 }
 
-export function provideMicroarrayResources(enabled = true): MicroarrayResources {
-  const resources = useMicroarrayResources(enabled);
-  if (enabled) setContext(MICROARRAY_RESOURCES_CONTEXT, resources);
+export function provideMicroarrayResources(options: MicroarrayResourcesOptions = {}): MicroarrayResources {
+  const resources = useMicroarrayResources(options);
+  if (options.enabled !== false) setContext(MICROARRAY_RESOURCES_CONTEXT, resources);
   return resources;
 }
 

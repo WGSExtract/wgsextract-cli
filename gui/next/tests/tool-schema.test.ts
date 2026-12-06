@@ -4,7 +4,14 @@ import { collectParams, groupedFields, type InputSchema } from "../src/tools/sch
 import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog } from "../src/tools/catalog.ts";
-import { initialRecipeDrafts, recipeErrors, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
+import {
+  initialRecipeDrafts,
+  normalizeRecipeParams,
+  recipeErrors,
+  recipeFor,
+  resolveRows,
+  scoresOp,
+} from "../src/tools/recipes.ts";
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
@@ -313,6 +320,31 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
     recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5,aadr_2m" }, { aadr2mInstalled: true }),
     {}
   );
+
+  const aadrSchema: InputSchema = {
+    properties: { formats: { type: "string" }, aadr_sample_id: { type: "string" } },
+  };
+  assert.match(
+    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: "research 01" })
+      .aadr_sample_id ?? "",
+    /1–39 ASCII letters/
+  );
+  assert.deepEqual(
+    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: " research_01 " }),
+    {}
+  );
+  assert.deepEqual(
+    recipeErrors("microarray", "microarray", aadrSchema, { formats: "23andme_v5", aadr_sample_id: "research 01" }),
+    {}
+  );
+
+  const trimmedParams: Record<string, string> = { aadr_sample_id: " research_01 " };
+  normalizeRecipeParams("microarray", trimmedParams);
+  assert.deepEqual(trimmedParams, { aadr_sample_id: "research_01" });
+
+  const blankParams: Record<string, string> = { aadr_sample_id: "   " };
+  normalizeRecipeParams("microarray", blankParams);
+  assert.deepEqual(blankParams, {});
 });
 
 test("#2009: compatibility only lists capabilities the connected operation describes", () => {

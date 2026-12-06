@@ -23,7 +23,7 @@
   import StatesPage from "./jobs/StatesPage.svelte";
   import { statesText } from "./jobs/states.ts";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
-  import { createJobsStore } from "./jobs/store.svelte.ts";
+  import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
@@ -206,7 +206,7 @@
   const statesRoute = $derived(route === "states");
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, desktopToken);
-  const jobs = createJobsStore(jobsApi);
+  const jobs = provideJobsStore(createJobsStore(jobsApi));
   const batch = createBatchRun(
     () => jobs.jobs,
     () => {

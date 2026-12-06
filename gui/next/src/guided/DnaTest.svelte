@@ -14,6 +14,7 @@
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
   import {
+    aadrSampleIdError,
     acceptsDna,
     defaultDnaOptions,
     dnaRequest,
@@ -51,7 +52,7 @@
   );
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
-  const resources = useMicroarrayResources();
+  const resources = useMicroarrayResources({ onResourceUpdate: () => preflight.recheck() });
   const title = $derived(person ? message("next.guided.dna.personTitle", { person: person.name }) : text.dnaTest);
   const selectableFiles = $derived(
     person?.files
@@ -111,6 +112,7 @@
     return parts.length ? parts.join(" · ") : message("next.ui.guided.dnaTest.choose-at-least-one-format");
   });
   const aadrSelected = $derived(hasAadrFormat(activeSelected));
+  const aadrSampleError = $derived(aadrSelected ? aadrSampleIdError(options.aadrSampleId) : undefined);
 
   function savedOptions(path: string) {
     const saved = submissions.get(path.trim())?.options;
@@ -322,8 +324,18 @@
         {#if aadrSelected}
           <label>
             {message("next.ui.guided.dnaTest.aadr-sample-label")}
-            <input type="text" bind:value={options.aadrSampleId} placeholder="sample" spellcheck="false" />
+            <input
+              type="text"
+              bind:value={options.aadrSampleId}
+              placeholder="sample"
+              spellcheck="false"
+              aria-invalid={Boolean(aadrSampleError)}
+              aria-describedby={aadrSampleError ? "dna-test-aadr-sample-error" : undefined}
+            />
           </label>
+          {#if aadrSampleError}
+            <p id="dna-test-aadr-sample-error" class="field-error" role="alert">{aadrSampleError}</p>
+          {/if}
           <div class="guided-segment">
             <span>{message("next.ui.guided.dnaTest.aadr-metadata-sex")}</span>
             <Segmented
@@ -435,5 +447,13 @@
     margin-block: 6px 0;
     color: var(--c-text-2);
     font-size: 13px;
+  }
+  .field-error {
+    margin: 0;
+    color: var(--c-danger);
+    font-size: 13px;
+  }
+  input[aria-invalid="true"] {
+    border-color: var(--c-danger);
   }
 </style>

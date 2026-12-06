@@ -113,7 +113,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       vep_assembly: enumField("GRCh38"),
     },
     "vcf/trio": { proband: path, mother: path, father: path, mode: enumField("denovo", "all"), region: text },
-    microarray: { input: path, formats: text, assume_hom_ref: toggle },
+    microarray: { input: path, formats: text, assume_hom_ref: toggle, aadr_sample_id: text },
   });
   await go("scores");
   await page.getByRole("checkbox", { name: /gnomAD/ }).check();
@@ -162,6 +162,43 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await page.locator("#tool-field-input").fill("/allowed/sample.bam");
   assert.equal((await microEstimate).postDataJSON().params.download, false);
 
+  // Invalid AADR sample label blocks estimates and submission with the shared inline rule, and valid labels are trimmed.
+  const invalidSampleEstimates = [];
+  await page.route("**/v1/estimate", (route) => {
+    const body = route.request().postDataJSON();
+    if (body?.params?.aadr_sample_id === "research 01") invalidSampleEstimates.push(body);
+    return route.fulfill({
+      json: {
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        uncertainty: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+      },
+    });
+  });
+  await page.getByText("More options", { exact: true }).click();
+  const sampleField = page.locator("#tool-field-aadr_sample_id");
+  const checkButton = page.getByRole("button", { name: /^(Check inputs|Recheck)$/ });
+  const start = page.getByRole("button", { name: "Make DNA-test files" });
+  await sampleField.fill("research 01");
+  await checkButton.click();
+  await page
+    .getByText(/1–39 ASCII letters, digits, dots, underscores, or hyphens/)
+    .first()
+    .waitFor();
+  assert.equal(await start.isDisabled(), true);
+  assert.equal(invalidSampleEstimates.length, 0);
+
+  const trimmedSampleEstimate = page.waitForRequest(
+    (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.aadr_sample_id === "research_01"
+  );
+  await sampleField.fill(" research_01 ");
+  assert.equal((await trimmedSampleEstimate).postDataJSON().params.aadr_sample_id, "research_01");
+
   // Typing unavailable AADR 2M under Other format IDs cannot bypass the resource gate into estimates or submission.
   const aadr2mEstimates = [];
   await page.route("**/v1/estimate", (route) => {
@@ -182,8 +219,6 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   });
   await formats.getByText("Other format IDs", { exact: true }).click();
   const customFormats = formats.locator("#tool-field-formats-custom");
-  const checkButton = page.getByRole("button", { name: /^(Check inputs|Recheck)$/ });
-  const start = page.getByRole("button", { name: "Make DNA-test files" });
   await customFormats.fill("23andme_v5,aadr_2m");
   await checkButton.click();
   await page
@@ -200,6 +235,49 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
     .first()
     .waitFor();
   assert.equal(aadr2mEstimates.length, 0);
+
+  // Completing a background ref/aadr install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
+  await page.route("**/api/next/references", (route) =>
+    route.fulfill({
+      json: {
+        status: {
+          referenceLibrary: { path: "/fixtures/ref", exists: true },
+          referenceGenomeLibrary: { available: true },
+          genomes: [],
+          annotations: {},
+          managedResources: {
+            hg38: { "microarray-targets": "installed" },
+            hg19: { "microarray-targets": "installed" },
+            shared: { aadr: "installed" },
+          },
+          vepCache: { versions: [] },
+        },
+        listing: { genomes: [] },
+        removalAllowed: false,
+        downloadsAvailable: true,
+      },
+    })
+  );
+  await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        jobs: [
+          {
+            id: "aadr-bg-install",
+            op: "ref/aadr",
+            lane: "download",
+            status: "succeeded",
+            created: "2026-01-01",
+            finished: "2026-01-01T00:01:00Z",
+          },
+        ],
+      },
+    })
+  );
+  await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).and(page.locator(":enabled")).waitFor({
+    timeout: 12_000,
+  });
+  await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
 
   // Submitting valid formats locks the form while preserving checked state on the matrix.
   await formats.getByRole("button", { name: "Select Recommended" }).click();

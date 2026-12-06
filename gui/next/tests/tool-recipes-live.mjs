@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { catalog } from "../src/tools/catalog.ts";
-import { microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
+import { aadrSampleIdError, microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
@@ -92,10 +92,10 @@ from wgsextract_cli.commands.microarray import _output_units
 from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.commands.vcf.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
-from wgsextract_cli.core.microarray.aadr import aadr_panel
+from wgsextract_cli.core.microarray.aadr import aadr_panel, validate_aadr_sample_id
 from wgsextract_cli.core.microarray.formats import FORMAT_ALIASES, resolve_format_key
 from wgsextract_cli.core.pgs import CURATED
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.server.operations import operations
 
 def microarray_formats(candidates):
@@ -127,6 +127,16 @@ def preview_contract(cases):
         }
     return results
 
+def aadr_sample_contract(samples):
+    results = {}
+    for sample in samples:
+        try:
+            validate_aadr_sample_id(sample)
+            results[sample] = True
+        except WGSExtractError:
+            results[sample] = False
+    return results
+
 payload = json.load(sys.stdin)
 requested = payload["formats"]
 build_choices = {
@@ -149,6 +159,7 @@ print(json.dumps({
     "operations": {key: value.describe_http(False) for key, value in operations().items()},
     "tokens": tokens,
     "microarrayUnits": preview_contract(payload["previewCases"]),
+    "aadrSampleIds": aadr_sample_contract(payload["aadrSampleCases"]),
 }))
 `;
 
@@ -180,7 +191,22 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     "all,23andme_v5,aadr_1240k",
     "combined_v3,aadr_1240k",
   ];
-  const { operations, tokens, microarrayUnits } = JSON.parse(
+  const aadrSampleCases = [
+    "sample",
+    "a",
+    "0",
+    "research_01",
+    "sample-1.a",
+    "A" + "0".repeat(38),
+    "research 01",
+    "-leading",
+    "_leading",
+    ".leading",
+    "a" + "0".repeat(39),
+    "sample/1",
+    "café",
+  ];
+  const { operations, tokens, microarrayUnits, aadrSampleIds } = JSON.parse(
     execFileSync(process.argv[2] ?? "python3", ["-c", cli], {
       cwd: new URL("../../../", import.meta.url),
       encoding: "utf8",
@@ -188,9 +214,17 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       input: JSON.stringify({
         formats: typeof formats === "object" ? formats.choices.map(({ value }) => value) : [],
         previewCases,
+        aadrSampleCases,
       }),
     })
   );
+  for (const sample of aadrSampleCases) {
+    assert.equal(
+      aadrSampleIdError(sample) === undefined,
+      aadrSampleIds[sample],
+      `AADR sample label parity mismatch for ${JSON.stringify(sample)}`
+    );
+  }
   for (const csv of previewCases) {
     const preview = microarrayOutputPreview(csv.split(","));
     assert.deepEqual(

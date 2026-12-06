@@ -182,7 +182,26 @@ test(
     await preview.getByText("6 kit files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
 
     await page.getByText("More options", { exact: true }).click();
-    await page.getByLabel("AADR sample label").fill("research_01");
+    const invalidSampleEstimates = [];
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      if (body?.params?.aadr_sample_id === "research 01") invalidSampleEstimates.push(body);
+      return route.fallback();
+    });
+    const aadrLabel = page.getByLabel("AADR sample label");
+    await aadrLabel.fill("research 01");
+    const sampleError = page.locator("#dna-test-aadr-sample-error");
+    await sampleError.waitFor();
+    assert.match(await sampleError.innerText(), /1–39 ASCII letters, digits, dots, underscores, or hyphens/);
+    assert.equal(await aadrLabel.getAttribute("aria-invalid"), "true");
+    assert.equal(await aadrLabel.getAttribute("aria-describedby"), "dna-test-aadr-sample-error");
+    assert.equal(await run.isDisabled(), true);
+    assert.equal(invalidSampleEstimates.length, 0);
+
+    await aadrLabel.fill(" research_01 ");
+    await sampleError.waitFor({ state: "hidden" });
+    assert.equal(await aadrLabel.getAttribute("aria-invalid"), "false");
+    assert.equal(invalidSampleEstimates.length, 0);
     await page.getByRole("radio", { name: "F", exact: true }).press("Space");
 
     const [response] = await Promise.all([
@@ -411,6 +430,146 @@ test(
       assert.equal(await jobLink.getAttribute("href"), `#jobs/${current.jobId}`);
       assert.equal(await aadr2m.isDisabled(), true);
     }
+  }
+);
+
+test(
+  "#2201: reference installs started elsewhere or after returning from View job refresh inventory via JobsStore",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "missing";
+    let targetsState = "missing";
+    const jobList = [];
+    const releaseEventStream = Promise.withResolvers();
+    t.after(() => releaseEventStream.resolve());
+
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixtures/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: {},
+            managedResources: {
+              hg38: { "microarray-targets": targetsState },
+              hg19: { "microarray-targets": "installed" },
+              shared: { aadr: aadrState },
+            },
+            vepCache: { versions: [] },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          downloadsAvailable: true,
+        },
+      })
+    );
+    await page.route(/\/api\/next\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/api/next/jobs/aadr-return-job*", (route) => {
+      const current = jobList.find((item) => item.id === "aadr-return-job");
+      return route.fulfill({
+        json: current ?? {
+          id: "aadr-return-job",
+          op: "ref/aadr",
+          lane: "download",
+          status: "running",
+          created: "2026-01-01",
+        },
+      });
+    });
+    await page.route("**/api/next/references/download", (route) => {
+      const payload = route.request().postDataJSON();
+      if (payload.approval) {
+        jobList.push({
+          id: "aadr-return-job",
+          op: "ref/aadr",
+          lane: "download",
+          status: "running",
+          created: "2026-01-01",
+        });
+        return route.fulfill({ json: { job: { id: "aadr-return-job" } } });
+      }
+      return route.fulfill({
+        json: {
+          consent: {
+            mode: "low",
+            approval: "aadr-return-ticket",
+            origins: ["https://dataverse.harvard.edu"],
+            folders: ["/fixtures/ref/aadr"],
+            files: ["v66.p1_2m.snp"],
+            downloadBytes: 135_000_000,
+          },
+        },
+      });
+    });
+    await page.route("**/v1/jobs/aadr-return-job/events", async (route) => {
+      await releaseEventStream.promise;
+      await route.abort();
+    });
+    await page.route("**/v1/ops/microarray", (route) =>
+      route.fulfill({ json: { op: "microarray", params: { properties: {} } } })
+    );
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json:
+          targetsState === "installed"
+            ? { ready: true, diagnostics: [] }
+            : {
+                ready: false,
+                diagnostics: [{ code: "microarray_targets_missing", message: "Missing microarray targets." }],
+              },
+      })
+    );
+
+    await page.goto(`${url}/next/#dna-test`);
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/shared-jobs.vcf.gz");
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const missingTargets = page.getByText(/Microarray target data is missing/);
+    const run = page.getByRole("button", { name: "Make the files" });
+    await missingTargets.waitFor();
+    assert.equal(await aadr2m.isDisabled(), true);
+    await page.getByText("Missing microarray targets.").waitFor();
+    assert.equal(await run.isDisabled(), true);
+
+    // Start AADR install, follow "View job", and return before it finishes.
+    await page.getByRole("button", { name: "Install AADR 2M SNP panel…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+    await dialog.getByRole("button", { name: "Allow and download" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    const viewJob = page.locator(".aadr-panel-bar").getByRole("link", { name: "View job" });
+    await viewJob.click();
+    await page.waitForURL(/#jobs\/aadr-return-job/);
+    await page.goBack();
+    await page.waitForURL(/#dna-test/);
+
+    // Mount-time read still sees AADR missing while the job is running.
+    await missingTargets.waitFor();
+    assert.equal(await aadr2m.isDisabled(), true);
+
+    // Complete the AADR install; JobsStore observes ref/aadr succeeding and refreshes inventory without reopening.
+    jobList[0] = { ...jobList[0], status: "succeeded", finished: "2026-01-01T00:01:00Z" };
+    aadrState = "installed";
+    await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
+
+    // A microarray-targets install started elsewhere finishes in JobsStore, clearing the missing notice and rechecking preflight.
+    targetsState = "installed";
+    jobList.push({
+      id: "targets-install-elsewhere",
+      op: "ref/microarray-targets",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:03:00Z",
+    });
+    await missingTargets.waitFor({ state: "hidden", timeout: 12_000 });
+    await run.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
   }
 );
 

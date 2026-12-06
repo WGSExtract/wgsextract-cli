@@ -4137,6 +4137,7 @@
 "next.ui.guided.dnaTest.aadr-panel-count.one" = "%{count} AADR panel (%{files} PLINK/EIGENSTRAT files)"
 "next.ui.guided.dnaTest.aadr-panel-count.other" = "%{count} AADR panels (%{files} PLINK/EIGENSTRAT files)"
 "next.ui.guided.dnaTest.aadr-sample-label" = "AADR sample label"
+"next.ui.guided.dnaTest.aadr-sample-label-invalid" = "Use 1–39 ASCII letters, digits, dots, underscores, or hyphens, starting with a letter or digit."
 "next.ui.guided.dnaTest.absolute-path-to-a-bam-cram" = "Absolute path to a BAM, CRAM or VCF"
 "next.ui.guided.dnaTest.automatic-unless-specified" = "Automatic unless specified"
 "next.ui.guided.dnaTest.blank-call-table" = " · blank-call table"

@@ -4137,6 +4137,7 @@
 "next.ui.guided.dnaTest.aadr-panel-count.one" = "%{count} painel AADR (%{files} arquivos PLINK/EIGENSTRAT)"  # i18n-source-hash:957b6dfe
 "next.ui.guided.dnaTest.aadr-panel-count.other" = "%{count} painéis AADR (%{files} arquivos PLINK/EIGENSTRAT)"  # i18n-source-hash:30da5486
 "next.ui.guided.dnaTest.aadr-sample-label" = "Rótulo da amostra AADR"  # i18n-source-hash:59d86bde
+"next.ui.guided.dnaTest.aadr-sample-label-invalid" = "Use de 1 a 39 letras ASCII, dígitos, pontos, sublinhados ou hífens, começando por uma letra ou um dígito."  # i18n-source-hash:3601073d
 "next.ui.guided.dnaTest.absolute-path-to-a-bam-cram" = "Caminho absoluto para um BAM, CRAM ou VCF"  # i18n-source-hash:3945f3ac
 "next.ui.guided.dnaTest.automatic-unless-specified" = "Automático, a menos que especificado"  # i18n-source-hash:0a8fc764
 "next.ui.guided.dnaTest.blank-call-table" = " · tabela de chamada em branco"  # i18n-source-hash:7afed82f
