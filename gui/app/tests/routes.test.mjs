@@ -1205,7 +1205,7 @@ test("#1992: Next setup stays offline before consent and settings write only sel
   assert.equal(initial.path, config);
   assert.equal(initial.values.keep_awake, true);
   assert.equal(initial.colorTheme, "system");
-  await apiFetch(baseURL, "/api/state/save", { body: { state: { colorTheme: "dark" } } });
+  await apiFetch(baseURL, "/api/state/save", { body: { bundleGeneration: 0, state: { colorTheme: "dark" } } });
   assert.equal((await (await read()).json()).colorTheme, "dark", "Next reads the theme Classic and Next share.");
   const setup = "/api/setup/stream";
   const summary = await (await apiFetch(baseURL, "/api/next/setup", { body: {} })).json();
@@ -1224,7 +1224,7 @@ test("#1992: Next setup stays offline before consent and settings write only sel
   const alternate = path.join(tempRoot, "alternate.toml");
   const original = await readFile(config, "utf8");
   await writeFile(alternate, "threads = 8\nkeep_awake = false\n");
-  const selectConfig = (target) => apiFetch(baseURL, "/api/state/save", { body: { state: { configFilePaths: { wgs_settings: target } } } });
+  const selectConfig = (target) => apiFetch(baseURL, "/api/state/save", { body: { bundleGeneration: 0, state: { configFilePaths: { wgs_settings: target } } } });
   assert.equal((await selectConfig(alternate)).status, 200);
   assert.equal((await save({ keep_awake: true })).status, 409);
   assert.equal(await readFile(config, "utf8"), original);
@@ -2124,7 +2124,7 @@ test("#1971: disk history is bounded and a late completion cannot evict a visibl
   }
   finishSlow.resolve();
   await delayed;
-  const saved = await apiFetch(baseURL, "/api/state/save", { body: { state: { uiMode: "advanced" } } });
+  const saved = await apiFetch(baseURL, "/api/state/save", { body: { bundleGeneration: 0, state: { uiMode: "advanced" } } });
   assert.equal(saved.status, 200);
   const { jobHistory } = JSON.parse(await readFile(path.join(tempRoot, "state.json"), "utf8"));
   assert.deepEqual(jobHistory.map(({ primaryFile }) => primaryFile), [
@@ -2520,7 +2520,7 @@ test("settings are only written to the declared file type of a declared settings
   const other = await save({ controlID: "settings", path: path.join(tempRoot, "other.toml"), values: { threads: "2", injected: "x" } });
   const shellProfile = await save({ controlID: "settings", path: path.join(tempRoot, ".zshrc"), values: { threads: "1" } });
   const unknownControl = await save({ controlID: "library", values: {} });
-  const badState = await apiFetch(baseURL, "/api/state/save", { body: { state: { configFilePaths: { settings: path.join(tempRoot, "evil.sh") } } } });
+  const badState = await apiFetch(baseURL, "/api/state/save", { body: { bundleGeneration: 0, state: { configFilePaths: { settings: path.join(tempRoot, "evil.sh") } } } });
 
   assert.equal(declared.status, 200);
   assert.equal(await readFile(path.join(tempRoot, "config.toml"), "utf8"), 'threads = "8"\n');
@@ -2671,4 +2671,96 @@ test("#1591 setup over a metered connection requires confirmation even if the br
   const confirmed = await apiFetch(baseURL, route, { body: { allowLargeDownload: true } });
   assert.equal(confirmed.status, 200);
   assert.equal((await readNDJSON(confirmed)).at(-1).type, "complete");
+});
+
+test("#2187: /api/state/save binds writes to bundleGeneration and rejects stale delayed requests without patching the new bundle", async (t) => {
+  const { baseURL, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
+  const bundleA = path.join(tempRoot, "bundle-a");
+  const bundleB = path.join(tempRoot, "bundle-b");
+  await mkdir(bundleA, { recursive: true });
+  await mkdir(bundleB, { recursive: true });
+  context.bundleRoot = bundleA;
+
+  // Missing or invalid bundleGeneration is rejected with 400.
+  for (const body of [
+    { state: { fieldValues: { sample: "missing-gen" } } },
+    { bundleGeneration: -1, state: { fieldValues: { sample: "neg-gen" } } },
+    { bundleGeneration: "0", state: { fieldValues: { sample: "str-gen" } } },
+    { bundleGeneration: 1.5, state: { fieldValues: { sample: "float-gen" } } },
+  ]) {
+    const invalid = await apiFetch(baseURL, "/api/state/save", { body });
+    assert.equal(invalid.status, 400);
+  }
+
+  const initialManifest = await (await apiFetch(baseURL, "/api/manifest")).json();
+  assert.equal(initialManifest.bundleGeneration, 0);
+
+  const saveA = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { fieldValues: { sample: "from-a" } } },
+  });
+  assert.equal(saveA.status, 200);
+  assert.deepEqual(JSON.parse(await readFile(path.join(bundleA, "state.json"), "utf8")).fieldValues, { sample: "from-a" });
+
+  // Start a save for bundle A whose request body is delayed until after the server switches to bundle B.
+  const delayedPayload = JSON.stringify({
+    bundleGeneration: 0,
+    state: { fieldValues: { sample: "stale-from-a" }, uiMode: "advanced" },
+  });
+  let delayedResponseFinish;
+  const delayedResponse = new Promise((resolve, reject) => {
+    const req = httpRequest({
+      hostname: "127.0.0.1",
+      port,
+      path: "/api/state/save",
+      method: "POST",
+      headers: {
+        "x-gfc-token": apiToken,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(delayedPayload),
+      },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+    });
+    req.on("error", reject);
+    req.write(delayedPayload.slice(0, 12));
+    req.flushHeaders();
+    t.after(() => req.destroy());
+    delayedResponseFinish = () => req.end(delayedPayload.slice(12));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  // Switch the server to bundle B and advance bundleGeneration.
+  context.bundleRoot = bundleB;
+  context.bundleGeneration = 1;
+
+  const afterSwitchManifest = await (await apiFetch(baseURL, "/api/manifest")).json();
+  assert.equal(afterSwitchManifest.bundleGeneration, 1);
+
+  const saveB = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 1, state: { fieldValues: { sample: "from-b" }, uiMode: "basic" } },
+  });
+  assert.equal(saveB.status, 200);
+
+  // Release the delayed bundle A request after bundle B is active.
+  delayedResponseFinish();
+  const stale = await delayedResponse;
+  assert.equal(stale.status, 412);
+  assert.equal(stale.body.code, "stale_bundle_generation");
+
+  // Bundle B's saved state must be completely untouched by the stale bundle A request.
+  const stateB = JSON.parse(await readFile(path.join(bundleB, "state.json"), "utf8"));
+  assert.deepEqual(stateB.fieldValues, { sample: "from-b" });
+  assert.equal(stateB.uiMode, "basic");
+
+  // Saves arriving while setupContextChanging is true are also rejected as stale.
+  context.setupContextChanging = true;
+  const duringSwitch = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 1, state: { fieldValues: { sample: "during-switch" } } },
+  });
+  context.setupContextChanging = false;
+  assert.equal(duringSwitch.status, 412);
+  assert.equal((await duringSwitch.json()).code, "stale_bundle_generation");
+  assert.deepEqual(JSON.parse(await readFile(path.join(bundleB, "state.json"), "utf8")).fieldValues, { sample: "from-b" });
 });

@@ -10,7 +10,7 @@ type ApiOptions = {
 type TokenGlobal = typeof globalThis & { __GFC_API_TOKEN__?: unknown };
 
 export class ApiResponseError extends Error {
-    constructor(message: string, readonly body: unknown) {
+    constructor(message: string, readonly body: unknown, readonly status?: number) {
         super(message);
     }
 }
@@ -66,7 +66,7 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
         }
     }
     if (!response.ok) {
-        throw new ApiResponseError(responseError(body, response), body);
+        throw new ApiResponseError(responseError(body, response), body, response.status);
     }
     return (body ?? {}) as T;
 }

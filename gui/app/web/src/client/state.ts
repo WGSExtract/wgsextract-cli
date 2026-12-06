@@ -40,6 +40,7 @@ export function createInitialState(): WebUIState {
         storageSummaryKey: "",
         loadingStorageSummary: false,
         setupRevision: 0,
+        bundleGeneration: 0,
         workspaceLocationDraft: null,
         workspaceMove: null,
         activePageID: "",

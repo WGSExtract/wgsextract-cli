@@ -58,6 +58,7 @@ export async function serveBundleInfo(url: URL, request: IncomingMessage, respon
     }
     if (url.pathname === "/api/manifest") {
         const setupRevision = context.setupRevision ?? 0;
+        const bundleGeneration = context.bundleGeneration ?? 0;
         const before = await assertCurrentWorkspace(context);
         const locale = url.searchParams.has("locale") ? url.searchParams.get("locale") || undefined : context.defaultLocale;
         const loaded = await context.localizedBundleLoader.load(locale, preferredLocales(request.headers["accept-language"]));
@@ -69,8 +70,11 @@ export async function serveBundleInfo(url: URL, request: IncomingMessage, respon
             workspaceLocation: await usersWorkspaceLocationInfo(context.manifest, usersWorkspaceFor(context.bundleRoot)),
             workspaceMoveRevision: before,
             setupRevision,
+            bundleGeneration,
         };
-        if (setupRevision !== (context.setupRevision ?? 0)) throw new HttpError(409, "setupBundleChanged");
+        if (setupRevision !== (context.setupRevision ?? 0) || bundleGeneration !== (context.bundleGeneration ?? 0)) {
+            throw new HttpError(409, "setupBundleChanged");
+        }
         json(response, context.enableDevReload ? { ...body, devReload: true, ...(context.devReloadId ? { devReloadId: context.devReloadId } : {}) } : body);
         return true;
     }

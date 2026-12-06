@@ -167,6 +167,7 @@ export interface ManifestResponse {
     workspaceLocation?: WorkspaceLocationInfo;
     workspaceMoveRevision?: string;
     setupRevision?: number;
+    bundleGeneration?: number;
     bundleRootPath: string;
     usersWorkspacePath?: string;
     cloudStorageAliases?: import("./storage-paths.js").CloudStorageAliases | null;
@@ -332,6 +333,7 @@ export interface WebUIState {
     storageSummaryKey: string;
     loadingStorageSummary: boolean;
     setupRevision: number;
+    bundleGeneration: number;
     workspaceLocationDraft: string | null;
     /** A move of the users workspace (`folder` null for its default location) or, with `setting`, of one setting's folder. */
     workspaceMove: { folder: string | null; setting?: { controlID: string; key: string; from: string } | undefined; running: boolean; percent: number; remainingSource?: string } | null;

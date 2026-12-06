@@ -97,6 +97,7 @@ async function bootstrap(locale?: string) {
         clearStorageSummaryCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
         state.setupRevision = bundle.setupRevision ?? 0;
+        state.bundleGeneration = bundle.bundleGeneration ?? 0;
         state.manifest = bundle.manifest;
         state.uiPreference = bundle.uiPreference;
         state.iconMap = bundle.iconMap ?? {};

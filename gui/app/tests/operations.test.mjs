@@ -137,6 +137,238 @@ test("#1975 collapsing during an Expand all save leaves the section collapsed af
   assert.deepEqual(persisted, { "bam/formats": false, "bam/output": true });
 });
 
+test("#2187: overlapping state saves commit in order without blocking section toggles", async (t) => {
+  resetState();
+  const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  const committed = [];
+  const persisted = { sectionExpansion: {} };
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    assert.equal(url, "/api/state/save");
+    const payload = JSON.parse(body);
+    assert.equal(payload.bundleGeneration, 0);
+    if (payload.state.fieldValues?.sample === "first") {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    if (payload.state.sectionExpansion) {
+      Object.assign(persisted.sectionExpansion, payload.state.sectionExpansion);
+    } else {
+      Object.assign(persisted, payload.state);
+      committed.push(payload.state.fieldValues?.sample);
+    }
+    return Response.json(persisted);
+  });
+
+  state.activePageID = "settings";
+  state.fieldValues = { sample: "first" };
+  const older = persistBundleState();
+  await firstSave.promise;
+
+  state.activePageID = "home";
+  state.fieldValues = { sample: "second" };
+  const newer = persistBundleState();
+
+  // Section expansion saves must not be blocked behind a held field save.
+  await persistSectionExpansion({ "bam/formats": false });
+  assert.deepEqual(persisted.sectionExpansion, { "bam/formats": false });
+
+  releaseFirstSave.resolve();
+  await Promise.all([older, newer]);
+  assert.deepEqual(committed, ["first", "second"]);
+  assert.deepEqual(persisted.fieldValues, { sample: "second" });
+  assert.equal(persisted.selectedPageID, "home");
+});
+
+test("#2187: switching bundles while a state save is held drops queued saves and stale responses without deadlocking or patching the new bundle", async (t) => {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.uiMode = "advanced";
+  state.activePageID = "settings";
+  state.fieldValues = { sample: "old-1" };
+
+  const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  let serverBundle = "/bundle-a";
+  let serverGeneration = 0;
+  const savedByBundle = { "/bundle-a": {}, "/bundle-b": {} };
+  const acceptedGenerations = [];
+  let staleRejections = 0;
+
+  let transitionSave;
+  let transitionSectionSave;
+  let bootstrapSave;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      serverBundle = body.path;
+      serverGeneration += 1;
+      // Simulate old-UI clicks firing while /api/bundle/load is in flight.
+      transitionSave = persistBundleState();
+      transitionSectionSave = persistSectionExpansion({ "settings/options": true });
+      return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+    }
+    assert.equal(url, "/api/state/save");
+    if (body.state.fieldValues?.sample === "old-1") {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    // Enforce server-side bundle generation check before applying patch to the current serverBundle.
+    if (body.bundleGeneration !== serverGeneration) {
+      staleRejections += 1;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    acceptedGenerations.push(body.bundleGeneration);
+    Object.assign(savedByBundle[serverBundle], body.state);
+    return Response.json(savedByBundle[serverBundle]);
+  });
+
+  const heldSave = persistBundleState();
+  await firstSave.promise;
+  state.activePageID = "home";
+  state.fieldValues = { sample: "old-2" };
+  const queuedOldSave = persistBundleState();
+
+  await loadBundleFromPicker(async () => {
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.uiMode = "basic";
+    state.activePageID = "overview";
+    state.fieldValues = { sample: "new-default" };
+    // A save triggered before bootstrap finishes is still suppressed as part of the transition.
+    bootstrapSave = persistBundleState();
+  });
+
+  // Saves on the replacement bundle proceed immediately even while the old bundle's save is still held.
+  state.fieldValues = { sample: "new-edited" };
+  await persistBundleState();
+
+  // Releasing the old bundle's held request after the switch must not throw or patch the new bundle.
+  releaseFirstSave.resolve();
+  await Promise.all([heldSave, queuedOldSave, transitionSave, transitionSectionSave, bootstrapSave]);
+
+  assert.equal(staleRejections, 1);
+  assert.deepEqual(acceptedGenerations, [1]);
+  assert.deepEqual(savedByBundle["/bundle-b"].fieldValues, { sample: "new-edited" });
+  assert.equal(savedByBundle["/bundle-b"].selectedPageID, "overview");
+  assert.equal(savedByBundle["/bundle-b"].uiMode, "basic");
+  assert.equal(savedByBundle["/bundle-b"].sectionExpansion, undefined);
+});
+
+for (const releaseTiming of ["after-load-fails", "during-load"]) {
+  test(`#2187: failed bundle load preserves held and queued edits (${releaseTiming})`, async (t) => {
+    resetState();
+    state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+    state.bundleRootPath = "/bundle-a";
+    state.sourceRootPath = "/bundle-a";
+    state.bundleGeneration = 0;
+    state.activePageID = "home";
+    state.fieldValues = { sample: "old-1" };
+
+    const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+    const firstSave = Promise.withResolvers();
+    const releaseFirstSave = Promise.withResolvers();
+    const loadStarted = Promise.withResolvers();
+    const releaseLoad = Promise.withResolvers();
+    const committedSamples = [];
+    const saved = { sectionExpansion: {} };
+    let transitionSection;
+    let loadInFlight = false;
+    let sentDuringLoad = false;
+
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (url === "/api/path/pick") {
+        return Response.json({ path: "/broken-bundle" });
+      }
+      if (url === "/api/bundle/load") {
+        loadInFlight = true;
+        transitionSection = persistSectionExpansion({ "settings/options": true });
+        loadStarted.resolve();
+        await releaseLoad.promise;
+        loadInFlight = false;
+        return Response.json({ error: "Invalid bundle manifest." }, { status: 400 });
+      }
+      assert.equal(url, "/api/state/save");
+      assert.equal(body.bundleGeneration, 0);
+      if (body.state.fieldValues?.sample === "old-1") {
+        firstSave.resolve();
+        await releaseFirstSave.promise;
+      } else if (loadInFlight) {
+        sentDuringLoad = true;
+      }
+      if (body.state.sectionExpansion) {
+        Object.assign(saved.sectionExpansion, body.state.sectionExpansion);
+      } else {
+        Object.assign(saved, body.state);
+        committedSamples.push(body.state.fieldValues?.sample);
+      }
+      return Response.json(saved);
+    });
+
+    const heldSave = persistBundleState();
+    await firstSave.promise;
+    state.fieldValues = { sample: "old-2" };
+    const queuedSave = persistBundleState();
+
+    const loadAttempt = loadBundleFromPicker(async () => {
+      throw new Error("bootstrap must not run after a failed bundle load");
+    });
+    await loadStarted.promise;
+
+    if (releaseTiming === "during-load") {
+      releaseFirstSave.resolve();
+      await heldSave;
+      await new Promise(setImmediate);
+      assert.equal(sentDuringLoad, false, "queued saves wait while /api/bundle/load is still in flight");
+      releaseLoad.resolve();
+      await loadAttempt;
+    } else {
+      releaseLoad.resolve();
+      await loadAttempt;
+      releaseFirstSave.resolve();
+    }
+
+    await Promise.all([heldSave, queuedSave, transitionSection]);
+    assert.deepEqual(committedSamples, ["old-1", "old-2"]);
+    assert.deepEqual(saved.fieldValues, { sample: "old-2" });
+    assert.deepEqual(saved.sectionExpansion, { "settings/options": true });
+    assert.equal(state.bundleGeneration, 0);
+    assert.equal(state.bundleRootPath, "/bundle-a");
+  });
+}
+
+test("#2187: non-stale state save errors still reject without poisoning later saves", async (t) => {
+  resetState();
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return Response.json({ error: "Disk full" }, { status: 500 });
+    }
+    return Response.json({});
+  });
+
+  state.fieldValues = { sample: "fails" };
+  await assert.rejects(() => persistBundleState(), /Disk full/);
+  state.fieldValues = { sample: "recovers" };
+  await persistBundleState();
+  assert.equal(attempts, 2);
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };

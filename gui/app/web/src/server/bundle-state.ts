@@ -169,8 +169,9 @@ export async function seedBundleState(source: string, bundleRoot: string): Promi
     });
 }
 
-export async function saveBundleState(partialState: BundleStateUpdate, bundleRoot: string): Promise<BundleState> {
+export async function saveBundleState(partialState: BundleStateUpdate, bundleRoot: string, beforeWrite?: () => void): Promise<BundleState> {
     const saveOperation = saveBundleStateQueue.then(() => withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
+        beforeWrite?.();
         const current = await loadBundleStateFile(target, bundleRoot);
         const next: BundleState = {
             localizationCode: Object.hasOwn(partialState, "localizationCode") ? partialState.localizationCode ?? null : current.localizationCode,
@@ -194,6 +195,7 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
             webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
             uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
         };
+        beforeWrite?.();
         await writeFileAtomically(target, `${JSON.stringify(next, null, 2)}\n`);
         return next;
     }));

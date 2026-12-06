@@ -90,6 +90,7 @@ const requestContext: RequestHandlerContext = {
     apiTokenInjectedByLauncher: launcherProvidedToken,
     appVersion: version.version,
     appVersionDev: version.dev,
+    bundleGeneration: 0,
     ...bundleRuntime,
     ...(defaultLocale != null ? { defaultLocale } : {}),
     distRoot,
@@ -109,12 +110,14 @@ const requestContext: RequestHandlerContext = {
             await terminateAllProcesses();
             useBundleRuntime(nextRuntime);
             requestContext.setupRevision = (requestContext.setupRevision ?? 0) + 1;
+            requestContext.bundleGeneration = (requestContext.bundleGeneration ?? 0) + 1;
         } finally {
             requestContext.setupContextChanging = false;
         }
         return {
             bundleRootPath: nextRuntime.bundleRoot,
             sourceRootPath: nextRuntime.sourceBundleRoot,
+            bundleGeneration: requestContext.bundleGeneration,
         };
     }),
     moveWorkspace: (target, emit, signal) => exclusively(async () => {

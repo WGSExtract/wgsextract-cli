@@ -39,6 +39,7 @@ export type DesktopSettings = {
   rootsRestartRequired?: boolean;
   workspaceRevision?: string;
   setupRevision?: number;
+  bundleGeneration?: number;
   setupLabels?: Record<string, string>;
   appVersion?: string;
   hostName?: string;

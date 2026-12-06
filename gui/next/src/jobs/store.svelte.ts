@@ -44,6 +44,7 @@ export function createJobsStore(api: JobsApi) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let tracking = false;
   let revision = 0;
+  let bundleGeneration = 0;
 
   function recordStep(id: string, progress: ProgressUpdate | undefined, observedAt: number) {
     const history = steps.get(id) ?? [];
@@ -205,14 +206,15 @@ export function createJobsStore(api: JobsApi) {
   return {
     jobs,
     dismissed,
-    restoreDismissals(ids: string[] | undefined) {
+    restoreDismissals(ids: string[] | undefined, generation?: number) {
+      if (generation !== undefined) bundleGeneration = generation;
       for (const id of ids ?? []) dismissed.add(id);
     },
     async dismiss(id: string, demo: boolean) {
       if (!demo) {
         const state = await desktop<{ dismissedJobIDs?: string[] }>(
           "state/save",
-          { state: { dismissJobID: id } },
+          { bundleGeneration, state: { dismissJobID: id } },
           scope.signal
         );
         if (!state?.dismissedJobIDs?.includes(id)) throw new Error("Missing dismissal receipt");

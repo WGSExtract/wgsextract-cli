@@ -1,7 +1,7 @@
-import { api } from "./api.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { renderStopJob } from "./job-controls.js";
 import { formatLabel } from "./model.js";
+import { saveStatePatch } from "./operations-state.js";
 import { state } from "./state.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import type { JobSummary } from "../../../shared/job-history.js";
@@ -126,7 +126,7 @@ export async function deleteCheckedJobs() {
     state.savedJobHistory = state.savedJobHistory.filter((job) => !savedIDs.includes(job.id));
     state.checkedJobs = new Set();
     if (savedIDs.length) {
-        await api("/api/state/save", { method: "POST", body: { state: { removedJobIDs: savedIDs } } });
+        await saveStatePatch({ removedJobIDs: savedIDs });
     }
 }
 

@@ -144,6 +144,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 } : {}),
                 workspaceRevision: context.workspaceMoveRevision,
                 setupRevision: context.setupRevision ?? 0,
+                bundleGeneration: context.bundleGeneration ?? 0,
                 appVersion: context.appVersion,
                 hostName: hostname(),
                 remote: !isLocalDesktopRequest(request),

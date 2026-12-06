@@ -6,7 +6,7 @@ import { errorMessage } from "./model.js";
 import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
 import { blockSetupDuringContextChange } from "./operations-setup.js";
 import { clearSetupPreflight } from "./operations-setup-preflight.js";
-import { waitForSectionSaves } from "./operations-state.js";
+import { beginBundleSwitch, type BundleSwitchGuard } from "./operations-state.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -34,6 +34,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
     }
     bundleLoadInFlight = true;
     let unblockSetup: (() => void) | undefined;
+    let switchGuard: BundleSwitchGuard | undefined;
     try {
         const selectedPath = await chooseLocalPath(
             {
@@ -48,11 +49,15 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
             return;
         }
         unblockSetup = blockSetupDuringContextChange();
-        await waitForSectionSaves();
-        await api<void>("/api/bundle/load", {
+        switchGuard = beginBundleSwitch();
+        const loaded = await api<{ bundleGeneration?: number }>("/api/bundle/load", {
             method: "POST",
             body: { path: selectedPath },
         });
+        switchGuard.commit();
+        if (typeof loaded?.bundleGeneration === "number") {
+            state.bundleGeneration = loaded.bundleGeneration;
+        }
         rememberBundlePickerPath(selectedPath);
         resetBundleClientState();
         await bootstrap();
@@ -66,6 +71,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         scheduleRender();
     }
     finally {
+        switchGuard?.finish();
         unblockSetup?.();
         bundleLoadInFlight = false;
     }

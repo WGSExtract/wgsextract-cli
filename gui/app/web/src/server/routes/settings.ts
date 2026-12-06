@@ -4,7 +4,7 @@ import { HttpError } from "../errors.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { saveNetworkSettings } from "../network-settings.js";
 import { configPath } from "../paths.js";
-import { optionalString, parseBundleStatePatch, requestObject, requiredString } from "../request-bodies.js";
+import { optionalString, parseBundleStatePatch, requestObject, requiredNonNegativeInteger, requiredString } from "../request-bodies.js";
 import { canUseNextUI, parseAppUI, saveAppUI } from "../ui-preference.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
@@ -26,11 +26,23 @@ export function settingsRoutes(context: RequestHandlerContext): PostRoutes {
             return saveAppUI(ui);
         }),
         "/api/state/save": jsonRoute(context, async (body) => {
+            const requestedGeneration = requiredNonNegativeInteger(body, "bundleGeneration");
+            const assertCurrentBundle = (lockedRoot?: string) => {
+                if (
+                    context.setupContextChanging ||
+                    requestedGeneration !== (context.bundleGeneration ?? 0) ||
+                    (lockedRoot !== undefined && lockedRoot !== context.bundleRoot)
+                ) {
+                    throw new HttpError(412, "bundleStateStale", "stale_bundle_generation");
+                }
+            };
+            assertCurrentBundle();
+            const { bundleRoot, manifest } = context;
             const patch = parseBundleStatePatch(body.state);
             for (const [controlID, requestedPath] of Object.entries(patch.configFilePaths ?? {})) {
-                configPath(findConfigEditorControl(context.manifest, controlID), requestedPath, context.bundleRoot);
+                configPath(findConfigEditorControl(manifest, controlID), requestedPath, bundleRoot);
             }
-            return saveBundleState(patch, context.bundleRoot);
+            return saveBundleState(patch, bundleRoot, () => assertCurrentBundle(bundleRoot));
         }),
     };
 }

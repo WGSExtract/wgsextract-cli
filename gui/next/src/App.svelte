@@ -403,11 +403,8 @@
     }
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
     if (!demo) {
-      themeWrite = themeWrite
-        .then(async () => {
-          await desktop("state/save", { state: { colorTheme: next } }, scope.signal);
-        })
-        .catch(() => {});
+      const body = { bundleGeneration: desktopSettings?.bundleGeneration ?? 0, state: { colorTheme: next } };
+      themeWrite = themeWrite.then(() => desktop<void>("state/save", body, scope.signal)).catch(() => {});
     }
   }
 
@@ -456,7 +453,7 @@
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
       setSetupLabels(desktopSettings.setupLabels);
-      jobs.restoreDismissals(desktopSettings.dismissedJobIDs);
+      jobs.restoreDismissals(desktopSettings.dismissedJobIDs, desktopSettings.bundleGeneration);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && route === "library" && desktopSettings.network.consent === "pending") {
         location.replace("#setup");
