@@ -12,7 +12,7 @@ from wgsextract_cli.core.alignment.read_counts import UNPAIRED_SAMPLE_LIMIT
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.optional_tools import install_environment
-from wgsextract_cli.core.ref_library.assets import header_sequences, read_fai_lengths
+from wgsextract_cli.core.ref_library.assets import header_sequences
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 from wgsextract_cli.core.yfull_realign import (
     plan_yfull_realign,
@@ -21,11 +21,16 @@ from wgsextract_cli.core.yfull_realign import (
 
 from .operations import PathGuard
 from .preflight_analysis_data import Asset
-from .reference_probe import local_reference, t2t_diagnostics
+from .reference_probe import (
+    cram_source_reference,
+    read_bounded_fai_lengths,
+    t2t_diagnostics,
+)
 from .repair_hints import repair_hint
 from .transport import Diagnostic
 
 _INDEX_BLOCKERS = frozenset({"index_missing", "index_stale", "index_mismatch"})
+_REF_BLOCKERS = frozenset({"reference_mismatch", "assembly_mismatch"})
 
 
 def _bam_explicit_ref_clash(
@@ -42,10 +47,7 @@ def _bam_explicit_ref_clash(
         or not specified.is_file()
     ):
         return None
-    fai = Path(f"{specified}.fai")
-    if not guard.allows(fai) or not fai.is_file():
-        return None
-    ref_lengths = read_fai_lengths(specified)
+    ref_lengths = read_bounded_fai_lengths(specified, guard)
     clash = next(
         (n for n, ln in lengths.items() if n in ref_lengths and ref_lengths[n] != ln),
         None,
@@ -84,13 +86,17 @@ def _realign_diagnostics(
         or row["code"] in _INDEX_BLOCKERS
         for row in existing
     )
-    can_decode = kind != "cram" or source_ref is not None
+    can_decode = kind != "cram" or (
+        source_ref is not None
+        and not any(row["code"] in _REF_BLOCKERS for row in existing)
+    )
+    allow_decode = can_decode and guard.allows(path)
     plan = plan_yfull_realign(
         path,
         header,
         contigs=contigs,
-        reference=source_ref,
-        can_sample=not cannot_sample and can_decode and guard.allows(path),
+        reference=source_ref if allow_decode else None,
+        can_sample=not cannot_sample and allow_decode,
     )
     if plan.mixed_platforms:
         return [
@@ -257,13 +263,18 @@ def yfull_diagnostics(
             selection = select_contigs(header, "associated", mt=True, source=str(path))
 
     source_ref: Path | None = None
+    uninspectable_index: Path | None = None
     if kind == "cram" and lengths:
-        source_ref, ref_lengths, _ = local_reference(
+        probe = cram_source_reference(
             specified,
-            path,
             lengths,
             header_sequences(header),
             guard,
+        )
+        source_ref, ref_lengths, uninspectable_index = (
+            probe.fasta,
+            probe.lengths,
+            probe.uninspectable_index,
         )
         # Execution's y_selection.check_reference() raises when a CRAM's
         # associated Y contig cannot be confirmed in the local FASTA's .fai/.dict.
@@ -290,11 +301,17 @@ def yfull_diagnostics(
     if kind == "cram" and source_ref is None:
         # Bounded preflight cannot confirm self-contained CRAM decoding without
         # scanning slices, so a missing source FASTA must block launch.
+        message = (
+            f"Reference index {uninspectable_index.name} is too large or "
+            f"unreadable to inspect to decode {path.name}."
+            if uninspectable_index is not None
+            else f"No matching local FASTA was confirmed to decode {path.name}."
+        )
         _escalate_or_append(
             existing,
             rows,
             code="reference_unconfirmed",
-            message=f"No matching local FASTA was confirmed to decode {path.name}.",
+            message=message,
             path=path,
         )
 

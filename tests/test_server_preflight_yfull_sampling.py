@@ -618,6 +618,10 @@ def test_2188_yfull_estimate_kills_wrapped_samtools_grandchild_at_deadline(
 
     assert status == 200, report
     assert elapsed < 10.0, f"/estimate blocked for {elapsed:.2f}s"
+    assert any(
+        d["code"] == "read_pairing_inconclusive" and d["severity"] == "warning"
+        for d in report["diagnostics"]
+    ), report
     assert pids_file.is_file(), "wrapper script did not launch"
     pids = [int(line) for line in pids_file.read_text(encoding="utf-8").splitlines()]
     assert len(pids) == 2
@@ -746,12 +750,21 @@ def test_2188_classify_pairing_covers_conclusive_and_truncated_states() -> None:
 
 
 @needs_tools("samtools", "bgzip", "bwa", "minimap2")
-def test_2188_yfull_pacbio_boundary_256_se_then_pair_requires_both_mappers(
+def test_2228_yfull_pacbio_over_256_se_passes_without_bwa_and_mixed_still_blocks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """256 single-end PacBio reads followed by a pair makes preflight require both minimap2 and bwa."""
+    """Pure single-end PacBio (>256 reads) needs only minimap2; mixed PacBio (256 SE + pair) blocks."""
     _install_t2t_library(tmp_path, monkeypatch)
-    records = [
+    se_300 = [
+        "@RG\tID:pb1\tSM:s1\tPL:PACBIO",
+        *[
+            f"pb_se_{i}\t0\tchrY\t{10 + i}\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1"
+            for i in range(300)
+        ],
+    ]
+    pb_se_bam = sam_to_bam(_HG38_HEADER + se_300, tmp_path / "pb_300_se.bam")
+
+    mixed_258 = [
         "@RG\tID:pb1\tSM:s1\tPL:PACBIO",
         *[
             f"pb_se_{i}\t0\tchrY\t{10 + i}\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1"
@@ -760,70 +773,104 @@ def test_2188_yfull_pacbio_boundary_256_se_then_pair_requires_both_mappers(
         f"pb_pe\t99\tchrY\t500\t60\t50M\t=\t600\t150\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1",
         f"pb_pe\t147\tchrY\t600\t60\t50M\t=\t500\t-150\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1",
     ]
-    pb_bam = sam_to_bam(_HG38_HEADER + records, tmp_path / "pb_256_se_then_pe.bam")
+    pb_mixed_bam = sam_to_bam(_HG38_HEADER + mixed_258, tmp_path / "pb_256_se_pe.bam")
 
-    assert yfull_realign.yfull_realign_mappers(Path(pb_bam)) == ("minimap2", "bwa")
+    # Pure single-end PacBio (>256 reads) requires only minimap2 (no false block when bwa is absent).
+    assert yfull_realign.yfull_realign_mappers(Path(pb_se_bam)) == ("minimap2",)
     tools = command_tools(
-        Namespace(_command="extract y-mt-extract", input=Path(pb_bam), t2t=True)
+        Namespace(_command="extract y-mt-extract", input=Path(pb_se_bam), t2t=True)
     )
-    assert "minimap2" in tools and "bwa" in tools
+    assert "minimap2" in tools and "bwa" not in tools
 
     hidden = _tool_hider(monkeypatch)
-    body = {
-        "op": "extract/y-mt-extract",
-        "params": {"input": pb_bam, "outdir": str(tmp_path), "t2t": True},
-    }
     with _serve(tmp_path, [tmp_path], network="off") as client:
-        for missing_set in ({"minimap2"}, {"bwa"}, {"minimap2", "bwa"}):
-            hidden.clear()
-            hidden.update(missing_set)
-            for route in ("/estimate", "/estimate?check_dependencies=1"):
-                status, blocked = client.request("POST", route, body)
-                assert status == 200 and not blocked["ready"], (
-                    missing_set,
-                    route,
-                    blocked,
-                )
-                missing_diag_tools = {
-                    d.get("tool")
-                    for d in blocked["diagnostics"]
-                    if d["code"] == "tool_missing" and d["severity"] == "error"
-                }
-                assert missing_diag_tools == missing_set, (missing_set, blocked)
+        hidden.add("bwa")
+        for route in ("/estimate", "/estimate?check_dependencies=1"):
+            status, ready = client.request(
+                "POST",
+                route,
+                {
+                    "op": "extract/y-mt-extract",
+                    "params": {
+                        "input": pb_se_bam,
+                        "outdir": str(tmp_path),
+                        "t2t": True,
+                    },
+                },
+            )
+            assert status == 200 and ready["ready"], (route, ready)
 
+        # Mixed PacBio (256 SE reads followed by a pair) is caught inside the 10,000-read
+        # runtime window and blocks with unpaired_short_reads even when both mappers exist.
         hidden.clear()
-        status, ready = client.request("POST", "/estimate?check_dependencies=1", body)
-        assert status == 200 and ready["ready"], ready
+        status, blocked = client.request(
+            "POST",
+            "/estimate?check_dependencies=1",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {
+                    "input": pb_mixed_bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
+            },
+        )
+        assert status == 200 and not blocked["ready"], blocked
+        assert any(
+            d["code"] == "unpaired_short_reads" and d["severity"] == "error"
+            for d in blocked["diagnostics"]
+        ), blocked
 
 
 @needs_tools("samtools", "bgzip", "bwa", "minimap2")
-def test_2188_yfull_pacbio_byte_and_deadline_truncation_requires_both_mappers(
+def test_2228_yfull_pacbio_byte_and_deadline_truncation_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Byte-capped or deadline-capped PacBio samples are inconclusive and require both mappers."""
-    records = [
+    """Byte-capped pure-SE PacBio confirms 0 paired reads; mixed or deadline-capped stays conservative."""
+    se_records = [
         "@RG\tID:pb1\tSM:s1\tPL:PACBIO",
         *[
             f"m64001_{i}/1/ccs\t0\tchrY\t{10 + i * 10}\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1"
             for i in range(6)
         ],
     ]
-    pb_bam = sam_to_bam(_HG38_HEADER + records, tmp_path / "pb_byte_cap.bam")
+    pb_se_bam = sam_to_bam(_HG38_HEADER + se_records, tmp_path / "pb_byte_cap_se.bam")
+    pb_mixed_bam = sam_to_bam(
+        _HG38_HEADER
+        + se_records
+        + [
+            f"m64001_pe/1/ccs\t99\tchrY\t500\t60\t50M\t=\t600\t150\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1",
+            f"m64001_pe/1/ccs\t147\tchrY\t600\t60\t50M\t=\t500\t-150\t{'A' * 50}\t{'I' * 50}\tRG:Z:pb1",
+        ],
+        tmp_path / "pb_byte_cap_mixed.bam",
+    )
     header = "\n".join(_HG38_HEADER + ["@RG\tID:pb1\tSM:s1\tPL:PACBIO"])
 
-    # Byte-capped after a couple of records (well below _SAMPLE_LIMIT).
-    plan = yfull_realign.plan_yfull_realign(
-        Path(pb_bam),
+    # Byte-capped pure single-end PacBio confirms 0 paired primary reads -> single_end, minimap2 only.
+    se_plan = yfull_realign.plan_yfull_realign(
+        Path(pb_se_bam),
         header,
         contigs=["chrY"],
         can_sample=True,
         sample_max_bytes=320,
     )
-    assert plan.pairing == "inconclusive"
-    assert 0 < plan.sampled_reads < 6
-    assert yfull_realign.resolve_yfull_mappers(plan) == ("minimap2", "bwa")
+    assert se_plan.pairing == "single_end"
+    assert 0 < se_plan.sampled_reads < 6
+    assert yfull_realign.resolve_yfull_mappers(se_plan) == ("minimap2",)
 
-    # Deadline-capped after 1 single-end record.
+    # Byte-capped PacBio with a pair past the byte cap stays inconclusive -> requires both mappers.
+    mixed_plan = yfull_realign.plan_yfull_realign(
+        Path(pb_mixed_bam),
+        header,
+        contigs=["chrY"],
+        can_sample=True,
+        sample_max_bytes=320,
+    )
+    assert mixed_plan.pairing == "inconclusive"
+    assert 0 < mixed_plan.sampled_reads < 6
+    assert yfull_realign.resolve_yfull_mappers(mixed_plan) == ("minimap2", "bwa")
+
+    # Deadline-capped after 1 single-end record stays inconclusive -> requires both mappers.
     real_popen = subprocess.Popen
     script = (
         "import sys, time; "
@@ -850,44 +897,55 @@ def test_2188_yfull_pacbio_byte_and_deadline_truncation_requires_both_mappers(
 
 
 @needs_tools("samtools", "bgzip", "bwa")
-def test_2188_yfull_short_reads_truncated_sample_warns_and_keeps_bwa(
+def test_2228_yfull_short_reads_over_256_paired_passes_and_mixed_past_256_blocks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Truncated all-paired short-read samples keep bwa and emit a non-blocking warning; mixed still blocks."""
+    """Pure paired short reads (>256) pass without inconclusive warning; late SE reads still block."""
     _install_t2t_library(tmp_path, monkeypatch)
-    # 128 pairs = 256 paired records, followed by 1 single-end record past the prefix.
+    # 150 pairs = 300 paired primary reads (> old 256 cap), all paired.
+    paired_300 = ["@RG\tID:rg1\tSM:s1\tPL:ILLUMINA"]
+    for i in range(150):
+        pos = 10 + i * 2
+        paired_300.append(
+            f"p{i}\t99\tchrY\t{pos}\t60\t50M\t=\t{pos + 1}\t100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
+        )
+        paired_300.append(
+            f"p{i}\t147\tchrY\t{pos + 1}\t60\t50M\t=\t{pos}\t-100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
+        )
+    paired_300_bam = sam_to_bam(
+        _HG38_HEADER + paired_300, tmp_path / "short_300_paired.bam"
+    )
+
+    # 128 pairs = 256 paired records, followed by 1 single-end record past the old 256 cap.
     paired_256_then_se = ["@RG\tID:rg1\tSM:s1\tPL:ILLUMINA"]
     for i in range(128):
         pos = 10 + i * 2
         paired_256_then_se.append(
-            f"p{i}\t99\tchrY\t{pos}\t60\t50M\t=\t{pos + 1}\t100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
+            f"q{i}\t99\tchrY\t{pos}\t60\t50M\t=\t{pos + 1}\t100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
         )
         paired_256_then_se.append(
-            f"p{i}\t147\tchrY\t{pos + 1}\t60\t50M\t=\t{pos}\t-100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
+            f"q{i}\t147\tchrY\t{pos + 1}\t60\t50M\t=\t{pos}\t-100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
         )
     paired_256_then_se.append(
         f"late_se\t0\tchrY\t900\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
     )
-    short_256_bam = sam_to_bam(
+    mixed_late_bam = sam_to_bam(
         _HG38_HEADER + paired_256_then_se, tmp_path / "short_256_then_se.bam"
     )
 
-    # 1 single-end record inside the prefix + 130 pairs -> conclusive mixed, must block.
-    mixed_early = [
-        "@RG\tID:rg1\tSM:s1\tPL:ILLUMINA",
-        f"early_se\t0\tchrY\t5\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1",
-    ]
-    for i in range(130):
-        pos = 20 + i * 2
-        mixed_early.append(
-            f"m{i}\t99\tchrY\t{pos}\t60\t50M\t=\t{pos + 1}\t100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
-        )
-        mixed_early.append(
-            f"m{i}\t147\tchrY\t{pos + 1}\t60\t50M\t=\t{pos}\t-100\t{'A' * 50}\t{'I' * 50}\tRG:Z:rg1"
-        )
-    mixed_bam = sam_to_bam(_HG38_HEADER + mixed_early, tmp_path / "short_mixed.bam")
+    # Byte-capped short-read sample stays inconclusive and keeps bwa.
+    header = "\n".join(_HG38_HEADER + ["@RG\tID:rg1\tSM:s1\tPL:ILLUMINA"])
+    capped = yfull_realign.plan_yfull_realign(
+        Path(paired_300_bam),
+        header,
+        contigs=["chrY"],
+        can_sample=True,
+        sample_max_bytes=320,
+    )
+    assert capped.pairing == "inconclusive"
+    assert yfull_realign.resolve_yfull_mappers(capped) == ("bwa",)
 
-    assert yfull_realign.yfull_realign_mappers(Path(short_256_bam)) == ("bwa",)
+    assert yfull_realign.yfull_realign_mappers(Path(paired_300_bam)) == ("bwa",)
     hidden = _tool_hider(monkeypatch)
     hidden.add("minimap2")
 
@@ -898,32 +956,121 @@ def test_2188_yfull_short_reads_truncated_sample_warns_and_keeps_bwa(
             {
                 "op": "extract/y-mt-extract",
                 "params": {
-                    "input": short_256_bam,
+                    "input": paired_300_bam,
                     "outdir": str(tmp_path),
                     "t2t": True,
                 },
             },
         )
         assert status == 200 and report["ready"], report
-        warnings = [
-            d
-            for d in report["diagnostics"]
-            if d["code"] == "read_pairing_inconclusive" and d["severity"] == "warning"
-        ]
-        assert len(warnings) == 1, report
-        assert "256" in warnings[0]["message"]
-        assert "re-checks" in warnings[0]["message"]
+        assert not any(
+            d["code"] == "read_pairing_inconclusive" for d in report["diagnostics"]
+        ), report
 
-        # Conclusive mixed prefix still blocks with unpaired_short_reads and no inconclusive warning.
+        # Single-end read past the old 256-record prefix is now caught and blocks Start.
         status, mixed_report = client.request(
             "POST",
             "/estimate?check_dependencies=1",
             {
                 "op": "extract/y-mt-extract",
-                "params": {"input": mixed_bam, "outdir": str(tmp_path), "t2t": True},
+                "params": {
+                    "input": mixed_late_bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and not mixed_report["ready"], mixed_report
         codes = {d["code"] for d in mixed_report["diagnostics"]}
         assert "unpaired_short_reads" in codes
         assert "read_pairing_inconclusive" not in codes
+
+
+@needs_tools("samtools", "bgzip", "bwa", "minimap2")
+def test_2228_yfull_t2t_preflight_skips_qname_probe_for_mismatching_explicit_cram_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CRAM without @RG PL + explicit mismatching FASTA skips _probe_first_qname and samtools decode."""
+    _install_t2t_library(tmp_path, monkeypatch)
+
+    source_fasta = write_fasta(
+        tmp_path / "src.fa",
+        {"chr1": "A" * 500, "chrY": "C" * 500, "chrM": "G" * 500},
+    )
+    run_command(["samtools", "faidx", str(source_fasta)])
+    run_command(
+        ["samtools", "dict", str(source_fasta), "-o", reference_dict_path(source_fasta)]
+    )
+    wrong_fasta = write_fasta(
+        tmp_path / "wrong.fa",
+        {"chr1": "A" * 500, "chrY": "T" * 400, "chrM": "G" * 500},
+    )
+    run_command(["samtools", "faidx", str(wrong_fasta)])
+    run_command(
+        ["samtools", "dict", str(wrong_fasta), "-o", reference_dict_path(wrong_fasta)]
+    )
+
+    no_pl_cram = _cram_from_bam(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:500",
+                "@SQ\tSN:chrY\tLN:500",
+                "@SQ\tSN:chrM\tLN:500",
+                f"01234567-89ab-cdef-0123-456789abcdef\t0\tchrY\t10\t60\t100M\t*\t0\t0\t{'C' * 100}\t{'I' * 100}",
+            ],
+            tmp_path / "no_pl_mismatch.bam",
+        ),
+        source_fasta,
+        tmp_path / "no_pl_mismatch.cram",
+    )
+
+    decode_commands: list[list[str]] = []
+    real_popen = subprocess.Popen
+    real_run = subprocess.run
+
+    def _spy_popen(cmd: object, *args: object, **kwargs: object) -> object:
+        if isinstance(cmd, (list, tuple)) and any(
+            part in {"view", "head"} for part in cmd
+        ):
+            decode_commands.append([str(part) for part in cmd])
+        return real_popen(cmd, *args, **kwargs)  # type: ignore[call-overload]
+
+    def _spy_run(cmd: object, *args: object, **kwargs: object) -> object:
+        if isinstance(cmd, (list, tuple)) and any(
+            part in {"view", "head"} for part in cmd
+        ):
+            decode_commands.append([str(part) for part in cmd])
+        return real_run(cmd, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(subprocess, "Popen", _spy_popen)
+    monkeypatch.setattr(subprocess, "run", _spy_run)
+
+    hidden = _tool_hider(monkeypatch)
+    hidden.add("bwa")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        for route in ("/estimate", "/estimate?check_dependencies=1"):
+            status, report = client.request(
+                "POST",
+                route,
+                {
+                    "op": "extract/y-mt-extract",
+                    "params": {
+                        "input": str(no_pl_cram),
+                        "ref": str(wrong_fasta),
+                        "outdir": str(tmp_path),
+                        "t2t": True,
+                    },
+                },
+            )
+            assert status == 200 and not report["ready"], (route, report)
+            assert any(
+                d["code"] == "reference_mismatch" and d["severity"] == "error"
+                for d in report["diagnostics"]
+            ), (route, report)
+            assert not any(
+                d["code"] == "tool_missing" for d in report["diagnostics"]
+            ), (route, report)
+
+    assert decode_commands == []
