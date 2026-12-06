@@ -353,7 +353,7 @@
               label={message("next.ui.guided.dnaTest.aadr-metadata-sex")}
               value={options.aadrSex ?? ""}
               options={[
-                { value: "", label: "Default (U)" },
+                { value: "", label: message("next.ui.guided.dnaTest.aadr-metadata-sex-default") },
                 { value: "U", label: "U" },
                 { value: "M", label: "M" },
                 { value: "F", label: "F" },

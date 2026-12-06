@@ -4188,6 +4188,7 @@
 "next.ui.guided.dnaTest.aadr-2m-installed" = "Le panel SNP AADR 2M est installé localement."  # i18n-source-hash:1ea6c7d5
 "next.ui.guided.dnaTest.aadr-2m-missing" = "AADR 2M n’est pas disponible tant que le panel SNP AADR v66.p1 2M (~135 Mo) n’est pas installé localement."  # i18n-source-hash:a29e5f18
 "next.ui.guided.dnaTest.aadr-metadata-sex" = "Sexe des métadonnées AADR"  # i18n-source-hash:efe61bd3
+"next.ui.guided.dnaTest.aadr-metadata-sex-default" = "Par défaut (U)"  # i18n-source-hash:79c329cd
 "next.ui.guided.dnaTest.aadr-panel-count.one" = "%{count} panel AADR (%{files} fichiers PLINK/EIGENSTRAT)"  # i18n-source-hash:957b6dfe
 "next.ui.guided.dnaTest.aadr-panel-count.other" = "%{count} panels AADR (%{files} fichiers PLINK/EIGENSTRAT)"  # i18n-source-hash:30da5486
 "next.ui.guided.dnaTest.aadr-sample-label" = "Étiquette d’échantillon AADR"  # i18n-source-hash:59d86bde

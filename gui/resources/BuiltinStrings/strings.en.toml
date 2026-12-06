@@ -4188,6 +4188,7 @@
 "next.ui.guided.dnaTest.aadr-2m-installed" = "AADR 2M SNP panel is installed locally."
 "next.ui.guided.dnaTest.aadr-2m-missing" = "AADR 2M is unavailable until the AADR v66.p1 2M SNP panel (~135 MB) is installed locally."
 "next.ui.guided.dnaTest.aadr-metadata-sex" = "AADR metadata sex"
+"next.ui.guided.dnaTest.aadr-metadata-sex-default" = "Default (U)"
 "next.ui.guided.dnaTest.aadr-panel-count.one" = "%{count} AADR panel (%{files} PLINK/EIGENSTRAT files)"
 "next.ui.guided.dnaTest.aadr-panel-count.other" = "%{count} AADR panels (%{files} PLINK/EIGENSTRAT files)"
 "next.ui.guided.dnaTest.aadr-sample-label" = "AADR sample label"

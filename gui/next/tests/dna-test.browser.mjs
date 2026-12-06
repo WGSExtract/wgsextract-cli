@@ -122,11 +122,27 @@ test(
     const t23v35 = page.getByRole("checkbox", { name: "23andMe · v3+v5", exact: true });
     const aadr1240k = page.getByRole("checkbox", { name: "AADR · 1240K", exact: true });
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const ftdnaV1 = page.getByRole("checkbox", { name: "FamilyTreeDNA · v1", exact: true });
+    const ftdnaV4y = page.getByRole("checkbox", { name: "FTDNA (Y only) · v4y", exact: true });
+    const selfDecode = page.getByRole("checkbox", { name: "SelfDecode · v1", exact: true });
     assert.equal(await combinedV5.isChecked(), true);
     assert.equal(await t23v5.isChecked(), true);
     assert.equal(await t23v35.isChecked(), true);
     assert.equal(await aadr1240k.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
+
+    // Non-Build-37 formats and disabled AADR 2M expose their build/reason via aria-describedby.
+    assert.equal(await t23v5.getAttribute("aria-describedby"), null);
+    assert.equal(await ftdnaV1.getAttribute("aria-describedby"), "dna-test-formats-build36");
+    assert.equal(await page.locator("#dna-test-formats-build36").textContent(), "Build 36 (NCBI36)");
+    assert.equal(await ftdnaV4y.getAttribute("aria-describedby"), "dna-test-formats-build38");
+    assert.equal(await selfDecode.getAttribute("aria-describedby"), "dna-test-formats-build38");
+    assert.equal(await page.locator("#dna-test-formats-build38").textContent(), "Build 38 (GRCh38)");
+    assert.equal(await aadr2m.getAttribute("aria-describedby"), "dna-test-formats-aadr-2m-missing");
+    assert.match(
+      (await page.locator("#dna-test-formats-aadr-2m-missing").textContent()) ?? "",
+      /AADR 2M is unavailable until the AADR v66\.p1 2M SNP panel/
+    );
 
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox").count(), 34);
@@ -202,6 +218,7 @@ test(
     await sampleError.waitFor({ state: "hidden" });
     assert.equal(await aadrLabel.getAttribute("aria-invalid"), "false");
     assert.equal(invalidSampleEstimates.length, 0);
+    assert.equal(await page.getByRole("radio", { name: "Default (U)", exact: true }).isChecked(), true);
     await page.getByRole("radio", { name: "F", exact: true }).press("Space");
 
     const [response] = await Promise.all([
@@ -309,6 +326,7 @@ test(
 
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     assert.equal(await aadr2m.isDisabled(), true);
+    assert.equal(await aadr2m.getAttribute("aria-describedby"), "dna-test-formats-aadr-2m-missing");
 
     const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
     await install.click();
@@ -327,6 +345,7 @@ test(
 
     // Once the install job finishes and inventory refreshes, AADR 2M unlocks.
     await aadr2m.and(page.locator(":enabled")).waitFor();
+    assert.equal(await aadr2m.getAttribute("aria-describedby"), null);
     await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
 
     await page.getByRole("button", { name: "Select All" }).click();

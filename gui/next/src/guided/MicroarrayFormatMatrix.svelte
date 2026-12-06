@@ -102,6 +102,10 @@
                   {@const checked = !unavailable && selectedSet.has(format.id)}
                   {@const recommended = "recommended" in format && format.recommended === true}
                   {@const footnote = "footnote" in format ? format.footnote : undefined}
+                  {@const checkboxDescribedBy =
+                    [footnote ? `${id}-${footnote}` : undefined, unavailable ? `${id}-aadr-2m-missing` : undefined]
+                      .filter(Boolean)
+                      .join(" ") || undefined}
                   <label
                     class="format-chip"
                     class:checked
@@ -116,6 +120,7 @@
                       id={format.id === firstFormatId ? id : undefined}
                       type="checkbox"
                       aria-label={format.fullLabel}
+                      aria-describedby={checkboxDescribedBy}
                       aria-invalid={invalid}
                       disabled={formatDisabled}
                       {checked}
@@ -138,7 +143,7 @@
               <small>{message("next.ui.guided.dnaTest.aadr-2m-installed")}</small>
             {:else}
               <div class="aadr-panel-copy">
-                <small>{message("next.ui.guided.dnaTest.aadr-2m-missing")}</small>
+                <small id={`${id}-aadr-2m-missing`}>{message("next.ui.guided.dnaTest.aadr-2m-missing")}</small>
                 <div class="aadr-panel-actions">
                   {#if activeResources.downloadsAvailable}
                     <button
@@ -197,6 +202,8 @@
   <p class="matrix-footnotes">
     {message("next.ui.guided.dnaTest.build-footnotes")}
   </p>
+  <span id={`${id}-build36`} hidden>Build 36 (NCBI36)</span>
+  <span id={`${id}-build38`} hidden>Build 38 (GRCh38)</span>
 
   {#if activeResources.targetsMissing}
     <p class="matrix-readiness" role="status">
