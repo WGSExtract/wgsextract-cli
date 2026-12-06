@@ -288,6 +288,7 @@ def prepare_submission(
     allow_large_download: bool,
     rerun: bool,
     default_outdir: str | None,
+    allow_online_only: bool = False,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     original = params_from_json(op, raw)
@@ -311,11 +312,19 @@ def prepare_submission(
         values["allow_large_download"] = True
     values = expand_paths(op, values)
     checked = params_from_json(op, values)
-    if guard is not None:
-        guard.check_effective_locations(checked)
-    elif bound and allowed is not None:
-        PathGuard(allowed).check_effective_locations(checked)
+    location_guard = (
+        guard
+        if guard is not None
+        else PathGuard(allowed)
+        if bound and allowed is not None
+        else None
+    )
+    if location_guard is not None:
+        location_guard.check_explicit_locations(checked)
     effective = with_config_defaults(checked)
+    online_only_entries = online_only_input_entries(op.name, effective, values, guard)
+    if location_guard is not None and (allow_online_only or not online_only_entries):
+        location_guard.check_implied_locations(checked)
     require_output_folder(op, values, default_outdir)
     try:
         if guard is None:
@@ -341,7 +350,6 @@ def prepare_submission(
             "severity": "error",
             "path": str(effective.ref),
         }
-    online_only_entries = online_only_input_entries(op.name, effective, values, guard)
     return Submission(
         values,
         effective,

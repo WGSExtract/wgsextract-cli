@@ -345,7 +345,11 @@ class JobManager:
         allow_online_only: bool = False,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
-            op, params, guard, rerun=rerun_of is not None
+            op,
+            params,
+            guard,
+            rerun=rerun_of is not None,
+            allow_online_only=allow_online_only,
         )
         return self.submit_prepared(
             op,
@@ -398,6 +402,7 @@ class JobManager:
         guard: PathGuard | None,
         *,
         rerun: bool = False,
+        allow_online_only: bool = False,
     ) -> job_paths.Submission:
         return job_paths.prepare_submission(
             op,
@@ -408,6 +413,7 @@ class JobManager:
             allow_large_download=self.allow_large_download,
             rerun=rerun,
             default_outdir=self.default_outdir,
+            allow_online_only=allow_online_only,
         )
 
     def _submit(

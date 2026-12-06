@@ -5,7 +5,6 @@ import { formatNumber } from "../../locale.ts";
 
 export interface ScanProposalFile extends BrowseEntry {
   size_bytes: number;
-  file_version: string;
   in_library: boolean;
   build?: string;
   vendor?: string;
@@ -59,7 +58,14 @@ export function proposalIdentity(proposal: ScanProposal): string {
 
 export function pendingProposalFiles(draft: ProposalDraft): ScanProposalFile[] {
   const imported = new Set(draft.importedKeys);
-  return draft.proposal.files.filter((file) => !file.in_library && !file.unlisted && !imported.has(scanFileKey(file)));
+  return draft.proposal.files.filter(
+    (file) =>
+      !file.in_library &&
+      !file.unlisted &&
+      !file.online_only &&
+      Boolean(file.file_version) &&
+      !imported.has(scanFileKey(file))
+  );
 }
 
 export function buildProposalDrafts(result: ScanResult, people: readonly Person[]): ProposalDraft[] {
@@ -178,12 +184,13 @@ export function reconcileScanResult(result: ScanResult, library: Library): ScanR
       const ownerCounts = new Map<string, number>();
       const files = proposal.files.map((file): ScanProposalFile => {
         const key = scanFileKey(file);
-        const owner = assignedByKey.get(key) ?? assignedByVersion.get(file.file_version);
+        const owner =
+          assignedByKey.get(key) ?? (file.file_version ? assignedByVersion.get(file.file_version) : undefined);
         if (owner) {
           ownerCounts.set(owner, (ownerCounts.get(owner) ?? 0) + 1);
           return { ...file, in_library: true, unlisted: undefined, existing_person_id: owner };
         }
-        if (unlistedKeys.has(key) || unlistedVersions.has(file.file_version)) {
+        if (unlistedKeys.has(key) || (file.file_version !== undefined && unlistedVersions.has(file.file_version))) {
           return { ...file, in_library: false, unlisted: true, existing_person_id: undefined };
         }
         if (file.existing_person_id && !personIds.has(file.existing_person_id)) {

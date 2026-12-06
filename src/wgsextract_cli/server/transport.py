@@ -445,11 +445,12 @@ class LibraryScanFileRequired(TypedDict):
     name: str
     kind: GenomeKind
     size_bytes: int
-    file_version: LibraryVersion
     in_library: bool
 
 
 class LibraryScanFile(LibraryScanFileRequired, total=False):
+    file_version: LibraryVersion
+    online_only: bool
     build: str
     vendor: str
     origin: Literal["lab", "generated"]

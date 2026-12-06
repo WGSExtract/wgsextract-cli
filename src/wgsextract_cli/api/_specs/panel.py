@@ -257,17 +257,23 @@ class PanelAuditParams(PanelCheckParams):
             panel_asset_path,
         )
         from wgsextract_cli.core.panel_spec import read_panel
+        from wgsextract_cli.core.paths import is_cloud_offline_path
 
         # The server checks the panel path before inspecting its calibration opt-in.
         panel = self.panel.expanduser()
+        offline = is_cloud_offline_path(panel)
         try:
-            spec = read_panel(panel).document if panel.is_file() else None
+            spec = (
+                read_panel(panel).document if panel.is_file() and not offline else None
+            )
         except UsageError:
             spec = None  # The worker reports the panel read error.
         if self.requests_calibration(spec or {}):
             if self.exons is None:
                 yield panel_asset_path(self.ref, MANE_NAME)
-            if self.requests_expected_counts((spec or {}).get("calibration")):
+            if offline or self.requests_expected_counts(
+                (spec or {}).get("calibration")
+            ):
                 yield panel_asset_path(self.ref, EXPECTED_NAME)
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
