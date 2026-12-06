@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { startPreview } from "./preview.mjs";
-import { cacheSeedPath, isSeedReady, preparePreviewCache, rootCacheTag, withSeedLock } from "./vite-cache.mjs";
+import {
+  cacheSeedPath,
+  hasSeedArtifacts,
+  isSeedReady,
+  preparePreviewCache,
+  rootCacheTag,
+  SEED_READY_FILE,
+} from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -17,6 +24,46 @@ async function stopsAnswering(url) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return false;
+}
+
+async function getDeadPid() {
+  const child = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+  const deadPid = child.pid;
+  await once(child, "exit");
+  return deadPid;
+}
+
+function waitForExit(child) {
+  return child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve([child.exitCode, child.signalCode])
+    : once(child, "exit");
+}
+
+function nextMessage(child) {
+  return new Promise((resolve, reject) => {
+    const onMessage = (message) => {
+      child.off("exit", onExit);
+      resolve(message);
+    };
+    const onExit = (code, signal) => {
+      child.off("message", onMessage);
+      reject(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
+    };
+    child.once("message", onMessage);
+    child.once("exit", onExit);
+  });
+}
+
+function cleanupMatchingEntries(dir, prefix) {
+  try {
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith(prefix)) {
+        rmSync(path.join(dir, name), { recursive: true, force: true });
+      }
+    }
+  } catch {
+    // Ignore cleanup errors.
+  }
 }
 
 test("a preview stops as soon as its test aborts (#2011)", { timeout: 30_000 }, async () => {
@@ -131,6 +178,48 @@ test(
 );
 
 test(
+  "dev.mjs --warm-cache warms the Vite cache without binding any TCP or WebSocket port (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const warmDir = path.join(nextRoot, "node_modules", `.vite-test-warm-noport-${process.pid}-${Date.now()}`);
+    t.after(() => {
+      rmSync(warmDir, { recursive: true, force: true });
+    });
+    const noBindGuard = `data:text/javascript,${encodeURIComponent(`
+      import net from "node:net";
+      import dgram from "node:dgram";
+      net.Server.prototype.listen = function (...args) {
+        throw new Error("Unexpected net.Server.listen during --warm-cache: " + JSON.stringify(args));
+      };
+      dgram.Socket.prototype.bind = function (...args) {
+        throw new Error("Unexpected dgram.Socket.bind during --warm-cache: " + JSON.stringify(args));
+      };
+    `)}`;
+    const child = spawn(
+      process.execPath,
+      ["--import", noBindGuard, "scripts/dev.mjs", "--warm-cache", "--cache-dir", warmDir],
+      { cwd: nextRoot, stdio: ["ignore", "pipe", "pipe"] }
+    );
+    let logs = "";
+    child.stdout.on("data", (chunk) => {
+      logs += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      logs += chunk;
+    });
+    const exited = once(child, "exit");
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
+    });
+    const [code, signal] = await exited;
+    assert.equal(signal, null, logs);
+    assert.equal(code, 0, logs);
+    assert.equal(hasSeedArtifacts(warmDir), true, `Expected warm cache artifacts in ${warmDir}`);
+  }
+);
+
+test(
   "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
   { timeout: 60_000 },
   async (t) => {
@@ -154,19 +243,15 @@ test(
 );
 
 test(
-  "preparePreviewCache warms a shared seed once under lock, recovers stale locks, and cleans up clones (#2156)",
+  "preparePreviewCache publishes a seed atomically, reuses it, and cleans up clones (#2156)",
   { timeout: 60_000 },
   async (t) => {
-    const privateSeed = path.join(nextRoot, "node_modules", `.vite-test-unit-seed-${process.pid}-${Date.now()}`);
-    const lockDir = `${privateSeed}.lock`;
+    const nodeModules = path.join(nextRoot, "node_modules");
+    const seedName = `.vite-test-unit-seed-${process.pid}-${Date.now()}`;
+    const privateSeed = path.join(nodeModules, seedName);
     t.after(() => {
-      rmSync(privateSeed, { recursive: true, force: true });
-      rmSync(lockDir, { recursive: true, force: true });
-      rmSync(`${lockDir}.reclaim`, { recursive: true, force: true });
+      cleanupMatchingEntries(nodeModules, seedName);
     });
-    // Simulate a legacy stale directory lock left behind by a dead process on this host.
-    mkdirSync(lockDir, { recursive: true });
-    writeFileSync(path.join(lockDir, ".owner.json"), JSON.stringify({ hostname: hostname(), pid: 0 }));
 
     const clones = await Promise.all([
       preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed }),
@@ -175,16 +260,18 @@ test(
     ]);
     try {
       assert.equal(isSeedReady(privateSeed), true);
-      assert.equal(existsSync(lockDir), false, "Seed lock must be released after warming");
+      assert.equal(existsSync(path.join(privateSeed, SEED_READY_FILE)), true);
+      const seedEntries = readdirSync(nodeModules).filter((name) => name.startsWith(seedName));
+      assert.deepEqual(seedEntries, [seedName], "Loser staging directories must be cleaned up");
       assert.equal(new Set(clones.map((c) => c.dir)).size, 3, "Each preview must receive a distinct cacheDir");
       const seedIno = statSync(path.join(privateSeed, "deps", "_metadata.json")).ino;
       const seedSvelteIno = statSync(path.join(privateSeed, "_svelte_metadata.json")).ino;
       for (const clone of clones) {
-        assert.equal(isSeedReady(clone.dir), true);
+        assert.equal(hasSeedArtifacts(clone.dir), true);
         // _svelte_metadata.json must be copied (separate inode) because vite-plugin-svelte rewrites it in place.
         assert.notEqual(statSync(path.join(clone.dir, "_svelte_metadata.json")).ino, seedSvelteIno);
       }
-      // Subsequent call must reuse the existing seed without rebuilding it.
+      // Subsequent call must reuse the existing published seed without rebuilding it.
       const warmClone = await preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed });
       try {
         assert.equal(statSync(path.join(privateSeed, "deps", "_metadata.json")).ino, seedIno);
@@ -197,102 +284,98 @@ test(
     for (const clone of clones) {
       assert.equal(existsSync(clone.dir), false, `Expected clone ${clone.dir} to be removed on cleanup`);
     }
-    assert.equal(isSeedReady(privateSeed), true, "Shared seed must remain intact after clone cleanup");
+    assert.equal(isSeedReady(privateSeed), true, "Published seed must remain intact after clone cleanup");
   }
 );
 
-async function getDeadPid() {
-  const child = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
-  const deadPid = child.pid;
-  await once(child, "exit");
-  return deadPid;
-}
-
-function nextMessage(child) {
-  return new Promise((resolve, reject) => {
-    const onMessage = (message) => {
-      child.off("exit", onExit);
-      resolve(message);
-    };
-    const onExit = (code, signal) => {
-      child.off("message", onMessage);
-      reject(new Error(`Worker exited unexpectedly (code=${code}, signal=${signal})`));
-    };
-    child.once("message", onMessage);
-    child.once("exit", onExit);
-  });
-}
-
 test(
-  "separate processes racing on a stale seed lock reclaim atomically, warm once, and never delete a live lock (#2156)",
+  "separate processes racing on a cold seed publish one complete seed, never expose a partial seed, and start previews (#2156)",
   { timeout: 60_000 },
   async (t) => {
+    const nodeModules = path.join(nextRoot, "node_modules");
     const cacheHelper = new URL("./vite-cache.mjs", import.meta.url).href;
-    const workerScript = `
-      import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-      import { hostname } from "node:os";
+    const previewHelper = new URL("./preview.mjs", import.meta.url).href;
+
+    // Part A: 6 separate processes race simultaneously on a cold synthetic seed while a continuous reader
+    // polls the seed path to verify that no partial seed (missing .ready or mismatched files) is ever observed.
+    const synthName = `.vite-test-race-synth-${process.pid}-${Date.now()}`;
+    const synthSeed = path.join(nodeModules, synthName);
+    t.after(() => cleanupMatchingEntries(nodeModules, synthName));
+
+    const readerScript = `
+      import { existsSync, readFileSync } from "node:fs";
       import path from "node:path";
-      import { isSeedReady, preparePreviewCache } from ${JSON.stringify(cacheHelper)};
+      import { SEED_READY_FILE } from ${JSON.stringify(cacheHelper)};
+
+      const seedDir = ${JSON.stringify(synthSeed)};
+      let stopping = false;
+      let readyObservations = 0;
+      const partialErrors = [];
+      let firstWinner = null;
+
+      process.once("message", () => {
+        stopping = true;
+      });
+      process.send({ type: "ready" });
+
+      while (!stopping) {
+        if (existsSync(seedDir)) {
+          try {
+            if (!existsSync(path.join(seedDir, SEED_READY_FILE))) {
+              partialErrors.push("Observed seedDir without completion file " + SEED_READY_FILE);
+            } else {
+              const ready = JSON.parse(readFileSync(path.join(seedDir, SEED_READY_FILE), "utf8"));
+              const meta = JSON.parse(readFileSync(path.join(seedDir, "deps", "_metadata.json"), "utf8"));
+              const svelte = JSON.parse(readFileSync(path.join(seedDir, "_svelte_metadata.json"), "utf8"));
+              if (ready.pid !== meta.warmedBy || meta.warmedBy !== svelte.warmedBy) {
+                partialErrors.push("Inconsistent seed files: " + JSON.stringify({ ready, meta, svelte }));
+              } else {
+                if (firstWinner === null) firstWinner = meta.warmedBy;
+                else if (firstWinner !== meta.warmedBy) {
+                  partialErrors.push("Published seed changed winner from " + firstWinner + " to " + meta.warmedBy);
+                }
+                readyObservations++;
+              }
+            }
+          } catch (error) {
+            partialErrors.push("Error reading published seed: " + String(error));
+          }
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      process.send({ type: "summary", readyObservations, partialErrors, firstWinner }, () => process.exit(0));
+    `;
+
+    const warmerScript = `
+      import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+      import path from "node:path";
+      import { hasSeedArtifacts, preparePreviewCache } from ${JSON.stringify(cacheHelper)};
 
       const root = ${JSON.stringify(nextRoot)};
-      let currentClone = null;
-
+      let clone = null;
       process.on("message", async (msg) => {
-        if (msg.type === "cleanup") {
-          currentClone?.cleanup();
-          currentClone = null;
-          process.send({ type: "cleaned" });
-          return;
-        }
         if (msg.type === "stop") {
-          currentClone?.cleanup();
+          clone?.cleanup();
           process.exit(0);
         }
         if (msg.type !== "run") return;
-        const lockPath = \`\${msg.seedDir}.lock\`;
-        let warmed = false;
-        let lockIntact = true;
-        let lockOwner = null;
         try {
-          currentClone = await preparePreviewCache(root, new AbortController().signal, {
+          clone = await preparePreviewCache(root, new AbortController().signal, {
             seedDir: msg.seedDir,
             async warmSeed(stagingDir) {
-              warmed = true;
-              const initial = JSON.parse(readFileSync(lockPath, "utf8"));
-              lockOwner = initial;
-              if (
-                initial.pid !== process.pid ||
-                initial.hostname !== hostname() ||
-                typeof initial.token !== "string" ||
-                !initial.token ||
-                typeof initial.startedAt !== "number"
-              ) {
-                lockIntact = false;
-              }
-              for (let i = 0; i < 8; i++) {
-                await new Promise((resolve) => setTimeout(resolve, 15));
-                try {
-                  const current = JSON.parse(readFileSync(lockPath, "utf8"));
-                  if (current.token !== initial.token || current.pid !== process.pid) {
-                    lockIntact = false;
-                  }
-                } catch {
-                  lockIntact = false;
-                }
-              }
               mkdirSync(path.join(stagingDir, "deps"), { recursive: true });
               writeFileSync(path.join(stagingDir, "deps", "_metadata.json"), JSON.stringify({ warmedBy: process.pid }));
-              writeFileSync(path.join(stagingDir, "_svelte_metadata.json"), "{}");
+              await new Promise((resolve) => setTimeout(resolve, 25));
+              writeFileSync(path.join(stagingDir, "_svelte_metadata.json"), JSON.stringify({ warmedBy: process.pid }));
             },
           });
+          const meta = JSON.parse(readFileSync(path.join(clone.dir, "deps", "_metadata.json"), "utf8"));
           process.send({
             type: "done",
             pid: process.pid,
-            warmed,
-            lockIntact,
-            lockOwner,
-            runDir: currentClone.dir,
-            cloneReady: isSeedReady(currentClone.dir),
+            runDir: clone.dir,
+            cloneReady: hasSeedArtifacts(clone.dir),
+            observedWinner: meta.warmedBy,
           });
         } catch (error) {
           process.send({ type: "error", pid: process.pid, message: error?.stack || String(error) });
@@ -302,27 +385,30 @@ test(
     `;
 
     const workerCount = 6;
+    const reader = spawn(process.execPath, ["--input-type=module", "-e", readerScript], {
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
+    });
+    let readerStderr = "";
+    reader.stderr.on("data", (chunk) => {
+      readerStderr += chunk;
+    });
     const workers = [];
     const stderrByPid = new Map();
     t.after(async () => {
-      for (const worker of workers) {
-        if (worker.exitCode === null && worker.signalCode === null) {
+      for (const child of [reader, ...workers]) {
+        if (child.exitCode === null && child.signalCode === null) {
           try {
-            worker.send({ type: "stop" });
+            child.send({ type: "stop" });
           } catch {
-            worker.kill("SIGKILL");
+            child.kill("SIGKILL");
           }
         }
       }
-      await Promise.all(
-        workers.map((worker) =>
-          worker.exitCode !== null || worker.signalCode !== null ? Promise.resolve() : once(worker, "exit")
-        )
-      );
+      await Promise.all([reader, ...workers].map(waitForExit));
     });
 
     for (let i = 0; i < workerCount; i++) {
-      const worker = spawn(process.execPath, ["--input-type=module", "-e", workerScript], {
+      const worker = spawn(process.execPath, ["--input-type=module", "-e", warmerScript], {
         stdio: ["ignore", "ignore", "pipe", "ipc"],
       });
       stderrByPid.set(worker.pid, "");
@@ -331,153 +417,185 @@ test(
       });
       workers.push(worker);
     }
-    await Promise.all(workers.map((worker) => nextMessage(worker)));
+    await Promise.all([nextMessage(reader), ...workers.map((worker) => nextMessage(worker))]);
 
-    const deadPid = await getDeadPid();
-    const scenarios = [
-      {
-        name: "stale lock file (pid 0)",
-        plant(lockPath) {
-          writeFileSync(
-            lockPath,
-            JSON.stringify({ token: "stale-0", hostname: hostname(), pid: 0, startedAt: Date.now() - 60_000 })
-          );
-        },
-      },
-      {
-        name: "stale lock file (exited process pid)",
-        plant(lockPath) {
-          writeFileSync(
-            lockPath,
-            JSON.stringify({ token: "stale-dead", hostname: hostname(), pid: deadPid, startedAt: Date.now() - 60_000 })
-          );
-        },
-      },
-      {
-        name: "legacy stale lock directory",
-        plant(lockPath) {
-          mkdirSync(lockPath, { recursive: true });
-          writeFileSync(path.join(lockPath, ".owner.json"), JSON.stringify({ hostname: hostname(), pid: deadPid }));
-        },
-      },
-      {
-        name: "stale lock file + stale reclaim guard",
-        plant(lockPath) {
-          writeFileSync(
-            lockPath,
-            JSON.stringify({ token: "stale-main", hostname: hostname(), pid: deadPid, startedAt: Date.now() - 60_000 })
-          );
-          writeFileSync(
-            `${lockPath}.reclaim`,
-            JSON.stringify({ token: "stale-guard", hostname: hostname(), pid: deadPid, startedAt: Date.now() - 60_000 })
-          );
-        },
-      },
-    ];
-
-    for (const [roundIndex, scenario] of scenarios.entries()) {
-      const privateSeed = path.join(
-        nextRoot,
-        "node_modules",
-        `.vite-test-race-seed-${process.pid}-${Date.now()}-${roundIndex}`
-      );
-      const lockPath = `${privateSeed}.lock`;
-      t.after(() => {
-        rmSync(privateSeed, { recursive: true, force: true });
-        rmSync(lockPath, { recursive: true, force: true });
-        rmSync(`${lockPath}.reclaim`, { recursive: true, force: true });
-      });
-      scenario.plant(lockPath);
-
-      const repliesPromise = Promise.all(workers.map((worker) => nextMessage(worker)));
-      for (const worker of workers) {
-        worker.send({ type: "run", seedDir: privateSeed });
-      }
-      const replies = await repliesPromise;
-
-      try {
-        for (const reply of replies) {
-          assert.equal(
-            reply.type,
-            "done",
-            `[${scenario.name}] Worker ${reply.pid} failed: ${reply.message || stderrByPid.get(reply.pid)}`
-          );
-          assert.equal(reply.cloneReady, true, `[${scenario.name}] Clone must be ready`);
-          assert.equal(existsSync(reply.runDir), true, `[${scenario.name}] Live clone dir must exist`);
-          const runOwner = JSON.parse(readFileSync(path.join(reply.runDir, ".owner.json"), "utf8"));
-          assert.equal(runOwner.pid, reply.pid);
-          assert.equal(typeof runOwner.token, "string");
-          assert.equal(typeof runOwner.startedAt, "number");
-        }
-        const warmers = replies.filter((reply) => reply.warmed);
-        assert.equal(
-          warmers.length,
-          1,
-          `[${scenario.name}] Expected exactly 1 warmer across ${workerCount} racing processes, got ${warmers.length}`
-        );
-        assert.equal(
-          warmers[0].lockIntact,
-          true,
-          `[${scenario.name}] Another process deleted or replaced the live seed lock while warming`
-        );
-        assert.equal(new Set(replies.map((reply) => reply.runDir)).size, workerCount);
-        assert.equal(isSeedReady(privateSeed), true);
-        assert.equal(existsSync(lockPath), false, `[${scenario.name}] Seed lock must be released`);
-        assert.equal(existsSync(`${lockPath}.reclaim`), false, `[${scenario.name}] Reclaim guard must be released`);
-      } finally {
-        const cleanedPromise = Promise.all(workers.map((worker) => nextMessage(worker)));
-        for (const worker of workers) worker.send({ type: "cleanup" });
-        await cleanedPromise;
-      }
+    const repliesPromise = Promise.all(workers.map((worker) => nextMessage(worker)));
+    for (const worker of workers) {
+      worker.send({ type: "run", seedDir: synthSeed });
     }
+    const replies = await repliesPromise;
+
+    const readerSummaryPromise = nextMessage(reader);
+    reader.send({ type: "stop" });
+    const readerSummary = await readerSummaryPromise;
+
+    assert.equal(readerSummary.type, "summary", readerStderr);
+    assert.deepEqual(readerSummary.partialErrors, [], `Reader observed partial/corrupt seed: ${readerStderr}`);
+    assert.ok(readerSummary.readyObservations > 0, "Reader must have observed the published seed");
+
+    const publishedReady = JSON.parse(readFileSync(path.join(synthSeed, SEED_READY_FILE), "utf8"));
+    const publishedMeta = JSON.parse(readFileSync(path.join(synthSeed, "deps", "_metadata.json"), "utf8"));
+    assert.equal(publishedReady.pid, publishedMeta.warmedBy);
+    assert.equal(readerSummary.firstWinner, publishedMeta.warmedBy);
+    assert.deepEqual(
+      readdirSync(nodeModules).filter((name) => name.startsWith(synthName)),
+      [synthName],
+      "Only the single published seed directory must remain"
+    );
+
+    for (const reply of replies) {
+      assert.equal(reply.type, "done", `Worker ${reply.pid} failed: ${reply.message || stderrByPid.get(reply.pid)}`);
+      assert.equal(reply.cloneReady, true);
+      assert.equal(reply.observedWinner, publishedMeta.warmedBy, "All clones must come from the one published seed");
+    }
+    assert.equal(new Set(replies.map((reply) => reply.runDir)).size, workerCount);
+
+    const workerExits = workers.map(waitForExit);
+    for (const worker of workers) worker.send({ type: "stop" });
+    await Promise.all(workerExits);
+
+    // Part B: 3 separate processes race on a fresh real cold seed and each starts a live preview from its clone.
+    const realName = `.vite-test-race-real-${process.pid}-${Date.now()}`;
+    const realSeed = path.join(nodeModules, realName);
+    t.after(() => cleanupMatchingEntries(nodeModules, realName));
+
+    const previewWorkerScript = `
+      import { preparePreviewCache } from ${JSON.stringify(cacheHelper)};
+      import { startPreview } from ${JSON.stringify(previewHelper)};
+
+      const root = ${JSON.stringify(nextRoot)};
+      process.once("message", async (msg) => {
+        const controller = new AbortController();
+        const hooks = [];
+        let clone = null;
+        try {
+          clone = await preparePreviewCache(root, controller.signal, { seedDir: msg.seedDir });
+          const url = await startPreview(
+            { signal: controller.signal, after: (hook) => hooks.push(hook) },
+            ["--cache-dir", clone.dir, "--mock-speed", "10"]
+          );
+          const res = await fetch(\`\${url}/next/src/main.ts\`);
+          const body = await res.text();
+          process.send({ type: "done", pid: process.pid, status: res.status, runDir: clone.dir, hasDeps: body.includes("/deps/") });
+        } catch (error) {
+          process.send({ type: "error", pid: process.pid, message: error?.stack || String(error) });
+        } finally {
+          controller.abort();
+          await Promise.all(hooks.map((hook) => hook()));
+          clone?.cleanup();
+          process.exit(0);
+        }
+      });
+      process.send({ type: "ready" });
+    `;
+
+    const previewWorkers = Array.from({ length: 3 }, () =>
+      spawn(process.execPath, ["--input-type=module", "-e", previewWorkerScript], {
+        stdio: ["ignore", "ignore", "pipe", "ipc"],
+      })
+    );
+    const previewStderr = new Map();
+    for (const worker of previewWorkers) {
+      previewStderr.set(worker.pid, "");
+      worker.stderr.on("data", (chunk) => {
+        previewStderr.set(worker.pid, previewStderr.get(worker.pid) + chunk);
+      });
+    }
+    const previewExits = previewWorkers.map(waitForExit);
+    t.after(async () => {
+      for (const worker of previewWorkers) {
+        if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
+      }
+      await Promise.all(previewExits);
+    });
+    await Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
+
+    const previewRepliesPromise = Promise.all(previewWorkers.map((worker) => nextMessage(worker)));
+    for (const worker of previewWorkers) {
+      worker.send({ type: "run", seedDir: realSeed });
+    }
+    const previewReplies = await previewRepliesPromise;
+    await Promise.all(previewExits);
+
+    for (const reply of previewReplies) {
+      assert.equal(
+        reply.type,
+        "done",
+        `Preview worker ${reply.pid} failed: ${reply.message || previewStderr.get(reply.pid)}`
+      );
+      assert.equal(reply.status, 200);
+      assert.equal(reply.hasDeps, true);
+      assert.equal(existsSync(reply.runDir), false, "Preview clone dir must be cleaned up on exit");
+    }
+    assert.equal(isSeedReady(realSeed), true);
+    assert.deepEqual(
+      readdirSync(nodeModules).filter((name) => name.startsWith(realName)),
+      [realName],
+      "Only the single published real seed directory must remain"
+    );
   }
 );
 
 test(
-  "withSeedLock only releases a lock it owns and concurrent pruneStaleEntries preserves live run dirs (#2156)",
+  "concurrent pruneStaleEntries removes only provably dead stale run dirs and preserves live ones (#2156)",
   { timeout: 30_000 },
   async (t) => {
     const stamp = `${process.pid}-${Date.now()}`;
-    const lockPath = path.join(nextRoot, "node_modules", `.vite-test-own-lock-${stamp}.lock`);
-    t.after(() => {
-      rmSync(lockPath, { recursive: true, force: true });
-      rmSync(`${lockPath}.reclaim`, { recursive: true, force: true });
-    });
-
-    const otherOwner = {
-      token: `other-owner-${stamp}`,
-      hostname: hostname(),
-      pid: process.pid,
-      startedAt: Date.now(),
-    };
-    await withSeedLock(lockPath, t.signal, async ({ owner, verifyOwnership }) => {
-      assert.equal(verifyOwnership(), true);
-      assert.equal(owner.pid, process.pid);
-      assert.equal(typeof owner.token, "string");
-      assert.equal(typeof owner.startedAt, "number");
-      // Simulate another owner taking over the lock path before release.
-      writeFileSync(lockPath, JSON.stringify(otherOwner));
-      assert.equal(verifyOwnership(), false);
-    });
-    assert.equal(existsSync(lockPath), true, "withSeedLock must not delete a lock owned by another token");
-    assert.deepEqual(JSON.parse(readFileSync(lockPath, "utf8")), otherOwner);
+    const nodeModules = path.join(nextRoot, "node_modules");
+    const tag = rootCacheTag(nextRoot);
+    const deadPid = await getDeadPid();
+    const pastRunTime = new Date(Date.now() - 120_000);
+    const pastSeedTime = new Date(Date.now() - 600_000);
 
     // Prepare a tiny ready seed so a separate child process can hold a live .vite-test-run-<tag>-* dir.
-    const miniSeed = path.join(nextRoot, "node_modules", `.vite-test-prune-seed-${stamp}`);
+    const miniSeed = path.join(nodeModules, `.vite-test-prune-seed-${stamp}`);
     mkdirSync(path.join(miniSeed, "deps"), { recursive: true });
     writeFileSync(path.join(miniSeed, "deps", "_metadata.json"), "{}");
     writeFileSync(path.join(miniSeed, "_svelte_metadata.json"), "{}");
+    writeFileSync(path.join(miniSeed, SEED_READY_FILE), JSON.stringify({ version: "v2", pid: process.pid }));
 
-    const tag = rootCacheTag(nextRoot);
-    const deadRunDir = path.join(nextRoot, "node_modules", `.vite-test-run-${tag}-dead-${stamp}`);
-    const freshUnownedRunDir = path.join(nextRoot, "node_modules", `.vite-test-run-${tag}-fresh-${stamp}`);
-    mkdirSync(path.join(deadRunDir, "deps"), { recursive: true });
-    writeFileSync(path.join(deadRunDir, "deps", "_metadata.json"), "{}");
+    const deadStaleRunDir = path.join(nodeModules, `.vite-test-run-${tag}-dead-stale-${stamp}`);
+    const deadYoungRunDir = path.join(nodeModules, `.vite-test-run-${tag}-dead-young-${stamp}`);
+    const unownedOldRunDir = path.join(nodeModules, `.vite-test-run-${tag}-unowned-old-${stamp}`);
+    const otherHostRunDir = path.join(nodeModules, `.vite-test-run-${tag}-other-host-${stamp}`);
+    const staleTmpSeedDir = path.join(nodeModules, `.vite-test-seed-${tag}-old-${stamp}.tmp-1-dead`);
+    const freshTmpSeedDir = path.join(nodeModules, `.vite-test-seed-${tag}-new-${stamp}.tmp-2-live`);
+
+    for (const dir of [
+      deadStaleRunDir,
+      deadYoungRunDir,
+      unownedOldRunDir,
+      otherHostRunDir,
+      staleTmpSeedDir,
+      freshTmpSeedDir,
+    ]) {
+      mkdirSync(path.join(dir, "deps"), { recursive: true });
+    }
     writeFileSync(
-      path.join(deadRunDir, ".owner.json"),
-      JSON.stringify({ token: "dead-run", hostname: hostname(), pid: 0, startedAt: Date.now() - 60_000 })
+      path.join(deadStaleRunDir, ".owner.json"),
+      JSON.stringify({ token: "dead-stale", hostname: hostname(), pid: deadPid, startedAt: pastRunTime.getTime() })
     );
-    mkdirSync(freshUnownedRunDir, { recursive: true });
+    utimesSync(deadStaleRunDir, pastRunTime, pastRunTime);
+
+    writeFileSync(
+      path.join(deadYoungRunDir, ".owner.json"),
+      JSON.stringify({ token: "dead-young", hostname: hostname(), pid: deadPid, startedAt: Date.now() })
+    );
+
+    utimesSync(unownedOldRunDir, pastRunTime, pastRunTime);
+
+    writeFileSync(
+      path.join(otherHostRunDir, ".owner.json"),
+      JSON.stringify({
+        token: "other-host",
+        hostname: "other-host.invalid",
+        pid: deadPid,
+        startedAt: pastRunTime.getTime(),
+      })
+    );
+    utimesSync(otherHostRunDir, pastRunTime, pastRunTime);
+
+    utimesSync(staleTmpSeedDir, pastSeedTime, pastSeedTime);
 
     const cacheHelper = new URL("./vite-cache.mjs", import.meta.url).href;
     const holder = spawn(
@@ -503,14 +621,24 @@ test(
     t.after(async () => {
       if (holder.exitCode === null && holder.signalCode === null) holder.kill("SIGKILL");
       await holderExit;
-      rmSync(miniSeed, { recursive: true, force: true });
-      rmSync(deadRunDir, { recursive: true, force: true });
-      rmSync(freshUnownedRunDir, { recursive: true, force: true });
+      for (const dir of [
+        miniSeed,
+        deadStaleRunDir,
+        deadYoungRunDir,
+        unownedOldRunDir,
+        otherHostRunDir,
+        staleTmpSeedDir,
+        freshTmpSeedDir,
+      ]) {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
     const holderMsg = await nextMessage(holder);
     assert.equal(holderMsg.type, "ready");
     const liveRunDir = holderMsg.runDir;
     assert.equal(existsSync(liveRunDir), true);
+    // Even if a live process's run dir is older than the stale threshold, pruning must never remove it.
+    utimesSync(liveRunDir, pastRunTime, pastRunTime);
 
     const currentSeed = cacheSeedPath(nextRoot);
     const pruners = Array.from({ length: 4 }, () =>
@@ -543,11 +671,15 @@ test(
     }
     assert.equal(existsSync(liveRunDir), true, "pruneStaleEntries must never delete a live process's runDir");
     assert.equal(
-      existsSync(freshUnownedRunDir),
+      existsSync(deadYoungRunDir),
       true,
-      "pruneStaleEntries must not delete a newly created runDir before its owner grace period expires"
+      "pruneStaleEntries must not delete a runDir younger than threshold"
     );
-    assert.equal(existsSync(deadRunDir), false, "pruneStaleEntries must remove a dead process's stale runDir");
+    assert.equal(existsSync(unownedOldRunDir), true, "pruneStaleEntries must not delete a runDir without an owner");
+    assert.equal(existsSync(otherHostRunDir), true, "pruneStaleEntries must not delete another host's runDir");
+    assert.equal(existsSync(freshTmpSeedDir), true, "pruneStaleEntries must not delete a fresh staging dir");
+    assert.equal(existsSync(deadStaleRunDir), false, "pruneStaleEntries must remove a dead process's stale runDir");
+    assert.equal(existsSync(staleTmpSeedDir), false, "pruneStaleEntries must remove an abandoned stale staging dir");
 
     holder.send({ type: "stop" });
     await holderExit;
