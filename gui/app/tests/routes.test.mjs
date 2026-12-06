@@ -965,11 +965,14 @@ test("#1992: authenticated library edits forward confirmation and keep the CLI's
     response.end(JSON.stringify(stale ? { error: { code: "library_changed" } } : { body }));
   });
   const edits = [
-    [person, { version, name: "Example", note: "" }],
+    [person, { version, name: "Example", note: "", first_tested: "2021" }],
     ["/v1/library/people", { version, name: "New person", relationship: "Sister", note: "" }],
     ["/v1/library/scan", { root: "root", path: "family" }],
     [`${person}/remove`, { version, confirmed: true }],
+    [`${person}/primary`, { version, file_id: "b".repeat(64) }],
     [visibility, { version, confirmed: true, listed: false }],
+    ["/v1/library/files/visibility", { version, confirmed: true, listed: false, file_ids: ["b".repeat(64)] }],
+    ["/v1/library/files/origin", { version, file_ids: ["b".repeat(64)], origin: "generated" }],
     ["/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }],
   ];
   assert.equal((await fetch(`${baseURL}${person}`, {
@@ -980,7 +983,9 @@ test("#1992: authenticated library edits forward confirmation and keep the CLI's
     assert.equal(result.status, 200);
     assert.deepEqual((await result.json()).body, body);
   }
-  const stale = await apiFetch(baseURL, visibility, { body: { ...edits[2][1], version: "older" } });
+  assert.equal((await apiFetch(baseURL, `${person}/removable-outputs`)).status, 200);
+  assert.equal((await apiFetch(baseURL, `${person}/removable-outputs?extra=1`)).status, 400);
+  const stale = await apiFetch(baseURL, visibility, { body: { ...edits[3][1], version: "older" } });
   assert.equal(stale.status, 409);
   assert.equal((await stale.json()).error.code, "library_changed");
   assert.equal((await apiFetch(baseURL, "/v1/library/suggest?id=example", { method: "DELETE" })).status, 200);

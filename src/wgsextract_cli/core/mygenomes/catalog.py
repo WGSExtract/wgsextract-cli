@@ -152,7 +152,7 @@ class Entry:
     def is_excluded(self, path: Path) -> bool:
         return path_key(path) in {path_key(self.folder / p) for p in self.excluded}
 
-    def save(self) -> None:
+    def to_document(self) -> dict[str, Any]:
         entry: dict[str, Any] = {"name": self.name, "kind": self.kind}
         for key in ("sample_id", "first_tested", "created"):
             if getattr(self, key):
@@ -163,22 +163,30 @@ class Entry:
         document["entry"] = entry
         if self.files:
             document["files"] = [f.to_toml(self.folder) for f in self.files]
+        return document
+
+    def save(self) -> None:
+        document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
         write_genome_config(self.config_path, document)
         self.raw = document
 
 
-def load_entry(folder: Path, entry_id: str) -> Entry:
-    """The entry in ``folder``; a folder without a catalog yet (an older
-    --genome folder) is an entry named after the folder."""
-    raw = read_genome_config(folder / GENOME_CONFIG_NAME)
+def entry_from_raw(folder: Path, entry_id: str, raw: dict[str, Any]) -> Entry:
+    """Build an ``Entry`` from an already-parsed ``genome-config.toml`` mapping."""
     found = raw.get("entry")
     table: dict[str, Any] = found if isinstance(found, dict) else {}
-    files = [
-        parsed
-        for item in raw.get("files", [])
-        if isinstance(item, dict) and (parsed := CatalogFile.from_toml(item, folder))
-    ]
+    raw_files = raw.get("files")
+    files = (
+        [
+            parsed
+            for item in raw_files
+            if isinstance(item, dict)
+            and (parsed := CatalogFile.from_toml(item, folder))
+        ]
+        if isinstance(raw_files, list)
+        else []
+    )
     kind = table.get("kind")
     excluded = table.get("excluded", [])
     return Entry(
@@ -193,6 +201,13 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
         excluded=[str(p) for p in excluded] if isinstance(excluded, list) else [],
         raw=raw,
     )
+
+
+def load_entry(folder: Path, entry_id: str) -> Entry:
+    """The entry in ``folder``; a folder without a catalog yet (an older
+    --genome folder) is an entry named after the folder."""
+    raw = read_genome_config(folder / GENOME_CONFIG_NAME)
+    return entry_from_raw(folder, entry_id, raw)
 
 
 def _default_kind(entry_id: str) -> Kind:

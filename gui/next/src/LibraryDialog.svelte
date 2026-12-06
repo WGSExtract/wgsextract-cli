@@ -9,6 +9,8 @@
     type LibraryAction,
   } from "./library-edit.ts";
   import { message } from "./locale.ts";
+  import PersonRemoveConfirm from "./routes/library/PersonRemoveConfirm.svelte";
+  import { metaText, removeOutputsErrorMessage, type RemoveOutputsState } from "./routes/library/metadata-text.ts";
   import { text } from "./strings.ts";
 
   let {
@@ -33,11 +35,21 @@
   let name = $state("");
   let note = $state("");
   let relationship = $state("");
+  let firstTested = $state("");
   let removing = $state(false);
+  let removeOutputs = $state<RemoveOutputsState>({
+    deleteOutputs: false,
+    confirmedDelete: false,
+    fileIds: [],
+    loading: false,
+  });
   let saving = $state(false);
   let stale = $state(false);
   let error = $state("");
   const isPersonForm = $derived(action.kind === "person" || action.kind === "new_person");
+  const removeBlocked = $derived(
+    removing && removeOutputs.deleteOutputs && (!removeOutputs.confirmedDelete || !removeOutputs.fileIds.length)
+  );
   const title = $derived(
     action.kind === "new_person"
       ? message("next.library.personCreate.title")
@@ -55,6 +67,7 @@
       name = action.person.name;
       note = action.person.note ?? "";
       relationship = action.person.relationship ?? "";
+      firstTested = action.person.first_tested ?? "";
     }
     dialog.showModal();
     return () => scope.abort();
@@ -74,7 +87,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || stale || (isPersonForm && !removing && !name.trim())) return;
+    if (saving || stale || removeBlocked || (isPersonForm && !removing && !name.trim())) return;
     saving = true;
     error = "";
     try {
@@ -92,25 +105,47 @@
           person: { id: result.person_id, name: trimmed },
         });
       } else if (removing) {
-        await removePerson(action.person.id, version, scope.signal);
+        await removePerson(
+          action.person.id,
+          removeOutputs.deleteOutputs ? (removeOutputs.version ?? version) : version,
+          scope.signal,
+          removeOutputs.deleteOutputs ? { deleteOutputs: true, deleteFileIds: removeOutputs.fileIds } : undefined
+        );
         dialog.close();
-        saved(text.personRemoved, { removed: true });
+        saved(
+          removeOutputs.deleteOutputs
+            ? metaText.personRemovedWithOutputs(removeOutputs.fileIds.length)
+            : text.personRemoved,
+          { removed: true }
+        );
       } else {
-        await savePerson(action.person.id, name.trim(), note.trim(), relationship.trim(), version, scope.signal);
+        await savePerson(
+          action.person.id,
+          name.trim(),
+          note.trim(),
+          relationship.trim(),
+          version,
+          scope.signal,
+          firstTested.trim()
+        );
         dialog.close();
         saved(text.personSaved);
       }
     } catch (reason) {
       if (scope.signal.aborted) return;
-      const code = reason instanceof LibraryError ? reason.code : undefined;
-      stale = code === "library_changed";
-      error = stale
-        ? text.libraryChanged
-        : code === "library_read_only" && action.kind === "new_person"
-          ? message("next.library.personCreate.readOnly")
-          : action.kind === "new_person"
-            ? message("next.library.personCreate.failed")
-            : text.libraryEditFailed;
+      if (action.kind === "new_person") {
+        const code = reason instanceof LibraryError ? reason.code : undefined;
+        stale = code === "library_changed";
+        error = stale
+          ? text.libraryChanged
+          : code === "library_read_only"
+            ? message("next.library.personCreate.readOnly")
+            : message("next.library.personCreate.failed");
+      } else {
+        const mapped = removeOutputsErrorMessage(reason);
+        stale = mapped.stale;
+        error = mapped.message;
+      }
     } finally {
       saving = false;
     }
@@ -136,12 +171,28 @@
         {#if action.file.location}<p class="library-path">{action.file.location}</p>{/if}
         <p>{action.listed ? text.restoreFileHelp : text.unlistFileHelp}</p>
       {:else if removing && action.kind === "person"}
-        <p>{text.removePersonHelp(action.person.name)}</p>
+        <PersonRemoveConfirm
+          person={action.person}
+          disabled={saving || stale}
+          onState={(next: RemoveOutputsState) => {
+            removeOutputs = next;
+          }}
+        />
       {:else}
         <label>{text.name}<input bind:value={name} maxlength="120" required disabled={saving || stale} /></label>
         <label>
           {text.relationship}<input bind:value={relationship} maxlength="60" disabled={saving || stale} />
         </label>
+        {#if action.kind === "person"}
+          <label>
+            {metaText.firstTested}<input
+              bind:value={firstTested}
+              maxlength="60"
+              placeholder={metaText.firstTestedPlaceholder}
+              disabled={saving || stale}
+            />
+          </label>
+        {/if}
         <label>{text.note}<input bind:value={note} maxlength="500" disabled={saving || stale} /></label>
         <p>{action.kind === "new_person" ? message("next.library.personCreate.help") : text.personEditHelp}</p>
       {/if}
@@ -170,7 +221,7 @@
           class="primary"
           class:danger-action={removing || (action.kind === "file" && !action.listed)}
           type="submit"
-          disabled={saving || (isPersonForm && !removing && !name.trim())}
+          disabled={saving || removeBlocked || (isPersonForm && !removing && !name.trim())}
         >
           {saving
             ? text.saving
@@ -181,7 +232,9 @@
               : action.kind === "new_person"
                 ? message("next.library.personCreate.submit")
                 : removing
-                  ? text.removePerson
+                  ? removeOutputs.deleteOutputs
+                    ? metaText.removeAndDeleteOutputs
+                    : text.removePerson
                   : text.done}
         </button>
       {/if}

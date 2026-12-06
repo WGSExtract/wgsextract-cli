@@ -167,9 +167,13 @@ external locations or replace config values.
 | `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
 | `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
 | `POST /v1/library/register` | Associate an existing genome file with a person |
-| `POST /v1/library/people/{id}` | Rename a person or edit their note |
-| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files |
+| `POST /v1/library/people/{id}` | Rename a person or edit their note, relationship, or `first_tested` metadata |
+| `GET /v1/library/people/{id}/removable-outputs` | Loopback only. List verified generated outputs (and sidecar indexes) that would be deleted with a person |
+| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files, or delete explicitly confirmed generated outputs when `allow_destructive` is enabled |
+| `POST /v1/library/people/{id}/primary` | Set a person's default alignment, VCF, or FASTQ file |
 | `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
+| `POST /v1/library/files/visibility` | Batch-unlist or restore multiple files without deleting them |
+| `POST /v1/library/files/origin` | Mark one or more files as `lab` originals or `generated` outputs |
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |

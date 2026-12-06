@@ -36,6 +36,7 @@
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
+  import { personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -52,6 +53,7 @@
     historyRevision,
     openViewer,
     quickFix,
+    libraryManage,
   }: {
     person: Person;
     inventory: GenomeFile[];
@@ -66,6 +68,7 @@
     installed: boolean;
     historyRevision: string;
     quickFix?: QuickFix;
+    libraryManage?: LibraryManage;
   } = $props();
   const jobs = $derived(store.jobs);
   const copies = $derived(copyIds(person.files));
@@ -128,7 +131,7 @@
         jobs.get(file.job)?.status === "succeeded"
     )
   );
-  const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
+  const alignment = $derived(preferredAlignment(sources, alignments));
   const coverageFiles = $derived(files.filter((file) => isAlignment(file) && file.status !== "being_made"));
   let coverageSelection = $state<{ person: string; file: string }>();
   let coverageHeading = $state<HTMLHeadingElement>();
@@ -225,7 +228,7 @@
   />
   <div class="person-summary">
     <h1>{person.name}</h1>
-    <p>{[person.relationship, text.fileCount(files.length), ...sourceTypes].filter(Boolean).join(" · ")}</p>
+    <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
     {#if person.note}<p>{person.note}</p>{/if}
     <PersonSex {person} editable={Boolean(edit)} />
     {#if edit}
@@ -351,6 +354,7 @@
           {jobs}
           {work}
           {showCoverage}
+          manage={libraryManage}
           preferred={alignment}
         />
       {:else}

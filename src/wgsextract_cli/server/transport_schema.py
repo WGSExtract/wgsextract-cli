@@ -32,7 +32,11 @@ def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, 
         "LibraryPersonCreate",
         "LibraryPersonUpdate",
         "LibraryConfirmation",
+        "LibraryPersonRemove",
         "LibraryVisibility",
+        "LibraryBatchVisibility",
+        "LibraryPrimaryUpdate",
+        "LibraryFileOriginUpdate",
         "LibraryScanRequest",
     }
     models = {
