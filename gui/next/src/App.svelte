@@ -75,9 +75,7 @@
   let themeChosen = false,
     themeWrite = Promise.resolve();
   let aboutOpen = $state(false);
-  function showAbout() {
-    aboutOpen = true;
-  }
+  const showAbout = () => (aboutOpen = true);
   let systemDark = $state(systemTheme.matches);
   let fragment = $state(location.hash.slice(1) || "library");
   const dependency = $derived(installed ? toolSettingsRoutes.dependencyLocation(fragment) : undefined);
@@ -102,7 +100,7 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(desktopSettings?.remote === true);
-  setDesktopLocation({ remote: () => remote, installed });
+  setDesktopLocation({ remote: () => remote, installed, network: () => desktopSettings?.network });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
@@ -335,14 +333,14 @@
   }
 
   const openViewer: OpenViewer = (entry, opener) => {
-    if (!installed || remote || viewerEntry) return;
+    if (!installed || remote || viewerEntry) return false;
     viewerScroll = main.scrollTop;
-    viewerOpener = opener;
-    viewerEntry = entry;
+    [viewerOpener, viewerEntry] = [opener, entry];
     void tick().then(() => {
       main.scrollTop = 0;
       viewerBack?.focus({ preventScroll: true });
     });
+    return true;
   };
 
   async function returnFromViewer() {
@@ -448,6 +446,7 @@
   }
   function afterSetup(core: boolean) {
     void load(false);
+    if (core) void loadDesktop();
     if (core) updates.retry();
   }
 
@@ -973,10 +972,10 @@
   </main>
 </Shell>
 {#if aboutOpen}<AboutDialog
-    version={updates.visible?.currentVersion || desktopSettings?.appVersion}
+    {demo}
+    settings={desktopSettings}
     update={updates.visible}
     checkUpdate={updates.checkManual}
-    close={() => {
-      aboutOpen = false;
-    }}
+    refresh={patchDesktop}
+    close={() => (aboutOpen = false)}
   />{/if}

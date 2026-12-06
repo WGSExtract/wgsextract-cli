@@ -219,6 +219,15 @@ export async function jobLog(address: JobServerAddress, id: string, signal?: Abo
     return response.ok ? response.text() : "";
 }
 
+/** The running local CLI server's version from its loopback health endpoint, or undefined when unavailable. */
+export async function jobServerVersion(address: JobServerAddress, signal?: AbortSignal): Promise<string | undefined> {
+    const response = await request(address, "GET", "/health", undefined, signal);
+    if (!response.ok) return undefined;
+    const body = await response.json().catch(() => undefined) as LooseRecord | undefined;
+    const version = typeof body?.version === "string" ? body.version.trim() : "";
+    return version || undefined;
+}
+
 function request(address: JobServerAddress, method: string, path: string, body?: LooseRecord, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
     const local = localJobServerURL(address.url);
     if (!local) return Promise.reject(new Error("Local job server requires a numeric loopback URL."));

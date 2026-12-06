@@ -13,6 +13,23 @@ const sharedKeys = new Set([
   "app.next.switchSaveError",
   "language.setting.label",
   "language.setting.systemDefault",
+  "viewer.invalidLocus",
+  "viewer.locus",
+  "viewer.remoteConfigurationInvalid",
+  "viewer.remoteConsent",
+  "viewer.remoteDestination",
+  "viewer.remoteForget",
+  "viewer.remoteHelp",
+  "viewer.remoteImport",
+  "viewer.remoteIndex",
+  "viewer.remoteNotConfigured",
+  "viewer.remoteOpen",
+  "viewer.remotePath",
+  "viewer.remotePlaintext",
+  "viewer.remoteReference",
+  "viewer.remoteReferenceHelp",
+  "viewer.remoteTitle",
+  "viewer.remoteUnavailable",
 ]);
 
 export async function loadCatalogues(watch = () => {}) {
