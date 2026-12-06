@@ -239,19 +239,6 @@
 .learn p.v2-glossary__links {
   gap: 4px 20px;
 }
-.learn-external {
-  padding: 0;
-  border: none;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-}
-.learn-link-error {
-  display: block;
-  color: var(--c-warn);
-}
 
 @container learn (max-width: 620px) {
   .v2-lesson-list {

@@ -27,7 +27,7 @@ test(
     await assertMainFits(page);
     await main.getByText("No result manifest was recorded for this job.").waitFor();
     await main.getByRole("link", { name: "Review reference data" }).press("Enter");
-    await page.waitForURL(/#references$/);
+    await page.waitForURL(/#references\/genomes$/);
     await page.goBack();
     await main.getByRole("link", { name: "Try an example" }).press("Enter");
     await page.waitForURL(/#references\/examples$/);

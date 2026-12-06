@@ -15,18 +15,20 @@ for the next launch, and running jobs keep going.
 
 ## What's in it
 
-| Area               | What you do there                                                                                                                                               |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Library**        | See every person and file, what each file is, and whether it's ready, being made or needs a fix. Review and apply fixes such as indexing or compressing a file. |
-| **Person pages**   | Ancestral Roots (Admixture), coverage by chromosome, the person's files and results, and the tasks that suit their files.                                       |
-| **Add files**      | Add genomes, raw reads, VCFs or DNA-test kit files. Files stay where they are; nothing is copied or uploaded.                                                   |
-| **Jobs**           | Follow running and queued work. Each job shows who and which file it is for, why it is waiting, and a plain explanation with a fix when it fails.               |
-| **All tools**      | Every WGS Extract operation, with its options, checks before a run and a copyable command.                                                                      |
-| **Guided tasks**   | Step-by-step ancestry, lineage, relatedness, DNA-test file and conversion flows.                                                                                |
-| **Reference data** | The reference genomes and annotation data your files need, with explicit download consent.                                                                      |
-| **Genome viewer**  | View alignments and variants in IGV.                                                                                                                            |
-| **Learn**          | Short lessons and a glossary for readers without a biology background.                                                                                          |
-| **Settings**       | Folders, network and privacy, display and language, and **Analysis tools** for installing optional tools.                                                       |
+| Area                  | What you do there                                                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Library**           | See every person and file, what each file is, and whether it's ready, being made or needs a fix. Review and apply fixes such as indexing or compressing a file. |
+| **Person pages**      | Ancestral Roots (Admixture), coverage by chromosome, the person's files and results, and the tasks that suit their files.                                       |
+| **Add files**         | Add genomes, raw reads, VCFs or DNA-test kit files. Files stay where they are; nothing is copied or uploaded.                                                   |
+| **Jobs**              | Follow running and queued work. Each job shows who and which file it is for, why it is waiting, and a plain explanation with a fix when it fails.               |
+| **All tools**         | Every WGS Extract operation, with its options, checks before a run and a copyable command.                                                                      |
+| **Guided tasks**      | Step-by-step ancestry, lineage, relatedness, DNA-test file and conversion flows.                                                                                |
+| **Reference genomes** | Reference genomes your files align to, with needed-by-library hints, checks, indexing, and explicit download consent.                                           |
+| **Reference data**    | Annotation databases, viewer tracks, VEP caches, and example datasets, with inline install, verify, and remove actions.                                         |
+| **Tools**             | Mandatory and optional external analysis programs with inline install, remove, and health checks.                                                               |
+| **Genome viewer**     | View alignments and variants in IGV.                                                                                                                            |
+| **Learn**             | Short lessons and a glossary for readers without a biology background.                                                                                          |
+| **Settings**          | Workspace folders, network and privacy, display, language, and job settings.                                                                                    |
 
 The interface is available in English, German, French and Brazilian
 Portuguese. It works on phones and narrow screens. When you open it from
@@ -85,7 +87,7 @@ Useful dev server options (`npm --prefix gui/next run dev -- <options>`):
 | `src/routes/`                                      | Library, person pages, Learn and remote access               |
 | `src/jobs/`                                        | Jobs page, job results, failure advice                       |
 | `src/tools/`, `src/guided/`                        | Tool forms, recipes and guided tasks                         |
-| `src/settings/`, `src/references/`                 | Settings, Analysis tools, setup and reference data           |
+| `src/settings/`, `src/references/`                 | Settings, Tools, setup, reference genomes and reference data |
 | `src/coverage/`, `src/batch/`, `src/caller-batch/` | Coverage readers and multi-file runs                         |
 | `src/styles/`                                      | Design tokens (`v2-tokens.css`) and shared styles            |
 | `dev-mock/`                                        | Demo data and mock server for the dev preview                |
