@@ -1,5 +1,6 @@
 import { desktopFetch, desktopJson, desktopProblem } from "./desktop-api.ts";
 import type { GenomeFile, Person } from "./library.ts";
+import type { ScanResult } from "./routes/library/scan-model.ts";
 
 export interface Location {
   root: string;
@@ -42,7 +43,8 @@ export interface LibrarySuggestion {
   incomplete: boolean;
 }
 
-export type LibraryAction = { kind: "person"; person: Person } | { kind: "file"; file: GenomeFile; listed: boolean };
+export type LibraryAction =
+  { kind: "person"; person: Person } | { kind: "new_person" } | { kind: "file"; file: GenomeFile; listed: boolean };
 
 export class LibraryError extends Error {
   constructor(
@@ -71,6 +73,21 @@ export function browse(location: Location | undefined, signal: AbortSignal) {
 }
 
 export type Registration = { person_id: string; file_id: string; version?: string };
+
+export type PersonCreated = { person_id: string; version: string };
+
+export function scanFolder({ root, path }: Location, signal: AbortSignal) {
+  return request<ScanResult>("/v1/library/scan", signal, { root, path });
+}
+
+export function createPerson(name: string, note: string, relationship: string, version: string, signal: AbortSignal) {
+  return request<PersonCreated>("/v1/library/people", signal, {
+    name,
+    ...(note ? { note } : {}),
+    ...(relationship ? { relationship } : {}),
+    version,
+  });
+}
 
 export function register(
   { root, path, file_version }: BrowseEntry,

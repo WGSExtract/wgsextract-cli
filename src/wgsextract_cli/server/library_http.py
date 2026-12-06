@@ -13,11 +13,13 @@ from .transport import LIBRARY_VERSION_PATTERN
 
 if TYPE_CHECKING:
     from .http_api import Handler
+    from .library_registry import PersonEdit
 
 BROWSE_PATH = "/v1/browse"
 LIBRARY_PATH = "/v1/library"
 MUTATION_PREFIX = f"{LIBRARY_PATH}/"
 REGISTER_PATH = f"{MUTATION_PREFIX}register"
+SCAN_PATH = f"{MUTATION_PREFIX}scan"
 _PERSON = f"{MUTATION_PREFIX}people"
 _FILE = f"{MUTATION_PREFIX}files"
 _PERSON_ID = "[a-f0-9]{32}(?:[a-f0-9]{32})?"
@@ -102,6 +104,40 @@ def _register(http: Handler, match: re.Match[str], query: dict[str, list[str]]) 
     )
 
 
+def _scan(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
+    from .library_scan import scan_folder
+
+    server = http.server
+    if not server.loopback:
+        raise RequestError(
+            403, "library_read_only", "Scanning folders requires a local server."
+        )
+    if not server.token:
+        raise RequestError(
+            401, "unauthorized", "Scanning folders requires a server token."
+        )
+    if query:
+        raise RequestError(
+            400, "usage", "Scanning folders accepts a JSON body, not a query."
+        )
+    data = read_json_body(http)
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"root", "path"}
+        or not isinstance(root := data["root"], str)
+        or not 1 <= len(root) <= 4096
+        or not isinstance(path := data["path"], str)
+        or len(path) > 4096
+    ):
+        raise RequestError(400, "usage", "Choose an allowed folder to scan.")
+    http._send_json(
+        200,
+        scan_folder(
+            server.guard, server.browse_guard, server.library_registry, root, path
+        ),
+    )
+
+
 def _suggest(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
     if query:
         raise RequestError(400, "usage", "Use a JSON body to select a genome file.")
@@ -135,15 +171,11 @@ def _edit_fields(
     return version, data
 
 
-def _edit_person(
-    http: Handler, match: re.Match[str], query: dict[str, list[str]]
-) -> None:
+def _person_fields(data: dict[str, Any]) -> PersonEdit:
     from .library_registry import PersonEdit
 
-    version, data = _edit_fields(
-        http, query, "name", "note", optional=frozenset({"relationship"})
-    )
-    name, note = data["name"], data["note"]
+    name = data["name"]
+    note = data.get("note", "")
     if (
         not isinstance(name, str)
         or not name.strip()
@@ -168,6 +200,33 @@ def _edit_person(
                 400, "usage", "Enter a short, single-line relationship (optional)."
             )
         changes["relationship"] = relationship.strip()
+    return changes
+
+
+def _create_person(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, data = _edit_fields(
+        http, query, "name", optional=frozenset({"note", "relationship"})
+    )
+    changes = _person_fields(data)
+    server = http.server
+    result = server.library_registry.create_person(
+        version,
+        changes,
+        server.guard,
+        server.browse_guard,
+    )
+    http._send_json(200, result)
+
+
+def _edit_person(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, data = _edit_fields(
+        http, query, "name", "note", optional=frozenset({"relationship"})
+    )
+    changes = _person_fields(data)
     server = http.server
     result = server.library_registry.edit_person(
         match["id"],
@@ -208,8 +267,10 @@ LIBRARY_ROUTES = (
     ("GET", "/v1/disks", _disks),
     ("GET", BROWSE_PATH, _browse),
     ("POST", REGISTER_PATH, _register),
+    ("POST", SCAN_PATH, _scan),
     ("POST", SUGGEST_PATH, _suggest),
     ("DELETE", SUGGEST_PATH, _cancel_suggest),
+    ("POST", _PERSON, _create_person),
     ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})", _edit_person),
     ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})/remove", _remove_person),
     ("POST", rf"{_FILE}/(?P<id>{_FILE_ID})/visibility", _visibility),
@@ -365,6 +426,48 @@ def library_paths(
                 "responses": {
                     "200": {"description": "Cancellation accepted"},
                     **errors(400, 401, 403),
+                },
+            },
+        },
+        SCAN_PATH: {
+            "post": {
+                "operationId": "scan_library_folder",
+                "summary": "Recursively scan an allowed folder into grouped person and file proposals",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LibraryScanRequest"
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": response(
+                        "Proposed people and genome files", "LibraryScanResult"
+                    ),
+                    **errors(400, 401, 403, 404, 411, 413, 415, 503),
+                },
+            },
+        },
+        _PERSON: {
+            "post": {
+                "operationId": "create_library_person",
+                "summary": "Create a named person before adding genome files",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LibraryPersonCreate"
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": response("The created person", "LibraryPersonCreated"),
+                    **errors(400, 401, 403, 409, 411, 413, 415),
                 },
             },
         },
