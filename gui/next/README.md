@@ -1,0 +1,118 @@
+# WGS Extract — New UI
+
+The New UI is the WGS Extract desktop interface built around a **Library of
+people and their genome files**. It runs inside the same desktop app as the
+Classic interface and talks to the same local WGS Extract job server, so both
+see the same files, jobs and settings.
+
+![The New UI Library: people in the sidebar, each person's files with their status, a running realignment, and notices for jobs and files that need attention](screenshot.png)
+
+_The Library with the built-in demo data. People and files are fictional._
+
+Classic is still the default. Switch with **Switch to new** in Classic's
+sidebar, or **Switch to classic** in the New UI's. The choice is remembered
+for the next launch, and running jobs keep going.
+
+## What's in it
+
+| Area               | What you do there                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Library**        | See every person and file, what each file is, and whether it's ready, being made or needs a fix. Review and apply fixes such as indexing or compressing a file. |
+| **Person pages**   | Ancestral Roots (Admixture), coverage by chromosome, the person's files and results, and the tasks that suit their files.                                       |
+| **Add files**      | Add genomes, raw reads, VCFs or DNA-test kit files. Files stay where they are; nothing is copied or uploaded.                                                   |
+| **Jobs**           | Follow running and queued work. Each job shows who and which file it is for, why it is waiting, and a plain explanation with a fix when it fails.               |
+| **All tools**      | Every WGS Extract operation, with its options, checks before a run and a copyable command.                                                                      |
+| **Guided tasks**   | Step-by-step ancestry, lineage, relatedness, DNA-test file and conversion flows.                                                                                |
+| **Reference data** | The reference genomes and annotation data your files need, with explicit download consent.                                                                      |
+| **Genome viewer**  | View alignments and variants in IGV.                                                                                                                            |
+| **Learn**          | Short lessons and a glossary for readers without a biology background.                                                                                          |
+| **Settings**       | Folders, network and privacy, display and language, and **Analysis tools** for installing optional tools.                                                       |
+
+The interface is available in English, German, French and Brazilian
+Portuguese. It works on phones and narrow screens. When you open it from
+another computer, files offer **View** or **Download** instead of local
+folder actions.
+
+## How it fits together
+
+- A **Svelte 5 + Vite** single-page app in this folder (`gui/next`).
+- The desktop app's Node server (`gui/app/web/src/server`) serves the
+  built app at `/next/` and Classic at `/classic/`. Same-origin `/api/next/*`
+  routes bridge to the local Python job server (`wgsextract serve`).
+- The Tauri shell (`gui/app/src-tauri`) packages both interfaces into one
+  installed app.
+- Default operations stay offline. Downloads and other network use are
+  explicit opt-ins that say what is fetched from where.
+
+More detail:
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): the framework decision, runtime and data
+  flow.
+- [COMPONENTS.md](COMPONENTS.md): the shell, design tokens and component
+  conventions.
+- [TOOLS.md](TOOLS.md): how the tool catalog maps to server operations.
+
+## Develop
+
+Requires Node `^22.13` or `>=24`. Run commands from the repository root.
+
+```sh
+npm --prefix gui/next ci --include=dev --include=optional
+
+# Dev server with built-in demo data, at http://127.0.0.1:5173/next/
+npm --prefix gui/next run dev
+
+# Run the desktop app (builds Classic and the New UI first)
+npm --prefix gui/app ci
+npm --prefix gui/app run tauri:dev
+```
+
+Useful dev server options (`npm --prefix gui/next run dev -- <options>`):
+
+| Option                              | Effect                                                       |
+| ----------------------------------- | ------------------------------------------------------------ |
+| `--port N`                          | Serve on another port.                                       |
+| `--mock-speed N`                    | How fast demo jobs progress.                                 |
+| `--mock-guided`, `--mock-tool-jobs` | Simulate guided-task and tool jobs.                          |
+| `--api real --server-json PATH`     | Use a running `wgsextract serve` instead of demo data.       |
+| `--library-edits`                   | Allow Library changes against a real server (loopback only). |
+
+### Source layout
+
+| Path                                               | Contents                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------ |
+| `src/App.svelte`, `src/Sidebar.svelte`             | Shell, routing and navigation                                |
+| `src/routes/`                                      | Library, person pages, Learn and remote access               |
+| `src/jobs/`                                        | Jobs page, job results, failure advice                       |
+| `src/tools/`, `src/guided/`                        | Tool forms, recipes and guided tasks                         |
+| `src/settings/`, `src/references/`                 | Settings, Analysis tools, setup and reference data           |
+| `src/coverage/`, `src/batch/`, `src/caller-batch/` | Coverage readers and multi-file runs                         |
+| `src/styles/`                                      | Design tokens (`v2-tokens.css`) and shared styles            |
+| `dev-mock/`                                        | Demo data and mock server for the dev preview                |
+| `tests/`                                           | Unit tests (`*.test.ts`) and browser tests (`*.browser.mjs`) |
+
+### Strings and translations
+
+User-visible text lives in
+`gui/resources/BuiltinStrings/strings.{en,de,fr,pt-BR}.toml`, under `next.*`
+keys sorted in case-sensitive order. After editing translations, run from
+`gui/`:
+
+```sh
+python tools/localization/lint_locales.py --update-source-hashes resources/BuiltinStrings
+python tools/localization/lint_next_locales.py
+```
+
+### Checks
+
+```sh
+python gui/tools/tasks.py lint        # Prettier, type-aware ESLint, svelte-check, size and duplication checks, locales
+npm --prefix gui/next run test        # unit tests
+npm --prefix gui/next run test:browser         # browser tests in Chromium
+npm --prefix gui/next run test:browser:webkit  # browser tests in WebKit
+just gui-ci                           # lint, tests and native Tauri checks; browser suites run separately
+```
+
+See [gui/AGENTS.md](../AGENTS.md) and the repository's
+[developer setup](../../docs/developer_setup.md) for contribution and testing
+rules.
