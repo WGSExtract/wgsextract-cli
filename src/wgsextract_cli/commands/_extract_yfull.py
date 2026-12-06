@@ -50,6 +50,7 @@ from ._extract_helpers import BaseArgs, derive_output_path
 T2T_CODE = "T2Tv20"
 T2T_FASTA = "chm13v2.0.fa.gz"
 SUFFIX = "_Y_MT_T2T.bam"
+YFullMapper = Literal["bwa", "bwa-mem2", "minimap2", "pbmm2"]
 _KNOWN_PLATFORMS = frozenset({"ont", "pacbio", "ultima", "illumina", "dnbseq"})
 _SAMPLE_LIMIT = 256
 _SAMPLE_MAX_BYTES = 4 << 20
@@ -83,7 +84,7 @@ def find_t2t_reference(
     """Installed T2T CHM13 v2.0 FASTA in the genomes folder of the reference
     library (``ref``'s, when it names a directory), or ``None`` when absent.
     Never returns another build."""
-    may_read = allowed or (lambda _path: True)
+    may_read = allowed or read_scope.may_follow
     ref_path = Path(os.path.expanduser(fspath(ref))) if ref else None
     ref_dir = (
         ref_path
@@ -146,6 +147,8 @@ def _sample_y_mt_reads(
     reference: Path | None = None,
 ) -> _ReadSample | None:
     """Bounded primary-read sample on the Y/MT contigs for preflight."""
+    if path.suffix.casefold() == ".cram" and reference is None:
+        return None
     samtools = dependencies.get_tool_path("samtools")
     if not samtools or "##idx##" in str(path) or not contigs:
         return None
@@ -210,6 +213,8 @@ def _sample_y_mt_reads(
 
 def _probe_first_qname(path: Path, *, reference: Path | None = None) -> str | None:
     """Bounded read-name probe when the alignment has no @RG PL and cannot seek."""
+    if path.suffix.casefold() == ".cram" and reference is None:
+        return None
     samtools = dependencies.get_tool_path("samtools")
     if not samtools or "##idx##" in str(path):
         return None
@@ -269,16 +274,17 @@ def plan_yfull_realign(
     if detected == "ultima":
         return YFullRealignPlan(mapper="bwa", platform="ultima")
 
+    can_decode = path.suffix.casefold() != ".cram" or reference is not None
     sample = (
         _sample_y_mt_reads(path, contigs, reference=reference)
-        if can_sample and contigs
+        if can_sample and can_decode and contigs
         else None
     )
     if detected is None:
         qname = (
             sample.first_qname
             if sample is not None
-            else _probe_first_qname(path, reference=reference)
+            else (_probe_first_qname(path, reference=reference) if can_decode else None)
         )
         if qname:
             detected = platform_from_metadata(qname=qname)
@@ -307,11 +313,86 @@ def plan_yfull_realign(
     )
 
 
+def _auto_uses_bwa_mem2(
+    target: Path | None,
+    *,
+    allowed: Callable[[Path], bool] | None = None,
+    fresh: bool = False,
+) -> bool:
+    """Whether ``short_read_aligner('auto', target)`` would choose ``bwa-mem2``."""
+    may_read = allowed or read_scope.may_follow
+    if target is None or not may_read(target) or not target.is_file():
+        return False
+    from wgsextract_cli.core import bwa_mem2
+    from wgsextract_cli.core.alignment.memory import (
+        available_memory,
+        estimate_mapping_memory,
+    )
+
+    from .alignment.short_reads import (
+        bwa_mem2_index_ready,
+        bwa_mem2_memory_model,
+        short_read_sort_memory,
+    )
+
+    if not dependencies.get_tool_path("bwa-mem2", fresh=fresh):
+        return False
+    model = bwa_mem2_memory_model(None)
+    suffixes = (
+        bwa_mem2.BWA_MEM3_INDEX_SUFFIXES
+        if model in {"bwa-mem3", "wgse-bwa-mem2"}
+        else bwa_mem2.INDEX_SUFFIXES
+    )
+    index_paths = (
+        *(Path(f"{target}{suffix}") for suffix in suffixes),
+        Path(f"{target}.bwa-mem2.pending"),
+        Path(f"{target}.fai"),
+    )
+    if not all(may_read(item) for item in index_paths):
+        return False
+    if not bwa_mem2_index_ready(model, str(target)):
+        return False
+    memory = short_read_sort_memory("bwa-mem2", "512M", log=False)
+    needed = estimate_mapping_memory(
+        str(target),
+        model,
+        threads="1",
+        memory=memory,
+        samblaster=True,
+        reads=0,
+    ).total
+    return available_memory() >= needed
+
+
+def resolve_yfull_mapper(
+    plan: YFullRealignPlan,
+    *,
+    target: Path | None = None,
+    allowed: Callable[[Path], bool] | None = None,
+    fresh: bool = False,
+) -> YFullMapper | None:
+    """Resolve the mapper ``run_realign``'s ``--aligner auto`` selection will use.
+
+    Mirrors ``commands/alignment/selection.py`` (``pbmm2`` for PacBio when
+    installed) and ``commands/alignment/short_reads.py`` (``bwa-mem2`` for
+    short reads when installed with an index that fits in RAM).
+    """
+    if plan.mapper is None:
+        return None
+    if plan.platform == "pacbio" and dependencies.get_tool_path("pbmm2", fresh=fresh):
+        return "pbmm2"
+    if plan.mapper == "bwa" and _auto_uses_bwa_mem2(
+        target, allowed=allowed, fresh=fresh
+    ):
+        return "bwa-mem2"
+    return plan.mapper
+
+
 def yfull_realign_mapper(
     path: Path, *, ref: PathInput | None = None
-) -> Literal["bwa", "minimap2"] | None:
-    """Mapper (``bwa`` or ``minimap2``) needed when ``extract y-mt-extract --t2t``
-    realigns ``path``, or ``None`` when ``path`` is already on T2T or unreadable."""
+) -> YFullMapper | None:
+    """Mapper needed when ``extract y-mt-extract --t2t`` realigns ``path``, or
+    ``None`` when ``path`` is already on T2T or unreadable."""
     suffix = path.suffix.casefold()
     if suffix not in {".bam", ".cram"}:
         return None
@@ -327,21 +408,23 @@ def yfull_realign_mapper(
         contigs = select_contigs(
             header, "associated", mt=True, source=str(path)
         ).contigs
-    can_sample = False
-    if contigs:
-        try:
-            index = index_state(path, kind, header, max_bytes=_MAX_INDEX_BYTES)
-        except IndexProbeLimit:
-            index = None
-        can_sample = index is not None and index.state == "ready"
     source_ref: Path | None = None
     if kind == "cram" and ref:
         candidate = Path(os.path.expanduser(fspath(ref)))
         if read_scope.may_follow(candidate) and candidate.is_file():
             source_ref = candidate
-    return plan_yfull_realign(
+    can_sample = False
+    if contigs and (kind != "cram" or source_ref is not None):
+        try:
+            index = index_state(path, kind, header, max_bytes=_MAX_INDEX_BYTES)
+        except IndexProbeLimit:
+            index = None
+        can_sample = index is not None and index.state == "ready"
+    plan = plan_yfull_realign(
         path, header, contigs=contigs, reference=source_ref, can_sample=can_sample
-    ).mapper
+    )
+    target = find_t2t_reference(ref) if plan.mapper == "bwa" else None
+    return resolve_yfull_mapper(plan, target=target)
 
 
 def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:

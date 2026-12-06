@@ -14,6 +14,7 @@ from typing import Any
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -220,7 +221,13 @@ def inspect_submission(
         and not any(item["severity"] == "error" for item in diagnostics)
     ):
         options = Namespace(**params.to_dict(), _command=params.COMMAND)
-        for tool in missing_tools(options, command_tools(options), fresh=True):
+        if name == "extract/y-mt-extract":
+            # yfull_diagnostics already checked the T2T realignment mapper
+            # inside check_inputs; skip re-sampling the BAM/CRAM here.
+            options.t2t = False
+        with read_scope.limited_to(guard.allows):
+            tools = command_tools(options)
+        for tool in missing_tools(options, tools, fresh=True):
             issue = Diagnostic(
                 code="tool_missing",
                 field="tool",

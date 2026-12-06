@@ -7,7 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.commands._extract_yfull import plan_yfull_realign
+from wgsextract_cli.commands._extract_yfull import (
+    find_t2t_reference,
+    plan_yfull_realign,
+    resolve_yfull_mapper,
+)
 from wgsextract_cli.core import dependencies
 from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.optional_tools import install_environment
@@ -66,9 +70,11 @@ def _bam_explicit_ref_clash(
 def _realign_diagnostics(
     path: Path,
     field: str,
+    kind: str,
     header: str,
     contigs: list[str],
     source_ref: Path | None,
+    target_ref: Path | None,
     guard: PathGuard,
     existing: list[Diagnostic],
 ) -> list[Diagnostic]:
@@ -78,12 +84,13 @@ def _realign_diagnostics(
         or row["code"] in _INDEX_BLOCKERS
         for row in existing
     )
+    can_decode = kind != "cram" or source_ref is not None
     plan = plan_yfull_realign(
         path,
         header,
         contigs=contigs,
         reference=source_ref,
-        can_sample=not cannot_sample and guard.allows(path),
+        can_sample=not cannot_sample and can_decode and guard.allows(path),
     )
     if plan.mixed_platforms:
         return [
@@ -130,18 +137,21 @@ def _realign_diagnostics(
             }
         )
 
-    if plan.mapper and not dependencies.get_tool_path(plan.mapper, fresh=True):
+    mapper = resolve_yfull_mapper(
+        plan, target=target_ref, allowed=guard.allows, fresh=True
+    )
+    if mapper and not dependencies.get_tool_path(mapper, fresh=True):
         issue: Diagnostic = {
             "code": "tool_missing",
             "field": "tool",
             "severity": "error",
             "message": (
-                f"{plan.mapper} is not installed. Realigning these reads to "
-                f"T2T CHM13 v2.0 for YFull requires {plan.mapper}."
+                f"{mapper} is not installed. Realigning these reads to "
+                f"T2T CHM13 v2.0 for YFull requires {mapper}."
             ),
-            "tool": plan.mapper,
+            "tool": mapper,
         }
-        if environment := install_environment(plan.mapper):
+        if environment := install_environment(mapper):
             issue["environment"] = environment
         rows.append(issue)
 
@@ -234,13 +244,16 @@ def yfull_diagnostics(
         return rows
 
     rows.extend(t2t_diagnostics(path, specified, guard, prerequisites))
+    target_ref = find_t2t_reference(specified, allowed=guard.allows)
     rows.extend(
         _realign_diagnostics(
             path,
             field,
+            kind,
             header,
             selection.contigs if selection is not None else [],
             source_ref,
+            target_ref,
             guard,
             existing,
         )

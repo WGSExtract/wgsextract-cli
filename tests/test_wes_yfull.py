@@ -329,7 +329,7 @@ def test_an_exome_is_reported_as_wes_not_low_coverage():
     assert [w.code for w in collected.warnings] == ["low_coverage"]
 
 
-@needs_tools("samtools", "bgzip")
+@needs_tools("bwa", "samtools", "bgzip")
 def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
