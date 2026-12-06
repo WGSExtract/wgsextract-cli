@@ -61,9 +61,10 @@
 
   const file = $derived(group.files[0]);
   const related = $derived(copy ? [...group.files, copy] : group.files);
+  const onlineOnly = $derived(related.some(({ status }) => status === "online_only"));
   const transfers = $derived(
     related.flatMap((item) =>
-      item.status !== "being_made" && /^[a-f0-9]{64}$/.test(item.id)
+      item.status !== "being_made" && item.status !== "online_only" && /^[a-f0-9]{64}$/.test(item.id)
         ? [{ name: item.name, target: `library/${item.id}`, size: item.size_gb * 1e9 }]
         : []
     )
@@ -76,18 +77,26 @@
   const folder = $derived(sourceFolder(file));
   const unverified = $derived(related.some(fileUnverified));
   const status = $derived(
-    building ? "being_made" : issue ? "needs_fix" : pending || unverified || file.tag === "FASTQ" ? "neutral" : "ready"
+    building
+      ? "being_made"
+      : issue
+        ? "needs_fix"
+        : onlineOnly || pending || unverified || file.tag === "FASTQ"
+          ? "neutral"
+          : "ready"
   );
   const statusLabel = $derived(
     building
       ? text.beingMade
       : issue
         ? message("next.files.needsFix")
-        : pending || unverified
-          ? text.checkBeforeUse
-          : file.tag === "FASTQ"
-            ? text.rawReads
-            : text.ready
+        : onlineOnly
+          ? text.onlineOnly
+          : pending || unverified
+            ? text.checkBeforeUse
+            : file.tag === "FASTQ"
+              ? text.rawReads
+              : text.ready
   );
   const reason = $derived(
     building
@@ -98,12 +107,14 @@
           : fraction === undefined
             ? undefined
             : percent(fraction)
-      : issue !== text.needsFix
+      : issue !== undefined && issue !== text.needsFix
         ? issue
-        : undefined
+        : onlineOnly
+          ? text.makeAvailableFirst(file.name)
+          : undefined
   );
   const coverage = $derived.by(() => {
-    if (!isAlignment(file) || file.status === "being_made") return "";
+    if (!isAlignment(file) || file.status === "being_made" || file.status === "online_only") return "";
     const depth = coverageDepth(file);
     const mapped = file.coverage?.mapped_pct;
     return [
@@ -177,7 +188,7 @@
           extra={transfers.slice(1)}
         />
       {/if}
-      {#if !remote() && person && ancestry && !issue && !pending}
+      {#if !remote() && person && ancestry && !issue && !pending && !onlineOnly}
         <a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person.id, file.id)}>
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
@@ -185,7 +196,7 @@
       {#if reference}
         <a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>
       {/if}
-      {#if showCoverage && !coverage && isAlignment(file) && file.status !== "being_made"}
+      {#if showCoverage && !coverage && isAlignment(file) && file.status !== "being_made" && !onlineOnly}
         <button
           type="button"
           class="ui-button"

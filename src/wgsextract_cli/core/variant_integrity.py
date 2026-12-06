@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from .alignment.splice import BGZF_EOF
 from .bgzf import is_bgzf
-from .paths import file_generation
+from .paths import file_generation, is_cloud_offline_path
 from .utils import WGSExtractError
 
 _SCAN_BYTES = 1 << 30
@@ -30,6 +30,8 @@ class VariantProblem(NamedTuple):
 def variant_end_stamp(
     path: Path, *, known_bgzf: bool = False
 ) -> tuple[int, ...] | None:
+    if is_cloud_offline_path(path):
+        return None
     try:
         stamp = file_generation(path)
         with path.open("rb") as stream:

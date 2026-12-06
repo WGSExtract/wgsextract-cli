@@ -49,6 +49,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
             const file = [...people.filter((person) => !person.removed).flatMap((person) => person.files), ...unassigned]
                 .find((file) => file.id === fileId);
             if (file?.status === "being_made") return { problem: "trackUnavailable" };
+            if (file?.status === "online_only" && body.confirmOnlineOnly !== true) return { problem: "trackOnlineOnly" };
             input = file?.location;
         } else if (result || jobInput) {
             const snapshot = await read(`/jobs/${jobId}`);

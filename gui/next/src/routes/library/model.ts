@@ -22,8 +22,9 @@ export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
 export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
 export const fileUnverified = (file: GenomeFile) =>
-  (isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
-  Boolean(file.readiness?.variant_check_pending);
+  file.status !== "online_only" &&
+  ((isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
+    Boolean(file.readiness?.variant_check_pending));
 
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, ({ tag, location, path, selection }) => {

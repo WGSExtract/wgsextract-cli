@@ -81,6 +81,9 @@ async function libraryEntry(id: string, address: JobServerAddress, signal: Abort
         people.filter(({ removed }) => !removed).flatMap(({ files }) => files).find((file) => file.id === id);
     if (!found?.location || found.status === "being_made" ||
         createHash("sha256").update(found.location).digest("hex") !== id) return;
+    if (found.status === "online_only") {
+        throw new HttpError(409, `Make ${path.basename(found.location)} available on this device first.`);
+    }
     return { path: found.location, ...(found.size_bytes === undefined ? {} : { size_bytes: found.size_bytes }) };
 }
 

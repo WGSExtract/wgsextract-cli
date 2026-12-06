@@ -694,6 +694,7 @@
 "next.access.viewer.problems.trackChanged" = "Diese Datei wurde geändert, seit der Job beendet wurde. Überprüfen Sie stattdessen die aktuelle Datei in der Bibliothek."  # i18n-source-hash:ea2b6d1e
 "next.access.viewer.problems.trackDenied" = "Die Datei oder ihr Index befindet sich außerhalb der zulässigen Ordner. Überprüfen Sie die zulässigen Ordner in den Einstellungen."  # i18n-source-hash:80a6c441
 "next.access.viewer.problems.trackMissing" = "Diese Datei wurde verschoben, entfernt oder ist nicht mehr aufgeführt. Suchen Sie die Datei und fügen Sie sie der Bibliothek erneut hinzu."  # i18n-source-hash:ddb42afb
+"next.access.viewer.problems.trackOnlineOnly" = "Diese Datei ist nur online verfügbar. Stellen Sie sie zuerst auf diesem Gerät bereit oder bestätigen Sie den Download in der Bibliothek."  # i18n-source-hash:089a7634
 "next.access.viewer.problems.trackUnavailable" = "Dieser Track ist noch nicht bereit zu öffnen."  # i18n-source-hash:7426e097
 "next.access.viewer.problems.unsupportedFile" = "Der Betrachter liest BAM-, CRAM- und BGZF-komprimierte VCF-Dateien. Verwenden Sie eine indizierte Kopie in einem dieser Formate."  # i18n-source-hash:106dd975
 "next.access.viewer.read" = "Der farbige Streifen oben ist die Referenzsequenz, eine Farbe pro Basis. In einem BAM oder CRAM zeigt das Tiefendiagramm, wie viele Lesewerte jede Position abdecken. Jeder graue Balken darunter ist ein Lesewert. Farbe auf einem Lesewert markiert eine Basis, die sich von der Referenz unterscheidet. Ein VCF zeigt Aufrufe, nicht Lesewerte."  # i18n-source-hash:af094ffb
@@ -3735,6 +3736,7 @@
 "next.shell.dnaTest" = "DNA-Testdateien"  # i18n-source-hash:2033cd51
 "next.shell.doWithGenome" = "Tun Sie mit diesem Genom"  # i18n-source-hash:de58a12f
 "next.shell.done" = "Geschehen"  # i18n-source-hash:e9b450d1
+"next.shell.downloadAndContinue" = "Herunterladen und fortfahren"  # i18n-source-hash:9dc41099
 "next.shell.downloadSize" = "Aufgelistete Downloadgröße: %{size}"  # i18n-source-hash:2667c2f1
 "next.shell.downloadSizeUnknown" = "Download-Größe unbekannt"  # i18n-source-hash:b3e82db2
 "next.shell.downloading" = "Herunterladen von %{name}"  # i18n-source-hash:929dfd0b
@@ -3785,6 +3787,7 @@
 "next.shell.loading" = "Bibliothek laden..."  # i18n-source-hash:78df555a
 "next.shell.local" = "Dieser Computer"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Hergestellt aus diesen Dateien"  # i18n-source-hash:16c51db8
+"next.shell.makeAvailableFirst" = "Stellen Sie %{name} zuerst auf diesem Gerät bereit."  # i18n-source-hash:30a8c43c
 "next.shell.makeDna" = "DNA-Test-Dateien erstellen"  # i18n-source-hash:468a4a46
 "next.shell.maternal" = "Mutterschaft"  # i18n-source-hash:3cc17950
 "next.shell.menu" = "Menü"  # i18n-source-hash:57f5f5ef
@@ -3812,6 +3815,9 @@
 "next.shell.notMeasured" = "Nicht gemessen"  # i18n-source-hash:6e95bdc3
 "next.shell.note" = "Anmerkung:"  # i18n-source-hash:2c924e30
 "next.shell.onComputer" = "Auf diesem Computer"  # i18n-source-hash:bd141f51
+"next.shell.onlineOnly" = "Nur online"  # i18n-source-hash:f79cb9ff
+"next.shell.onlineOnlyDownloadBody" = "Stellen Sie %{name} zuerst auf diesem Gerät bereit oder fahren Sie fort, um die Datei jetzt aus dem Cloud-Speicher herunterzuladen."  # i18n-source-hash:2284ff8e
+"next.shell.onlineOnlyDownloadTitle" = "Online-Datei herunterladen?"  # i18n-source-hash:fbd10a6d
 "next.shell.openNamedPerson" = "Offenes %{name}"  # i18n-source-hash:078dbbb3
 "next.shell.openPerson" = "Offene Person"  # i18n-source-hash:f6638b5c
 "next.shell.pairDetected" = "R1 und R2"  # i18n-source-hash:20814467

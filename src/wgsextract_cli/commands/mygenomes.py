@@ -33,6 +33,7 @@ from wgsextract_cli.core.mygenomes.plan import (
     remove_files,
 )
 from wgsextract_cli.core.mygenomes.scan import scan
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_workspace import FACTS, SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -90,6 +91,8 @@ def _file_line(view: dict[str, Any]) -> str:
     notes = [view["origin"], view["role"]]
     if view["archive"]:
         notes.append("zipped")
+    if view.get("online_only"):
+        notes.append("online only")
     if not view["exists"]:
         notes.append("missing")
     return f"  {view['path']}  ({', '.join(notes)})"
@@ -195,6 +198,9 @@ def run_add(params: MyGenomesAddParams) -> None:
             [{"id": made.id, "name": made.name, "created": True, "added": []}]
         )
         return
+    for path in params.paths:
+        if path.is_file() and is_cloud_offline_path(path):
+            raise UsageError(online_only_message(path))
     plan = scan(list(params.paths), entries(params.library), params.library)
     proposals = [*plan["entries"], *plan["singlets"]]
     if params.only:

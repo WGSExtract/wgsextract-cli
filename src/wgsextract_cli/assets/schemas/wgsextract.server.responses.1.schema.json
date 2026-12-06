@@ -720,7 +720,8 @@
         "status": {
           "enum": [
             "ready",
-            "needs_fix"
+            "needs_fix",
+            "online_only"
           ]
         },
         "generation": {
@@ -975,6 +976,9 @@
         "file_version": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "online_only": {
+          "type": "boolean"
         }
       },
       "required": [

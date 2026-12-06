@@ -15,6 +15,7 @@ from pathlib import Path, PureWindowsPath
 from typing import BinaryIO
 
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
 
 from .library import _id, _kind, _linked, _visible, file_stamp
 from .operations import PathGuard, RequestError
@@ -64,6 +65,10 @@ def _denied() -> RequestError:
 
 def _missing() -> RequestError:
     return RequestError(404, "not_found", "This location is no longer available.")
+
+
+def _online_only(name: str) -> RequestError:
+    return RequestError(409, "file_online_only", online_only_message(name))
 
 
 def _changed() -> RequestError:
@@ -217,6 +222,8 @@ def _file_kind(
 ) -> GenomeKind | None:
     if not stat.S_ISREG(info.st_mode) or _linked(info):
         return None
+    if is_cloud_offline(info):
+        return _kind(Path(parts[-1]), allow_read=False)
 
     def read_head(path: Path) -> bytes:
         with _open_file(directory, root, parts, info) as stream:
@@ -249,6 +256,10 @@ def opened_genome(
         raise _denied()
     with _directory(root, parts[:-1]) as directory:
         info = _entry_info(directory, parts[-1])
+        if stat.S_ISLNK(info.st_mode):
+            raise _denied()
+        if is_cloud_offline(info):
+            raise _online_only(parts[-1])
         if _linked(info):
             raise _denied()
         kind = _file_kind(directory, root, parts, info)
@@ -295,6 +306,8 @@ def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[Binary
     """Open a known regular resource without following links under its root."""
     with _directory(root, parts[:-1]) as directory:
         info = _entry_info(directory, parts[-1])
+        if is_cloud_offline(info):
+            raise _online_only(parts[-1])
         if not stat.S_ISREG(info.st_mode) or _linked(info):
             raise _denied()
         with _open_file(directory, root, parts, info) as stream:
@@ -332,8 +345,19 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                 truncated = True
                 continue
             try:
+                item_info = item.stat(follow_symlinks=False)
+                if _linked(item_info):
+                    continue
+                item_cloud_reparse = bool(
+                    getattr(item_info, "st_file_attributes", 0)
+                    & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ) and not _linked(item_info)
                 info = _entry_info(directory, item.name)
-                if _linked(info):
+                if stat.S_ISLNK(info.st_mode):
+                    continue
+                if _linked(info) and not (
+                    item_cloud_reparse and getattr(info, "st_reparse_tag", 0) == 0
+                ):
                     continue
                 if stat.S_ISDIR(info.st_mode):
                     entries.append(
@@ -344,6 +368,20 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                             "kind": "directory",
                         }
                     )
+                    continue
+                online_only = is_cloud_offline(item_info) or is_cloud_offline(info)
+                if online_only:
+                    kind = _kind(Path(item.name), allow_read=False)
+                    if kind:
+                        entries.append(
+                            {
+                                "root": root_id,
+                                "path": path,
+                                "name": item.name,
+                                "kind": kind,
+                                "online_only": True,
+                            }
+                        )
                     continue
                 kind = _file_kind(directory, root, child, info)
                 if kind:

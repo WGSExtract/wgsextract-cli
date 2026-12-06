@@ -7,7 +7,9 @@
   const fact = $derived(sampleSex(person));
   const reported = $derived(person.files.filter((file) => file.observed_sex));
   const choices = $derived(
-    person.files.filter((file) => file.path && file.status !== "being_made" && file.tag !== "FASTQ")
+    person.files.filter(
+      (file) => file.path && file.status !== "being_made" && file.status !== "online_only" && file.tag !== "FASTQ"
+    )
   );
   const correction = $derived(
     new URLSearchParams({

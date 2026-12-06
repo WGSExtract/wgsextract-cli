@@ -3,6 +3,8 @@ import test from "node:test";
 import type { Job } from "../src/jobs/api.ts";
 import { activeWork } from "../src/jobs/rail.ts";
 import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
+import { fileUnverified } from "../src/routes/library/model.ts";
+import { onlineOnlySelected } from "../src/tools/offline-preflight.ts";
 import {
   fileIsRunning,
   filterLibraryFileGroups,
@@ -523,5 +525,43 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
       ({ summary }) => summary.person.id
     ),
     []
+  );
+});
+
+test("online-only files summarize as neutral Online only without triggering unverified checks", () => {
+  const cloudBam = makeFile({
+    id: "cloud-bam",
+    name: "cloud.bam",
+    tag: "BAM",
+    status: "online_only",
+    depth: 30,
+  });
+  const localVcf = makeFile({
+    id: "local-vcf",
+    name: "local.vcf.gz",
+    tag: "VCF",
+    status: "ready",
+  });
+  assert.equal(fileUnverified(cloudBam), false);
+  assert.equal(summarizeCoverage([cloudBam]), undefined);
+
+  const person: Person = { id: "p-cloud", name: "Cloud Person", files: [cloudBam] };
+  const summary = summarizePerson(person, {
+    jobs: new Map(),
+    liveWork: new Map(),
+    jobProgress: () => undefined,
+    progress: {},
+  });
+  assert.equal(summary.statusTone, "neutral");
+  assert.equal(summary.statusLabel, "Online only");
+  assert.equal(summary.needsAttention, false);
+  assert.equal(summary.searchText.includes("online only"), true);
+
+  assert.deepEqual(
+    onlineOnlySelected(
+      [{ file: cloudBam }, { file: localVcf }],
+      [{ path: "/cloud/cloud.bam", name: "cloud.bam", file: cloudBam }]
+    ).map(({ id }) => id),
+    ["cloud-bam"]
   );
 });
