@@ -5393,7 +5393,7 @@
 "next.yfull.action" = "Generate YFull BAM"
 "next.yfull.lesson" = "YFull analyzes Y-chromosome and mitochondrial DNA reads together. Realigning them to T2T CHM13 v2.0 lets YFull read the complete Y chromosome regardless of your original genome build. For female-only mtDNA uploads, use Mitochondrial DNA to export a FASTA."
 "next.yfull.output" = "YFull upload BAM (<name>_Y_MT_T2T.bam)"
-"next.yfull.outputCurrent" = "Y and mtDNA BAM (<name>_Y_MT.bam)"
+"next.yfull.outputCurrent" = "Y and mtDNA BAM (<name>%{suffix})"
 "next.yfull.summary" = "Creates an upload-ready Y and mtDNA BAM aligned to T2T CHM13 v2.0 (<name>_Y_MT_T2T.bam) from any BAM or CRAM. Inputs on another build have their Y and mtDNA reads realigned to T2T first."
 "next.yfull.t2tHelp" = "Writes <name>_Y_MT_T2T.bam and its index for YFull upload. Requires T2T CHM13 v2.0 installed from Reference data when the input uses another build."
 "next.yfull.t2tLabel" = "Align to T2T CHM13 v2.0 (YFull preset)"

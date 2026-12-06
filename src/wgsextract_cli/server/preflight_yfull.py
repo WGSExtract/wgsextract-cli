@@ -9,9 +9,10 @@ from typing import Any
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.commands._extract_yfull import (
     plan_yfull_realign,
-    resolve_yfull_mapper,
+    resolve_yfull_mappers,
 )
 from wgsextract_cli.core import dependencies
+from wgsextract_cli.core.alignment.read_counts import UNPAIRED_SAMPLE_LIMIT
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.optional_tools import install_environment
@@ -135,26 +136,50 @@ def _realign_diagnostics(
                 "path": str(path),
             }
         )
+    elif plan.platform == "illumina" and plan.pairing == "inconclusive":
+        if plan.sampled_reads:
+            detail = (
+                f"Read pairing was checked on the first {plan.sampled_reads:,} "
+                f"primary Y/MT reads in {path.name}"
+            )
+        else:
+            detail = (
+                f"Read pairing could not be checked within the preflight limit "
+                f"for {path.name}"
+            )
+        rows.append(
+            {
+                "code": "read_pairing_inconclusive",
+                "field": field,
+                "severity": "warning",
+                "message": (
+                    f"{detail}; the run re-checks up to {UNPAIRED_SAMPLE_LIMIT:,} "
+                    "reads before realignment."
+                ),
+                "path": str(path),
+            }
+        )
 
-    mapper = (
-        None
+    mappers = (
+        ()
         if not can_decode and not read_group_platforms(header)
-        else resolve_yfull_mapper(plan)
+        else resolve_yfull_mappers(plan)
     )
-    if mapper and not dependencies.get_tool_path(mapper, fresh=True):
-        issue: Diagnostic = {
-            "code": "tool_missing",
-            "field": "tool",
-            "severity": "error",
-            "message": (
-                f"{mapper} is not installed. Realigning these reads to "
-                f"T2T CHM13 v2.0 for YFull requires {mapper}."
-            ),
-            "tool": mapper,
-        }
-        if environment := install_environment(mapper):
-            issue["environment"] = environment
-        rows.append(issue)
+    for mapper in mappers:
+        if not dependencies.get_tool_path(mapper, fresh=True):
+            issue: Diagnostic = {
+                "code": "tool_missing",
+                "field": "tool",
+                "severity": "error",
+                "message": (
+                    f"{mapper} is not installed. Realigning these reads to "
+                    f"T2T CHM13 v2.0 for YFull requires {mapper}."
+                ),
+                "tool": mapper,
+            }
+            if environment := install_environment(mapper):
+                issue["environment"] = environment
+            rows.append(issue)
 
     return rows
 

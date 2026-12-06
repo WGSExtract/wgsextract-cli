@@ -49,6 +49,7 @@
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
   import { activeMode, inactiveFields, readinessConfig, recipeDefaults, recipeMode } from "./recipe-modes.ts";
+  import { yfullOutputPreview } from "./yfull-recipe.ts";
   import { message as messageText } from "../locale.ts";
   import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
@@ -228,9 +229,7 @@
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(
-    (op === "extract/y-mt-extract" && drafts.t2t === false
-      ? messageText("next.yfull.outputCurrent")
-      : (recipe?.output ?? formText.operationOutput)) +
+    (op === "extract/y-mt-extract" ? yfullOutputPreview(drafts) : (recipe?.output ?? formText.operationOutput)) +
       (drafts.reference_evidence !== "gvcf"
         ? ""
         : op === "vcf/call"

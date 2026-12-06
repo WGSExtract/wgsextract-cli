@@ -6,9 +6,10 @@ import { parse } from "smol-toml";
 import type { GenomeFile } from "../src/library.ts";
 import { canMakeDfasta, canMakeYfull } from "../src/routes/library/model.ts";
 import { searchEntries } from "../src/search.ts";
+import { activeLocale, setLocale } from "../src/locale.ts";
 import { inactiveFields, readinessConfig, recipeDefaults } from "../src/tools/recipe-modes.ts";
 import { recipeFor } from "../src/tools/recipes.ts";
-import { YFULL_UPLOAD_URL } from "../src/tools/yfull-recipe.ts";
+import { YFULL_UPLOAD_URL, yfullOutputPreview, yfullOutputSuffix } from "../src/tools/yfull-recipe.ts";
 
 const classicStringsPath = fileURLToPath(new URL("../../examples/WGSExtract/strings/strings.en.toml", import.meta.url));
 
@@ -143,4 +144,31 @@ test("#2188: YFull preset defaults to T2T, hides y_scope, requires T2Tv20 readin
   const recipe = recipeFor("extract/y-mt-extract", "yfull");
   assert.equal(recipe?.externalLink?.href, YFULL_UPLOAD_URL);
   assert.match(recipe?.output ?? "", /_Y_MT_T2T\.bam/);
+});
+
+test("#2188: YFull output preview follows CLI t2t and y_scope suffix rules", (t) => {
+  assert.equal(yfullOutputSuffix({}), "_Y_MT_T2T.bam");
+  assert.equal(yfullOutputSuffix({ t2t: true }), "_Y_MT_T2T.bam");
+  assert.equal(yfullOutputSuffix({ t2t: true, y_scope: "associated" }), "_Y_MT_T2T.bam");
+  assert.equal(yfullOutputSuffix({ t2t: false }), "_Y_MT.bam");
+  assert.equal(yfullOutputSuffix({ t2t: false, y_scope: "primary" }), "_Y_MT.bam");
+  assert.equal(yfullOutputSuffix({ t2t: false, y_scope: "associated" }), "_Y_MT_associated.bam");
+
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  setLocale("en");
+  assert.equal(yfullOutputPreview({ t2t: true }), "YFull upload BAM (<name>_Y_MT_T2T.bam)");
+  assert.equal(yfullOutputPreview({ t2t: true, y_scope: "associated" }), "YFull upload BAM (<name>_Y_MT_T2T.bam)");
+  assert.equal(yfullOutputPreview({ t2t: false }), "Y and mtDNA BAM (<name>_Y_MT.bam)");
+  assert.equal(yfullOutputPreview({ t2t: false, y_scope: "primary" }), "Y and mtDNA BAM (<name>_Y_MT.bam)");
+  assert.equal(
+    yfullOutputPreview({ t2t: false, y_scope: "associated" }),
+    "Y and mtDNA BAM (<name>_Y_MT_associated.bam)"
+  );
+
+  setLocale("de");
+  assert.equal(
+    yfullOutputPreview({ t2t: false, y_scope: "associated" }),
+    "Y- und mtDNA-BAM (<Name>_Y_MT_associated.bam)"
+  );
 });

@@ -22,6 +22,12 @@ from typing import IO, Literal, NamedTuple
 from wgsextract_cli.core import dependencies, execution_context, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.read_counts import (
+    PairingClassification,
+    UnpairedSample,
+    classify_pairing,
+    is_unpaired_flag,
+)
 from wgsextract_cli.core.alignment.sequencing import (
     platform_from_metadata,
     read_group_platforms,
@@ -69,17 +75,20 @@ class _ReadSample(NamedTuple):
     unpaired: int
     first_qname: str | None
     first_unpaired: str | None
+    truncated: bool = False
 
 
 class YFullRealignPlan(NamedTuple):
-    """Platform, mapper and bounded read-pairing facts for T2T realignment."""
+    """Platform, mapper(s) and bounded read-pairing facts for T2T realignment."""
 
-    mapper: Literal["bwa", "minimap2"] | None
+    mapper: YFullMapper | None
     platform: str | None
     mixed_platforms: tuple[str, ...] = ()
     unpaired_example: str | None = None
     unpaired_count: int = 0
     sampled_reads: int = 0
+    mappers: tuple[YFullMapper, ...] = ()
+    pairing: PairingClassification | None = None
 
 
 def find_t2t_reference(
@@ -162,7 +171,7 @@ class _SampleState:
         qname, flag = parsed
         self.first_qname = self.first_qname or qname
         self.records += 1
-        if flag & 0xC0 not in (0x40, 0x80):
+        if is_unpaired_flag(flag):
             self.unpaired += 1
             self.first_unpaired = self.first_unpaired or qname
 
@@ -172,6 +181,7 @@ class _SampleState:
             self.unpaired,
             self.first_qname,
             self.first_unpaired,
+            self.stopped_early or self.timed_out,
         )
 
 
@@ -208,13 +218,7 @@ def _read_sample_posix(stdout: IO[bytes], deadline: float) -> _SampleState:
                 state.consumed += len(chunk)
                 buf.extend(chunk)
                 _drain_sample_lines(buf, state)
-            if (
-                not state.timed_out
-                and state.consumed >= _SAMPLE_MAX_BYTES
-                and buf
-                and state.records < _SAMPLE_LIMIT
-            ):
-                state.add_line(bytes(buf))
+            if not state.timed_out and state.consumed >= _SAMPLE_MAX_BYTES and buf:
                 state.stopped_early = True
     except OSError:
         state.failed = True
@@ -249,11 +253,12 @@ def _read_sample_windows(stdout: IO[bytes], deadline: float) -> _SampleState:
                     if cancel.is_set():
                         break
                     state.consumed += len(line)
-                    truncated = not line.endswith(b"\n")
+                    incomplete = not line.endswith(b"\n")
+                    if incomplete and state.consumed >= _SAMPLE_MAX_BYTES:
+                        state.stopped_early = True
+                        break
                     state.add_line(line)
-                    if truncated:
-                        if state.consumed >= _SAMPLE_MAX_BYTES:
-                            state.stopped_early = True
+                    if incomplete:
                         break
             with lock:
                 state.stopped_early = (
@@ -333,7 +338,7 @@ def _sample_y_mt_reads(
                     state.stopped_early = True
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    if state.failed or (state.timed_out and state.records == 0):
+    if state.failed:
         return None
     if not state.stopped_early and returncode != 0:
         return None
@@ -390,9 +395,11 @@ def plan_yfull_realign(
         else None
     )
     if detected == "ont":
-        return YFullRealignPlan(mapper="minimap2", platform="ont")
+        return YFullRealignPlan(
+            mapper="minimap2", platform="ont", mappers=("minimap2",)
+        )
     if detected == "ultima":
-        return YFullRealignPlan(mapper="bwa", platform="ultima")
+        return YFullRealignPlan(mapper="bwa", platform="ultima", mappers=("bwa",))
 
     can_decode = path.suffix.casefold() != ".cram" or reference is not None
     should_sample = can_sample and can_decode and bool(contigs)
@@ -416,13 +423,37 @@ def plan_yfull_realign(
         if qname:
             detected = platform_from_metadata(qname=qname)
     if detected == "ont":
-        return YFullRealignPlan(mapper="minimap2", platform="ont")
+        return YFullRealignPlan(
+            mapper="minimap2", platform="ont", mappers=("minimap2",)
+        )
+    pairing = (
+        classify_pairing(
+            UnpairedSample(sample.records, sample.unpaired, sample.first_unpaired),
+            truncated=sample.truncated,
+        )
+        if sample is not None
+        else None
+    )
     if detected == "pacbio":
         if sample is None:
-            return YFullRealignPlan(mapper="minimap2", platform="pacbio")
-        if sample.records > 0 and sample.unpaired == sample.records:
             return YFullRealignPlan(
-                mapper="minimap2", platform="pacbio", sampled_reads=sample.records
+                mapper="minimap2", platform="pacbio", mappers=("minimap2",)
+            )
+        if pairing == "single_end":
+            return YFullRealignPlan(
+                mapper="minimap2",
+                platform="pacbio",
+                sampled_reads=sample.records,
+                mappers=("minimap2",),
+                pairing=pairing,
+            )
+        if pairing == "inconclusive" and sample.unpaired == sample.records:
+            return YFullRealignPlan(
+                mapper="minimap2",
+                platform="pacbio",
+                sampled_reads=sample.records,
+                mappers=("minimap2", "bwa"),
+                pairing=pairing,
             )
         return YFullRealignPlan(
             mapper="bwa",
@@ -430,6 +461,8 @@ def plan_yfull_realign(
             unpaired_example=sample.first_unpaired,
             unpaired_count=sample.unpaired,
             sampled_reads=sample.records,
+            mappers=("bwa",),
+            pairing=pairing,
         )
     # Read-name-only Ultima (no @RG PL:ULTIMA) intentionally falls through to
     # Illumina here, matching commands/alignment/reads._resolve_platform()
@@ -440,20 +473,31 @@ def plan_yfull_realign(
         unpaired_example=sample.first_unpaired if sample else None,
         unpaired_count=sample.unpaired if sample else 0,
         sampled_reads=sample.records if sample else 0,
+        mappers=("bwa",),
+        pairing=pairing,
     )
 
 
-def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
-    """Resolve the mapper required by ``run_realign()`` under ``--aligner auto``.
+def resolve_yfull_mappers(plan: YFullRealignPlan) -> tuple[YFullMapper, ...]:
+    """Resolve the mapper(s) required by ``run_realign()`` under ``--aligner auto``.
 
     ``run_realign()`` forces ``auto`` to ``minimap2`` for single-end PacBio
     (``commands/realignment/preparation.py:_check_long_read_options``; it never
     substitutes ``pbmm2``), and ``commands/alignment/preparation.py:_bwa_setup``
     verifies ``bwa`` via ``verify_dependencies(["bwa", "samtools"])`` before
-    ``short_read_command()`` can choose ``bwa-mem2``. Both paths therefore
-    require ``plan.mapper`` directly.
+    ``short_read_command()`` can choose ``bwa-mem2``. When a truncated PacBio
+    sample is inconclusive, both mappers are required so preflight never
+    enables a run that could switch mappers past the sample boundary.
     """
-    return plan.mapper
+    if plan.mappers:
+        return plan.mappers
+    return (plan.mapper,) if plan.mapper else ()
+
+
+def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
+    """Primary mapper from ``resolve_yfull_mappers(plan)``, or ``None``."""
+    mappers = resolve_yfull_mappers(plan)
+    return mappers[0] if mappers else None
 
 
 def _cram_source_reference(
@@ -496,21 +540,21 @@ def _cram_source_reference(
     return candidate
 
 
-def yfull_realign_mapper(
+def yfull_realign_mappers(
     path: Path, *, ref: PathInput | None = None
-) -> YFullMapper | None:
-    """Mapper needed when ``extract y-mt-extract --t2t`` realigns ``path``, or
-    ``None`` when ``path`` is already on T2T or unreadable."""
+) -> tuple[YFullMapper, ...]:
+    """Mapper(s) needed when ``extract y-mt-extract --t2t`` realigns ``path``, or
+    ``()`` when ``path`` is already on T2T or unreadable."""
     suffix = path.suffix.casefold()
     if suffix not in {".bam", ".cram"}:
-        return None
+        return ()
     kind = suffix[1:]
     header = read_cram_header(path) if kind == "cram" else read_header(path, kind)
     if not header:
-        return None
+        return ()
     lengths = header_lengths(header)
     if assembly_of(lengths) == "t2t":
-        return None
+        return ()
     contigs: list[str] = []
     if lengths and primary_y(list(lengths)) is not None:
         contigs = select_contigs(
@@ -529,7 +573,16 @@ def yfull_realign_mapper(
     plan = plan_yfull_realign(
         path, header, contigs=contigs, reference=source_ref, can_sample=can_sample
     )
-    return resolve_yfull_mapper(plan)
+    return resolve_yfull_mappers(plan)
+
+
+def yfull_realign_mapper(
+    path: Path, *, ref: PathInput | None = None
+) -> YFullMapper | None:
+    """Primary mapper needed when ``extract y-mt-extract --t2t`` realigns ``path``,
+    or ``None`` when ``path`` is already on T2T or unreadable."""
+    mappers = yfull_realign_mappers(path, ref=ref)
+    return mappers[0] if mappers else None
 
 
 def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:

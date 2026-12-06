@@ -5393,7 +5393,7 @@
 "next.yfull.action" = "Gerar BAM do YFull"  # i18n-source-hash:1bd01740
 "next.yfull.lesson" = "O YFull analisa juntas as leituras do cromossomo Y e do DNA mitocondrial. Realinhá-las para o T2T CHM13 v2.0 permite que o YFull leia o cromossomo Y completo independentemente do build original do genoma. Para envios somente de mtDNA feminino, use DNA mitocondrial para exportar um FASTA."  # i18n-source-hash:a653d3d6
 "next.yfull.output" = "BAM de envio para YFull (<nome>_Y_MT_T2T.bam)"  # i18n-source-hash:e63c3370
-"next.yfull.outputCurrent" = "BAM de Y e mtDNA (<nome>_Y_MT.bam)"  # i18n-source-hash:68b01ce1
+"next.yfull.outputCurrent" = "BAM de Y e mtDNA (<nome>%{suffix})"  # i18n-source-hash:aa336905
 "next.yfull.summary" = "Cria um BAM de Y e mtDNA pronto para envio, alinhado ao T2T CHM13 v2.0 (<nome>_Y_MT_T2T.bam), a partir de qualquer BAM ou CRAM. Entradas em outro build têm suas leituras de Y e mtDNA realinhadas para T2T primeiro."  # i18n-source-hash:b1e686d4
 "next.yfull.t2tHelp" = "Grava <nome>_Y_MT_T2T.bam e seu índice para envio ao YFull. Requer o T2T CHM13 v2.0 instalado em Dados de referência quando a entrada usa outro build."  # i18n-source-hash:30509f47
 "next.yfull.t2tLabel" = "Alinhar ao T2T CHM13 v2.0 (predefinição YFull)"  # i18n-source-hash:4c449b18

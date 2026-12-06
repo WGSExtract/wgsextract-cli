@@ -8,7 +8,7 @@ import subprocess
 import zlib
 from collections.abc import Iterator
 from pathlib import Path
-from typing import IO, NamedTuple, cast
+from typing import IO, Literal, NamedTuple, cast
 
 from wgsextract_cli.core.paths import PathInput
 
@@ -116,17 +116,47 @@ def alignment_sample(
         return AlignmentSample(None, None)
 
 
+UNPAIRED_SAMPLE_LIMIT = 10_000
+PairingClassification = Literal[
+    "empty", "paired", "single_end", "mixed", "inconclusive"
+]
+
+
+def is_unpaired_flag(flag: int) -> bool:
+    """True when ``samtools fastq`` routes a primary record to READ_OTHER."""
+    return flag & 0xC0 not in (0x40, 0x80)
+
+
 class UnpairedSample(NamedTuple):
     records: int
     unpaired: int
     example: str | None
 
 
+def classify_pairing(
+    sample: UnpairedSample, *, truncated: bool = False
+) -> PairingClassification:
+    """Classify primary-read pairing for runtime and bounded preflight checks.
+
+    Runtime checks pass ``truncated=False`` (their 10,000-read sample is the
+    policy boundary). Bounded preflight passes ``truncated=True`` when
+    sampling stopped at its record/byte/time cap; a mixed sample is already
+    conclusive, whereas uniform or empty truncated samples are inconclusive.
+    """
+    if sample.records == 0:
+        return "inconclusive" if truncated else "empty"
+    if sample.unpaired == 0:
+        return "inconclusive" if truncated else "paired"
+    if sample.unpaired == sample.records:
+        return "inconclusive" if truncated else "single_end"
+    return "mixed"
+
+
 def unpaired_sample(
     path: PathInput,
     *,
     cram_opt: list[str] | None = None,
-    limit: int = 10_000,
+    limit: int = UNPAIRED_SAMPLE_LIMIT,
 ) -> UnpairedSample:
     """Primary records that paired FASTQ extraction would drop, in a sample.
 
@@ -153,7 +183,7 @@ def unpaired_sample(
                 for _, line in zip(range(limit), stdout, strict=False):
                     name, flag, _rest = line.split(b"\t", 2)
                     records += 1
-                    if int(flag) & 0xC0 not in (0x40, 0x80):
+                    if is_unpaired_flag(int(flag)):
                         unpaired += 1
                         example = example or name.decode(errors="replace")
         except (OSError, subprocess.SubprocessError, ValueError):
