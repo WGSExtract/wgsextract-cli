@@ -1,0 +1,408 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const path = { type: "string", format: "path" };
+const text = { type: "string" };
+const toggle = { type: "boolean", default: false };
+const enumField = (...values) => ({ type: "string", enum: values });
+
+const yfullOp = {
+  op: "extract/y-mt-extract",
+  kind: "job",
+  params: {
+    required: ["input"],
+    properties: {
+      input: path,
+      ref: path,
+      outdir: path,
+      t2t: toggle,
+      y_scope: { ...enumField("primary", "associated"), default: "primary" },
+      network: text,
+      download: toggle,
+    },
+  },
+};
+
+const dfastaOp = {
+  op: "raw/to-fasta",
+  kind: "job",
+  params: {
+    required: ["input"],
+    properties: {
+      input: path,
+      ref: path,
+      output: path,
+      region: text,
+      sample: text,
+      uncalled: { ...enumField("auto", "n", "ref"), default: "auto" },
+      compress: { type: "boolean", default: true },
+      network: text,
+    },
+  },
+};
+
+const catalogOps = [
+  yfullOp,
+  dfastaOp,
+  { op: "microarray", kind: "job", params: { required: ["input"], properties: { input: path, formats: text } } },
+  { op: "lineage/y-haplogroup", kind: "job", params: { required: ["input"], properties: { input: path } } },
+  { op: "lineage/mt-haplogroup", kind: "job", params: { required: ["input"], properties: { input: path } } },
+  { op: "qc/ancestry", kind: "job", params: { required: ["input"], properties: { input: path } } },
+  { op: "realign", kind: "job", params: { required: ["input"], properties: { input: path } } },
+  { op: "pet-align", kind: "job", params: { required: ["r1"], properties: { r1: path } } },
+  { op: "analyze/comprehensive", kind: "job", params: { properties: { input: path } } },
+];
+
+function mockInventory(t2tInstalled) {
+  return {
+    status: {
+      referenceLibrary: { path: "/refs", exists: true },
+      referenceGenomeLibrary: { available: true, exists: true, path: "/refs/genomes" },
+      genomes: t2tInstalled
+        ? [
+            {
+              name: "chm13v2.0.fa.gz",
+              sizeBytes: 980_000_000,
+              faiIndex: true,
+              gziIndex: true,
+              dictionary: true,
+              bwaIndex: true,
+              bwaMem2Index: false,
+              bwaMem3Index: false,
+            },
+          ]
+        : [],
+      annotations: {},
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "T2Tv20",
+          file: "chm13v2.0.fa.gz",
+          build: "T2T CHM13",
+          description: "T2T CHM13 v2.0 (PGP/HPP chrN) (Rec)",
+          status: t2tInstalled ? "installed" : "missing",
+          size_bytes: 980_000_000,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+}
+
+test(
+  "#2188: Person page shows Generate dFASTA and YFull upload for suitable files and deep-links preselected",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+
+    const bamPerson = {
+      id: "person-bam",
+      name: "Gordon McDonald",
+      files: [
+        {
+          id: "file-cram",
+          name: "gordon_hg38.cram",
+          location: "/fixture/gordon_hg38.cram",
+          kind: "CRAM",
+          build: "GRCh38",
+          size_bytes: 20_000_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const vcfPerson = {
+      id: "person-gvcf",
+      name: "Helen McDonald",
+      files: [
+        {
+          id: "file-gvcf",
+          name: "helen.g.vcf.gz",
+          location: "/fixture/helen.g.vcf.gz",
+          kind: "gVCF",
+          build: "GRCh38",
+          size_bytes: 4_000_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const kitPerson = {
+      id: "person-kit",
+      name: "Pat Kit",
+      files: [
+        {
+          id: "file-raw",
+          name: "pat_23andme.txt",
+          location: "/fixture/pat_23andme.txt",
+          kind: "RAW",
+          size_bytes: 16_000_000,
+          status: "ready",
+        },
+      ],
+    };
+
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { version: "2188", people: [bamPerson, vcfPerson, kitPerson], unassigned: [] } })
+    );
+    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+    );
+    await page.route("**/api/next/references", (route) => route.fulfill({ json: mockInventory(true) }));
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: catalogOps } }));
+    await page.route("**/v1/ops/**", (route) => {
+      const op = new URL(route.request().url()).pathname.slice(8);
+      return route.fulfill({ json: catalogOps.find((item) => item.op === op) ?? catalogOps[0] });
+    });
+    await page.route("**/v1/system", (route) =>
+      route.fulfill({ json: { architecture: "x86_64", gpu: "none", logical_cpus: 4, memory_bytes: null } })
+    );
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
+    );
+
+    // 1. BAM/CRAM person sees both Generate dFASTA and YFull upload; clicking deep-links with file preselected.
+    await page.goto(`${url}/next/#person/person-bam`);
+    const main = page.getByRole("main");
+    const dfastaLink = main.getByRole("link", { name: "Generate dFASTA", exact: true });
+    const yfullLink = main.getByRole("link", { name: "YFull upload", exact: true });
+    await dfastaLink.waitFor();
+    await yfullLink.waitFor();
+    assert.equal(await dfastaLink.getAttribute("href"), "#tools/diploid-consensus?person=person-bam&file=file-cram");
+    assert.equal(await yfullLink.getAttribute("href"), "#tools/yfull?person=person-bam&file=file-cram");
+    await assertMainFits(page);
+
+    await dfastaLink.click();
+    await page.waitForURL(/#tools\/diploid-consensus\?person=person-bam&file=file-cram$/);
+    await main
+      .getByRole("heading", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
+      .waitFor();
+    await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor();
+
+    // 2. gVCF person sees Generate dFASTA (deep-linked) and NOT YFull upload.
+    await page.goto(`${url}/next/#person/person-gvcf`);
+    const gvcfDfasta = main.getByRole("link", { name: "Generate dFASTA", exact: true });
+    await gvcfDfasta.waitFor();
+    assert.equal(await gvcfDfasta.getAttribute("href"), "#tools/diploid-consensus?person=person-gvcf&file=file-gvcf");
+    assert.equal(await main.getByRole("link", { name: "YFull upload", exact: true }).count(), 0);
+
+    await gvcfDfasta.click();
+    await page.waitForURL(/#tools\/diploid-consensus\?person=person-gvcf&file=file-gvcf$/);
+    await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor();
+
+    // 3. RAW-kit-only person sees neither Generate dFASTA nor YFull upload.
+    await page.goto(`${url}/next/#person/person-kit`);
+    await main.getByRole("heading", { name: "Pat Kit", exact: true }).waitFor();
+    assert.equal(await main.getByRole("link", { name: "Generate dFASTA", exact: true }).count(), 0);
+    assert.equal(await main.getByRole("link", { name: "YFull upload", exact: true }).count(), 0);
+  }
+);
+
+test(
+  "#2188: All tools Common tasks row, Classic search aliases, and YFull T2T preset with readiness and external link",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+
+    let t2tInstalled = false;
+    const openedUrls = [];
+    const estimateBodies = [];
+    const startedJobs = [];
+
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          version: "2188",
+          people: [
+            {
+              id: "person-bam",
+              name: "Gordon McDonald",
+              files: [
+                {
+                  id: "file-cram",
+                  name: "gordon_hg38.cram",
+                  location: "/fixture/gordon_hg38.cram",
+                  kind: "CRAM",
+                  build: "GRCh38",
+                  size_bytes: 20_000_000_000,
+                  status: "ready",
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    await page.route("**/api/next/references", (route) => route.fulfill({ json: mockInventory(t2tInstalled) }));
+    await page.route("**/api/docs/open", (route) => {
+      openedUrls.push(route.request().postDataJSON()?.url);
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: catalogOps } }));
+    await page.route("**/v1/ops/**", (route) => {
+      const op = new URL(route.request().url()).pathname.slice(8);
+      if (route.request().method() === "POST") {
+        startedJobs.push({ op, params: route.request().postDataJSON() });
+        return route.fulfill({ status: 202, json: { id: "yfull-job-1" } });
+      }
+      return route.fulfill({ json: catalogOps.find((item) => item.op === op) ?? catalogOps[0] });
+    });
+    await page.route("**/v1/system", (route) =>
+      route.fulfill({ json: { architecture: "x86_64", gpu: "none", logical_cpus: 4, memory_bytes: null } })
+    );
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimateBodies.push(body);
+      if (body.op === "extract/y-mt-extract" && body.params?.t2t && !t2tInstalled) {
+        return route.fulfill({
+          json: {
+            ready: false,
+            diagnostics: [
+              {
+                code: "reference_unconfirmed",
+                field: "ref",
+                severity: "error",
+                message: "T2T CHM13 v2.0 (chm13v2.0.fa.gz) is not installed.",
+                path: body.params.input,
+                repair_op: "ref/library",
+                repair: {
+                  op: "ref/library",
+                  path: body.params.input,
+                  params: { install: "T2Tv20" },
+                  requires_consent: true,
+                },
+              },
+            ],
+            steps: [],
+            uncertainty: [],
+          },
+        });
+      }
+      return route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } });
+    });
+    await page.route("**/v1/jobs/*", (route) =>
+      route.fulfill({ json: { id: "yfull-job-1", op: "extract/y-mt-extract", status: "queued" } })
+    );
+    await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+
+    // 1. All tools Common tasks row + mobile fit.
+    await page.goto(`${url}/next/#tools`);
+    const common = page.getByRole("region", { name: "Common tasks", exact: true });
+    await common.waitFor();
+    for (const label of [
+      "DNA-test files",
+      "Generate dFASTA",
+      "YFull upload",
+      "Y haplogroup",
+      "mtDNA haplogroup",
+      "Ancestral Roots (Admixture)",
+    ]) {
+      await common.getByRole("link", { name: new RegExp(label.replace(/[()]/g, "\\$&")) }).waitFor();
+    }
+    await assertMainFits(page);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertMainFits(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 2. Classic search aliases via Search palette.
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
+    const searchBox = searchDialog.getByRole("searchbox");
+    await searchBox.fill("Generate Microarray files");
+    await searchDialog.getByRole("link", { name: /DNA-test files/ }).waitFor();
+    await searchBox.fill("Pet FastQ");
+    await searchDialog.getByRole("link", { name: /Dog or cat genome/ }).waitFor();
+    await searchBox.fill("Reference Genomes");
+    await searchDialog.getByRole("link", { name: /Reference data/ }).waitFor();
+    await searchBox.fill("yFull");
+    await searchDialog.getByRole("link", { name: /YFull upload/ }).click();
+    await page.waitForURL(/#tools\/yfull$/);
+
+    // 3. YFull preset when T2T is NOT installed:
+    //    - t2t toggle is ON, y_scope hidden
+    //    - ReferenceReadiness says T2T is not installed and links #references?genome=T2Tv20
+    //    - Preflight sends t2t: true + network: "off" and blocks Start with T2Tv20 download repair
+    //    - External link makes zero network calls until clicked, then calls /api/docs/open with yfull.com/faq/
+    await page.goto(`${url}/next/#tools/yfull?person=person-bam&file=file-cram`);
+    const main = page.getByRole("main");
+    const t2tSwitch = main.getByRole("checkbox", { name: "Align to T2T CHM13 v2.0 (YFull preset)", exact: true });
+    await t2tSwitch.waitFor();
+    assert.equal(await t2tSwitch.isChecked(), true);
+    assert.equal(await main.getByText("Also associated contigs").count(), 0);
+    await main
+      .getByText(/<name>_Y_MT_T2T\.bam/)
+      .first()
+      .waitFor();
+
+    const readiness = main.getByRole("region", { name: "Local reference data" });
+    await readiness.getByText(/Not installed.*T2T CHM13 v2\.0/).waitFor();
+    assert.equal(
+      await readiness.getByRole("link", { name: "Review & download", exact: true }).getAttribute("href"),
+      "#references?genome=T2Tv20"
+    );
+
+    // Wait for auto-preflight to complete with t2t: true.
+    const startButton = main
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("button", { name: "Generate YFull BAM", exact: true });
+    const downloadRepair = main
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("link", { name: "Review reference download", exact: true });
+    await downloadRepair.waitFor();
+    assert.equal(await downloadRepair.getAttribute("href"), "#references?genome=T2Tv20");
+    assert.equal(await startButton.isDisabled(), true);
+    const lastEstimate = estimateBodies.at(-1);
+    assert.equal(lastEstimate?.op, "extract/y-mt-extract");
+    assert.equal(lastEstimate?.params?.t2t, true);
+    assert.equal(lastEstimate?.params?.network, "off");
+
+    // External link only fires on click.
+    assert.deepEqual(openedUrls, []);
+    await main.getByRole("button", { name: "YFull upload instructions", exact: true }).click();
+    assert.deepEqual(openedUrls, ["https://www.yfull.com/faq/"]);
+
+    // Toggling off T2T exposes y_scope and stops sending t2t: true.
+    await t2tSwitch.uncheck();
+    await main.getByText("Also associated contigs", { exact: true }).waitFor();
+    assert.equal(await main.getByRole("region", { name: "Local reference data" }).count(), 0);
+    await t2tSwitch.check();
+
+    // 4. When T2T IS installed, preflight passes and Start submits extract/y-mt-extract with t2t: true.
+    t2tInstalled = true;
+    await page.reload();
+    await readiness.getByText(/Installed locally/).waitFor();
+    await startButton.waitFor();
+    await page.waitForFunction(() => {
+      const btn = document.querySelector('section[aria-label="Tool actions"] button[data-kind="primary"]');
+      return Boolean(btn && !btn.disabled);
+    });
+    const submission = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().includes("/v1/ops/extract/y-mt-extract")
+    );
+    await startButton.click();
+    await submission;
+    assert.equal(startedJobs.length, 1);
+    assert.equal(startedJobs[0].op, "extract/y-mt-extract");
+    assert.equal(startedJobs[0].params.input, "/fixture/gordon_hg38.cram");
+    assert.equal(startedJobs[0].params.t2t, true);
+    assert.equal(startedJobs[0].params.network, "off");
+  }
+);

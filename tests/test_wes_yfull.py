@@ -326,3 +326,111 @@ def test_an_exome_is_reported_as_wes_not_low_coverage():
     with collecting(collected):
         _record_info(shallow, "lowpass.bam")
     assert [w.code for w in collected.warnings] == ["low_coverage"]
+
+
+@needs_tools("samtools", "bgzip")
+def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """YFull T2T preflight refuses to silently use another build and offers T2Tv20 download."""
+    from tests.server_helpers import _serve
+    from tests.test_server_contracts import validate
+    from wgsextract_cli.core.ref_library.assets import reference_dict_path
+
+    ref_lib = tmp_path / "refs"
+    genomes = ref_lib / "genomes"
+    genomes.mkdir(parents=True)
+    # Install a GRCh38 FASTA to prove preflight does not silently accept another build.
+    other_fasta = genomes / "hs38.fa"
+    other_fasta.write_text(">chr1\n" + "A" * 100 + "\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "wgsextract_cli.server.reference_probe.resolve_reference_library",
+        lambda _ref=None: str(ref_lib),
+    )
+
+    grch38_bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:248956422",
+            "@SQ\tSN:chrY\tLN:57227415",
+            "@SQ\tSN:chrM\tLN:16569",
+        ],
+        tmp_path / "sample_hg38.bam",
+    )
+    t2t_bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:248387328",
+            "@SQ\tSN:chrY\tLN:62460029",
+            "@SQ\tSN:chrM\tLN:16569",
+        ],
+        tmp_path / "sample_t2t.bam",
+    )
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # GRCh38 BAM with t2t=True and no T2T installed -> blocked with T2Tv20 download repair.
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {
+                    "input": str(grch38_bam),
+                    "ref": str(other_fasta),
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
+            },
+        )
+        assert status == 200 and not report["ready"], report
+        validate(report, "Estimate")
+        errors = [
+            d for d in report["diagnostics"] if d["code"] == "reference_unconfirmed"
+        ]
+        assert len(errors) == 1
+        assert errors[0]["severity"] == "error"
+        assert errors[0]["repair"] == {
+            "op": "ref/library",
+            "path": str(grch38_bam),
+            "params": {"install": "T2Tv20"},
+            "requires_consent": True,
+        }
+
+        # Already-T2T BAM with t2t=True does not require T2T FASTA to realign.
+        status, t2t_report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {
+                    "input": str(t2t_bam),
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
+            },
+        )
+        assert status == 200 and t2t_report["ready"], t2t_report
+
+        # Installing T2T CHM13 v2.0 + sidecars makes GRCh38 BAM preflight ready.
+        plain_t2t = tmp_path / "chm13v2.0.fa"
+        plain_t2t.write_text(">chrY\n" + "A" * 100 + "\n", encoding="utf-8")
+        t2t_gz = genomes / "chm13v2.0.fa.gz"
+        with t2t_gz.open("wb") as out_fh:
+            run_command(["bgzip", "-c", str(plain_t2t)], stdout=out_fh)
+        run_command(["samtools", "faidx", str(t2t_gz)])
+        Path(reference_dict_path(t2t_gz)).write_text(
+            "@HD\tVN:1.6\n@SQ\tSN:chrY\tLN:100\n", encoding="utf-8"
+        )
+        status, ready_report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {
+                    "input": str(grch38_bam),
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
+            },
+        )
+        assert status == 200 and ready_report["ready"], ready_report

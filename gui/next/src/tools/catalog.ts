@@ -101,8 +101,9 @@ const entries = [
     get label() {
       return message("next.data.catalog.chromosome-sets");
     },
-    ops: ["extract/region", "extract/y-mt-extract"],
+    ops: ["extract/region"],
     group: "Extract",
+    keywords: "extract & transform y mt autosomes region",
   },
   {
     slug: "clair3",
@@ -138,7 +139,7 @@ const entries = [
     },
     ops: ["analyze/comprehensive"],
     group: "Reports",
-    keywords: "comprehensive pipeline significant haplogroups",
+    keywords: "workflows workflow comprehensive pipeline significant haplogroups",
   },
   {
     slug: "consensus",
@@ -164,6 +165,7 @@ const entries = [
     },
     ops: ["bam/to-cram", "bam/to-bam", "bam/to-ubam", "bam/unalign"],
     group: "Files",
+    keywords: "extract & transform bam cram ubam fastq",
   },
   {
     slug: "coverage-sample",
@@ -199,6 +201,7 @@ const entries = [
     },
     ops: ["raw/to-fasta", "raw/from-fasta"],
     group: "Extract",
+    keywords: "generate dfasta dfna diploid consensus fasta raw to-fasta",
   },
   {
     slug: "file-info",
@@ -207,7 +210,7 @@ const entries = [
     },
     ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip"],
     group: "Quality",
-    keywords: "identify integrity header md5",
+    keywords: "analyze & report identify integrity header md5",
   },
   {
     slug: "filter-vcf",
@@ -284,6 +287,7 @@ const entries = [
     },
     ops: ["microarray"],
     group: "Extract",
+    keywords: "generate microarray files dna test raw kit 23andme ancestrydna ftdna gedmatch",
   },
   {
     slug: "mt-haplogroup",
@@ -334,6 +338,7 @@ const entries = [
     },
     ops: ["pet-align"],
     group: "Align",
+    keywords: "pet fastq dog cat align",
   },
   {
     slug: "pgs",
@@ -421,7 +426,7 @@ const entries = [
     },
     ops: ["report"],
     group: "Reports",
-    keywords: "summary findings acmg secondary",
+    keywords: "analyze & report summary findings acmg secondary",
   },
   {
     slug: "research-acmg",
@@ -562,6 +567,15 @@ const entries = [
     group: "Lineage",
     keywords: "ftdna yseq y-111 surname",
   },
+  {
+    slug: "yfull",
+    get label() {
+      return message("next.data.catalog.yfull-upload");
+    },
+    ops: ["extract/y-mt-extract"],
+    group: "Extract",
+    keywords: "yfull y-mt t2t chm13 y chromosome mtdna bam upload",
+  },
 ] as const satisfies readonly ToolLink[];
 
 export type MockupOperation = (typeof entries)[number]["ops"][number];
@@ -651,15 +665,16 @@ const pageOrder: Record<string, string[]> = {
   ],
   Reports: ["report", "pgs", "methylation", "comprehensive", "batch-file", "panel-audit"],
   Extract: [
-    "region",
+    "microarray",
+    "diploid-consensus",
+    "yfull",
     "mtdna",
     "y-chromosome",
+    "region",
     "unmapped",
-    "microarray",
     "read-subset",
     "chromosome-set",
     "consensus",
-    "diploid-consensus",
   ],
   Lineage: ["y-haplogroup", "mt-haplogroup", "y-str", "ancestry-proportions"],
 };

@@ -3,6 +3,7 @@ import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
 import { text } from "../../strings.ts";
+import { compatibleFile } from "../../tools/context.ts";
 import { parentPath, readGroups } from "./read-pairs.ts";
 
 export const personHref = (id: string) => `#person/${encodeURIComponent(id)}`;
@@ -92,6 +93,24 @@ export function buildName(build: string | null | undefined) {
 
 export function canMakeDna(file: GenomeFile) {
   return file.status === "ready" && !file.compressed_copy_id && !fileIssue(file) && acceptsDna(file.name);
+}
+
+export function canMakeDfasta(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !fileIssue(file) &&
+    compatibleFile(file, "raw/to-fasta", "input")
+  );
+}
+
+export function canMakeYfull(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !fileIssue(file) &&
+    compatibleFile(file, "extract/y-mt-extract", "input")
+  );
 }
 
 export function buildReference(file: GenomeFile) {

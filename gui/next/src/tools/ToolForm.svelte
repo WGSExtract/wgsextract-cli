@@ -48,7 +48,7 @@
   import { onDependencyRecheck } from "../settings/dependency-route.ts";
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
-  import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
+  import { activeMode, inactiveFields, readinessConfig, recipeDefaults, recipeMode } from "./recipe-modes.ts";
   import { message as messageText } from "../locale.ts";
   import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
@@ -228,14 +228,16 @@
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(
-    (recipe?.output ?? formText.operationOutput) +
+    (op === "extract/y-mt-extract" && drafts.t2t === false
+      ? messageText("next.yfull.outputCurrent")
+      : (recipe?.output ?? formText.operationOutput)) +
       (drafts.reference_evidence !== "gvcf"
         ? ""
         : op === "vcf/call"
           ? " · SNPs and indels in a gVCF"
           : " · reference evidence (gVCF)")
   );
-  const combined = $derived(op === scoresOp && slug === "scores");
+  const readiness = $derived(readinessConfig(op, slug, source?.file.build, drafts));
   const offlineData = $derived(
     op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
   );
@@ -253,7 +255,7 @@
     loadError = "";
     try {
       operation = await describe(op, controller.signal);
-      Object.assign(drafts, repairDraft(op, repair, operation.params));
+      Object.assign(drafts, recipeDefaults(op, operation.params), repairDraft(op, repair, operation.params));
       if (op === scoresOp && slug === "scores") drafts.annotations = "";
     } catch (error) {
       if (!controller.signal.aborted)
@@ -774,14 +776,8 @@
     {#if operation.destructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
       </p>{/if}
-    {#if combined}
-      <ReferenceReadiness build={source?.file.build} scores={scoreTracks(drafts.annotations)} />
-    {:else if op === "vep/run"}
-      <ReferenceReadiness
-        build={(typeof drafts.vep_assembly === "string" && drafts.vep_assembly) || source?.file.build}
-        engine={typeof drafts.engine === "string" ? drafts.engine : undefined}
-        cache={typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined}
-      />
+    {#if readiness}
+      <ReferenceReadiness {...readiness} />
     {/if}
     <CompatibilityStrip
       {operation}

@@ -4,6 +4,7 @@
   import { MediaQuery, SvelteURLSearchParams } from "svelte/reactivity";
   import { ChevronDown, Search } from "@lucide/svelte";
   import ToolForm from "./ToolForm.svelte";
+  import CommonTasks from "./CommonTasks.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
   import { catalog, groupOrder, linksInGroup, operationLabels, toolGroup } from "./catalog.ts";
@@ -128,6 +129,8 @@
     </p>
   </div>
 </header>
+
+<CommonTasks current={tool?.slug} href={(nextSlug: string) => toolRoute(nextSlug)} />
 
 <div class="catalog-layout" class:stacked bind:clientWidth={layoutWidth}>
   <nav aria-label={message("next.ui.tools.toolsPage.tool-catalog")} class:expanded>

@@ -52,7 +52,11 @@ from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, missing_analysis_data
-from .reference_probe import local_reference, reference_incompatible
+from .reference_probe import (
+    local_reference,
+    reference_incompatible,
+    t2t_diagnostics,
+)
 from .repair_hints import (
     bgzf_hint,
     fasta_index_hint,
@@ -462,6 +466,10 @@ def _check_one(
             prerequisites.add(
                 Asset(genome.code, genome.urls) if genome else Asset("Reference FASTA")
             )
+    if name == "extract/y-mt-extract" and values.get("t2t") and build != "t2t":
+        rows.extend(
+            t2t_diagnostics(path, getattr(params, "ref", None), guard, prerequisites)
+        )
     missing = missing_analysis_data(params, build)
     if missing:
         prerequisites.update(missing)
