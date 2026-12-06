@@ -118,7 +118,7 @@ try {
   await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor();
   await shot("library-measured");
 
-  await go(`dna-test/${person.id}`);
+  await go(`dna-test/${slugFor(person.id)}`);
   await caveat.waitFor();
   await shot("dna-test-measured");
   console.log(`Installed coverage checks passed in ${values.browser}.`);
