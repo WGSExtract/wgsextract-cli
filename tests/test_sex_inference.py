@@ -24,9 +24,11 @@ from wgsextract_cli.api.lineage import (
     LineageYParams,
     YPrivateParams,
     YStrParams,
-    y_haplogroup,
     y_private,
     y_str,
+)
+from wgsextract_cli.api.lineage import (
+    y as lineage_y,
 )
 from wgsextract_cli.commands.info.metrics import (
     infer_sex_call,
@@ -170,7 +172,7 @@ def test_2105_dense_gvcf_blocks_do_not_hide_sex_chromosome_evidence(
     vcf = Path(bgzip_index(plain))
     assert detect_sex(vcf).value == expected
     if expected == "Female":
-        result = y_haplogroup(LineageYParams(input=vcf), check=False)
+        result = lineage_y(LineageYParams(input=vcf), check=False)
         assert result.error and result.error.code == "no_y_chromosome"
 
 
@@ -206,7 +208,7 @@ def test_2102_raw_kit_sex_uses_nonpar_markers(
 def test_2102_y_haplogroup_refuses_a_female_bam_before_analysis(tmp_path: Path) -> None:
     bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
     out = tmp_path / "out"
-    result = y_haplogroup(LineageYParams(input=bam, outdir=out), check=False)
+    result = lineage_y(LineageYParams(input=bam, outdir=out), check=False)
     assert result.exit_code == 1
     assert result.error is not None and result.error.code == "no_y_chromosome"
     assert "female, from chrX/chrY depth" in result.error.message
@@ -219,7 +221,7 @@ def test_2105_all_y_operations_check_low_pass_alignments(tmp_path: Path) -> None
     assert detect_sex(bam).value == "Unknown"
     out = tmp_path / "out"
     for result in (
-        y_haplogroup(LineageYParams(input=bam, outdir=out), check=False),
+        lineage_y(LineageYParams(input=bam, outdir=out), check=False),
         y_private(YPrivateParams(input=bam, outdir=out), check=False),
         y_str(YStrParams(input=bam, outdir=out), check=False),
     ):
@@ -254,7 +256,7 @@ def test_2105_y_screen_reuses_version_seven_info_in_the_command_outdir(
     cache.write_text(json.dumps(record), encoding="utf-8")
     Path(f"{bam}.bai").unlink()
     assert detect_sex(bam).value == "Unknown"
-    result = y_haplogroup(LineageYParams(input=bam, outdir=out), check=False)
+    result = lineage_y(LineageYParams(input=bam, outdir=out), check=False)
     assert result.error and result.error.code == "no_y_chromosome"
     assert not Path(f"{bam}.bai").exists()
 
@@ -306,7 +308,7 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
         assert detect_sex(cram, ref=incomplete).value == "Unknown"
         diagnostic = y_lineage_diagnostic(cram, ref=library, force=False)
         assert diagnostic and diagnostic.blocked
-        result = y_haplogroup(LineageYParams(input=cram, ref=library), check=False)
+        result = lineage_y(LineageYParams(input=cram, ref=library), check=False)
         assert (
             result.error and result.error.code == diagnostic.code == "no_y_chromosome"
         )
@@ -359,10 +361,10 @@ def test_2105_trio_y_gate_only_honors_the_files_own_declaration(
 
     params = LineageYParams(input=vcf, sample="DAD", no_ref_inference=True)
     if file_declared:
-        blocked = y_haplogroup(params, check=False)
+        blocked = lineage_y(params, check=False)
         assert blocked.error and blocked.error.code == expected_code
         params = replace(params, force=True)
-    result = y_haplogroup(params)
+    result = lineage_y(params)
     assert result.metrics["haplogroup"] == "R1b1"
     expected_warning = "y_sex_forced" if file_declared else "y_sex_unknown"
     assert expected_warning in {warning.code for warning in result.warnings}
@@ -389,14 +391,14 @@ def test_2102_y_haplogroup_unknown_warns_and_force_respects_explicit_opt_in(
     params = LineageYParams(
         input=vcf, no_ref_inference=True, outdir=tmp_path / "unknown"
     )
-    unknown = y_haplogroup(params)
+    unknown = lineage_y(params)
     assert unknown.metrics["haplogroup"] == "R1b1"
     assert "y_sex_unknown" in {warning.code for warning in unknown.warnings}
     run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
-    refused = y_haplogroup(params, check=False)
+    refused = lineage_y(params, check=False)
     assert refused.error and refused.error.code == "no_y_chromosome"
     assert "female, declared" in refused.error.message
-    forced = y_haplogroup(replace(params, force=True, outdir=tmp_path / "forced"))
+    forced = lineage_y(replace(params, force=True, outdir=tmp_path / "forced"))
     assert forced.metrics["haplogroup"] == "R1b1"
     assert "y_sex_forced" in {warning.code for warning in forced.warnings}
 
