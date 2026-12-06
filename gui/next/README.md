@@ -110,7 +110,7 @@ python gui/tools/tasks.py lint        # Prettier, type-aware ESLint, svelte-chec
 npm --prefix gui/next run test        # unit tests
 npm --prefix gui/next run test:browser         # browser tests in Chromium
 npm --prefix gui/next run test:browser:webkit  # browser tests in WebKit
-just gui-ci                           # everything GUI CI runs
+just gui-ci                           # lint, tests and native Tauri checks; browser suites run separately
 ```
 
 See [gui/AGENTS.md](../AGENTS.md) and the repository's
