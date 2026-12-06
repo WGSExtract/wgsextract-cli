@@ -66,6 +66,37 @@ function cleanupMatchingEntries(dir, prefix) {
   }
 }
 
+async function runPruners(cacheHelper, currentSeed, count = 1) {
+  const pruners = Array.from({ length: count }, () =>
+    spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import { pruneStaleEntries } from ${JSON.stringify(cacheHelper)};
+      pruneStaleEntries(${JSON.stringify(nextRoot)}, ${JSON.stringify(currentSeed)}, { force: true });
+    `,
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] }
+    )
+  );
+  const results = await Promise.all(
+    pruners.map(async (child) => {
+      let stderr = "";
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      const [code, signal] = await once(child, "exit");
+      return { code, signal, stderr };
+    })
+  );
+  for (const result of results) {
+    assert.equal(result.signal, null, result.stderr);
+    assert.equal(result.code, 0, result.stderr);
+  }
+}
+
 test("a preview stops as soon as its test aborts (#2011)", { timeout: 30_000 }, async () => {
   const controller = new AbortController();
   const hooks = [];
@@ -537,7 +568,7 @@ test(
 );
 
 test(
-  "concurrent pruneStaleEntries removes only provably dead stale run dirs and preserves live ones (#2156)",
+  "concurrent pruneStaleEntries removes only provably dead run/staging dirs and preserves live ones (#2156)",
   { timeout: 30_000 },
   async (t) => {
     const stamp = `${process.pid}-${Date.now()}`;
@@ -546,6 +577,7 @@ test(
     const deadPid = await getDeadPid();
     const pastRunTime = new Date(Date.now() - 120_000);
     const pastSeedTime = new Date(Date.now() - 600_000);
+    const ancientStagingTime = new Date(Date.now() - 25 * 60 * 60 * 1000);
 
     // Prepare a tiny ready seed so a separate child process can hold a live .vite-test-run-<tag>-* dir.
     const miniSeed = path.join(nodeModules, `.vite-test-prune-seed-${stamp}`);
@@ -558,17 +590,27 @@ test(
     const deadYoungRunDir = path.join(nodeModules, `.vite-test-run-${tag}-dead-young-${stamp}`);
     const unownedOldRunDir = path.join(nodeModules, `.vite-test-run-${tag}-unowned-old-${stamp}`);
     const otherHostRunDir = path.join(nodeModules, `.vite-test-run-${tag}-other-host-${stamp}`);
-    const staleTmpSeedDir = path.join(nodeModules, `.vite-test-seed-${tag}-old-${stamp}.tmp-1-dead`);
-    const freshTmpSeedDir = path.join(nodeModules, `.vite-test-seed-${tag}-new-${stamp}.tmp-2-live`);
-
-    for (const dir of [
+    const deadFreshStagingDir = path.join(nodeModules, `.vite-test-seed-${tag}-dead-${stamp}.tmp-${deadPid}-dead`);
+    const otherHostStagingDir = path.join(nodeModules, `.vite-test-seed-${tag}-other-${stamp}.tmp-${deadPid}-other`);
+    const unownedRecentStagingDir = path.join(nodeModules, `.vite-test-seed-${tag}-unowned-recent-${stamp}.tmp-2-new`);
+    const unownedAncientStagingDir = path.join(nodeModules, `.vite-test-seed-${tag}-unowned-old-${stamp}.tmp-1-old`);
+    const stalePublishedSeedDir = path.join(nodeModules, `.vite-test-seed-${tag}-oldpublished-${stamp}`);
+    const freshPublishedSeedDir = path.join(nodeModules, `.vite-test-seed-${tag}-newpublished-${stamp}`);
+    const allFixtureDirs = [
+      miniSeed,
       deadStaleRunDir,
       deadYoungRunDir,
       unownedOldRunDir,
       otherHostRunDir,
-      staleTmpSeedDir,
-      freshTmpSeedDir,
-    ]) {
+      deadFreshStagingDir,
+      otherHostStagingDir,
+      unownedRecentStagingDir,
+      unownedAncientStagingDir,
+      stalePublishedSeedDir,
+      freshPublishedSeedDir,
+    ];
+
+    for (const dir of allFixtureDirs.slice(1)) {
       mkdirSync(path.join(dir, "deps"), { recursive: true });
     }
     writeFileSync(
@@ -595,7 +637,25 @@ test(
     );
     utimesSync(otherHostRunDir, pastRunTime, pastRunTime);
 
-    utimesSync(staleTmpSeedDir, pastSeedTime, pastSeedTime);
+    writeFileSync(
+      path.join(deadFreshStagingDir, ".owner.json"),
+      JSON.stringify({ token: "dead-staging", hostname: hostname(), pid: deadPid, startedAt: Date.now() })
+    );
+
+    writeFileSync(
+      path.join(otherHostStagingDir, ".owner.json"),
+      JSON.stringify({
+        token: "other-host-staging",
+        hostname: "other-host.invalid",
+        pid: deadPid,
+        startedAt: ancientStagingTime.getTime(),
+      })
+    );
+    utimesSync(otherHostStagingDir, ancientStagingTime, ancientStagingTime);
+
+    utimesSync(unownedRecentStagingDir, pastSeedTime, pastSeedTime);
+    utimesSync(unownedAncientStagingDir, ancientStagingTime, ancientStagingTime);
+    utimesSync(stalePublishedSeedDir, pastSeedTime, pastSeedTime);
 
     const cacheHelper = new URL("./vite-cache.mjs", import.meta.url).href;
     const holder = spawn(
@@ -621,15 +681,7 @@ test(
     t.after(async () => {
       if (holder.exitCode === null && holder.signalCode === null) holder.kill("SIGKILL");
       await holderExit;
-      for (const dir of [
-        miniSeed,
-        deadStaleRunDir,
-        deadYoungRunDir,
-        unownedOldRunDir,
-        otherHostRunDir,
-        staleTmpSeedDir,
-        freshTmpSeedDir,
-      ]) {
+      for (const dir of allFixtureDirs) {
         rmSync(dir, { recursive: true, force: true });
       }
     });
@@ -641,34 +693,8 @@ test(
     utimesSync(liveRunDir, pastRunTime, pastRunTime);
 
     const currentSeed = cacheSeedPath(nextRoot);
-    const pruners = Array.from({ length: 4 }, () =>
-      spawn(
-        process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          `
-        import { pruneStaleEntries } from ${JSON.stringify(cacheHelper)};
-        pruneStaleEntries(${JSON.stringify(nextRoot)}, ${JSON.stringify(currentSeed)}, { force: true });
-      `,
-        ],
-        { stdio: ["ignore", "ignore", "pipe"] }
-      )
-    );
-    const prunerResults = await Promise.all(
-      pruners.map(async (child) => {
-        let stderr = "";
-        child.stderr.on("data", (chunk) => {
-          stderr += chunk;
-        });
-        const [code, signal] = await once(child, "exit");
-        return { code, signal, stderr };
-      })
-    );
-    for (const result of prunerResults) {
-      assert.equal(result.signal, null, result.stderr);
-      assert.equal(result.code, 0, result.stderr);
-    }
+    await runPruners(cacheHelper, currentSeed, 4);
+
     assert.equal(existsSync(liveRunDir), true, "pruneStaleEntries must never delete a live process's runDir");
     assert.equal(
       existsSync(deadYoungRunDir),
@@ -677,12 +703,111 @@ test(
     );
     assert.equal(existsSync(unownedOldRunDir), true, "pruneStaleEntries must not delete a runDir without an owner");
     assert.equal(existsSync(otherHostRunDir), true, "pruneStaleEntries must not delete another host's runDir");
-    assert.equal(existsSync(freshTmpSeedDir), true, "pruneStaleEntries must not delete a fresh staging dir");
+    assert.equal(
+      existsSync(otherHostStagingDir),
+      true,
+      "pruneStaleEntries must not delete another host's staging dir regardless of age"
+    );
+    assert.equal(
+      existsSync(unownedRecentStagingDir),
+      true,
+      "pruneStaleEntries must not delete an unowned staging dir younger than 24 h"
+    );
+    assert.equal(existsSync(freshPublishedSeedDir), true, "pruneStaleEntries must not delete a fresh published seed");
     assert.equal(existsSync(deadStaleRunDir), false, "pruneStaleEntries must remove a dead process's stale runDir");
-    assert.equal(existsSync(staleTmpSeedDir), false, "pruneStaleEntries must remove an abandoned stale staging dir");
+    assert.equal(
+      existsSync(deadFreshStagingDir),
+      false,
+      "pruneStaleEntries must remove a dead same-host staging dir regardless of age"
+    );
+    assert.equal(
+      existsSync(unownedAncientStagingDir),
+      false,
+      "pruneStaleEntries must remove an unowned staging dir older than 24 h"
+    );
+    assert.equal(existsSync(stalePublishedSeedDir), false, "pruneStaleEntries must remove a stale published seed dir");
 
     holder.send({ type: "stop" });
     await holderExit;
     assert.equal(existsSync(liveRunDir), false, "Live process must clean up its own runDir on exit");
+  }
+);
+
+test(
+  "pruneStaleEntries preserves an aged staging dir owned by a live warmer and removes it after exit (#2156)",
+  { timeout: 30_000 },
+  async (t) => {
+    const stamp = `${process.pid}-${Date.now()}`;
+    const nodeModules = path.join(nextRoot, "node_modules");
+    const tag = rootCacheTag(nextRoot);
+    const seedName = `.vite-test-seed-${tag}-live-staging-${stamp}`;
+    const targetSeed = path.join(nodeModules, seedName);
+    const currentSeed = cacheSeedPath(nextRoot);
+    const cacheHelper = new URL("./vite-cache.mjs", import.meta.url).href;
+
+    const warmer = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import { preparePreviewCache } from ${JSON.stringify(cacheHelper)};
+      await preparePreviewCache(${JSON.stringify(nextRoot)}, new AbortController().signal, {
+        seedDir: ${JSON.stringify(targetSeed)},
+        async warmSeed(stagingDir) {
+          process.send({ type: "warming", stagingDir });
+          await new Promise((resolve) => process.once("message", resolve));
+        },
+      });
+    `,
+      ],
+      { stdio: ["ignore", "ignore", "pipe", "ipc"] }
+    );
+    let warmerStderr = "";
+    warmer.stderr.on("data", (chunk) => {
+      warmerStderr += chunk;
+    });
+    const warmerExit = once(warmer, "exit");
+    t.after(async () => {
+      if (warmer.exitCode === null && warmer.signalCode === null) warmer.kill("SIGKILL");
+      await warmerExit;
+      cleanupMatchingEntries(nodeModules, seedName);
+    });
+
+    const msg = await nextMessage(warmer);
+    assert.equal(msg.type, "warming", warmerStderr);
+    const liveStagingDir = msg.stagingDir;
+    assert.equal(existsSync(liveStagingDir), true);
+
+    const ownerPath = path.join(liveStagingDir, ".owner.json");
+    const owner = JSON.parse(readFileSync(ownerPath, "utf8"));
+    assert.equal(owner.hostname, hostname());
+    assert.equal(owner.pid, warmer.pid);
+
+    // Backdate mtime beyond both the 5-minute seed threshold and the 24-hour unowned staging threshold.
+    const agedTime = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    utimesSync(liveStagingDir, agedTime, agedTime);
+
+    await runPruners(cacheHelper, currentSeed);
+    assert.equal(warmer.exitCode, null, `Warmer exited unexpectedly: ${warmerStderr}`);
+    assert.equal(warmer.signalCode, null, `Warmer was signalled unexpectedly: ${warmerStderr}`);
+    assert.equal(
+      existsSync(liveStagingDir),
+      true,
+      "pruneStaleEntries must leave an aged staging dir intact while its owning warmer is alive"
+    );
+    assert.equal(existsSync(ownerPath), true);
+
+    // Abruptly terminate the warmer so it leaves the staging dir behind without running finally cleanup.
+    warmer.kill("SIGKILL");
+    await warmerExit;
+    assert.equal(existsSync(liveStagingDir), true, "Orphaned staging dir remains after abrupt warmer exit");
+
+    await runPruners(cacheHelper, currentSeed);
+    assert.equal(
+      existsSync(liveStagingDir),
+      false,
+      "pruneStaleEntries must remove the staging dir once its owning warmer has exited"
+    );
   }
 );

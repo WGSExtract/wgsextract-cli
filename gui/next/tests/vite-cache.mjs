@@ -21,23 +21,20 @@ const SEED_VERSION = "v2";
 export const SEED_READY_FILE = ".ready";
 const STALE_RUN_AGE_MS = 60_000;
 const STALE_SEED_AGE_MS = 300_000;
+const STALE_UNOWNED_STAGING_AGE_MS = 24 * 60 * 60 * 1000;
 
 const activeRunDirs = new Map();
-const activeStagingDirs = new Set();
+const activeStagingDirs = new Map();
 let runSeq = 0;
 let pruned = false;
 
 process.on("exit", () => {
   for (const [dir, token] of activeRunDirs) {
-    removeOwnedRunDir(dir, token);
+    removeOwnedDir(dir, token);
   }
   activeRunDirs.clear();
-  for (const dir of activeStagingDirs) {
-    try {
-      rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // Ignore cleanup errors during process exit.
-    }
+  for (const [dir, token] of activeStagingDirs) {
+    removeOwnedDir(dir, token);
   }
   activeStagingDirs.clear();
 });
@@ -104,7 +101,14 @@ function parseOwner(raw) {
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
-    if (typeof parsed.hostname !== "string" || !Number.isInteger(parsed.pid)) return null;
+    if (
+      typeof parsed.hostname !== "string" ||
+      parsed.hostname.length === 0 ||
+      !Number.isInteger(parsed.pid) ||
+      parsed.pid <= 0
+    ) {
+      return null;
+    }
     return {
       token: typeof parsed.token === "string" && parsed.token.length > 0 ? parsed.token : null,
       hostname: parsed.hostname,
@@ -190,6 +194,14 @@ async function publishStagingSeed(stagingDir, seedDir) {
   }
 }
 
+function isSameHostOwner(owner) {
+  return owner.hostname.toLowerCase() === hostname().toLowerCase();
+}
+
+function isStagingSeedName(name) {
+  return name.includes(".tmp-");
+}
+
 function isProvablyDeadRunDir(dir, now, staleAgeMs) {
   if (activeRunDirs.has(dir)) return false;
   let stats;
@@ -202,10 +214,55 @@ function isProvablyDeadRunDir(dir, now, staleAgeMs) {
   if (now - stats.mtimeMs <= staleAgeMs) return false;
   const owner = readDirOwner(dir);
   if (!owner) return false;
-  if (owner.hostname.toLowerCase() !== hostname().toLowerCase()) return false;
+  if (!isSameHostOwner(owner)) return false;
   if (owner.pid === process.pid) return false;
   if (owner.startedAt !== null && now - owner.startedAt <= staleAgeMs) return false;
   return !isPidAlive(owner.pid);
+}
+
+function isPrunableStagingDir(dir, now) {
+  if (activeStagingDirs.has(dir)) return false;
+  let stats;
+  try {
+    stats = statSync(dir);
+  } catch {
+    return false;
+  }
+  if (!stats.isDirectory()) return false;
+  const owner = readDirOwner(dir);
+  if (owner) {
+    if (!isSameHostOwner(owner)) return false;
+    if (owner.pid === process.pid) return false;
+    return !isPidAlive(owner.pid);
+  }
+  return now - stats.mtimeMs > STALE_UNOWNED_STAGING_AGE_MS;
+}
+
+function tryRemoveEntry(fullPath) {
+  try {
+    rmSync(fullPath, { recursive: true, force: true });
+  } catch {
+    // Ignore entries removed concurrently.
+  }
+}
+
+function isPrunablePublishedSeed(fullPath, now) {
+  try {
+    return now - statSync(fullPath).mtimeMs > STALE_SEED_AGE_MS;
+  } catch {
+    return false;
+  }
+}
+
+function shouldPruneEntry(entry, fullPath, { runPrefix, seedPrefix, currentSeedName, now }) {
+  if (entry.name.startsWith(runPrefix)) {
+    return entry.isDirectory() && isProvablyDeadRunDir(fullPath, now, STALE_RUN_AGE_MS);
+  }
+  if (!entry.name.startsWith(seedPrefix) || entry.name === currentSeedName) return false;
+  if (isStagingSeedName(entry.name)) {
+    return entry.isDirectory() && isPrunableStagingDir(fullPath, now);
+  }
+  return isPrunablePublishedSeed(fullPath, now);
 }
 
 export function pruneStaleEntries(root, currentSeedDir, { force = false } = {}) {
@@ -213,36 +270,21 @@ export function pruneStaleEntries(root, currentSeedDir, { force = false } = {}) 
   pruned = true;
   const nodeModules = path.join(path.resolve(root), "node_modules");
   const tag = rootCacheTag(root);
-  const runPrefix = `.vite-test-run-${tag}-`;
-  const seedPrefix = `.vite-test-seed-${tag}-`;
-  const currentSeedName = path.basename(currentSeedDir);
+  const matcher = {
+    runPrefix: `.vite-test-run-${tag}-`,
+    seedPrefix: `.vite-test-seed-${tag}-`,
+    currentSeedName: path.basename(currentSeedDir),
+    now: Date.now(),
+  };
   let entries;
   try {
     entries = readdirSync(nodeModules, { withFileTypes: true });
   } catch {
     return;
   }
-  const now = Date.now();
   for (const entry of entries) {
     const fullPath = path.join(nodeModules, entry.name);
-    if (entry.name.startsWith(runPrefix)) {
-      if (entry.isDirectory() && isProvablyDeadRunDir(fullPath, now, STALE_RUN_AGE_MS)) {
-        try {
-          rmSync(fullPath, { recursive: true, force: true });
-        } catch {
-          // Ignore entries removed concurrently.
-        }
-      }
-    } else if (entry.name.startsWith(seedPrefix) && entry.name !== currentSeedName) {
-      if (activeStagingDirs.has(fullPath)) continue;
-      try {
-        if (now - statSync(fullPath).mtimeMs > STALE_SEED_AGE_MS) {
-          rmSync(fullPath, { recursive: true, force: true });
-        }
-      } catch {
-        // Ignore entries removed concurrently.
-      }
-    }
+    if (shouldPruneEntry(entry, fullPath, matcher)) tryRemoveEntry(fullPath);
   }
 }
 
@@ -253,11 +295,11 @@ function writeOwnerJsonAtomic(dir, owner) {
   renameSync(tmpPath, ownerPath);
 }
 
-function removeOwnedRunDir(runDir, expectedToken) {
+function removeOwnedDir(dir, expectedToken) {
   try {
-    const owner = readDirOwner(runDir);
+    const owner = readDirOwner(dir);
     if (owner?.token && owner.token !== expectedToken) return;
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   } catch {
     // Ignore already-removed or busy cleanup on exit.
   }
@@ -298,10 +340,13 @@ export async function preparePreviewCache(root, signal, { seedDir: customSeedDir
   if (!customSeedDir) pruneStaleEntries(resolvedRoot, seedDir);
 
   if (!isSeedReady(seedDir)) {
-    mkdirSync(path.dirname(seedDir), { recursive: true });
-    const stagingDir = `${seedDir}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
-    activeStagingDirs.add(stagingDir);
+    const stagingOwner = createOwnerRecord();
+    const stagingDir = `${seedDir}.tmp-${process.pid}-${stagingOwner.token.slice(0, 12)}`;
+    activeStagingDirs.set(stagingDir, stagingOwner.token);
     try {
+      mkdirSync(stagingDir, { recursive: true });
+      // Write ownership at creation so concurrent pruners only remove provably dead staging dirs.
+      writeOwnerJsonAtomic(stagingDir, stagingOwner);
       if (warmSeed) await warmSeed(stagingDir);
       else await runWarmCache(resolvedRoot, stagingDir, signal);
       if (signal?.aborted) throw new Error("Preview cache preparation aborted");
@@ -316,7 +361,7 @@ export async function preparePreviewCache(root, signal, { seedDir: customSeedDir
       await publishStagingSeed(stagingDir, seedDir);
     } finally {
       activeStagingDirs.delete(stagingDir);
-      rmSync(stagingDir, { recursive: true, force: true });
+      removeOwnedDir(stagingDir, stagingOwner.token);
     }
   }
 
@@ -332,14 +377,14 @@ export async function preparePreviewCache(root, signal, { seedDir: customSeedDir
     cloneSeedToRunDir(seedDir, runDir, runOwner);
   } catch (error) {
     activeRunDirs.delete(runDir);
-    removeOwnedRunDir(runDir, runOwner.token);
+    removeOwnedDir(runDir, runOwner.token);
     throw error;
   }
   return {
     dir: runDir,
     cleanup() {
       activeRunDirs.delete(runDir);
-      removeOwnedRunDir(runDir, runOwner.token);
+      removeOwnedDir(runDir, runOwner.token);
     },
   };
 }
