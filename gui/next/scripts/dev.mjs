@@ -165,7 +165,7 @@ try {
                   request.headers.origin === `http://127.0.0.1:${port}` &&
                   request.headers["content-type"] === "application/json"));
             const mutation =
-              /^\/v1\/library\/(?:register|suggest|people\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/remove)?|files\/[a-f0-9]{64}\/visibility)$/.test(
+              /^\/v1\/library\/(?:register|scan|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/remove)?)?|files\/[a-f0-9]{64}\/visibility)$/.test(
                 request.url
               );
             const libraryWrite =

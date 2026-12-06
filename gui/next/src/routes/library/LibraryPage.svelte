@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ListChecks, Terminal, Wrench } from "@lucide/svelte";
+  import { ListChecks, Terminal, UserPlus, Wrench } from "@lucide/svelte";
   import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
@@ -36,6 +36,7 @@
     review,
     unlist,
     restore,
+    createPerson,
     installed,
     historyRevision,
     quickFix,
@@ -58,6 +59,7 @@
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
     restore?: (file: GenomeFile) => void;
+    createPerson?: () => void;
     installed: boolean;
     historyRevision: string;
     quickFix?: QuickFix;
@@ -124,7 +126,7 @@
   </aside>
 {/if}
 {#if !people.length && !files.length}
-  <LibraryEmpty {canAdd} />
+  <LibraryEmpty {canAdd} {createPerson} />
 {:else}
   {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">
@@ -209,6 +211,13 @@
         {/if}
       {/snippet}
     </BatchOutcomes>
+  {/if}
+  {#if createPerson}
+    <div class="library-actions">
+      <button type="button" class="ui-button" data-size="small" onclick={createPerson}>
+        <UserPlus size={15} aria-hidden="true" />{message("next.library.personCreate.action")}
+      </button>
+    </div>
   {/if}
   <GenomeTable
     {people}

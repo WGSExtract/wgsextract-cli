@@ -1127,6 +1127,48 @@
         "version"
       ]
     },
+    "LibraryPersonCreate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^.{1,120}$"
+        },
+        "note": {
+          "type": "string",
+          "pattern": "^.{0,500}$"
+        },
+        "relationship": {
+          "type": "string",
+          "pattern": "^.{0,60}$"
+        }
+      },
+      "required": [
+        "version",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryPersonCreated": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "person_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "person_id"
+      ]
+    },
     "LibraryPersonUpdate": {
       "type": "object",
       "properties": {
@@ -1191,6 +1233,163 @@
         "listed"
       ],
       "additionalProperties": false
+    },
+    "LibraryScanRequest": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryScanFile": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "BAM",
+            "CRAM",
+            "VCF",
+            "gVCF",
+            "FASTQ",
+            "RAW"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "file_version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "in_library": {
+          "type": "boolean"
+        },
+        "build": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "lab",
+            "generated"
+          ]
+        },
+        "unlisted": {
+          "type": "boolean"
+        },
+        "existing_person_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "name",
+        "kind",
+        "size_bytes",
+        "file_version",
+        "in_library"
+      ]
+    },
+    "LibraryScanProposal": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "genome",
+            "microarray"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanFile"
+          }
+        },
+        "sample_id": {
+          "type": "string"
+        },
+        "existing_person_id": {
+          "type": "string"
+        },
+        "other_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "name",
+        "folder",
+        "files"
+      ]
+    },
+    "LibraryScanResult": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "folder_name": {
+          "type": "string"
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanProposal"
+          }
+        },
+        "file_count": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "folder_name",
+        "proposals",
+        "file_count",
+        "truncated"
+      ]
     },
     "Index": {
       "type": "object",

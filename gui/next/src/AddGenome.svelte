@@ -5,10 +5,12 @@
   import AddFilePicker from "./AddFilePicker.svelte";
   import AddIndex from "./AddIndex.svelte";
   import Status from "./components/Status.svelte";
+  import LibraryDialog from "./LibraryDialog.svelte";
   import { LibraryError, register, sameBrowseFile, type BrowseEntry, type Registration } from "./library-edit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile, Library, Person } from "./library.ts";
+  import FolderScanPanel from "./routes/library/FolderScanPanel.svelte";
   import {
     buildReference,
     fileDepth,
@@ -61,6 +63,10 @@
   let trail: BrowseEntry[] = $state([]);
   let choices: Choice[] = $state([]);
   let picking = $state(false);
+  let scanning = $state(false);
+  let scanHeading = $state<HTMLElement>();
+  let creatingPerson = $state(false);
+  let createdPerson = $state<{ id: string; name: string }>();
   let dragOver = $state(false);
   let dropHelp = $state(false);
   let droppedReports = $state<string[]>([]);
@@ -142,10 +148,18 @@
   });
 
   async function pick(mode: "files" | "folder") {
+    scanning = false;
     pickerMode = mode;
     picking = true;
     await tick();
     pickerHeading?.focus();
+  }
+
+  async function openScan() {
+    picking = false;
+    scanning = true;
+    await tick();
+    scanHeading?.focus();
   }
 
   function drag(event: DragEvent) {
@@ -338,6 +352,20 @@
       >
         {text.browseForFolder}
       </button>
+      <button class="ui-button" data-size="small" type="button" disabled={saving || refreshing} onclick={openScan}>
+        {message("next.library.scan.action")}
+      </button>
+      <button
+        class="ui-button"
+        data-size="small"
+        type="button"
+        disabled={saving || refreshing}
+        onclick={() => {
+          creatingPerson = true;
+        }}
+      >
+        {message("next.library.personCreate.withoutFiles")}
+      </button>
     </div>
     <details class="file-help">
       <summary>{text.whichFiles}</summary>
@@ -351,6 +379,45 @@
           <span class="filename">{name}</span> · {text.skipReport}
         </li>{/each}
     </ul>
+  {/if}
+  {#if createdPerson}
+    <p class="add-receipt" role="status">
+      {message("next.library.personCreate.createdNamed", { name: createdPerson.name })}
+      <a class="ui-button" data-size="small" href={personHref(createdPerson.id)}>
+        {text.openNamedPerson(createdPerson.name)}
+      </a>
+    </p>
+  {/if}
+  {#if scanning}
+    <FolderScanPanel
+      signal={scope.signal}
+      {people}
+      {version}
+      locked={saving || refreshing}
+      bind:heading={scanHeading}
+      {refresh}
+      close={() => {
+        scanning = false;
+      }}
+    />
+  {/if}
+  {#if creatingPerson}
+    <LibraryDialog
+      action={{ kind: "new_person" }}
+      {version}
+      cancel={() => {
+        creatingPerson = false;
+      }}
+      reload={() => {
+        creatingPerson = false;
+        void reload();
+      }}
+      saved={(_msg: string, options?: { person?: { id: string; name: string } }) => {
+        creatingPerson = false;
+        createdPerson = options?.person;
+        void reload();
+      }}
+    />
   {/if}
   {#if picking}
     <AddFilePicker
