@@ -76,10 +76,27 @@ test(
       startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 1 }),
       /Preview did not start:/
     );
-    await assert.rejects(
-      startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 15 }),
-      /Preview did not start:/
-    );
+    const nativeFetch = globalThis.fetch;
+    const nonOkStatuses = [];
+    let previewUrl = null;
+    globalThis.fetch = async (input, init) => {
+      const response = await nativeFetch(input, init);
+      if (!response.ok) {
+        nonOkStatuses.push(response.status);
+        previewUrl = new URL(String(input)).origin;
+      }
+      return response;
+    };
+    try {
+      await assert.rejects(
+        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }),
+        /Preview did not start:/
+      );
+    } finally {
+      globalThis.fetch = nativeFetch;
+    }
+    assert.ok(nonOkStatuses.length > 0, "Expected second startPreview to receive a non-OK HTTP response");
+    assert.equal(await nativeFetch(\`\${previewUrl}/v1/library\`).catch(() => null), null);
     console.log("cleaned");
   `,
       ],
