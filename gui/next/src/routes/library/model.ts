@@ -2,6 +2,7 @@ import type { Job } from "../../jobs/api.ts";
 import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
+import { formatList } from "../../locale.ts";
 import { text } from "../../strings.ts";
 import { parentPath, readGroups } from "./read-pairs.ts";
 
@@ -25,6 +26,11 @@ export const fileUnverified = (file: GenomeFile) =>
   file.status !== "online_only" &&
   ((isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
     Boolean(file.readiness?.variant_check_pending));
+
+export function onlineOnlyReason(files: readonly GenomeFile[]) {
+  const names = [...new Set(files.filter(({ status }) => status === "online_only").map(({ name }) => name))];
+  return names.length ? text.makeAvailableFirst(formatList(names)) : undefined;
+}
 
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, ({ tag, location, path, selection }) => {

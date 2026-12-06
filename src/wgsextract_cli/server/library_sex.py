@@ -11,7 +11,7 @@ from time import monotonic
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import index_paths
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
 from wgsextract_cli.core.quick_sex import (
     MULTISAMPLE_REASON,
     SexEvidence,
@@ -102,10 +102,10 @@ class LibrarySexScreen:
         if not kind:
             return
 
-        def allowed(candidate: str) -> bool:
+        def in_scope(candidate: str) -> bool:
             return any(scope.allows(candidate) for scope in scopes)
 
-        if not allowed(str(path)):
+        if not in_scope(str(path)):
             return
         try:
             if is_cloud_offline(path.lstat()):
@@ -113,6 +113,10 @@ class LibrarySexScreen:
                 return
         except OSError:
             return
+
+        def allowed(candidate: str) -> bool:
+            return in_scope(candidate) and not is_cloud_offline_path(candidate)
+
         # A registered file can bypass the directory scan. Apply the same
         # bounded workspace read, and pass that document to every fact lookup.
         bounded: _Workspace | None
@@ -195,7 +199,7 @@ class LibrarySexScreen:
             publish(observed)
             return
         try:
-            with read_scope.limited_to(allowed):
+            with read_scope.limited_to(in_scope):
                 indexes = index_paths(path, kind) if kind != "raw" else []
             if kind != "raw" and not indexes:
                 publish(SexEvidence(method="no local index; sex was not checked"))

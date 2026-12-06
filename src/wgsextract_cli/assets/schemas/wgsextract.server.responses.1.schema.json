@@ -1554,11 +1554,14 @@
         "size_bytes": {
           "type": "integer"
         },
+        "in_library": {
+          "type": "boolean"
+        },
         "file_version": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
-        "in_library": {
+        "online_only": {
           "type": "boolean"
         },
         "build": {
@@ -1586,7 +1589,6 @@
         "name",
         "kind",
         "size_bytes",
-        "file_version",
         "in_library"
       ]
     },

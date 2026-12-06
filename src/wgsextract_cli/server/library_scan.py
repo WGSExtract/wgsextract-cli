@@ -22,17 +22,20 @@ from wgsextract_cli.core.mygenomes.files import (
 )
 from wgsextract_cli.core.mygenomes.naming import id_tokens
 from wgsextract_cli.core.mygenomes.scan import Found, Proposal, group_found
+from wgsextract_cli.core.paths import is_cloud_offline
 
-from .library import _id, _linked, _reference_roots
+from .library import _id, _kind, _linked, _reference_roots
 from .library_browse import (
     MAX_PATH_DEPTH,
     MAX_PATH_LENGTH,
     _apple_path,
     _directory,
+    _disallowed_link,
     _entry_info,
     _file_kind,
     _file_version,
     _fingerprint,
+    _is_cloud_reparse,
     _open_file,
     _same_file,
     _selection,
@@ -60,6 +63,7 @@ _KIND_TO_ROLE: dict[GenomeKind, Role] = {
     "gVCF": "vcf",
     "FASTQ": "fastq",
     "RAW": "microarray",
+    "unknown": "microarray",
 }
 
 
@@ -69,8 +73,9 @@ class _ScannedMeta:
     rel_path: str
     rel_dir: tuple[str, ...]
     kind: GenomeKind
-    file_version: str
+    file_version: str | None
     file_id: str
+    online_only: bool = False
 
 
 def _header_only_stream(stream: BinaryIO, path: Path, size: int) -> bool:
@@ -151,10 +156,13 @@ def _proposal_to_wire(
             name=found.path.name,
             kind=meta.kind,
             size_bytes=found.size,
-            file_version=meta.file_version,
             in_library=existing_person is not None,
             origin=found.origin,
         )
+        if meta.file_version is not None:
+            item["file_version"] = meta.file_version
+        if meta.online_only:
+            item["online_only"] = True
         if isinstance(build := found.facts.get("build"), str) and build:
             item["build"] = build
         if isinstance(vendor := found.facts.get("vendor"), str) and vendor:
@@ -253,8 +261,12 @@ def scan_folder(
                             truncated = True
                             continue
                         try:
+                            item_info = item.stat(follow_symlinks=False)
+                            if _linked(item_info):
+                                continue
+                            item_cloud_reparse = _is_cloud_reparse(item_info)
                             info = _entry_info(directory, item.name)
-                            if _linked(info):
+                            if _disallowed_link(info, cloud_reparse=item_cloud_reparse):
                                 continue
                             if stat.S_ISDIR(info.st_mode):
                                 if item.name in _SKIP_DIRS:
@@ -266,7 +278,19 @@ def scan_folder(
                                 continue
                             if not stat.S_ISREG(info.st_mode):
                                 continue
-                            kind = _file_kind(directory, root, child_parts, info)
+                            online_only = is_cloud_offline(
+                                item_info
+                            ) or is_cloud_offline(info)
+                            if online_only:
+                                kind = _kind(Path(item.name), allow_read=False)
+                            else:
+                                kind = _file_kind(
+                                    directory,
+                                    root,
+                                    child_parts,
+                                    info,
+                                    cloud_reparse=item_cloud_reparse,
+                                )
                             if kind is None:
                                 continue
                             if len(found_items) >= file_limit:
@@ -275,33 +299,73 @@ def scan_folder(
                             role = _KIND_TO_ROLE[kind]
                             is_zip = item.name.lower().endswith(".zip")
                             candidate_path = root.joinpath(*child_parts)
-                            with _open_file(
-                                directory, root, child_parts, info
-                            ) as stream:
-                                if kind == "RAW" and _header_only_stream(
-                                    stream, candidate_path, info.st_size
-                                ):
-                                    continue
-                                fingerprint = _fingerprint(stream, info)
-                                file_version = _file_version(
-                                    root, child_parts, info, fingerprint
-                                )
+                            file_version: str | None
+                            facts: dict[str, object]
+                            if online_only:
+                                file_version = None
+                                facts = {}
                                 actual_path = candidate_path
                                 if sys.platform == "win32":
                                     actual_path = actual_path.resolve(strict=True)
                                     if not browse_guard.allows(
                                         actual_path
-                                    ) or not _same_file(info, actual_path.lstat()):
+                                    ) or not _same_file(
+                                        info,
+                                        actual_path.lstat(),
+                                        cloud_reparse=item_cloud_reparse,
+                                    ):
                                         continue
                                 elif sys.platform == "darwin":
-                                    actual_path = _apple_path(stream.fileno())
+                                    assert isinstance(directory, int)
+                                    actual_path = _apple_path(directory) / item.name
                                     if not browse_scope.allows(
                                         actual_path
-                                    ) or not _same_file(info, actual_path.lstat()):
+                                    ) or not _same_file(
+                                        info,
+                                        actual_path.lstat(),
+                                        cloud_reparse=item_cloud_reparse,
+                                    ):
                                         continue
-                                facts = _safe_stream_facts(
-                                    stream, item.name, role, is_zip
-                                )
+                            else:
+                                with _open_file(
+                                    directory,
+                                    root,
+                                    child_parts,
+                                    info,
+                                    cloud_reparse=item_cloud_reparse,
+                                ) as stream:
+                                    if kind == "RAW" and _header_only_stream(
+                                        stream, candidate_path, info.st_size
+                                    ):
+                                        continue
+                                    fingerprint = _fingerprint(stream, info)
+                                    file_version = _file_version(
+                                        root, child_parts, info, fingerprint
+                                    )
+                                    actual_path = candidate_path
+                                    if sys.platform == "win32":
+                                        actual_path = actual_path.resolve(strict=True)
+                                        if not browse_guard.allows(
+                                            actual_path
+                                        ) or not _same_file(
+                                            info,
+                                            actual_path.lstat(),
+                                            cloud_reparse=item_cloud_reparse,
+                                        ):
+                                            continue
+                                    elif sys.platform == "darwin":
+                                        actual_path = _apple_path(stream.fileno())
+                                        if not browse_scope.allows(
+                                            actual_path
+                                        ) or not _same_file(
+                                            info,
+                                            actual_path.lstat(),
+                                            cloud_reparse=item_cloud_reparse,
+                                        ):
+                                            continue
+                                    facts = _safe_stream_facts(
+                                        stream, item.name, role, is_zip
+                                    )
                             origin: Origin = (
                                 "generated" if generated_origin(actual_path) else "lab"
                             )
@@ -313,6 +377,7 @@ def scan_folder(
                                 ids=id_tokens(item.name),
                                 facts=facts,
                                 size=info.st_size,
+                                online_only=online_only,
                             )
                             found_items.append(found)
                             meta_by_id[id(found)] = _ScannedMeta(
@@ -322,6 +387,7 @@ def scan_folder(
                                 kind=kind,
                                 file_version=file_version,
                                 file_id=_id(actual_path),
+                                online_only=online_only,
                             )
                         except (OSError, ValueError, RequestError):
                             continue

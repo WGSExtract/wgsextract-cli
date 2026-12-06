@@ -426,3 +426,54 @@ test("#2198: identical default proposal names are not merged into one person on 
   } as Parameters<typeof applyImportReceipt>[3]);
   assert.equal(renamed[1].personId, "p-carol");
 });
+
+test("#2253: online-only scan files without file_version are not importable", () => {
+  const result: ScanResult = {
+    root: "root-1",
+    path: "",
+    folder_name: "family",
+    file_count: 3,
+    truncated: false,
+    proposals: [
+      {
+        key: "alice",
+        kind: "genome",
+        name: "Alice",
+        folder: "family/Alice",
+        files: [
+          makeFile({ path: "Alice/local.vcf", name: "local.vcf", kind: "VCF" }),
+          makeFile({
+            path: "Alice/cloud.bam",
+            name: "cloud.bam",
+            kind: "BAM",
+            file_version: undefined,
+            online_only: true,
+          }),
+        ],
+      },
+      {
+        key: "carol",
+        kind: "microarray",
+        name: "Carol",
+        folder: "family/Kits",
+        files: [
+          makeFile({
+            path: "Kits/carol.txt",
+            name: "carol.txt",
+            kind: "unknown",
+            file_version: undefined,
+            online_only: true,
+          }),
+        ],
+      },
+    ],
+  };
+  const drafts = buildProposalDrafts(result, existingPeople);
+  assert.deepEqual(
+    pendingProposalFiles(drafts[0]).map((file) => file.name),
+    ["local.vcf"]
+  );
+  assert.equal(drafts[0].selected, true);
+  assert.deepEqual(pendingProposalFiles(drafts[1]), []);
+  assert.equal(drafts[1].selected, false);
+});

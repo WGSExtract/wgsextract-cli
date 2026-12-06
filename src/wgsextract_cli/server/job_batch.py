@@ -69,7 +69,9 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
         if mixed and not any(field.name == "download" for field in op.fields()):
             offline.pop("download")
         try:
-            submission = manager.prepare_submission(op, offline, server.guard)
+            submission = manager.prepare_submission(
+                op, offline, server.guard, allow_online_only=allow_online_only
+            )
             submission.require_admissible(allow_online_only=allow_online_only)
             if mixed and name in CALLER_OPERATIONS:
                 diagnostics, _, _ = preflight.inspect_submission(

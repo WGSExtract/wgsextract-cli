@@ -11,9 +11,9 @@ from wgsextract_cli.core.ref_library.assets import (
     is_fasta_path,
     read_fai_lengths,
     reference_dict_path,
-    reference_genomes_dir,
     resolve_reference_library,
 )
+from wgsextract_cli.core.ref_library.resolver import reference_search_dirs
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from .operations import PathGuard
@@ -53,32 +53,38 @@ def reference_incompatible(
     )
 
 
+def _allows(guard: PathGuard | None, path: Path) -> bool:
+    return guard is None or guard.allows(path)
+
+
 def local_reference(
     specified: Path | None,
     input_path: Path,
     lengths: dict[str, int],
     sequences: list[dict[str, str]],
-    guard: PathGuard,
+    guard: PathGuard | None,
     *,
     allow_subset: bool = False,
 ) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
     if specified is not None:
-        if not guard.allows(specified):
+        if not _allows(guard, specified):
             return None, {}, []
         if specified.is_file():
             return specified, *_reference_metadata(specified, guard)
     if not lengths:
         return None, {}, []
     library = specified or Path(resolve_reference_library())
-    parents = (input_path.parent, library, Path(reference_genomes_dir(library)))
-    for folder in dict.fromkeys(parents):
-        if not guard.allows(folder) or not folder.is_dir():
+    parents = tuple(
+        Path(folder) for folder in reference_search_dirs(library, input_path)
+    )
+    for folder in parents:
+        if not _allows(guard, folder) or not folder.is_dir():
             continue
         try:
-            for candidate in islice(folder.iterdir(), 256):
+            for candidate in islice(sorted(folder.iterdir()), 256):
                 if (
                     not is_fasta_path(candidate)
-                    or not guard.allows(candidate)
+                    or not _allows(guard, candidate)
                     or not candidate.is_file()
                 ):
                     continue
@@ -97,7 +103,7 @@ def local_reference(
 
 
 def _reference_metadata(
-    reference: Path, guard: PathGuard
+    reference: Path, guard: PathGuard | None
 ) -> tuple[dict[str, int], list[dict[str, str]]]:
     fai = Path(f"{reference}.fai")
     dictionary = Path(reference_dict_path(reference))
@@ -116,11 +122,11 @@ def _reference_metadata(
     }, sequences
 
 
-def _inspectable(path: Path, guard: PathGuard) -> bool:
+def _inspectable(path: Path, guard: PathGuard | None) -> bool:
     try:
         info = path.stat()
         return (
-            guard.allows(path)
+            _allows(guard, path)
             and stat.S_ISREG(info.st_mode)
             and not is_cloud_offline(info)
             and info.st_size <= _MAX_REFERENCE_METADATA

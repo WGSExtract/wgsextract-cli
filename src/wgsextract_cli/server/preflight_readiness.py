@@ -32,6 +32,7 @@ from wgsextract_cli.core.paths import (
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
+    reference_dict_path,
     resolve_reference_library,
     sequence_signature,
 )
@@ -753,6 +754,35 @@ def _reference_diagnostics(
                     severity="error" if required else "warning",
                 )
             )
+        return rows
+    ref_field = "input_ref" if name == "realign" else "ref"
+    if guard.allows(reference) and is_cloud_offline_path(reference):
+        rows.append(
+            diagnostic(
+                "input_online_only",
+                ref_field,
+                online_only_message(reference),
+                severity="warning",
+                path=reference,
+            )
+        )
+        compressed = reference.name.lower().endswith((".gz", ".bgz", ".bgzf"))
+        candidate_sidecars = (
+            Path(f"{reference}.fai"),
+            Path(reference_dict_path(reference)),
+            *((Path(f"{reference}.gzi"),) if compressed else ()),
+        )
+        rows.extend(
+            diagnostic(
+                "input_online_only",
+                ref_field,
+                online_only_message(item),
+                severity="warning",
+                path=item,
+            )
+            for item in candidate_sidecars
+            if guard.allows(item) and is_cloud_offline_path(item)
+        )
         return rows
     offline_sidecars = [
         item

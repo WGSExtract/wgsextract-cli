@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import type { LooseRecord } from "../../../shared/types.js";
 import { viewerResultLocus } from "../../../shared/viewer-result.js";
 import { isViewerBuild, resultSampleTrack } from "../../../shared/viewer-rows.js";
+import { isOnlineOnlyPath } from "./cloud-offline.js";
 import { HttpError } from "./errors.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 import type { RequestHandlerContext } from "./routes/context.js";
@@ -108,6 +109,9 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
             jobServer.activeAddress() === address && key === (await viewerLibraries(context)).key;
         if (!await current()) return { problem: "libraryUnavailable" };
         if (!library && body.confirmOnlineOnly !== true) {
+            if (await isOnlineOnlyPath(requested, { signal, checkOnlineOnly: context.isOnlineOnlyPath })) {
+                return { problem: "trackOnlineOnly" };
+            }
             const snapshot = await read("/library?include_unlisted=1");
             if (snapshot.ok) {
                 const { people, unassigned, unlisted = [] } = await snapshot.json() as LibrarySnapshot;

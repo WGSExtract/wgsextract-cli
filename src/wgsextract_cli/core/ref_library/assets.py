@@ -10,7 +10,7 @@ from os import fspath
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     build_from_chr1_length,
@@ -304,8 +304,9 @@ def read_fai_lengths(
     """Contig lengths from the FASTA's .fai index; empty if it is missing or unreadable."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
+    permitted = allow_online_only or execution_context.current().allow_online_only
     if not read_scope.may_follow(index) or (
-        not allow_online_only and is_cloud_offline_path(index)
+        not permitted and is_cloud_offline_path(index)
     ):
         return lengths
     try:
@@ -340,11 +341,12 @@ def fasta_index_build(
     if build := build_from_chr1_length(lengths):
         return build
     dict_path = Path(reference_dict_path(fasta))
+    allow_offline = execution_context.current().allow_online_only
     try:
         dictionary = (
             header_sequences(dict_path.read_text(encoding="utf-8"))
             if read_scope.may_follow(dict_path)
-            and not is_cloud_offline_path(dict_path)
+            and (allow_offline or not is_cloud_offline_path(dict_path))
             and dict_path.is_file()
             else []
         )
@@ -376,7 +378,10 @@ def _fasta_description(fasta: PathInput) -> str:
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path) or is_cloud_offline_path(path):
+    if not read_scope.may_follow(path) or (
+        not execution_context.current().allow_online_only
+        and is_cloud_offline_path(path)
+    ):
         return ""
     opener = gzip.open if path.lower().endswith(".gz") else open
     try:
@@ -444,7 +449,14 @@ def resolve_input_reference_fasta(input_path: PathInput | None) -> str:
     if not directory.is_dir():
         return ""
     manifest_path = directory / "manifest.json"
-    if read_scope.may_follow(manifest_path) and manifest_path.is_file():
+    if (
+        read_scope.may_follow(manifest_path)
+        and manifest_path.is_file()
+        and (
+            execution_context.current().allow_online_only
+            or not is_cloud_offline_path(manifest_path)
+        )
+    ):
         try:
             with manifest_path.open(encoding="utf-8") as manifest_file:
                 manifest: dict[str, Any] = json.load(manifest_file)

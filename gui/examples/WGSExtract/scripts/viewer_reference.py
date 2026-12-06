@@ -21,6 +21,7 @@ def _online_only_fasta_dependency(
     fasta: str, *, include_fasta: bool = True, include_fai: bool = True
 ) -> str | None:
     from wgsextract_cli.core.paths import is_cloud_offline_path
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
     candidates: list[Path] = []
     if include_fai:
@@ -29,6 +30,7 @@ def _online_only_fasta_dependency(
         candidates.append(Path(fasta))
         if fasta.lower().endswith((".gz", ".bgz", ".bgzf")):
             candidates.append(Path(f"{fasta}.gzi"))
+        candidates.append(manifest_path(Path(fasta)))
     for candidate in candidates:
         if is_cloud_offline_path(candidate):
             return candidate.name
@@ -70,9 +72,20 @@ def _vcf_fallback_fasta(
         ref_lib_dir=root,
         header=header,
         allow_body_sampling=recorded_build is None,
+        allow_online_only=allow_online_only,
     )
     build = detection.build or recorded_build
     if not build:
+        if not allow_online_only:
+            for fasta in candidates:
+                if not fasta or not any(
+                    Path(fasta).resolve().is_relative_to(directory.resolve())
+                    for directory in directories
+                ):
+                    continue
+                offline = _online_only_fasta_dependency(fasta)
+                if offline is not None:
+                    return None, offline
         return None, None
 
     present_contigs: list[str] = []
@@ -156,6 +169,7 @@ def resolve_reference(
         reference_genomes_dir,
         sequence_signature,
     )
+    from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary, library_roots
     from wgsextract_cli.core.utils import run_command
@@ -185,6 +199,7 @@ def resolve_reference(
         md5_sig=sequence_signature(lengths) if lengths else None,
         input_path=input_path,
         skip_full_search=True,
+        verify_download=False,
     )
     root = library_roots(None).root
     if not root:
@@ -247,6 +262,7 @@ def resolve_reference(
                 if fasta_offline is not None:
                     online_only_dep = online_only_dep or fasta_offline
                     continue
+            verify_if_recorded(Path(fasta))
             from viewer_region import choose_initial_locus
 
             return {
@@ -258,6 +274,8 @@ def resolve_reference(
                     tool,
                     is_alignment,
                     reflib_root=root,
+                    # Confirming the primary file does not approve optional online-only tables.
+                    allow_online_only=False,
                 ),
                 # Only asked for rCRS-numbered positions, such as haplogroup variants.
                 **(
@@ -277,6 +295,7 @@ def resolve_reference(
         online_only_dep = online_only_dep or fallback_offline
         if matched is not None:
             fasta, installed = matched
+            verify_if_recorded(Path(fasta))
             effective_lengths = lengths or installed
             from viewer_region import choose_initial_locus
 
@@ -289,6 +308,8 @@ def resolve_reference(
                     tool,
                     False,
                     reflib_root=root,
+                    # Confirming the primary file does not approve optional online-only tables.
+                    allow_online_only=False,
                 ),
                 **(
                     {"mitoOrigin": mitochondrial_origin(fasta, effective_lengths)}
