@@ -2,11 +2,8 @@
 
 import hashlib
 import json
-import os
 import re
-import stat
 import threading
-import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
@@ -18,9 +15,10 @@ from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .catalog_sizes import catalog_sizes
-from .library import LibraryScan, _id, _linked, file_order, file_stamp, scan_library
+from .library import LibraryScan, _id, file_order, file_stamp, scan_library
 from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
+from .library_folder_index import PersonFolderIndex
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness
 from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
@@ -41,23 +39,6 @@ from .transport import (
 
 MAX_RECORDS = 2_000
 _PREVIEW_REGISTRY_LIMIT = 4 << 20
-_FOLDER_INDEX_TTL_SECONDS = 30.0
-
-
-@dataclass(frozen=True)
-class _PersonFolderEntry:
-    owner: Path
-    root: Path
-    name: str
-    dev: int
-    ino: int
-
-
-@dataclass(frozen=True)
-class _PersonFolderIndex:
-    roots: tuple[Path, ...]
-    recorded_at: float
-    entries: dict[str, _PersonFolderEntry]
 
 
 class Location(TypedDict):
@@ -206,8 +187,7 @@ class LibraryRegistry:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.Lock()
-        self._folder_index_lock = threading.Lock()
-        self._folder_index: _PersonFolderIndex | None = None
+        self._folder_index = PersonFolderIndex()
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
@@ -216,87 +196,12 @@ class LibraryRegistry:
     def close(self) -> None:
         self._sex.close()
 
-    def _record_person_folders(
-        self, guard: PathGuard, scanned: LibraryScan
-    ) -> dict[str, _PersonFolderEntry]:
-        scanned_names = {person["id"]: person["name"] for person in scanned.people}
-        entries: dict[str, _PersonFolderEntry] = {}
-        for person_id, (owner, root) in scanned.person_folders.items():
-            if not guard.allows(owner):
-                continue
-            try:
-                info = owner.lstat()
-            except OSError:
-                continue
-            if _linked(info) or not stat.S_ISDIR(info.st_mode):
-                continue
-            entries[person_id] = _PersonFolderEntry(
-                owner=owner,
-                root=root,
-                name=scanned_names.get(person_id, owner.name),
-                dev=info.st_dev,
-                ino=info.st_ino,
-            )
-        index = _PersonFolderIndex(
-            roots=guard.roots,
-            recorded_at=time.monotonic(),
-            entries=entries,
-        )
-        with self._folder_index_lock:
-            self._folder_index = index
-        return entries
-
-    @staticmethod
-    def _folder_entry_valid(entry: _PersonFolderEntry, guard: PathGuard) -> bool:
-        if not guard.allows(entry.owner) or not entry.owner.is_relative_to(entry.root):
-            return False
-        try:
-            info = entry.owner.lstat()
-            real_owner = Path(os.path.realpath(entry.owner))
-            real_info = real_owner.lstat()
-        except OSError:
-            return False
-        if (
-            _linked(info)
-            or not stat.S_ISDIR(info.st_mode)
-            or _linked(real_info)
-            or not stat.S_ISDIR(real_info.st_mode)
-            or not guard.allows(real_owner)
-        ):
-            return False
-        return (
-            info.st_dev == entry.dev
-            and info.st_ino == entry.ino
-            and os.path.samestat(info, real_info)
-        )
-
     def resolve_person_folder(
         self, person_id: str, guard: PathGuard
     ) -> tuple[Path, str] | None:
         """Resolve a person's scanned folder from the scope-bound snapshot index,
         rechecking filesystem safety and rescanning on miss, expiry, or change."""
-        guard = canonical_library_scope(guard)
-        now = time.monotonic()
-        with self._folder_index_lock:
-            index = self._folder_index
-        if (
-            index is not None
-            and index.roots == guard.roots
-            and now - index.recorded_at < _FOLDER_INDEX_TTL_SECONDS
-            and (entry := index.entries.get(person_id)) is not None
-        ):
-            if self._folder_entry_valid(entry, guard):
-                return entry.owner, entry.name
-            with self._folder_index_lock:
-                if self._folder_index is index:
-                    self._folder_index = None
-
-        scanned = scan_library(guard)
-        entries = self._record_person_folders(guard, scanned)
-        entry = entries.get(person_id)
-        if entry is None or not self._folder_entry_valid(entry, guard):
-            return None
-        return entry.owner, entry.name
+        return self._folder_index.resolve(person_id, guard, scan=scan_library)
 
     def _read(self) -> Registry:
         try:
@@ -396,7 +301,7 @@ class LibraryRegistry:
     ) -> Library:
         guard = canonical_library_scope(guard)
         scanned = scan_library(guard)
-        self._record_person_folders(guard, scanned)
+        self._folder_index.record(guard, scanned)
         with self.lock:
             registry = self._read()
         resolved = self._resolve(scanned, registry, guard, browse_guard)
@@ -591,7 +496,7 @@ class LibraryRegistry:
     ) -> ResolvedScan:
         guard = canonical_library_scope(guard)
         scanned = scan_library(guard)
-        self._record_person_folders(guard, scanned)
+        self._folder_index.record(guard, scanned)
         return self._resolve(scanned, registry, guard, browse_guard)
 
     def _combine(self, scanned: ResolvedScan, registry: Registry) -> Library:
@@ -668,18 +573,7 @@ class LibraryRegistry:
             registry.people.setdefault(person_id, {}).update(changes)
             self._write(registry)
             if changes.get("removed"):
-                with self._folder_index_lock:
-                    index = self._folder_index
-                    if index is not None and person_id in index.entries:
-                        self._folder_index = _PersonFolderIndex(
-                            roots=index.roots,
-                            recorded_at=index.recorded_at,
-                            entries={
-                                pid: entry
-                                for pid, entry in index.entries.items()
-                                if pid != person_id
-                            },
-                        )
+                self._folder_index.evict(person_id)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_visibility(

@@ -5,12 +5,16 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import logging
 import os
+import stat
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -18,10 +22,13 @@ import pytest
 
 from tests.server_helpers import TOKEN, Client, _serve
 from tests.server_helpers import work as work
+from wgsextract_cli.core._person_photo_common import is_linked
 from wgsextract_cli.core.folder_scope import FolderScope
 from wgsextract_cli.core.person_photo import (
     MAX_PHOTO_BYTES,
     PhotoChangedError,
+    _detect_person_photo_windows,
+    _has_reparse_ancestor,
     _open_person_photo_windows,
     detect_person_photo,
     open_person_photo,
@@ -620,19 +627,23 @@ def test_2191_concurrent_uploads_of_different_formats_and_removals_stay_consiste
     assert len(remaining) <= 1
 
 
-def test_2191_upload_cleanup_and_delete_propagate_non_missing_errors(
-    client: Client, work: Path
+def test_2191_upload_cleanup_failure_is_non_fatal_and_newest_upload_wins(
+    client: Client, work: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     person_dir = work / "Ada"
     person_dir.mkdir()
     (person_dir / "sample.bam").write_bytes(b"fixture")
-    (person_dir / "person_photo.jpg").write_bytes(JPEG_BYTES)
+    old_jpg = person_dir / "person_photo.jpg"
+    old_jpg.write_bytes(JPEG_BYTES)
+    old_time = time.time() - 60
+    os.utime(old_jpg, (old_time, old_time))
 
     status, library = client.request("GET", "/library")
     assert status == 200
     person_id = library["people"][0]["id"]
 
-    # PermissionError when cleaning up older person_photo.jpg must NOT return 200.
+    # PermissionError when cleaning up older person_photo.jpg is non-fatal (returns 200),
+    # logs the leftover, and detection prefers the newer person_photo.png over older .jpg.
     real_unlink = os.unlink
 
     def fail_unlink_jpg(path: object, *args: object, **kwargs: object) -> None:
@@ -640,17 +651,38 @@ def test_2191_upload_cleanup_and_delete_propagate_non_missing_errors(
             raise PermissionError("cannot delete old photo")
         real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
 
-    with patch(
-        "wgsextract_cli.core.person_photo.os.unlink", side_effect=fail_unlink_jpg
+    with (
+        caplog.at_level(logging.WARNING, logger="wgsextract_cli.core.person_photo"),
+        patch(
+            "wgsextract_cli.core.person_photo.os.unlink", side_effect=fail_unlink_jpg
+        ),
     ):
-        code, _, _ = _raw_http(
+        code, _, body = _raw_http(
             client,
             "POST",
             f"/library/people/{person_id}/photo",
             body=PNG_BYTES,
             headers={"Content-Type": "image/png"},
         )
-    assert code == 403
+    assert code == 200
+    assert json.loads(body)["avatar"]["path"] == "person_photo.png"
+    assert any("person_photo.jpg" in record.getMessage() for record in caplog.records)
+    assert old_jpg.exists()
+    assert (person_dir / "person_photo.png").read_bytes() == PNG_BYTES
+
+    # Detection and serving must return the newer person_photo.png, not the stale .jpg.
+    detected = detect_person_photo(person_dir, person_name="Ada")
+    assert detected is not None
+    assert detected.rel_path == "person_photo.png"
+    win_detected = _detect_person_photo_windows(person_dir, ("ada",), None)
+    assert win_detected is not None
+    assert win_detected.rel_path == "person_photo.png"
+    code, headers, served = _raw_http(
+        client, "GET", f"/library/people/{person_id}/photo"
+    )
+    assert code == 200
+    assert headers["content-type"] == "image/png"
+    assert served == PNG_BYTES
 
     # FileNotFoundError during cleanup IS ignored so concurrent disappearance succeeds.
     def missing_unlink_jpg(path: object, *args: object, **kwargs: object) -> None:
@@ -863,7 +895,6 @@ def test_2191_detect_person_photo_rejects_swapped_parent_symlink(
     outside_ada = outside / "Ada"
     outside_ada.mkdir(parents=True)
     (outside_ada / "Ada.png").write_bytes(PNG_BYTES)
-    scope = FolderScope([allowed_root])
 
     real_open = os.open
     swapped = False
@@ -885,13 +916,11 @@ def test_2191_detect_person_photo_rejects_swapped_parent_symlink(
             os.symlink(outside, parent)
         return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
 
+    # Call with allowed=None so only _verify_pinned_dir_fd can reject the swap.
     with patch(
         "wgsextract_cli.core.person_photo.os.open", side_effect=swap_before_dir_open
     ):
-        assert (
-            detect_person_photo(person_dir, person_name="Ada", allowed=scope.allows)
-            is None
-        )
+        assert detect_person_photo(person_dir, person_name="Ada", allowed=None) is None
     assert swapped
 
 
@@ -974,3 +1003,114 @@ def test_2191_removing_person_evicts_folder_index_entry(
         assert ada_id not in reg._folder_index.entries
     finally:
         reg.close()
+
+
+def test_2191_serve_photo_permission_error_does_not_leak_path(
+    client: Client, work: Path
+) -> None:
+    ada_dir = work / "Ada"
+    ada_dir.mkdir()
+    (ada_dir / "ada.bam").write_bytes(b"fixture")
+    (ada_dir / "Ada.png").write_bytes(PNG_BYTES)
+
+    status, library = client.request("GET", "/library")
+    assert status == 200
+    ada_id = library["people"][0]["id"]
+
+    secret_path = r"C:\Users\Alice\Private\Ada\Ada.png"
+    with patch.object(
+        library_photo_mod,
+        "open_person_photo",
+        side_effect=PermissionError(13, "Permission denied", secret_path),
+    ):
+        code, _, body = _raw_http(client, "GET", f"/library/people/{ada_id}/photo")
+
+    assert code == 403
+    payload = json.loads(body)
+    assert payload["error"]["code"] == "path_not_allowed"
+    assert payload["error"]["message"] == "Person photo is not accessible."
+    assert "Alice" not in body.decode("utf-8")
+    assert "Ada.png" not in body.decode("utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode test")
+def test_2191_write_person_photo_uses_umask_and_preserves_existing_mode(
+    tmp_path: Path,
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    probe = person_dir / ".umask_probe"
+    probe.write_bytes(b"x")
+    expected_new_mode = stat.S_IMODE(probe.stat().st_mode)
+    probe.unlink()
+
+    saved = write_person_photo(person_dir, PNG_BYTES)
+    target = person_dir / saved.rel_path
+    assert stat.S_IMODE(target.stat().st_mode) == expected_new_mode
+
+    for preserved in (0o640, 0o664):
+        os.chmod(target, preserved)
+        write_person_photo(person_dir, PNG_BYTES)
+        assert stat.S_IMODE(target.stat().st_mode) == preserved
+
+
+def test_2191_windows_reparse_check_allows_cloud_placeholders_and_blocks_links(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "OneDrive"
+    ada_dir = root / "Ada"
+    ada_dir.mkdir(parents=True)
+    photo = ada_dir / "Ada.png"
+    photo.write_bytes(PNG_BYTES)
+    real_dir_stat = ada_dir.lstat()
+
+    def fake_stat(
+        base: os.stat_result, *, attrs: int = 0, tag: int = 0
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            st_mode=base.st_mode,
+            st_ino=base.st_ino,
+            st_dev=base.st_dev,
+            st_nlink=base.st_nlink,
+            st_uid=base.st_uid,
+            st_gid=base.st_gid,
+            st_size=base.st_size,
+            st_atime=base.st_atime,
+            st_mtime=base.st_mtime,
+            st_ctime=base.st_ctime,
+            st_atime_ns=base.st_atime_ns,
+            st_mtime_ns=base.st_mtime_ns,
+            st_ctime_ns=base.st_ctime_ns,
+            st_file_attributes=attrs,
+            st_reparse_tag=tag,
+        )
+
+    reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
+    # Cloud-sync placeholders (e.g. OneDrive IO_REPARSE_TAG_CLOUD) are not links.
+    assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0x9000001A)) is False  # type: ignore[arg-type]
+    assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0x80000021)) is False  # type: ignore[arg-type]
+    # Symlinks, mount points / junctions, and unknown/zero tags are refused.
+    assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0xA000000C)) is True  # type: ignore[arg-type]
+    assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0xA0000003)) is True  # type: ignore[arg-type]
+    assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0)) is True  # type: ignore[arg-type]
+
+    real_lstat = Path.lstat
+
+    def patched_lstat(tag: int) -> object:
+        def _lstat(self: Path) -> object:
+            base = real_lstat(self)
+            if self == root:
+                return fake_stat(base, attrs=reparse, tag=tag)
+            return base
+
+        return _lstat
+
+    with patch.object(Path, "lstat", patched_lstat(0x9000001A)):
+        assert _has_reparse_ancestor(ada_dir) is False
+        detected = _detect_person_photo_windows(ada_dir, ("ada",), None)
+        assert detected is not None and detected.rel_path == "Ada.png"
+
+    for link_tag in (0xA000000C, 0xA0000003):
+        with patch.object(Path, "lstat", patched_lstat(link_tag)):
+            assert _has_reparse_ancestor(ada_dir) is True
+            assert _detect_person_photo_windows(ada_dir, ("ada",), None) is None

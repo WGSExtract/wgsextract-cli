@@ -226,8 +226,10 @@ def _serve_person_photo(
         raise RequestError(
             409, "file_changed", "Person photo changed while reading; try again."
         ) from None
-    except PermissionError as error:
-        raise RequestError(403, "path_not_allowed", str(error)) from None
+    except PermissionError:
+        raise RequestError(
+            403, "path_not_allowed", "Person photo is not accessible."
+        ) from None
 
 
 def upload_person_photo(

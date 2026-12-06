@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import stat
@@ -58,6 +59,9 @@ from ._person_photo_common import (
     eligible_photo_rank as _eligible_photo_rank,
 )
 from ._person_photo_common import (
+    has_reparse_ancestor as _has_reparse_ancestor,
+)
+from ._person_photo_common import (
     is_linked as _is_linked,
 )
 from ._person_photo_common import (
@@ -79,6 +83,9 @@ from ._person_photo_common import (
     photo_etag as photo_etag,
 )
 from ._person_photo_common import (
+    should_unlink_upload as _should_unlink_upload,
+)
+from ._person_photo_common import (
     sniff_image_type as sniff_image_type,
 )
 from ._person_photo_common import (
@@ -88,6 +95,7 @@ from ._person_photo_common import (
     write_fd_all as _write_fd_all,
 )
 
+_LOGGER = logging.getLogger(__name__)
 _FOLDER_LOCKS_GUARD = threading.Lock()
 _FOLDER_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
 
@@ -113,22 +121,6 @@ def _person_folder_lock(folder: Path) -> Iterator[None]:
                 del _FOLDER_LOCKS[key]
             else:
                 _FOLDER_LOCKS[key] = (cur_lock, cur_refs - 1)
-
-
-def _has_reparse_ancestor(path: Path) -> bool:
-    """Return True if ``path`` or any ancestor is a symlink or reparse point."""
-    current = path
-    while True:
-        try:
-            info = current.lstat()
-        except OSError:
-            return True
-        if _is_linked(info):
-            return True
-        parent = current.parent
-        if parent == current:
-            return False
-        current = parent
 
 
 def _validate_windows_dir(
@@ -272,7 +264,7 @@ if sys.platform != "win32":
     ) -> DetectedPhoto | None:
         try:
             with _open_pinned_dir(folder, allowed) as (dir_fd, _real_folder):
-                candidates: list[tuple[tuple[int, int], str, str]] = []
+                candidates: list[tuple[tuple[int, int], int, str, str]] = []
                 for name in _list_dir_fd(dir_fd):
                     rank = _eligible_photo_rank(name, person_keys)
                     if rank is None:
@@ -285,9 +277,10 @@ if sys.platform != "win32":
                         continue
                     if allowed is not None and not allowed(folder / name):
                         continue
-                    candidates.append((rank, name.casefold(), name))
+                    mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
+                    candidates.append((rank, mtime_key, name.casefold(), name))
                 candidates.sort()
-                for rank, _, name in candidates:
+                for rank, _, _, name in candidates:
                     sniffed = _sniff_regular_file_posix(dir_fd, name)
                     if sniffed is not None:
                         media_type, info = sniffed
@@ -340,23 +333,29 @@ if sys.platform != "win32":
     def _cleanup_uploads_posix(
         dir_fd: int, target_name: str, target_stat: os.stat_result
     ) -> None:
-        for name in _list_dir_fd(dir_fd):
+        try:
+            names = _list_dir_fd(dir_fd)
+        except OSError as exc:
+            _LOGGER.warning(
+                "Could not list previous person photos during cleanup: %s",
+                exc.strerror or exc,
+            )
+            return
+        for name in names:
             if name == target_name or not is_upload_photo_name(name):
                 continue
             try:
                 info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if _should_unlink_upload(info, target_stat):
+                    os.unlink(name, dir_fd=dir_fd)
             except FileNotFoundError:
                 continue
-            if (
-                _is_linked(info)
-                or not stat.S_ISREG(info.st_mode)
-                or os.path.samestat(info, target_stat)
-            ):
-                continue
-            try:
-                os.unlink(name, dir_fd=dir_fd)
-            except FileNotFoundError:
-                continue
+            except OSError as exc:
+                _LOGGER.warning(
+                    "Could not remove previous person photo %r after upload: %s",
+                    name,
+                    exc.strerror or exc,
+                )
 
     def _write_person_photo_posix(
         folder: Path,
@@ -380,11 +379,15 @@ if sys.platform != "win32":
                     "Refusing to replace a non-regular file or symlink."
                 )
 
+            existing_mode = (
+                stat.S_IMODE(existing.st_mode) & 0o777 if existing is not None else None
+            )
+            create_mode = 0o666 if existing_mode is None else existing_mode
             tmp_name = f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            fd = os.open(tmp_name, flags, 0o600, dir_fd=dir_fd)
+            fd = os.open(tmp_name, flags, create_mode, dir_fd=dir_fd)
             try:
-                _write_fd_all(fd, data)
+                _write_fd_all(fd, data, mode=existing_mode)
                 os.replace(tmp_name, target_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
             except BaseException:
                 try:
@@ -422,6 +425,29 @@ if sys.platform != "win32":
         return removed
 
 
+def _try_cleanup_windows_candidate(
+    candidate: Path,
+    name: str,
+    target_stat: os.stat_result,
+    allowed: Callable[[Path], bool] | None,
+) -> None:
+    try:
+        info = candidate.lstat()
+        if not _should_unlink_upload(info, target_stat):
+            return
+        if allowed is not None and not allowed(candidate):
+            return
+        candidate.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        _LOGGER.warning(
+            "Could not remove previous person photo %r after upload: %s",
+            name,
+            exc.strerror or exc,
+        )
+
+
 def _cleanup_uploads_windows(
     folder: Path,
     real_folder: Path,
@@ -430,30 +456,30 @@ def _cleanup_uploads_windows(
     target_stat: os.stat_result,
     allowed: Callable[[Path], bool] | None,
 ) -> None:
-    with os.scandir(real_folder) as listing:
-        names = [entry.name for entry in listing]
+    try:
+        with os.scandir(real_folder) as listing:
+            names = [entry.name for entry in listing]
+    except OSError as exc:
+        _LOGGER.warning(
+            "Could not list previous person photos during cleanup: %s",
+            exc.strerror or exc,
+        )
+        return
     for name in names:
         if name == target_name or not is_upload_photo_name(name):
             continue
-        candidate = real_folder / name
-        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
         try:
-            info = candidate.lstat()
-        except FileNotFoundError:
-            continue
-        if (
-            _is_linked(info)
-            or not stat.S_ISREG(info.st_mode)
-            or os.path.samestat(info, target_stat)
-        ):
-            continue
-        if allowed is not None and not allowed(candidate):
-            continue
-        try:
-            candidate.unlink()
-        except FileNotFoundError:
-            continue
-        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+            _try_cleanup_windows_candidate(
+                real_folder / name, name, target_stat, allowed
+            )
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        except (OSError, PermissionError) as exc:
+            _LOGGER.warning(
+                "Stopped person photo cleanup because folder changed: %s",
+                exc.strerror or exc,
+            )
+            return
 
 
 def _check_windows_write_target(
@@ -461,7 +487,7 @@ def _check_windows_write_target(
     real_folder: Path,
     target_name: str,
     allowed: Callable[[Path], bool] | None,
-) -> Path:
+) -> tuple[Path, os.stat_result | None]:
     target = real_folder / target_name
     if target.parent != real_folder or (
         allowed is not None
@@ -476,7 +502,7 @@ def _check_windows_write_target(
         _is_linked(existing) or not stat.S_ISREG(existing.st_mode)
     ):
         raise PermissionError("Refusing to replace a non-regular file or symlink.")
-    return target
+    return target, existing
 
 
 def _write_person_photo_windows(
@@ -491,7 +517,13 @@ def _write_person_photo_windows(
     # validation and the syscall; re-validating every component before and after each
     # step and rejecting reparse points mitigates this as far as portable APIs allow.
     real_folder, expected_stat = _validate_windows_dir(folder, allowed)
-    target = _check_windows_write_target(folder, real_folder, target_name, allowed)
+    target, existing = _check_windows_write_target(
+        folder, real_folder, target_name, allowed
+    )
+    existing_mode = (
+        stat.S_IMODE(existing.st_mode) & 0o777 if existing is not None else None
+    )
+    create_mode = 0o666 if existing_mode is None else existing_mode
     tmp = real_folder / f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
     if allowed is not None and not allowed(tmp):
         raise PermissionError("Temporary photo path is outside allowed folders.")
@@ -503,9 +535,12 @@ def _write_person_photo_windows(
         | getattr(os, "O_NOFOLLOW", 0)
     )
     _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
-    fd = os.open(tmp, flags, 0o600)
+    fd = os.open(tmp, flags, create_mode)
     try:
-        _write_fd_all(fd, data)
+        _write_fd_all(fd, data, mode=existing_mode)
+        if existing_mode is not None and not hasattr(os, "fchmod"):
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+            os.chmod(tmp, existing_mode)
         _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
         os.replace(tmp, target)
         _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
@@ -612,7 +647,7 @@ def _detect_person_photo_windows(
 ) -> DetectedPhoto | None:
     try:
         real_folder, expected_stat = _validate_windows_dir(folder, allowed)
-        candidates: list[tuple[tuple[int, int], str, str]] = []
+        candidates: list[tuple[tuple[int, int], int, str, str]] = []
         with os.scandir(real_folder) as listing:
             for entry in listing:
                 name = entry.name
@@ -629,12 +664,13 @@ def _detect_person_photo_windows(
                     not allowed(folder / name) or not allowed(real_folder / name)
                 ):
                     continue
-                candidates.append((rank, name.casefold(), name))
+                mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
+                candidates.append((rank, mtime_key, name.casefold(), name))
     except (OSError, PermissionError):
         return None
 
     candidates.sort()
-    for rank, _, name in candidates:
+    for rank, _, _, name in candidates:
         sniffed = _sniff_regular_file_windows(
             folder, real_folder, expected_stat, name, allowed
         )

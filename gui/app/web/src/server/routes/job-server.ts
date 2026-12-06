@@ -159,17 +159,26 @@ async function readBinaryBody(request: IncomingMessage, maxBytes: number): Promi
     return Buffer.concat(chunks, size);
 }
 
-/** Stream a guarded person photo (or 304/error) from the local CLI server. */
-export async function forwardPersonPhoto(
-    request: IncomingMessage, response: ServerResponse, method: string, target: string,
-    address: JobServerAddress, signal: AbortSignal,
-) {
+export interface OpenedPersonPhoto {
+    upstream: IncomingMessage;
+    status: number;
+    headers: Record<string, string>;
+    bodyless: boolean;
+}
+
+/** Open and validate a person photo response from the local CLI server.
+ * ``headerSignal`` bounds waiting for response headers; ``signal`` cancels
+ * the upstream connection when the client disconnects. */
+export async function openPersonPhoto(
+    request: IncomingMessage, method: string, target: string,
+    address: JobServerAddress, signal: AbortSignal, headerSignal?: AbortSignal,
+): Promise<OpenedPersonPhoto> {
     const headers: Record<string, string> = {};
     for (const name of ["if-none-match", "if-modified-since"]) {
         const value = request.headers[name];
         if (typeof value === "string" && value.length <= 256) headers[name] = value;
     }
-    const upstream = await openJobServerResponse(address, method, target, headers, undefined, signal)
+    const upstream = await openJobServerResponse(address, method, target, headers, undefined, signal, headerSignal)
         .catch(() => { throw unavailable(502); });
     const status = upstream.statusCode ?? 502;
     const contentType = upstream.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
@@ -182,10 +191,7 @@ export async function forwardPersonPhoto(
         if (typeof value === "string") outHeaders[name] = value;
     }
     if (status === 304) {
-        upstream.resume();
-        response.writeHead(304, outHeaders);
-        response.end();
-        return;
+        return { upstream, status: 304, headers: outHeaders, bodyless: true };
     }
     const contentLength = upstream.headers["content-length"];
     if (typeof contentLength === "string") outHeaders["content-length"] = contentLength;
@@ -198,14 +204,36 @@ export async function forwardPersonPhoto(
     }
     outHeaders["content-type"] = contentType;
     if (status !== 200) outHeaders["cache-control"] = "no-store";
-    response.writeHead(status, outHeaders);
-    response.flushHeaders();
-    if (method === "HEAD") {
-        upstream.resume();
-        response.end();
-        return;
+    return { upstream, status, headers: outHeaders, bodyless: method === "HEAD" };
+}
+
+/** Stream an opened person photo (or 304/HEAD/error) to the client response. */
+export async function sendOpenedPersonPhoto(
+    photo: OpenedPersonPhoto, response: ServerResponse, signal: AbortSignal,
+) {
+    try {
+        if (photo.bodyless) {
+            photo.upstream.resume();
+            response.writeHead(photo.status, photo.headers);
+            response.end();
+            return;
+        }
+        response.writeHead(photo.status, photo.headers);
+        response.flushHeaders();
+        await pipeline(photo.upstream, response, { signal });
+    } catch (error) {
+        photo.upstream.destroy();
+        throw error;
     }
-    await pipeline(upstream, response, { signal });
+}
+
+/** Stream a guarded person photo (or 304/error) from the local CLI server. */
+export async function forwardPersonPhoto(
+    request: IncomingMessage, response: ServerResponse, method: string, target: string,
+    address: JobServerAddress, signal: AbortSignal, headerSignal?: AbortSignal,
+) {
+    const photo = await openPersonPhoto(request, method, target, address, signal, headerSignal);
+    await sendOpenedPersonPhoto(photo, response, signal);
 }
 
 async function forward(

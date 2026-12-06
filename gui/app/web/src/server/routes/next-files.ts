@@ -13,7 +13,7 @@ import { requireLocalDesktopRequest } from "../request-guard.js";
 import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
-import { forwardPersonPhoto } from "./job-server.js";
+import { openPersonPhoto, sendOpenedPersonPhoto } from "./job-server.js";
 import { checkFile, receiptFor, type FileRecord } from "./next-job-results.js";
 import { allowedPaths, readJobServerJSON } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
@@ -146,11 +146,12 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
                 return;
             }
             if (photoPersonId) {
-                await forwardPersonPhoto(
-                    request, response, request.method ?? "GET",
-                    `/v1/library/people/${photoPersonId}/photo${url.search}`, address, signal,
+                const photo = await openPersonPhoto(
+                    request, request.method ?? "GET",
+                    `/v1/library/people/${photoPersonId}/photo${url.search}`,
+                    address, controller.signal, signal,
                 );
-                return;
+                return { kind: "photo" as const, photo };
             }
             if (logId) {
                 if (save) {
@@ -213,7 +214,9 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
             }
             return { ...checked, kind: "file" as const, contentType, name: path.basename(file.path) };
         }, request);
-        if (checked?.kind === "log") {
+        if (checked?.kind === "photo") {
+            await sendOpenedPersonPhoto(checked.photo, response, controller.signal);
+        } else if (checked?.kind === "log") {
             const { log, status, logId } = checked;
             for (const header of ["accept-ranges", "content-range", "content-length", "etag"]) {
                 const value = log.headers[header];

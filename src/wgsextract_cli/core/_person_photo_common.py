@@ -100,9 +100,43 @@ class DetectedPhoto:
         }
 
 
+_IO_REPARSE_TAG_MOUNT_POINT = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+_IO_REPARSE_TAG_SYMLINK = getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C)
+_LINK_REPARSE_TAGS = frozenset({_IO_REPARSE_TAG_MOUNT_POINT, _IO_REPARSE_TAG_SYMLINK})
+
+
 def is_linked(info: os.stat_result) -> bool:
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    if not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        return False
+    tag = getattr(info, "st_reparse_tag", 0)
+    # Fail closed if the tag is unavailable (0); allow non-link reparse points
+    # such as cloud-sync placeholders (e.g. OneDrive) so photos keep working.
+    return tag == 0 or tag in _LINK_REPARSE_TAGS
+
+
+def has_reparse_ancestor(path: Path) -> bool:
+    """Return True if ``path`` or any ancestor is a symlink or link reparse point."""
+    current = path
+    while True:
+        try:
+            info = current.lstat()
+        except OSError:
+            return True
+        if is_linked(info):
+            return True
+        parent = current.parent
+        if parent == current:
+            return False
+        current = parent
+
+
+def should_unlink_upload(info: os.stat_result, target_stat: os.stat_result) -> bool:
+    return (
+        not is_linked(info)
+        and stat.S_ISREG(info.st_mode)
+        and not os.path.samestat(info, target_stat)
     )
 
 
@@ -294,12 +328,14 @@ def assert_real_dir(path: Path) -> os.stat_result:
     return info
 
 
-def write_fd_all(fd: int, data: bytes) -> None:
+def write_fd_all(fd: int, data: bytes, *, mode: int | None = None) -> None:
     try:
         view = memoryview(data)
         written = 0
         while written < len(view):
             written += os.write(fd, view[written:])
+        if mode is not None and hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
         os.fsync(fd)
     finally:
         os.close(fd)
