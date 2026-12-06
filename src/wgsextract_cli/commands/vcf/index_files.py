@@ -42,7 +42,10 @@ from wgsextract_cli.core.variant_files import (
     publish_indexed_vcf,
     verify_paths_exist,
 )
-from wgsextract_cli.core.variant_index_paths import short_index_sibling
+from wgsextract_cli.core.variant_index_paths import (
+    short_index_sibling,
+    variant_index_candidates,
+)
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_input import is_gvcf
 from wgsextract_cli.core.vcf_repair import (
@@ -63,10 +66,7 @@ _INDEX_SUFFIXES = (".tbi", ".csi")
 
 def _index_files(vcf: Path) -> list[Path]:
     """Every index name htslib looks for: s.vcf.gz.tbi, s.vcf.tbi, and .csi."""
-    return [
-        *(append_suffix(vcf, ext) for ext in _INDEX_SUFFIXES),
-        *(vcf.with_suffix(ext) for ext in _INDEX_SUFFIXES),
-    ]
+    return list(variant_index_candidates(vcf))
 
 
 def _owned_index_files(vcf: Path) -> list[Path]:

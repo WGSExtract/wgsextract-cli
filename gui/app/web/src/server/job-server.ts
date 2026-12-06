@@ -7,6 +7,7 @@ import { bundleEnvironment } from "./paths.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 import type { NetworkMode } from "../../../shared/network-settings.js";
+import { cliRemovalArguments } from "./allow-removals.js";
 import { cliNetworkArguments, isLegacyBundledCli, isWgsExtractCli } from "./cli-network-policy.js";
 
 const defaultStartupTimeoutSeconds = 60;
@@ -15,6 +16,8 @@ const defaultStopTimeoutMs = 5_000;
 export interface JobServerOptions {
     /** How long `stop()` waits for the running process to exit before rejecting. */
     stopTimeoutMs?: number;
+    /** Reads whether `[server].allow_removals` is opted in for launching the bundled WGS Extract CLI. */
+    readAllowRemovals?: () => Promise<boolean>;
 }
 
 export interface JobServer {
@@ -51,7 +54,9 @@ export function createJobServer(
     readMode?: () => Promise<NetworkMode>,
     options?: JobServerOptions,
 ): JobServer {
-    const networkMode = isWgsExtractCli(spec.command.executable, spec.command.arguments) ? readMode : undefined;
+    const isWgsCli = isWgsExtractCli(spec.command.executable, spec.command.arguments);
+    const networkMode = isWgsCli ? readMode : undefined;
+    const allowRemovalsReader = isWgsCli ? options?.readAllowRemovals : undefined;
     const stopTimeoutMs = options?.stopTimeoutMs ?? defaultStopTimeoutMs;
     let starting: Promise<JobServerAddress | undefined> | undefined;
     let currentAddress: JobServerAddress | undefined;
@@ -96,12 +101,14 @@ export function createJobServer(
         };
         let rendered: ReturnType<typeof renderedCommand>;
         let executable: string;
+        let allowRemovals = false;
         try {
             // {{appPid}} lets the server exit when the app dies, even when it is killed.
             rendered = renderedCommand(spec.command, { bundleRootPath: bundleRoot, homePath: homedir(), fieldValues: { appPid: String(process.pid) } });
             executable = isPlatformScriptReference(rendered.executable, bundleRoot)
                 ? await resolvePlatformScriptPath(rendered.executable, bundleRoot)
                 : rendered.executable;
+            allowRemovals = allowRemovalsReader ? await allowRemovalsReader().catch(() => false) : false;
         } catch (error) {
             if (activeRun === run && !run.stopping) record("failed");
             confirmExit();
@@ -156,10 +163,11 @@ export function createJobServer(
                     }
                 }
             };
-            const args = rendered.arguments ?? [];
+            const baseArgs = rendered.arguments ?? [];
             // The listener never transfers data. Its floor must allow all modes so
             // new jobs can tighten or relax their own policy without restarting it.
-            const proc = runProcess(executable, networkMode ? cliNetworkArguments(args, "full") : args, {
+            const launchArgs = cliRemovalArguments(networkMode ? cliNetworkArguments(baseArgs, "full") : baseArgs, allowRemovals);
+            const proc = runProcess(executable, launchArgs, {
                 cwd: bundleRoot,
                 env,
                 signal: controller.signal,
