@@ -15,7 +15,10 @@ from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.core.vcf_repair import new_copy_disk_components
+from wgsextract_cli.core.vcf_repair import (
+    new_copy_disk_components,
+    sort_disk_components,
+)
 
 from .job_paths import output_folder
 from .operations import Operation, is_network_path
@@ -132,6 +135,47 @@ def _explicit_reference(params: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _vcf_sort_disk_plan(
+    params: Mapping[str, Any],
+    outdir: str,
+    temp: str | None,
+    volumes: VolumeLookup,
+) -> DiskPlan | None:
+    source = params.get("vcf_input") or params.get("input")
+    if not isinstance(source, str) or is_network_path(source):
+        return None
+    path = Path(source)
+    output = params.get("output")
+    dest_folder = (
+        path.parent
+        if params.get("new_copy") is True
+        else Path(output).parent
+        if isinstance(output, str) and output
+        else Path(outdir)
+        if outdir
+        else path.parent
+    )
+    out_device = volumes.of(dest_folder)
+    temp_device = volumes.of(temp) if temp else out_device
+    if out_device is None or temp_device is None:
+        return None
+    components = sort_disk_components(path)
+    if components is None:
+        return DiskPlan(
+            {device: DiskAmount(unknown_jobs=1) for device in {out_device, temp_device}}
+        )
+    out_bytes = components["output"] + components["indexes"]
+    temp_bytes = components["temporary"]
+    if out_device == temp_device:
+        return DiskPlan({out_device: DiskAmount(out_bytes + temp_bytes)})
+    return DiskPlan(
+        {
+            out_device: DiskAmount(out_bytes),
+            temp_device: DiskAmount(temp_bytes),
+        }
+    )
+
+
 def _individual_plans(
     op: Operation,
     params: Mapping[str, Any],
@@ -152,6 +196,8 @@ def _individual_plans(
                 )
                 return DiskPlan({device: amount})
         return None
+    if op.name == "vcf/sort":
+        return _vcf_sort_disk_plan(params, outdir, temp, volumes)
     name: Literal["sort", "align", "realign", "to-bam", "to-cram"]
     extract_fastq = False
     aligner, preset = "bwa", None

@@ -70,6 +70,10 @@ def bgzf_hint(path: Path, *, quick: bool = False) -> RepairHint:
     return repair_hint("vcf/bgzf", path, input=str(path), new_copy=quick)
 
 
+def vcf_sort_hint(path: Path, *, quick: bool = False) -> RepairHint:
+    return repair_hint("vcf/sort", path, input=str(path), new_copy=quick)
+
+
 def reference_download_hint(path: Path, code: str) -> RepairHint:
     return {**repair_hint("ref/library", path, install=code), "requires_consent": True}
 

@@ -8,12 +8,74 @@ export function useWebKit() {
   engine = webkit;
 }
 
+// Wait across animation frames until every locator reports identical non-empty geometry twice in a row.
+async function settledMetrics(page, locators) {
+  const handles = await Promise.all(locators.map((locator) => locator.elementHandle()));
+  let state;
+  try {
+    state = await page.evaluateHandle((elements) => ({ elements, previous: null, frames: 0 }), handles);
+    const settled = await page.waitForFunction(
+      (tracker) => {
+        // Skip the initial synchronous poll so ResizeObserver and MediaQuery updates apply first.
+        if (tracker.frames++ === 0) return false;
+        const metrics = tracker.elements.map((element) => {
+          if (!element?.isConnected) return null;
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return width > 0 && height > 0
+            ? {
+                x,
+                y,
+                width,
+                height,
+                scrollWidth: element.scrollWidth,
+                clientWidth: element.clientWidth,
+                scrollHeight: element.scrollHeight,
+                clientHeight: element.clientHeight,
+              }
+            : null;
+        });
+        if (metrics.some((metric) => metric === null)) {
+          tracker.previous = null;
+          return false;
+        }
+        const same =
+          tracker.previous !== null &&
+          metrics.every((metric, index) => {
+            const prior = tracker.previous[index];
+            return Object.keys(metric).every((key) => metric[key] === prior[key]);
+          });
+        tracker.previous = metrics;
+        return same ? metrics : false;
+      },
+      state,
+      { polling: "raf" }
+    );
+    try {
+      return await settled.jsonValue();
+    } finally {
+      await settled.dispose();
+    }
+  } finally {
+    await state?.dispose();
+    await Promise.all(handles.map((handle) => handle?.dispose()));
+  }
+}
+
+// Wait across animation frames until main's layout geometry and scroll extents settle.
+export async function waitForLayoutSettled(page) {
+  const [main] = await settledMetrics(page, [page.getByRole("main")]);
+  return main;
+}
+
 export async function assertMainFits(page) {
-  const { scrollWidth, clientWidth } = await page.getByRole("main").evaluate((main) => ({
-    scrollWidth: main.scrollWidth,
-    clientWidth: main.clientWidth,
-  }));
+  const { scrollWidth, clientWidth } = await waitForLayoutSettled(page);
   assert.ok(scrollWidth <= clientWidth, `Main scrolls horizontally: ${scrollWidth}px of content in ${clientWidth}px`);
+}
+
+// Wait across animation frames until every locator reports identical non-empty geometry twice in a row.
+export async function settledBoundingBoxes(page, locators) {
+  const metrics = await settledMetrics(page, locators);
+  return metrics.map(({ x, y, width, height }) => ({ x, y, width, height }));
 }
 
 export async function launchBrowser(t) {

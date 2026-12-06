@@ -1,4 +1,5 @@
 import { desktopFetch, desktopJson } from "./desktop-api.ts";
+import type { Progress } from "./jobs/api.ts";
 import { isRecord } from "./json.ts";
 import { watchServerEvents } from "./server-events.ts";
 import type { SexEvidence } from "./sample-sex.ts";
@@ -38,6 +39,7 @@ export interface GenomeFile {
     variant_problem?: string;
     variant_check_pending?: boolean;
     quick_compress?: boolean;
+    quick_sort?: boolean;
     possible_source_names?: string[];
     coordinate_sorted?: boolean;
     catalog_reference?: "installed" | "missing" | "unindexed" | "incomplete";
@@ -148,25 +150,57 @@ export async function readDisks(signal: AbortSignal, optional = false): Promise<
   );
 }
 
-export interface JobUpdate {
-  stage?: string;
-  fraction?: number;
-}
+export type JobUpdate = Progress;
 
 export type TerminalJobStatus = "succeeded" | "failed" | "cancelled" | "interrupted";
 
+const stepStatuses = new Set<NonNullable<Progress["step_status"]>>([
+  "planned",
+  "running",
+  "skipped",
+  "succeeded",
+  "failed",
+]);
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function readStepStatus(value: unknown): Progress["step_status"] {
+  return typeof value === "string" && stepStatuses.has(value as NonNullable<Progress["step_status"]>)
+    ? (value as NonNullable<Progress["step_status"]>)
+    : undefined;
+}
+
+function readWorkingCopy(value: unknown): Progress["working_copy"] {
+  if (!isRecord(value)) return undefined;
+  const bytes = nonNegativeNumber(value.bytes);
+  const idleHours = nonNegativeNumber(value.idle_hours);
+  return bytes !== undefined && idleHours !== undefined ? { bytes, idle_hours: idleHours } : undefined;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export function readProgress(data: string): JobUpdate {
   const value: unknown = JSON.parse(data);
-  if (!value || typeof value !== "object") return {};
-  const fraction = "fraction" in value ? value.fraction : null;
-  const stage = "stage" in value && typeof value.stage === "string" ? value.stage : undefined;
-  return {
-    stage,
-    fraction:
-      typeof fraction === "number" && Number.isFinite(fraction) && fraction >= 0 && fraction <= 1
-        ? fraction
-        : undefined,
+  if (!isRecord(value)) return {};
+  const fraction = nonNegativeNumber(value.fraction);
+  const scope = value.fraction_scope;
+  const entries: Progress = {
+    stage: optionalString(value.stage),
+    step: optionalString(value.step),
+    step_status: readStepStatus(value.step_status),
+    message: optionalString(value.message),
+    fraction: fraction !== undefined && fraction <= 1 ? fraction : undefined,
+    fraction_scope: scope === "job" || scope === "step" ? scope : undefined,
+    bytes_done: nonNegativeNumber(value.bytes_done),
+    bytes_total: nonNegativeNumber(value.bytes_total),
+    eta_s: nonNegativeNumber(value.eta_s),
+    working_copy: readWorkingCopy(value.working_copy),
   };
+  return Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry !== undefined));
 }
 
 export function watchJob(

@@ -11,6 +11,7 @@ const taskNames: Record<string, () => string> = {
   "bam/sort": () => message("next.jobs.task.sort"),
   "bam/index": () => message("next.jobs.task.index"),
   "vcf/bgzf": () => message("next.data.catalog.compress-vcf-with-bgzf"),
+  "vcf/sort": () => message("next.data.catalog.sort-vcf"),
   "ref/library": () => message("next.jobs.task.downloadData"),
   "example-genome/download": () => message("next.jobs.task.downloadExample"),
 };
@@ -90,6 +91,7 @@ export function numberReported(value?: number, minimum = 0): value is number {
 
 export function stageLabel(stage: string) {
   if (stage === "Compress variants") return message("next.data.run.vcf-bgzf.action");
+  if (stage === "Sort variants") return message("next.data.run.vcf-sort.action");
   if (stage === "Index variants") return message("next.data.run.vcf-index.action");
   if (stage === "tool") return message("next.jobs.working");
   if (!stage.startsWith("tool:")) return stage;
@@ -107,10 +109,13 @@ export function recoveryLink(code?: string, repair?: string) {
   if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {
     return { href: "#library", label: message("next.jobs.failure.openLibrary") };
   }
-  if (code === "reference_missing" || code === "reference_mismatch" || code === "vep_cache_missing") {
-    return { href: "#references", label: message("next.settings.reviewReferences") };
+  if (code === "reference_missing" || code === "reference_mismatch") {
+    return { href: "#references/genomes", label: message("next.settings.reviewReferences") };
   }
-  if (code === "missing_dependency") return { href: "#settings/tools", label: message("next.settings.reviewTools") };
+  if (code === "vep_cache_missing") {
+    return { href: "#references/data", label: message("next.settings.reviewReferences") };
+  }
+  if (code === "missing_dependency") return { href: "#tools/programs", label: message("next.settings.reviewTools") };
   const href = repair && toolHref(repair);
   if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
     return { href, label: message("next.jobs.failure.indexRepair") };

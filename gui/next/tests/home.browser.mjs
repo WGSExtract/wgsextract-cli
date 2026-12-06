@@ -67,10 +67,11 @@ test(
       [`ancestry/${personId}`, /^Ancestry and lineage/],
       [`dna-test/${personId}`, /^DNA-test files/],
       [`convert/${personId}`, /^Convert/],
-      ["references", "Reference data"],
+      ["references/genomes", "Reference genomes"],
+      ["references/data", "Reference data"],
       ["references/examples", /datasets/i],
       ["settings", "Settings"],
-      ["settings/tools", "Analysis tools"],
+      ["tools/programs", "Tools"],
       ["setup", "Welcome to WGS Extract"],
       ["learn", "Understand your genome"],
       ["learn/glossary", "Glossary", 2],
@@ -560,6 +561,7 @@ for (const reload of [false, true])
       const url = await startPreview(t);
       const browser = await openBrowser(t);
       const page = await browser.newPage();
+      if (!reload) await page.clock.install();
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
       });
@@ -582,6 +584,22 @@ for (const reload of [false, true])
           },
         ],
       }));
+      await page.route(`${url}/api/manifest`, (route) => route.fulfill({ json: { localizationCode: "en" } }));
+      await page.route(`${url}/api/next/settings`, (route) =>
+        route.fulfill({
+          json: {
+            ui: "next",
+            workspace: "/fixture",
+            bundleWorkspace: "/fixture/app",
+            path: "/fixture/config.toml",
+            target: "/fixture/config.toml",
+            network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+            values: { keep_awake: false },
+          },
+        })
+      );
+      await page.route(`${url}/v1/disks`, (route) => route.fulfill({ json: { disks: [] } }));
+      await page.route(`${url}/v1/jobs?source=*`, (route) => route.fulfill({ json: { jobs: [] } }));
       await page.route(`${url}/v1/library?include_unlisted=1`, (route) =>
         route.fulfill({ json: { version: "fixture", unassigned: [], people } })
       );
@@ -634,7 +652,11 @@ for (const reload of [false, true])
       await confirm.getByRole("button", { name: "Cancel" }).click();
       preflightMissing = false;
       await review.click();
+      const queuedSnapshot = page.waitForResponse(
+        (response) => response.url() === `${url}/api/next/jobs?detail=1` && jobs.length === 3
+      );
       await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+      await queuedSnapshot;
       await page.getByText("Batch results · 0 of 3 finished").click();
       await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
       for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Queued`, { exact: true }).waitFor();
@@ -652,6 +674,9 @@ for (const reload of [false, true])
             status: "cancelled",
             error: { code: "public_data_missing", message: "Cancelled because this batch needs the fixture asset." },
           });
+        const updatedSnapshot = page.waitForResponse(`${url}/api/next/jobs?detail=1`);
+        await page.clock.fastForward(5_000);
+        await updatedSnapshot;
         await page.getByText("Cancelled because this batch needs the fixture asset.", { exact: true }).nth(1).waitFor();
       }
       assert.equal(jobs.length, 3);
@@ -773,8 +798,15 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await review.getByText("Positions are out of order.").waitFor();
   await review.getByRole("button", { name: "Review missing index…" }).waitFor();
   await review.getByRole("button", { name: "Close" }).click();
+  await page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) })
+    .getByText("2 files need a fix", { exact: true })
+    .waitFor();
+  await page.getByText("All files", { exact: true }).click();
   await page.getByRole("row").filter({ hasText: "good.vcf.gz" }).getByText("Ready", { exact: true }).waitFor();
   await page.getByRole("row").filter({ hasText: "failed.vcf.gz" }).getByText("Needs index", { exact: true }).waitFor();
+  await page.getByText("People", { exact: true }).click();
   await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
   await review.getByText("This variant file may be incomplete or damaged", { exact: true }).waitFor();
   await review.getByText("Technical details", { exact: true }).click();
@@ -952,7 +984,9 @@ test(
 
     replaced = true;
     jobs.find(({ id }) => id === attempts[1].id).status = "succeeded";
+    await page.getByText("All files", { exact: true }).click();
     await page.getByRole("row").filter({ hasText: "replacement.vcf.gz" }).waitFor();
+    await page.getByText("People", { exact: true }).click();
     const original = jobs.find(({ id }) => id === attempts[0].id);
     original.status = "failed";
     original.error = { message: "The old copy had unsorted positions." };
@@ -1030,13 +1064,16 @@ test(
     await sheet.getByText("other.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
     await sheet.getByRole("button", { name: "Start 2 jobs" }).click();
     const library = page.getByRole("table", { name: "Library", exact: true });
+    const adaRow = library.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) });
+    await adaRow.getByText("4 VCF", { exact: true }).waitFor();
+    await page.getByText("2 files can’t be used yet", { exact: true }).waitFor();
+    await page.getByText("All files", { exact: true }).click();
     for (const original of ["calls.vcf", "other.vcf"]) {
       const copy = `${original}.gz`;
       const row = library.getByRole("row").filter({ has: page.getByText(original, { exact: true }) });
       await row.getByRole("button", { name: `Open ${copy} in genome viewer`, exact: true }).waitFor();
       assert.equal(await library.getByText(copy, { exact: true }).count(), 0);
     }
-    await page.getByText("2 files can’t be used yet", { exact: true }).waitFor();
     await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
     const review = page.getByRole("dialog", { name: "Review fix" });
     await review.getByText("This file is empty (0 bytes).").waitFor();
@@ -1048,6 +1085,125 @@ test(
     await grouped.getByRole("button", { name: "Review fix" }).click();
     await review.getByText("already.vcf.gz", { exact: true }).filter({ visible: true }).waitFor();
     await review.getByRole("button", { name: "Review missing index…" }).waitFor();
+  }
+);
+
+test(
+  "#2176: Library quick fix and Review fix sort an unsorted VCF and list the sorted copy",
+  { timeout: 65_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(20_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    let published = false;
+    const jobs = [];
+    const unsortedPath = "/fixture/unsorted.vcf.gz";
+    const sortedPath = "/fixture/unsorted_sorted.vcf.gz";
+    await page.route(`${url}/v1/library?include_unlisted=1`, (route) =>
+      route.fulfill({
+        json: {
+          version: "fixture",
+          people: [
+            {
+              id: "ada",
+              name: "Ada",
+              files: published
+                ? [
+                    {
+                      id: "u",
+                      name: "unsorted.vcf.gz",
+                      generation: "u1",
+                      kind: "VCF",
+                      status: "ready",
+                      location: unsortedPath,
+                      size_bytes: 512,
+                      readiness: {
+                        coordinate_sorted: false,
+                        index_blocker: "A sorted file with this name already exists. It won't be replaced.",
+                      },
+                    },
+                    {
+                      id: "s",
+                      name: "unsorted_sorted.vcf.gz",
+                      generation: "s1",
+                      kind: "VCF",
+                      status: "ready",
+                      location: sortedPath,
+                      size_bytes: 480,
+                      source_ids: ["u"],
+                      sources_complete: true,
+                      readiness: { index: "present" },
+                    },
+                  ]
+                : [
+                    {
+                      id: "u",
+                      name: "unsorted.vcf.gz",
+                      generation: "u1",
+                      kind: "VCF",
+                      status: "ready",
+                      location: unsortedPath,
+                      size_bytes: 512,
+                      readiness: {
+                        coordinate_sorted: false,
+                        quick_sort: true,
+                        repairs: [
+                          { op: "vcf/sort", path: unsortedPath, params: { input: unsortedPath, new_copy: true } },
+                        ],
+                      },
+                    },
+                  ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+    await page.route(`${url}/v1/estimate`, (route) =>
+      route.fulfill({ json: { ready: true, diagnostics: [], output_bytes: 1_200_000 } })
+    );
+    await page.route(`${url}/v1/ops/vcf/sort`, (route) => {
+      const params = route.request().postDataJSON();
+      assert.equal(params.input, unsortedPath);
+      assert.equal(params.new_copy, true);
+      const id = route.request().headers()["x-wgse-job-id"];
+      jobs.push({ id, op: "vcf/sort", status: "succeeded", created: "2026-01-01", finished: "2099-01-01" });
+      published = true;
+      return route.fulfill({ status: 202, json: { id } });
+    });
+
+    // Individual Review fix dialog offers "Sort and index…" and confirms before queueing.
+    await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
+    await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
+    const review = page.getByRole("dialog", { name: "Review fix" });
+    await review.getByRole("button", { name: "Sort and index…" }).click();
+    const confirm = page.getByRole("dialog", { name: "Sort and index this VCF?" });
+    await confirm.getByText(/unsorted_sorted\.vcf\.gz and its index/).waitFor();
+    await confirm.getByText(/Estimated disk space for the copy and index/).waitFor();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await review.getByRole("button", { name: "Close" }).click();
+
+    // Library batch quick fix queues vcf/sort and lists the sorted copy once finished.
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".library-notice").getByRole("button", { name: "Fix 1 quick one" }).click();
+    const sheet = page.getByRole("dialog", { name: "Fix Library files" });
+    await sheet.getByText("unsorted_sorted.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
+    await sheet.getByRole("button", { name: "Start 1 job" }).click();
+    const library = page.getByRole("table", { name: "Library", exact: true });
+    await library
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) })
+      .getByText("2 VCF", { exact: true })
+      .waitFor();
+    await library.getByRole("link", { name: "Ada", exact: true }).click();
+    await page.getByRole("listitem").getByText("unsorted_sorted.vcf.gz", { exact: true }).waitFor();
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].op, "vcf/sort");
   }
 );
 
@@ -1132,6 +1288,11 @@ test("#1993: compact desktop Library keeps filenames and actions on screen", asy
   );
   await page.goto(`${url}/next/`);
   const library = page.getByRole("table", { name: "Library", exact: true });
+  await library.getByRole("link", { name: "Sample A", exact: true }).waitFor();
+  await library.getByText("1 BAM", { exact: true }).waitFor();
+  assert.equal(await library.getByText(name, { exact: true }).count(), 0);
+  await assertMainFits(page);
+  await page.getByText("All files", { exact: true }).click();
   const filename = library.getByText(name, { exact: true });
   await filename.waitFor();
   const filenameFits = await filename.evaluate((element) => {
@@ -2146,8 +2307,8 @@ test(
     });
     const document = await page.goto(`${url}/next/`);
     assert.ok(!(await document.text()).includes(token));
-    await page.getByText("fixture.cram", { exact: true }).waitFor();
-    await page.getByText("2 GB", { exact: true }).waitFor();
+    await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor();
+    await page.getByText("2 GB of genome files", { exact: true }).waitFor();
     await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor();
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;
@@ -2156,6 +2317,8 @@ test(
       .waitFor();
     await page.goto(`${url}${personPage}`);
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+    await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor();
+    await page.getByRole("listitem").getByText("2 GB", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Rename, notes, remove" }).count(), 0);
     people.length = 0;
     await page.goto(`${url}/next/`);
@@ -2354,7 +2517,7 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
   await page.goto(`${url}/next/`);
   const pairName = "reads_R1/R2_001.fastq.gz";
   await page.getByText(pairName, { exact: true }).waitFor();
-  const pairRow = page.getByRole("row").filter({ hasText: pairName });
+  const pairRow = page.getByRole("listitem").filter({ hasText: pairName });
   assert.equal(await pairRow.locator("summary").count(), 1);
   await page.getByText(/free on genomes/).waitFor();
   assert.equal(
@@ -2584,8 +2747,10 @@ test("#1992: library exposes readiness and person pages show only known results"
     })
   );
   await page.goto(`${url}/next/`);
-  const source = page.getByRole("row").filter({ hasText: "fixture.cram" });
-  await source.getByText(/GRCh38 · hs38.*≈ 30× mean depth/).waitFor();
+  const source = page.getByRole("row").filter({ hasText: "Example Sample" });
+  await source.getByText("1 CRAM", { exact: true }).waitFor();
+  await source.getByText("GRCh38", { exact: true }).waitFor();
+  await source.getByText("≈ 30×", { exact: true }).waitFor();
   await page.getByText("1 file can’t be used yet", { exact: true }).waitFor();
   await page.locator("aside").getByRole("button", { name: "Review fix" }).click();
   await page.getByRole("dialog").getByText("Needs index", { exact: true }).waitFor();
@@ -2593,7 +2758,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   await assertMainFits(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Control+k");
-  await page.getByRole("searchbox").fill("son");
+  await page.getByRole("dialog", { name: "Search people, files and tools" }).getByRole("searchbox").fill("son");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   const sourceCard = page.getByRole("listitem").filter({ hasText: "fixture.cram" });
@@ -2687,8 +2852,8 @@ test(
       })
     );
     await page.goto(`${url}/next/`);
-    const alice = page.locator("tbody").filter({ hasText: "Alice" });
-    await alice.getByText(kit, { exact: true }).waitFor();
+    const alice = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Alice", exact: true }) });
+    await alice.getByText("1 VCF · 1 microarray", { exact: true }).waitFor();
     const navigation = page.getByRole("navigation", { name: "WGS Extract" });
     for (const name of ["Alice", "Bob"]) {
       await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
@@ -2767,12 +2932,27 @@ test(
       })
     );
 
+    await page.goto(`${url}/next/#library`);
+    const adaSummary = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) });
+    await adaSummary.getByText("2 CRAM · 1 BAM · 2 VCF · 1 gVCF · 2 FASTQ · 1 microarray", { exact: true }).waitFor();
+    await adaSummary.getByText("GRCh38 · GRCh37", { exact: true }).waitFor();
+    await adaSummary.getByText("33.6×", { exact: true }).waitFor();
+    await adaSummary.getByText("1 file needs a fix", { exact: true }).waitFor();
+    await page
+      .getByRole("region", { name: "Not assigned", exact: true })
+      .getByText("other.bcf", { exact: true })
+      .waitFor();
+
     for (const [hash, role] of [
       ["person/ada", "listitem"],
       ["library", "row"],
     ]) {
       await page.goto(`${url}/next/#${hash}`);
-      const fileRow = (name) => page.getByRole(role).filter({ has: page.getByText(name, { exact: true }) });
+      if (hash === "library") await page.getByText("All files", { exact: true }).click();
+      const fileRow = (name) =>
+        page
+          .getByRole(hash === "library" && name === "other.bcf" ? "listitem" : role)
+          .filter({ has: page.getByText(name, { exact: true }) });
       for (const [name, status, facts] of [
         ["genotyping.txt", "Ready", /GRCh37 · 16 MB · Illumina GSA/],
         ["aligned.cram", "Ready", /GRCh38 · hs38DH · 16 MB · 33.6× mean depth/],
@@ -3106,8 +3286,8 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await page.screenshot({ path: `${reviewOutput}/person-remove-dark.png`, animations: "disabled" });
   await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
-  await page.getByRole("table").getByText("Not assigned").waitFor();
-  await page.getByRole("table").getByText("fixture.cram").waitFor();
+  const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
+  await unassignedRegion.getByText("fixture.cram").waitFor();
   assert.equal(await page.getByRole("navigation").getByRole("link", { name: "Current name" }).count(), 0);
 });
 
@@ -3116,8 +3296,8 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  await page.goto(`${url}/next/`);
-  const row = page.getByRole("table").getByText("fixture.cram");
+  await page.goto(`${url}${personPage}`);
+  const row = page.getByRole("listitem").getByText("fixture.cram");
   const openUnlist = async () => {
     await page.getByLabel("Actions for fixture.cram").click();
     await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
@@ -3146,12 +3326,12 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await page.getByRole("alert").waitFor();
   await row.waitFor({ state: "hidden" });
-  await page.reload();
+  await page.goto(`${url}/next/`);
   await page.getByText("Unlisted files (1)").click();
   await page.getByRole("button", { name: `Restore fixture.cram (${fixtureLocation})` }).click();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "Restore file", exact: true }).click();
-  await row.waitFor();
+  await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor();
 });
 
 test("#2061: Review fix shows a size only when the reference needs a download", { timeout: 45_000 }, async (t) => {
@@ -3205,7 +3385,7 @@ test("#2061: Review fix shows a size only when the reference needs a download", 
     if (status !== "installed") {
       assert.equal(
         await dialog.getByRole("link", { name: "Reference data" }).getAttribute("href"),
-        "#references?genome=hs38"
+        "#references/genomes?genome=hs38"
       );
     }
   }
@@ -3262,8 +3442,8 @@ test(
       });
     });
     await page.goto(`${url}/next/`);
-    const row = page.getByRole("row").filter({ hasText: "fixture.bam" });
-    await row.getByText("Needs index", { exact: true }).waitFor();
+    const row = page.getByRole("row").filter({ hasText: "Example Sample" });
+    await row.getByText("1 file needs a fix", { exact: true }).waitFor();
     complete.resolve();
     await row.getByText("Ready", { exact: true }).waitFor();
     assert.equal(libraryReads, 2);
@@ -3316,8 +3496,8 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
   );
   const firstSnapshot = page.waitForResponse((response) => response.url().endsWith("/v1/jobs?detail=1"));
   await page.goto(`${url}/next/`);
-  const row = page.getByRole("row").filter({ hasText: "fixture.bam" });
-  await row.getByText("Needs index", { exact: true }).waitFor();
+  const row = page.getByRole("row").filter({ hasText: "Example Sample" });
+  await row.getByText("1 file needs a fix", { exact: true }).waitFor();
   assert.deepEqual((await (await firstSnapshot).json()).jobs, []);
   indexed = true;
   await row.getByText("Ready", { exact: true }).waitFor();
@@ -3444,23 +3624,18 @@ test(
     await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
     await page.goto(`${url}/next/`);
     await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
-    await page.getByRole("table").getByText("Not assigned").waitFor();
-    assert.match(await page.locator("main").textContent(), /GRCh38 · hs38/);
+    await page.getByRole("region", { name: "Not assigned", exact: true }).waitFor();
+    const library = page.getByRole("table", { name: "Library", exact: true });
+    assert.match(await library.textContent(), /GRCh38/);
     const { people } = await (await fetch(`${url}/v1/library`)).json();
+    assert.equal(await library.locator("tbody tr").count(), people.length);
     const fixture = people
       .flatMap((person) => person.files)
       .find((file) => file.tag === "BAM" && file.kind !== file.tag && file.size_gb >= 1 && file.size_gb < 1000);
-    const row = page.getByRole("row").filter({ has: page.getByText(fixture.name, { exact: true }) });
-    assert.equal(await row.getByText("BAM", { exact: true }).count(), 1);
-    const size = new Intl.NumberFormat("en", {
-      style: "unit",
-      unit: "gigabyte",
-      maximumFractionDigits: 1,
-    }).format(fixture.size_gb);
-    assert.ok((await row.locator(".file-metadata").textContent()).includes(size));
+    assert.equal(await library.getByText(fixture.name, { exact: true }).count(), 0);
 
-    const progress = page.getByRole("progressbar", { name: /^Progress for / });
-    const measured = 'table progress[aria-label^="Progress for "][value]';
+    const progress = library.getByRole("progressbar", { name: "Job progress" });
+    const measured = 'table progress[aria-label="Job progress"][value]';
     await page.locator(measured).waitFor();
     const initial = Number(await progress.getAttribute("value"));
     await page.waitForFunction(({ previous, selector }) => Number(document.querySelector(selector)?.value) > previous, {
@@ -3474,7 +3649,7 @@ test(
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     await page.screenshot({ path: `${output}/home-dark.png`, animations: "disabled" });
 
-    await page.setViewportSize({ width: 1400, height: 650 });
+    await page.setViewportSize({ width: 1400, height: 420 });
     const main = page.getByRole("main");
     const departure = await main.evaluate((element) => {
       element.scrollTop = 150;
@@ -3486,7 +3661,7 @@ test(
     await person.focus();
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name: /gordon/i }).waitFor();
-    assert.equal(await page.getByRole("table").getByText("Not assigned").count(), 0);
+    assert.equal(await page.getByRole("region", { name: "Not assigned", exact: true }).count(), 0);
     const top = page.getByRole("banner");
     await top.getByRole("link", { name: "Library", exact: true }).click();
     await page.getByRole("heading", { name: "Library" }).waitFor();
@@ -3514,5 +3689,421 @@ test(
     await page.reload();
     await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
+  }
+);
+
+test(
+  "#2189: Library shows one summary row per person with filtering, secondary file view, and narrow cards",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const shotsDir = fileURLToPath(new URL("../../../out/2189/", import.meta.url));
+    const browserName = browser.browserType().name();
+    const makeFile = (id, name, kind, extra = {}) => ({
+      id,
+      name,
+      kind,
+      location: `/fixture/${name}`,
+      size_bytes: 1_500_000_000,
+      status: "ready",
+      readiness: { coordinate_sorted: true, index: "present" },
+      ...extra,
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          version: "fixture-2189",
+          people: [
+            {
+              id: "ada",
+              name: "Ada Lovelace",
+              relationship: "proband",
+              files: [
+                makeFile("ada-cram-1", "ada_wgs.cram", "CRAM", { build: "GRCh38", depth: 34.2 }),
+                makeFile("ada-cram-2", "ada_long.cram", "CRAM", { build: "GRCh38", depth: 18.5 }),
+                makeFile("ada-vcf", "ada_calls.vcf.gz", "VCF", { build: "GRCh38" }),
+                makeFile("ada-fq1", "ada_R1.fastq.gz", "FASTQ"),
+                makeFile("ada-fq2", "ada_R2.fastq.gz", "FASTQ"),
+                makeFile("ada-fq3", "ada_unpaired.fastq.gz", "FASTQ"),
+                makeFile("ada-kit", "ada_23andme.txt", "RAW", { build: "GRCh37", size_bytes: 20_000_000 }),
+              ],
+            },
+            {
+              id: "gordon",
+              name: "Gordon McDonald",
+              relationship: "father",
+              files: [
+                makeFile("gordon-bam", "gordon.bam", "BAM", { build: "GRCh37", depth: 29.4 }),
+                makeFile("gordon-realign", "gordon_hs38.cram", "CRAM", {
+                  build: "GRCh38",
+                  status: "being_made",
+                  job: "job-gordon-realign",
+                }),
+              ],
+            },
+            {
+              id: "helen",
+              name: "Helen McDonald",
+              relationship: "mother",
+              files: [
+                makeFile("helen-cram", "helen.cram", "CRAM", {
+                  build: "GRCh38",
+                  depth: 31.0,
+                  readiness: { coordinate_sorted: true, index: "missing" },
+                }),
+                makeFile("helen-vcf", "helen_rare.vcf.gz", "VCF", {
+                  build: "GRCh38",
+                  readiness: { index: "missing" },
+                }),
+              ],
+            },
+            {
+              id: "alex",
+              name: "Alex Moreno",
+              files: [makeFile("alex-gvcf", "alex.g.vcf.gz", "gVCF", { build: "T2T", size_bytes: 600_000_000 })],
+            },
+            {
+              id: "clara",
+              name: "Clara Chen",
+              relationship: "sister",
+              files: [
+                makeFile("clara-fq1", "clara_1.fastq.gz", "FASTQ"),
+                makeFile("clara-fq2", "clara_2.fastq.gz", "FASTQ"),
+              ],
+            },
+            {
+              id: "sam",
+              name: "Sam Patel",
+              files: [],
+            },
+          ],
+          unassigned: [
+            makeFile("u1", "incoming_mystery.vcf.gz", "VCF", {
+              build: "GRCh38",
+              selection: { root: "r1", path: "incoming_mystery.vcf.gz", file_version: "v1" },
+            }),
+          ],
+          unlisted: [makeFile("ul1", "archived_old.bam", "BAM", { build: "GRCh37" })],
+        },
+      })
+    );
+    await page.route("**/v1/disks", (route) =>
+      route.fulfill({
+        json: {
+          disks: [
+            { id: "d1", name: "Genomes", free_bytes: 420_000_000_000, reserved_bytes: 0, known_reserved_bytes: 0 },
+          ],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?detail=1*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "job-gordon-realign",
+              op: "realign",
+              status: "running",
+              created: "2026-12-06T09:00:00Z",
+              started: "2026-12-06T09:01:00Z",
+              inputs: { paths: ["/fixture/gordon.bam"] },
+              progress: { stage: "align", fraction: 0.64, fraction_scope: "job", eta_s: 900 },
+            },
+            {
+              id: "job-alex-failed",
+              op: "vcf/snp",
+              status: "failed",
+              created: "2026-12-06T08:00:00Z",
+              started: "2026-12-06T08:01:00Z",
+              finished: "2026-12-06T08:02:00Z",
+              inputs: { paths: ["/fixture/alex.g.vcf.gz"] },
+            },
+          ],
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/#library`, { waitUntil: "domcontentloaded" });
+    const library = page.getByRole("table", { name: "Library", exact: true });
+    await library.getByRole("link", { name: "Ada Lovelace", exact: true }).waitFor();
+
+    // One row per person; individual person filenames are not listed in the summary table.
+    assert.equal(await library.locator("tbody tr").count(), 6);
+    assert.equal(await library.getByText("ada_wgs.cram", { exact: true }).count(), 0);
+    assert.equal(await library.getByText("helen_rare.vcf.gz", { exact: true }).count(), 0);
+
+    const adaRow = library
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: "Ada Lovelace", exact: true }) });
+    await adaRow.getByText("2 CRAM · 1 VCF · 3 FASTQ · 1 microarray", { exact: true }).waitFor();
+    await adaRow.getByText("GRCh38 · GRCh37", { exact: true }).waitFor();
+    await adaRow.getByText("34.2×", { exact: true }).waitFor();
+    await adaRow.getByText("Ready", { exact: true }).waitFor();
+
+    const gordonRow = library
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) });
+    await gordonRow.getByRole("progressbar", { name: "Job progress" }).waitFor();
+    await gordonRow.getByText("29.4×", { exact: true }).waitFor();
+    const gordonJobStyle = await gordonRow.locator("a.job-mini").evaluate((element) => {
+      const style = globalThis.getComputedStyle(element);
+      return { minWidth: style.minWidth, flexGrow: style.flexGrow };
+    });
+    assert.deepEqual(gordonJobStyle, { minWidth: "0px", flexGrow: "1" });
+
+    const helenRow = library
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: "Helen McDonald", exact: true }) });
+    await helenRow.getByText("2 files need a fix", { exact: true }).waitFor();
+    await helenRow.getByRole("button", { name: "Fix 2 quick ones", exact: true }).waitFor();
+
+    const alexRow = library
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: "Alex Moreno", exact: true }) });
+    await alexRow.getByText("1 gVCF", { exact: true }).waitFor();
+    await alexRow.getByText("T2T CHM13", { exact: true }).waitFor();
+
+    // Unassigned, unlisted, batch analysis, quick fix, and Add files stay reachable.
+    await page
+      .getByRole("region", { name: "Not assigned", exact: true })
+      .getByText("incoming_mystery.vcf.gz", { exact: true })
+      .waitFor();
+    await page.getByText("Unlisted files (1)", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Run for several people…" }).waitFor();
+    await page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" }).waitFor();
+    await assertMainFits(page);
+
+    // Desktop screenshots (light + dark).
+    await mkdir(shotsDir, { recursive: true });
+    await page.screenshot({ path: `${shotsDir}/library-desktop-light-${browserName}.png`, animations: "disabled" });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    await page.screenshot({ path: `${shotsDir}/library-desktop-dark-${browserName}.png`, animations: "disabled" });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+
+    // Search and status filter work across person metadata and filenames.
+    const statusSelect = page.getByLabel("Show", { exact: true });
+    await statusSelect.selectOption("attention");
+    assert.equal(await library.locator("tbody tr").count(), 2);
+    await statusSelect.selectOption("running");
+    assert.equal(await library.locator("tbody tr").count(), 1);
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
+    await statusSelect.selectOption("all");
+
+    const filterInput = page.getByRole("searchbox", { name: "Filter people or files", exact: true });
+    await filterInput.fill("helen_rare");
+    assert.equal(await library.locator("tbody tr").count(), 1);
+    await library.getByRole("link", { name: "Helen McDonald", exact: true }).waitFor();
+    await filterInput.fill("no-such-person");
+    await page.getByText("No people or files match this filter.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    assert.equal(await library.locator("tbody tr").count(), 6);
+
+    // Secondary All files view shows full file rows; switching back restores one row per person.
+    await page.getByText("All files", { exact: true }).click();
+    await library.getByText("ada_wgs.cram", { exact: true }).waitFor();
+    await page.getByText("People", { exact: true }).click();
+    assert.equal(await library.locator("tbody tr").count(), 6);
+
+    // Narrow viewport (390px): person cards fit without horizontal overflow and keep 44px tap targets.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertMainFits(page);
+    const adaCardLink = library.getByRole("link", { name: "Ada Lovelace", exact: true });
+    assert.ok((await adaCardLink.boundingBox()).height >= 44, "Person card link needs a 44px tap target");
+    await page.locator(".library-toolbar").scrollIntoViewIfNeeded();
+    await page.getByRole("main").evaluate((main) => {
+      const toolbar = main.querySelector(".library-toolbar");
+      if (toolbar) main.scrollTop = Math.max(0, toolbar.offsetTop - 12);
+    });
+    await page.screenshot({ path: `${shotsDir}/library-narrow-light-${browserName}.png`, animations: "disabled" });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    await page.screenshot({ path: `${shotsDir}/library-narrow-dark-${browserName}.png`, animations: "disabled" });
+
+    // Clicking a person row opens their page with the full file list.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await adaRow.getByText("34.2×", { exact: true }).click();
+    await page.getByRole("heading", { name: "Ada Lovelace", exact: true }).waitFor();
+    await page.getByRole("listitem").getByText("ada_wgs.cram", { exact: true }).waitFor();
+  }
+);
+
+test(
+  "#2189: Library keeps running+attention badges, atomic step progress, and running file inputs in All files",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+      const realFetch = globalThis.fetch.bind(globalThis);
+      globalThis.fetch = (input, init) => {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (target.endsWith("/v1/jobs/job-gordon-realign/events")) {
+          const encoder = new globalThis.TextEncoder();
+          const body = new globalThis.ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  'id: 1\nevent: progress\ndata: {"stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
+                )
+              );
+              init?.signal?.addEventListener("abort", () => {
+                try {
+                  controller.close();
+                } catch {
+                  // Already closed.
+                }
+              });
+            },
+          });
+          return Promise.resolve(
+            new globalThis.Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
+          );
+        }
+        return realFetch(input, init);
+      };
+    });
+    const makeFile = (id, name, kind, extra = {}) => ({
+      id,
+      name,
+      kind,
+      location: `/fixture/${name}`,
+      size_bytes: 1_000_000_000,
+      status: "ready",
+      readiness: { coordinate_sorted: true, index: "present" },
+      ...extra,
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          version: "fixture-2189-edge",
+          people: [
+            {
+              id: "gordon",
+              name: "Gordon McDonald",
+              files: [
+                makeFile("gordon-bam", "gordon.bam", "BAM", { build: "GRCh37", depth: 0 }),
+                makeFile("gordon-realign", "gordon_hs38.cram", "CRAM", {
+                  build: "GRCh38",
+                  status: "being_made",
+                  job: "job-gordon-realign",
+                }),
+              ],
+            },
+            {
+              id: "ada",
+              name: "Ada Lovelace",
+              files: [makeFile("ada-bam", "ada.bam", "BAM", { build: "GRCh38", depth: 30 })],
+            },
+          ],
+          unassigned: [makeFile("u-bam", "incoming.bam", "BAM", { build: "GRCh38" })],
+          unlisted: [],
+        },
+      })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/api/next/jobs?detail=1*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "job-gordon-realign",
+              op: "realign",
+              status: "running",
+              created: "2026-12-06T09:00:00Z",
+              started: "2026-12-06T09:01:00Z",
+              inputs: { paths: ["/fixture/gordon.bam"] },
+              progress: { stage: "align", fraction: 0.5, fraction_scope: "job", eta_s: 600 },
+            },
+            {
+              id: "job-gordon-failed",
+              op: "vcf/snp",
+              status: "failed",
+              created: "2026-12-06T08:00:00Z",
+              started: "2026-12-06T08:01:00Z",
+              finished: "2026-12-06T08:02:00Z",
+              inputs: { paths: ["/fixture/gordon.bam"] },
+            },
+            {
+              id: "job-ada-cov",
+              op: "info/coverage-sample",
+              status: "running",
+              created: "2026-12-06T09:02:00Z",
+              started: "2026-12-06T09:02:10Z",
+              inputs: { paths: ["/fixture/ada.bam"] },
+            },
+            {
+              id: "job-unassigned-idx",
+              op: "bam/index",
+              status: "running",
+              created: "2026-12-06T09:03:00Z",
+              started: "2026-12-06T09:03:10Z",
+              inputs: { paths: ["/fixture/incoming.bam"] },
+            },
+          ],
+        },
+      })
+    );
+    await page.goto(`${url}/next/#library`, { waitUntil: "domcontentloaded" });
+    const library = page.getByRole("table", { name: "Library", exact: true });
+    const gordonRow = library
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) });
+    await gordonRow.waitFor();
+
+    // Depth 0 on an alignment renders as 0×, not unknown.
+    await gordonRow.getByText("0×", { exact: true }).waitFor();
+
+    // Gordon keeps both the running progress link and the failed-job attention badge/link.
+    await gordonRow.getByText("Job needs attention", { exact: true }).waitFor();
+    await gordonRow.getByRole("link", { name: /Realign Gordon McDonald/ }).waitFor();
+    await gordonRow.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+
+    // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
+    const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
+    await page.waitForFunction(
+      () => !document.querySelector('table progress[aria-label="Job progress"]')?.hasAttribute("value")
+    );
+    assert.equal(await progressBar.getAttribute("value"), null);
+    const gordonText = await gordonRow.textContent();
+    assert.doesNotMatch(gordonText ?? "", /90%/);
+    assert.doesNotMatch(gordonText ?? "", /10 min left/);
+
+    // Gordon appears in both Needs attention and Running filters.
+    const statusSelect = page.getByLabel("Show", { exact: true });
+    await statusSelect.selectOption("attention");
+    assert.equal(await library.locator("tbody tr").count(), 1);
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
+
+    // Needs attention in All files keeps Gordon's group and failed-job link, and still applies search.
+    await page.getByText("All files", { exact: true }).click();
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
+    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    const filterInput = page.getByRole("searchbox", { name: "Filter people or files", exact: true });
+    await filterInput.fill("Ada");
+    await page.getByText("No people or files match this filter.", { exact: true }).waitFor();
+    await filterInput.fill("Gordon");
+    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await filterInput.fill("");
+
+    // Running filter in All files keeps ready inputs (coverage) and unassigned running inputs.
+    await page.getByText("People", { exact: true }).click();
+    await statusSelect.selectOption("running");
+    assert.equal(await library.locator("tbody tr").count(), 2);
+    await page.getByText("All files", { exact: true }).click();
+    await library.locator("bdi.filename", { hasText: "ada.bam" }).waitFor();
+    await library.locator("bdi.filename", { hasText: "gordon.bam" }).waitFor();
+    await page
+      .getByRole("region", { name: "Not assigned", exact: true })
+      .locator("bdi.filename", { hasText: "incoming.bam" })
+      .waitFor();
   }
 );

@@ -188,6 +188,12 @@ export const settingsText = {
   get toolsNoMatches() {
     return message("next.settings.toolsNoMatches");
   },
+  get searchTools() {
+    return message("next.settings.searchTools");
+  },
+  get updateInSetup() {
+    return message("next.settings.updateInSetup");
+  },
   toolNotListed: (name: string) => message("next.settings.toolNotListed", { name }),
   get installEnvironment() {
     return message("next.settings.installEnvironment");
@@ -426,6 +432,24 @@ export const settingsText = {
   },
   get restartRoots() {
     return message("next.settings.restartRoots");
+  },
+  get rootsApplied() {
+    return message("next.settings.rootsApplied");
+  },
+  get rootsRestartFailed() {
+    return message("next.settings.rootsRestartFailed");
+  },
+  get applyRootsNow() {
+    return message("next.settings.applyRootsNow");
+  },
+  get applyRootsBusy() {
+    return message("next.settings.applyRootsBusy");
+  },
+  get allowAnotherFolder() {
+    return message("next.settings.allowAnotherFolder");
+  },
+  get allowFolderDeferred() {
+    return message("next.settings.allowFolderDeferred");
   },
   get invalidRoot() {
     return message("next.settings.invalidRoot");

@@ -2,6 +2,7 @@ import type { PendingPrerequisites } from "../../../shared/types.js";
 import { runAction, streamCommand } from "./operations-actions.js";
 import { formatLabel } from "./model.js";
 import { inSameBundle, missingPrerequisites } from "./operations-prerequisites.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 
@@ -10,12 +11,16 @@ import { state } from "./state.js";
  * is. An item installed meanwhile (by the user, or another install) is skipped rather than reinstalled.
  */
 export async function installPendingPrerequisites() {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     const pending = takePending();
     if (!pending) {
         return;
     }
     const stillMissing = await inSameBundle(() => missingPrerequisites(pending.context, pending.reference));
-    if (!stillMissing) {
+    if (!stillMissing || !isBundleTokenCurrent(bundle)) {
         return;
     }
     for (const item of stillMissing) {
@@ -26,7 +31,14 @@ export async function installPendingPrerequisites() {
             title: formatLabel(state.labels.prerequisitesInstallTitleFormat, { name: item.name }),
             command: { executable: state.manifest?.prerequisites?.command.executable ?? "", arguments: item.installArguments },
         };
-        const exitCode = await inSameBundle(() => streamCommand(installAction, pending.context, "/api/prerequisites/install/stream", { action: pending.reference, context: pending.context, id: item.id }));
+        const exitCode = await inSameBundle(() => streamCommand(
+            installAction,
+            pending.context,
+            "/api/prerequisites/install/stream",
+            { action: pending.reference, context: pending.context, id: item.id },
+            null,
+            { bundleToken: bundle },
+        ));
         if (exitCode !== 0) {
             return; // The install's terminal tab says what went wrong; the action doesn't run without its data.
         }
@@ -36,6 +48,9 @@ export async function installPendingPrerequisites() {
 
 /** The dialog's "Continue", after the user installed the data themselves: runs the action if it is there now. */
 export async function continuePendingPrerequisites() {
+    if (!isBundleTokenCurrent(captureBundleToken())) {
+        return;
+    }
     const pending = takePending();
     if (pending) {
         await runIfInstalled(pending);
@@ -43,6 +58,9 @@ export async function continuePendingPrerequisites() {
 }
 
 export function cancelPendingPrerequisites() {
+    if (!isBundleTokenCurrent(captureBundleToken())) {
+        return;
+    }
     state.pendingPrerequisites = null;
     scheduleRender();
 }

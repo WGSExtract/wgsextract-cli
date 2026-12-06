@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
@@ -129,7 +129,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await matrix.getByRole("button", { name: "Check callers" }).click();
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
-  assert.match(await setup.getAttribute("href"), /^#settings\/tools\?tool=freebayes&from=tools%2Fcall-variants/);
+  assert.match(await setup.getAttribute("href"), /^#tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor();
   await matrix.getByText("This alignment is not from Nanopore.").waitFor();
   const review = matrix.getByRole("button", { name: "Review batch" });
@@ -730,9 +730,11 @@ test(
       [768, true],
     ]) {
       await page.setViewportSize({ width, height: 900 });
-      const article = await page.locator("main article").first().boundingBox();
-      const catalog = await page.getByRole("navigation", { name: "Tool catalog" }).boundingBox();
-      const bar = await strip.boundingBox();
+      const [article, catalog, bar] = await settledBoundingBoxes(page, [
+        page.locator("main article").first(),
+        page.getByRole("navigation", { name: "Tool catalog" }),
+        strip,
+      ]);
       assert.ok(
         Math.abs(bar.x - article.x) < 1 && Math.abs(bar.width - article.width) < 1,
         `The tool strip should align to the form at ${width}px`

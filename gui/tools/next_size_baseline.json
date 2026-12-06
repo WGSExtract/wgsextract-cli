@@ -1,5 +1,5 @@
 {
-  "src/App.svelte": 992,
+  "src/App.svelte": 978,
   "src/tools/ToolForm.svelte": 1008,
-  "src/tools/recipe-data.ts": 979
+  "src/tools/recipe-data.ts": 942
 }

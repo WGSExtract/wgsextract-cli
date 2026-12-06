@@ -10,6 +10,12 @@ import type { WorkingCopyUsage } from "../working-copies.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 
+export interface HistoryRemovalRequest {
+  mode: "single" | "selected" | "all";
+  ids: string[];
+  title?: string;
+}
+
 export interface JobOutput {
   path: string;
   kind?: string;
@@ -186,7 +192,11 @@ export class JobRequestError extends Error {
 export function jobMayHaveStarted(error: unknown) {
   if (!(error instanceof JobRequestError)) return true;
   if (error.code === "job_id_in_use") return true;
-  if (error.status === 503 && ["job_server_unavailable", "busy", "stopping"].includes(error.code ?? "")) return false;
+  if (
+    error.status === 503 &&
+    ["job_server_unavailable", "job_server_restarting", "busy", "stopping"].includes(error.code ?? "")
+  )
+    return false;
   return error.status >= 500 && !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "");
 }
 
@@ -279,6 +289,22 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     },
     async cancel(id: string) {
       return send(path(id), "DELETE");
+    },
+    async removeHistoryEntry(id: string): Promise<{ removed: string[] }> {
+      const response = await desktopFetch(`/v1/job-history${path(id)}`, {
+        method: "DELETE",
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+      });
+      return desktopJson<{ removed: string[] }>(await checked(response));
+    },
+    async removeHistoryEntries(ids: readonly string[]): Promise<{ removed: string[] }> {
+      const response = await desktopFetch("/v1/job-history/remove", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+        body: JSON.stringify({ ids }),
+      });
+      return desktopJson<{ removed: string[] }>(await checked(response));
     },
     async rerun(id: string, resume: boolean, approval?: string, review = false): Promise<Job> {
       const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {

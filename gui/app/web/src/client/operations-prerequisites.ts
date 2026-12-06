@@ -1,15 +1,23 @@
 import type { ActionReference, ActionSpec, CommandContext, MissingPrerequisite } from "../../../shared/types.js";
 import { api } from "./api.js";
 import { errorMessage } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 
 /** What the action needs that isn't installed, from the bundle's prerequisite check; nothing when the check fails. */
 export async function missingPrerequisites(context: CommandContext, reference: ActionReference): Promise<MissingPrerequisite[]> {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return [];
+    }
     state.checkingPrerequisites = true;
     scheduleRender();
     try {
-        const result = await api<{ missing?: MissingPrerequisite[] }>("/api/prerequisites", { body: { action: reference, context } });
+        const result = await api<{ missing?: MissingPrerequisite[] }>("/api/prerequisites", {
+            bundleGeneration: bundle.bundleGeneration,
+            body: { action: reference, context },
+        });
         return result.missing ?? [];
     }
     catch (error) {
@@ -17,8 +25,10 @@ export async function missingPrerequisites(context: CommandContext, reference: A
         return [];
     }
     finally {
-        state.checkingPrerequisites = false;
-        scheduleRender();
+        if (isBundleTokenCurrent(bundle)) {
+            state.checkingPrerequisites = false;
+            scheduleRender();
+        }
     }
 }
 
@@ -28,8 +38,12 @@ export async function missingPrerequisites(context: CommandContext, reference: A
  */
 export async function inSameBundle<T>(step: () => Promise<T>): Promise<T | null> {
     const manifest = state.manifest;
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return null;
+    }
     const result = await step();
-    return state.manifest === manifest ? result : null;
+    return state.manifest === manifest && isBundleTokenCurrent(bundle) ? result : null;
 }
 
 /**

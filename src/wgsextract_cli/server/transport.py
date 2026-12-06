@@ -57,6 +57,7 @@ ReadinessRepair = Literal[
     "bam/sort",
     "vcf/index",
     "vcf/bgzf",
+    "vcf/sort",
     "ref/index",
     "ref/library-list",
     "ref/library",
@@ -141,6 +142,7 @@ class LibraryReadiness(TypedDict, total=False):
     variant_check_pending: bool
     plain_vcf: bool
     quick_compress: bool
+    quick_sort: bool
     possible_source_names: list[str]
     coordinate_sorted: bool
     catalog_reference: Literal["installed", "unindexed", "incomplete", "missing"]
@@ -397,6 +399,10 @@ class JobHistoryUsage(TypedDict):
     bytes: int
     min_jobs: int
     max_bytes: int
+
+
+class JobHistoryRemoved(TypedDict):
+    removed: list[str]
 
 
 class WorkingCopyView(TypedDict):

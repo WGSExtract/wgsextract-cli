@@ -10,7 +10,7 @@ export const guidedFileHref = (task: "convert" | "ancestry", person: string, fil
   `#${task}/${encodeURIComponent(person)}${file ? `/${encodeURIComponent(file)}` : ""}`;
 export const addHref = (id: string) => `#add/${encodeURIComponent(id)}`;
 export const assignHref = (id: string) => `#add/file/${encodeURIComponent(id)}`;
-export const referenceHref = (code: string) => `#references?genome=${encodeURIComponent(code)}`;
+export const referenceHref = (code: string) => `#references/genomes?genome=${encodeURIComponent(code)}`;
 export function toolFileHref(slug: string, person: Person, candidates: GenomeFile[]) {
   const query = new URLSearchParams({ person: person.id });
   if (candidates.length === 1) query.set("file", candidates[0].id);
@@ -21,6 +21,9 @@ export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
 
 export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
+export const fileUnverified = (file: GenomeFile) =>
+  (isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
+  Boolean(file.readiness?.variant_check_pending);
 
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, ({ tag, location, path, selection }) => {

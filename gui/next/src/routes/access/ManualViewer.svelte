@@ -6,15 +6,17 @@
 
   let {
     open,
+    disabled = false,
     initialLocus = "",
     backLabel,
-  }: { open: OpenViewer; initialLocus?: string; backLabel?: string } = $props();
+  }: { open: OpenViewer; disabled?: boolean; initialLocus?: string; backLabel?: string } = $props();
   let labels = $state<Record<string, string>>();
   let failed = $state(false);
   let reference = $state<FileList>();
   let tracks = $state<FileList>();
   let overlays = $state<FileList>();
   let locus = $state(untrack(() => initialLocus));
+  let expanded = $state(untrack(() => !!initialLocus));
   let assembly = $state("");
   let problem = $state("");
   const t = (key: string) => labels?.[key] ?? key;
@@ -33,7 +35,7 @@
 
   function load(event: SubmitEvent) {
     event.preventDefault();
-    if (!(event.submitter instanceof HTMLButtonElement)) return;
+    if (disabled || !(event.submitter instanceof HTMLButtonElement)) return;
     problem = "";
     try {
       const files = localViewerFiles(
@@ -60,17 +62,17 @@
 </script>
 
 {#if labels}
-  <details class="sheet manual-files" open={!!initialLocus}>
+  <details class="sheet manual-files" bind:open={expanded}>
     <summary>{accessText.viewer.choose}</summary>
     <form onsubmit={load}>
       <label>
         {t("reference")}
-        <input type="file" multiple accept=".fa,.fasta,.fna,.gz,.fai,.gzi" required bind:files={reference} />
+        <input type="file" multiple accept=".fa,.fasta,.fna,.gz,.fai,.gzi" required {disabled} bind:files={reference} />
         <small>{t("referenceHelp")}</small>
       </label>
       <label>
         {t("nextAssembly")}
-        <select bind:value={assembly}>
+        <select {disabled} bind:value={assembly}>
           <option value="">{t("nextUnknownAssembly")}</option>
           {#each ["GRCh37 / hg19", "GRCh38 / hg38", "T2T-CHM13"] as build (build)}
             <option value={build}>{build}</option>
@@ -83,13 +85,20 @@
           type="file"
           multiple
           accept=".bam,.bai,.cram,.crai,.vcf.gz,.vcf.bgz,.gvcf.gz,.gvcf.bgz,.tbi,.csi"
+          {disabled}
           bind:files={tracks}
         />
         <small>{t("tracksHelp")}</small>
       </label>
       <label>
         {t("nextOverlays")}
-        <input type="file" multiple accept=".bed,.bed.gz,.bedgraph,.bw,.bigwig,.tbi,.csi" bind:files={overlays} />
+        <input
+          type="file"
+          multiple
+          accept=".bed,.bed.gz,.bedgraph,.bw,.bigwig,.tbi,.csi"
+          {disabled}
+          bind:files={overlays}
+        />
         <small>{t("nextOverlayHelp")}</small>
       </label>
       <label>
@@ -101,10 +110,11 @@
           placeholder="chr1:101-200"
           dir="ltr"
           spellcheck="false"
+          {disabled}
           bind:value={locus}
         />
       </label>
-      <div><button class="ui-button" data-kind="primary" type="submit">{t("open")}</button></div>
+      <div><button class="ui-button" data-kind="primary" type="submit" {disabled}>{t("open")}</button></div>
       {#if problem}<p role="alert">{problem}</p>{/if}
     </form>
   </details>

@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:net";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { startPreview } from "./preview.mjs";
+import { preparePreviewCache } from "./vite-cache.mjs";
+
+const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 
 async function stopsAnswering(url) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -15,13 +22,17 @@ async function stopsAnswering(url) {
 test("a preview stops as soon as its test aborts (#2011)", { timeout: 30_000 }, async () => {
   const controller = new AbortController();
   const hooks = [];
-  const url = await startPreview({ signal: controller.signal, after: (hook) => hooks.push(hook) });
-  controller.abort();
-  assert.equal(await stopsAnswering(url), true);
-  await Promise.all(hooks.map((hook) => hook()));
+  try {
+    const url = await startPreview({ signal: controller.signal, after: (hook) => hooks.push(hook) });
+    controller.abort();
+    assert.equal(await stopsAnswering(url), true);
+  } finally {
+    controller.abort();
+    await Promise.all(hooks.map((hook) => hook()));
+  }
 });
 
-test("a preview stops when its test runner is killed (#2011)", { timeout: 30_000 }, async () => {
+test("a preview stops when its test runner is killed (#2011)", { timeout: 30_000 }, async (t) => {
   const helper = new URL("./preview.mjs", import.meta.url).href;
   const runner = spawn(
     process.execPath,
@@ -36,7 +47,213 @@ test("a preview stops when its test runner is killed (#2011)", { timeout: 30_000
     ],
     { stdio: ["ignore", "pipe", "inherit"] }
   );
-  const [chunk] = await once(runner.stdout, "data");
+  const runnerExit = once(runner, "exit");
+  t.after(async () => {
+    if (runner.exitCode === null && runner.signalCode === null) runner.kill("SIGKILL");
+    await runnerExit;
+  });
+  const outcome = await Promise.race([
+    once(runner.stdout, "data").then(([chunk]) => ({ url: chunk.toString().trim() })),
+    runnerExit.then(([code, signal]) => ({ code, signal })),
+  ]);
+  assert.ok(
+    "url" in outcome,
+    `Preview runner exited before printing URL (code=${outcome.code}, signal=${outcome.signal})`
+  );
   runner.kill("SIGKILL");
-  assert.equal(await stopsAnswering(chunk.toString().trim()), true);
+  await runnerExit;
+  assert.equal(await stopsAnswering(outcome.url), true);
 });
+
+test(
+  "a failed startPreview cleans up its preview without leaking the caller (#2133)",
+  { timeout: 30_000 },
+  async (t) => {
+    const helper = new URL("./preview.mjs", import.meta.url).href;
+    const runner = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+    import assert from "node:assert/strict";
+    import { startPreview } from ${JSON.stringify(helper)};
+    const caller = () => ({ signal: new AbortController().signal, after() {} });
+    await assert.rejects(
+      startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 1 }),
+      /Preview did not start:/
+    );
+    const nativeFetch = globalThis.fetch;
+    const nonOkStatuses = [];
+    let previewUrl = null;
+    globalThis.fetch = async (input, init) => {
+      const response = await nativeFetch(input, init);
+      if (!response.ok) {
+        nonOkStatuses.push(response.status);
+        previewUrl = new URL(String(input)).origin;
+      }
+      return response;
+    };
+    try {
+      await assert.rejects(
+        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }),
+        /Preview did not start:/
+      );
+    } finally {
+      globalThis.fetch = nativeFetch;
+    }
+    assert.ok(nonOkStatuses.length > 0, "Expected second startPreview to receive a non-OK HTTP response");
+    assert.equal(await nativeFetch(\`\${previewUrl}/v1/library\`).catch(() => null), null);
+    console.log("cleaned");
+  `,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+    let stdout = "";
+    let stderr = "";
+    runner.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    runner.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const runnerExit = once(runner, "exit");
+    t.after(async () => {
+      if (runner.exitCode === null && runner.signalCode === null) runner.kill("SIGKILL");
+      await runnerExit;
+    });
+    // Without cleanup on readiness failure, the leaked dev.mjs child keeps the runner process open until killed.
+    const [code, signal] = await runnerExit;
+    assert.equal(signal, null, stderr);
+    assert.equal(code, 0, stderr);
+    assert.equal(stdout.trim(), "cleaned");
+  }
+);
+
+test("exit hooks stop child previews before removing Vite cache run dirs (#2156)", () => {
+  const names = process.listeners("exit").map((fn) => fn.name);
+  const stopIndex = names.indexOf("stopLivePreviewsOnExit");
+  const cleanupIndex = names.indexOf("cleanupActiveCachesOnExit");
+  assert.ok(stopIndex >= 0, `Expected stopLivePreviewsOnExit listener in ${JSON.stringify(names)}`);
+  assert.ok(cleanupIndex >= 0, `Expected cleanupActiveCachesOnExit listener in ${JSON.stringify(names)}`);
+  assert.ok(
+    stopIndex < cleanupIndex,
+    `Expected stopLivePreviewsOnExit (${stopIndex}) before cleanupActiveCachesOnExit (${cleanupIndex})`
+  );
+});
+
+test(
+  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const [urlA, urlB] = await Promise.all([startPreview(t), startPreview(t)]);
+    const fetchOptimizedSvelte = async (baseUrl) => {
+      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
+      assert.equal(mainRes.status, 200);
+      const mainCode = await mainRes.text();
+      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
+      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
+      const depRes = await fetch(`${baseUrl}${match[1]}`);
+      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
+      return match[1];
+    };
+    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
+    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    assert.ok(cacheDirA && cacheDirB);
+    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
+  }
+);
+
+test(
+  "preview reuses the warmed Vite seed without re-optimizing dependencies (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const nodeModules = path.join(nextRoot, "node_modules");
+    const seedName = `.vite-test-reuse-seed-${process.pid}-${Date.now()}`;
+    const seedDir = path.join(nodeModules, seedName);
+    t.after(() => {
+      rmSync(seedDir, { recursive: true, force: true });
+    });
+
+    const clone = await preparePreviewCache(nextRoot, t.signal, { seedDir });
+    t.after(() => clone.cleanup());
+
+    const seedMetaPath = path.join(seedDir, "deps", "_metadata.json");
+    const seedSveltePath = path.join(seedDir, "_svelte_metadata.json");
+    const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
+    const runSveltePath = path.join(clone.dir, "_svelte_metadata.json");
+    const seedIno = statSync(seedMetaPath).ino;
+    const seedSvelteIno = statSync(seedSveltePath).ino;
+    const preStartRunMetaIno = statSync(runMetaPath).ino;
+    if (!clone.usedCopyFallback) {
+      assert.equal(preStartRunMetaIno, seedIno, "Hardlinked clone deps/_metadata.json must share the seed inode");
+    }
+    const seedMeta = JSON.parse(readFileSync(seedMetaPath, "utf8"));
+    const seedSvelte = JSON.parse(readFileSync(seedSveltePath, "utf8"));
+
+    const socket = createServer();
+    socket.listen(0, "127.0.0.1");
+    await once(socket, "listening");
+    const { port } = socket.address();
+    await new Promise((resolve, reject) => socket.close((error) => (error ? reject(error) : resolve())));
+
+    const child = spawn(
+      process.execPath,
+      ["scripts/dev.mjs", "--port", String(port), "--cache-dir", clone.dir, "--mock-speed", "10"],
+      { cwd: nextRoot, stdio: ["ignore", "pipe", "pipe"] }
+    );
+    let logs = "";
+    child.stdout.on("data", (chunk) => {
+      logs += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      logs += chunk;
+    });
+    const exited = once(child, "exit");
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+      await exited;
+    });
+
+    const baseUrl = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const response = await fetch(`${baseUrl}/v1/library`).catch(() => null);
+      if (response?.ok) {
+        ready = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(ready, true, `Preview did not become ready:\n${logs}`);
+
+    const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
+    assert.equal(mainRes.status, 200, logs);
+    const mainCode = await mainRes.text();
+    const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
+    assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
+    const depRes = await fetch(`${baseUrl}${match[1]}`);
+    assert.equal(depRes.status, 200, logs);
+
+    const runMeta = JSON.parse(readFileSync(runMetaPath, "utf8"));
+    const runSvelte = JSON.parse(readFileSync(runSveltePath, "utf8"));
+
+    assert.equal(
+      statSync(runMetaPath).ino,
+      preStartRunMetaIno,
+      `Preview replaced deps/_metadata.json instead of reusing the cloned seed:\n${logs}`
+    );
+    assert.notEqual(
+      statSync(runSveltePath).ino,
+      seedSvelteIno,
+      "_svelte_metadata.json must remain a separate copy, not a hardlink to the seed"
+    );
+    assert.equal(runMeta.configHash, seedMeta.configHash);
+    assert.equal(runMeta.lockfileHash, seedMeta.lockfileHash);
+    assert.equal(runMeta.hash, seedMeta.hash);
+    assert.deepEqual(runSvelte, seedSvelte);
+    assert.equal(logs.includes("Forced re-optimization"), false, `Unexpected forced re-optimization:\n${logs}`);
+    assert.equal(logs.includes("Re-optimizing dependencies"), false, `Unexpected dependency re-optimization:\n${logs}`);
+  }
+);

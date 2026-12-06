@@ -82,10 +82,11 @@ test("Datasets opens offline and still requires download consent", { timeout: 45
       },
     });
   });
-  await page.goto(`${url}/next/#references`);
+  await page.goto(`${url}/next/#references/data`);
   const browse = page.getByRole("link", { name: "Browse datasets" });
   await browse.click();
   await page.getByRole("link", { name: "Back to reference data" }).click();
+  await page.waitForURL(/#references\/data$/);
   await browse.click();
   assert.equal(offered, false);
   const testGenome = page.getByRole("region", { name: "Small test genome" });
@@ -155,11 +156,12 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
     removed = true;
     return route.fulfill({ json: { job: { id: "remove-fixture" } } });
   });
-  await page.goto(`${url}/next/#references`);
-  await page.getByText("Manage reference data", { exact: true }).click();
-  const data = page.getByRole("region", { name: "Manage reference data" });
+  await page.goto(`${url}/next/#references/data`);
+  const data = page.getByRole("table", { name: "Reference data" });
   await data.getByText(/Update available: 1\.0/).waitFor();
   await data.getByText("Needs index", { exact: true }).waitFor();
+  await data.getByRole("rowheader", { name: "VEP cache" }).getByText("116_GRCh38 · Installed").waitFor();
+  await data.getByText("Manage VEP cache", { exact: true }).click();
   await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor();
   await data.getByRole("button", { name: "Verify dbSNP common rsIDs · GRCh38" }).click();
   await data.getByText("Verified offline.", { exact: true }).waitFor();
@@ -172,6 +174,9 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
   await dialog.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }).click();
   await data.getByRole("link", { name: "View job result" }).waitFor();
   assert.equal(removed, true);
+  await page.getByRole("combobox", { name: "Show" }).selectOption("viewer");
+  await data.getByRole("row", { name: /dbSNP common rsIDs · GRCh38/ }).waitFor();
+  assert.equal(await data.getByRole("row", { name: /VEP cache/ }).count(), 0);
   await assertMainFits(page);
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/reference-data.png`, fullPage: true });
@@ -205,14 +210,8 @@ test("reference checks work on an unindexed FASTA and keep the chosen aligner", 
     requests.push([action, aligner]);
     return route.fulfill({ json: { job: { id: action } } });
   });
-  await page.goto(`${url}/next/#references`);
-  const folders = page.getByText("Reference folders", { exact: true });
-  await folders.waitFor();
-  const genomeFolder = page.getByText("/fixtures/genomes", { exact: true });
-  assert.equal(await genomeFolder.isVisible(), false);
-  await folders.click();
-  await genomeFolder.waitFor();
-  await page.getByText("Checks and indexes", { exact: true }).click();
+  await page.goto(`${url}/next/#references/genomes`);
+  await page.getByText("/fixtures/genomes", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Verify custom.fa" }).click();
   const result = page.getByRole("link", { name: "View job result" });
   await result.waitFor();
@@ -286,33 +285,24 @@ test(
     });
 
     await page.goto(`${url}/next/`);
-    await page.getByRole("link", { name: "Reference data" }).click();
-    await page.getByRole("heading", { name: "Reference data" }).waitFor();
+    await page.getByRole("link", { name: "Reference genomes" }).click();
+    await page.getByRole("heading", { name: "Reference genomes" }).waitFor();
     await page.getByRole("alert").waitFor();
     unavailable = false;
     const refresh = page.getByRole("button", { name: "Refresh" });
     await refresh.click();
-    await page.getByText("Checks and indexes", { exact: true }).click();
     await page.getByText("Configured default").waitFor();
-    await page.getByText("Offline viewer data", { exact: true }).click();
-    const viewerData = page.getByRole("region", { name: "Offline viewer data" });
-    await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
-    await viewerData.getByText("wgsextract ref cytobands --build hg38 --download", { exact: true }).waitFor();
-    assert.doesNotMatch(await viewerData.innerText(), /\/fixtures\/reference|Not installed/);
     await assertMainFits(page);
-    const catalog = page.getByRole("table", { name: "Other reference genomes" });
-    const missingGenome = catalog.getByRole("row").filter({ hasText: "hs38d1" });
+    const table = page.getByRole("table", { name: "Reference genomes" });
+    const missingGenome = table.getByRole("row").filter({ hasText: "hs38d1" });
     assert.equal(await missingGenome.count(), 1);
     await missingGenome.getByText("Unknown", { exact: true }).waitFor();
     const filename = missingGenome.getByText("hs38d1.fa.gz", { exact: true });
     assert.equal(await filename.isVisible(), false);
-    await missingGenome.locator("summary", { hasText: /^hs38d1$/ }).click();
+    await missingGenome.locator("summary", { hasText: /^Details$/ }).click();
     await filename.waitFor();
-    const genome = page.getByRole("row", { name: /^hs38 GRCh38/ });
+    const genome = table.getByRole("row", { name: /^hs38 / });
     assert.match(await genome.innerText(), /BGZF \(\.gzi\)/);
-    const clinvar = page.getByRole("listitem").filter({ hasText: "ClinVar" });
-    await clinvar.getByText("GRCh38 · Needs index", { exact: true }).waitFor();
-    await clinvar.getByText("GRCh37 · Not installed", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: /^Remove/ }).count(), 0);
 
     removalAllowed = true;
@@ -340,18 +330,29 @@ test(
     await remove.click();
     await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
     await page.getByText("GRCh37 primary assembly removed.").waitFor();
-    await page
-      .getByRole("table", { name: "Other reference genomes" })
-      .getByRole("row", { name: /GRCh37 primary assembly .*Unknown/ })
-      .waitFor();
+    await table.getByRole("row", { name: /GRCh37 primary assembly.*Not installed/ }).waitFor();
 
+    // Check Reference data page shows annotations and Offline viewer data.
+    await page.getByRole("link", { name: "Reference data" }).click();
+    await page.getByRole("heading", { name: "Reference data" }).waitFor();
+    const dataTable = page.getByRole("table", { name: "Reference data" });
+    const clinvar = dataTable.getByRole("row", { name: /ClinVar/ });
+    await clinvar.getByText("GRCh38 · Needs index", { exact: true }).waitFor();
+    await clinvar.getByText("GRCh37 · Not installed", { exact: true }).waitFor();
+    await page.getByText("Offline viewer data", { exact: true }).click();
+    const viewerData = page.getByRole("region", { name: "Offline viewer data" });
+    await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
+    await viewerData.getByText("wgsextract ref cytobands --build hg38 --download", { exact: true }).waitFor();
+    assert.doesNotMatch(await viewerData.innerText(), /\/fixtures\/reference|Not installed/);
+
+    await page.getByRole("link", { name: "Reference genomes" }).click();
+    await page.getByRole("heading", { name: "Reference genomes" }).waitFor();
     status.referenceLibrary.exists = false;
     status.genomes[0].gziIndex = false;
     removalAllowed = false;
-    await refresh.click();
+    await page.getByRole("button", { name: "Refresh" }).click();
     await page.getByText(/annotation library is unavailable/).waitFor();
-    assert.match(await genome.innerText(), /Needs index/);
-    assert.equal(await page.getByRole("heading", { name: "Extra data for annotation" }).count(), 0);
+    assert.match(await table.getByRole("row", { name: /^hs38 / }).innerText(), /Needs index/);
   }
 );
 
@@ -404,7 +405,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
       },
     });
   });
-  await page.goto(`${url}/next/#references?genome=GRCh38-`);
+  await page.goto(`${url}/next/#references/genomes?genome=GRCh38-`);
   const review = page.getByRole("button", { name: "Download… for GRCh38 primary assembly" });
   const dialog = page.getByRole("dialog", { name: "Download GRCh38 primary assembly?" });
   const allow = dialog.getByRole("button", { name: "Allow and download" });
@@ -512,34 +513,35 @@ test(
       state = "ready";
       return route.fulfill({ json: { ok: true } });
     });
-    await page.goto(`${url}/next/#references`);
+    await page.goto(`${url}/next/#references/genomes`);
     const create = page.getByRole("button", { name: "Create reference folders" });
     await page.getByText("Reference folders aren’t set up yet.").waitFor();
     assert.equal(await page.getByText(/reconnect it/).count(), 0);
     await create.click();
 
-    const needed = page.getByRole("region", { name: "Reference genomes your files need" });
-    const groupedUse = needed.getByText("Used by Reginald and Helen · 3.1 GB", { exact: true });
+    const table = page.getByRole("table", { name: "Reference genomes" });
+    const groupedUse = table.getByText("Used by Reginald and Helen", { exact: true });
     await groupedUse.click();
-    await needed.getByText("first.bam · Reginald", { exact: true }).waitFor();
-    await needed.getByText("Used by Sam · single.bam · 900 MB", { exact: true }).waitFor();
-    await needed.getByText("Needed by Alex · Nebula BAM").waitFor();
-    const buildOnly = needed.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" });
+    await table.getByText("first.bam · Reginald", { exact: true }).waitFor();
+    await table.getByText("Used by Sam · single.bam", { exact: true }).waitFor();
+    await table.getByText("Needed by Alex · Nebula BAM").waitFor();
+    const buildOnly = page.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" });
     await buildOnly.getByText("Exact reference not verified").waitFor();
     assert.match(await buildOnly.innerText(), /Alex.*GRCh38/s);
     assert.equal(await buildOnly.getByRole("button").count(), 0);
-    await needed.getByText("Partial download", { exact: true }).waitFor();
-    await needed.getByRole("button", { name: "Resume… for hs37d5" }).waitFor();
-    await needed.getByRole("button", { name: "Download 1 GB for hs38d1" }).waitFor();
+    await table.getByText("Partial download", { exact: true }).waitFor();
+    await table.getByRole("button", { name: "Resume… for hs37d5" }).waitFor();
+    await table.getByRole("button", { name: "Download 1 GB for hs38d1" }).waitFor();
     const intro = page.getByText(/4 GB of reference genomes installed\./);
     await intro.waitFor();
     assert.doesNotMatch(await intro.innerText(), /fixture-mount/);
-    const other = page.getByRole("table", { name: "Other reference genomes" });
-    await other
-      .getByRole("row", { name: /hg19 .*Early Dante|hg19 .*early Dante/ })
-      .getByText("Unknown")
-      .waitFor();
-    assert.equal(await other.getByText("hs38d1", { exact: true }).count(), 0);
+    const hg19Row = table.getByRole("row", { name: /^hg19 / });
+    await hg19Row.getByText(/early Dante/i).waitFor();
+    await hg19Row.getByText("Unknown").waitFor();
+    // Filter to needed genomes keeps only the rows used by library files.
+    await page.getByRole("combobox", { name: "Show" }).selectOption("needed");
+    assert.equal(await table.getByRole("row", { name: /^hg19 / }).count(), 0);
+    await table.getByRole("row", { name: /^hs38d1 / }).waitFor();
 
     state = "unavailable";
     await page.getByRole("button", { name: "Refresh" }).click();
@@ -643,8 +645,7 @@ test(
       row.status = "installed";
       await route.fulfill({ status: 202, json: child });
     });
-    await page.goto(`${url}/next/#references`);
-    await page.getByText("Checks and indexes", { exact: true }).click();
+    await page.goto(`${url}/next/#references/genomes`);
     await page.getByRole("button", { name: "Resume… for tiny" }).click();
     const dialog = page.getByRole("dialog", { name: "Resume this public download?" });
     await dialog.getByText(library, { exact: true }).waitFor();
@@ -668,6 +669,159 @@ test(
       await needs.getByText("Unrelated reference interruption").waitFor();
     } finally {
       finish.resolve();
+    }
+  }
+);
+
+test(
+  "#2180: sidebar links, search and inline download cancel work across the three pages",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const library = "/fixtures/reference";
+    let cancelled = false;
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: library, exists: true },
+            referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+            genomes: [{ name: "hs38.fa.gz", sizeBytes: 3_100_000_000, faiIndex: true, gziIndex: true }],
+            annotations: { clinvar: { hg38: { installed: true } } },
+            managedResources: { hg38: { "gene-map": "installed" }, hg19: { "gene-map": "installed" } },
+            ancestry: { installed: false, file: "/fixtures/reference/ancestry.npz" },
+            vepCache: { versions: [] },
+          },
+          listing: {
+            genomes: [
+              { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "installed", size_bytes: 3_100_000_000 },
+              {
+                code: "T2Tv20",
+                file: "chm13v2.0.fa.gz",
+                build: "t2t",
+                status: "missing",
+                size_bytes: 0,
+                remote_bytes: 1_000_000_000,
+              },
+            ],
+          },
+          downloadsAvailable: true,
+          removalAllowed: false,
+          resourceRemovalAllowed: false,
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: cancelled
+            ? []
+            : [
+                {
+                  id: "t2t-dl",
+                  op: "ref/library",
+                  lane: "download",
+                  status: "running",
+                  created: "2026-01-01T00:00:00Z",
+                  reference_download: { code: "T2Tv20", library },
+                  progress: { fraction: 0.4, bytes_done: 400_000_000, bytes_total: 1_000_000_000, eta_s: 30 },
+                },
+              ],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs/t2t-dl/events", (route) =>
+      route.fulfill({ contentType: "text/event-stream", body: "" })
+    );
+    await page.route("**/api/next/jobs/t2t-dl", (route) => {
+      assert.equal(route.request().method(), "DELETE");
+      cancelled = true;
+      return route.fulfill({ json: { status: "cancelled" } });
+    });
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          tools: [
+            { name: "samtools", group: "mandatory", status: "installed", version: "1.21" },
+            { name: "sniffles", group: "optional", status: "missing", environment: "pacbio", canInstall: true },
+          ],
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/#references/genomes`);
+    const nav = page.getByRole("navigation", { name: "WGS Extract" });
+    await nav.getByRole("link", { name: "Reference genomes", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Reference data", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Tools", exact: true }).waitFor();
+    assert.equal(
+      await nav.getByRole("link", { name: "Reference genomes", exact: true }).getAttribute("aria-current"),
+      "page"
+    );
+
+    const genomesTable = page.getByRole("table", { name: "Reference genomes" });
+    const t2tRow = genomesTable.getByRole("row", { name: /T2T-CHM13 v2\.0/ });
+    await t2tRow.getByRole("progressbar").waitFor();
+    await t2tRow.getByRole("button", { name: "Stop job…" }).click();
+    await page.getByRole("dialog", { name: "Stop this download?" }).getByRole("button", { name: "Stop job" }).click();
+    await t2tRow.getByRole("button", { name: /Download 1 GB for T2T-CHM13/ }).waitFor();
+    assert.equal(cancelled, true);
+
+    await page.getByRole("searchbox", { name: "Filter reference genomes" }).fill("hs38");
+    assert.equal(await genomesTable.getByRole("row", { name: /T2T-CHM13/ }).count(), 0);
+    await genomesTable.getByRole("row", { name: /^hs38/ }).waitFor();
+
+    await nav.getByRole("link", { name: "Reference data", exact: true }).click();
+    await page.getByRole("heading", { name: "Reference data", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#references/data");
+    assert.equal(
+      await nav.getByRole("link", { name: "Reference data", exact: true }).getAttribute("aria-current"),
+      "page"
+    );
+    assert.equal(
+      await nav.getByRole("link", { name: "Reference genomes", exact: true }).getAttribute("aria-current"),
+      null
+    );
+    const dataTable = page.getByRole("table", { name: "Reference data" });
+    await dataTable.getByRole("row", { name: /Ancestral Roots reference/ }).waitFor();
+    await page.getByRole("searchbox", { name: "Filter reference data" }).fill("ClinVar");
+    await dataTable.getByRole("row", { name: /ClinVar/ }).waitFor();
+    assert.equal(await dataTable.getByRole("row", { name: /Gene maps/ }).count(), 0);
+
+    await nav.getByRole("link", { name: "Tools", exact: true }).click();
+    await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#tools/programs");
+    assert.equal(await nav.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
+    await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor();
+    await assertMainFits(page);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const [hash, title] of [
+      ["references/genomes", "Reference genomes"],
+      ["references/data", "Reference data"],
+      ["tools/programs", "Tools"],
+    ]) {
+      await page.goto(`${url}/next/#${hash}`);
+      await page.getByRole("heading", { name: title, exact: true }).waitFor();
+      await page.locator(".inventory-table tbody tr").first().waitFor();
+      await assertMainFits(page);
+      const overflow = await page.evaluate(() => {
+        const doc = document.documentElement.scrollWidth - globalThis.innerWidth;
+        const scroller = document.querySelector(".table-scroll");
+        const tableOverflow = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
+        return { doc, tableOverflow };
+      });
+      assert.ok(overflow.doc <= 0, `${hash} page overflows horizontally by ${overflow.doc}px at 390px`);
+      assert.ok(
+        overflow.tableOverflow <= 0,
+        `${hash} table overflows horizontally by ${overflow.tableOverflow}px at 390px`
+      );
     }
   }
 );
