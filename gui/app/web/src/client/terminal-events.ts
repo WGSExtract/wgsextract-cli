@@ -1,6 +1,7 @@
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { requestStopJob } from "./job-controls.js";
 import { deleteCheckedJobs, setAllJobsChecked, setJobChecked } from "./jobs-list.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { activeTerminalCopyText, closeTerminalTab, openJob } from "./terminal.js";
@@ -35,11 +36,14 @@ export function bindTerminalEvents(root: HTMLElement) {
             scheduleRender();
         },
         "[data-jobs-delete]": async () => {
-            await deleteCheckedJobs();
-            scheduleRender();
+            const bundle = captureBundleToken();
+            await deleteCheckedJobs(bundle);
+            if (isBundleTokenCurrent(bundle)) scheduleRender();
         },
         "[data-terminal-copy]": async () => {
+            const bundle = captureBundleToken();
             await copyText(activeTerminalCopyText());
+            if (!isBundleTokenCurrent(bundle)) return;
             state.terminalCopyFeedback = true;
             window.clearTimeout(copyFeedbackTimer);
             copyFeedbackTimer = window.setTimeout(() => {

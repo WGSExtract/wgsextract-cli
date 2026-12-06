@@ -2,12 +2,14 @@ import type { PathPickResponse } from "../../../shared/types.js";
 import { api } from "./api.js";
 import { desktopText } from "./desktop-text.js";
 import { errorMessage } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { pathPickerDefaultPath, type PathPickerSpec } from "./path-picker-defaults.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
 
 export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknown) {
+    const bundle = captureBundleToken();
     try {
         const result = await api<PathPickResponse>("/api/path/pick", {
             method: "POST",
@@ -18,7 +20,7 @@ export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknow
                 ...(spec?.multiple ? { multiple: true } : {}),
             },
         });
-        if (result.cancelled) {
+        if (!isBundleTokenCurrent(bundle) || result.cancelled) {
             return null;
         }
         if (Array.isArray(result.paths) && result.paths.length > 0) {
@@ -27,8 +29,10 @@ export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknow
         return result.path ?? null;
     }
     catch (error) {
-        appendTerminal("error", pathPickerTitle(spec), errorMessage(error));
-        scheduleRender();
+        if (isBundleTokenCurrent(bundle)) {
+            appendTerminal("error", pathPickerTitle(spec), errorMessage(error));
+            scheduleRender();
+        }
         return null;
     }
 }

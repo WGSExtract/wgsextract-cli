@@ -51,6 +51,7 @@ const app: HTMLElement = (() => {
 })();
 let bindEventsModulePromise: Promise<typeof import("./events.js")> | null = null;
 let renderSerial = 0;
+let bootstrapSerial = 0;
 let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
@@ -90,9 +91,12 @@ if (initialDevReloadId) {
 }
 await bootstrap();
 async function bootstrap(locale?: string) {
+    const serial = ++bootstrapSerial;
     try {
         await waitForSectionSaves();
+        if (serial !== bootstrapSerial) return;
         const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
+        if (serial !== bootstrapSerial) return;
         clearActionPrecheckCache();
         clearStorageSummaryCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
@@ -172,6 +176,7 @@ async function bootstrap(locale?: string) {
         }
     }
     catch (error) {
+        if (serial !== bootstrapSerial) return;
         renderError(error);
     }
 }

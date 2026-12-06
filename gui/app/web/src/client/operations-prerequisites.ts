@@ -1,11 +1,13 @@
 import type { ActionReference, ActionSpec, CommandContext, MissingPrerequisite } from "../../../shared/types.js";
 import { api } from "./api.js";
 import { errorMessage } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 
 /** What the action needs that isn't installed, from the bundle's prerequisite check; nothing when the check fails. */
 export async function missingPrerequisites(context: CommandContext, reference: ActionReference): Promise<MissingPrerequisite[]> {
+    const bundle = captureBundleToken();
     state.checkingPrerequisites = true;
     scheduleRender();
     try {
@@ -17,8 +19,10 @@ export async function missingPrerequisites(context: CommandContext, reference: A
         return [];
     }
     finally {
-        state.checkingPrerequisites = false;
-        scheduleRender();
+        if (isBundleTokenCurrent(bundle)) {
+            state.checkingPrerequisites = false;
+            scheduleRender();
+        }
     }
 }
 
@@ -28,8 +32,9 @@ export async function missingPrerequisites(context: CommandContext, reference: A
  */
 export async function inSameBundle<T>(step: () => Promise<T>): Promise<T | null> {
     const manifest = state.manifest;
+    const bundle = captureBundleToken();
     const result = await step();
-    return state.manifest === manifest ? result : null;
+    return state.manifest === manifest && isBundleTokenCurrent(bundle) ? result : null;
 }
 
 /**

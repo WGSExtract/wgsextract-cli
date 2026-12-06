@@ -16,6 +16,12 @@ type SaveContext = {
     failedSwitches: number;
 };
 
+export type BundleToken = {
+    readonly saveContext: SaveContext;
+    readonly bundleGeneration: number;
+    readonly bundleRootPath: string;
+};
+
 function createSaveContext(): SaveContext {
     return {
         stateQueue: Promise.resolve(),
@@ -28,6 +34,43 @@ function createSaveContext(): SaveContext {
 let activeSaveContext = createSaveContext();
 let activeSwitchGate: Promise<void> | null = null;
 let suppressSaves = false;
+
+/** Captures the active bundle instance before async work so stale continuations can be discarded after a switch. */
+export function captureBundleToken(): BundleToken {
+    return {
+        saveContext: activeSaveContext,
+        bundleGeneration: state.bundleGeneration,
+        bundleRootPath: state.bundleRootPath,
+    };
+}
+
+export function isBundleTokenCurrent(token: BundleToken): boolean {
+    return (
+        !token.saveContext.invalidated &&
+        token.saveContext === activeSaveContext &&
+        state.bundleGeneration === token.bundleGeneration &&
+        state.bundleRootPath === token.bundleRootPath
+    );
+}
+
+/** Per-bundle FIFO task queue that drops stale work after a bundle switch without blocking the replacement bundle. */
+export function createBundleQueue() {
+    const queues = new WeakMap<SaveContext, Promise<void>>();
+    return (bundleToken: BundleToken, task: () => Promise<void>): Promise<void> => {
+        if (!isBundleTokenCurrent(bundleToken)) {
+            return Promise.resolve();
+        }
+        const previous = queues.get(bundleToken.saveContext) ?? Promise.resolve();
+        const run = previous.then(async () => {
+            if (!isBundleTokenCurrent(bundleToken)) {
+                return;
+            }
+            await task();
+        });
+        queues.set(bundleToken.saveContext, run.catch(() => undefined));
+        return run;
+    };
+}
 
 export type BundleSwitchGuard = {
     /** Called once `/api/bundle/load` succeeds, before resetting client state and bootstrapping the replacement bundle. */
@@ -104,15 +147,11 @@ async function waitForSwitchGate() {
     }
 }
 
-async function sendStatePatch(
-    saveContext: SaveContext,
-    bundleGeneration: number,
-    bundleRoot: string,
-    patch: Record<string, unknown>,
-) {
+async function sendStatePatch(bundleToken: BundleToken, patch: Record<string, unknown>) {
+    const { saveContext, bundleGeneration } = bundleToken;
     for (;;) {
         await waitForSwitchGate();
-        if (saveContext.invalidated || state.bundleGeneration !== bundleGeneration || state.bundleRootPath !== bundleRoot) {
+        if (!isBundleTokenCurrent(bundleToken)) {
             return;
         }
         const failedSwitchesBefore = saveContext.failedSwitches;
@@ -134,12 +173,12 @@ async function sendStatePatch(
             // switch outcome and replay in queue order if the switch fails, or discard once it commits.
             if (activeSwitchGate !== null) {
                 await waitForSwitchGate();
-                if (saveContext.invalidated || state.bundleGeneration !== bundleGeneration || state.bundleRootPath !== bundleRoot) {
+                if (!isBundleTokenCurrent(bundleToken)) {
                     return;
                 }
                 continue;
             }
-            if (!saveContext.invalidated && saveContext.failedSwitches > failedSwitchesBefore) {
+            if (!saveContext.invalidated && saveContext.failedSwitches > failedSwitchesBefore && isBundleTokenCurrent(bundleToken)) {
                 continue;
             }
             return;
@@ -147,27 +186,29 @@ async function sendStatePatch(
     }
 }
 
-export async function saveStatePatch(patch: Record<string, unknown>, bundleGeneration = state.bundleGeneration) {
-    if (suppressSaves) {
+export async function saveStatePatch(patch: Record<string, unknown>, bundleToken: BundleToken = captureBundleToken()) {
+    if (suppressSaves || !isBundleTokenCurrent(bundleToken)) {
         return;
     }
-    await sendStatePatch(activeSaveContext, bundleGeneration, state.bundleRootPath, patch);
+    await sendStatePatch(bundleToken, patch);
 }
 
 function enqueueSave(
-    saveContext: SaveContext,
+    bundleToken: BundleToken,
     queueKey: "stateQueue" | "sectionQueue",
-    bundleGeneration: number,
-    bundleRoot: string,
     patch: Record<string, unknown>,
 ) {
-    const save = saveContext[queueKey].then(() => sendStatePatch(saveContext, bundleGeneration, bundleRoot, patch));
+    const { saveContext } = bundleToken;
+    const save = saveContext[queueKey].then(() => sendStatePatch(bundleToken, patch));
     saveContext[queueKey] = save.catch(() => undefined);
     return save;
 }
 
-export async function persistBundleState(options: PersistBundleStateOptions = {}) {
-    if (suppressSaves) {
+export async function persistBundleState(
+    options: PersistBundleStateOptions = {},
+    bundleToken: BundleToken = captureBundleToken(),
+) {
+    if (suppressSaves || !isBundleTokenCurrent(bundleToken)) {
         return;
     }
     const fieldValues = { ...state.fieldValues };
@@ -193,20 +234,21 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
         webUIFont: state.webUIFont,
         uiMode: state.uiMode,
     };
-    await enqueueSave(activeSaveContext, "stateQueue", state.bundleGeneration, state.bundleRootPath, patch);
+    await enqueueSave(bundleToken, "stateQueue", patch);
 }
 
 /** Keep overlapping section clicks in order without blocking field saves. */
-export async function persistSectionExpansion(sectionExpansion: Record<string, boolean>) {
-    if (suppressSaves) {
+export async function persistSectionExpansion(
+    sectionExpansion: Record<string, boolean>,
+    bundleToken: BundleToken = captureBundleToken(),
+) {
+    if (suppressSaves || !isBundleTokenCurrent(bundleToken)) {
         return;
     }
     Object.assign(state.sectionExpansion, sectionExpansion);
     await enqueueSave(
-        activeSaveContext,
+        bundleToken,
         "sectionQueue",
-        state.bundleGeneration,
-        state.bundleRootPath,
         { sectionExpansion: { ...sectionExpansion } },
     );
 }

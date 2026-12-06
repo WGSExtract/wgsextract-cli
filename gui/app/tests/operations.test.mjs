@@ -548,6 +548,272 @@ for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "c
   });
 }
 
+test("#2187: config-bound edits straddling a bundle switch do not overwrite the replacement bundle", async (t) => {
+  resetState();
+  const makeManifest = () => ({
+    pages: [
+      {
+        id: "settings",
+        sections: [
+          {
+            controls: [
+              {
+                id: "settings",
+                kind: "configEditor",
+                label: "Settings",
+                configFile: { path: "config.toml" },
+                settings: [
+                  { id: "ref", key: "ref_path", kind: "path", field: "ref_path", value: "" },
+                  { id: "out", key: "out_dir", kind: "path", field: "out_dir", value: "" },
+                  { id: "flags", key: "flags", kind: "text", field: "flags", value: "" },
+                ],
+              },
+              { id: "ref_path", kind: "path", label: "Reference" },
+              { id: "out_dir", kind: "path", label: "Output" },
+              {
+                id: "flags",
+                kind: "checkboxGroup",
+                label: "Flags",
+                options: [{ id: "fast" }, { id: "strict" }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.manifest = makeManifest();
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.configValues = { "settings.ref": "/a/ref-0", "settings.out": "/a/out-0", "settings.flags": "" };
+  state.fieldValues = { ref_path: "/a/ref-0", out_dir: "/a/out-0" };
+
+  const { checkedOptionsChanged, loadConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const heldConfigSaves = [];
+  const heldConfigLoad = Promise.withResolvers();
+  const configLoadStarted = Promise.withResolvers();
+  const stateSaves = [];
+  let serverGeneration = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    if (url === "/api/config/save") {
+      if (body.path === "/bundle-a/config.toml") {
+        const deferred = Promise.withResolvers();
+        heldConfigSaves.push(deferred);
+        await deferred.promise;
+        return Response.json({ path: "/bundle-a/config.toml", keyCount: 1 });
+      }
+      return Response.json({ path: body.path, keyCount: 1 });
+    }
+    if (url === "/api/config/load") {
+      configLoadStarted.resolve();
+      await heldConfigLoad.promise;
+      return Response.json({ path: "/bundle-a/config.toml", values: { ref_path: "/a/loaded-ref" }, warnings: [] });
+    }
+    assert.equal(url, "/api/state/save");
+    stateSaves.push(body);
+    return Response.json({});
+  });
+
+  const settingsControl = state.manifest.pages[0].sections[0].controls[0];
+  const refControl = state.manifest.pages[0].sections[0].controls[1];
+  const outSetting = settingsControl.settings[1];
+  const flagsControl = state.manifest.pages[0].sections[0].controls[3];
+
+  // Start config-bound field edit, direct config setting edit, checkbox group edit, and config load on Bundle A.
+  const staleFieldEdit = fieldValueChanged("/a/ref-edited", refControl);
+  const staleSettingEdit = configSettingChanged("/a/out-edited", outSetting, settingsControl);
+  const staleCheckboxEdit = checkedOptionsChanged(new Set(["fast"]), flagsControl);
+  const staleConfigLoad = loadConfig(settingsControl);
+  await waitUntil(() => heldConfigSaves.length === 3);
+  await configLoadStarted.promise;
+
+  // Switch to Bundle B, which shares the same config control ID ("settings") and field IDs.
+  await loadBundleFromPicker(async () => {
+    state.manifest = makeManifest();
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.configFilePaths = { settings: "/bundle-b/config.toml" };
+    state.configValues = { "settings.ref": "/b/ref", "settings.out": "/b/out", "settings.flags": "" };
+    state.fieldValues = { ref_path: "/b/ref", out_dir: "/b/out" };
+  });
+
+  // Bundle B's checkbox edit must not block behind Bundle A's held saveConfig() in the checkbox queue.
+  const bFlagsControl = state.manifest.pages[0].sections[0].controls[3];
+  await checkedOptionsChanged(new Set(["strict"]), bFlagsControl);
+  assert.equal(stateSaves.length, 1);
+  assert.equal(stateSaves[0].bundleGeneration, 1);
+  assert.equal(stateSaves[0].state.configFilePaths.settings, "/bundle-b/config.toml");
+
+  // Release all of Bundle A's late /api/config/save and /api/config/load responses after Bundle B bootstrapped.
+  for (const deferred of heldConfigSaves) {
+    deferred.resolve();
+  }
+  heldConfigLoad.resolve();
+  await Promise.all([staleFieldEdit, staleSettingEdit, staleCheckboxEdit, staleConfigLoad]);
+
+  assert.equal(state.configFilePaths.settings, "/bundle-b/config.toml");
+  assert.equal(state.configValues["settings.ref"], "/b/ref");
+  assert.equal(state.configValues["settings.out"], "/b/out");
+  assert.equal(state.fieldValues.ref_path, "/b/ref");
+  assert.equal(state.fieldValues.out_dir, "/b/out");
+  assert.equal(stateSaves.length, 1, "stale Bundle A continuations must not enqueue /api/state/save for Bundle B");
+});
+
+test("#2187: stale path picker, multi-field selection, setup, section expansion, and job deletion continuations are discarded after bundle switch", async (t) => {
+  resetState();
+  const makeManifest = () => ({
+    setup: { steps: [{ id: "install", kind: "setupScript", label: "Install", value: "scripts/install.sh" }] },
+    pages: [
+      {
+        id: "home",
+        sections: [
+          {
+            controls: [
+              {
+                id: "settings",
+                kind: "configEditor",
+                label: "Settings",
+                configFile: { path: "config.toml" },
+                settings: [{ id: "ref", key: "ref_path", kind: "path", field: "ref_path", value: "" }],
+              },
+              { id: "ref_path", kind: "path", label: "Reference" },
+              { id: "sample", kind: "text", label: "Sample" },
+            ],
+          },
+        ],
+      },
+      { id: "target", sections: [] },
+    ],
+  });
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" };
+  state.manifest = makeManifest();
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.activePageID = "home";
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.fieldValues = { ref_path: "/a/ref", sample: "a-initial" };
+  state.savedJobHistory = [{ id: "job-a", kind: "success", title: "Old job" }];
+  state.checkedJobs = new Set(["saved:job-a"]);
+
+  const { captureBundleToken, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const { chooseLocalPath } = await import("../dist/web/src/client/path-picker.js");
+  const { deleteCheckedJobs } = await import("../dist/web/src/client/jobs-list.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const stalePickerStarted = Promise.withResolvers();
+  const releaseStalePicker = Promise.withResolvers();
+  const staleSelectionConfigStarted = Promise.withResolvers();
+  const releaseStaleSelectionConfig = Promise.withResolvers();
+  const staleSetupSettingsStarted = Promise.withResolvers();
+  const releaseStaleSetupSettings = Promise.withResolvers();
+  let serverGeneration = 0;
+  let setupStreamCalled = false;
+  const stateSaves = [];
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      if (body.kind === "bundle") {
+        return Response.json({ path: "/bundle-b" });
+      }
+      stalePickerStarted.resolve();
+      await releaseStalePicker.promise;
+      return Response.json({ path: "/bundle-a/stale-pick.bam" });
+    }
+    if (url === "/api/bundle/load") {
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    if (url === "/api/config/save") {
+      if (body.path === "/bundle-a/config.toml") {
+        staleSelectionConfigStarted.resolve();
+        await releaseStaleSelectionConfig.promise;
+      }
+      return Response.json({ path: body.path, keyCount: 1 });
+    }
+    if (url === "/api/network-settings") {
+      staleSetupSettingsStarted.resolve();
+      await releaseStaleSetupSettings.promise;
+      return setupNetworkSettings();
+    }
+    if (url === "/api/setup/stream") {
+      setupStreamCalled = true;
+      return Response.json({ error: "unexpected setup stream" }, { status: 500 });
+    }
+    assert.equal(url, "/api/state/save");
+    stateSaves.push(body);
+    return Response.json({});
+  });
+
+  const tokenA = captureBundleToken();
+
+  // Start async work on Bundle A across path picker, multi-field selection (+ queued second selection), and setup.
+  const stalePick = chooseLocalPath({ id: "bam_path", kind: "path", label: "BAM" }, "");
+  const staleSelection1 = runSetFieldsAction({ setFields: { ref_path: "/a/ref-1", sample: "a-1" }, openPage: "target" }, {});
+  const staleSelection2 = runSetFieldsAction({ setFields: { sample: "a-2" }, openPage: "target" }, {});
+  const staleSetup = runSetup();
+  await Promise.all([stalePickerStarted.promise, staleSelectionConfigStarted.promise, staleSetupSettingsStarted.promise]);
+
+  // Switch to Bundle B.
+  await loadBundleFromPicker(async () => {
+    state.manifest = makeManifest();
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.activePageID = "home";
+    state.configFilePaths = { settings: "/bundle-b/config.toml" };
+    state.fieldValues = { ref_path: "/b/ref", sample: "b-initial" };
+    state.sectionExpansion = { "home/sec": false };
+    state.savedJobHistory = [{ id: "job-b", kind: "success", title: "New job" }];
+  });
+
+  // Bundle B's own selection update must run immediately without stalling behind Bundle A's held selection save.
+  await runSetFieldsAction({ setFields: { sample: "b-updated" } }, {});
+  assert.equal(state.fieldValues.sample, "b-updated");
+  assert.equal(stateSaves.length, 2);
+  assert.ok(stateSaves.every((save) => save.bundleGeneration === 1));
+
+  // Late Bundle A section expansion and job deletion using the pre-switch token must be discarded cleanly.
+  await persistSectionExpansion({ "home/sec": true }, tokenA);
+  await deleteCheckedJobs(tokenA);
+  assert.deepEqual(state.sectionExpansion, { "home/sec": false });
+  assert.deepEqual(state.savedJobHistory.map((job) => job.id), ["job-b"]);
+
+  // Release all of Bundle A's in-flight responses and verify Bundle B stays untouched.
+  releaseStalePicker.resolve();
+  releaseStaleSelectionConfig.resolve();
+  releaseStaleSetupSettings.resolve();
+  const picked = await stalePick;
+  await Promise.all([staleSelection1, staleSelection2, staleSetup]);
+
+  assert.equal(picked, null, "stale path picker result must be discarded after bundle switch");
+  assert.equal(setupStreamCalled, false, "stale setup continuation must not start /api/setup/stream on Bundle B");
+  assert.equal(state.setupRun, null);
+  assert.equal(state.activePageID, "home");
+  assert.equal(state.fieldValues.ref_path, "/b/ref");
+  assert.equal(state.fieldValues.sample, "b-updated");
+  assert.equal(state.configFilePaths.settings, "/bundle-b/config.toml");
+  assert.equal(stateSaves.length, 2, "no stale /api/state/save may be enqueued after switching to Bundle B");
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };

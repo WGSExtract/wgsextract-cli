@@ -1,6 +1,7 @@
 import { apiStream, api } from "./api.js";
 import { errorMessage } from "./model.js";
 import { blockSetupDuringContextChange } from "./operations-setup.js";
+import { captureBundleToken, isBundleTokenCurrent, type BundleToken } from "./operations-state.js";
 import { formatLinkedMoveFolder } from "../../../shared/workspace-move-message.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -31,6 +32,12 @@ type WorkspaceMoveEvent =
 
 /** What the setting-only button does: save the new folder without moving what is in the old one. */
 let saveSettingOnly: (() => Promise<void>) | null = null;
+
+export function resetWorkspaceLocationState() {
+    state.workspaceMove = null;
+    state.workspaceLocationDraft = null;
+    saveSettingOnly = null;
+}
 
 export function bindWorkspaceLocationControls(app: HTMLElement) {
     delegateControls<"change", HTMLInputElement>(app, "change", {
@@ -64,6 +71,7 @@ export function bindWorkspaceLocationDialog(app: HTMLElement) {
 }
 
 async function chooseWorkspaceLocation() {
+    const bundle = captureBundleToken();
     const location = state.workspaceLocation;
     try {
         const result = await api<PathPickResponse>("/api/path/pick", {
@@ -74,13 +82,18 @@ async function chooseWorkspaceLocation() {
                 defaultPath: state.workspaceLocationDraft || location?.workspaceRoot || location?.defaultRoot || "",
             },
         });
+        if (!isBundleTokenCurrent(bundle)) {
+            return;
+        }
         if (!result.cancelled && result.path) {
             state.workspaceLocationDraft = result.path;
             scheduleRender();
         }
     }
     catch (error) {
-        reportFailure(errorMessage(error));
+        if (isBundleTokenCurrent(bundle)) {
+            reportFailure(errorMessage(error));
+        }
     }
 }
 
@@ -95,10 +108,20 @@ function askToMoveWorkspace(folder: string | null) {
  * Asks whether to move what is in a path setting's folder (`from`) to the one the user just picked; until they
  * answer, the setting keeps its value. `save` saves the new folder alone.
  */
-export function askToMoveSettingFolder(controlID: string, key: string, from: string, folder: string, save: () => Promise<void>) {
-    if (moveInProgress()) return;
+export function askToMoveSettingFolder(
+    controlID: string,
+    key: string,
+    from: string,
+    folder: string,
+    save: () => Promise<void>,
+    bundleToken: BundleToken = captureBundleToken(),
+) {
+    if (moveInProgress() || !isBundleTokenCurrent(bundleToken)) return;
     state.workspaceMove = { folder, setting: { controlID, key, from }, running: false, percent: 0 };
-    saveSettingOnly = save;
+    saveSettingOnly = async () => {
+        if (!isBundleTokenCurrent(bundleToken)) return;
+        await save();
+    };
     scheduleRender();
 }
 
@@ -116,6 +139,7 @@ async function moveWorkspace() {
         return;
     }
     if (move.running) return;
+    const bundle = captureBundleToken();
     move.running = true;
     scheduleRender();
     let failure: string | null = null;
@@ -124,6 +148,9 @@ async function moveWorkspace() {
     try {
         // The server can reject a busy workspace without making the modal wait behind running jobs.
         await apiStream<WorkspaceMoveEvent>("/api/workspace-location/move", body, (event) => {
+            if (!isBundleTokenCurrent(bundle)) {
+                return;
+            }
             if (event.type === "progress") {
                 move.percent = event.percent;
                 scheduleRender();
@@ -137,6 +164,9 @@ async function moveWorkspace() {
                 move.remainingSource = event.remainingSource;
             }
         }, { label: "Workspace move", useReservedConnection: true });
+        if (!isBundleTokenCurrent(bundle)) {
+            return;
+        }
         // Everything the page holds (paths, settings, setup status) came from the old location.
         if (move.remainingSource) {
             move.running = false;
@@ -146,6 +176,9 @@ async function moveWorkspace() {
         }
     }
     catch (error) {
+        if (!isBundleTokenCurrent(bundle)) {
+            return;
+        }
         state.workspaceMove = null;
         saveSettingOnly = null;
         reportFailure(errorMessage(failure ?? error));

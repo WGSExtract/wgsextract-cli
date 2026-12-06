@@ -6,7 +6,7 @@ import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { runningJobControls } from "./job-controls.js";
 import { clearDataSourceCache, clearFileStateCache, cancelSetup, openBundleWorkspace, persistBundleState, retryActionPrecheck, retryDataSource, runSetup } from "./operations.js";
 import { currentSetupContextRevision } from "./operations-setup.js";
-import { persistSectionExpansion } from "./operations-state.js";
+import { captureBundleToken, isBundleTokenCurrent, persistSectionExpansion, type BundleToken } from "./operations-state.js";
 import { clearSelection } from "./field-selection.js";
 import { scheduleRender } from "./rerender.js";
 import { confirmSetupProblemReport } from "./setup-report.js";
@@ -30,12 +30,13 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         "[data-cancel-setup]": () => { cancelSetup(); },
         "[data-report-setup-problem]": () => { confirmSetupProblemReport(); },
         "[data-setup-global-start], [data-setup-prompt-run]": async () => {
+            const bundle = captureBundleToken();
             const setupContext = currentSetupContextRevision();
             state.setupPromptVisible = false;
             state.setupPromptDismissed = true;
             state.activePageID = setupPageID();
-            await persistAndRender();
-            if (setupContext === currentSetupContextRevision()) await runSetup();
+            await persistAndRender(bundle);
+            if (isBundleTokenCurrent(bundle) && setupContext === currentSetupContextRevision()) await runSetup();
         },
         "[data-setup-prompt-dismiss]": dismissSetupPrompt,
         "[data-open-bundle-workspace]": () => openBundleWorkspace(),
@@ -51,10 +52,11 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             scheduleRender();
         },
         "[data-section-toggle]": async (button) => {
+            const bundle = captureBundleToken();
             const key = requiredDataset(button, "sectionToggle");
             button.focus({ preventScroll: true });
             if (state.uiMode === "advanced") {
-                const save = persistSectionExpansion({ [key]: button.getAttribute("aria-expanded") !== "true" });
+                const save = persistSectionExpansion({ [key]: button.getAttribute("aria-expanded") !== "true" }, bundle);
                 scheduleRender();
                 await save;
             } else {
@@ -63,9 +65,10 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             }
         },
         "[data-expand-all-sections]": async () => {
+            const bundle = captureBundleToken();
             const expanded = Object.fromEntries([...root.querySelectorAll<HTMLElement>("[data-section-toggle]")]
                 .map((button) => [requiredDataset(button, "sectionToggle"), true]));
-            const save = persistSectionExpansion(expanded);
+            const save = persistSectionExpansion(expanded, bundle);
             scheduleRender();
             await save;
         },
@@ -100,11 +103,13 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             }
         },
         "[data-locale-picker]": async (picker) => {
+            const bundle = captureBundleToken();
             clearDataSourceCache();
             const useSystemDefault = picker.value === "__system__";
             state.localizationCode = useSystemDefault ? "" : picker.value;
             state.usingSystemDefaultLocale = useSystemDefault;
-            await persistBundleState();
+            await persistBundleState({}, bundle);
+            if (!isBundleTokenCurrent(bundle)) return;
             await bootstrap(useSystemDefault ? undefined : picker.value);
         },
         "[data-icon-set-picker]": async (picker) => {
@@ -172,7 +177,7 @@ async function selectUIMode(value: string) {
 }
 
 /** Redraws immediately so navigation and mode changes do not stall behind disk writes. */
-async function persistAndRender() {
+async function persistAndRender(bundleToken: BundleToken = captureBundleToken()) {
     scheduleRender();
-    await persistBundleState();
+    await persistBundleState({}, bundleToken);
 }

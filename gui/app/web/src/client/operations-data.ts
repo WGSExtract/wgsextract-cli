@@ -1,6 +1,7 @@
 import { applyDataSourcePayload, checkedOptionsForContext, hydrateRows, splitPathList } from "../../../shared/rendering.js";
 import { api, ApiResponseError } from "./api.js";
 import { controlWithID, errorMessage } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import type { ActionReference, ActionSpec, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult, StorageSummaryResponse } from "../../../shared/types.js";
@@ -50,20 +51,22 @@ export function ensureStorageSummary(key: string, onSettled?: () => void) {
     state.storageSummaryKey = key;
     state.loadingStorageSummary = true;
     const generation = storageSummaryGeneration;
+    const bundle = captureBundleToken();
+    const current = () => isBundleTokenCurrent(bundle) && generation === storageSummaryGeneration && state.storageSummaryKey === key;
     api<StorageSummaryResponse>("/api/storage/summary", { method: "POST", body: {} })
         .then((summary) => {
-            if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
+            if (current()) {
                 state.storageSummary = summary;
                 failedStorageSummaryKey = "";
             }
         })
         .catch(() => {
-            if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
+            if (current()) {
                 failedStorageSummaryKey = key;
             }
         })
         .finally(() => {
-            if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
+            if (current()) {
                 state.loadingStorageSummary = false;
                 onSettled?.();
             }
@@ -115,7 +118,8 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     state.loadingDataSources.add(key);
     const generation = dataSourceGeneration;
     const keyGeneration = keyGenerations.get(key) ?? 0;
-    const current = () => generation === dataSourceGeneration && keyGeneration === (keyGenerations.get(key) ?? 0);
+    const bundle = captureBundleToken();
+    const current = () => isBundleTokenCurrent(bundle) && generation === dataSourceGeneration && keyGeneration === (keyGenerations.get(key) ?? 0);
     api<DataSourcePayload>("/api/datasource", { method: "POST", body: { source, context } })
         .then((payload) => {
         if (!current()
@@ -189,6 +193,7 @@ export function ensureActionPrecheck(key: string, reference: ActionReference, co
         return state.actionPrechecks.get(key) ?? null;
     }
     const request = new AbortController();
+    const bundle = captureBundleToken();
     pendingPrechecks.set(key, request);
     state.loadingActionPrechecks.add(key);
     api<PrecheckResult>("/api/precheck", {
@@ -197,13 +202,13 @@ export function ensureActionPrecheck(key: string, reference: ActionReference, co
         signal: request.signal,
     })
         .then((result) => {
-        if (!request.signal.aborted) state.actionPrechecks.set(key, result);
+        if (!request.signal.aborted && isBundleTokenCurrent(bundle)) state.actionPrechecks.set(key, result);
     })
         .catch((error) => {
-        if (!request.signal.aborted) state.actionPrecheckErrors.set(key, errorMessage(error));
+        if (!request.signal.aborted && isBundleTokenCurrent(bundle)) state.actionPrecheckErrors.set(key, errorMessage(error));
     })
         .finally(() => {
-        if (request.signal.aborted) return;
+        if (request.signal.aborted || !isBundleTokenCurrent(bundle)) return;
         pendingPrechecks.delete(key);
         state.loadingActionPrechecks.delete(key);
         scheduleRender();
@@ -237,23 +242,25 @@ function ensureFileState(key: string, context: CommandContext) {
         return;
     }
     const generation = fileStateGeneration;
+    const bundle = captureBundleToken();
+    const current = () => isBundleTokenCurrent(bundle) && generation === fileStateGeneration;
     state.loadingFileStates.add(key);
     api<FileStateResponse>("/api/file-state", { method: "POST", body: { context } })
         .then((result) => {
-        if (generation !== fileStateGeneration) {
+        if (!current()) {
             return;
         }
         state.fileStateValues.set(key, result.values ?? {});
     })
         .catch((error) => {
-        if (generation !== fileStateGeneration) {
+        if (!current()) {
             return;
         }
         console.warn(`Could not resolve file state: ${errorMessage(error)}`);
         state.fileStateValues.set(key, {});
     })
         .finally(() => {
-        if (generation !== fileStateGeneration) {
+        if (!current()) {
             return;
         }
         state.loadingFileStates.delete(key);

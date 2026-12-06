@@ -1,7 +1,7 @@
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { renderStopJob } from "./job-controls.js";
 import { formatLabel } from "./model.js";
-import { saveStatePatch } from "./operations-state.js";
+import { captureBundleToken, isBundleTokenCurrent, saveStatePatch, type BundleToken } from "./operations-state.js";
 import { state } from "./state.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import type { JobSummary } from "../../../shared/job-history.js";
@@ -111,7 +111,10 @@ export function setJobChecked(key: string, checked: boolean) {
  * Delete: takes the checked jobs off the list, this session's (and their tabs) and Run history's, the saved
  * entry of a run from this session too. Output files and result cards on disk are left as they are.
  */
-export async function deleteCheckedJobs() {
+export async function deleteCheckedJobs(bundleToken: BundleToken = captureBundleToken()) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return;
+    }
     const checked = state.checkedJobs;
     const live = state.jobHistory.filter((job) => deletable(job) && checked.has(jobKey(job)));
     const liveIDs = new Set(live.map((job) => job.id));
@@ -126,7 +129,7 @@ export async function deleteCheckedJobs() {
     state.savedJobHistory = state.savedJobHistory.filter((job) => !savedIDs.includes(job.id));
     state.checkedJobs = new Set();
     if (savedIDs.length) {
-        await saveStatePatch({ removedJobIDs: savedIDs });
+        await saveStatePatch({ removedJobIDs: savedIDs }, bundleToken);
     }
 }
 

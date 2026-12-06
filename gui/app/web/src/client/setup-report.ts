@@ -2,6 +2,7 @@ import { setupStepsForPlatform } from "../../../shared/setup-platforms.js";
 import { api } from "./api.js";
 import { desktopText } from "./desktop-text.js";
 import { errorMessage } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
@@ -37,16 +38,19 @@ export function setupProblem() {
 
 export function confirmSetupProblemReport() {
     if (state.pendingConfirmation || !canReportSetupProblem()) return;
+    const bundle = captureBundleToken();
     state.pendingConfirmation = {
         title: desktopText("desktop.setupReport.confirmTitle"),
         message: desktopText("desktop.setupReport.confirmMessage"),
         confirmButtonTitle: desktopText("desktop.setupReport.confirmButton"),
         input: "",
         onConfirm: async () => {
+            if (!isBundleTokenCurrent(bundle)) return;
             const title = desktopText("desktop.setupReport.title");
             try {
                 await api("/api/setup/report-problem", { body: setupProblem() });
             } catch (error) {
+                if (!isBundleTokenCurrent(bundle)) return;
                 state.activeTerminalID = appendTerminal("error", title, errorMessage(error));
                 scheduleRender();
             }

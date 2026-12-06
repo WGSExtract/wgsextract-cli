@@ -11,6 +11,7 @@ import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal, resetTerminalEntries } from "./terminal.js";
+import { resetWorkspaceLocationState } from "./workspace-location.js";
 
 /** Reloads the manifest and re-renders, optionally for another locale. */
 export type Bootstrap = (locale?: string) => Promise<void>;
@@ -77,6 +78,7 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
 function resetBundleClientState() {
     state.activePageID = "";
     state.autoExpandedSections.clear();
+    state.toggledSections.clear();
     clearDataSourceCache();
     clearFileStateCache();
     clearActionPrecheckCache();
@@ -88,6 +90,8 @@ function resetBundleClientState() {
     state.aboutDialogVisible = false;
     state.pendingConfirmation = null;
     state.pendingPrerequisites = null;
+    state.checkingPrerequisites = false;
     state.pendingAlreadyRun = null;
+    resetWorkspaceLocationState();
     resetTerminalEntries();
 }

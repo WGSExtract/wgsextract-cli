@@ -2,6 +2,7 @@ import type { ResultDocument } from "../../../shared/result-document.js";
 import { viewerRowProblem, viewerRowTables, type ViewerRow, type ViewerRowKind, type ViewerRowTable } from "../../../shared/viewer-rows.js";
 import { api } from "./api.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 
@@ -60,13 +61,14 @@ function trackStatus(document: ResultDocument, track: string): TrackStatus {
         return known;
     }
     const pending = statuses;
+    const bundle = captureBundleToken();
     pending.set(track, "checking");
     void api<{ tracks: Record<string, TrackStatus> }>("/api/viewer/check", { body: { paths: [track] } })
         .then((result) => result.tracks[track] ?? { problem: "libraryUnavailable" })
         .catch((): TrackStatus => ({ problem: "libraryUnavailable" }))
         .then((status) => {
             pending.set(track, status);
-            scheduleRender();
+            if (isBundleTokenCurrent(bundle)) scheduleRender();
         });
     return "checking";
 }
