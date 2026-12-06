@@ -3115,6 +3115,12 @@
 "next.library.summary.person" = "Pessoa"  # i18n-source-hash:8c41ae88
 "next.library.summary.search" = "Filtrar pessoas ou arquivos"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Visualização da biblioteca"  # i18n-source-hash:58c2a275
+"next.lineage.links.group" = "Links externos para %{haplogroup}"  # i18n-source-hash:c1cb6776
+"next.lineage.links.hras" = "Onde é encontrado (HRAS)"  # i18n-source-hash:8ced17de
+"next.lineage.links.hrasTitle" = "Abre hras.yseq.net com o haplogrupo %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.yfull" = "Abrir no YFull"  # i18n-source-hash:6988f1b7
+"next.lineage.links.yfullMtTitle" = "Abre www.yfull.com (MTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:fd5b20bb
+"next.lineage.links.yfullYTitle" = "Abre www.yfull.com (YTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:f5fc5488
 "next.personTasks.dfasta" = "Gerar dFASTA"  # i18n-source-hash:ac8dd6b5
 "next.personTasks.dfastaNote" = "FASTA consenso diploide (.dfna.gz)"  # i18n-source-hash:c082edc3
 "next.personTasks.yfull" = "Envio para YFull"  # i18n-source-hash:a16b4cdb
@@ -4414,6 +4420,7 @@
 "next.ui.jobs.jobResult.open-saved-tool-result" = "Abrir o resultado da ferramenta salva"  # i18n-source-hash:fe7dd547
 "next.ui.jobs.jobResult.reported-steps" = "Passos comunicados"  # i18n-source-hash:b39e90e5
 "next.ui.jobs.jobResult.results-appear-here-when-the-job" = "Os resultados aparecem aqui quando o trabalho termina."  # i18n-source-hash:5414d4e5
+"next.ui.jobs.jobResult.saved-mt-haplogroup" = "Haplogrupo de mtDNA salvo"  # i18n-source-hash:93ab8ce5
 "next.ui.jobs.jobResult.saved-y-haplogroup" = "Haplogroup Y Gravado"  # i18n-source-hash:31cb28f9
 "next.ui.jobs.jobResult.see-below-which-format-each-file" = "Veja abaixo qual formato cada arquivo usa e onde ele pode ser usado."  # i18n-source-hash:2baf0506
 "next.ui.jobs.jobsPage.and-confirm-if-you-want-it" = "e confirmar se queres que pare."  # i18n-source-hash:2003aafd

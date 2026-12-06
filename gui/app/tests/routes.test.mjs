@@ -2215,6 +2215,41 @@ test("#2204: About project repository link opens only after network consent and 
   assert.deepEqual(opened, [url]);
 });
 
+test("#2171: lineage YFull and HRAS links open only after consent and reject tampered URLs", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const validUrls = [
+    "https://www.yfull.com/tree/J-ZS241/",
+    "https://hras.yseq.net/?dna_type=y&hg=J-ZS241",
+    "https://www.yfull.com/mtree/H1a%2B152/",
+    "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
+  ];
+  assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url: validUrls[0] } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: validUrls[1] } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  for (const invalid of [
+    "https://www.yfull.com/tree/J-ZS241/?sample=private",
+    "https://hras.yseq.net/?dna_type=y&hg=J-ZS241&sample=private",
+    "https://hras.yseq.net/?dna_type=y&hg=NA",
+    "https://hras.yseq.net/?dna_type=other&hg=J-ZS241",
+  ]) {
+    assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url: invalid } })).status, 400);
+    assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: invalid } })).status, 400);
+  }
+  assert.deepEqual(opened, []);
+  for (const url of validUrls) {
+    assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url } })).status, 200);
+    const linkResp = await apiFetch(baseURL, "/api/next/docs/link", { body: { url } });
+    assert.equal(linkResp.status, 200);
+    assert.deepEqual(await linkResp.json(), { href: url });
+  }
+  assert.deepEqual(opened, validUrls);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url: validUrls[0] } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: validUrls[1] } })).status, 403);
+  assert.deepEqual(opened, validUrls);
+});
+
 test("#2204: /api/next/settings returns local app, bundle and installed CLI versions without starting the CLI", async (t) => {
   const manifest = testManifest();
   manifest.id = "wgs-extract";

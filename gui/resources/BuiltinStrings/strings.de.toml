@@ -3115,6 +3115,12 @@
 "next.library.summary.person" = "Person"  # i18n-ignore
 "next.library.summary.search" = "Personen oder Dateien filtern"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Bibliotheksansicht"  # i18n-source-hash:58c2a275
+"next.lineage.links.group" = "Externe Links für %{haplogroup}"  # i18n-source-hash:c1cb6776
+"next.lineage.links.hras" = "Verbreitungskarte (HRAS)"  # i18n-source-hash:8ced17de
+"next.lineage.links.hrasTitle" = "Öffnet hras.yseq.net mit Haplogruppe %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.yfull" = "Auf YFull öffnen"  # i18n-source-hash:6988f1b7
+"next.lineage.links.yfullMtTitle" = "Öffnet www.yfull.com (MTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:fd5b20bb
+"next.lineage.links.yfullYTitle" = "Öffnet www.yfull.com (YTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:f5fc5488
 "next.personTasks.dfasta" = "dFASTA erzeugen"  # i18n-source-hash:ac8dd6b5
 "next.personTasks.dfastaNote" = "Diploide Konsensus-FASTA (.dfna.gz)"  # i18n-source-hash:c082edc3
 "next.personTasks.yfull" = "YFull-Upload"  # i18n-source-hash:a16b4cdb
@@ -4414,6 +4420,7 @@
 "next.ui.jobs.jobResult.open-saved-tool-result" = "Offenes gespeichertes Werkzeugergebnis"  # i18n-source-hash:fe7dd547
 "next.ui.jobs.jobResult.reported-steps" = "Gemeldete Schritte"  # i18n-source-hash:b39e90e5
 "next.ui.jobs.jobResult.results-appear-here-when-the-job" = "Die Ergebnisse erscheinen hier, wenn der Job beendet ist."  # i18n-source-hash:5414d4e5
+"next.ui.jobs.jobResult.saved-mt-haplogroup" = "Gespeicherte mtDNA-Haplogruppe"  # i18n-source-hash:93ab8ce5
 "next.ui.jobs.jobResult.saved-y-haplogroup" = "Gerettete Y Haplogruppe"  # i18n-source-hash:31cb28f9
 "next.ui.jobs.jobResult.see-below-which-format-each-file" = "Sehen Sie unten, welches Format jede Datei verwendet und wo sie verwendet werden kann."  # i18n-source-hash:2baf0506
 "next.ui.jobs.jobsPage.and-confirm-if-you-want-it" = "und bestätige, ob du willst, dass es aufhört."  # i18n-source-hash:2003aafd

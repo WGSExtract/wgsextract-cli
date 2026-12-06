@@ -584,3 +584,174 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
   await page.goto(`${url}/next/#tools/y-haplogroup?person=other&file=discordant`);
   await page.getByText("Y-DNA analysis is unavailable", { exact: true }).waitFor();
 });
+
+test(
+  "#2171: Y and mtDNA results show user-clicked YFull and HRAS links with encoded haplogroups and no background fetch",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage();
+    const opened = [];
+    const unexpectedExternal = [];
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    page.on("request", (request) => {
+      const target = request.url();
+      if (target.includes("yfull.com") || target.includes("hras.yseq.net")) unexpectedExternal.push(target);
+    });
+    await page.route("**/api/docs/open", async (route) => {
+      const payload = route.request().postDataJSON();
+      opened.push(payload?.url);
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          people: [
+            {
+              id: "reginald",
+              name: "Reginald",
+              files: [
+                {
+                  id: "genome",
+                  location: "/data/reginald.cram",
+                  name: "reginald.cram",
+                  kind: "CRAM",
+                  size_bytes: 500,
+                  status: "ready",
+                },
+                {
+                  id: "empty",
+                  location: "/data/empty.cram",
+                  name: "empty.cram",
+                  kind: "CRAM",
+                  size_bytes: 500,
+                  status: "ready",
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    const jobsById = {
+      "y-res": {
+        id: "y-res",
+        op: "lineage/y-haplogroup",
+        status: "succeeded",
+        result: { metrics: { haplogroup: "R1b1", haplogroup_marker: "M-leaf", qc_score: 1 } },
+      },
+      "y-fallback": {
+        id: "y-fallback",
+        op: "lineage/y-haplogroup",
+        status: "succeeded",
+        result: { metrics: { haplogroup: "J-ZS241", haplogroup_marker: "NA", qc_score: 1 } },
+      },
+      "mt-res": {
+        id: "mt-res",
+        op: "lineage/mt-haplogroup",
+        status: "succeeded",
+        result: { metrics: { haplogroup: "H1a+152", haplogroup_quality: 0.99 } },
+      },
+      "unknown-res": {
+        id: "unknown-res",
+        op: "lineage/y-haplogroup",
+        status: "succeeded",
+        result: { metrics: { haplogroup: "Unknown" } },
+      },
+    };
+    await page.route("**/v1/jobs?source=*", (route) => {
+      const source = new URL(route.request().url()).searchParams.get("source");
+      const jobs =
+        source === "/data/reginald.cram"
+          ? [
+              { id: "y-res", op: "lineage/y-haplogroup", status: "succeeded" },
+              { id: "mt-res", op: "lineage/mt-haplogroup", status: "succeeded" },
+            ]
+          : [{ id: "unknown-res", op: "lineage/y-haplogroup", status: "succeeded" }];
+      return route.fulfill({ json: { jobs } });
+    });
+    await page.route(/\/v1\/jobs\/(y-res|y-fallback|mt-res|unknown-res)$/, (route) => {
+      const id = route.request().url().split("/").at(-1);
+      return route.fulfill({ json: jobsById[id] });
+    });
+    await page.route(/\/api\/next\/jobs\/(y-res|y-fallback|mt-res|unknown-res)\?connect=1$/, (route) => {
+      const id = route.request().url().split("/").at(-1).split("?")[0];
+      return route.fulfill({ json: jobsById[id] });
+    });
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+
+    async function assertDisclosure(button, expected) {
+      assert.equal(await button.getAttribute("title"), expected);
+      const describedBy = await button.getAttribute("aria-describedby");
+      assert.ok(describedBy, "expected aria-describedby disclosure on external link button");
+      const descriptionText = await page.evaluate(
+        (id) => document.getElementById(id)?.textContent?.trim() ?? "",
+        describedBy
+      );
+      assert.equal(descriptionText, expected);
+    }
+
+    // Guided Ancestry view displays long-form Y haplogroup (R1b1) while links prefer
+    // the terminal marker (M-leaf), disclose destination + data before click, and fetch nothing until clicked.
+    await page.goto(`${url}/next/#ancestry/reginald/genome`);
+    await page.getByText("R1b1", { exact: true }).waitFor();
+    const yGroup = page.getByRole("group", { name: "External links for M-leaf" });
+    const mtGroup = page.getByRole("group", { name: "External links for H1a+152" });
+    const yYfull = yGroup.getByRole("button", { name: "Open on YFull" });
+    const yHras = yGroup.getByRole("button", { name: "Where it’s found (HRAS)" });
+    const mtYfull = mtGroup.getByRole("button", { name: "Open on YFull" });
+    const mtHras = mtGroup.getByRole("button", { name: "Where it’s found (HRAS)" });
+    await yYfull.waitFor();
+    await mtHras.waitFor();
+    await assertDisclosure(yYfull, "Opens www.yfull.com (YTree) with haplogroup M-leaf");
+    await assertDisclosure(yHras, "Opens hras.yseq.net with haplogroup M-leaf");
+    await assertDisclosure(mtYfull, "Opens www.yfull.com (MTree) with haplogroup H1a+152");
+    await assertDisclosure(mtHras, "Opens hras.yseq.net with haplogroup H1a+152");
+    assert.deepEqual(opened, []);
+    assert.deepEqual(unexpectedExternal, []);
+
+    await yYfull.click();
+    await yHras.click();
+    await mtYfull.click();
+    await mtHras.click();
+    assert.deepEqual(opened, [
+      "https://www.yfull.com/tree/M-leaf/",
+      "https://hras.yseq.net/?dna_type=y&hg=M-leaf",
+      "https://www.yfull.com/mtree/H1a%2B152/",
+      "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
+    ]);
+
+    // Unknown/missing haplogroups render no external links.
+    await page.goto(`${url}/next/#ancestry/reginald/empty`);
+    await page.getByRole("heading", { name: /Paternal line/ }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Open on YFull" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Where it’s found (HRAS)" }).count(), 0);
+
+    // Job result page for Y without a valid marker falls back to metrics.haplogroup.
+    opened.length = 0;
+    await page.goto(`${url}/next/#jobs/y-fallback`);
+    const ySaved = page.getByRole("region", { name: "Saved Y haplogroup" });
+    await ySaved.getByText("J-ZS241", { exact: true }).waitFor();
+    const yFallbackHras = ySaved.getByRole("button", { name: "Where it’s found (HRAS)" });
+    await assertDisclosure(yFallbackHras, "Opens hras.yseq.net with haplogroup J-ZS241");
+    await ySaved.getByRole("button", { name: "Open on YFull" }).click();
+    await yFallbackHras.click();
+    assert.deepEqual(opened, ["https://www.yfull.com/tree/J-ZS241/", "https://hras.yseq.net/?dna_type=y&hg=J-ZS241"]);
+
+    // Job result page for mtDNA also shows the user-clicked links.
+    opened.length = 0;
+    await page.goto(`${url}/next/#jobs/mt-res`);
+    const mtSaved = page.getByRole("region", { name: "Saved mtDNA haplogroup" });
+    await mtSaved.getByText("H1a+152", { exact: true }).waitFor();
+    await mtSaved.getByRole("button", { name: "Open on YFull" }).click();
+    await mtSaved.getByRole("button", { name: "Where it’s found (HRAS)" }).click();
+    assert.deepEqual(opened, [
+      "https://www.yfull.com/mtree/H1a%2B152/",
+      "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
+    ]);
+    assert.deepEqual(unexpectedExternal, []);
+  }
+);

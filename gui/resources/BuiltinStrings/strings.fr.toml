@@ -3115,6 +3115,12 @@
 "next.library.summary.person" = "Personne"  # i18n-source-hash:8c41ae88
 "next.library.summary.search" = "Filtrer personnes ou fichiers"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Vue de la bibliothèque"  # i18n-source-hash:58c2a275
+"next.lineage.links.group" = "Liens externes pour %{haplogroup}"  # i18n-source-hash:c1cb6776
+"next.lineage.links.hras" = "Où il se trouve (HRAS)"  # i18n-source-hash:8ced17de
+"next.lineage.links.hrasTitle" = "Ouvre hras.yseq.net avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.yfull" = "Ouvrir sur YFull"  # i18n-source-hash:6988f1b7
+"next.lineage.links.yfullMtTitle" = "Ouvre www.yfull.com (MTree) avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:fd5b20bb
+"next.lineage.links.yfullYTitle" = "Ouvre www.yfull.com (YTree) avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:f5fc5488
 "next.personTasks.dfasta" = "Générer un dFASTA"  # i18n-source-hash:ac8dd6b5
 "next.personTasks.dfastaNote" = "FASTA consensus diploïde (.dfna.gz)"  # i18n-source-hash:c082edc3
 "next.personTasks.yfull" = "Téléversement YFull"  # i18n-source-hash:a16b4cdb
@@ -4414,6 +4420,7 @@
 "next.ui.jobs.jobResult.open-saved-tool-result" = "Ouvrir le résultat de l'outil enregistré"  # i18n-source-hash:fe7dd547
 "next.ui.jobs.jobResult.reported-steps" = "Étapes signalées"  # i18n-source-hash:b39e90e5
 "next.ui.jobs.jobResult.results-appear-here-when-the-job" = "Les résultats apparaissent ici quand le travail se termine."  # i18n-source-hash:5414d4e5
+"next.ui.jobs.jobResult.saved-mt-haplogroup" = "Haplogroupe ADNmt enregistré"  # i18n-source-hash:93ab8ce5
 "next.ui.jobs.jobResult.saved-y-haplogroup" = "Sauvé Y haplogroup"  # i18n-source-hash:31cb28f9
 "next.ui.jobs.jobResult.see-below-which-format-each-file" = "Voir ci-dessous quel format chaque fichier utilise et où il peut être utilisé."  # i18n-source-hash:2baf0506
 "next.ui.jobs.jobsPage.and-confirm-if-you-want-it" = "et confirmez si vous voulez que ça s'arrête."  # i18n-source-hash:2003aafd
