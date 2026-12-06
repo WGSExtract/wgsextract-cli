@@ -11,6 +11,7 @@ from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .catalog_sizes import catalog_sizes
@@ -255,6 +256,27 @@ class LibraryRegistry:
             raise _limit()
         atomic_write(self.path, payload)
 
+    def _attach_person_folders(
+        self,
+        people: list[LibraryPerson],
+        scanned: LibraryScan,
+        guard: PathGuard,
+        *,
+        include_unlisted: bool,
+    ) -> None:
+        for person in people:
+            if found := scanned.person_folders.get(person["id"]):
+                owner, root = found
+                person["folder"] = PurePath(
+                    root.name, owner.relative_to(root)
+                ).as_posix()
+                if include_unlisted:
+                    person["location"] = str(owner)
+                if photo := detect_person_photo(
+                    owner, person_name=person["name"], allowed=guard.allows
+                ):
+                    person["avatar"] = photo.to_wire()
+
     def snapshot(
         self,
         guard: PathGuard,
@@ -276,14 +298,9 @@ class LibraryRegistry:
         library = self._combine(resolved, registry)
         if not include_unlisted:
             library["unlisted"] = []
-        for person in library["people"]:
-            if found := scanned.person_folders.get(person["id"]):
-                owner, root = found
-                person["folder"] = PurePath(
-                    root.name, owner.relative_to(root)
-                ).as_posix()
-                if include_unlisted:
-                    person["location"] = str(owner)
+        self._attach_person_folders(
+            library["people"], scanned, guard, include_unlisted=include_unlisted
+        )
         identities: dict[LibraryIdentity, LibraryFile] = {}
         variant_headers: dict[str, VariantHeader] = {}
         browse_scope = canonical_library_scope(browse_guard)

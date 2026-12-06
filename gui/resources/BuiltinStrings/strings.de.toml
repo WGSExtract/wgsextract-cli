@@ -3059,6 +3059,16 @@
 "next.library.sex.noY" = "Kein Y-Chromosom nachgewiesen (weiblich, %{source})"  # i18n-source-hash:c5fd8f0f
 "next.library.sex.notMeaningful" = "Nicht sinnvoll: %{reason}"  # i18n-source-hash:05f0e58d
 "next.library.sex.yUnavailable" = "%{reason}. Für Y-DNA-Haplogruppen ist ein Y-Chromosom erforderlich. Verwenden Sie stattdessen mtDNA."  # i18n-source-hash:3453a57a
+"next.personPhoto.choose" = "Foto auswählen…"  # i18n-source-hash:e6271cb5
+"next.personPhoto.heicUnsupported" = "Dieser Browser kann keine HEIC/HEIF-Fotos anzeigen, daher werden stattdessen Initialen angezeigt. Wählen Sie ein JPEG-, PNG- oder WebP-Foto, um hier ein Bild anzuzeigen."  # i18n-source-hash:be8d55e8
+"next.personPhoto.noFolder" = "Diese Person hat noch keinen Bibliotheksordner, daher kann hier kein Foto gespeichert werden."  # i18n-source-hash:0246cc48
+"next.personPhoto.remove" = "Foto entfernen"  # i18n-source-hash:c8f5eda8
+"next.personPhoto.removeFailed" = "Das Foto konnte nicht entfernt werden. Versuchen Sie es erneut."  # i18n-source-hash:639964da
+"next.personPhoto.removing" = "Foto wird entfernt…"  # i18n-source-hash:1f4908e3
+"next.personPhoto.saveFailed" = "Das Foto konnte nicht gespeichert werden. Versuchen Sie ein anderes Bild."  # i18n-source-hash:dd12a428
+"next.personPhoto.tooLarge" = "Dieses Foto ist größer als das Limit von 20 MB. Wählen Sie ein kleineres Bild."  # i18n-source-hash:a2348c9b
+"next.personPhoto.unsupportedFormat" = "Nicht unterstütztes Bildformat. Wählen Sie ein JPEG-, PNG-, WebP-, GIF-, AVIF- oder HEIC-Bild (SVG wird nicht unterstützt)."  # i18n-source-hash:57f9c2b5
+"next.personPhoto.uploading" = "Foto wird gespeichert…"  # i18n-source-hash:48870194
 "next.recipe.ancestryEvidence" = "Gespeicherte Abstammungsanteile"  # i18n-source-hash:b5a3778c
 "next.recipe.ancientMarkers" = "Alte DNA"  # i18n-source-hash:629cc565
 "next.recipe.ancientMarkersHelp" = "Verwenden Sie Markertabellen für alte DNA zur Einordnung im Y-Stammbaum bei geringer Abdeckung."  # i18n-source-hash:a8ba37d7

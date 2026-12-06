@@ -50,6 +50,14 @@ export interface GenomeFile {
   result_ids?: string[];
 }
 
+export interface PersonAvatar {
+  path: string;
+  mtime: number;
+  media_type: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif" | "image/heic" | "image/heif";
+  etag?: string;
+  removable?: boolean;
+}
+
 export interface Person {
   id: string;
   name: string;
@@ -59,6 +67,7 @@ export interface Person {
   location?: string;
   removed?: boolean;
   sex_evidence?: SexEvidence;
+  avatar?: PersonAvatar;
   files: GenomeFile[];
 }
 

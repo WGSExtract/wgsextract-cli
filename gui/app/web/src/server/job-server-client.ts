@@ -242,7 +242,7 @@ function jobServerAuthorization(address: JobServerAddress) {
 /** Open a raw HTTP response for the desktop bridge, without redirects or any browser credentials. */
 export async function openJobServerResponse(
     address: JobServerAddress, method: string, path: string, headers: Record<string, string>,
-    body: string | undefined, signal: AbortSignal,
+    body: string | Buffer | undefined, signal: AbortSignal,
 ): Promise<IncomingMessage> {
     const local = localJobServerURL(address.url);
     if (!local) throw new Error("Local job server requires a numeric loopback URL.");
@@ -250,16 +250,19 @@ export async function openJobServerResponse(
     if (base.protocol !== "http:" || base.pathname !== "/v1") {
         throw new Error("Invalid local HTTP job-server address.");
     }
+    const bodyHeaders: Record<string, string | number> = body === undefined
+        ? {}
+        : {
+            ...("content-type" in headers ? {} : { "content-type": "application/json" }),
+            "content-length": Buffer.byteLength(body),
+        };
     return new Promise((resolve, reject) => {
         const upstream = httpRequest(base, {
             agent: bridgeAgent, method, path, signal,
             headers: {
                 ...headers,
                 ...jobServerAuthorization(address),
-                ...(body === undefined ? {} : {
-                    "content-type": "application/json",
-                    "content-length": Buffer.byteLength(body),
-                }),
+                ...bodyHeaders,
             },
         }, resolve);
         upstream.once("error", reject);
