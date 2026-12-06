@@ -8,8 +8,31 @@ export type PersistBundleStateOptions = {
 
 /** Keep overlapping state saves in order without blocking section toggles. */
 let bundleStateSaveQueue = Promise.resolve();
+/** Keep overlapping section clicks in order without blocking field saves. */
+let sectionSaveQueue = Promise.resolve();
+let stateSaveRevision = 0;
+let bundleSwitchInFlight = 0;
+
+/**
+ * Drops queued old-bundle state saves and suppresses new saves while switching bundles.
+ * Already-in-flight state saves are not awaited so a held request cannot deadlock bundle loading.
+ */
+export function blockStateSavesDuringBundleSwitch() {
+    bundleSwitchInFlight++;
+    stateSaveRevision++;
+    bundleStateSaveQueue = Promise.resolve();
+    return () => {
+        bundleSwitchInFlight--;
+        stateSaveRevision++;
+    };
+}
 
 export async function persistBundleState(options: PersistBundleStateOptions = {}) {
+    if (bundleSwitchInFlight > 0) {
+        return;
+    }
+    const revision = stateSaveRevision;
+    const bundleRoot = state.bundleRootPath;
     const fieldValues = { ...state.fieldValues };
     for (const id of options.removeFieldIDs ?? []) {
         delete fieldValues[id];
@@ -35,18 +58,23 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
             uiMode: state.uiMode,
         },
     };
-    const save = bundleStateSaveQueue.then(() => api<void>("/api/state/save", {
-        method: "POST",
-        body,
-    }));
+    const save = bundleStateSaveQueue.then(() => {
+        if (bundleSwitchInFlight > 0 || revision !== stateSaveRevision || state.bundleRootPath !== bundleRoot) {
+            return;
+        }
+        return api<void>("/api/state/save", {
+            method: "POST",
+            body,
+        });
+    });
     bundleStateSaveQueue = save.catch(() => undefined);
     await save;
 }
 
-/** Keep overlapping section clicks in order without blocking field saves. */
-let sectionSaveQueue = Promise.resolve();
-
 export async function persistSectionExpansion(sectionExpansion: Record<string, boolean>) {
+    if (bundleSwitchInFlight > 0) {
+        return;
+    }
     Object.assign(state.sectionExpansion, sectionExpansion);
     const save = sectionSaveQueue.then(() =>
         api<void>("/api/state/save", { body: { state: { sectionExpansion } } }));
