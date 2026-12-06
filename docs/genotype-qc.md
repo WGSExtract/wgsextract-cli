@@ -24,11 +24,11 @@ unknown rather than triggering a whole-CRAM scan. Its `Total_reads` field says
 `not assessed (regional Y query)`, not a fabricated whole-genome read count.
 
 Before `microarray`, the `vcf` callers (`snp`, `indel`, `freebayes`, `gatk`,
-`deepvariant`, `sv`, `cnv`) and the haplogroup commands (`lineage
-y-haplogroup`, `lineage mt`), a BAM/CRAM input's mean depth is
+`deepvariant`, `sv`, `cnv`) and the haplogroup commands (`lineage y`,
+`lineage mt`), a BAM/CRAM input's mean depth is
 checked for the targets the command uses: the autosomes for whole-genome runs,
-or chrX, chrY or mtDNA when `--region` names them, chrY for `y-haplogroup` and
-mtDNA for `mt-haplogroup`.
+or chrX, chrY or mtDNA when `--region` names them, chrY for `lineage y` and
+mtDNA for `lineage mt`.
 
 | Target | Default warning threshold | Why |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ mtDNA for `mt-haplogroup`.
 | chrY, mtDNA, a man's chrX | below 3x (`qc_min_haploid_depth`) | One allele per site needs fewer reads, but below about 3x haplogroups often stop at an upstream branch. |
 
 mtDNA has hundreds of copies per cell, so even a 1x genome usually has more
-than enough mtDNA depth for `mt-haplogroup`; chrY in a low-pass genome usually
+than enough mtDNA depth for `lineage mt`; chrY in a low-pass genome usually
 does not.
 
 The check reads nothing new when it can avoid it, using in order:

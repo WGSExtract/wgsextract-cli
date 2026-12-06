@@ -472,7 +472,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
       },
     })
   );
-  await page.route(/\/v1\/ops\/lineage\/(?:y|mt)-haplogroup$/, (route) => {
+  await page.route(/\/v1\/ops\/lineage\/(?:y|mt)$/, (route) => {
     if (route.request().method() === "POST") {
       assert.equal(route.request().postDataJSON().force, true);
       submittedForce = true;
