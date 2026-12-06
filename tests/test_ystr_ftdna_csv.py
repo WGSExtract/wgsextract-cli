@@ -384,6 +384,290 @@ def test_comma_csv_does_not_treat_commas_as_decimals_in_repeated_or_extra_column
         load_ftdna_csv(repeated)
 
 
+def test_semicolon_csv_disambiguates_commas_for_repeated_headers_and_mixed_spacing(
+    tmp_path: Path,
+) -> None:
+    repeated_pairs = tmp_path / "eu_repeated_pairs.csv"
+    repeated_pairs.write_text(
+        "DYS393;DYS385;DYS385\n13;11,14;11,14\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    rep_profile = load_ftdna_csv(repeated_pairs)
+    assert (rep_profile.markers["DYS385a"], rep_profile.markers["DYS385b"]) == (
+        "11",
+        "14",
+    )
+    assert not rep_profile.multicopy_mismatches
+
+    repeated_conflict = tmp_path / "eu_repeated_pairs_conflict.csv"
+    repeated_conflict.write_text(
+        "DYS393;DYS385;DYS385\n13;11,14;12,15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="Conflicting duplicate values"):
+        load_ftdna_csv(repeated_conflict)
+
+    for cell in (
+        "15,15, 17,17",
+        "15,15,17, 17",
+        "15,15,17,17",
+        "15-15, 17/17",
+    ):
+        dys464 = tmp_path / "eu_dys464_mixed.csv"
+        dys464.write_text(
+            f"DYS393;DYS464\n13;{cell}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        p464 = load_ftdna_csv(dys464)
+        assert (
+            p464.markers["DYS464a"],
+            p464.markers["DYS464b"],
+            p464.markers["DYS464c"],
+            p464.markers["DYS464d"],
+        ) == ("15", "15", "17", "17")
+        assert not p464.multicopy_mismatches
+
+    dys464_micro = tmp_path / "eu_dys464_micro.csv"
+    dys464_micro.write_text(
+        "DYS393;DYS464\n13;15,2, 15, 17, 17\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    p464_micro = load_ftdna_csv(dys464_micro)
+    assert (
+        p464_micro.markers["DYS464a"],
+        p464_micro.markers["DYS464b"],
+        p464_micro.markers["DYS464c"],
+        p464_micro.markers["DYS464d"],
+    ) == ("15", "15.2", "17", "17")
+
+    for cell, expected in (
+        ("8,9", ("8", "9")),
+        ("8, 9", ("8", "9")),
+        ("9,9", ("9", "9")),
+        ("9, 9", ("9", "9")),
+    ):
+        dys459 = tmp_path / "eu_dys459_period.csv"
+        dys459.write_text(
+            f"DYS393;DYS459\n13;{cell}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        p459 = load_ftdna_csv(dys459)
+        assert (p459.markers["DYS459a"], p459.markers["DYS459b"]) == expected
+        assert not p459.multicopy_mismatches
+
+
+@pytest.mark.parametrize(
+    ("header", "cell", "expected_marker"),
+    [
+        ("DYS385", "11, 2", "DYS385"),
+        ("DYS385", "11 ,2", "DYS385"),
+        ("DYS385", "11 , 2", "DYS385"),
+        ("DYS385", "11, 0", "DYS385"),
+        ("DYS385", "11, 2, 14", "DYS385"),
+        ("DYS385", "11,14, 2", "DYS385"),
+        ("DYS385", "11,2, 3", "DYS385"),
+        ("DYS385", "11-14, 2", "DYS385"),
+        ("DYS464", "15,15,17, 2", "DYS464"),
+    ],
+)
+def test_semicolon_csv_rejects_spacing_dependent_ambiguous_commas(
+    tmp_path: Path, header: str, cell: str, expected_marker: str
+) -> None:
+    path = tmp_path / "eu_ambiguous.csv"
+    path.write_text(
+        f"DYS393;{header}\n13;{cell}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="ambiguous value") as exc_info:
+        load_ftdna_csv(path)
+    assert expected_marker in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_marker"),
+    [
+        ("DYS393;DYS385a;DYS385b\n13;11,14;14\n", "DYS385a"),
+        ("DYS393;DYS385a;DYS385b\n13;11,5;14\n", "DYS385a"),
+        ("DYS393;DYS385a;DYS385b;DYS385c\n13;11;14;15,14\n", "DYS385c"),
+    ],
+)
+def test_semicolon_csv_rejects_invalid_decimal_comma_in_scalar_copy_columns(
+    tmp_path: Path, body: str, expected_marker: str
+) -> None:
+    path = tmp_path / "eu_bad_scalar.csv"
+    path.write_text(body, encoding="utf-8", newline="\n")
+    with pytest.raises(WGSExtractError, match=expected_marker) as exc_info:
+        load_ftdna_csv(path)
+    assert "not a numeric repeat count" in str(exc_info.value)
+
+
+def test_extra_copy_columns_dedupe_identical_and_reject_conflicts_by_copy_letter(
+    tmp_path: Path,
+) -> None:
+    repeated_same = tmp_path / "dup_extra_same.csv"
+    repeated_same.write_text(
+        "DYS393;DYS385a;DYS385b;DYS385c;DYS385c\n13;11;14;15;15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    same_profile = load_ftdna_csv(repeated_same)
+    assert same_profile.multicopy_mismatches == {
+        "DYS385a": "11-14-15",
+        "DYS385b": "11-14-15",
+    }
+    report = compare_calls(
+        [_call("DYS385a", "11"), _call("DYS385b", "14")],
+        same_profile,
+    )
+    by_marker = {row.marker: row for row in report.rows}
+    assert (
+        "copy count mismatch (lab has 3 copies, panel has 2)"
+        in by_marker["DYS385a"].note
+    )
+
+    repeated_alias = tmp_path / "dup_extra_alias.csv"
+    repeated_alias.write_text(
+        "DYS393;DYS385a;DYS385b;DYS385c;DYS385-C\n13;11;14;15,0;15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(repeated_alias).multicopy_mismatches == {
+        "DYS385a": "11-14-15",
+        "DYS385b": "11-14-15",
+    }
+
+    vertical_same = tmp_path / "dup_extra_vertical.csv"
+    vertical_same.write_text(
+        "Marker;Value\nDYS385a;11\nDYS385b;14\nDYS385c;15\nDYS385c;15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(vertical_same).multicopy_mismatches == {
+        "DYS385a": "11-14-15",
+        "DYS385b": "11-14-15",
+    }
+
+    distinct_equal = tmp_path / "distinct_extra_equal.csv"
+    distinct_equal.write_text(
+        "DYS393;DYS385a;DYS385b;DYS385c;DYS385d\n13;11;14;15;15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(distinct_equal).multicopy_mismatches == {
+        "DYS385a": "11-14-15-15",
+        "DYS385b": "11-14-15-15",
+    }
+
+    repeated_conflict = tmp_path / "dup_extra_conflict.csv"
+    repeated_conflict.write_text(
+        "DYS393;DYS385a;DYS385b;DYS385c;DYS385c\n13;11;14;15;16\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="Conflicting duplicate values") as exc:
+        load_ftdna_csv(repeated_conflict)
+    assert "DYS385c" in str(exc.value)
+
+    vertical_conflict = tmp_path / "dup_extra_vertical_conflict.csv"
+    vertical_conflict.write_text(
+        "Marker;Value\nDYS385a;11\nDYS385b;14\nDYS385c;15\nDYS385c;16\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="Conflicting duplicate values") as v_exc:
+        load_ftdna_csv(vertical_conflict)
+    assert "DYS385c" in str(v_exc.value)
+
+
+def test_combined_family_and_per_copy_conflict_check_runs_before_extra_copies(
+    tmp_path: Path,
+) -> None:
+    agreeing = tmp_path / "combined_per_copy_extra.csv"
+    agreeing.write_text(
+        "DYS393,DYS385,DYS385a,DYS385b,DYS385c\n13,11-14,11,14,15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    profile = load_ftdna_csv(agreeing)
+    assert profile.multicopy_mismatches == {
+        "DYS385a": "11-14-15",
+        "DYS385b": "11-14-15",
+    }
+    report = compare_calls(
+        [_call("DYS385a", "11"), _call("DYS385b", "14")],
+        profile,
+    )
+    by_marker = {row.marker: row for row in report.rows}
+    assert (
+        "copy count mismatch (lab has 3 copies, panel has 2)"
+        in by_marker["DYS385a"].note
+    )
+
+    semicolon_micro = tmp_path / "eu_combined_per_copy_extra.csv"
+    semicolon_micro.write_text(
+        "DYS393;DYS385;DYS385a;DYS385b;DYS385c\n13;11,2-14,2;11,2;14,2;15,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(semicolon_micro).multicopy_mismatches == {
+        "DYS385a": "11.2-14.2-15.2",
+        "DYS385b": "11.2-14.2-15.2",
+    }
+
+    partial_agreeing = tmp_path / "partial_combined_extra.csv"
+    partial_agreeing.write_text(
+        "DYS393,DYS385,DYS385a,DYS385c\n13,11-14,11,15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(partial_agreeing).multicopy_mismatches == {
+        "DYS385a": "11-14-15",
+        "DYS385b": "11-14-15",
+    }
+
+    combined_includes_extra = tmp_path / "combined_three_plus_extra.csv"
+    combined_includes_extra.write_text(
+        "DYS393,DYS385,DYS385a,DYS385b,DYS385c\n13,11-14-15,11,14,15\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(combined_includes_extra).multicopy_mismatches == {
+        "DYS385a": "11-14-15",
+        "DYS385b": "11-14-15",
+    }
+
+    for name, body, expected_marker in (
+        (
+            "conflict_full_plus_extra.csv",
+            "DYS393,DYS385,DYS385a,DYS385b,DYS385c\n13,11-14,12,14,15\n",
+            "DYS385",
+        ),
+        (
+            "conflict_partial_plus_extra.csv",
+            "DYS393,DYS385,DYS385a,DYS385c\n13,11-14,12,15\n",
+            "DYS385a",
+        ),
+        (
+            "conflict_three_plus_extra.csv",
+            "DYS393,DYS385,DYS385a,DYS385b,DYS385c\n13,11-14-16,11,14,15\n",
+            "DYS385",
+        ),
+    ):
+        conflict_path = tmp_path / name
+        conflict_path.write_text(body, encoding="utf-8", newline="\n")
+        with pytest.raises(
+            WGSExtractError, match="Conflicting duplicate values"
+        ) as exc:
+            load_ftdna_csv(conflict_path)
+        assert expected_marker in str(exc.value)
+
+
 def test_single_copy_non_numeric_lab_allele_reports_mismatch_without_offset(
     tmp_path: Path,
 ) -> None:

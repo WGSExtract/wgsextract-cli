@@ -1,4 +1,21 @@
-"""Parse local FamilyTreeDNA Y-STR CSV exports (Y-12 through Y-111)."""
+"""Parse local FamilyTreeDNA Y-STR CSV exports (Y-12 through Y-111).
+
+Semicolon-delimited exports (European spreadsheet locale) may use commas either
+as decimal separators for microalleles (``15,2`` -> ``15.2``, ``13,0`` -> ``13``)
+or as copy separators inside multi-copy cells (``11,14`` -> ``11`` and ``14``).
+To avoid guessing from spacing or column counts:
+
+- A comma is treated as a decimal separator only when followed by a single digit
+  that is a valid partial repeat for the marker's repeat period
+  (``0 <= d < period``, covering FTDNA microalleles such as ``15,2`` and Excel
+  integer exports such as ``13,0``).
+- A comma followed by two or more digits (``11,14``) or a digit outside the
+  marker's repeat period (for example ``8,9`` on tetranucleotide ``DYS459``) is
+  always a copy separator.
+- Any multi-copy cell whose parsed alleles change when whitespace around commas
+  is removed (for example ``11, 2`` vs ``11,2`` or ``11, 2, 14`` vs ``11,2,14``)
+  is rejected with an ambiguous-value error naming the marker.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +26,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.utils import WGSExtractError
@@ -74,7 +91,8 @@ _VERTICAL_KIT_HEADERS = frozenset(
 )
 
 _ALLELE_RE = re.compile(r"^(\d+)(?:\.(\d+))?$")
-_DECIMAL_COMMA_RE = re.compile(r"^(\d+),(\d+)$")
+_DECIMAL_COMMA_RE = re.compile(r"^(\d+),(\d)$")
+_COMMA_SPACE_RE = re.compile(r"\s*,\s*")
 _MULTICOPY_SPLIT_RE = re.compile(r"[\s,;/\-]+")
 _MULTICOPY_DECIMAL_COMMA_SPLIT_RE = re.compile(r"[\s;/\-]+|(?<!\d),|,(?!\d)")
 _NORM_STRIP_RE = re.compile(r"[\s_\-/,&]+")
@@ -97,8 +115,9 @@ class _MarkerLookup:
     single: dict[str, str]
     family_members: dict[str, tuple[str, ...]]
     family_aliases: dict[str, str]
-    extra_family_copies: dict[str, str]
+    extra_family_copies: dict[str, tuple[str, str]]
     by_name: dict[str, Marker]
+    family_periods: dict[str, int]
 
 
 def _norm_token(text: str) -> str:
@@ -116,12 +135,14 @@ def _lookup() -> _MarkerLookup:
     single: dict[str, str] = {}
     family_members: dict[str, tuple[str, ...]] = {}
     family_aliases: dict[str, str] = {}
-    extra_family_copies: dict[str, str] = {}
+    extra_family_copies: dict[str, tuple[str, str]] = {}
+    family_periods: dict[str, int] = {}
 
     for fam, names in families_raw.items():
         if len(names) > 1:
             ordered = tuple(names)
             family_members[fam] = ordered
+            family_periods[fam] = by_name[ordered[0]].period
             fam_norm = _norm_token(fam)
             family_aliases[fam_norm] = fam
             letters = "".join(n[-1].upper() for n in ordered)
@@ -134,7 +155,7 @@ def _lookup() -> _MarkerLookup:
             for suffix in "CDEFGH":
                 candidate = f"{fam_norm}{suffix}"
                 if candidate not in single:
-                    extra_family_copies[candidate] = fam
+                    extra_family_copies[candidate] = (fam, suffix.lower())
         else:
             single[_norm_token(names[0])] = names[0]
 
@@ -179,6 +200,7 @@ def _lookup() -> _MarkerLookup:
         family_aliases=family_aliases,
         extra_family_copies=extra_family_copies,
         by_name=by_name,
+        family_periods=family_periods,
     )
 
 
@@ -191,16 +213,25 @@ def _is_blank(raw: str) -> bool:
     return raw.strip().lower() in _BLANK_CELLS
 
 
-def normalize_allele(raw: str, *, decimal_comma: bool = False) -> str:
+def _is_valid_decimal_comma_frac(frac: str, period: int | None) -> bool:
+    return len(frac) == 1 and frac.isdigit() and (period is None or int(frac) < period)
+
+
+def normalize_allele(
+    raw: str, *, decimal_comma: bool = False, period: int | None = None
+) -> str:
     """Normalize an allele token (e.g. Excel ``13.0`` -> ``13``; keep ``17.2``).
 
     When ``decimal_comma`` is true (for ``;``-delimited European CSV exports),
     comma decimals such as ``17,2`` or ``13,0`` are normalized to ISFG dot
-    notation.
+    notation only when the fractional part is a single digit valid for the
+    marker's repeat ``period`` (``0 <= d < period`` when known).
     """
     token = raw.strip()
-    if decimal_comma and _DECIMAL_COMMA_RE.match(token):
-        token = token.replace(",", ".", 1)
+    if decimal_comma:
+        dec_match = _DECIMAL_COMMA_RE.match(token)
+        if dec_match and _is_valid_decimal_comma_frac(dec_match.group(2), period):
+            token = f"{dec_match.group(1)}.{dec_match.group(2)}"
     match = _ALLELE_RE.match(token)
     if not match:
         return token
@@ -234,18 +265,62 @@ def _invalid_multicopy_error(
     )
 
 
+def _ambiguous_multicopy_error(marker: str, raw: str, source: Path) -> WGSExtractError:
+    return WGSExtractError(
+        f"Marker {marker} in {source.name} has an ambiguous value {raw!r}: "
+        "in semicolon-delimited exports, comma spacing changes whether commas "
+        "separate copies or mark decimal repeats. Use '-' or '/' between "
+        "copies and '.' for decimals."
+    )
+
+
 def _parse_scalar_multicopy_allele(
     raw: str,
     *,
     marker: str,
     source: Path,
     decimal_comma: bool = False,
+    period: int | None = None,
 ) -> str:
-    normalized = normalize_allele(raw, decimal_comma=decimal_comma)
+    normalized = normalize_allele(raw, decimal_comma=decimal_comma, period=period)
     if parse_allele(normalized) is None:
         text = raw.strip()
         raise _invalid_multicopy_error(marker, text, text, source)
     return normalized
+
+
+def _split_bare_comma_chunk(chunk: str, *, period: int | None) -> list[str]:
+    if "," not in chunk:
+        return [chunk]
+    parts = chunk.split(",")
+    tokens: list[str] = [parts[0]]
+    for part in parts[1:]:
+        prev = tokens[-1]
+        if _is_valid_decimal_comma_frac(part, period) and (
+            prev.isdigit() or "," in prev
+        ):
+            tokens[-1] = f"{prev},{part}"
+        else:
+            tokens.append(part)
+    return tokens
+
+
+def _parse_semicolon_multicopy_tokens(
+    text: str,
+    *,
+    marker: str,
+    source: Path,
+    period: int | None,
+) -> list[str]:
+    chunks = [part for part in _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.split(text) if part]
+    alleles: list[str] = []
+    for chunk in chunks:
+        for token in _split_bare_comma_chunk(chunk, period=period):
+            normalized = normalize_allele(token, decimal_comma=True, period=period)
+            if parse_allele(normalized) is None:
+                raise _invalid_multicopy_error(marker, text, token, source)
+            alleles.append(normalized)
+    return alleles
 
 
 def _split_multicopy_alleles(
@@ -254,27 +329,53 @@ def _split_multicopy_alleles(
     marker: str,
     source: Path,
     decimal_comma: bool = False,
-    allow_bare_comma_split: bool = True,
+    period: int | None = None,
 ) -> list[str]:
     text = raw.strip()
-    if decimal_comma and (
-        not allow_bare_comma_split or _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.search(text)
-    ):
-        raw_tokens = [
-            part for part in _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.split(text) if part
-        ]
-    else:
-        raw_tokens = [part for part in _MULTICOPY_SPLIT_RE.split(text) if part]
+    if decimal_comma:
+        collapsed = _COMMA_SPACE_RE.sub(",", text)
+        if collapsed == text:
+            return _parse_semicolon_multicopy_tokens(
+                text, marker=marker, source=source, period=period
+            )
+        spaced_err: WGSExtractError | None = None
+        try:
+            spaced_alleles: list[str] | None = _parse_semicolon_multicopy_tokens(
+                text, marker=marker, source=source, period=period
+            )
+        except WGSExtractError as exc:
+            spaced_alleles, spaced_err = None, exc
+        try:
+            collapsed_alleles: list[str] | None = _parse_semicolon_multicopy_tokens(
+                collapsed, marker=marker, source=source, period=period
+            )
+        except WGSExtractError:
+            collapsed_alleles = None
+        if spaced_alleles is None and collapsed_alleles is None:
+            assert spaced_err is not None
+            raise spaced_err
+        if spaced_alleles != collapsed_alleles:
+            raise _ambiguous_multicopy_error(marker, text, source)
+        assert spaced_alleles is not None
+        return spaced_alleles
+
+    raw_tokens = [part for part in _MULTICOPY_SPLIT_RE.split(text) if part]
     alleles: list[str] = []
     for token in raw_tokens:
-        normalized = normalize_allele(token, decimal_comma=decimal_comma)
+        normalized = normalize_allele(token)
         if parse_allele(normalized) is None:
             raise _invalid_multicopy_error(marker, text, token, source)
         alleles.append(normalized)
     return alleles
 
 
-def _classify_header(header: str) -> tuple[str, str] | None:
+def _classify_header(
+    header: str,
+) -> (
+    tuple[Literal["single", "family"], str]
+    | tuple[Literal["extra_copy"], tuple[str, str]]
+    | None
+):
     lut = _lookup()
     norm = _norm_token(header)
     if not norm:
@@ -344,6 +445,21 @@ def _merge_family_cells(
     return canonical
 
 
+_KeyT = TypeVar("_KeyT")
+
+
+def _record_unique_allele(
+    store: dict[_KeyT, str], key: _KeyT, value: str, *, marker: str, source: Path
+) -> None:
+    existing = store.get(key)
+    if existing is not None and existing.lower() != value.lower():
+        raise WGSExtractError(
+            f"Conflicting duplicate values for marker {marker} in "
+            f"{source.name}: {existing!r} vs {value!r}."
+        )
+    store[key] = value
+
+
 def _finalize_pairs(
     pairs: Sequence[tuple[str, str]],
     *,
@@ -356,10 +472,8 @@ def _finalize_pairs(
         n for members in lut.family_members.values() for n in members
     }
     single_values: dict[str, str] = {}
-    family_entry_counts: dict[str, int] = defaultdict(int)
-    raw_family_cells: dict[str, list[str]] = defaultdict(list)
     family_cells: dict[str, list[list[str]]] = defaultdict(list)
-    extra_copy_cells: dict[str, list[str]] = defaultdict(list)
+    extra_copy_values: dict[tuple[str, str], str] = {}
     unrecognized: list[str] = []
     seen_unrecognized: set[str] = set()
 
@@ -375,52 +489,54 @@ def _finalize_pairs(
                 seen_unrecognized.add(key)
                 unrecognized.append(key)
             continue
-        kind, target = kind_target
-        if kind == "family":
-            family_entry_counts[target] += 1
         if _is_blank(raw_value):
             continue
-        if kind == "single":
+        if kind_target[0] == "single":
+            target = kind_target[1]
+            period = lut.by_name[target].period
             if target in family_member_names:
                 normalized = _parse_scalar_multicopy_allele(
                     raw_value,
                     marker=target,
                     source=source,
                     decimal_comma=decimal_comma,
+                    period=period,
                 )
             else:
-                normalized = normalize_allele(raw_value, decimal_comma=decimal_comma)
-            existing = single_values.get(target)
-            if existing is not None and existing.lower() != normalized.lower():
-                raise WGSExtractError(
-                    f"Conflicting duplicate values for marker {target} in "
-                    f"{source.name}: {existing!r} vs {normalized!r}."
+                normalized = normalize_allele(
+                    raw_value, decimal_comma=decimal_comma, period=period
                 )
-            single_values[target] = normalized
-        elif kind == "family":
-            raw_family_cells[target].append(raw_value)
-        else:
-            extra_copy_cells[target].append(
-                _parse_scalar_multicopy_allele(
-                    raw_value,
-                    marker=header.strip() or target,
-                    source=source,
-                    decimal_comma=decimal_comma,
-                )
+            _record_unique_allele(
+                single_values, target, normalized, marker=target, source=source
             )
-
-    for fam, raw_cells in raw_family_cells.items():
-        allow_bare_comma_split = family_entry_counts[fam] == 1
-        for raw_value in raw_cells:
+        elif kind_target[0] == "family":
+            fam = kind_target[1]
             parts = _split_multicopy_alleles(
                 raw_value,
                 marker=fam,
                 source=source,
                 decimal_comma=decimal_comma,
-                allow_bare_comma_split=allow_bare_comma_split,
+                period=lut.family_periods[fam],
             )
             if parts:
                 family_cells[fam].append(parts)
+        else:
+            fam, letter = kind_target[1]
+            copy_name = f"{fam}{letter}"
+            normalized = _parse_scalar_multicopy_allele(
+                raw_value,
+                marker=copy_name,
+                source=source,
+                decimal_comma=decimal_comma,
+                period=lut.family_periods[fam],
+            )
+            _record_unique_allele(
+                extra_copy_values,
+                (fam, letter),
+                normalized,
+                marker=copy_name,
+                source=source,
+            )
 
     resolved: dict[str, str] = {}
     mismatches: dict[str, str] = {}
@@ -429,51 +545,71 @@ def _finalize_pairs(
         present = [
             (name, single_values[name]) for name in members if name in single_values
         ]
+        extras = [
+            value
+            for (extra_fam, _), value in extra_copy_values.items()
+            if extra_fam == fam
+        ]
         if fam in family_cells:
-            alleles = sorted(
-                _merge_family_cells(fam, family_cells[fam], source)
-                + extra_copy_cells.get(fam, []),
+            base_alleles = sorted(
+                _merge_family_cells(fam, family_cells[fam], source),
                 key=_allele_sort_key,
             )
-            if len(alleles) == len(members):
-                for name, allele in zip(members, alleles, strict=True):
-                    resolved[name] = allele
-                if present:
+            extras_included_in_base = False
+            if present:
+                if len(base_alleles) == len(members):
+                    by_member = dict(zip(members, base_alleles, strict=True))
                     if len(present) == len(members):
                         single_sorted = sorted(
                             (v for _, v in present), key=_allele_sort_key
                         )
                         if [v.lower() for v in single_sorted] != [
-                            v.lower() for v in alleles
+                            v.lower() for v in base_alleles
                         ]:
                             raise WGSExtractError(
                                 f"Conflicting duplicate values for marker {fam} in "
-                                f"{source.name}: {'-'.join(alleles)!r} vs "
+                                f"{source.name}: {'-'.join(base_alleles)!r} vs "
                                 f"{'-'.join(single_sorted)!r}."
                             )
                     else:
                         for name, value in present:
-                            if value.lower() != resolved[name].lower():
+                            if value.lower() != by_member[name].lower():
                                 raise WGSExtractError(
                                     f"Conflicting duplicate values for marker {name} "
-                                    f"in {source.name}: {resolved[name]!r} vs {value!r}."
+                                    f"in {source.name}: {by_member[name]!r} vs {value!r}."
                                 )
-            elif alleles:
-                joined = "-".join(alleles)
-                if present:
-                    single_joined = "-".join(
-                        sorted((v for _, v in present), key=_allele_sort_key)
+                elif base_alleles:
+                    base_joined = "-".join(base_alleles)
+                    single_sorted = sorted(
+                        (v for _, v in present), key=_allele_sort_key
                     )
-                    if single_joined.lower() != joined.lower():
+                    single_joined = "-".join(single_sorted)
+                    with_extras_joined = "-".join(
+                        sorted(single_sorted + extras, key=_allele_sort_key)
+                    )
+                    if extras and base_joined.lower() == with_extras_joined.lower():
+                        extras_included_in_base = True
+                    elif single_joined.lower() != base_joined.lower():
+                        other = with_extras_joined if extras else single_joined
                         raise WGSExtractError(
                             f"Conflicting duplicate values for marker {fam} in "
-                            f"{source.name}: {joined!r} vs {single_joined!r}."
+                            f"{source.name}: {base_joined!r} vs {other!r}."
                         )
+
+            alleles = (
+                base_alleles
+                if extras_included_in_base
+                else sorted(base_alleles + extras, key=_allele_sort_key)
+            )
+            if len(alleles) == len(members):
+                for name, allele in zip(members, alleles, strict=True):
+                    resolved[name] = allele
+            elif alleles:
+                joined = "-".join(alleles)
                 for name in members:
                     resolved[name] = mismatches[name] = joined
             continue
 
-        extras = extra_copy_cells.get(fam, [])
         if present and extras:
             joined = "-".join(
                 sorted([v for _, v in present] + extras, key=_allele_sort_key)
