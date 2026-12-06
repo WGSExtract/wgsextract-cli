@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 import re
+import resource
+import selectors
 import signal
 import socket
 import subprocess
@@ -285,12 +287,58 @@ class LongRun:
         _publish(marker, f"{_utc()}\n", durable=True)
         self._record("stage passed")
 
+    def _drain_wakeup(self, fd: int) -> None:
+        while True:
+            try:
+                chunk = os.read(fd, 1024)
+            except BlockingIOError:
+                return
+            if not chunk:
+                return
+            for signum in chunk:
+                if signum in (signal.SIGINT, signal.SIGTERM):
+                    self._pending_signal = signum
+
+    def _wait_child(
+        self, child: subprocess.Popen[bytes], wake_read: int
+    ) -> tuple[int, resource.struct_rusage]:
+        with selectors.DefaultSelector() as selector:
+            selector.register(wake_read, selectors.EVENT_READ)
+            while True:
+                self._drain_wakeup(wake_read)
+                if self._pending_signal:
+                    raise SystemExit(128 + self._pending_signal)
+                pid, raw, usage = os.wait4(child.pid, os.WNOHANG)
+                if pid == child.pid:
+                    status = child.returncode = os.waitstatus_to_exitcode(raw)
+                    return status, usage
+                selector.select()
+
     def _measure(self, command: Sequence[str], output: int) -> tuple[int, int]:
-        child = None
-        status = None
+        child: subprocess.Popen[bytes] | None = None
+        status: int | None = None
+        wake_read = -1
+        wake_write = -1
+        previous_wakeup = -1
+        wakeup_installed = False
+        previous_chld: int | Callable[[int, FrameType | None], object] | None = None
+        chld_installed = False
         try:
-            # A signal during Popen must not strand a child whose PID we do not yet know.
+            # Defer signals across spawn and wait, using a wakeup pipe so a signal
+            # delivered before wait4() cannot sleep until the child exits.
             self._defer_signal = True
+            wake_read, wake_write = os.pipe()
+            os.set_blocking(wake_read, False)
+            os.set_blocking(wake_write, False)
+            previous_chld = signal.signal(signal.SIGCHLD, lambda _sig, _frame: None)
+            chld_installed = True
+            previous_wakeup = signal.set_wakeup_fd(
+                wake_write, warn_on_full_buffer=False
+            )
+            wakeup_installed = True
+            self._drain_wakeup(wake_read)
+            if self._pending_signal:
+                raise SystemExit(128 + self._pending_signal)
             child = subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
@@ -299,26 +347,36 @@ class LongRun:
                 start_new_session=True,
                 pass_fds=(self._lock.fileno(),),
             )
-            self._defer_signal = False
-            if self._pending_signal:
-                raise SystemExit(128 + self._pending_signal)
-            _, raw, usage = os.wait4(child.pid, 0)
-            status = child.returncode = os.waitstatus_to_exitcode(raw)
+            exit_status, usage = self._wait_child(child, wake_read)
+            status = exit_status
         finally:
             self._defer_signal = True
             try:
-                if child is not None and status != 0:
-                    # A failed leader may already be reaped while its workers are still alive.
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    child.wait()
+                try:
+                    if wakeup_installed:
+                        signal.set_wakeup_fd(previous_wakeup)
+                        self._drain_wakeup(wake_read)
+                    if chld_installed and previous_chld is not None:
+                        signal.signal(signal.SIGCHLD, previous_chld)
+                finally:
+                    if wake_read >= 0:
+                        os.close(wake_read)
+                    if wake_write >= 0:
+                        os.close(wake_write)
             finally:
-                self._defer_signal = False
+                try:
+                    if child is not None and (status != 0 or self._pending_signal):
+                        # A failed or interrupted leader may already be reaped while its workers are still alive.
+                        try:
+                            os.killpg(child.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        child.wait()
+                finally:
+                    self._defer_signal = False
         if self._pending_signal:
             raise SystemExit(128 + self._pending_signal)
         rss = usage.ru_maxrss
         if sys.platform == "darwin":
             rss = (rss + 1023) // 1024
-        return 128 - status if status < 0 else status, rss
+        return 128 - exit_status if exit_status < 0 else exit_status, rss
