@@ -6,7 +6,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
@@ -17,10 +16,10 @@ from .analysis_downloads import analysis_files, can_review
 from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_record import JobSnapshot
 from .operations import (
-    REFERENCE_REMOVAL,
     PathGuard,
     RequestError,
     find,
+    job_deletes_data,
     params_from_json,
 )
 from .reference_resources import resource_download_files, resource_transfer_size
@@ -115,9 +114,7 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
 
 
 def check_finished(job: JobSnapshot) -> None:
-    if job.op in {REMOVE, REFERENCE_REMOVAL, "vep/delete"} or (
-        job.op.startswith("ref/") and job.params.get("delete") is True
-    ):
+    if job_deletes_data(job.op, job.params):
         raise RequestError(
             409,
             "confirmation_required",

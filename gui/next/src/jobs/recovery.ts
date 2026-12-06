@@ -40,3 +40,20 @@ export function canRedirect(job: Job) {
 export function diskShortfall(code?: string) {
   return code === "estimated_disk_shortfall";
 }
+
+// Always-destructive operations must be re-confirmed from their tool form, not
+// replayed via "Start over". Field-level destructive jobs also carry
+// `job.destructive === true` from the server.
+const nonRerunnableOps = new Set([
+  "bam/remove-source",
+  "bam/unindex",
+  "vcf/unindex",
+  "sample/unset",
+  "ref/library-delete",
+  "vep/delete",
+  "mygenomes/remove",
+]);
+
+export function canRerun(job: Pick<Job, "op" | "destructive">) {
+  return job.destructive !== true && !nonRerunnableOps.has(job.op);
+}
