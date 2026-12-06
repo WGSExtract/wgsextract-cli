@@ -58,11 +58,16 @@ export type ProcessResult = {
     stderrTruncated?: boolean;
 };
 
+export type ProcessRun = Promise<ProcessResult> & {
+    /** Resolves only once the spawned child process is confirmed to have exited (or failed before spawning). */
+    exited?: Promise<void>;
+};
+
 export type RunProcess = (
     executable: string,
     args: string[],
     options: ProcessRunOptions,
-) => Promise<ProcessResult>;
+) => ProcessRun;
 
 /** A table's column sort: the column clicked, ascending on the first click and reversed on each click after. */
 export type LibrarySort = { column: string; descending: boolean };

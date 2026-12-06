@@ -46,35 +46,29 @@ function wakeSubmissions(gate: Gate) {
     for (const wake of waiters) wake();
 }
 
-async function waitForRestart(gate: Gate, waitMs: number, signal?: AbortSignal): Promise<void> {
-    const deadline = Date.now() + waitMs;
-    while (gate.pendingRestarts > 0) {
-        if (signal?.aborted) throw restartingError();
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw restartingError();
-        await new Promise<void>((resolve, reject) => {
-            const cleanup = () => {
-                clearTimeout(timer);
-                gate.submissionWaiters.delete(onWake);
-                signal?.removeEventListener("abort", onAbort);
-            };
-            const onWake = () => {
-                cleanup();
-                resolve();
-            };
-            const onAbort = () => {
-                cleanup();
-                reject(restartingError());
-            };
-            const timer = setTimeout(() => {
-                cleanup();
-                reject(restartingError());
-            }, remaining);
-            timer.unref();
-            gate.submissionWaiters.add(onWake);
-            signal?.addEventListener("abort", onAbort, { once: true });
-        });
-    }
+function waitForNextWake(gate: Gate, remaining: number, signal?: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+            clearTimeout(timer);
+            gate.submissionWaiters.delete(onWake);
+            signal?.removeEventListener("abort", onAbort);
+        };
+        const onWake = () => {
+            cleanup();
+            resolve();
+        };
+        const onAbort = () => {
+            cleanup();
+            reject(restartingError());
+        };
+        const timer = setTimeout(() => {
+            cleanup();
+            reject(restartingError());
+        }, remaining);
+        timer.unref();
+        gate.submissionWaiters.add(onWake);
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
 }
 
 /**
@@ -89,7 +83,13 @@ export async function withJobSubmission<T>(
 ): Promise<T> {
     const gate = gateFor(server);
     if (gate.pendingRestarts > 0) {
-        await waitForRestart(gate, options?.waitMs ?? defaultSubmissionWaitMs, options?.signal);
+        const deadline = Date.now() + (options?.waitMs ?? defaultSubmissionWaitMs);
+        while (gate.pendingRestarts > 0) {
+            if (options?.signal?.aborted) throw restartingError();
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) throw restartingError();
+            await waitForNextWake(gate, remaining, options?.signal);
+        }
     }
     gate.activeSubmissions += 1;
     try {

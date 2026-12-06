@@ -746,16 +746,29 @@ test("#2197: stop awaits a slow-exiting server before starting a replacement wit
   }
 });
 
-test("#2197: stop rejects when a hung process never exits within stopTimeoutMs", async (t) => {
+test("#2197: stop rejects when a hung process never exits and blocks restarts until it exits", async (t) => {
   const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-hung-stop-"));
   t.after(() => rm(bundleRoot, { recursive: true, force: true }));
   let aborted = false;
-  const hungRunProcess = (_exec, _args, options) => new Promise(() => {
-    options.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
-    queueMicrotask(() => {
-      options.onStdout?.(JSON.stringify({ url: "http://127.0.0.1:41234/v1", token: "hung-token" }) + "\n");
+  let spawnCount = 0;
+  let releaseFirst;
+  let releaseSecond;
+  const hungRunProcess = (_exec, _args, options) => {
+    spawnCount += 1;
+    const generation = spawnCount;
+    return new Promise((resolve) => {
+      if (generation === 1) {
+        releaseFirst = () => resolve({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+        options.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
+      } else {
+        releaseSecond = () => resolve({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+        options.signal?.addEventListener("abort", () => releaseSecond(), { once: true });
+      }
+      queueMicrotask(() => {
+        options.onStdout?.(JSON.stringify({ url: `http://127.0.0.1:${41233 + generation}/v1`, token: `hung-token-${generation}` }) + "\n");
+      });
     });
-  });
+  };
   const server = createJobServer(
     { command: { executable: process.execPath, arguments: ["-e", ""] }, startupTimeoutSeconds: 5 },
     bundleRoot,
@@ -764,7 +777,100 @@ test("#2197: stop rejects when a hung process never exits within stopTimeoutMs",
     { stopTimeoutMs: 80 },
   );
   const addr = await server.address();
-  assert.equal(addr?.token, "hung-token");
+  assert.equal(addr?.token, "hung-token-1");
+  assert.equal(spawnCount, 1);
+
   await assert.rejects(server.stop(addr), /Timed out waiting for job server to stop/);
   assert.equal(aborted, true);
+  assert.equal(server.activeAddress(), undefined);
+
+  // While the first server has not exited, neither address() nor another stop() starts a second server.
+  await assert.rejects(
+    server.address(),
+    (error) => error.status === 503 && error.code === "job_server_stopping" && /Job server is still stopping/.test(error.message),
+  );
+  assert.equal(spawnCount, 1, "must not start a second server before the first process exits");
+
+  await assert.rejects(
+    server.stop(),
+    (error) => error.status === 503 && error.code === "job_server_stopping" && /Job server is still stopping/.test(error.message),
+  );
+  assert.equal(spawnCount, 1, "retrying stop must keep the startup barrier while the first process is alive");
+
+  // Once the first server finally exits, a replacement starts cleanly.
+  releaseFirst();
+  await server.stop();
+  const replacement = await server.address();
+  assert.equal(replacement?.token, "hung-token-2");
+  assert.equal(spawnCount, 2);
+  await server.stop(replacement);
+});
+
+test("#2197: job server stop fails and blocks restart when process-tree termination fails while child stays alive", async (t) => {
+  const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-kill-fail-"));
+  let failKill = true;
+  const manager = createProcessManager({
+    maxOutputBytes: 65_536,
+    maxErrorBytes: 65_536,
+    terminateTree: async (pid) => {
+      if (failKill) throw new Error("simulated tree kill failure");
+      try {
+        process.kill(pid, process.platform === "win32" ? undefined : "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    },
+  });
+  let firstPid;
+  t.after(async () => {
+    failKill = false;
+    if (firstPid != null && isAlive(firstPid)) {
+      try {
+        process.kill(firstPid, process.platform === "win32" ? undefined : "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    }
+    await manager.terminateAllProcesses().catch(() => undefined);
+    await rm(bundleRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  await writeFile(path.join(bundleRoot, "stubborn.mjs"), String.raw`
+    import { randomUUID } from "node:crypto";
+    import { writeFileSync } from "node:fs";
+    import { createServer } from "node:http";
+    writeFileSync("server.pid", String(process.pid));
+    const server = createServer((_req, res) => res.writeHead(200).end("{}"));
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + "/v1", token: randomUUID() }));
+    });
+  `);
+
+  const server = createJobServer(
+    { command: { executable: process.execPath, arguments: ["{{bundleRoot}}/stubborn.mjs"] }, startupTimeoutSeconds: 10 },
+    bundleRoot,
+    manager.runProcess,
+    undefined,
+    { stopTimeoutMs: 120 },
+  );
+  const first = await server.address();
+  assert.ok(first);
+  firstPid = Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8"));
+  assert.equal(isAlive(firstPid), true);
+
+  // Even though runProcess rejects with "Process cancelled." after terminateTree fails,
+  // stop() must wait on confirmed exit, time out, and keep blocking replacements.
+  await assert.rejects(server.stop(first), /Timed out waiting for job server to stop/);
+  assert.equal(isAlive(firstPid), true);
+  await assert.rejects(server.address(), /Job server is still stopping/);
+  assert.equal(Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8")), firstPid, "no second server spawned");
+
+  // Once the first child actually exits, the barrier clears and a replacement starts cleanly.
+  failKill = false;
+  process.kill(firstPid, process.platform === "win32" ? undefined : "SIGKILL");
+  await server.stop();
+  const replacement = await server.address();
+  assert.ok(replacement);
+  assert.notEqual(replacement.token, first.token);
+  await server.stop(replacement);
 });
