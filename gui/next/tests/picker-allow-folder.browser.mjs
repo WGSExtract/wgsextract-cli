@@ -96,35 +96,105 @@ test(
   }
 );
 
-test("#2197: AddFilePicker shows a defer-until-idle notice when a job is active", { timeout: 45_000 }, async (t) => {
-  const newFolder = "/fixture/busy-genomes";
-  let browseCount = 0;
-  const { page, url } = await desktopPage(t, () => settingsPayload());
-  await page.route("**/v1/library*", (route) =>
-    route.fulfill({ json: { people: [], unassigned: [], unlisted: [], version: "v1", truncated: false } })
-  );
-  await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
-  await page.route("**/v1/browse*", (route) => {
-    browseCount += 1;
-    return route.fulfill({ json: { entries: [], truncated: false } });
-  });
-  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: newFolder } }));
-  await page.route("**/api/next/settings/allowed-roots", (route) =>
-    route.fulfill({
-      json: { allowedRoots: [newFolder], allowedRootLabels: [newFolder], rootsRestartRequired: true },
-    })
-  );
+test(
+  "#2197: AddFilePicker defers while a job runs, enables inline Apply now once idle, and surfaces restart errors",
+  { timeout: 45_000 },
+  async (t) => {
+    const newFolder = "/fixture/busy-genomes";
+    let browseCount = 0;
+    let activeJob = true;
+    let applied = false;
+    let failRestart = false;
+    const applyCalls = [];
+    const { page, url } = await desktopPage(t, () => settingsPayload());
+    await page.route("**/api/next/jobs*", (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname.endsWith("/events")) {
+        return route.fulfill({ status: 503, json: { error: { code: "busy", message: "busy" } } });
+      }
+      return route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "job-busy-1",
+              op: "analyze/coverage",
+              status: activeJob ? "running" : "succeeded",
+              created: "2026-01-01T00:00:00Z",
+              ...(activeJob ? {} : { finished: "2026-01-01T00:01:00Z" }),
+            },
+          ],
+        },
+      });
+    });
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({ json: { people: [], unassigned: [], unlisted: [], version: "v1", truncated: false } })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/v1/browse*", (route) => {
+      browseCount += 1;
+      return route.fulfill({
+        json: {
+          entries: applied ? [{ root: "busy-root", path: "", name: "busy-genomes", kind: "directory" }] : [],
+          truncated: false,
+        },
+      });
+    });
+    await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: newFolder } }));
+    await page.route("**/api/next/settings/allowed-roots", (route) => {
+      const body = route.request().postDataJSON();
+      applyCalls.push(body.action);
+      if (failRestart) {
+        return route.fulfill({
+          json: {
+            allowedRoots: [newFolder],
+            allowedRootLabels: [newFolder],
+            rootsRestartRequired: true,
+            rootsRestartFailed: true,
+          },
+        });
+      }
+      if (activeJob) {
+        return route.fulfill({
+          json: { allowedRoots: [newFolder], allowedRootLabels: [newFolder], rootsRestartRequired: true },
+        });
+      }
+      applied = true;
+      return route.fulfill({
+        json: { allowedRoots: [newFolder], allowedRootLabels: [newFolder], rootsRestartRequired: false },
+      });
+    });
 
-  await page.goto(`${url}/next/#add`);
-  await page.getByRole("button", { name: "Choose files" }).click();
-  await page.getByRole("button", { name: "Allow another folder…" }).click();
-  await page.getByRole("button", { name: "Allow folder", exact: true }).click();
-  await page
-    .getByRole("status")
-    .filter({ hasText: "Folder saved. It will appear here once running jobs finish" })
-    .waitFor();
-  assert.equal(browseCount, 1);
-});
+    await page.goto(`${url}/next/#add`);
+    await page.getByRole("button", { name: "Choose files" }).click();
+    await page.getByRole("button", { name: "Allow another folder…" }).click();
+    await page.getByRole("button", { name: "Allow folder", exact: true }).click();
+    await page
+      .getByRole("status")
+      .filter({ hasText: "Folder saved. Once running jobs finish, choose Apply now here or in Settings" })
+      .waitFor();
+    const apply = page.getByRole("button", { name: "Apply now", exact: true });
+    await apply.waitFor();
+    assert.equal(await apply.isDisabled(), true, "inline Apply now stays disabled while a job is running");
+    assert.equal(browseCount, 1);
+
+    // Once the job finishes and the jobs poll observes idle, inline Apply now becomes enabled.
+    activeJob = false;
+    failRestart = true;
+    await page.getByRole("button", { name: "Apply now", exact: true, disabled: false }).waitFor({ timeout: 10_000 });
+
+    // A failed server restart surfaces an explicit alert and does not refresh the picker.
+    await apply.click();
+    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    assert.equal(browseCount, 1);
+
+    // Retrying inline Apply now once the server can restart applies and refreshes the picker listing.
+    failRestart = false;
+    await apply.click();
+    await page.getByRole("button", { name: "busy-genomes", exact: true }).waitFor();
+    assert.equal(browseCount, 2);
+    assert.deepEqual(applyCalls, ["add", "apply", "apply"]);
+  }
+);
 
 test("#2197: PathPicker allows a new folder inline without leaving the tool form", { timeout: 45_000 }, async (t) => {
   const extraFolder = "/fixture/extra-samples";
@@ -212,6 +282,7 @@ test(
     const secondFolder = "/fixture/deferred-folder";
     let roots = [];
     let jobRunning = false;
+    let failRestart = false;
     let picked = firstFolder;
     const { page, url } = await desktopPage(t, () =>
       settingsPayload({ allowedRoots: roots, allowedRootLabels: roots })
@@ -221,7 +292,12 @@ test(
       const body = route.request().postDataJSON();
       if (body.action === "add") roots = [...roots, body.folder];
       return route.fulfill({
-        json: { allowedRoots: roots, allowedRootLabels: roots, rootsRestartRequired: jobRunning },
+        json: {
+          allowedRoots: roots,
+          allowedRootLabels: roots,
+          rootsRestartRequired: jobRunning || failRestart,
+          ...(failRestart ? { rootsRestartFailed: true } : {}),
+        },
       });
     });
 
@@ -238,14 +314,21 @@ test(
     await page.getByRole("button", { name: "Allow folder", exact: true }).click();
     await page
       .getByRole("status")
-      .filter({ hasText: "Folder changes are saved and will apply once running jobs finish" })
+      .filter({ hasText: "Folder changes are saved. Once running jobs finish, choose Apply now" })
       .waitFor();
     const apply = page.getByRole("button", { name: "Apply now", exact: true });
     await apply.click();
     await page.getByRole("status").filter({ hasText: "A job is still running." }).waitFor();
 
-    // Once idle, Apply now succeeds and clears the deferred prompt.
+    // If restarting the replacement server fails, surface an explicit error and keep Apply now available.
     jobRunning = false;
+    failRestart = true;
+    await apply.click();
+    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    assert.equal(await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).count(), 0);
+
+    // Once idle and restart succeeds, Apply now clears the deferred prompt.
+    failRestart = false;
     await apply.click();
     await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).waitFor();
     assert.equal(await apply.count(), 0);

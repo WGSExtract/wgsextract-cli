@@ -6,6 +6,7 @@ import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
+import { withJobServerRestart } from "../job-admission-gate.js";
 import { hasActiveJobs, jobServerVersion } from "../job-server-client.js";
 import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
@@ -48,6 +49,7 @@ function desktopValues(values: Readonly<Record<string, unknown>>, roots: Workspa
 
 export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
     const rootsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
+    const rootsRestartFailed = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
 
     function settingsControl() {
         if (context.manifest.id !== "wgs-extract") throw new HttpError(404, "Not found");
@@ -62,50 +64,91 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         return { users: usersWorkspaceFor(context.bundleRoot), bundle: context.bundleRoot };
     }
 
-    function folderPermissions(roots: string[], server: NonNullable<RequestHandlerContext["jobServer"]>) {
+    function folderPermissions(
+        roots: string[],
+        server: NonNullable<RequestHandlerContext["jobServer"]>,
+        restartFailed = false,
+    ) {
         const paths = workspaceRoots();
         return {
             allowedRoots: roots,
             allowedRootLabels: roots.map((root) => nextLocalPath(displayWorkspacePath(root, paths))),
             rootsRestartRequired: rootsNeedingRestart.has(server),
+            ...(restartFailed ? { rootsRestartFailed: true } : {}),
         };
     }
 
-    async function applyAllowedRoots(server: NonNullable<RequestHandlerContext["jobServer"]>) {
-        const active = server.activeAddress();
-        if (!active) {
-            // Stop any stale in-flight startup so the next address() starts with the updated config.
-            if (typeof server.stop === "function") server.stop();
+    async function applyAllowedRoots(
+        server: NonNullable<RequestHandlerContext["jobServer"]>,
+    ): Promise<"applied" | "deferred" | "failed"> {
+        return withJobServerRestart(server, async () => {
+            const active = server.activeAddress();
+            if (!active) {
+                // Stop any stale in-flight startup so the next address() starts with the updated config.
+                if (typeof server.stop === "function") {
+                    try {
+                        await server.stop();
+                    } catch {
+                        rootsNeedingRestart.add(server);
+                        rootsRestartFailed.add(server);
+                        return "failed";
+                    }
+                }
+                if (rootsRestartFailed.has(server)) {
+                    if (context.jobServer !== server) return "deferred";
+                    const replacement = typeof server.address === "function"
+                        ? await server.address().catch(() => undefined)
+                        : undefined;
+                    if (!replacement) {
+                        rootsNeedingRestart.add(server);
+                        return "failed";
+                    }
+                    rootsRestartFailed.delete(server);
+                }
+                rootsNeedingRestart.delete(server);
+                return "applied";
+            }
+            let busy: boolean;
+            try {
+                busy = await hasActiveJobs(active, AbortSignal.timeout(5_000));
+            } catch {
+                // Fail closed: do not interrupt a running job server whose idle state cannot be confirmed.
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            if (busy) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            if (context.jobServer !== server) return "deferred";
+            if (server.activeAddress() !== active && server.activeAddress()) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            if (typeof server.stop !== "function") {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            try {
+                await server.stop(active);
+            } catch {
+                rootsNeedingRestart.add(server);
+                rootsRestartFailed.add(server);
+                return "failed";
+            }
+            if (context.jobServer !== server) return "deferred";
+            const replacement = typeof server.address === "function"
+                ? await server.address().catch(() => undefined)
+                : undefined;
+            if (!replacement) {
+                rootsNeedingRestart.add(server);
+                rootsRestartFailed.add(server);
+                return "failed";
+            }
             rootsNeedingRestart.delete(server);
-            return;
-        }
-        let busy: boolean;
-        try {
-            busy = await hasActiveJobs(active, AbortSignal.timeout(5_000));
-        } catch {
-            // Fail closed: do not interrupt a running job server whose idle state cannot be confirmed.
-            rootsNeedingRestart.add(server);
-            return;
-        }
-        if (busy) {
-            rootsNeedingRestart.add(server);
-            return;
-        }
-        if (context.jobServer !== server) return;
-        if (server.activeAddress() !== active) {
-            if (server.activeAddress()) rootsNeedingRestart.add(server);
-            else rootsNeedingRestart.delete(server);
-            return;
-        }
-        if (typeof server.stop !== "function") {
-            rootsNeedingRestart.add(server);
-            return;
-        }
-        server.stop(active);
-        rootsNeedingRestart.delete(server);
-        if (typeof server.address === "function") {
-            await server.address().catch(() => undefined);
-        }
+            rootsRestartFailed.delete(server);
+            return "applied";
+        });
     }
 
     async function activePath() {
@@ -229,12 +272,12 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             if (!server || !usesWorkspaceConfig(path)) throw new HttpError(409, "allowedRootsUnavailable");
             if (body.action === "apply") {
                 const roots = await readAllowedRoots(target);
-                if (rootsNeedingRestart.has(server)) await applyAllowedRoots(server);
-                return folderPermissions(roots, server);
+                const outcome = rootsNeedingRestart.has(server) ? await applyAllowedRoots(server) : "applied";
+                return folderPermissions(roots, server, outcome === "failed");
             }
             const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, check);
-            if (changed || rootsNeedingRestart.has(server)) await applyAllowedRoots(server);
-            return folderPermissions(roots, server);
+            const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server) : "applied";
+            return folderPermissions(roots, server, outcome === "failed");
         })),
         "/api/next/tools": jsonRoute(context, async (body) => {
             settingsControl();

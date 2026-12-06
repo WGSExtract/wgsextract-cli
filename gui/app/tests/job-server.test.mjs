@@ -670,3 +670,101 @@ test("#1459: the next job succeeds on a new server immediately after terminate-a
   assert.ok(replacement);
   assert.notEqual(replacement.token, first.token);
 });
+
+test("#2197: stop awaits a slow-exiting server before starting a replacement with exclusive lock", async (t) => {
+  const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-slow-stop-"));
+  const manager = createProcessManager({ maxOutputBytes: 65_536, maxErrorBytes: 65_536, terminationGraceMs: 250 });
+  t.after(async () => {
+    await manager.terminateAllProcesses();
+    await rm(bundleRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const lockedServer = String.raw`
+    import { randomUUID } from "node:crypto";
+    import { closeSync, openSync, unlinkSync, writeFileSync } from "node:fs";
+    import { createServer } from "node:http";
+    const lockFile = "jobs.lock";
+    let fd;
+    try {
+      fd = openSync(lockFile, "wx");
+    } catch {
+      console.log(JSON.stringify({ error: { message: "jobs directory lock held" } }));
+      process.exit(1);
+    }
+    writeFileSync("server.pid", String(process.pid));
+    const release = () => {
+      try { closeSync(fd); } catch {}
+      try { unlinkSync(lockFile); } catch {}
+    };
+    if (process.argv.includes("--slow-exit")) {
+      process.on("SIGTERM", () => {
+        setTimeout(() => { release(); process.exit(0); }, 200);
+      });
+    } else if (process.argv.includes("--ignore-term")) {
+      process.on("SIGTERM", () => {});
+    } else {
+      process.on("SIGTERM", () => { release(); process.exit(0); });
+    }
+    const server = createServer((_req, res) => res.writeHead(200).end("{}"));
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port + "/v1", token: randomUUID() }));
+    });
+  `;
+  await writeFile(path.join(bundleRoot, "locked.mjs"), lockedServer);
+
+  const slowServer = createJobServer(
+    { command: { executable: process.execPath, arguments: ["{{bundleRoot}}/locked.mjs", "--slow-exit"] }, startupTimeoutSeconds: 10 },
+    bundleRoot,
+    manager.runProcess,
+  );
+  const first = await slowServer.address();
+  assert.ok(first);
+  const firstPid = Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8"));
+  assert.equal(isAlive(firstPid), true);
+
+  // Request a replacement concurrently while stop() is still awaiting the slow exit.
+  const stopPromise = slowServer.stop(first);
+  const replacementPromise = slowServer.address();
+  await stopPromise;
+  assert.equal(isAlive(firstPid), false, "stop() must not resolve before the old server exits");
+  const replacement = await replacementPromise;
+  assert.ok(replacement, "replacement must acquire the exclusive lock cleanly after the old server exits");
+  assert.notEqual(replacement.token, first.token);
+  await slowServer.stop(replacement);
+
+  if (process.platform !== "win32") {
+    const stubborn = createJobServer(
+      { command: { executable: process.execPath, arguments: ["{{bundleRoot}}/locked.mjs", "--ignore-term"] }, startupTimeoutSeconds: 10 },
+      bundleRoot,
+      manager.runProcess,
+    );
+    const stubbornAddr = await stubborn.address();
+    assert.ok(stubbornAddr);
+    const stubbornPid = Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8"));
+    assert.equal(isAlive(stubbornPid), true);
+    await stubborn.stop(stubbornAddr);
+    assert.equal(isAlive(stubbornPid), false, "stop() escalates a SIGTERM-ignoring server to SIGKILL");
+  }
+});
+
+test("#2197: stop rejects when a hung process never exits within stopTimeoutMs", async (t) => {
+  const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-hung-stop-"));
+  t.after(() => rm(bundleRoot, { recursive: true, force: true }));
+  let aborted = false;
+  const hungRunProcess = (_exec, _args, options) => new Promise(() => {
+    options.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
+    queueMicrotask(() => {
+      options.onStdout?.(JSON.stringify({ url: "http://127.0.0.1:41234/v1", token: "hung-token" }) + "\n");
+    });
+  });
+  const server = createJobServer(
+    { command: { executable: process.execPath, arguments: ["-e", ""] }, startupTimeoutSeconds: 5 },
+    bundleRoot,
+    hungRunProcess,
+    undefined,
+    { stopTimeoutMs: 80 },
+  );
+  const addr = await server.address();
+  assert.equal(addr?.token, "hung-token");
+  await assert.rejects(server.stop(addr), /Timed out waiting for job server to stop/);
+  assert.equal(aborted, true);
+});

@@ -10,14 +10,20 @@ import type { NetworkMode } from "../../../shared/network-settings.js";
 import { cliNetworkArguments, isLegacyBundledCli, isWgsExtractCli } from "./cli-network-policy.js";
 
 const defaultStartupTimeoutSeconds = 60;
+const defaultStopTimeoutMs = 5_000;
+
+export interface JobServerOptions {
+    /** How long `stop()` waits for the running process to exit before rejecting. */
+    stopTimeoutMs?: number;
+}
 
 export interface JobServer {
     /** The running server's address, starting it on first use; undefined when it can't be started. */
     address: () => Promise<JobServerAddress | undefined>;
     /** A passive read: never starts a CLI process. */
     activeAddress: () => JobServerAddress | undefined;
-    /** Stops the server; the next `address()` starts a new one. */
-    stop: (onlyAddress?: JobServerAddress) => void;
+    /** Stops the server and awaits its exit; the next `address()` starts a new one. */
+    stop: (onlyAddress?: JobServerAddress) => Promise<void>;
     /** The current desktop mode for a new WGS Extract job, independent of the listener's lifetime. */
     networkMode?: () => Promise<NetworkMode>;
     startupLog?: () => readonly StartupEntry[];
@@ -30,11 +36,21 @@ type StartupEntry = "starting" | "ready" | "timed_out" | "exited" | "refused" | 
  * reloads terminate it with every other process. A server that exits is started again
  * on next use.
  */
-export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProcess: RunProcess, readMode?: () => Promise<NetworkMode>): JobServer {
+export function createJobServer(
+    spec: JobServerSpec,
+    bundleRoot: string,
+    runProcess: RunProcess,
+    readMode?: () => Promise<NetworkMode>,
+    options?: JobServerOptions,
+): JobServer {
     const networkMode = isWgsExtractCli(spec.command.executable, spec.command.arguments) ? readMode : undefined;
+    const stopTimeoutMs = options?.stopTimeoutMs ?? defaultStopTimeoutMs;
     let starting: Promise<JobServerAddress | undefined> | undefined;
     let stopper: AbortController | undefined;
     let currentAddress: JobServerAddress | undefined;
+    let activeRun: { controller: AbortController; done: Promise<void> } | undefined;
+    let stopping: Promise<void> | undefined;
+    let stoppingAddress: JobServerAddress | undefined;
     const log: StartupEntry[] = [];
     const record = (entry: StartupEntry) => {
         if (log.at(-1) === entry) return;
@@ -44,23 +60,41 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
 
     async function start(env: NodeJS.ProcessEnv): Promise<JobServerAddress | undefined> {
         const controller = new AbortController();
+        let resolveDone!: () => void;
+        const done = new Promise<void>((resolve) => { resolveDone = resolve; });
+        const run = { controller, done };
         stopper = controller;
-        // {{appPid}} lets the server exit when the app dies, even when it is killed.
-        const rendered = renderedCommand(spec.command, { bundleRootPath: bundleRoot, homePath: homedir(), fieldValues: { appPid: String(process.pid) } });
-        const executable = isPlatformScriptReference(rendered.executable, bundleRoot)
-            ? await resolvePlatformScriptPath(rendered.executable, bundleRoot)
-            : rendered.executable;
+        activeRun = run;
+        const clearCurrent = () => {
+            if (stopper === controller) {
+                starting = undefined;
+                stopper = undefined;
+                currentAddress = undefined;
+                activeRun = undefined;
+            }
+        };
+        let rendered: ReturnType<typeof renderedCommand>;
+        let executable: string;
+        try {
+            // {{appPid}} lets the server exit when the app dies, even when it is killed.
+            rendered = renderedCommand(spec.command, { bundleRootPath: bundleRoot, homePath: homedir(), fieldValues: { appPid: String(process.pid) } });
+            executable = isPlatformScriptReference(rendered.executable, bundleRoot)
+                ? await resolvePlatformScriptPath(rendered.executable, bundleRoot)
+                : rendered.executable;
+        } catch (error) {
+            clearCurrent();
+            resolveDone();
+            throw error;
+        }
+        if (controller.signal.aborted || stopper !== controller) {
+            clearCurrent();
+            resolveDone();
+            return undefined;
+        }
         const timeoutMs = (spec.startupTimeoutSeconds ?? defaultStartupTimeoutSeconds) * 1000;
         return new Promise((resolve) => {
             let pending = "";
             let announced = false;
-            const clearCurrent = () => {
-                if (stopper === controller) {
-                    starting = undefined;
-                    stopper = undefined;
-                    currentAddress = undefined;
-                }
-            };
             const fail = (entry: StartupEntry, reason: string) => {
                 clearTimeout(timer);
                 if (!announced) {
@@ -115,7 +149,10 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
             })
                 .then((result) => fail("exited", `exited with code ${result.exitCode ?? result.signal}: ${result.stderr.trim().slice(-500)}`))
                 .catch((error: unknown) => fail("failed", errorMessage(error)))
-                .finally(clearCurrent);
+                .finally(() => {
+                    clearCurrent();
+                    resolveDone();
+                });
         });
     }
 
@@ -131,11 +168,17 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
                 return Promise.resolve(undefined);
             }
             if (!starting) {
+                const waitStop = stopping;
                 record("starting");
-                const attempt = start(env).catch((error: unknown) => {
+                const attempt: Promise<JobServerAddress | undefined> = (
+                    waitStop
+                        ? waitStop.then(() => (starting === attempt ? start(env) : undefined))
+                        : start(env)
+                ).catch((error: unknown) => {
                     if (starting === attempt) {
                         starting = undefined;
                         stopper = undefined;
+                        activeRun = undefined;
                         record("failed");
                     }
                     console.warn(`Job server unavailable: ${errorMessage(error)}`);
@@ -146,11 +189,41 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
             return starting;
         },
         stop: (onlyAddress) => {
-            if (onlyAddress && currentAddress !== onlyAddress) return;
-            stopper?.abort();
+            if (onlyAddress && currentAddress !== onlyAddress) {
+                return stopping && stoppingAddress === onlyAddress ? stopping : Promise.resolve();
+            }
+            const run = activeRun;
+            if (!run) {
+                starting = undefined;
+                stopper = undefined;
+                currentAddress = undefined;
+                return stopping ?? Promise.resolve();
+            }
+            const stoppedAddress = currentAddress;
             starting = undefined;
             stopper = undefined;
             currentAddress = undefined;
+            activeRun = undefined;
+            run.controller.abort();
+            let timer: NodeJS.Timeout | undefined;
+            const waitExit = Promise.race([
+                run.done,
+                new Promise<void>((_resolve, reject) => {
+                    timer = setTimeout(() => {
+                        reject(new Error(`Timed out waiting for job server to stop after ${stopTimeoutMs} ms.`));
+                    }, stopTimeoutMs);
+                    timer.unref();
+                }),
+            ]).finally(() => {
+                clearTimeout(timer);
+                if (stopping === waitExit) {
+                    stopping = undefined;
+                    stoppingAddress = undefined;
+                }
+            });
+            stopping = waitExit;
+            stoppingAddress = stoppedAddress;
+            return waitExit;
         },
     };
 }

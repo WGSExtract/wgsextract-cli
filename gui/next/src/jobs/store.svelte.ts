@@ -240,6 +240,9 @@ export function createJobsStore(api: JobsApi) {
     get snapshot() {
       return snapshot;
     },
+    get hasActive() {
+      return !disconnected && [...jobs.values()].some(active);
+    },
     get disconnected() {
       return disconnected;
     },

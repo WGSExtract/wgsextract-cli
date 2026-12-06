@@ -40,10 +40,11 @@
     applied = false;
     stillBusy = false;
     try {
-      const updated = await updateAllowedRoots(settings, pending);
-      changed(updated);
+      const { rootsRestartFailed, ...patch } = await updateAllowedRoots(settings, pending);
+      changed(patch);
       pending = undefined;
-      applied = !updated.rootsRestartRequired;
+      if (rootsRestartFailed) error = t.rootsRestartFailed;
+      else applied = !patch.rootsRestartRequired;
     } catch (cause) {
       error = allowedRootsError(cause);
     } finally {
@@ -58,10 +59,14 @@
     applied = false;
     stillBusy = false;
     try {
-      const updated = await updateAllowedRoots(settings, { action: "apply" });
-      changed(updated);
-      applied = !updated.rootsRestartRequired;
-      stillBusy = Boolean(updated.rootsRestartRequired);
+      const { rootsRestartFailed, ...patch } = await updateAllowedRoots(settings, { action: "apply" });
+      changed(patch);
+      if (rootsRestartFailed) {
+        error = t.rootsRestartFailed;
+      } else {
+        applied = !patch.rootsRestartRequired;
+        stillBusy = Boolean(patch.rootsRestartRequired);
+      }
     } catch (cause) {
       error = allowedRootsError(cause);
     } finally {
@@ -134,7 +139,7 @@
       </div>
     {/if}
     {#if settings.rootsRestartRequired}
-      <p role="status">{stillBusy ? t.applyRootsBusy : t.restartRoots}</p>
+      {#if !error}<p role="status">{stillBusy ? t.applyRootsBusy : t.restartRoots}</p>{/if}
       {#if !settings.remote}
         <button type="button" class="utility-button" disabled={busy || disabled || !!pending} onclick={applyPending}>
           {t.applyRootsNow}

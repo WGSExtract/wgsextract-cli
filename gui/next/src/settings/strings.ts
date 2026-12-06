@@ -436,6 +436,9 @@ export const settingsText = {
   get rootsApplied() {
     return message("next.settings.rootsApplied");
   },
+  get rootsRestartFailed() {
+    return message("next.settings.rootsRestartFailed");
+  },
   get applyRootsNow() {
     return message("next.settings.applyRootsNow");
   },

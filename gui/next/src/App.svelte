@@ -100,7 +100,7 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(desktopSettings?.remote === true);
-  setDesktopLocation({ remote: () => remote, installed, patchSettings: patchDesktop });
+  setDesktopLocation({ remote: () => remote, installed, patchSettings: patchDesktop, hasJobs: () => jobs.hasActive });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);

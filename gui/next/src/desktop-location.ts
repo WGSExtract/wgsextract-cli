@@ -9,6 +9,7 @@ type DesktopLocation = {
   remote: () => boolean;
   installed: boolean;
   patchSettings?: (patch: Partial<DesktopSettings>) => void;
+  hasJobs?: () => boolean;
 };
 
 export function setDesktopLocation(location: DesktopLocation) {

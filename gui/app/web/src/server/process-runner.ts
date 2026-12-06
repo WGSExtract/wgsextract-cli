@@ -141,14 +141,13 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                     });
                 }
             };
-            // A stopped run settles once its direct child has exited (escalating to SIGKILL if needed),
+            // A stopped run settles once its process tree has exited (escalating to SIGKILL if needed),
             // so callers never start follow-up work while it is still running.
             const stop = (reason: "cancelled" | "timeout") => {
                 stopReason ??= reason;
-                void terminate().catch((error: unknown) => console.warn(errorMessage(error)));
-                if (exit) {
-                    finish();
-                }
+                void terminate()
+                    .catch((error: unknown) => console.warn(errorMessage(error)))
+                    .finally(() => finish());
             };
             const onAbort = () => stop("cancelled");
             const timeoutTimer = runOptions.timeoutMs ? setTimeout(() => stop("timeout"), runOptions.timeoutMs) : undefined;
@@ -159,7 +158,6 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
             child.once("exit", (code, signal) => {
                 exit = { code, signal };
                 if (stopReason) {
-                    finish();
                     return;
                 }
                 // Descendants (for example `cmd &`) may keep the pipes open; don't wait for them.
@@ -170,7 +168,9 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                 if (!termination || terminationState === "confirmed") {
                     active.delete(terminate);
                 }
-                finish();
+                if (!stopReason) {
+                    finish();
+                }
             });
             child.on("error", (error) => {
                 if (exit == null && pid == null) {
