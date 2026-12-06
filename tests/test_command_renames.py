@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -10,7 +12,9 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli import api
+from wgsextract_cli import main as cli_main
 from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import (
     command_migration,
     multiqc,
@@ -27,6 +31,7 @@ from wgsextract_cli.core.command_migration import (
     ensure_migrated,
     migrate_paths,
 )
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.last_run import SCHEMA_ID as LAST_RUN_SCHEMA
 from wgsextract_cli.core.personal_report import SCHEMA_ID as REPORT_SCHEMA
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
@@ -34,8 +39,6 @@ from wgsextract_cli.server import job_record, operations, queries
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Directories scanned by the guard test (excluding generated/vendor trees).
-_SCAN_ROOTS = ("src", "gui", "docs", "site_src", "scripts", "tests")
 _SKIP_DIRS = frozenset(
     {
         ".git",
@@ -49,6 +52,9 @@ _SKIP_DIRS = frozenset(
         ".mypy_cache",
         ".ruff_cache",
         ".pytest_cache",
+        ".venv",
+        "venv",
+        "htmlcov",
         "out",
         "tmp",
     }
@@ -123,8 +129,14 @@ def _manifest(command: str, **extra: object) -> dict[str, object]:
     }
 
 
-def _job_doc(job_id: str, op: str, command: str) -> dict[str, object]:
-    return {
+def _job_doc(
+    job_id: str,
+    op: str,
+    command: str,
+    *,
+    invocation: dict[str, object] | None = None,
+) -> dict[str, object]:
+    doc: dict[str, object] = {
         "schema": job_record.RECORD_SCHEMA,
         "id": job_id,
         "op": op,
@@ -134,6 +146,9 @@ def _job_doc(job_id: str, op: str, command: str) -> dict[str, object]:
         "created": "2026-12-01T00:00:00+00:00",
         "result": _manifest(command),
     }
+    if invocation is not None:
+        doc["invocation"] = invocation
+    return doc
 
 
 def test_rename_table_targets_exist_and_sources_are_retired() -> None:
@@ -237,6 +252,14 @@ def test_migrate_paths_rewrites_tree_and_is_idempotent(tmp_path: Path) -> None:
                     "id": "r1",
                     "children": [{"step": "mt", "command": "lineage mt-haplogroup"}],
                 },
+                inputs=[
+                    {
+                        "path": "/tmp/sample.cram",
+                        "kind": "cram",
+                        "role": "input",
+                        "artifact": {"producer": {"command": "qc ancestry"}},
+                    }
+                ],
                 outputs=[
                     {
                         "path": str(sample_dir / "mt.txt"),
@@ -284,7 +307,30 @@ def test_migrate_paths_rewrites_tree_and_is_idempotent(tmp_path: Path) -> None:
 
     saved_job = jobs_dir / "job-legacy.json"
     saved_job.write_text(
-        json.dumps(_job_doc("job-legacy", "qc/ancestry", "qc ancestry")),
+        json.dumps(
+            _job_doc(
+                "job-legacy",
+                "qc/ancestry",
+                "qc ancestry",
+                invocation={
+                    "argv": [
+                        "wgsextract",
+                        "--config",
+                        "/tmp/c.toml",
+                        "--debug",
+                        "qc",
+                        "ancestry",
+                        "--input",
+                        "/tmp/my sample.cram",
+                    ],
+                    "shell": "posix",
+                    "command": (
+                        "wgsextract --config /tmp/c.toml --debug qc ancestry "
+                        "--input '/tmp/my sample.cram'"
+                    ),
+                },
+            )
+        ),
         encoding="utf-8",
     )
 
@@ -312,6 +358,9 @@ def test_migrate_paths_rewrites_tree_and_is_idempotent(tmp_path: Path) -> None:
     mt_doc = json.loads(mt_manifest.read_text(encoding="utf-8"))
     assert mt_doc["command"] == "lineage mt"
     assert mt_doc["run"]["children"][0]["command"] == "lineage mt"
+    assert (
+        mt_doc["inputs"][0]["artifact"]["producer"]["command"] == "ancestry admixture"
+    )
     assert mt_doc["outputs"][0]["artifact"]["producer"]["command"] == "lineage mt"
     assert mt_doc["metrics"]["result_runs"][0]["command"] == "lineage mt"
 
@@ -343,6 +392,21 @@ def test_migrate_paths_rewrites_tree_and_is_idempotent(tmp_path: Path) -> None:
     assert loaded_job.op == "ancestry/admixture"
     assert loaded_job.result is not None
     assert loaded_job.result["command"] == "ancestry admixture"
+    assert loaded_job.invocation is not None
+    assert loaded_job.invocation["argv"] == [
+        "wgsextract",
+        "--config",
+        "/tmp/c.toml",
+        "--debug",
+        "ancestry",
+        "admixture",
+        "--input",
+        "/tmp/my sample.cram",
+    ]
+    assert loaded_job.invocation["command"] == (
+        "wgsextract --config /tmp/c.toml --debug ancestry admixture "
+        "--input '/tmp/my sample.cram'"
+    )
 
     last_doc = json.loads(last_run.read_text(encoding="utf-8"))
     assert last_doc["result"]["command"] == "health cyp2d6"
@@ -492,6 +556,469 @@ def test_mygenomes_migrate_command_rewrites_explicit_paths(
     )
 
 
+def test_migrate_job_invocation_powershell_and_unrecognized_fallback(
+    tmp_path: Path,
+) -> None:
+    ps_job = tmp_path / "job-ps.json"
+    ps_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-ps",
+                "panel/bed",
+                "panel bed",
+                invocation={
+                    "argv": [
+                        "wgsextract",
+                        "--card",
+                        "panel",
+                        "bed",
+                        "--genes",
+                        "BRCA1",
+                        "--outdir",
+                        "C:/My Data/out",
+                    ],
+                    "shell": "powershell",
+                    "command": "wgsextract --card panel bed --genes BRCA1 --outdir 'C:/My Data/out'",
+                },
+            )
+        ),
+        encoding="utf-8",
+    )
+    odd_job = tmp_path / "job-odd.json"
+    odd_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-odd",
+                "vcf/acmg",
+                "vcf acmg",
+                invocation={"shell": "posix", "command": "wgsextract vcf acmg"},
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 2
+
+    loaded_ps = job_record.read_record(ps_job)
+    assert loaded_ps is not None and loaded_ps.invocation is not None
+    assert loaded_ps.op == "health/panel/bed"
+    assert loaded_ps.invocation["argv"][:5] == [
+        "wgsextract",
+        "--card",
+        "health",
+        "panel",
+        "bed",
+    ]
+    assert loaded_ps.invocation["command"] == (
+        "wgsextract --card health panel bed --genes BRCA1 --outdir 'C:/My Data/out'"
+    )
+
+    loaded_odd = job_record.read_record(odd_job)
+    assert loaded_odd is not None
+    assert loaded_odd.op == "health/acmg"
+    assert loaded_odd.invocation is None
+
+
+def test_migrate_follows_top_level_symlink_but_not_nested_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_lib = tmp_path / "external_drive" / "mygenomes"
+    real_lib.mkdir(parents=True)
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    outside_file = tmp_path / "outside_file.manifest.json"
+
+    in_lib = real_lib / "sample.manifest.json"
+    in_lib.write_text(json.dumps(_manifest("vcf acmg")), encoding="utf-8")
+    in_outside_dir = outside_dir / "other.manifest.json"
+    in_outside_dir.write_text(json.dumps(_manifest("typing smn")), encoding="utf-8")
+    outside_file.write_text(json.dumps(_manifest("qc roh")), encoding="utf-8")
+
+    linked_lib = tmp_path / "mygenomes_link"
+    try:
+        linked_lib.symlink_to(real_lib, target_is_directory=True)
+        (real_lib / "nested_dir_link").symlink_to(outside_dir, target_is_directory=True)
+        (real_lib / "nested_file.manifest.json").symlink_to(outside_file)
+    except OSError:
+        pytest.skip("Symlinks not supported in this environment.")
+
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(linked_lib)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+    assert summary is not None
+    assert summary.rewritten == 1
+    assert json.loads(in_lib.read_text(encoding="utf-8"))["command"] == "health acmg"
+    assert (
+        json.loads(in_outside_dir.read_text(encoding="utf-8"))["command"]
+        == "typing smn"
+    )
+    assert json.loads(outside_file.read_text(encoding="utf-8"))["command"] == "qc roh"
+
+
+def test_migrate_skips_foreign_json_without_parsing_and_survives_recursion_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    foreign = tmp_path / "huge_foreign.json"
+    foreign.write_text('{"tool": "other", "values": [1, 2, 3]}\n', encoding="utf-8")
+
+    deep = tmp_path / "deep_nested.json"
+    depth = 2500
+    deep.write_text(
+        "[" * depth + '"wgsextract.result/1"' + "]" * depth, encoding="utf-8"
+    )
+
+    valid = tmp_path / "valid.manifest.json"
+    valid.write_text(json.dumps(_manifest("typing smn")), encoding="utf-8")
+
+    real_loads = json.loads
+    parsed_payloads: list[str] = []
+
+    def tracking_loads(text: str) -> object:
+        parsed_payloads.append(text)
+        return real_loads(text)
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.command_migration.json.loads", tracking_loads
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.scanned == 3
+    assert summary.rewritten == 1
+    assert summary.unchanged == 2
+    assert summary.skipped == 0
+    assert json.loads(valid.read_text(encoding="utf-8"))["command"] == "health smn"
+    assert not any("other" in payload for payload in parsed_payloads)
+
+
+def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    lib = tmp_path / "mygenomes"
+    lib.mkdir()
+    readonly = lib / "ro.manifest.json"
+    readonly.write_text(json.dumps(_manifest("vcf pharmcat")), encoding="utf-8")
+    os.chmod(readonly, 0o444)
+
+    missing_out = tmp_path / "unmounted_drive" / "out"
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"mygenomes_library": str(lib), "output_directory": str(missing_out)},
+    )
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            first = ensure_migrated(state_dir=state_dir)
+        assert first is not None
+        assert first.skipped == 1
+        assert str(readonly) in first.skipped_files
+        assert str(missing_out) in first.missing_roots
+
+        marker_doc = json.loads(
+            (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+        )
+        assert str(readonly) in marker_doc["skipped_files"]
+        assert str(missing_out) in marker_doc["missing_roots"]
+        warnings = "\n".join(r.message for r in caplog.records)
+        assert "wgsextract mygenomes migrate" in warnings
+        assert str(missing_out) in warnings
+
+        # Once the previously missing drive is mounted, automatic migration picks it up.
+        missing_out.mkdir(parents=True)
+        mounted_file = missing_out / "mounted.manifest.json"
+        mounted_file.write_text(json.dumps(_manifest("qc roh")), encoding="utf-8")
+        second = ensure_migrated(state_dir=state_dir)
+        assert second is not None
+        assert second.rewritten == 1
+        assert (
+            json.loads(mounted_file.read_text(encoding="utf-8"))["command"]
+            == "ancestry roh"
+        )
+    finally:
+        os.chmod(readonly, 0o644)
+
+    # Unwritable marker location logs a warning (not debug).
+    blocked_state = tmp_path / "state_is_a_file"
+    blocked_state.write_text("not a dir", encoding="utf-8")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        ensure_migrated(state_dir=blocked_state)
+    assert any(
+        "Could not write command migration marker" in r.message for r in caplog.records
+    )
+
+
+def test_ensure_migrated_covers_server_allowed_paths_and_later_serve_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = tmp_path / "mygenomes"
+    allowed_cfg = tmp_path / "allowed_from_config"
+    serve_allow = tmp_path / "serve_only_allow"
+    for folder in (lib, allowed_cfg, serve_allow):
+        folder.mkdir()
+
+    cfg_manifest = allowed_cfg / "cfg.manifest.json"
+    cfg_manifest.write_text(json.dumps(_manifest("typing hla")), encoding="utf-8")
+    serve_manifest = serve_allow / "serve.manifest.json"
+    serve_manifest.write_text(json.dumps(_manifest("score pgs")), encoding="utf-8")
+
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {
+            "mygenomes_library": str(lib),
+            "server_allowed_paths": [str(allowed_cfg)],
+        },
+    )
+
+    # Plain CLI run migrates server_allowed_paths without running serve.
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    assert first.rewritten == 1
+    assert (
+        json.loads(cfg_manifest.read_text(encoding="utf-8"))["command"] == "health hla"
+    )
+    assert (
+        json.loads(serve_manifest.read_text(encoding="utf-8"))["command"] == "score pgs"
+    )
+
+    # Later serve --allow DIR (and newly present jobs folder) migrates only new roots.
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    job_file = jobs_dir / "job-1.json"
+    job_file.write_text(
+        json.dumps(_job_doc("job-1", "vcf/acmg", "vcf acmg")), encoding="utf-8"
+    )
+    second = ensure_migrated(extra_roots=[serve_allow], state_dir=state_dir)
+    assert second is not None
+    assert second.rewritten == 2
+    assert (
+        json.loads(serve_manifest.read_text(encoding="utf-8"))["command"]
+        == "health pgs"
+    )
+    loaded = job_record.read_record(job_file)
+    assert loaded is not None and loaded.op == "health/acmg"
+
+    # Subsequent serve startup with the same roots short-circuits.
+    assert ensure_migrated(extra_roots=[serve_allow], state_dir=state_dir) is None
+
+
+def test_serve_read_only_mcp_skips_migration_while_allow_jobs_migrates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    manifest = allowed / "sample.manifest.json"
+    manifest.write_text(json.dumps(_manifest("qc ancestry")), encoding="utf-8")
+    state_dir = tmp_path / "state"
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    def _run_mcp(*, allow_jobs: bool) -> None:
+        parser, base = cli_parser.build_parser()
+        argv = ["serve", "--mcp", "--allow", str(allowed)]
+        if allow_jobs:
+            argv.append("--allow-jobs")
+        args, _ = cli_parser.parse_args(parser, base, argv)
+        with open(os.devnull, "rb") as devnull:
+            monkeypatch.setattr("sys.stdin", devnull)
+            serve_cmd.run(args)
+
+    # Read-only MCP must not write manifests or a migration marker.
+    _run_mcp(allow_jobs=False)
+    assert json.loads(manifest.read_text(encoding="utf-8"))["command"] == "qc ancestry"
+    assert not (state_dir / MARKER_FILENAME).exists()
+
+    # Job-enabled MCP migrates allowed roots normally.
+    _run_mcp(allow_jobs=True)
+    assert (
+        json.loads(manifest.read_text(encoding="utf-8"))["command"]
+        == "ancestry admixture"
+    )
+    assert (state_dir / MARKER_FILENAME).is_file()
+
+
+def test_main_and_serve_survive_migration_exception_and_unreadable_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class _DeniedPath(Path):
+        def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+            raise PermissionError("access denied")
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: _DeniedPath(tmp_path / "denied"),
+    )
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+    with caplog.at_level(logging.WARNING):
+        configured, optional, _, _ = command_migration._default_targets(
+            state_dir=tmp_path / "state"
+        )
+    assert isinstance(configured, list) and isinstance(optional, list)
+    assert any("inaccessible users workspace" in r.message for r in caplog.records)
+
+    # main() logs a warning and still dispatches if ensure_migrated raises.
+    dispatched: list[str] = []
+
+    def _boom(*_a: object, **_kw: object) -> None:
+        raise RuntimeError("migration exploded")
+
+    monkeypatch.setattr(command_migration, "ensure_migrated", _boom)
+    monkeypatch.setattr(
+        "wgsextract_cli.cli.dispatch.dispatch_command",
+        lambda args, _explicit: dispatched.append(args.command),
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.last_run.state_directory", lambda: tmp_path / "state"
+    )
+    cli_main.main(["deps", "list"])
+    assert dispatched == ["deps"]
+    assert "Command-name migration failed" in capsys.readouterr().err
+
+
+def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    job_file = jobs_dir / "job-live.json"
+    job_file.write_text(
+        json.dumps(_job_doc("job-live", "typing/hla", "typing hla")), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    with (
+        exclusive_lock(jobs_dir / "owner", timeout=0),
+        caplog.at_level(logging.WARNING),
+    ):
+        first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    assert first.rewritten == 0
+    assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "typing/hla"
+    assert any("holds its lock" in r.message for r in caplog.records)
+
+    # Once the server releases its lock, jobs_dir is migrated cleanly.
+    second = ensure_migrated(state_dir=state_dir)
+    assert second is not None
+    assert second.rewritten == 1
+    assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "health/hla"
+
+
+def test_cohort_migration_two_phase_and_tampered_hash_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = tmp_path / "mygenomes"
+    cohort_dir = tmp_path / "cohorts"
+    lib.mkdir()
+    cohort_dir.mkdir()
+    state_dir = tmp_path / "state"
+
+    ancestry = lib / "alice.ancestry.manifest.json"
+    ancestry.write_text(json.dumps(_manifest("qc ancestry")), encoding="utf-8")
+    orig_sha = hashlib.sha256(ancestry.read_bytes()).hexdigest()
+
+    valid_cohort = cohort_dir / "valid.cohort.json"
+    valid_cohort.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "participants": [
+                    {
+                        "id": "p1",
+                        "ancestry": {"path": str(ancestry), "sha256": orig_sha},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    tampered_cohort = cohort_dir / "tampered.cohort.json"
+    tampered_cohort.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "participants": [
+                    {
+                        "id": "p1",
+                        "ancestry": {"path": str(ancestry), "sha256": "0" * 64},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
+    )
+
+    # Pass 1 migrates the library manifest and records its digest transition.
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None and first.rewritten == 1
+    new_sha = hashlib.sha256(ancestry.read_bytes()).hexdigest()
+    assert new_sha != orig_sha
+
+    # Pass 2 migrates cohort_dir: valid hash updates; tampered hash stays untouched.
+    second = ensure_migrated(extra_roots=[cohort_dir], state_dir=state_dir)
+    assert second is not None and second.rewritten == 1
+    valid_doc = json.loads(valid_cohort.read_text(encoding="utf-8"))
+    assert valid_doc["participants"][0]["ancestry"]["sha256"] == new_sha
+    tampered_doc = json.loads(tampered_cohort.read_text(encoding="utf-8"))
+    assert tampered_doc["participants"][0]["ancestry"]["sha256"] == "0" * 64
+
+
+def test_gitattributes_patterns_match_existing_files() -> None:
+    """Every path-bearing pattern in .gitattributes must still match a file."""
+    unmatched: list[str] = []
+    for line in (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        pattern = stripped.split()[0]
+        if "/" in pattern and not list(ROOT.glob(pattern)):
+            unmatched.append(pattern)
+    assert not unmatched, f".gitattributes patterns matched no files: {unmatched}"
+
+
 def _retired_patterns() -> tuple[
     re.Pattern[str], re.Pattern[str], re.Pattern[str], list[tuple[str, re.Pattern[str]]]
 ]:
@@ -544,20 +1071,17 @@ def _retired_patterns() -> tuple[
 
 def test_no_retired_command_paths_remain_in_repository() -> None:
     """Guard driven by core.command_migration.RENAMED_COMMANDS: fails if any
-    retired command path, op name or argv pair remains in src/, gui/, docs/,
-    site_src/, scripts/ or tests/."""
+    retired command path, op name or argv pair remains anywhere in the repo."""
     assert command_migration.RENAMED_COMMANDS
     cmd_rx, op_rx, phrase_rx, pair_rxs = _retired_patterns()
     findings: list[str] = []
 
-    for folder in _SCAN_ROOTS:
-        base = ROOT / folder
-        if not base.exists():
-            continue
-        for path in sorted(base.rglob("*")):
-            if not path.is_file() or path.suffix.lower() in _BINARY_SUFFIXES:
-                continue
-            if any(part in _SKIP_DIRS for part in path.parts):
+    for dirpath, dirnames, filenames in os.walk(ROOT, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        current = Path(dirpath)
+        for name in sorted(filenames):
+            path = current / name
+            if path.suffix.lower() in _BINARY_SUFFIXES or path.is_symlink():
                 continue
             rel = path.relative_to(ROOT).as_posix()
             if _is_allowed(rel):

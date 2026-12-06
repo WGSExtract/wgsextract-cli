@@ -233,7 +233,7 @@ def rescue_alt_reads(
 
 
 def run_cyp2d6(params: HealthCyp2d6Params) -> None:
-    aln = open_alignment(params)
+    aln = open_alignment(params, purpose="health cyp2d6")
     genome = cyrius_genome(aln)
     cyrius = env_tool("cyrius", "cyrius", LICENSE_NOTE)
     region_bed = _region_bed(genome)

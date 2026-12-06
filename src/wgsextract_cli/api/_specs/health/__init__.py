@@ -1,5 +1,38 @@
 """Parameter declarations for the health API and command runners."""
 
+from ._typing_specs import (
+    INDEX_FASTA as INDEX_FASTA,
+)
+from ._typing_specs import (
+    INDEX_NAME as INDEX_NAME,
+)
+from ._typing_specs import (
+    SEXES as SEXES,
+)
+from ._typing_specs import (
+    HealthCyp2d6Params as HealthCyp2d6Params,
+)
+from ._typing_specs import (
+    HealthHlaParams as HealthHlaParams,
+)
+from ._typing_specs import (
+    HealthParalogsParams as HealthParalogsParams,
+)
+from ._typing_specs import (
+    HealthRepeatsParams as HealthRepeatsParams,
+)
+from ._typing_specs import (
+    HealthSmnParams as HealthSmnParams,
+)
+from ._typing_specs import (
+    HealthTargetCnvParams as HealthTargetCnvParams,
+)
+from ._typing_specs import (
+    _HealthTypingParams as _HealthTypingParams,
+)
+from ._typing_specs import (
+    index_folder as index_folder,
+)
 from .clinical import (
     HealthAcmgParams as HealthAcmgParams,
 )
@@ -20,37 +53,4 @@ from .panel import (
 )
 from .panel import (
     HealthPanelCheckParams as HealthPanelCheckParams,
-)
-from .typing import (
-    INDEX_FASTA as INDEX_FASTA,
-)
-from .typing import (
-    INDEX_NAME as INDEX_NAME,
-)
-from .typing import (
-    SEXES as SEXES,
-)
-from .typing import (
-    HealthCyp2d6Params as HealthCyp2d6Params,
-)
-from .typing import (
-    HealthHlaParams as HealthHlaParams,
-)
-from .typing import (
-    HealthParalogsParams as HealthParalogsParams,
-)
-from .typing import (
-    HealthRepeatsParams as HealthRepeatsParams,
-)
-from .typing import (
-    HealthSmnParams as HealthSmnParams,
-)
-from .typing import (
-    HealthTargetCnvParams as HealthTargetCnvParams,
-)
-from .typing import (
-    _HealthTypingParams as _HealthTypingParams,
-)
-from .typing import (
-    index_folder as index_folder,
 )

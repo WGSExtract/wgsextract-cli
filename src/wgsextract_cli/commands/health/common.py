@@ -1,4 +1,4 @@
-"""Input handling shared by the `typing` commands."""
+"""Input handling shared by the `health` alignment commands."""
 
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ class Alignment:
 def open_alignment(
     params: _HealthTypingParams | QcContaminationParams | AncestryAdmixtureParams,
     *,
-    purpose: str = "typing",
+    purpose: str = "this command",
     any_build: bool = False,
 ) -> Alignment:
     """The BAM/CRAM in ``input`` with its build, contig names and reference.

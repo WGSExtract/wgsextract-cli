@@ -176,7 +176,7 @@ def run_smn(params: HealthSmnParams) -> None:
         refuse_other_platforms(
             str(params.input), str(params.ref) if params.ref else None
         )
-    aln = open_alignment(params)
+    aln = open_alignment(params, purpose="health smn")
     genome = illumina_genome(aln, "SMNCopyNumberCaller")
     caller = env_tool("smn_caller.py", "smn")
     header = run_command(

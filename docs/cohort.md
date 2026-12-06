@@ -51,8 +51,8 @@ agree when it names the caller. The command verifies each file's SHA-256
 and checks REF against the FASTA during normalization. It does not change
 inputs, infer a liftover, or download missing data.
 
-An optional `ancestry` binding points to the result manifest from [`qc
-ancestry`](ancestry.md) for that variant input. Its input fingerprint,
+An optional `ancestry` binding points to the result manifest from [`ancestry
+admixture`](ancestry.md) for that variant input. Its input fingerprint,
 assembly, panel version and fingerprint, and PC1–10 and site overlap must
 be verifiable. Mixed panels fail. Missing ancestry remains not assessed; it
 is not a QC pass. No ancestry or QC threshold excludes participants.

@@ -4,7 +4,7 @@ Source: [NIST Genome in a Bottle v3.5](https://ftp-trace.ncbi.nlm.nih.gov/Refere
 The GRCh37, GRCh38 and CHM13 tracks are the `segdups` and
 `lowmappabilityall` BEDs in each assembly's `SegmentalDuplications` and
 `Mappability` folders. The exact URLs and compressed SHA-256 digests are
-in `commands/genotyping/target_cnv_data.py`.
+in `commands/health/target_cnv_data.py`.
 
 Run `pixi run python scripts/build_target_cnv_baseline.py TRACKS src/wgsextract_cli/assets/target_cnv`
 from the repository root with the six original BEDs in `TRACKS`. The

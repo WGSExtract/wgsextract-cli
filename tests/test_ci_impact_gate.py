@@ -114,7 +114,7 @@ def test_1464_replay_uses_only_comparable_full_main_passes(
             {"tests/test_chunked_realign.py"},
         ),
         (
-            "src/wgsextract_cli/commands/qc/_relate_vcf.py",
+            "src/wgsextract_cli/commands/ancestry/_relate_vcf.py",
             {"tests/test_somalier_relate.py"},
         ),
         ("tests/conftest.py", set()),

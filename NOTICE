@@ -147,7 +147,7 @@ Health & Human Services; WGS Extract is not endorsed by CPIC.
 Disease STR catalogues
 ======================
 
-src/wgsextract_cli/commands/genotyping/str_catalog/ contains BED files derived
+src/wgsextract_cli/commands/health/str_catalog/ contains BED files derived
 from Illumina's ExpansionHunter v5.0.0 (Apache License 2.0) and STRchive
 v2.28.0 (MIT, Copyright (c) 2023 Harriet Dashnow). The original licence
 texts are included beside them as ExpansionHunter-LICENSE.txt and

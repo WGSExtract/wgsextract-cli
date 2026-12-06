@@ -95,7 +95,16 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
                 ):
                     from .core.command_migration import ensure_migrated
 
-                    ensure_migrated()
+                    try:
+                        ensure_migrated()
+                    except Exception as exc:
+                        import logging
+
+                        logging.warning(
+                            "Command-name migration failed; continuing "
+                            "(run 'wgsextract mygenomes migrate' to retry): %s",
+                            exc,
+                        )
                 from .cli.dispatch import dispatch_command
 
                 dispatch_command(args, explicit_dests)

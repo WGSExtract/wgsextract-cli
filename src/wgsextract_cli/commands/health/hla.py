@@ -181,7 +181,7 @@ def extract_reads(aln: Alignment, work: str) -> tuple[str, str]:
 
 
 def run_hla(params: HealthHlaParams, *, debug: bool = False) -> None:
-    aln = open_alignment(params)
+    aln = open_alignment(params, purpose="health hla")
     run_t1k = env_tool("run-t1k", "t1k")
     index = hla_index(params)
 

@@ -991,7 +991,7 @@ wgsextract health repeats --input sample.cram --ref hs38.fa.gz
   assigned disease range.
 - `--catalog FILE` accepts [portable custom repeat catalogs](str-catalogs.md)
   across both read types.
-- The bundled catalog (`commands/genotyping/str_catalog/`, rebuilt by
+- The bundled catalog (`commands/health/str_catalog/`, rebuilt by
   `scripts/build_str_catalog.py`) uses ExpansionHunter's reference regions,
   so counts are in the units of the STRchive thresholds, with STRchive's
   extra motifs (RFC1's AAGGG, ACAGG, ...). Its sources are pinned by commit

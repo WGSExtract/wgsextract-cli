@@ -202,7 +202,16 @@ def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.network_policy import network_mode
 
-    ensure_migrated(extra_roots=roots)
+    # Read-only MCP sessions must not write to disk (see docs/server.md).
+    if not (transport and not args.allow_jobs):
+        try:
+            ensure_migrated(extra_roots=explicit_roots)
+        except Exception as exc:
+            logging.warning(
+                "Command-name migration failed; continuing startup "
+                "(run 'wgsextract mygenomes migrate' to retry): %s",
+                exc,
+            )
 
     discovery = state / ("mcp.json" if transport == "http" else "server.json")
     manager = JobManager(

@@ -596,7 +596,7 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
     if params.catalog_format and not params.catalog:
         raise UsageError("--catalog-format needs --catalog.")
     requested = _requested_loci(params.loci)
-    aln = open_alignment(params)
+    aln = open_alignment(params, purpose="health repeats")
     reference = aln.require_reference()
     platform = input_platform(aln.path, reference)
     if not params.caller and platform is None:

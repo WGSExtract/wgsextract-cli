@@ -10,11 +10,18 @@
 
 - **One-time on-disk migration:** existing result manifests
   (`wgsextract.result/1`), personal reports (`wgsextract.report/1`), saved
-  server job records (`wgsextract.job/1`) and last-run records are migrated
-  automatically once on first CLI or `wgsextract serve` startup after upgrade
-  (tracked by a version marker in the state directory) so existing results stay
-  readable without read-time fallbacks. Scripts can also run
-  `wgsextract mygenomes migrate [PATH ...]` explicitly.
+  server job records (`wgsextract.job/1`), last-run records and matching
+  SHA-256 bindings in `wgsextract.cohort/1` manifests under the configured
+  library (`mygenomes_library`), `output_directory`, workspace,
+  `server_allowed_paths`, server `--allow` folders and state directory are
+  migrated automatically once per root on first CLI or `wgsextract serve`
+  startup after upgrade (skipped for read-only `wgsextract serve --mcp`
+  sessions without `--allow-jobs`). Results stored outside those locations
+  (such as `WGSEv6/` folders beside inputs when `output_directory` is unset)
+  need `wgsextract mygenomes migrate PATH`. Direct `wgsextract_cli.api` Python
+  calls do not trigger automatic migration; run `wgsextract mygenomes migrate`
+  (or `api.mygenomes.migrate`) first before reading pre-upgrade manifests from
+  Python.
 
 - **Command names changed (phase 1):**
 
