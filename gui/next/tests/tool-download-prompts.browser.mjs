@@ -114,14 +114,14 @@ test(
     mode = "blocked";
     await review.click();
     await dialog.getByRole("link", { name: "Open Settings" }).waitFor();
-    assert.equal(await dialog.getByRole("button", { name: "Start download" }).count(), 0);
+    assert.equal(await dialog.getByRole("button", { name: "Allow and download" }).count(), 0);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog.waitFor({ state: "hidden" });
 
     // Accept downloads ClinVar, rechecks preflight, and enables Start.
     mode = "full";
     await review.click();
-    await dialog.getByRole("button", { name: "Start download" }).click();
+    await dialog.getByRole("button", { name: "Allow and download" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(approvedCalls.length, 1);
     assert.equal(approvedCalls[0].approval, "clinvar-ticket-1");
@@ -221,8 +221,8 @@ test(
     );
 
     await page.goto(`${url}/next/#tools/pgs?person=fixture&file=calls`);
-    await page.getByLabel("Trait").selectOption("height");
-    await page.getByLabel("Build").selectOption("GRCh37");
+    await page.getByLabel("Trait", { exact: true }).selectOption("height");
+    await page.getByText("GRCh37", { exact: true }).click();
 
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download and run…" });
