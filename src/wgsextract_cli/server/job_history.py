@@ -140,10 +140,12 @@ class JobHistory:
         self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()
+        self._pending_cleanup: set[str] = set()
         # The manager holds the folder's exclusive lock during recovery.
         for path in directory.glob("*.json.retired"):
-            if _JOB_ID.fullmatch(path.name.removesuffix(".json.retired")):
-                self._discard(path)
+            job_id = path.name.removesuffix(".json.retired")
+            if _JOB_ID.fullmatch(job_id):
+                self._cleanup_retired_job(job_id)
         self.path.unlink(missing_ok=True)
         self.path.with_suffix(".sqlite-journal").unlink(missing_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -196,7 +198,7 @@ class JobHistory:
             db.execute(
                 "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
                 "digest TEXT, finished TEXT, record_mtime INTEGER, job_id TEXT, "
-                "coverage TEXT, PRIMARY KEY (path, size, mtime, digest))"
+                "coverage TEXT, PRIMARY KEY (path, size, mtime, digest, job_id))"
             )
             db.execute(
                 "CREATE INDEX coverage_sources_job_id ON coverage_sources (job_id)"
@@ -313,12 +315,7 @@ class JobHistory:
             evidence, summary = coverage
             identity = evidence.identity
             db.execute(
-                "INSERT INTO coverage_sources VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(path, size, mtime, digest) DO UPDATE SET "
-                "finished = excluded.finished, record_mtime = excluded.record_mtime, "
-                "job_id = excluded.job_id, coverage = excluded.coverage "
-                "WHERE (excluded.finished, excluded.record_mtime) >= "
-                "(coverage_sources.finished, coverage_sources.record_mtime)",
+                "INSERT OR REPLACE INTO coverage_sources VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     os.fsencode(identity.path),
                     identity.size,
@@ -338,7 +335,7 @@ class JobHistory:
             return {}
         with self._pending_lock:
             pending = tuple(self._pending.values())
-        unpublished: dict[Source, tuple[str, CoverageSummary]] = {}
+        unpublished: dict[Source, tuple[tuple[str, int, str], CoverageSummary]] = {}
         for job in pending:
             receipt = coverage_receipt(job.view(full=True), self._resolve)
             if receipt is None:
@@ -350,25 +347,36 @@ class JobHistory:
                 and summary["scope"] == "whole_file"
                 and "mean_depth" in summary
             ):
+                order = (finished, 1, summary["job_id"])
                 previous = unpublished.get(source)
-                if previous is None or finished >= previous[0]:
-                    unpublished[source] = finished, summary
+                if previous is None or order >= previous[0]:
+                    unpublished[source] = order, summary
 
         candidates: dict[LibraryIdentity, set[str]] = {}
         for source in unpublished:
             candidates.setdefault(source.identity, set()).add(source.digest)
-        saved: dict[Source, tuple[str, CoverageSummary]] = {}
+        saved: dict[Source, tuple[tuple[str, int, str], CoverageSummary]] = {}
         with self._lock, closing(sqlite3.connect(self.path)) as db:
             for identity in files:
                 rows = db.execute(
-                    "SELECT digest, finished, coverage FROM coverage_sources "
-                    "WHERE path = ? AND size = ? AND mtime = ? "
-                    "ORDER BY finished DESC, record_mtime DESC LIMIT 16",
+                    "SELECT digest, finished, job_id, coverage FROM ("
+                    "  SELECT digest, finished, record_mtime, job_id, coverage, "
+                    "    ROW_NUMBER() OVER ("
+                    "      PARTITION BY digest "
+                    "      ORDER BY finished DESC, record_mtime DESC, job_id DESC"
+                    "    ) AS rank "
+                    "  FROM coverage_sources "
+                    "  WHERE path = ? AND size = ? AND mtime = ?"
+                    ") WHERE rank = 1 "
+                    "ORDER BY finished DESC, record_mtime DESC, job_id DESC LIMIT 16",
                     (os.fsencode(identity.path), identity.size, identity.mtime),
                 )
-                for digest, finished, payload in rows:
+                for digest, finished, job_id, payload in rows:
                     candidates.setdefault(identity, set()).add(digest)
-                    saved[Source(identity, digest)] = finished, json.loads(payload)
+                    saved[Source(identity, digest)] = (
+                        (finished, 0, job_id),
+                        json.loads(payload),
+                    )
 
         summaries: dict[LibraryIdentity, CoverageSummary] = {}
         for identity, digests in candidates.items():
@@ -492,17 +500,92 @@ class JobHistory:
             }
 
     @staticmethod
-    def _discard(path: Path) -> None:
+    def _unlink_file(path: Path) -> bool:
         try:
             path.unlink(missing_ok=True)
         except OSError as e:
-            logging.warning("Could not remove retired job record %s: %s", path, e)
+            logging.warning("Could not remove retired job file %s: %s", path, e)
+            return False
+        return True
+
+    def _cleanup_retired_job(self, job_id: str) -> bool:
+        """Delete sidecars for a retired job, keeping ``.json.retired`` until all are gone."""
+        record = self.directory / f"{job_id}.json"
+        retired = record.with_suffix(".json.retired")
+        try:
+            record.lstat()
+        except FileNotFoundError:
+            has_record = False
+        except OSError as e:
+            logging.warning("Could not inspect job record %s: %s", record, e)
+            self._pending_cleanup.add(job_id)
+            return False
+        else:
+            has_record = True
+        if has_record:
+            cleaned = self._unlink_file(retired)
+        else:
+            log_cleaned = self._unlink_file(self.directory / f"{job_id}.log")
+            rerun_cleaned = self._unlink_file(self.directory / f"{job_id}.rerun")
+            if log_cleaned and rerun_cleaned:
+                cleaned = self._unlink_file(retired)
+            else:
+                try:
+                    retired.lstat()
+                except FileNotFoundError:
+                    with suppress(OSError):
+                        retired.touch(mode=0o600)
+                except OSError:
+                    pass
+                cleaned = False
+        if cleaned:
+            self._pending_cleanup.discard(job_id)
+        else:
+            self._pending_cleanup.add(job_id)
+        return cleaned
+
+    def _retry_pending_cleanups(self) -> None:
+        for job_id in list(self._pending_cleanup):
+            self._cleanup_retired_job(job_id)
+
+    def check_saved_id(self, job_id: str) -> None:
+        """Reject IDs with an existing record or pending sidecar cleanup."""
+        directory = os.path.abspath(self.directory)
+        record = os.path.abspath(os.path.join(directory, f"{job_id}.json"))
+        if not record.startswith(directory.rstrip(os.sep) + os.sep):
+            raise RequestError(
+                400, "invalid_job_id", "Job ID is outside the job store."
+            )
+        # A record name is occupied even if it is a dangling link.
+        try:
+            os.lstat(record)
+        except FileNotFoundError:
+            with self._lock:
+                if not self._pending_cleanup:
+                    return
+                key = os.path.normcase(job_id)
+                if not any(
+                    os.path.normcase(pending) == key
+                    for pending in self._pending_cleanup
+                ):
+                    return
+                self._retry_pending_cleanups()
+                if not any(
+                    os.path.normcase(pending) == key
+                    for pending in self._pending_cleanup
+                ):
+                    return
+            raise RequestError(
+                409, "job_id_in_use", "Job ID is already in use."
+            ) from None
+        raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def _prune_batch(
         self,
         db: sqlite3.Connection,
         release: Callable[[str, bool], bool],
     ) -> bool:
+        self._retry_pending_cleanups()
         jobs, size = self._usage(db)
         if jobs <= self.policy.min_jobs or (
             size + self.path.stat().st_size <= self.policy.max_bytes
@@ -574,7 +657,7 @@ class JobHistory:
         except sqlite3.Error:
             os.replace(retired, record)
             raise
-        self._discard(retired)
+        self._cleanup_retired_job(job_id)
 
     @staticmethod
     def _delete_index_rows(db: sqlite3.Connection, job_id: str) -> None:
@@ -651,12 +734,15 @@ class JobHistory:
             job_id for job_id in dict.fromkeys(job_ids) if _JOB_ID.fullmatch(job_id)
         ]
         if not candidates:
+            with self._lock:
+                self._retry_pending_cleanups()
             return []
         with (
             self._lock,
             self._rerun_lock,
             closing(sqlite3.connect(self.path)) as db,
         ):
+            self._retry_pending_cleanups()
             targets = self._removable_targets(db, candidates)
             if not targets:
                 return []
@@ -678,12 +764,9 @@ class JobHistory:
             with self._pending_lock:
                 for job_id in target_ids:
                     self._pending.pop(job_id, None)
-            for _, retired in retired_records:
-                self._discard(retired)
             for job_id in target_ids:
-                (self.directory / f"{job_id}.log").unlink(missing_ok=True)
-                (self.directory / f"{job_id}.rerun").unlink(missing_ok=True)
                 self._rerun_origins.discard(job_id)
+                self._cleanup_retired_job(job_id)
             return target_ids
 
     def prune(self, release: Callable[[str, bool], bool]) -> bool:
@@ -722,8 +805,10 @@ class JobHistory:
             return False
         try:
             results = library_results(job, self._resolve)
-            with self._lock, closing(sqlite3.connect(self.path, timeout=0)) as db, db:
-                self._index(db, job, results)
+            with self._lock:
+                with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
+                    self._index(db, job, results)
+                self._retry_pending_cleanups()
         except (OSError, sqlite3.Error) as e:
             logging.warning(f"Could not list job {job.id}: {e}")
             return False

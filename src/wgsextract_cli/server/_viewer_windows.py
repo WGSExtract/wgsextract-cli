@@ -86,6 +86,7 @@ if sys.platform == "win32":
     _FILE_READ_ATTRIBUTES = 0x80
     _FILE_SHARE_READ = 0x01
     _FILE_SHARE_WRITE = 0x02
+    _FILE_SHARE_DELETE = 0x04
     _FILE_DIRECTORY_FILE = 0x01
     _FILE_NON_DIRECTORY_FILE = 0x40
     _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
@@ -111,6 +112,7 @@ if sys.platform == "win32":
         ignore_case: bool = False,
         pin: bool = False,
         share_write: bool = False,
+        share_delete: bool = False,
     ) -> int:
         buffer = ctypes.create_unicode_buffer(name)
         length = len(buffer) * ctypes.sizeof(ctypes.c_wchar)
@@ -140,6 +142,8 @@ if sys.platform == "win32":
             if share_write or (directory and not pin)
             else _FILE_SHARE_READ
         )
+        if share_delete and not directory:
+            sharing |= _FILE_SHARE_DELETE
         status = _open_file(
             ctypes.byref(handle),
             access,
@@ -180,7 +184,11 @@ if sys.platform == "win32":
 
     @contextmanager
     def open_windows_viewer(
-        root: Path, parts: tuple[str, ...], *, share_write: bool = False
+        root: Path,
+        parts: tuple[str, ...],
+        *,
+        share_write: bool = False,
+        share_delete: bool = False,
     ) -> Iterator[BinaryIO]:
         if not parts or any(":" in part for part in parts):
             raise ValueError(
@@ -193,6 +201,7 @@ if sys.platform == "win32":
                 directory=False,
                 ignore_case=True,
                 share_write=share_write,
+                share_delete=share_delete,
             )
             try:
                 descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)

@@ -320,7 +320,7 @@ class JobManager:
         job_paths.require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
-        self._check_saved_id(job_id)
+        self.history.check_saved_id(job_id)
 
     def _check_memory_id(self, job_id: str) -> None:
         if (
@@ -329,20 +329,6 @@ class JobManager:
             or job_id in self._removing
         ):
             raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
-
-    def _check_saved_id(self, job_id: str) -> None:
-        directory = os.path.abspath(self.directory)
-        record = os.path.abspath(os.path.join(directory, f"{job_id}.json"))
-        if not record.startswith(directory.rstrip(os.sep) + os.sep):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID is outside the job store."
-            )
-        # A record name is occupied even if it is a dangling link.
-        try:
-            os.lstat(record)
-        except FileNotFoundError:
-            return
-        raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def submit(
         self,
@@ -461,7 +447,7 @@ class JobManager:
             workspace.cleanup.enter_context(
                 job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
             )
-            self._check_saved_id(job.id)
+            self.history.check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
                     lambda: (
