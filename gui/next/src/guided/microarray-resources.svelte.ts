@@ -16,6 +16,16 @@ import { referenceText as t } from "../references/strings.ts";
 
 const MICROARRAY_RESOURCES_CONTEXT = Symbol("microarray-resources");
 
+function resourceStateSignature(value: Inventory | undefined): string | undefined {
+  const resources = value?.status.managedResources;
+  if (!resources) return undefined;
+  return [
+    resources.shared?.aadr ?? "",
+    resources.hg38?.["microarray-targets"] ?? "",
+    resources.hg19?.["microarray-targets"] ?? "",
+  ].join("|");
+}
+
 export interface MicroarrayResourcesOptions {
   enabled?: boolean;
   store?: JobsStore;
@@ -73,11 +83,15 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
     }
     loading = true;
     let updated = false;
+    let stateChanged = false;
+    const previousSignature = resourceStateSignature(inventory);
     try {
       const result = await readReferences(controller.signal);
       if (!controller.signal.aborted) {
         inventory = result;
         updated = true;
+        const nextSignature = resourceStateSignature(result);
+        stateChanged = previousSignature !== undefined && nextSignature !== previousSignature;
         if (result.status.managedResources?.shared?.aadr === "installed") {
           stopWatch?.();
           stopWatch = undefined;
@@ -90,12 +104,13 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
       // Standalone previews without /api/next/references keep safe offline defaults.
     } finally {
       loading = false;
+      const shouldNotify = notify || stateChanged;
       if (reloadQueued && !controller.signal.aborted) {
-        const nextNotify = notifyQueued;
+        const nextNotify = shouldNotify || notifyQueued;
         reloadQueued = false;
         notifyQueued = false;
         void refresh(nextNotify);
-      } else if (notify && updated && !controller.signal.aborted) {
+      } else if (shouldNotify && updated && !controller.signal.aborted) {
         onResourceUpdate?.();
       }
     }

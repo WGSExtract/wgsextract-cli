@@ -5,6 +5,7 @@
   import { referenceText as refText } from "../references/strings.ts";
   import {
     canonicalizeFormats,
+    filterEnabledFormats,
     microarrayFormatSpecs,
     microarrayMatrixSections,
     normalizeFormatKey,
@@ -60,7 +61,7 @@
     const next = checked
       ? canonicalizeFormats([...selected, formatId])
       : canonicalizeFormats(selected.filter((value) => normalizeFormatKey(value) !== formatId));
-    onchange(next);
+    onchange(filterEnabledFormats(next, { aadr2mInstalled }));
   }
 </script>
 

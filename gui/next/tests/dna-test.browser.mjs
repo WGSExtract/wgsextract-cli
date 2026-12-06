@@ -574,6 +574,100 @@ test(
 );
 
 test(
+  "#2201: removing AADR 2M after preflight disables Make the files with the resource error until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    const jobList = [];
+    const estimates = [];
+
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixtures/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: {},
+            managedResources: {
+              hg38: { "microarray-targets": "installed" },
+              hg19: { "microarray-targets": "installed" },
+              shared: { aadr: aadrState },
+            },
+            vepCache: { versions: [] },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          downloadsAvailable: true,
+        },
+      })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/v1/ops/microarray", (route) =>
+      route.fulfill({ json: { op: "microarray", params: { properties: {} } } })
+    );
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, diagnostics: [] } });
+    });
+
+    await page.goto(`${url}/next/#dna-test`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-uninstall.vcf.gz");
+    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+
+    const run = page.getByRole("button", { name: "Make the files" });
+    await run.and(page.locator(":enabled")).waitFor();
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+
+    // Removing AADR 2M refreshes inventory, disables submission, and surfaces the resource error.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-uninstall-1",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    const formatsError = page.locator("#dna-test-formats-error");
+    await formatsError.waitFor({ timeout: 12_000 });
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await aadr2m.isDisabled(), true);
+    assert.equal(await aadr2m.isChecked(), false);
+    assert.equal(await run.isDisabled(), true);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the error, runs a fresh preflight, and re-enables Make the files.
+    const countBeforeReinstall = estimates.length;
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+    await run.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    assert.equal(await aadr2m.isChecked(), true);
+    assert.ok(estimates.length > countBeforeReinstall);
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+  }
+);
+
+test(
   "DNA-test can start a new export after a failed manual submission, but not while it is active",
   { timeout: 45_000 },
   async (t) => {

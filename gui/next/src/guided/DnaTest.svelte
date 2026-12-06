@@ -23,6 +23,7 @@
     hasAadrFormat,
     isVcf,
     microarrayOutputPreview,
+    unavailableFormats,
     type DnaAttempt,
     type DnaExportOptions,
     type DnaSubmission,
@@ -66,13 +67,18 @@
   const activeSelected = $derived(
     filterEnabledFormats(options.selected, { aadr2mInstalled: resources.aadr2mInstalled })
   );
+  const submission = $derived(submissions.get(input.trim()));
+  const locked = $derived(submission !== undefined && submission.state !== "rejected");
+  const formatsError = $derived(
+    !locked && unavailableFormats(options.selected, { aadr2mInstalled: resources.aadr2mInstalled }).length
+      ? message("next.data.dna-test.aadr-2m-needs-panel")
+      : undefined
+  );
   const params = $derived(
-    person && !selectableFiles.some((file) => file.path === input)
+    formatsError || (person && !selectableFiles.some((file) => file.path === input))
       ? undefined
       : dnaRequest({ input, ...options, aadr2mInstalled: resources.aadr2mInstalled })
   );
-  const submission = $derived(submissions.get(input.trim()));
-  const locked = $derived(submission !== undefined && submission.state !== "rejected");
   const preflight = usePreflight(
     () => "microarray",
     () => (available === "ready" && !locked ? params : undefined)
@@ -163,7 +169,7 @@
 
   function run(event: SubmitEvent) {
     event.preventDefault();
-    if (available !== "ready" || !params || locked || !preflight.ready) return;
+    if (available !== "ready" || !params || formatsError || locked || !preflight.ready) return;
     void submit(input.trim(), { id: newJobId(), options: $state.snapshot(options), params });
   }
 
@@ -249,6 +255,8 @@
       <MicroarrayFormatMatrix
         id="dna-test-formats"
         labelledBy="dna-test-formats-legend"
+        describedBy={formatsError ? "dna-test-formats-error" : undefined}
+        invalid={Boolean(formatsError)}
         selected={options.selected}
         disabled={locked}
         {resources}
@@ -257,6 +265,9 @@
           options.selected = next;
         }}
       />
+      {#if formatsError}
+        <p id="dna-test-formats-error" class="field-error" role="alert">{formatsError}</p>
+      {/if}
       <p class="guided-note">
         {message("next.ui.guided.dnaTest.each-format-has-its-own-marker")}
       </p>
@@ -431,7 +442,7 @@
           class="ui-button"
           data-kind="primary"
           type="submit"
-          disabled={!params || locked || available !== "ready" || !preflight.ready}
+          disabled={!params || Boolean(formatsError) || locked || available !== "ready" || !preflight.ready}
         >
           {submission?.state === "pending"
             ? message("next.ui.guided.dnaTest.starting")
