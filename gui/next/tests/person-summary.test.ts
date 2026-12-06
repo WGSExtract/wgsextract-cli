@@ -4,7 +4,7 @@ import type { Job } from "../src/jobs/api.ts";
 import { activeWork } from "../src/jobs/rail.ts";
 import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
 import { fileUnverified } from "../src/routes/library/model.ts";
-import { onlineOnlySelected } from "../src/tools/offline-preflight.ts";
+import { onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
 import {
   fileIsRunning,
   filterLibraryFileGroups,
@@ -557,11 +557,21 @@ test("online-only files summarize as neutral Online only without triggering unve
   assert.equal(summary.needsAttention, false);
   assert.equal(summary.searchText.includes("online only"), true);
 
+  const cloudUnknown = makeFile({
+    id: "cloud-txt",
+    name: "23andme.txt",
+    tag: "unknown",
+    status: "online_only",
+    location: "/cloud/23andme.txt",
+  });
+  assert.equal(summarizeFileTypes([cloudBam, cloudUnknown]), "1 BAM · 1 Unknown");
+
   assert.deepEqual(
-    onlineOnlySelected(
-      [{ file: cloudBam }, { file: localVcf }],
-      [{ path: "/cloud/cloud.bam", name: "cloud.bam", file: cloudBam }]
-    ).map(({ id }) => id),
+    onlineOnlyInputs({
+      values: { input: "/cloud/cloud.bam" },
+      library: { people: [person], unassigned: [localVcf], unlisted: [] },
+      multi: [{ path: "/cloud/cloud.bam", name: "cloud.bam", file: cloudBam }],
+    }).map(({ id }) => id),
     ["cloud-bam"]
   );
 });

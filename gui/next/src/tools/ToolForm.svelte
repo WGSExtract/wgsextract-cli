@@ -42,7 +42,7 @@
   import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
   import AlignMate from "./AlignMate.svelte";
   import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
-  import { activeToolDrafts, onlineOnlySelected, preflightFailure, prepareToolCheck } from "./offline-preflight.ts";
+  import { onlineOnlyInputs, preflightFailure, prepareToolState, type prepareToolCheck } from "./offline-preflight.ts";
 
   let {
     op,
@@ -166,10 +166,6 @@
   );
   const [source] = $derived(sources);
   const multipleSources = $derived(sources.filter((entry) => entry.array));
-  const onlineOnlyFiles = $derived(onlineOnlySelected(sources, multiSelected));
-  const onlineOnlyNeedsConfirm = $derived(
-    onlineOnlyFiles.length > 0 && confirmedOnlineKey !== onlineOnlyFiles.map(({ id }) => id).join(",")
-  );
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
   const launch = $derived(toolStarter(op, person, file, library?.people, multiSelected));
   const action = $derived(recipe?.action ?? "Start");
@@ -236,7 +232,44 @@
     op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
-  const validation = $derived(operation && prepareCheck(operation));
+  const toolState = $derived(
+    prepareToolState({
+      details: operation,
+      drafts,
+      inactive,
+      op,
+      slug,
+      requirePair: Boolean(requirePair),
+      regionChooser,
+      regionGene,
+      panelScopeName: panelScope?.name,
+      regionMode,
+      regionValue,
+      trioCount: trio.length,
+      modeOptions: mode?.options,
+      modeValue,
+      hasMate: Boolean(mate),
+      paired,
+      repair,
+      multi,
+      multiSelected,
+      pedigreeRecords: familyOption && useLibraryPed ? family.map(({ record }) => record) : undefined,
+      sourcePerson: source?.person,
+    })
+  );
+  const onlineOnlyFiles = $derived(
+    onlineOnlyInputs({
+      schema: operation?.params,
+      values: toolState.values,
+      library,
+      multi: multiSelected,
+      diagnostics: plan?.diagnostics,
+    })
+  );
+  const onlineOnlyNeedsConfirm = $derived(
+    onlineOnlyFiles.length > 0 && confirmedOnlineKey !== onlineOnlyFiles.map(({ id }) => id).join(",")
+  );
+  const validation = $derived(toolState.validation);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -401,11 +434,6 @@
     invalidateCheck();
   }
 
-  function chooseMode(value: string) {
-    selectedMode = value;
-    invalidateCheck();
-  }
-
   function editRegion(value: string) {
     if (regionMode === "chromosomes") {
       chromosomeDraft = value;
@@ -414,45 +442,6 @@
     } else if (regionMode === "coordinates" || regionMode === "gene") {
       update(regionMode === "gene" ? "gene" : "region", value);
     }
-  }
-
-  function activeDrafts() {
-    return activeToolDrafts({
-      drafts,
-      inactive,
-      hasMate: Boolean(mate),
-      paired,
-      modeOptions: mode?.options,
-      modeValue,
-      multi,
-      multiSelected,
-      pedigreeRecords: familyOption && useLibraryPed ? family.map(({ record }) => record) : undefined,
-      regionChooser,
-      regionGene,
-      panelScopeName: panelScope?.name,
-      regionMode,
-      regionValue,
-    });
-  }
-
-  function prepareCheck(details: Description) {
-    return prepareToolCheck({
-      details,
-      values: activeDrafts(),
-      op,
-      slug,
-      requirePair: Boolean(requirePair),
-      regionChooser,
-      regionMode,
-      trioCount: trio.length,
-      modeValue,
-      hasMate: Boolean(mate),
-      paired,
-      repair,
-      multi,
-      multiSelected,
-      sourcePerson: source?.person,
-    });
   }
 
   $effect(() => {
@@ -471,14 +460,10 @@
       void checkInputs(validation, true);
       return;
     }
-    onlineNotices?.confirmOrRun(() => {
-      void tick().then(() => {
-        if (validation) void checkInputs(validation, true);
-      });
-    });
+    onlineNotices?.confirmOrRun(() => void tick().then(() => validation && void checkInputs(validation, true)));
   }
 
-  async function checkInputs(candidate: ReturnType<typeof prepareCheck>, manual: boolean) {
+  async function checkInputs(candidate: ReturnType<typeof prepareToolCheck>, manual: boolean) {
     cancelCheck();
     errors = candidate.problems;
     plan = undefined;
@@ -767,7 +752,15 @@
       <section class="sheet sheet-pad sheet-rows settings" aria-label={recipe?.title ?? formText.recipeOptions}>
         {#if recipe?.title}<h3>{recipe.title}</h3>{/if}
         {#if mode && modeValue}
-          <ModeChooser {...mode} value={modeValue} change={chooseMode} disabled={inputsLocked} />
+          <ModeChooser
+            {...mode}
+            value={modeValue}
+            change={(value: string) => {
+              selectedMode = value;
+              invalidateCheck();
+            }}
+            disabled={inputsLocked}
+          />
         {/if}
         {#each essentials as field (field.name)}
           {#if field.name === "region" && regionChooser}

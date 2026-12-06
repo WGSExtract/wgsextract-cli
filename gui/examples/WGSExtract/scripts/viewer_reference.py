@@ -106,11 +106,17 @@ def _vcf_fallback_fasta(
 
 
 def resolve_reference(
-    input_path: str, config_path: str, mito: bool = False
+    input_path: str,
+    config_path: str,
+    mito: bool = False,
+    *,
+    allow_online_only: bool = False,
 ) -> dict[str, Any]:
     from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.artifact_facts import index_paths
     from wgsextract_cli.core.config import reload_settings, set_config_path
     from wgsextract_cli.core.dependencies import get_tool_path
+    from wgsextract_cli.core.paths import is_cloud_offline_path
     from wgsextract_cli.core.ref_library.assets import (
         header_sequences,
         read_fai_lengths,
@@ -127,6 +133,12 @@ def resolve_reference(
     reload_settings()
     is_cram = input_path.lower().endswith(".cram")
     is_alignment = is_cram or input_path.lower().endswith(".bam")
+    kind = "cram" if is_cram else "bam" if is_alignment else "vcf"
+    if not allow_online_only and (
+        is_cloud_offline_path(input_path)
+        or any(is_cloud_offline_path(idx) for idx in index_paths(input_path, kind))
+    ):
+        return {"problem": "trackOnlineOnly"}
     tool = get_tool_path("samtools" if is_alignment else "bcftools")
     if not tool:
         return {"problem": "headerToolMissing"}
@@ -237,10 +249,14 @@ def resolve_reference(
 
 
 if __name__ == "__main__":
+    flags = sys.argv[3:]
     print(
         json.dumps(
             resolve_reference(
-                sys.argv[1], sys.argv[2], mito="--mito-origin" in sys.argv[3:]
+                sys.argv[1],
+                sys.argv[2],
+                mito="--mito-origin" in flags,
+                allow_online_only="--allow-online-only" in flags,
             )
         )
     )

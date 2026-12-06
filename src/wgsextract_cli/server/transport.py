@@ -123,7 +123,7 @@ class Health(TypedDict):
     version: str
 
 
-GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "unknown"]
 
 
 class LibraryFileRequired(TypedDict):

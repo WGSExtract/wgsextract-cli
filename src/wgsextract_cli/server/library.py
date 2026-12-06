@@ -35,7 +35,7 @@ from .library_people import (
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
-FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "unknown"]
 MAX_DEPTH = 8
 MAX_ENTRIES = 20_000
 MAX_FILES = 2_000
@@ -80,10 +80,10 @@ def _kind(
     for kind, suffixes in _SUFFIXES:
         if name.endswith(suffixes):
             return kind
-    if not allow_read:
-        return None
     if path.suffix.lower() not in {".txt", ".csv", ".tsv", ".zip"}:
         return None
+    if not allow_read:
+        return "unknown"
     if name.endswith(".zip"):
         return (
             "RAW"

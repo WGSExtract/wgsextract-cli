@@ -694,7 +694,7 @@
 "next.access.viewer.problems.trackChanged" = "Este arquivo mudou desde que a tarefa terminou. Verifique o arquivo actual na Biblioteca."  # i18n-source-hash:ea2b6d1e
 "next.access.viewer.problems.trackDenied" = "O arquivo ou o seu índice está fora das pastas permitidas. Verifique as pastas permitidas na Configuração."  # i18n-source-hash:80a6c441
 "next.access.viewer.problems.trackMissing" = "Este arquivo foi movido, removido ou não está mais listado. Encontre o arquivo e adicione-o à Biblioteca novamente."  # i18n-source-hash:ddb42afb
-"next.access.viewer.problems.trackOnlineOnly" = "Este arquivo está disponível somente online. Disponibilize-o neste dispositivo primeiro ou confirme o download na Biblioteca."  # i18n-source-hash:089a7634
+"next.access.viewer.problems.trackOnlineOnly" = "Este arquivo está disponível somente online. Disponibilize-o neste dispositivo primeiro ou confirme o download para abri-lo aqui."  # i18n-source-hash:3aa91d2e
 "next.access.viewer.problems.trackUnavailable" = "Esta faixa ainda não está pronta para abrir."  # i18n-source-hash:7426e097
 "next.access.viewer.problems.unsupportedFile" = "O visualizador lê os arquivos BAM, CRAM e VCF compactados com BGZF. Use uma cópia indexada em um desses formatos."  # i18n-source-hash:106dd975
 "next.access.viewer.read" = "A faixa colorida no topo é a sequência de referência, uma cor por base. Num BAM ou CRAM, o gráfico de profundidade mostra quantas leituras cobrem cada posição. Cada barra cinzenta abaixo é uma leitura. A cor numa leitura marca uma base que difere da referência. Um VCF mostra chamadas, não leituras."  # i18n-source-hash:af094ffb

@@ -28,6 +28,7 @@ function canonicalFileKind(tag: string) {
   const upper = tag.trim().toUpperCase();
   if (upper === "RAW" || upper === "KIT") return "MICROARRAY";
   if (upper === "GVCF") return "gVCF";
+  if (upper === "UNKNOWN") return "UNKNOWN";
   if (upper === "CRAM" || upper === "BAM" || upper === "VCF" || upper === "BCF" || upper === "FASTQ") return upper;
   return tag.trim() || upper;
 }
@@ -55,6 +56,7 @@ export function summarizeFileTypes(files: readonly GenomeFile[]) {
           count
         );
       }
+      if (kind === "UNKNOWN") return `${formatNumber(count)} ${text.unknown}`;
       return `${formatNumber(count)} ${kind}`;
     })
     .join(" · ");

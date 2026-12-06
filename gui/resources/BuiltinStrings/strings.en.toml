@@ -694,7 +694,7 @@
 "next.access.viewer.problems.trackChanged" = "This file changed since the job finished. Check the current file in the Library instead."
 "next.access.viewer.problems.trackDenied" = "The file or its index is outside the allowed folders. Check the allowed folders in Settings."
 "next.access.viewer.problems.trackMissing" = "This file was moved, removed or is no longer listed. Find the file and add it to the Library again."
-"next.access.viewer.problems.trackOnlineOnly" = "This file is online only. Make it available on this device first, or confirm downloading it from the Library."
+"next.access.viewer.problems.trackOnlineOnly" = "This file is online only. Make it available on this device first, or confirm downloading it to open it here."
 "next.access.viewer.problems.trackUnavailable" = "This track is not ready to open yet."
 "next.access.viewer.problems.unsupportedFile" = "The viewer reads BAM, CRAM and BGZF-compressed VCF files. Use an indexed copy in one of these formats."
 "next.access.viewer.read" = "The coloured strip at the top is the reference sequence, one colour per base. In a BAM or CRAM, the depth graph shows how many reads cover each position. Each grey bar below it is one read. Colour on a read marks a base that differs from the reference. A VCF shows calls, not reads."

@@ -124,7 +124,9 @@ export function fileKind(kind: string) {
       ? text.chipSource
       : kind === "FASTQ"
         ? text.readsSource
-        : text.callsSource;
+        : kind === "unknown"
+          ? text.unknown
+          : text.callsSource;
 }
 
 export function fileDepth(file: GenomeFile | undefined) {

@@ -142,7 +142,11 @@
   <div class="file-identity">
     <div class="file-title">
       <span class="tag">
-        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
+        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
+            ? "KIT"
+            : file.tag === "unknown"
+              ? text.unknown
+              : file.tag}{/if}
       </span>
       <bdi class="filename">{group.name}</bdi>
     </div>

@@ -694,7 +694,7 @@
 "next.access.viewer.problems.trackChanged" = "Ce fichier a changé depuis la fin du travail. Vérifiez plutôt le fichier actuel dans la bibliothèque."  # i18n-source-hash:ea2b6d1e
 "next.access.viewer.problems.trackDenied" = "Le fichier ou son index est en dehors des dossiers autorisés. Vérifiez les dossiers autorisés dans Paramètres."  # i18n-source-hash:80a6c441
 "next.access.viewer.problems.trackMissing" = "Ce fichier a été déplacé, supprimé ou n'est plus répertorié. Trouvez le fichier et ajoutez-le à nouveau à la bibliothèque."  # i18n-source-hash:ddb42afb
-"next.access.viewer.problems.trackOnlineOnly" = "Ce fichier est disponible en ligne uniquement. Rendez-le d’abord disponible sur cet appareil ou confirmez son téléchargement depuis la bibliothèque."  # i18n-source-hash:089a7634
+"next.access.viewer.problems.trackOnlineOnly" = "Ce fichier est disponible en ligne uniquement. Rendez-le d’abord disponible sur cet appareil ou confirmez son téléchargement pour l’ouvrir ici."  # i18n-source-hash:3aa91d2e
 "next.access.viewer.problems.trackUnavailable" = "Cette piste n'est pas encore prête à s'ouvrir."  # i18n-source-hash:7426e097
 "next.access.viewer.problems.unsupportedFile" = "Le visualisateur lit les fichiers BAM, CRAM et BGZF compressés VCF. Utilisez une copie indexée dans l'un de ces formats."  # i18n-source-hash:106dd975
 "next.access.viewer.read" = "La bande colorée du haut représente la séquence de référence, avec une couleur par base. Pour un BAM ou un CRAM, le graphique de profondeur indique combien de lectures couvrent chaque position. Chaque barre grise en dessous représente une lecture. Une base colorée dans une lecture diffère de la référence. Un VCF présente des appels de variants, pas des lectures."  # i18n-source-hash:af094ffb

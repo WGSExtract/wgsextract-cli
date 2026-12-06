@@ -1,11 +1,11 @@
 <script lang="ts">
   import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
-  import type { GenomeFile } from "../library.ts";
   import { formatList } from "../locale.ts";
   import { maternalTool } from "../sample-sex.ts";
   import { text } from "../strings.ts";
   import type { Estimate } from "./api.ts";
   import { formText } from "./form-text.ts";
+  import type { OnlineOnlyTarget } from "./offline-preflight.ts";
 
   let {
     blocked,
@@ -21,7 +21,7 @@
     plan?: Estimate;
     yPerson?: string;
     yFileId?: string;
-    onlineFiles: GenomeFile[];
+    onlineFiles: readonly OnlineOnlyTarget[];
     confirmedKey?: string;
   } = $props();
 

@@ -99,6 +99,9 @@ export const text = {
   get onlineOnly() {
     return message("next.shell.onlineOnly");
   },
+  get unknown() {
+    return message("next.values.unknown");
+  },
   makeAvailableFirst: (name: string) => message("next.shell.makeAvailableFirst", { name }),
   get onlineOnlyDownloadTitle() {
     return message("next.shell.onlineOnlyDownloadTitle");

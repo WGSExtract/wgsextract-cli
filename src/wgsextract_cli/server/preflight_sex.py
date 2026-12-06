@@ -4,6 +4,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import is_vcf_path
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS, y_lineage_diagnostic
@@ -21,12 +22,15 @@ def sex_diagnostic(params: Params, guard: PathGuard) -> Diagnostic | None:
     ):
         return None
     with read_scope.limited_to(guard.allows):
-        if not path.is_file():
+        if not path.is_file() or is_cloud_offline_path(path):
+            return None
+        ref = getattr(params, "ref", None)
+        if isinstance(ref, Path) and is_cloud_offline_path(ref):
             return None
         try:
             sex = y_lineage_diagnostic(
                 path,
-                ref=getattr(params, "ref", None),
+                ref=ref,
                 outdir=getattr(params, "outdir", None),
                 force=getattr(params, "force", False),
                 sample=getattr(params, "sample", None),

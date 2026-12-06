@@ -711,7 +711,8 @@
             "VCF",
             "gVCF",
             "FASTQ",
-            "RAW"
+            "RAW",
+            "unknown"
           ]
         },
         "size_bytes": {
@@ -965,7 +966,8 @@
                 "VCF",
                 "gVCF",
                 "FASTQ",
-                "RAW"
+                "RAW",
+                "unknown"
               ]
             },
             {

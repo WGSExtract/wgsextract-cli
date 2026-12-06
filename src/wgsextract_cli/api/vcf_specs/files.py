@@ -109,7 +109,7 @@ class VcfBgzfParams(_VcfFileParams):
         import os
 
         from wgsextract_cli.core.bgzf import is_bgzf
-        from wgsextract_cli.core.paths import file_generation
+        from wgsextract_cli.core.paths import file_generation, is_cloud_offline_path
         from wgsextract_cli.core.vcf_repair import (
             COPY_SUFFIXES,
             copy_conflict,
@@ -136,6 +136,8 @@ class VcfBgzfParams(_VcfFileParams):
             raise UsageError("The file's folder isn't writable.")
         if problem := copy_conflict(final):
             raise UsageError(problem)
+        if is_cloud_offline_path(source):
+            return
         header = probe_vcf_header(source)
         if header.problem:
             raise UsageError(header.problem)
@@ -185,6 +187,7 @@ class VcfSortParams(_VcfFileParams):
     def preflight(self) -> None:
         import os
 
+        from wgsextract_cli.core.paths import is_cloud_offline_path
         from wgsextract_cli.core.vcf_repair import (
             SORT_SUFFIXES,
             probe_vcf_header,
@@ -215,6 +218,8 @@ class VcfSortParams(_VcfFileParams):
             raise UsageError("The file's folder isn't writable.")
         if problem := sort_conflict(final):
             raise UsageError(problem)
+        if is_cloud_offline_path(source):
+            return
         if not source.name.lower().endswith(".bcf"):
             header = probe_vcf_header(source)
             if header.problem:

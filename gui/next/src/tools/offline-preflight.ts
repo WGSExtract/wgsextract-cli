@@ -1,18 +1,84 @@
 import { localPath } from "../guided/operations.ts";
-import type { GenomeFile } from "../library.ts";
+import type { GenomeFile, Library } from "../library.ts";
 import { message } from "../locale.ts";
-import { ApiError, type Description } from "./api.ts";
+import { ApiError, type Description, type Diagnostic } from "./api.ts";
+import { sourcePath } from "./context.ts";
 import { formText } from "./form-text.ts";
 import { isVariantInput, type PickedSource, type SourceRule } from "./multi-sources.ts";
 import { validPgsIds } from "./ordered-values.ts";
 import { recipeErrors, regionErrors, trioErrors, type RegionMode } from "./recipes.ts";
-import { collectParams, groupedFields, pathField, type Draft, type InputSchema, type Params } from "./schema.ts";
+import {
+  collectParams,
+  fieldType,
+  groupedFields,
+  pathField,
+  type Draft,
+  type InputSchema,
+  type Params,
+} from "./schema.ts";
 
-export function onlineOnlySelected(sources: readonly { file: GenomeFile }[], multi: readonly PickedSource[]) {
-  const all = [...sources.map(({ file }) => file), ...multi.flatMap(({ file }) => (file ? [file] : []))];
-  return all.filter(
-    (item, index, list) => item.status === "online_only" && list.findIndex(({ id }) => id === item.id) === index
-  );
+export interface OnlineOnlyTarget {
+  id: string;
+  name: string;
+}
+
+export function onlineOnlyInputs(options: {
+  schema?: InputSchema;
+  values: Record<string, Draft>;
+  library?: Library;
+  multi: readonly PickedSource[];
+  diagnostics?: readonly Diagnostic[];
+}): OnlineOnlyTarget[] {
+  const { schema, values, library, multi, diagnostics } = options;
+  const byPath = new Map<string, GenomeFile>();
+  for (const file of [
+    ...(library?.people.flatMap(({ files }) => files) ?? []),
+    ...(library?.unassigned ?? []),
+    ...(library?.unlisted ?? []),
+  ]) {
+    const path = sourcePath(file);
+    if (path && !byPath.has(path)) byPath.set(path, file);
+  }
+  const result: OnlineOnlyTarget[] = [];
+  const seen = new Set<string>();
+  const add = (id: string, name: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    result.push({ id, name });
+  };
+  const addFile = (file: GenomeFile | undefined) => {
+    if (file?.status === "online_only") add(file.id, file.name);
+  };
+  if (schema) {
+    for (const field of groupedFields(schema).flatMap(({ fields }) => fields)) {
+      if (!pathField(field) || /^(?:outdir|output(?:_file)?)$/.test(field.name)) continue;
+      const raw = values[field.name];
+      if (typeof raw !== "string" || !raw.trim()) continue;
+      const paths =
+        fieldType(field.schema) === "array"
+          ? raw
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+          : [raw.trim()];
+      for (const path of paths) addFile(byPath.get(path));
+    }
+  }
+  for (const entry of multi) addFile(entry.file);
+  for (const issue of diagnostics ?? []) {
+    if (issue.code !== "input_online_only") continue;
+    const matched = issue.path ? byPath.get(issue.path) : undefined;
+    if (matched) {
+      add(matched.id, matched.name);
+    } else if (issue.path) {
+      const name = issue.path.split(/[/\\]/).at(-1) || issue.path;
+      add(`path:${issue.path}`, name);
+    } else {
+      const label = issue.field ?? issue.code;
+      add(`diag:${label}:${issue.message}`, label);
+    }
+  }
+  return result;
 }
 
 export function activeToolDrafts(options: {
@@ -145,5 +211,35 @@ export function prepareToolCheck(options: {
     params: validated.params,
     problems,
     entered: Object.values(values).some((value) => typeof value === "boolean" || Boolean(value.trim())),
+  };
+}
+
+export function prepareToolState(options: {
+  details?: Description;
+  drafts: Record<string, Draft>;
+  inactive: readonly string[];
+  op: string;
+  slug: string;
+  requirePair: boolean;
+  regionChooser: boolean;
+  regionGene: boolean;
+  panelScopeName?: string;
+  regionMode: RegionMode;
+  regionValue?: Draft;
+  trioCount: number;
+  modeOptions?: readonly { value: string }[];
+  modeValue?: string;
+  hasMate: boolean;
+  paired: boolean;
+  repair: string | null;
+  multi?: SourceRule;
+  multiSelected: readonly PickedSource[];
+  pedigreeRecords?: readonly string[];
+  sourcePerson?: string;
+}) {
+  const values = activeToolDrafts(options);
+  return {
+    values,
+    validation: options.details ? prepareToolCheck({ ...options, details: options.details, values }) : undefined,
   };
 }

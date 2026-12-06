@@ -24,6 +24,7 @@ from wgsextract_cli.core.paths import (
     absolute_path,
     append_suffix,
     expand_path,
+    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 
@@ -301,7 +302,7 @@ def read_fai_lengths(fasta: PathInput) -> dict[str, int]:
     """Contig lengths from the FASTA's .fai index; empty if it is missing or unreadable."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
-    if not read_scope.may_follow(index):
+    if not read_scope.may_follow(index) or is_cloud_offline_path(index):
         return lengths
     try:
         with index.open(encoding="utf-8") as fai:
