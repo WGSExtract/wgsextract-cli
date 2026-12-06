@@ -10,23 +10,39 @@ whole-genome T2T alignment."""
 import logging
 import os
 import subprocess
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Sequence
 from os import fspath
 from pathlib import Path
+from typing import Literal, NamedTuple
 
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import dependencies, execution_context, read_scope
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.sequencing import (
+    platform_from_metadata,
+    read_group_platforms,
+)
+from wgsextract_cli.core.artifact_facts import (
+    IndexProbeLimit,
+    assembly_of,
+    header_lengths,
+    index_state,
+    read_header,
+)
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     resolve_reference_library,
 )
+from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import CommandResult, current_result
 from wgsextract_cli.core.temp_directory import scratch_directory
+from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
-from wgsextract_cli.core.y_contigs import select_contigs
+from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 
 from ._extract_helpers import BaseArgs, derive_output_path
 
@@ -34,6 +50,29 @@ from ._extract_helpers import BaseArgs, derive_output_path
 T2T_CODE = "T2Tv20"
 T2T_FASTA = "chm13v2.0.fa.gz"
 SUFFIX = "_Y_MT_T2T.bam"
+_KNOWN_PLATFORMS = frozenset({"ont", "pacbio", "ultima", "illumina", "dnbseq"})
+_SAMPLE_LIMIT = 256
+_SAMPLE_MAX_BYTES = 4 << 20
+_SAMPLE_TIMEOUT_S = 5.0
+_MAX_INDEX_BYTES = 8 << 20
+
+
+class _ReadSample(NamedTuple):
+    records: int
+    unpaired: int
+    first_qname: str | None
+    first_unpaired: str | None
+
+
+class YFullRealignPlan(NamedTuple):
+    """Platform, mapper and bounded read-pairing facts for T2T realignment."""
+
+    mapper: Literal["bwa", "minimap2"] | None
+    platform: str | None
+    mixed_platforms: tuple[str, ...] = ()
+    unpaired_example: str | None = None
+    unpaired_count: int = 0
+    sampled_reads: int = 0
 
 
 def find_t2t_reference(
@@ -75,6 +114,234 @@ def t2t_reference(ref: PathInput | None) -> str:
         f"Install it from Reference Data (wgsextract ref library --install "
         f"{T2T_CODE})."
     )
+
+
+def _stop_process(proc: subprocess.Popen[bytes], *, terminate: bool) -> None:
+    if proc.stdout:
+        proc.stdout.close()
+    if terminate and proc.poll() is None:
+        proc.terminate()
+    if proc.poll() is None:
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def _parse_primary_record(line: bytes) -> tuple[str, int] | None:
+    parts = line.split(b"\t", 2)
+    if len(parts) < 2:
+        return None
+    try:
+        return parts[0].decode("utf-8", "replace"), int(parts[1])
+    except ValueError:
+        return None
+
+
+def _sample_y_mt_reads(
+    path: Path,
+    contigs: Sequence[str],
+    *,
+    reference: Path | None = None,
+) -> _ReadSample | None:
+    """Bounded primary-read sample on the Y/MT contigs for preflight."""
+    samtools = dependencies.get_tool_path("samtools")
+    if not samtools or "##idx##" in str(path) or not contigs:
+        return None
+    ref_str = str(reference) if reference is not None else None
+    try:
+        command = [
+            *_tool_command_parts(samtools),
+            "view",
+            "-F",
+            "0x900",
+            *(["-T", ref_str] if ref_str else []),
+            "--",
+            str(path),
+            *contigs,
+        ]
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=restricted_hts_env(command, None),
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    records = unpaired = consumed = 0
+    first_qname: str | None = None
+    first_unpaired: str | None = None
+    stopped_early = False
+    deadline = time.monotonic() + _SAMPLE_TIMEOUT_S
+    try:
+        assert proc.stdout is not None
+        while records < _SAMPLE_LIMIT and consumed < _SAMPLE_MAX_BYTES:
+            if time.monotonic() > deadline:
+                stopped_early = True
+                break
+            line = proc.stdout.readline(_SAMPLE_MAX_BYTES - consumed)
+            if not line:
+                break
+            consumed += len(line)
+            stopped_early = not line.endswith(b"\n")
+            parsed = _parse_primary_record(line)
+            if parsed is not None:
+                qname, flag = parsed
+                first_qname = first_qname or qname
+                records += 1
+                if flag & 0xC0 not in (0x40, 0x80):
+                    unpaired += 1
+                    first_unpaired = first_unpaired or qname
+            if stopped_early:
+                break
+        stopped_early = (
+            stopped_early or records >= _SAMPLE_LIMIT or consumed >= _SAMPLE_MAX_BYTES
+        )
+    except OSError:
+        return None
+    finally:
+        _stop_process(proc, terminate=stopped_early)
+    if not stopped_early and proc.returncode != 0:
+        return None
+    return _ReadSample(records, unpaired, first_qname, first_unpaired)
+
+
+def _probe_first_qname(path: Path, *, reference: Path | None = None) -> str | None:
+    """Bounded read-name probe when the alignment has no @RG PL and cannot seek."""
+    samtools = dependencies.get_tool_path("samtools")
+    if not samtools or "##idx##" in str(path):
+        return None
+    ref_str = str(reference) if reference is not None else None
+    try:
+        command = [
+            *_tool_command_parts(samtools),
+            "head",
+            "-h",
+            "0",
+            "-n",
+            "1",
+            *(["--reference", ref_str] if ref_str else []),
+            "--",
+            str(path),
+        ]
+        probe = subprocess.run(
+            command,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            env=restricted_hts_env(command, None),
+            timeout=_SAMPLE_TIMEOUT_S,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if probe.returncode != 0 or not probe.stdout:
+        return None
+    return probe.stdout.split("\t", 1)[0].strip() or None
+
+
+def plan_yfull_realign(
+    path: Path,
+    header: str,
+    *,
+    contigs: Sequence[str] = (),
+    reference: Path | None = None,
+    can_sample: bool = True,
+) -> YFullRealignPlan:
+    """Predict the mapper and read-compatibility facts that ``run_realign()``
+    will choose for the extracted Y+MT BAM of ``path``."""
+    platforms = read_group_platforms(header)
+    if len(platforms) > 1:
+        return YFullRealignPlan(
+            mapper=None, platform=None, mixed_platforms=tuple(platforms)
+        )
+    detected = (
+        platforms[0]
+        if len(platforms) == 1 and platforms[0] in _KNOWN_PLATFORMS
+        else None
+    )
+    if detected == "ont":
+        return YFullRealignPlan(mapper="minimap2", platform="ont")
+    if detected == "ultima":
+        return YFullRealignPlan(mapper="bwa", platform="ultima")
+
+    sample = (
+        _sample_y_mt_reads(path, contigs, reference=reference)
+        if can_sample and contigs
+        else None
+    )
+    if detected is None:
+        qname = (
+            sample.first_qname
+            if sample is not None
+            else _probe_first_qname(path, reference=reference)
+        )
+        if qname:
+            detected = platform_from_metadata(qname=qname)
+    if detected == "ont":
+        return YFullRealignPlan(mapper="minimap2", platform="ont")
+    if detected == "pacbio":
+        if sample is None:
+            return YFullRealignPlan(mapper="minimap2", platform="pacbio")
+        if sample.records > 0 and sample.unpaired == sample.records:
+            return YFullRealignPlan(
+                mapper="minimap2", platform="pacbio", sampled_reads=sample.records
+            )
+        return YFullRealignPlan(
+            mapper="bwa",
+            platform="illumina",
+            unpaired_example=sample.first_unpaired,
+            unpaired_count=sample.unpaired,
+            sampled_reads=sample.records,
+        )
+    return YFullRealignPlan(
+        mapper="bwa",
+        platform="illumina",
+        unpaired_example=sample.first_unpaired if sample else None,
+        unpaired_count=sample.unpaired if sample else 0,
+        sampled_reads=sample.records if sample else 0,
+    )
+
+
+def yfull_realign_mapper(
+    path: Path, *, ref: PathInput | None = None
+) -> Literal["bwa", "minimap2"] | None:
+    """Mapper (``bwa`` or ``minimap2``) needed when ``extract y-mt-extract --t2t``
+    realigns ``path``, or ``None`` when ``path`` is already on T2T or unreadable."""
+    suffix = path.suffix.casefold()
+    if suffix not in {".bam", ".cram"}:
+        return None
+    kind = suffix[1:]
+    header = read_cram_header(path) if kind == "cram" else read_header(path, kind)
+    if not header:
+        return None
+    lengths = header_lengths(header)
+    if assembly_of(lengths) == "t2t":
+        return None
+    contigs: list[str] = []
+    if lengths and primary_y(list(lengths)) is not None:
+        contigs = select_contigs(
+            header, "associated", mt=True, source=str(path)
+        ).contigs
+    can_sample = False
+    if contigs:
+        try:
+            index = index_state(path, kind, header, max_bytes=_MAX_INDEX_BYTES)
+        except IndexProbeLimit:
+            index = None
+        can_sample = index is not None and index.state == "ready"
+    source_ref: Path | None = None
+    if kind == "cram" and ref:
+        candidate = Path(os.path.expanduser(fspath(ref)))
+        if read_scope.may_follow(candidate) and candidate.is_file():
+            source_ref = candidate
+    return plan_yfull_realign(
+        path, header, contigs=contigs, reference=source_ref, can_sample=can_sample
+    ).mapper
 
 
 def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:
