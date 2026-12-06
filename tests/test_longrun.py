@@ -183,6 +183,120 @@ def test_1636_sigterm_stops_worker_and_leaves_stage_retryable(
     assert _driver(root, "    run.stage('benchmark', ['true'])\n").returncode == 0
 
 
+def test_2142_sigterm_before_wait_stops_worker_without_waiting_for_exit(
+    tmp_path: Path, coord: Path
+) -> None:
+    root = tmp_path / "run"
+    ready = tmp_path / "ready"
+    interrupted = _driver(
+        root,
+        """\
+    import subprocess, time
+    ready = Path(sys.argv[2])
+    buf1 = b'a' * 16_000_000
+    buf2 = b'a' * 16_000_000
+    real_popen = subprocess.Popen
+    def delayed_return_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        subprocess.Popen = real_popen
+        deadline = time.monotonic() + 2.0
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        # Hold straight-line non-CALL bytecode across the child's SIGTERM so the
+        # signal arrives after Popen's child exec and before LongRun starts waiting.
+        _ = (buf1 * 4) == (buf2 * 4)
+        return proc
+    subprocess.Popen = delayed_return_popen
+    try:
+        run.stage(
+            'benchmark',
+            [
+                '/bin/bash',
+                '-c',
+                'echo "$$"; echo ready > "$1"; sleep 0.01; kill -TERM "$PPID"; exec sleep 30',
+                '_',
+                str(ready),
+            ],
+        )
+    finally:
+        subprocess.Popen = real_popen
+""",
+        str(ready),
+    )
+    assert interrupted.returncode == 143
+    assert not (root / "benchmark" / "PASS").exists()
+    lines = (root / "benchmark" / "stage.log").read_text(encoding="utf-8").splitlines()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(lines[-1]), 0)
+    assert "step=benchmark exit=143" in coord.read_text(encoding="utf-8")
+    assert _driver(root, "    run.stage('benchmark', ['true'])\n").returncode == 0
+
+
+def test_2142_sigterm_on_successful_reap_kills_worker_group(
+    tmp_path: Path, coord: Path
+) -> None:
+    root = tmp_path / "run"
+    ready = tmp_path / "child-ready"
+    command = (
+        '{ echo ready > "$1"; exec sleep 30; } &\n'
+        'echo "$!"\n'
+        'while [[ ! -s "$1" ]]; do sleep 0.01; done\n'
+        "exit 0"
+    )
+    interrupted = _driver(
+        root,
+        """\
+    import os, signal
+    real_wait4 = os.wait4
+    def sigterm_on_reap(pid, options):
+        reaped, raw, usage = real_wait4(pid, options)
+        if reaped == pid:
+            os.wait4 = real_wait4
+            os.kill(os.getpid(), signal.SIGTERM)
+        return reaped, raw, usage
+    os.wait4 = sigterm_on_reap
+    try:
+        run.stage(
+            'benchmark',
+            ['/bin/bash', '-c', sys.argv[2], 'leader', sys.argv[3]],
+        )
+    finally:
+        os.wait4 = real_wait4
+""",
+        command,
+        str(ready),
+    )
+    log = root / "benchmark" / "stage.log"
+    pid = int(log.read_text(encoding="utf-8").splitlines()[-1])
+    worker_stopped = False
+    try:
+        assert interrupted.returncode == 143, interrupted.stderr
+        deadline = time.monotonic() + 2
+        while True:
+            state = subprocess.run(
+                ["ps", "-o", "stat=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=2,
+            ).stdout.strip()
+            if not state or state.startswith("Z"):
+                worker_stopped = True
+                break
+            assert time.monotonic() < deadline, f"worker {pid} still running: {state}"
+            time.sleep(0.02)
+        assert not (root / "benchmark" / "PASS").exists()
+        assert "step=benchmark exit=143" in coord.read_text(encoding="utf-8")
+        assert _driver(root, "    run.stage('benchmark', ['true'])\n").returncode == 0
+        assert (root / "benchmark" / "PASS").is_file()
+    finally:
+        if not worker_stopped:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 @pytest.mark.parametrize(
     ("end_leader", "status"), [("kill -KILL $$", 137), ("exit 7", 7)]
 )

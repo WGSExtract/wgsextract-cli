@@ -107,6 +107,7 @@ function createInitialUpdateState(): UpdateState {
         percent: null,
         errorDetail: "",
         body: "",
+        rights: "allowed",
     };
 }
 

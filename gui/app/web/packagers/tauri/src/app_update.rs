@@ -7,9 +7,11 @@ use tauri_plugin_updater::UpdaterExt;
 use crate::{update_e2e_overlay, BackendProcess};
 
 mod cache;
+mod install_rights;
 pub(super) mod native_dialog;
 mod network;
 use cache::DownloadedUpdate;
+pub(crate) use install_rights::{update_rights, UpdateRights};
 use network::require_update_network;
 pub(crate) use network::UpdateNetworkSettingsFile;
 
@@ -28,6 +30,7 @@ pub(crate) struct UpdateCheckResponse {
     available_version: Option<String>,
     update_rid: Option<ResourceId>,
     body: Option<String>,
+    update_rights: UpdateRights,
 }
 
 #[derive(Clone, Serialize)]
@@ -104,6 +107,7 @@ pub(crate) async fn gfc_update_check<R: tauri::Runtime>(
             available_version: None,
             update_rid: None,
             body: None,
+            update_rights: UpdateRights::Allowed,
         });
     };
 
@@ -124,6 +128,7 @@ pub(crate) async fn gfc_update_check<R: tauri::Runtime>(
         available_version: Some(available_version),
         update_rid: Some(update_rid),
         body,
+        update_rights: update_rights(),
     })
 }
 
@@ -292,6 +297,10 @@ fn install_and_stop_backend<R: tauri::Runtime>(
     update: &tauri_plugin_updater::Update,
     bytes: &[u8],
 ) -> Result<(), String> {
+    // A standard user's installer would install a second, per-user copy instead of this one.
+    if !update_rights().can_install() {
+        return Err("Only an administrator can install updates to this copy of the app.".into());
+    }
     // The pinned updater verifies the release signature against these exact
     // bytes before touching the installation. Windows exits via the hook.
     update.install(bytes).map_err(|error| error.to_string())?;

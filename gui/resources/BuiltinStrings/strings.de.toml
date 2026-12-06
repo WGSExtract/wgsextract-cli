@@ -428,6 +428,9 @@
 "app.update.installingMessage" = "Das Installationsprogramm wird gestartet. Die App wird während der Installation möglicherweise geschlossen."  # i18n-source-hash:9c77affb
 "app.update.installingTitle" = "Update wird installiert"  # i18n-source-hash:439f5b63
 "app.update.nativePrompt" = "Sie verwenden Version %{current}.\n\nVersion %{available} ist verfügbar.\n\nJetzt herunterladen, installieren und neu starten?"  # i18n-source-hash:14d1729f
+"app.update.needsAdministrator" = "Version %{version} ist verfügbar. WGS Extract ist für alle Benutzer dieses Computers installiert, daher kann nur ein Administrator das Update installieren."  # i18n-source-hash:665ddfed
+"app.update.needsAdministratorTitle" = "Update erfordert einen Administrator"  # i18n-source-hash:cc7b37ab
+"app.update.needsElevation" = "Windows bittet einen Administrator, das Update zu erlauben, da WGS Extract für alle Benutzer dieses Computers installiert ist."  # i18n-source-hash:88001a66
 "app.update.new" = "Neu"  # i18n-source-hash:6403f2b7
 "app.update.newVersion" = "neue Version"  # i18n-source-hash:aa4697e5
 "app.update.noneMessage" = "Sie verwenden bereits die neueste Version."  # i18n-source-hash:4b89fae3

@@ -4,6 +4,7 @@ import { networkAllowed } from "../../../shared/network-settings.js";
 import { fetchNetworkSettings } from "./network-consent.js";
 import { isTauriRuntime } from "./platform.js";
 import { stopRunningSetup } from "./setup-stop.js";
+import type { UpdateRights } from "../../../shared/app-types.js";
 
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 type TauriListen = <T>(
@@ -23,6 +24,7 @@ type UpdateCheckResponse = {
     availableVersion?: string | null;
     updateRid?: number | null;
     body?: string | null;
+    updateRights?: UpdateRights;
 };
 
 type UpdateCheckError = { code: string; detail: string };
@@ -187,6 +189,7 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
         state.update.availableVersion = result.availableVersion || "";
         state.update.updateRid = result.updateRid ?? null;
         state.update.body = result.body || "";
+        state.update.rights = result.updateRights ?? "allowed";
         state.update.bytesRid = null;
         state.update.downloadedBytes = 0;
         state.update.contentLength = null;
@@ -195,7 +198,7 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
             state.update.status = "available";
             state.update.popoverVisible = Boolean(options.revealOnAvailable);
             scheduleRender();
-            if (options.autoDownloadAndInstall) {
+            if (options.autoDownloadAndInstall && state.update.rights !== "needsAdministrator") {
                 await waitForAutoActionDelay();
                 if (await downloadUpdate("auto")) {
                     await waitForAutoActionDelay();
