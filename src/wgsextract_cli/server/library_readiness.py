@@ -29,12 +29,16 @@ from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import (
     COPY_SUFFIXES,
     GZIP_CHECK_DEFERRED,
+    SORT_SUFFIXES,
+    UNSORTED_VCF,
     copy_companions,
     copy_conflict,
     copy_destination,
-    copy_order_problem,
     gzip_copy_problem,
     probe_vcf_header,
+    sort_conflict,
+    sort_destination,
+    vcf_order_problem,
 )
 
 from .index_access import index_access_problem
@@ -49,7 +53,13 @@ from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, variant_header
 from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
-from .repair_hints import alignment_indexable, bgzf_hint, index_hint, sort_hint
+from .repair_hints import (
+    alignment_indexable,
+    bgzf_hint,
+    index_hint,
+    sort_hint,
+    vcf_sort_hint,
+)
 from .transport import LibraryFile, LibraryReadiness, RepairHint
 
 _HEADER_LIMIT = 256 << 10
@@ -169,6 +179,31 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
     )
 
 
+def _apply_vcf_sort_readiness(
+    readiness: LibraryReadiness, path: Path, guard: PathGuard
+) -> bool:
+    """Record unsorted VCF readiness; return True when only manual sort applies."""
+    readiness["coordinate_sorted"] = False
+    if path.name.lower().endswith(SORT_SUFFIXES):
+        destination = sort_destination(path)
+        if not all(
+            guard.allows(item) for item in (destination, *copy_companions(destination))
+        ):
+            readiness["index_blocker"] = (
+                "The sorted copy's location isn't allowed for writes by this app."
+            )
+        elif conflict := sort_conflict(destination):
+            readiness["index_blocker"] = conflict
+        elif not os.access(destination.parent, os.W_OK):
+            readiness["index_blocker"] = "The file's folder isn't writable."
+        else:
+            readiness.pop("index_blocker", None)
+            readiness["quick_sort"] = True
+        return False
+    readiness["index_blocker"] = UNSORTED_VCF
+    return True
+
+
 def add_readiness(
     file: LibraryFile,
     path: Path,
@@ -194,6 +229,7 @@ def add_readiness(
         reference = facts.reference
         readiness = LibraryReadiness()
         bgzf_copy = False
+        vcf_sort_copy = False
         gzip_problem = None
         if facts.indexable:
             with read_scope.limited_to(
@@ -217,12 +253,27 @@ def add_readiness(
             if cached is None:
                 readiness["variant_check_pending"] = True
             file["status"] = "needs_fix"
+        elif kind == "vcf" and facts.indexable and readiness.get("index") == "missing":
+            order_problem = vcf_order_problem(path, stamp, compressed=True)
+            if order_problem == UNSORTED_VCF:
+                vcf_sort_copy = _apply_vcf_sort_readiness(readiness, path, guard)
+            elif order_problem:
+                readiness["index_blocker"] = order_problem
         elif kind == "vcf" and not facts.indexable:
             gzip_problem = None if facts.plain_vcf else gzip_copy_problem(path, stamp)
             named_copy = path.name.lower().endswith(COPY_SUFFIXES)
             if facts.plain_vcf and path.name.lower().endswith(".vcf"):
                 readiness["plain_vcf"] = True
-            if named_copy and (
+            order_problem = (
+                vcf_order_problem(path, stamp, compressed=not facts.plain_vcf)
+                if gzip_problem is None
+                else None
+            )
+            if order_problem == UNSORTED_VCF:
+                vcf_sort_copy = _apply_vcf_sort_readiness(readiness, path, guard)
+            elif order_problem:
+                readiness["index_blocker"] = order_problem
+            elif named_copy and (
                 gzip_problem is None or gzip_problem == GZIP_CHECK_DEFERRED
             ):
                 destination = copy_destination(path)
@@ -237,8 +288,6 @@ def add_readiness(
                     readiness["index_blocker"] = problem
                 elif not os.access(destination.parent, os.W_OK):
                     readiness["index_blocker"] = "The file's folder isn't writable."
-                elif facts.plain_vcf and (problem := copy_order_problem(path, stamp)):
-                    readiness["index_blocker"] = problem
                 else:
                     readiness["quick_compress"] = True
             elif gzip_problem is None:
@@ -273,6 +322,10 @@ def add_readiness(
                     and alignment_indexable(path, kind)
                 ):
                     repairs.append(sort_hint(path))
+                elif readiness.get("quick_sort"):
+                    repairs.append(vcf_sort_hint(path, quick=True))
+                elif vcf_sort_copy:
+                    repairs.append(vcf_sort_hint(path))
                 elif readiness.get("quick_compress"):
                     repairs.append(bgzf_hint(path, quick=True))
                 elif bgzf_copy:
@@ -280,6 +333,7 @@ def add_readiness(
                 elif (
                     readiness.get("index") == "missing"
                     and (kind == "vcf" or facts.sorted is True)
+                    and readiness.get("coordinate_sorted") is not False
                     and (index := index_hint(path, kind, guard))
                 ):
                     repairs.append(index)

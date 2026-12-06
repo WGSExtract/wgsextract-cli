@@ -466,7 +466,7 @@
       )
     )
       problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
-    if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
+    if ((op === "vcf/bgzf" || op === "vcf/sort") && repair && values.new_copy !== true && !validated.params.output) {
       problems.output = formText.chooseANewOutputFileFor;
     }
     const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);

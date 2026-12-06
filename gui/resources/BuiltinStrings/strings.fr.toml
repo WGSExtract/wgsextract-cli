@@ -940,6 +940,7 @@
 "next.data.catalog.research-panel-audit" = "Audit du groupe de recherche"  # i18n-source-hash:a63d3a9b
 "next.data.catalog.sample-facts" = "Exemples de faits"  # i18n-source-hash:b76ab4ce
 "next.data.catalog.sort-index" = "Tri & index"  # i18n-source-hash:341602a2
+"next.data.catalog.sort-vcf" = "Trier un VCF"  # i18n-source-hash:96ac0450
 "next.data.catalog.structural-variant-frequencies" = "Fréquences structurales"  # i18n-source-hash:6da61eb0
 "next.data.catalog.structural-variants" = "Variantes structurelles"  # i18n-source-hash:854d71a4
 "next.data.catalog.unmapped-reads" = "Lectures non mapées"  # i18n-source-hash:846f82ca
@@ -1831,6 +1832,9 @@
 "next.data.run.vcf-phylop.output" = "VCF avec annotations phyloP"  # i18n-source-hash:0adff7bc
 "next.data.run.vcf-revel.action" = "Annotate REVEL"  # i18n-ignore
 "next.data.run.vcf-revel.output" = "VCF avec les prédictions REVEL"  # i18n-source-hash:f9ff611f
+"next.data.run.vcf-sort.action" = "Trier le VCF"  # i18n-source-hash:96ac0450
+"next.data.run.vcf-sort.lesson" = "Le tri par coordonnées ordonne les variants par chromosome et position afin que la copie puisse être compressée et indexée."  # i18n-source-hash:ac365e5a
+"next.data.run.vcf-sort.output" = "VCF trié et indexé"  # i18n-source-hash:2711020d
 "next.data.run.vcf-spliceai.action" = "Annotate SpliceAI"  # i18n-ignore
 "next.data.run.vcf-spliceai.output" = "VCF avec les prédictions SpliceAI"  # i18n-source-hash:09b4c0c6
 "next.data.run.vcf-sv-freq.action" = "Fréquences annotées"  # i18n-source-hash:2624355c
@@ -1968,6 +1972,8 @@
 "next.jobs.failure.referenceMissing" = "Des données de référence sont manquantes"  # i18n-source-hash:57ae5564
 "next.jobs.failure.sort" = "L’alignement n’est pas trié par position"  # i18n-source-hash:5bd1c707
 "next.jobs.failure.sortRepair" = "Ouvrir l’outil de tri"  # i18n-source-hash:fec7e165
+"next.jobs.failure.sortVcf" = "Ce VCF doit être trié avant de pouvoir être indexé"  # i18n-source-hash:cd5d731d
+"next.jobs.failure.sortVcfRepair" = "Vérifier le tri du VCF"  # i18n-source-hash:ba8ba12b
 "next.jobs.failure.technical" = "Détails techniques"  # i18n-source-hash:4be37be9
 "next.jobs.failure.tools" = "Un outil d’analyse nécessaire est manquant"  # i18n-source-hash:eab486ee
 "next.jobs.failure.toolsHelp" = "Installez les outils manquants dans Paramètres → Outils d’analyse, puis relancez la tâche."  # i18n-source-hash:abcfa402
@@ -3052,6 +3058,7 @@
 "next.library.repair.bam" = "Indice BAM (.bai)"  # i18n-source-hash:47b4b87c
 "next.library.repair.bgzf" = "%{name}.gz et son index (.tbi ou .csi) à côté de l'original"  # i18n-source-hash:df8a2a81
 "next.library.repair.confirmCopy" = "Créer une copie compressée ?"  # i18n-source-hash:bc5a9217
+"next.library.repair.confirmSort" = "Trier et indexer ce VCF ?"  # i18n-source-hash:8c46449a
 "next.library.repair.copyDisclosure" = "Les nouvelles copies compressées et les index sont enregistrés à côté de vos fichiers. Les originaux ne sont ni modifiés ni envoyés."  # i18n-source-hash:a4de3355
 "next.library.repair.copyQueued" = "Copie et index ajoutés à la file d’attente."  # i18n-source-hash:1b74a5ee
 "next.library.repair.copyResult" = "Cette opération crée %{result}. L’original n’est ni modifié ni envoyé."  # i18n-source-hash:9a0548f4
@@ -3067,7 +3074,11 @@
 "next.library.repair.indexing" = "Indexation"  # i18n-source-hash:9951861c
 "next.library.repair.newIndex" = "%{index} à côté de ce fichier"  # i18n-source-hash:7366ec58
 "next.library.repair.queueCopy" = "Mettre la copie et l’index en file d’attente"  # i18n-source-hash:84b6bbaf
+"next.library.repair.queueSort" = "Trier et indexer"  # i18n-source-hash:2cafb60d
 "next.library.repair.reviewCopy" = "Vérifier la copie compressée…"  # i18n-source-hash:f9670f6f
+"next.library.repair.reviewSort" = "Trier et indexer…"  # i18n-source-hash:cc197d3d
+"next.library.repair.sortQueued" = "Tri et indexation mis en file d’attente."  # i18n-source-hash:7529e15e
+"next.library.repair.sortVcf" = "%{name} et son index (.tbi ou .csi) à côté de l'original"  # i18n-source-hash:bd683798
 "next.library.repair.variant" = "Indice de variation (.tbi ou .csi)"  # i18n-source-hash:3c5c4b4d
 "next.library.sex.declared" = "déclaré"  # i18n-source-hash:0baff051
 "next.library.sex.disagreement" = "fichiers en désaccord sur l'échantillon sexe"  # i18n-source-hash:a93f1fd6
