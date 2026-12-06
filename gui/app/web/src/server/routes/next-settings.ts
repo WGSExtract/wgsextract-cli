@@ -6,7 +6,8 @@ import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
-import { jobServerVersion } from "../job-server-client.js";
+import { withJobServerRestart } from "../job-admission-gate.js";
+import { hasActiveJobs, jobServerVersion } from "../job-server-client.js";
 import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
@@ -34,10 +35,17 @@ const storageSettings = [
     { id: "working_copy_max_size", value: 250 },
     { id: "working_copy_idle_hours", value: 24 },
 ] as const;
-const storageTable = Object.fromEntries(storageSettings.map(({ id }) => [id, "storage"]));
+const serverSettings = [
+    { id: "allow_removals", value: false, kind: "toggle" },
+] as const;
+const settingTables = {
+    ...Object.fromEntries(storageSettings.map(({ id }) => [id, "storage"])),
+    ...Object.fromEntries(serverSettings.map(({ id }) => [id, "server"])),
+};
 const editable = ["output_directory", "temp_directory", "mygenomes_library", "reference_library",
     "reference_genome_library", "log_dir", "atomic_outputs", "keep_awake", "server_max_jobs",
-    ...retentionSettings.map(({ id }) => id), ...storageSettings.map(({ id }) => id)] as const;
+    ...retentionSettings.map(({ id }) => id), ...storageSettings.map(({ id }) => id),
+    ...serverSettings.map(({ id }) => id)] as const;
 
 function desktopValues(values: Readonly<Record<string, unknown>>, roots: WorkspaceRoots) {
     return Object.fromEntries(editable.filter((key) => Object.hasOwn(values, key)).map((key) => {
@@ -48,6 +56,8 @@ function desktopValues(values: Readonly<Record<string, unknown>>, roots: Workspa
 
 export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
     const rootsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
+    const rootsRestartFailed = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
+    const removalsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
 
     function settingsControl(manifest = context.manifest) {
         if (manifest.id !== "wgs-extract") throw new HttpError(404, "Not found");
@@ -62,13 +72,118 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         return { users: usersWorkspaceFor(bundleRoot), bundle: bundleRoot };
     }
 
-    function folderPermissions(roots: string[], server: NonNullable<RequestHandlerContext["jobServer"]>, bundleRoot = context.bundleRoot) {
+    function folderPermissions(
+        roots: string[],
+        server: NonNullable<RequestHandlerContext["jobServer"]>,
+        bundleRoot = context.bundleRoot,
+        restartFailed = false,
+    ) {
         const paths = workspaceRoots(bundleRoot);
         return {
             allowedRoots: roots,
             allowedRootLabels: roots.map((root) => nextLocalPath(displayWorkspacePath(root, paths))),
             rootsRestartRequired: rootsNeedingRestart.has(server),
+            ...(restartFailed ? { rootsRestartFailed: true } : {}),
         };
+    }
+
+    function removalsRestartRequired(allowRemovals: unknown, server: NonNullable<RequestHandlerContext["jobServer"]>) {
+        const desired = allowRemovals === true;
+        const active = server.activeAddress();
+        if (active) return (active.destructiveAllowed === true) !== desired;
+        return removalsNeedingRestart.has(server);
+    }
+
+    async function applyAllowedRoots(
+        server: NonNullable<RequestHandlerContext["jobServer"]>,
+        captured: ReturnType<typeof captureBundleSnapshot>,
+    ): Promise<"applied" | "deferred" | "failed"> {
+        const isCurrent = () =>
+            context.jobServer === server &&
+            !context.setupContextChanging &&
+            context.bundleRoot === captured.bundleRoot &&
+            (context.setupRevision ?? 0) === captured.setupRevision &&
+            (context.bundleGeneration ?? 0) === captured.bundleGeneration;
+        return withJobServerRestart(server, async () => {
+            if (!isCurrent()) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            const active = server.activeAddress();
+            if (!active) {
+                // Stop any stale in-flight startup so the next address() starts with the updated config.
+                if (typeof server.stop === "function") {
+                    try {
+                        await server.stop();
+                    } catch {
+                        rootsNeedingRestart.add(server);
+                        rootsRestartFailed.add(server);
+                        return "failed";
+                    }
+                }
+                if (rootsRestartFailed.has(server)) {
+                    if (!isCurrent()) return "deferred";
+                    const replacement = typeof server.address === "function"
+                        ? await server.address().catch(() => undefined)
+                        : undefined;
+                    if (!replacement) {
+                        rootsNeedingRestart.add(server);
+                        return "failed";
+                    }
+                    rootsRestartFailed.delete(server);
+                }
+                rootsNeedingRestart.delete(server);
+                removalsNeedingRestart.delete(server);
+                return "applied";
+            }
+            let busy: boolean;
+            try {
+                busy = await hasActiveJobs(active, AbortSignal.timeout(5_000));
+            } catch {
+                // Fail closed: do not interrupt a running job server whose idle state cannot be confirmed.
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            if (busy) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            if (!isCurrent()) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            if (server.activeAddress() !== active && server.activeAddress()) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            if (typeof server.stop !== "function") {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            try {
+                await server.stop(active);
+            } catch {
+                rootsNeedingRestart.add(server);
+                rootsRestartFailed.add(server);
+                return "failed";
+            }
+            if (!isCurrent()) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            const replacement = typeof server.address === "function"
+                ? await server.address().catch(() => undefined)
+                : undefined;
+            if (!replacement) {
+                rootsNeedingRestart.add(server);
+                rootsRestartFailed.add(server);
+                return "failed";
+            }
+            rootsNeedingRestart.delete(server);
+            rootsRestartFailed.delete(server);
+            removalsNeedingRestart.delete(server);
+            return "applied";
+        });
     }
 
     async function activePath(manifest = context.manifest, bundleRoot = context.bundleRoot) {
@@ -86,7 +201,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         const control = settingsControl(manifest);
         // The bundle's CLI wrapper launches the scheduler with the users workspace config.
         if (!jobServer || !usesWorkspaceConfig(config, bundleRoot)) return control;
-        return { ...control, settings: [...control.settings ?? [], { id: "server_max_jobs", value: 1 }, ...retentionSettings, ...storageSettings] };
+        return { ...control, settings: [...control.settings ?? [], { id: "server_max_jobs", value: 1 }, ...retentionSettings, ...storageSettings, ...serverSettings] };
     }
 
     async function checkedTarget(body: Readonly<Record<string, unknown>>) {
@@ -135,7 +250,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             const config = await loadConfigAtPath(
                 controlFor(configFilePath, captured.manifest, captured.bundleRoot, captured.jobServer),
                 target,
-                storageTable,
+                settingTables,
             );
             const roots = workspaceRoots(captured.bundleRoot);
             const space = await statfs(roots.users).catch(() => undefined);
@@ -145,6 +260,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             )).labels;
             const permissions = captured.jobServer && usesWorkspaceConfig(configFilePath, captured.bundleRoot) ? {
                 ...folderPermissions(await readAllowedRoots(target), captured.jobServer, captured.bundleRoot),
+                removalsRestartRequired: removalsRestartRequired(config.values.allow_removals, captured.jobServer),
                 jobHistoryLabels: labels ? labels.jobHistoryStrings : undefined,
             } : {};
             const ui = await savedAppUI();
@@ -182,7 +298,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         })),
         "/api/next/settings/save": withSettingsReady(jsonRoute(context, async (body, request) => {
             const values = requestObject(body.values, "values");
-            if (["output_directory", "mygenomes_library", "reference_library", "reference_genome_library"]
+            if (["output_directory", "mygenomes_library", "reference_library", "reference_genome_library", "allow_removals"]
                 .some((key) => Object.hasOwn(values, key))) requireLocalDesktopRequest(request);
             const { path, target, captured, check } = await checkedTarget(body);
             const nextControl = controlFor(path, captured.manifest, captured.bundleRoot, captured.jobServer);
@@ -192,28 +308,58 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 || !validValue(key, value))) {
                 throw new HttpError(400, "Invalid settings");
             }
+            let removalsChanged = false;
             if (Object.keys(values).length) {
                 const resolved = Object.fromEntries(Object.entries(values)
                     .map(([key, value]) => [key, typeof value === "string" ? resolveNextLocalPath(value) : value]));
                 await saveConfigAtPath(nextControl, path, resolved, captured.bundleRoot, async (lockedTarget) => {
                     await check(lockedTarget);
-                    if (!expected) return;
-                    const current = desktopValues((await loadConfigAtPath(nextControl, lockedTarget, storageTable)).values, workspaceRoots(captured.bundleRoot));
-                    if (Object.entries(expected).some(([key, value]) => !Object.hasOwn(values, key) || current[key] !== value)) {
-                        throw new HttpError(409, "workspaceMoveStale");
+                    if (expected || Object.hasOwn(values, "allow_removals")) {
+                        const current = desktopValues(
+                            (await loadConfigAtPath(nextControl, lockedTarget, settingTables)).values,
+                            workspaceRoots(captured.bundleRoot),
+                        );
+                        if (expected && Object.entries(expected).some(([key, value]) => !Object.hasOwn(values, key) || current[key] !== value)) {
+                            throw new HttpError(409, "workspaceMoveStale");
+                        }
+                        if (Object.hasOwn(values, "allow_removals")) {
+                            removalsChanged = current.allow_removals !== values.allow_removals;
+                        }
                     }
-                }, storageTable);
+                }, settingTables);
             }
-            const config = await loadConfigAtPath(nextControl, target, storageTable);
-            return { values: desktopValues(config.values, workspaceRoots(captured.bundleRoot)) };
+            const server = captured.jobServer;
+            const config = await loadConfigAtPath(nextControl, target, settingTables);
+            if (removalsChanged && server && usesWorkspaceConfig(path, captured.bundleRoot)) {
+                const active = server.activeAddress();
+                const desired = config.values.allow_removals === true;
+                if (active && (active.destructiveAllowed === true) === desired) {
+                    removalsNeedingRestart.delete(server);
+                } else {
+                    removalsNeedingRestart.add(server);
+                }
+            }
+            return {
+                values: desktopValues(config.values, workspaceRoots(captured.bundleRoot)),
+                ...(server && usesWorkspaceConfig(path, captured.bundleRoot)
+                    ? { removalsRestartRequired: removalsRestartRequired(config.values.allow_removals, server) }
+                    : {}),
+            };
         })),
-        "/api/next/settings/allowed-roots": withSettingsReady(jsonRoute(context, async (body) => {
-            const { path, captured, check } = await checkedTarget(body);
+        "/api/next/settings/allowed-roots": withSettingsReady(jsonRoute(context, async (body, request) => {
+            requireLocalDesktopRequest(request);
+            const { path, target, captured, check } = await checkedTarget(body);
             const server = captured.jobServer;
             if (!server || !usesWorkspaceConfig(path, captured.bundleRoot)) throw new HttpError(409, "allowedRootsUnavailable");
+            if (body.action === "apply") {
+                const roots = await readAllowedRoots(target);
+                captured.assertCurrent();
+                const outcome = rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured) : "applied";
+                return folderPermissions(roots, server, captured.bundleRoot, outcome === "failed");
+            }
             const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, check);
-            if (changed) rootsNeedingRestart.add(server);
-            return folderPermissions(roots, server, captured.bundleRoot);
+            const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured) : "applied";
+            return folderPermissions(roots, server, captured.bundleRoot, outcome === "failed");
         })),
         "/api/next/tools": jsonRoute(context, async (body) => {
             settingsControl();
@@ -238,7 +384,7 @@ async function localCliVersion(
 }
 
 function validValue(key: string, value: unknown) {
-    if (key === "keep_awake" || key === "atomic_outputs") return typeof value === "boolean";
+    if (key === "keep_awake" || key === "atomic_outputs" || key === "allow_removals") return typeof value === "boolean";
     if (key === "server_max_jobs") return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
     if (retentionSettings.some(({ id }) => id === key)) {
         return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;

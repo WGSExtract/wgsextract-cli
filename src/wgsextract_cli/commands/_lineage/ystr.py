@@ -1,4 +1,5 @@
 import argparse
+import os
 from pathlib import Path
 
 from wgsextract_cli.api._cli import add_arguments, cli_handler
@@ -17,11 +18,54 @@ from wgsextract_cli.core.y_lineage_gate import (
     check_y_lineage,
     resolve_y_lineage_reference,
 )
+from wgsextract_cli.core.ystr_compare import (
+    concordance_paths,
+    load_ftdna_csv,
+    record_concordance,
+)
 
 from .ydna import _yleaf_build
 
 # A male sample at even 5x calls most markers.
 NO_Y_FRACTION = 0.1
+
+
+def _same_resolved_path(first: Path, second: Path) -> bool:
+    first_real = Path(os.path.realpath(first.expanduser()))
+    second_real = Path(os.path.realpath(second.expanduser()))
+    if os.path.normcase(str(first_real)) == os.path.normcase(str(second_real)):
+        return True
+    try:
+        return first_real.samefile(second_real)
+    except OSError:
+        return False
+
+
+def _ystr_generated_outputs(input_path: Path, ystr_outdir: Path) -> tuple[Path, ...]:
+    sample = input_path.name.rsplit(".", 1)[0]
+    table = ystr_outdir / f"{sample}.ystr.tsv"
+    concordance_tsv, concordance_json = concordance_paths(table)
+    return (
+        table,
+        ystr_outdir / f"{sample}.ftdna.csv",
+        concordance_tsv,
+        concordance_json,
+        ystr_outdir / "run.json",
+        ystr_outdir / "ystr.bed",
+        current_result().manifest_path_for_output(table),
+    )
+
+
+def _reject_compare_output_alias(
+    compare_path: Path, input_path: Path, ystr_outdir: Path
+) -> None:
+    for output_path in _ystr_generated_outputs(input_path, ystr_outdir):
+        if _same_resolved_path(compare_path, output_path):
+            raise WGSExtractError(
+                f"--compare path {compare_path} aliases generated output "
+                f"{output_path}; pass a separate lab export or choose a "
+                "different --outdir."
+            )
 
 
 def run_y_str(params: YStrParams) -> None:
@@ -36,6 +80,12 @@ def run_y_str(params: YStrParams) -> None:
 
     input_file = str(params.input)
     verify_paths_exist({"--input": input_file})
+    outdir = absolute_path(str(params.outdir or Path(input_file).absolute().parent))
+    ystr_outdir = Path(outdir, "ystr")
+    lab_profile = None
+    if params.compare is not None:
+        _reject_compare_output_alias(params.compare, Path(input_file), ystr_outdir)
+        lab_profile = load_ftdna_csv(params.compare)
     is_cram = input_file.lower().endswith(".cram")
     if not is_cram and not input_file.lower().endswith(".bam"):
         raise WGSExtractError(
@@ -48,9 +98,6 @@ def run_y_str(params: YStrParams) -> None:
     )
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
-
-    outdir = absolute_path(str(params.outdir or Path(input_file).absolute().parent))
-    ystr_outdir = Path(outdir, "ystr")
 
     lib.verify_fasta()
     # The header's chrY length identifies the build without a reference library.
@@ -137,6 +184,8 @@ def run_y_str(params: YStrParams) -> None:
         human_output(f"{c.marker.name:<13}{c.value or '-':>8}  {reads:>5}  {note}")
     human_output("-" * 52)
     human_output(f"Results: {table}\nFTDNA-order CSV: {ftdna_csv}\n")
+    if lab_profile is not None:
+        record_concordance(calls, lab_profile, table, result=result)
 
 
 cmd_ystr = cli_handler(YStrParams, run_y_str)

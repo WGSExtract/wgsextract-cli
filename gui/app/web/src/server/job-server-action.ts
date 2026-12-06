@@ -4,6 +4,7 @@ import { parseResultDocument, type ResultDocumentSpec } from "../../../shared/re
 import type { ActionSpec, CommandContext, LooseRecord, RunProcess, ServerOperationSpec } from "../../../shared/types.js";
 import { contextWithFileState, runAction, type ActionEmit, type ActionRunResult } from "./action-runner.js";
 import { errorMessage } from "./errors.js";
+import { withJobSubmission } from "./job-admission-gate.js";
 import { cancelJob, followJob, getJob, jobLog, startJob, type JobEvent, type JobServerAddress } from "./job-server-client.js";
 import type { JobServer } from "./job-server.js";
 import { TailBuffer } from "./tail-buffer.js";
@@ -59,13 +60,18 @@ export async function runActionPreferringServer(
 async function startServerJob(jobServer: JobServer, operation: string, parameters: LooseRecord, card: boolean, emit: ActionEmit, signal?: AbortSignal): Promise<{ address: JobServerAddress; id: string } | undefined> {
     const id = randomUUID();
     for (let attempt = 0; attempt < 2; attempt += 1) {
-        const address = await jobServer.address();
-        if (!address || signal?.aborted) return undefined;
-        const jobID = address.clientJobIDs ? id : null;
-        await emit({ type: "submission-pending", jobID });
-        const network = await jobServer.networkMode?.();
-        if (signal?.aborted) return undefined;
-        const started = await startJob(address, jobID, operation, network ? { ...parameters, network } : parameters, card);
+        const submission = await withJobSubmission(jobServer, async () => {
+            const address = await jobServer.address();
+            if (!address || signal?.aborted) return undefined;
+            const jobID = address.clientJobIDs ? id : null;
+            await emit({ type: "submission-pending", jobID });
+            const network = await jobServer.networkMode?.();
+            if (signal?.aborted) return undefined;
+            const started = await startJob(address, jobID, operation, network ? { ...parameters, network } : parameters, card);
+            return { address, jobID, started };
+        }, { signal });
+        if (!submission) return undefined;
+        const { address, jobID, started } = submission;
         if (started.kind === "accepted") return { address, id: started.job.id };
         if (started.kind === "blocked") throw new Error(started.reason);
         if (started.kind === "indeterminate") {
@@ -74,7 +80,7 @@ async function startServerJob(jobServer: JobServer, operation: string, parameter
         }
         console.warn(`Job server did not accept '${operation}': ${started.reason}`);
         if (started.kind === "rejected") return undefined;
-        jobServer.stop(address);
+        await jobServer.stop(address).catch(() => undefined);
     }
     return undefined;
 }
