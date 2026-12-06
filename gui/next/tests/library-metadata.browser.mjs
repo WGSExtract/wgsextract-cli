@@ -19,6 +19,7 @@ const pairAR2Id = "6".repeat(64);
 const pairBR1Id = "7".repeat(64);
 const pairBR2Id = "8".repeat(64);
 const singleFqId = "9".repeat(64);
+const orphanR2Id = "c".repeat(64);
 const plainVcfId = "a".repeat(64);
 const copyVcfId = "b".repeat(64);
 const personRoute = `/next/#person/${personId}`;
@@ -452,6 +453,15 @@ test(
           origin: "lab",
         },
         {
+          id: orphanR2Id,
+          name: "orphan_R2.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 250_000_000,
+          status: "ready",
+          location: "/data/Alice/orphan_R2.fastq.gz",
+          origin: "lab",
+        },
+        {
           id: plainVcfId,
           name: "plain_calls.vcf",
           kind: "VCF",
@@ -517,6 +527,13 @@ test(
     const singleReq = requests.filter((r) => r.url === `/v1/library/people/${personId}/primary`).at(-1);
     assert.equal(singleReq?.data.file_id, singleFqId);
     assert.equal(singleReq?.data.mate_file_id, undefined);
+
+    // Lone R2 (no active R1 mate) must NOT offer "Set as default" in the overflow menu.
+    const orphanRow = page.locator(".source-files > li").filter({ hasText: "orphan_R2.fastq.gz" });
+    await orphanRow.getByLabel("Actions for orphan_R2.fastq.gz").click();
+    await orphanRow.getByRole("button", { name: "Mark as generated" }).waitFor();
+    assert.equal(await orphanRow.getByRole("button", { name: "Set as default" }).count(), 0);
+    await orphanRow.getByLabel("Actions for orphan_R2.fastq.gz").click();
 
     // Compressed-copy VCF row sends ONLY file_id (no mate_file_id) and hides Set as default once primary.
     const copyVcfRow = page.locator(".source-files > li").filter({ hasText: "plain_calls.vcf" });

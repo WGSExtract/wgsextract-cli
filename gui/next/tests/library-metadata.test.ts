@@ -6,6 +6,7 @@ import { activeLocale, setLocale } from "../src/locale.ts";
 import {
   canBePrimary,
   canSetPrimary,
+  fastqMate,
   metaText,
   nextFileOrigin,
   personSummaryLine,
@@ -49,6 +50,19 @@ test("#2199: canSetPrimary and primaryTargets pair FASTQ mates only, never compr
   );
   assert.equal(canSetPrimary([r1, { ...r2, primary: true }]), false);
   assert.equal(canSetPrimary([r1, { ...r2, status: "being_made" }]), false);
+
+  // Lone R2 FASTQ (no active R1 mate) must not be offered as default; lone R1 and unpaired FASTQ are allowed.
+  assert.equal(fastqMate("a_R1.fastq.gz"), 1);
+  assert.equal(fastqMate("b_R2.fastq.gz"), 2);
+  assert.equal(fastqMate("b_2.fastq.gz"), 2);
+  assert.equal(fastqMate("b_2_001.fq.gz"), 2);
+  assert.equal(fastqMate("R2.fastq.gz"), 2);
+  assert.equal(fastqMate("single.fastq.gz"), undefined);
+  assert.equal(fastqMate("sample2.fastq.gz"), undefined);
+  assert.equal(canSetPrimary([r2]), false);
+  assert.equal(canSetPrimary([sampleFile({ id: "5".repeat(64), name: "b_2_001.fq.gz", tag: "FASTQ" })]), false);
+  assert.equal(canSetPrimary([sampleFile({ id: "6".repeat(64), name: "b_R1.fastq.gz", tag: "FASTQ" })]), true);
+  assert.equal(canSetPrimary([sampleFile({ id: "7".repeat(64), name: "single.fastq.gz", tag: "FASTQ" })]), true);
 
   const plainVcf = sampleFile({ id: "3".repeat(64), name: "calls.vcf", tag: "VCF" });
   const gzVcf = sampleFile({ id: "4".repeat(64), name: "calls.vcf.gz", tag: "VCF" });

@@ -208,6 +208,32 @@ def mutate_primary(
                 "usage",
                 "Paired default files must be read 1 and read 2 FASTQ mates.",
             )
+        r1_path, r2_path = (
+            (path, mate_path) if slot == "fastq_r1" else (mate_path, path)
+        )
+        if not _are_fastq_mates(r1_path, r2_path):
+            raise RequestError(
+                400,
+                "usage",
+                "Paired default files must be matching read 1 and read 2 FASTQ mates.",
+            )
+    elif slot == "fastq_r2":
+        r1_mates = [
+            (candidate["id"], scanned.locations[candidate["id"]])
+            for candidate in person["files"]
+            if candidate["id"] != file_id
+            and file_primary_slot(candidate["kind"], scanned.locations[candidate["id"]])
+            == "fastq_r1"
+            and _are_fastq_mates(scanned.locations[candidate["id"]], path)
+        ]
+        if len(r1_mates) != 1:
+            raise RequestError(
+                400,
+                "usage",
+                f"{file['name']} cannot be set as the default FASTQ without an active read 1 mate.",
+            )
+        mate_file_id, mate_path = r1_mates[0]
+        mate_slot = "fastq_r1"
     if person_id not in registry.people and len(registry.people) >= max_records:
         raise RequestError(409, "conflict", "This library has reached its edit limit.")
     person_edit = registry.people.setdefault(person_id, {})
@@ -232,7 +258,9 @@ def mutate_origins(
     max_records: int,
 ) -> dict[str, list[tuple[Path, Origin]]]:
     """Validate and store lab/generated origin toggles; return per-person sync map."""
-    owners: dict[str, str | None] = {file["id"]: None for file in library["unassigned"]}
+    owners: dict[str, str | None] = {
+        file["id"]: scanned.files[file["id"]][1] for file in library["unassigned"]
+    }
     for person in library["people"]:
         for file in person["files"]:
             owners[file["id"]] = person["id"]

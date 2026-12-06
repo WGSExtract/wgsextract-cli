@@ -19,6 +19,16 @@ export interface RemoveOutputsState {
 }
 
 const primaryKinds = new Set(["BAM", "CRAM", "VCF", "gVCF", "FASTQ"]);
+const fastqExt = /\.(?:fastq|fq)(?:\.gz)?$/i;
+const explicitMate = /(?<![^._-])(?:r|read)([12])(?![^._-])/gi;
+const trailingMate = /(?<![^._-])([12])(?:[._-]\d{3})?$/;
+
+export function fastqMate(name: string): 1 | 2 | undefined {
+  const stem = name.replace(fastqExt, "");
+  const explicit = [...stem.matchAll(explicitMate)];
+  const raw = explicit.at(-1)?.[1] ?? trailingMate.exec(stem)?.[1];
+  return raw === "1" ? 1 : raw === "2" ? 2 : undefined;
+}
 
 export function canBePrimary(file: GenomeFile): boolean {
   return file.status !== "being_made" && primaryKinds.has(file.tag);
@@ -35,7 +45,11 @@ export function primaryTargets(files: GenomeFile[]): GenomeFile[] {
 
 export function canSetPrimary(files: GenomeFile[]): boolean {
   const targets = primaryTargets(files);
-  return targets.length > 0 && targets.every(canBePrimary) && targets.some((item) => !item.primary);
+  if (targets.length === 0 || !targets.every(canBePrimary)) return false;
+  if (targets.length === 1 && targets[0].tag === "FASTQ" && fastqMate(targets[0].name) === 2) {
+    return false;
+  }
+  return targets.some((item) => !item.primary);
 }
 
 export function preferredAlignment(sources: GenomeFile[], realigned: GenomeFile[]): GenomeFile | undefined {

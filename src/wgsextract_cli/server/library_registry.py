@@ -748,11 +748,9 @@ class LibraryRegistry:
                     guard,
                     expected_sidecars=sidecar_stamps,
                 )
-                sync_mygenomes_remove_files(
-                    scanned.person_folders.get(person_id),
-                    guard,
-                    [scanned.locations[fid] for fid in delete_file_ids],
-                )
+                folder = scanned.person_folders.get(person_id)
+                paths = [scanned.locations[fid] for fid in delete_file_ids]
+                sync_mygenomes_remove_files(folder, guard, paths, best_effort=True)
                 refresh_mygenomes_overlays(scanned, [person_id], guard)
                 for fid in delete_file_ids:
                     scanned.files.pop(fid, None)
@@ -862,12 +860,12 @@ class LibraryRegistry:
                 file_ids, listed, library, scanned, registry, MAX_RECORDS, guard
             )
             if not listed:
-                self._write(registry)
                 for pid, paths in unlisted_by_person.items():
                     sync_mygenomes_remove_files(
                         scanned.person_folders.get(pid), guard, paths
                     )
                 refresh_mygenomes_overlays(scanned, unlisted_by_person.keys(), guard)
+                self._write(registry)
             else:
                 synced_pids = [
                     pid

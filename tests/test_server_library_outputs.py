@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import sys
 from pathlib import Path
@@ -11,6 +13,10 @@ import pytest
 
 from tests.server_helpers import _serve
 from tests.test_server_library import _inventory
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.server.library_outputs import (
     delete_verified_outputs,
     unlink_verified_file,
@@ -462,3 +468,302 @@ def test_2199_shared_sidecar_deduplicated_on_deletion(tmp_path: Path) -> None:
         assert lab_bam.exists()
         after = _inventory(client, including_unlisted=True)
         assert after["people"] == []
+
+
+def test_2199_orphan_r2_primary_refused_and_paired_r2_sets_both_mates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    entry = create_entry("Helen", "genome", mg_root)
+    a_r1 = _make_file(entry.folder / "pairA_R1.fastq.gz", b"a-r1")
+    a_r2 = _make_file(entry.folder / "pairA_R2.fastq.gz", b"a-r2")
+    b_r1 = _make_file(entry.folder / "pairB_R1.fastq.gz", b"b-r1")
+    b_r2 = _make_file(entry.folder / "pairB_R2.fastq.gz", b"b-r2")
+    add_files(entry, [catalog_file(p, mg_root) for p in (a_r1, a_r2, b_r1, b_r2)])
+    entry.set_primary("fastq_r1", a_r1)
+    entry.set_primary("fastq_r2", a_r2)
+    entry.save()
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        files = _by_name(person)
+
+        # Mismatched R1/R2 pair (A_R1 + B_R2) is refused with 400.
+        status, err = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {
+                "version": inv["version"],
+                "file_id": files["pairA_R1.fastq.gz"]["id"],
+                "mate_file_id": files["pairB_R2.fastq.gz"]["id"],
+            },
+        )
+        assert (status, err["error"]["code"]) == (400, "usage")
+
+        # Selecting B_R2 when B_R1 is active sets BOTH B_R1 and B_R2 atomically.
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {
+                "version": inv["version"],
+                "file_id": files["pairB_R2.fastq.gz"]["id"],
+            },
+        )
+        assert status == 200
+        reloaded = load_entry(entry.folder, entry.id)
+        assert reloaded.primary["fastq_r1"].resolve() == b_r1.resolve()
+        assert reloaded.primary["fastq_r2"].resolve() == b_r2.resolve()
+
+        # Switch back to pair A, then unlist B_R1 so B_R2 becomes a lone R2.
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {
+                "version": rev["version"],
+                "file_id": files["pairA_R1.fastq.gz"]["id"],
+                "mate_file_id": files["pairA_R2.fastq.gz"]["id"],
+            },
+        )
+        assert status == 200
+        status, rev = client.request(
+            "POST",
+            f"/library/files/{files['pairB_R1.fastq.gz']['id']}/visibility",
+            {"version": rev["version"], "confirmed": True, "listed": False},
+        )
+        assert status == 200
+
+        # Selecting lone B_R2 must be refused and leave pair A intact in registry and TOML.
+        status, orphan_err = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {
+                "version": rev["version"],
+                "file_id": files["pairB_R2.fastq.gz"]["id"],
+            },
+        )
+        assert (status, orphan_err["error"]["code"]) == (400, "usage")
+        reloaded = load_entry(entry.folder, entry.id)
+        assert reloaded.primary["fastq_r1"].resolve() == a_r1.resolve()
+        assert reloaded.primary["fastq_r2"].resolve() == a_r2.resolve()
+        after = _inventory(client, including_unlisted=True)
+        cur = _by_name(after["people"][0])
+        assert cur["pairA_R1.fastq.gz"].get("primary") is True
+        assert cur["pairA_R2.fastq.gz"].get("primary") is True
+        assert cur["pairB_R2.fastq.gz"].get("primary") is None
+
+
+def test_2199_removed_mygenomes_person_unassigned_file_origin_syncs_toml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    entry = create_entry("Ivan", "genome", mg_root)
+    gen_vcf = _make_file(entry.folder / "ivan_VarQC.vcf.gz", b"gen-vcf")
+    lab_bam = _make_file(entry.folder / "ivan.bam", b"lab-bam")
+    add_files(entry, [catalog_file(gen_vcf, mg_root), catalog_file(lab_bam, mg_root)])
+    entry.files[0].origin = "generated"
+    entry.files[1].origin = "lab"
+    entry.save()
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+
+        # Remove person without deleting files -> files move to unassigned but retain TOML overlay.
+        status, removed_rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {"version": inv["version"], "confirmed": True},
+        )
+        assert status == 200
+        after_remove = _inventory(client, including_unlisted=True)
+        assert after_remove["people"] == []
+        unassigned = {item["name"]: item for item in after_remove["unassigned"]}
+        assert unassigned["ivan_VarQC.vcf.gz"]["origin"] == "generated"
+        assert unassigned["ivan.bam"]["origin"] == "lab"
+
+        # Toggling origin on unassigned files from removed MyGenomes person must sync TOML
+        # so effective_origin() reflects the change immediately.
+        status, rev = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": removed_rev["version"],
+                "file_ids": [unassigned["ivan_VarQC.vcf.gz"]["id"]],
+                "origin": "lab",
+            },
+        )
+        assert status == 200
+        after_lab = _inventory(client, including_unlisted=True)
+        assert after_lab["version"] == rev["version"]
+        cur = {item["name"]: item for item in after_lab["unassigned"]}
+        assert cur["ivan_VarQC.vcf.gz"]["origin"] == "lab"
+        reloaded = load_entry(entry.folder, entry.id)
+        vcf_rec = reloaded.find(gen_vcf)
+        assert vcf_rec is not None and vcf_rec.origin == "lab"
+
+        # And toggling lab -> generated on the other unassigned file also syncs TOML.
+        status, rev2 = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": rev["version"],
+                "file_ids": [cur["ivan.bam"]["id"]],
+                "origin": "generated",
+            },
+        )
+        assert status == 200
+        after_gen = _inventory(client, including_unlisted=True)
+        assert after_gen["version"] == rev2["version"]
+        cur2 = {item["name"]: item for item in after_gen["unassigned"]}
+        assert cur2["ivan.bam"]["origin"] == "generated"
+        bam_rec = load_entry(entry.folder, entry.id).find(lab_bam)
+        assert bam_rec is not None and bam_rec.origin == "generated"
+
+
+def test_2199_catalog_save_failure_errors_and_never_acks_unapplied_lab_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    entry = create_entry("Jules", "genome", mg_root)
+    lab_bam = _make_file(entry.folder / "jules.bam", b"lab-bam")
+    gen_vcf = _make_file(entry.folder / "jules_VarQC.vcf.gz", b"gen-vcf")
+    add_files(entry, [catalog_file(lab_bam, mg_root), catalog_file(gen_vcf, mg_root)])
+    entry.files[0].origin = "lab"
+    entry.files[1].origin = "generated"
+    entry.save()
+
+    reg_path = tmp_path / "state" / "library.json"
+
+    with _serve(
+        tmp_path, [mg_root], browse_roots=[mg_root], allow_destructive=True
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        files = _by_name(person)
+        reg_before = reg_path.read_text(encoding="utf-8") if reg_path.exists() else None
+
+        # 1. Simulated disk-full (ENOSPC) on catalog save: every metadata edit must fail
+        #    with 500 catalog_save_failed (never 200) and leave library.json untouched.
+        real_replace = os.replace
+
+        def _enospc_replace(src: Any, dst: Any, **kwargs: Any) -> None:
+            if Path(dst).name == GENOME_CONFIG_NAME:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real_replace(src, dst, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "replace", _enospc_replace)
+
+            status, err = client.request(
+                "POST",
+                "/library/files/origin",
+                {
+                    "version": inv["version"],
+                    "file_ids": [files["jules_VarQC.vcf.gz"]["id"]],
+                    "origin": "lab",
+                },
+            )
+            assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+
+            status, err = client.request(
+                "POST",
+                f"/library/people/{person['id']}",
+                {
+                    "version": inv["version"],
+                    "name": "Jules Updated",
+                    "note": "",
+                    "first_tested": "2024",
+                },
+            )
+            assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+
+            status, err = client.request(
+                "POST",
+                f"/library/people/{person['id']}/primary",
+                {
+                    "version": inv["version"],
+                    "file_id": files["jules_VarQC.vcf.gz"]["id"],
+                },
+            )
+            assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+
+            status, err = client.request(
+                "POST",
+                f"/library/files/{files['jules.bam']['id']}/visibility",
+                {"version": inv["version"], "confirmed": True, "listed": False},
+            )
+            assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+
+        reg_after = reg_path.read_text(encoding="utf-8") if reg_path.exists() else None
+        assert reg_after == reg_before
+        assert list(entry.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
+
+        # 2. Real read-only folder on non-root POSIX also fails closed (never returns 200).
+        if sys.platform != "win32" and os.geteuid() != 0:
+            entry.folder.chmod(0o555)
+            try:
+                status, err = client.request(
+                    "POST",
+                    "/library/files/origin",
+                    {
+                        "version": inv["version"],
+                        "file_ids": [files["jules_VarQC.vcf.gz"]["id"]],
+                        "origin": "lab",
+                    },
+                )
+                assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+            finally:
+                entry.folder.chmod(0o755)
+
+        # 3. Once writable again, marking jules_VarQC.vcf.gz as lab succeeds and protects it from deletion.
+        status, rev = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": inv["version"],
+                "file_ids": [files["jules_VarQC.vcf.gz"]["id"]],
+                "origin": "lab",
+            },
+        )
+        assert status == 200
+        after_lab = _inventory(client, including_unlisted=True)
+        assert after_lab["version"] == rev["version"]
+        assert _by_name(after_lab["people"][0])["jules_VarQC.vcf.gz"]["origin"] == "lab"
+        status, preview = client.request(
+            "GET", f"/library/people/{person['id']}/removable-outputs"
+        )
+        assert status == 200
+        assert preview["files"] == []
+        reg_json = json.loads(reg_path.read_text(encoding="utf-8"))
+        assert files["jules_VarQC.vcf.gz"]["id"] not in reg_json.get("origins", {})
+
+        # 4. After removing person without deleting files, catalog save failure on an
+        #    unassigned file from that removed person also returns 500 (never 200).
+        status, removed_rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {"version": rev["version"], "confirmed": True},
+        )
+        assert status == 200
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "replace", _enospc_replace)
+            status, err = client.request(
+                "POST",
+                "/library/files/origin",
+                {
+                    "version": removed_rev["version"],
+                    "file_ids": [files["jules_VarQC.vcf.gz"]["id"]],
+                    "origin": "generated",
+                },
+            )
+            assert (status, err["error"]["code"]) == (500, "catalog_save_failed")

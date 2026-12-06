@@ -10,7 +10,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NoReturn, TypedDict
 from uuid import uuid4
 
 from wgsextract_cli.core.config import mygenomes_library
@@ -259,43 +259,54 @@ def _save_mygenomes_entry(mg_entry: Entry, guard: PathGuard) -> None:
     payload = format_genome_config(document).encode("utf-8")
     tmp_name = f".{GENOME_CONFIG_NAME}.{uuid4().hex}.tmp"
     with _directory(root, folder_parts) as parent:
-        existing = _verify_writable_config(parent, allow_missing=allow_missing)
-        mode = stat.S_IMODE(existing.st_mode) & 0o777 if existing is not None else 0o600
-        if sys.platform != "win32" and isinstance(parent, int):
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            fd = os.open(tmp_name, flags, 0o600, dir_fd=parent)
-            try:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(payload)
-                    stream.flush()
-                    os.fchmod(stream.fileno(), mode)
-                    os.fsync(stream.fileno())
-                _verify_writable_config(parent, allow_missing=allow_missing)
-                os.replace(
-                    tmp_name,
-                    GENOME_CONFIG_NAME,
-                    src_dir_fd=parent,
-                    dst_dir_fd=parent,
-                )
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    os.unlink(tmp_name, dir_fd=parent)
-                raise
-        else:
-            assert isinstance(parent, Path)
-            tmp_path = parent / tmp_name
-            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            try:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(payload)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                _verify_writable_config(parent, allow_missing=allow_missing)
-                os.replace(tmp_path, parent / GENOME_CONFIG_NAME)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    tmp_path.unlink()
-                raise
+        try:
+            existing = _verify_writable_config(parent, allow_missing=allow_missing)
+            mode = (
+                stat.S_IMODE(existing.st_mode) & 0o777
+                if existing is not None
+                else 0o600
+            )
+            if sys.platform != "win32" and isinstance(parent, int):
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                fd = os.open(tmp_name, flags, 0o600, dir_fd=parent)
+                try:
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(payload)
+                        stream.flush()
+                        os.fchmod(stream.fileno(), mode)
+                        os.fsync(stream.fileno())
+                    _verify_writable_config(parent, allow_missing=allow_missing)
+                    os.replace(
+                        tmp_name,
+                        GENOME_CONFIG_NAME,
+                        src_dir_fd=parent,
+                        dst_dir_fd=parent,
+                    )
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp_name, dir_fd=parent)
+                    raise
+            else:
+                assert isinstance(parent, Path)
+                tmp_path = parent / tmp_name
+                fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(payload)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    _verify_writable_config(parent, allow_missing=allow_missing)
+                    os.replace(tmp_path, parent / GENOME_CONFIG_NAME)
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        tmp_path.unlink()
+                    raise
+        except OSError as error:
+            raise RequestError(
+                500,
+                "catalog_save_failed",
+                f"Could not save {GENOME_CONFIG_NAME}: {error}",
+            ) from error
     mg_entry.raw = document
 
 
@@ -440,6 +451,22 @@ def _restore_toml_primary_slots(
     return changed
 
 
+def _raise_catalog_sync_error(action: str, error: Exception) -> NoReturn:
+    if isinstance(error, RequestError):
+        raise error
+    if isinstance(error, OSError):
+        raise RequestError(
+            500,
+            "catalog_save_failed",
+            f"Could not save {GENOME_CONFIG_NAME} while {action}: {error}",
+        ) from error
+    raise RequestError(
+        409,
+        "conflict",
+        f"Could not update {GENOME_CONFIG_NAME} while {action}: {error}",
+    ) from error
+
+
 def sync_mygenomes_person(
     folder: Path | None,
     guard: PathGuard,
@@ -456,8 +483,7 @@ def sync_mygenomes_person(
         _save_mygenomes_entry(mg_entry, guard)
         return True
     except (OSError, RequestError, UsageError, WGSExtractError) as error:
-        logging.debug(f"Could not sync MyGenomes metadata for {folder}: {error}")
-        return False
+        _raise_catalog_sync_error("saving person metadata", error)
 
 
 def sync_mygenomes_primary(
@@ -485,8 +511,7 @@ def sync_mygenomes_primary(
         _save_mygenomes_entry(mg_entry, guard)
         return True
     except (OSError, RequestError, UsageError, WGSExtractError) as error:
-        logging.debug(f"Could not sync MyGenomes primary for {folder}: {error}")
-        return False
+        _raise_catalog_sync_error("saving default file selection", error)
 
 
 def sync_mygenomes_origins(
@@ -508,7 +533,7 @@ def sync_mygenomes_origins(
             set_origin(mg_entry, path, origin, library_dir)
         _save_mygenomes_entry(mg_entry, guard)
     except (OSError, RequestError, UsageError, WGSExtractError) as error:
-        logging.debug(f"Could not sync MyGenomes origins for {folder}: {error}")
+        _raise_catalog_sync_error("saving file origin", error)
 
 
 def capture_mygenomes_removal(
@@ -568,7 +593,11 @@ def capture_mygenomes_removal(
 
 
 def sync_mygenomes_remove_files(
-    folder: Path | None, guard: PathGuard, paths: list[Path]
+    folder: Path | None,
+    guard: PathGuard,
+    paths: list[Path],
+    *,
+    best_effort: bool = False,
 ) -> None:
     """Sync file removals (unlisting) into ``genome-config.toml`` when applicable."""
     mg_entry = _load_mygenomes_entry(folder, guard)
@@ -578,7 +607,12 @@ def sync_mygenomes_remove_files(
         remove_files(mg_entry, paths)
         _save_mygenomes_entry(mg_entry, guard)
     except (OSError, RequestError, UsageError, WGSExtractError) as error:
-        logging.debug(f"Could not sync MyGenomes file removal for {folder}: {error}")
+        if best_effort:
+            logging.warning(
+                "Could not sync MyGenomes file removal for %s: %s", folder, error
+            )
+            return
+        _raise_catalog_sync_error("unlisting files", error)
 
 
 def sync_mygenomes_restore_files(
@@ -627,5 +661,4 @@ def sync_mygenomes_restore_files(
         ValueError,
         WGSExtractError,
     ) as error:
-        logging.debug(f"Could not sync MyGenomes file restore for {folder}: {error}")
-        return False
+        _raise_catalog_sync_error("restoring files", error)
