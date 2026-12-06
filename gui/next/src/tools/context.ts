@@ -158,6 +158,10 @@ export function libraryChoices(library: Library | undefined, person: string | nu
   ];
 }
 
+export function offlineRefHref(op: string) {
+  return ["align", "realign", "ref/index"].includes(op) ? "#references/genomes" : "#references/data";
+}
+
 const repairFields = new Map([
   ["bam/index", "input"],
   ["bam/sort", "input"],
@@ -171,10 +175,11 @@ let recentRepair: { op: string; params: Record<string, Draft>; id: string } | un
 export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">, from: string) {
   const { repair } = diagnostic;
   const op = repair?.op ?? diagnostic.repair_op;
-  if (op === "ref/library-list") return { href: "#references", label: message("next.settings.reviewReferences") };
+  if (op === "ref/library-list")
+    return { href: "#references/genomes", label: message("next.settings.reviewReferences") };
   if (op === "ref/library" && typeof repair?.params.install === "string") {
     return {
-      href: `#references?genome=${encodeURIComponent(repair.params.install)}`,
+      href: `#references/genomes?genome=${encodeURIComponent(repair.params.install)}`,
       label: message("next.jobs.failure.referenceDownload"),
     };
   }

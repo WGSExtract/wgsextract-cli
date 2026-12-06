@@ -109,10 +109,13 @@ export function recoveryLink(code?: string, repair?: string) {
   if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {
     return { href: "#library", label: message("next.jobs.failure.openLibrary") };
   }
-  if (code === "reference_missing" || code === "reference_mismatch" || code === "vep_cache_missing") {
-    return { href: "#references", label: message("next.settings.reviewReferences") };
+  if (code === "reference_missing" || code === "reference_mismatch") {
+    return { href: "#references/genomes", label: message("next.settings.reviewReferences") };
   }
-  if (code === "missing_dependency") return { href: "#settings/tools", label: message("next.settings.reviewTools") };
+  if (code === "vep_cache_missing") {
+    return { href: "#references/data", label: message("next.settings.reviewReferences") };
+  }
+  if (code === "missing_dependency") return { href: "#tools/programs", label: message("next.settings.reviewTools") };
   const href = repair && toolHref(repair);
   if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
     return { href, label: message("next.jobs.failure.indexRepair") };

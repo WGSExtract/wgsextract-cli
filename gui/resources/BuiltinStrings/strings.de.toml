@@ -3207,8 +3207,10 @@
 "next.references.action" = "Aktion"  # i18n-source-hash:97c89a4d
 "next.references.activeTransfers" = "Aktive Downloads"  # i18n-source-hash:91cd970d
 "next.references.aligner" = "Aligner für %{name}"  # i18n-source-hash:d59db651
+"next.references.allBuilds" = "Alle Builds"  # i18n-source-hash:99fef0d3
 "next.references.allExamples" = "Alle öffentlichen Beispieldatensätze"  # i18n-source-hash:69607a69
 "next.references.allTags" = "Alle Schlagwörter"  # i18n-source-hash:a0ef40f7
+"next.references.ancestryReference" = "Ancestral-Roots-Referenz"  # i18n-source-hash:e315d8aa
 "next.references.annotationManage" = "Verwenden Sie CLI, um diese zusätzlichen Datenbanken zu verwalten."  # i18n-source-hash:b5c22ba0
 "next.references.annotationNote" = "Nur Annotations-Tools benötigen diese. Lineage-, Ancestry- und DNA-Test-Dateien nicht."  # i18n-source-hash:5d871e85
 "next.references.annotations" = "Zusätzliche Daten für Annotation"  # i18n-source-hash:ebef3c5b
@@ -3251,11 +3253,13 @@
 "next.references.custom" = "Örtliche FASTA"  # i18n-source-hash:0a120c39
 "next.references.cytobandBuild" = "Verwenden Sie stattdessen hg19 für GRCh37."  # i18n-source-hash:3c8abfb2
 "next.references.cytobands" = "Zytobanden"  # i18n-source-hash:ae6eecb6
+"next.references.dataIntro" = "Annotationsdatenbanken, Viewer-Spuren und VEP-Caches für Alignment-, Annotations- und Viewer-Workflows."  # i18n-source-hash:6bfb5708
 "next.references.dataRoot" = "Referenzdatenbibliothek"  # i18n-source-hash:7d7d7e13
 "next.references.dataType" = "Dateityp"  # i18n-source-hash:7072340b
 "next.references.datasets" = "Datensätze"  # i18n-source-hash:93a7f224
 "next.references.dbsnp" = "Häufige dbSNP-rsIDs"  # i18n-source-hash:f74d4b09
 "next.references.demo" = "Das Referenzinventar ist nur in der installierten App verfügbar."  # i18n-source-hash:466b5802
+"next.references.details" = "Einzelheiten"  # i18n-source-hash:dc3decbb
 "next.references.disconnected" = "Die konfigurierten Referenzordner können nicht erreicht werden. Wenn sie sich auf einem externen Laufwerk befinden, verbinden Sie es erneut und aktualisieren Sie es. Andernfalls wählen Sie einen anderen Ordner."  # i18n-source-hash:2769e2fd
 "next.references.download" = "Download..."  # i18n-source-hash:24ef5199
 "next.references.downloadColumn" = "Herunterladen"  # i18n-source-hash:a479c9c3
@@ -3272,12 +3276,19 @@
 "next.references.examplesUnavailable" = "Der lokale Beispielkatalog konnte nicht gelesen werden."  # i18n-source-hash:8dd04651
 "next.references.fewerAnnotations" = "Weniger Annotationsdaten anzeigen"  # i18n-source-hash:bf7d0537
 "next.references.fewerReferences" = "weniger Referenzgenome zeigen"  # i18n-source-hash:7494bb63
+"next.references.filterAll" = "Alle"  # i18n-source-hash:6a720856
+"next.references.filterInstalled" = "Installiert"  # i18n-source-hash:7bb4405c
+"next.references.filterNeeded" = "Von Bibliothek benötigt"  # i18n-source-hash:ee327b6a
+"next.references.filterNotInstalled" = "Nicht installiert"  # i18n-source-hash:1aab9f18
+"next.references.filterStatus" = "Anzeigen"  # i18n-source-hash:d97d1ee3
+"next.references.filterViewer" = "Viewer-Daten"  # i18n-source-hash:3e191232
 "next.references.folderError" = "Konnte die Referenzordner nicht erstellen. Überprüfen Sie den Arbeitsbereich und aktualisieren Sie, bevor Sie es erneut versuchen."  # i18n-source-hash:7e655c96
 "next.references.force" = "Vorhandene Dateien ersetzen"  # i18n-source-hash:a647c8d6
 "next.references.geneMap" = "Genkarten"  # i18n-source-hash:92fef3ca
 "next.references.geneSpans" = "Gene spans:"  # i18n-ignore
 "next.references.genomeRemovalImpact" = "Dabei werden die lokale FASTA-Datei der Referenz und ihre Indizes oder ein verbliebener Teildownload gelöscht. Genomdateien und abgeschlossene Ergebnisse bleiben an ihrem Speicherort. Dateien, die genau diese Referenz benötigen, lassen sich möglicherweise erst nach der erneuten Installation öffnen."  # i18n-source-hash:6b58eb6d
 "next.references.genomeRoot" = "Referenzgenombibliothek"  # i18n-source-hash:158e1aec
+"next.references.genomesIntro" = "Referenzgenome, auf die Ihre Dateien ausgerichtet sind. WGS Extract benötigt die genaue Referenz zum Lesen von CRAM-Dateien, für Variant Calling oder DNA-Testdateien."  # i18n-source-hash:0816ce4f
 "next.references.goodFor" = "Gut für"  # i18n-source-hash:cc14b8c8
 "next.references.impact" = "Die lokale Ressource wird aus %{folder} entfernt. Aufträge, die sie nutzen, können eine erneute Installation erfordern."  # i18n-source-hash:3c64ccfb
 "next.references.inUse" = "Der Server hat die Entfernung abgelehnt. Überprüfen Sie, ob die Bibliothek nicht geändert wurde, keine Jobs in der Warteschlange stehen oder ausgeführt werden und dies nicht die konfigurierte Referenz ist."  # i18n-source-hash:9687fb1f
@@ -3309,6 +3320,7 @@
 "next.references.loadingExamples" = "Lesen Sie den lokalen Beispielkatalog..."  # i18n-source-hash:ce65bfe8
 "next.references.locations" = "Referenzordner"  # i18n-source-hash:6cb398f1
 "next.references.manage" = "Referenzprüfdaten"  # i18n-source-hash:301f7826
+"next.references.manageVep" = "VEP-Cache verwalten"  # i18n-source-hash:a13aeef0
 "next.references.managed" = "Referenzdaten verwalten"  # i18n-source-hash:47175088
 "next.references.matchingCram" = "CRAM-Tools benötigen das passende FASTA."  # i18n-source-hash:20597732
 "next.references.microarray" = "Microarray-Ziele"  # i18n-source-hash:4b1c682c
@@ -3323,6 +3335,7 @@
 "next.references.noCacheVersions" = "Für das gewählte Programm werden keine Cache-Versionen für den Menschen gemeldet."  # i18n-source-hash:5c67f732
 "next.references.noCatalogContext" = "Dateien, die genau auf diese Referenz ausgerichtet sind."  # i18n-source-hash:d2d2d524
 "next.references.noIndexes" = "Keine Indizes gefunden"  # i18n-source-hash:8cfa4ae3
+"next.references.noMatches" = "Keine Einträge entsprechen diesem Filter."  # i18n-source-hash:82eab15c
 "next.references.noReferenceFiles" = "Keine ausgerichteten oder variantendateien in meinen genomen, um noch zu vergleichen."  # i18n-source-hash:5ec0df2b
 "next.references.nonHttp" = "Diese Download-Quelle wird in Next nicht unterstützt."  # i18n-source-hash:05f1ad72
 "next.references.notSetUp" = "Referenzordner sind noch nicht eingerichtet."  # i18n-source-hash:aa7cf551
@@ -3363,9 +3376,12 @@
 "next.references.reviewFailed" = "Konnte diesen Download nicht überprüfen. Überprüfen Sie die lokale Bibliothek und CLI, dann versuchen Sie es erneut."  # i18n-source-hash:b09a24ae
 "next.references.reviewTitle" = "Laden Sie %{name} herunter?"  # i18n-source-hash:7a95400b
 "next.references.sameScope" = "Installieren und Entfernen gelten für alle angezeigten Builds."  # i18n-source-hash:6091f91f
+"next.references.searchData" = "Referenzdaten filtern"  # i18n-source-hash:73628aac
+"next.references.searchGenomes" = "Referenzgenome filtern"  # i18n-source-hash:7bf21b89
 "next.references.setupHelp" = "Erstellen Sie die Ordner unten und wählen Sie dann eine Referenz zum Herunterladen."  # i18n-source-hash:a181892b
 "next.references.shared" = "Gemeinsam"  # i18n-source-hash:50d0d8dd
 "next.references.showFiles" = "Dateien"  # i18n-source-hash:6ce6c512
+"next.references.size" = "Größe"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Unbekannt"  # i18n-source-hash:bc7819b3
 "next.references.species" = "Spezies"  # i18n-source-hash:83a72388
 "next.references.startDownload" = "Zulassen und Herunterladen"  # i18n-source-hash:c74ccce2
@@ -3393,6 +3409,8 @@
 "next.references.unindexed" = "Index erforderlich"  # i18n-source-hash:640d8259
 "next.references.unknownBuild" = "Bau nicht identifiziert"  # i18n-source-hash:552e396c
 "next.references.unknownTransferSize" = "Unbekannt. Es wurde keine Größenanfrage an die Quelle gesendet."  # i18n-source-hash:59b025a4
+"next.references.unmatchedTitle" = "Dateien ohne exakte Katalog-Übereinstimmung"  # i18n-source-hash:9c939163
+"next.references.updateAvailable" = "Update verfügbar"  # i18n-source-hash:21f1865b
 "next.references.upgrade" = "Die Überprüfung von Downloads in Next erfordert eine neuere CLI-Laufzeit."  # i18n-source-hash:c5f934e4
 "next.references.usedBy" = "Verwendet von %{names}"  # i18n-source-hash:7d3e2c9b
 "next.references.usedFile" = "Verwendet von %{person} · %{file}"  # i18n-source-hash:5253b5a5
@@ -3403,6 +3421,7 @@
 "next.references.verifyAction" = "Prüfen"  # i18n-source-hash:dda6ac27
 "next.references.viewerDataIntro" = "Lokale Genbereiche ermöglichen es Ihnen, zu einem Gen zu springen, und Zytobanden markieren Regionen auf dem Chromosom."  # i18n-source-hash:20044799
 "next.references.viewerDataPrivacy" = "Die Daten für die ACMG-Annotation sind separat. Abfragen bei gnomAD und SpliceAI erfordern für jeden Lauf eine eigene Zustimmung, da sie Variantenpositionen an Google Cloud Storage und Ensembl senden."  # i18n-source-hash:0c9964f6
+"next.references.viewerTag" = "Ansicht"  # i18n-source-hash:dbad9f12
 "next.references.ybrowse" = "YBrowse-Snapshot"  # i18n-source-hash:926e16aa
 "next.references.ybrowseScope" = "Installieren lädt GRCh38. Entfernen löscht alle lokalen Snapshots, auch nach GRCh37 übertragene."  # i18n-source-hash:cc386a7b
 "next.relatedness.ancestry" = "Geschätzte Abstammung"  # i18n-source-hash:87a8327f
@@ -3561,6 +3580,7 @@
 "next.settings.save" = "Speichereinstellungen"  # i18n-source-hash:913aba9f
 "next.settings.saveError" = "Ich konnte keine Einstellungen speichern. Lade die Seite neu und versuche es erneut."  # i18n-source-hash:06dbaf75
 "next.settings.saved" = "Einstellungen gespeichert."  # i18n-source-hash:f133b292
+"next.settings.searchTools" = "Tools filtern"  # i18n-source-hash:ca948a8c
 "next.settings.serverFolderPath" = "Ordnerpfad auf dem Computer, auf dem die App läuft"  # i18n-source-hash:5c3e21b1
 "next.settings.settingsSub" = "Die App und CLI teilen Ihre Einstellungsdatei."  # i18n-source-hash:b17aa408
 "next.settings.setup" = "Willkommen bei WGS Extract"  # i18n-source-hash:4175dfb3
@@ -3596,6 +3616,7 @@
 "next.settings.toolsUnavailable" = " Überprüfen Sie diese fehlenden oder unbrauchbaren Tools: %{names}."  # i18n-source-hash:ee4c621a
 "next.settings.toolsUnchecked" = "Werkzeuge wurden noch nicht überprüft."  # i18n-source-hash:4b5ddf46
 "next.settings.updateDestination" = "Kontaktieren Sie GitHub Releases, um nach einer neuen App-Version zu suchen."  # i18n-source-hash:523ba19c
+"next.settings.updateInSetup" = "In Einrichtung aktualisieren"  # i18n-source-hash:16821735
 "next.settings.workspace" = "Benutzerarbeitsbereich"  # i18n-source-hash:ebc347b6
 "next.settings.workspaceHelp" = "Einstellungen, Meine Genome, Referenzbibliotheken und temporäre Arbeit. Das Verschieben des Arbeitsbereichs bewegt die Ordner darin."  # i18n-source-hash:22f8fb22
 "next.shell.aboutLicense" = "MIT-Lizenz"  # i18n-source-hash:1268d843
@@ -3786,6 +3807,7 @@
 "next.shell.possibleVariantSources.named" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek von %{person} erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek derselben Person erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:2a348181
 "next.shell.preview" = "Demo-Bibliothek"  # i18n-source-hash:e35c86a7
+"next.shell.programTools" = "Werkzeuge"  # i18n-source-hash:4fa8cc86
 "next.shell.progress" = "Fortschritt für %{name}"  # i18n-source-hash:efb2aa8f
 "next.shell.progressUnknown" = "Fortschritt unbekannt"  # i18n-source-hash:2b9b7fd1
 "next.shell.queued" = "In Warteschlange"  # i18n-source-hash:6a599877
@@ -3799,6 +3821,7 @@
 "next.shell.readySourceFiles" = "Die Ausgangsdateien verwenden"  # i18n-source-hash:5555819e
 "next.shell.realignJob" = "Genom neu ausrichten"  # i18n-source-hash:9826fa8f
 "next.shell.referenceAvailability" = "Überprüfen Sie die Referenzdaten für diese Katalogkopie. Preflight kann auch ein lokales FASTA überprüfen, das Sie auswählen."  # i18n-source-hash:b23158bf
+"next.shell.referenceGenomes" = "Referenzgenome"  # i18n-source-hash:f5baa76e
 "next.shell.referenceIncomplete" = "Download unvollständig"  # i18n-source-hash:4792a5e3
 "next.shell.referenceJob" = "Einbaunummer"  # i18n-source-hash:03df4864
 "next.shell.referenceNeeded" = "Katalogreferenz %{name} ist in Ihrer Referenzbibliothek nicht bereit."  # i18n-source-hash:563669ba

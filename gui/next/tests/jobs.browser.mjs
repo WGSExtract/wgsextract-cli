@@ -177,8 +177,57 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   await page.getByText("No result manifest was recorded for this job.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
   await page.getByRole("main").getByRole("link", { name: "Review reference data" }).press("Enter");
-  await page.waitForURL(/#references$/);
+  await page.waitForURL(/#references\/genomes$/);
 });
+
+test(
+  "#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    page.setDefaultTimeout(15_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const microarrayJob = {
+      id: "microarray-batch-cancelled",
+      op: "microarray",
+      status: "cancelled",
+      kind: "job",
+      created: "2026-12-06",
+      output_count: 0,
+      error: { code: "public_data_missing", message: "Cancelled because this batch needs Microarray targets." },
+    };
+    const genomeJob = {
+      id: "genome-download-cancelled",
+      op: "ref/library",
+      status: "cancelled",
+      kind: "job",
+      created: "2026-12-06",
+      output_count: 0,
+      error: { code: "public_data_missing", message: "Reference genome download requires consent." },
+    };
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+      route.fulfill({ json: { jobs: [microarrayJob, genomeJob] } })
+    );
+    await page.route("**/api/next/jobs/microarray-batch-cancelled?connect=1", (route) =>
+      route.fulfill({ json: microarrayJob })
+    );
+    await page.route("**/api/next/jobs/genome-download-cancelled?connect=1", (route) =>
+      route.fulfill({ json: genomeJob })
+    );
+
+    await page.goto(`${url}/next/#jobs/microarray-batch-cancelled`, { waitUntil: "domcontentloaded" });
+    const microarrayLink = page.getByRole("main").getByRole("link", { name: "Review reference data" });
+    await microarrayLink.waitFor();
+    assert.equal(await microarrayLink.getAttribute("href"), "#references/data");
+
+    await page.goto(`${url}/next/#jobs/genome-download-cancelled`, { waitUntil: "domcontentloaded" });
+    const genomeLink = page.getByRole("main").getByRole("link", { name: "Review reference data" });
+    await genomeLink.waitFor();
+    assert.equal(await genomeLink.getAttribute("href"), "#references/genomes");
+  }
+);
 
 test(
   "#2009: live job output pauses scrollback and exposes a bounded copy and full log",
@@ -789,7 +838,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
   assert.equal(
     await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
-    "#settings/tools"
+    "#tools/programs"
   );
   const raw = failure.getByText(/\/fixture\/pixi install/);
   assert.equal(await raw.isVisible(), false);

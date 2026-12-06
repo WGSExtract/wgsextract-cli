@@ -232,7 +232,7 @@
     {message("next.ui.routes.health.to-compare-a-local-vcf-with")}
     <a class="v2-link" href="#tools/report">{message("next.ui.routes.health.personal-report")}</a>
     {message("next.ui.routes.health.to-see-the-inputs-for-a")}
-    <a class="v2-link" href="#references">{message("next.ui.routes.health.reference-data")}</a>
+    <a class="v2-link" href="#references/data">{message("next.ui.routes.health.reference-data")}</a>
     {message("next.ui.routes.health.for-installed-clinvar-releases")}
   </p>
   <h2>{message("next.ui.routes.health.key-terms")}</h2>
