@@ -18,7 +18,7 @@ export type ViewerEntry = (Selection | { source: "manual"; presentation: ViewerP
   confirmOnlineOnly?: boolean;
 };
 export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => void;
-export type ViewerResult = ViewerPresentation | { problem: string };
+export type ViewerResult = ViewerPresentation | { problem: string; fileName?: string };
 export type ViewerLabels = {
   locale: string;
   direction: string;

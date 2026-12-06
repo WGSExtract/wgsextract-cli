@@ -266,9 +266,9 @@
       diagnostics: plan?.diagnostics,
     })
   );
-  const onlineOnlyNeedsConfirm = $derived(
-    onlineOnlyFiles.length > 0 && confirmedOnlineKey !== onlineOnlyFiles.map(({ id }) => id).join(",")
-  );
+  const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
+  const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
+  const allowOnline = $derived(Boolean(onlineOnlyKey) && !onlineOnlyNeedsConfirm);
   const validation = $derived(toolState.validation);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
@@ -521,7 +521,7 @@
     phase = "starting";
     canReplay = false;
     try {
-      submitted((await launch(pendingParams, pending)).id, pendingParams.dry_run === true);
+      submitted((await launch(pendingParams, pending, allowOnline)).id, pendingParams.dry_run === true);
     } catch {
       await recover();
     } finally {
@@ -540,7 +540,7 @@
     phase = "starting";
     message = "";
     try {
-      submitted((await launch(params, id)).id, params.dry_run === true);
+      submitted((await launch(params, id, allowOnline)).id, params.dry_run === true);
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         preflightError = error;

@@ -563,6 +563,18 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   assert.deepEqual(JSON.parse(listed.body), { people: [], unassigned: [{ id: entry.id, name: entry.name }] });
   const lib = await apiFetch(baseURL, `/api/next/files/library/${entry.id}/download`, { headers: { range: "bytes=0-4" } });
   assert.equal(await lib.text(), "bytes");
+  // #2223: job outputs evicted to online-only in the library refuse download, view and save with 409.
+  entry.status = "online_only";
+  for (const [target, options] of [
+    [`${download}/download`, { method: "POST", headers: { "content-type": "application/json" } }],
+    [`${download}/download`, {}],
+    [`${download}/save`, { method: "POST", headers: { "content-type": "application/json" } }],
+  ]) {
+    const blocked = await apiFetch(baseURL, target, options);
+    assert.equal(blocked.status, 409);
+    assert.match(await blocked.text(), /available on this device first/);
+  }
+  delete entry.status;
   const logPreview = "/api/next/jobs/qc/log";
   const logDownload = "/api/next/files/logs/qc/download";
   const nativeOptions = { method: "POST", headers: { "content-type": "application/json" } };
@@ -789,6 +801,28 @@ test("#1992: desktop reruns cannot forward old network permissions", async (t) =
   assert.equal(accepted.status, 202, "Offline works even before first-launch consent");
   assert.equal(accepted.headers.get("x-private-token"), null);
   assert.deepEqual(await accepted.json(), { id: "local-rerun" });
+});
+
+test("#2223: desktop rerun forwards allowOnlineOnly only when confirmed and propagates 409 file_online_only", async (t) => {
+  const seen = [];
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    seen.push(url.search);
+    if (url.searchParams.get("allow_online_only") !== "1") {
+      response.writeHead(409, { "content-type": "application/json" })
+        .end(JSON.stringify({ error: { code: "file_online_only", message: "Make cloud.bam available on this device first." } }));
+      return;
+    }
+    response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "cloud-rerun" }));
+  });
+  address.offlineJobRerun = true;
+  const refused = await apiFetch(baseURL, "/v1/jobs/cloud-job/rerun", { body: { resume: false } });
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).error.code, "file_online_only");
+  const confirmed = await apiFetch(baseURL, "/v1/jobs/cloud-job/rerun", { body: { resume: false, allowOnlineOnly: true } });
+  assert.equal(confirmed.status, 202);
+  assert.deepEqual(await confirmed.json(), { id: "cloud-rerun" });
+  assert.deepEqual(seen, ["?offline=1", "?offline=1&allow_online_only=1"]);
 });
 
 test("#1992: public download resume needs fresh consent under current desktop settings", async (t) => {

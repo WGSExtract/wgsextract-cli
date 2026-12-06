@@ -337,11 +337,14 @@ test("#2223: contextual viewer checks online-only availability for result and jo
     });
     f.context.runProcess = async (script, args, options) => {
         if (!args.includes("--allow-online-only")) {
-            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly" }), stderr: "" };
+            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict" }), stderr: "" };
         }
         return defaultRunProcess(script, args, options);
     };
-    assert.deepEqual(await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0 })).json(), { problem: "trackOnlineOnly" });
+    assert.deepEqual(
+        await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0 })).json(),
+        { problem: "trackOnlineOnly", fileName: "hs38.dict" },
+    );
     const confirmed = await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0, confirmOnlineOnly: true })).json();
     assert.ok(confirmed.id && confirmed.files, confirmed.problem);
     await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));

@@ -27,7 +27,8 @@ from wgsextract_cli.core.genome_library import (
     write_genome_config,
 )
 from wgsextract_cli.core.mygenomes.files import ROLES, Origin, Role
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 Kind = Literal["genome", "microarray"]
 KINDS: tuple[Kind, ...] = ("genome", "microarray")
@@ -120,6 +121,7 @@ class Entry:
     files: list[CatalogFile] = field(default_factory=list)
     excluded: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    config_online_only: bool = False
 
     @property
     def config_path(self) -> Path:
@@ -153,6 +155,8 @@ class Entry:
         return path_key(path) in {path_key(self.folder / p) for p in self.excluded}
 
     def save(self) -> None:
+        if self.config_online_only or is_cloud_offline_path(self.config_path):
+            raise UsageError(online_only_message(self.config_path))
         entry: dict[str, Any] = {"name": self.name, "kind": self.kind}
         for key in ("sample_id", "first_tested", "created"):
             if getattr(self, key):
@@ -171,7 +175,9 @@ class Entry:
 def load_entry(folder: Path, entry_id: str) -> Entry:
     """The entry in ``folder``; a folder without a catalog yet (an older
     --genome folder) is an entry named after the folder."""
-    raw = read_genome_config(folder / GENOME_CONFIG_NAME)
+    config_path = folder / GENOME_CONFIG_NAME
+    config_online_only = is_cloud_offline_path(config_path)
+    raw = {} if config_online_only else read_genome_config(config_path)
     found = raw.get("entry")
     table: dict[str, Any] = found if isinstance(found, dict) else {}
     files = [
@@ -192,6 +198,7 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
         files=files,
         excluded=[str(p) for p in excluded] if isinstance(excluded, list) else [],
         raw=raw,
+        config_online_only=config_online_only,
     )
 
 

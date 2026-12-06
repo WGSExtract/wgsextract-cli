@@ -173,6 +173,7 @@ def rerun(
         rerun_of=job.id,
         origin=job.origin,
         approved_download_plan=plan,
+        allow_online_only=flag(query, "allow_online_only"),
     )
 
 
@@ -187,6 +188,10 @@ def boolean_query(name: str, description: str) -> dict[str, Any]:
 
 REVIEW_DOWNLOAD = boolean_query(
     "download", "Review public data for a failed or interrupted analysis."
+)
+ALLOW_ONLINE_ONLY = boolean_query(
+    "allow_online_only",
+    "Confirm downloading Windows online-only cloud input files.",
 )
 
 
@@ -206,6 +211,7 @@ def alternate_output_path(
                 boolean_query(
                     "check", "Check the folder and inputs without starting a job."
                 ),
+                ALLOW_ONLINE_ONLY,
                 {
                     "name": "X-WGSE-Job-ID",
                     "in": "header",

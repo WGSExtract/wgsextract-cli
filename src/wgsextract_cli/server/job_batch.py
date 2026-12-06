@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from . import preflight
+from . import job_api, preflight
 from .http_request import read_json_body
 from .job_queue import AnalysisBatch
 from .operations import Operation, RequestError, find
@@ -32,11 +32,12 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
         )
     body = read_json_body(handler)
     if (
-        query
+        not set(query) <= {"allow_online_only"}
         or not isinstance(body, dict)
         or set(body) not in ({"op", "jobs"}, {"jobs"})
     ):
         raise _usage()
+    allow_online_only = job_api.flag(query, "allow_online_only")
     mixed = "op" not in body
     shared = body.get("op")
     requested = body["jobs"]
@@ -69,7 +70,7 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
             offline.pop("download")
         try:
             submission = manager.prepare_submission(op, offline, server.guard)
-            submission.require_admissible()
+            submission.require_admissible(allow_online_only=allow_online_only)
             if mixed and name in CALLER_OPERATIONS:
                 diagnostics, _, _ = preflight.inspect_submission(
                     name, submission, server.guard, caller_checks=True
@@ -98,6 +99,7 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                     "position": position,
                     "total": len(submissions),
                 },
+                allow_online_only=allow_online_only,
             )
             admitted.append(job_id)
     except Exception:
@@ -143,6 +145,7 @@ def contract(errors: dict[str, Any]) -> dict[str, Any]:
         "post": {
             "operationId": "submit_analysis_batch",
             "summary": "Queue a group of offline analyses together",
+            "parameters": [job_api.ALLOW_ONLINE_ONLY],
             "requestBody": {
                 "required": True,
                 "content": {

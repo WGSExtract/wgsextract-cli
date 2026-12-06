@@ -6,6 +6,7 @@ import builtins
 import gzip
 import importlib.util
 import io
+import json
 import os
 import stat
 import struct
@@ -25,7 +26,7 @@ from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.facts import file_facts, mtdna_fasta_build
 from wgsextract_cli.core.mygenomes.files import classify, microarray_vendor
-from wgsextract_cli.core.mygenomes.library import entry_files, summary
+from wgsextract_cli.core.mygenomes.library import entries, entry_files, summary
 from wgsextract_cli.core.mygenomes.plan import catalog_file
 from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
@@ -375,7 +376,7 @@ def test_2223_mygenomes_summary_lists_online_only_and_skips_workspace_reads(
         'schema = "wgsextract.sample/1"\n[override]\nsex = "Female"\n', encoding="utf-8"
     )
 
-    online = {bam, txt, ws.path}
+    online = {bam, txt, ws.path, entry.config_path}
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -385,7 +386,11 @@ def test_2223_mygenomes_summary_lists_online_only_and_skips_workspace_reads(
     )
     attempts = _forbid_reads(monkeypatch, online)
 
-    views = entry_files(entry)
+    loaded_entries = entries(lib)
+    assert len(loaded_entries) == 1
+    loaded = loaded_entries[0]
+    assert loaded.name == "Alice"
+    views = entry_files(loaded)
     by_name = {v.file.path.name: v for v in views}
     assert set(by_name) == {"alice.bam", "notes.txt"}
     assert by_name["alice.bam"].online_only is True
@@ -394,9 +399,38 @@ def test_2223_mygenomes_summary_lists_online_only_and_skips_workspace_reads(
     assert by_name["notes.txt"].online_only is True
     assert by_name["notes.txt"].file.role == "other"
 
-    row = summary(entry, views)
+    row = summary(loaded, views)
     assert row["files"] == 2
     assert row["sex"] == ""
+
+    # Exercise the real `mygenomes list` CLI path through entries() -> load_entry().
+    out = io.StringIO()
+    with (
+        redirect_stdout(out),
+        patch.object(
+            sys,
+            "argv",
+            [
+                "wgsextract",
+                "--json",
+                "mygenomes",
+                "list",
+                "--mygenomes-library",
+                str(lib),
+            ],
+        ),
+    ):
+        main()
+    payload = json.loads(out.getvalue())
+    listed = payload["details"]["entries"]
+    assert len(listed) == 1
+    assert listed[0]["name"] == "Alice"
+    assert listed[0]["files"] == 2
+    assert listed[0]["sex"] == ""
+
+    # Saving must refuse to overwrite an online-only genome-config.toml.
+    with pytest.raises(UsageError, match=r"genome-config\.toml"):
+        loaded.save()
     assert attempts == []
 
 
@@ -1145,7 +1179,8 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
     _patch_cloud_stats(monkeypatch, offline)
     attempts = _forbid_reads(monkeypatch, {bam, bai})
     assert module.resolve_reference(str(bam), str(config)) == {
-        "problem": "trackOnlineOnly"
+        "problem": "trackOnlineOnly",
+        "fileName": "track.bam",
     }
     assert attempts == []
 
@@ -1156,6 +1191,7 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
         _CLOUD_REPARSE_TAG,
     )
     assert module.resolve_reference(str(bam), str(config)) == {
-        "problem": "trackOnlineOnly"
+        "problem": "trackOnlineOnly",
+        "fileName": "track.bam.bai",
     }
     assert attempts == []

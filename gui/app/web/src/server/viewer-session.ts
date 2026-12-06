@@ -154,7 +154,10 @@ export async function openLibraryViewer(requested: string, locus: string, contex
         throw new HttpError(500, "Invalid local reference result.");
     }
     if ("problem" in resolved && typeof resolved.problem === "string") {
-        return { problem: resolved.problem };
+        return {
+            problem: resolved.problem,
+            ...("fileName" in resolved && typeof resolved.fileName === "string" ? { fileName: resolved.fileName } : {}),
+        };
     }
     if (!("fasta" in resolved) || typeof resolved.fasta !== "string" || !("locus" in resolved) || typeof resolved.locus !== "string") {
         throw new HttpError(500, "Invalid local reference result.");

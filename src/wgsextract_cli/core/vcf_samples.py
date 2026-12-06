@@ -29,13 +29,14 @@ def list_samples(path: PathInput) -> list[str]:
 def _identity(path: PathInput | None) -> str | None:
     from .config import get
     from .genome_library import GENOME_CONFIG_NAME, read_genome_config
+    from .paths import is_cloud_offline_path
     from .read_scope import may_follow
     from .sample_context import workspace_for
 
     workspace = workspace_for(path)
     if workspace:
         config = workspace.folder / GENOME_CONFIG_NAME
-        if may_follow(config):
+        if may_follow(config) and not is_cloud_offline_path(config):
             identity = read_genome_config(config).get("vcf_sample")
             if isinstance(identity, str) and identity:
                 return identity

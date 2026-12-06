@@ -5506,6 +5506,7 @@
 "viewer.trackInvalid" = "%{file} konnte nicht gelesen werden. BED/bedGraph-Intervalle und Zahlenwerte prüfen oder den Tabix-Index mit BED-Voreinstellung neu erstellen (tabix -p bed; für CSI zusätzlich -C). Bei bigWig prüfen, ob die Datei gültig und vollständig ist."  # i18n-source-hash:9dd0905b
 "viewer.trackLimit" = "Zu viele zusätzliche Spuren. Pfade entfernen, sodass höchstens 16 Spuren bleiben, und die Bibliotheksdatei erneut öffnen."  # i18n-source-hash:19dd986f
 "viewer.trackMissing" = "Zusatzdatei %{file} wurde nicht gefunden. Vollständigen Pfad und Schreibweise im Feld für optionale Spuren prüfen."  # i18n-source-hash:7371ae1f
+"viewer.trackOnlineOnly" = "Diese Datei, ihr Index oder die passende Referenz ist nur online verfügbar. Stellen Sie sie zuerst auf diesem Gerät bereit und öffnen Sie sie dann erneut."  # i18n-source-hash:9d10410d
 "viewer.trackTooLarge" = "%{file} ist für eine Textspur ohne Index zu groß (maximal 32 MiB). bgzip mit einem Tabix-Index daneben verwenden oder Abdeckung in bigWig umwandeln."  # i18n-source-hash:fa3f9349
 "viewer.trackUnsupported" = "Nicht unterstützte Zusatzdatei %{file}. BED (.bed), bedGraph (.bedgraph) oder bigWig (.bw/.bigwig) verwenden. BGZF BED/bedGraph (.gz) benötigt außerdem einen benachbarten .tbi- oder .csi-Index."  # i18n-source-hash:2278fc46
 "viewer.tracks" = "Reads, Varianten und ihre Indizes"  # i18n-source-hash:c369f330

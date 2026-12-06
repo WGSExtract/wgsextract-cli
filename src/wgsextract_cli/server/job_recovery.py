@@ -74,6 +74,7 @@ def alternate_output(
     *,
     check: bool,
     job_id: str | None,
+    allow_online_only: bool = False,
 ) -> tuple[int, Estimate | Job]:
     if (
         job.status not in {"failed", "interrupted"}
@@ -118,5 +119,11 @@ def alternate_output(
             rerun=True,
         )
     return 202, manager.submit(
-        op, values, guard=guard, job_id=job_id, rerun_of=job.id, origin=job.origin
+        op,
+        values,
+        guard=guard,
+        job_id=job_id,
+        rerun_of=job.id,
+        origin=job.origin,
+        allow_online_only=allow_online_only,
     ).view()

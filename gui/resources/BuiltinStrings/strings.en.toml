@@ -5506,6 +5506,7 @@
 "viewer.trackInvalid" = "Could not read %{file}. Check BED/bedGraph intervals and numeric values, or rebuild its tabix index with the BED preset (tabix -p bed; add -C for CSI). For bigWig, check that the file is valid and complete."
 "viewer.trackLimit" = "Too many supplemental tracks. Remove paths to keep at most 16 tracks, then reopen the library file."
 "viewer.trackMissing" = "Supplemental file %{file} was not found. Check its full path and spelling in the optional tracks field."
+"viewer.trackOnlineOnly" = "This file, its index, or its matching reference is online only. Make it available on this device first, then reopen it."
 "viewer.trackTooLarge" = "%{file} is too large for an unindexed text track (32 MiB maximum). Use bgzip with an adjacent tabix index, or convert coverage to bigWig."
 "viewer.trackUnsupported" = "Unsupported supplemental file %{file}. Use BED (.bed), bedGraph (.bedgraph), or bigWig (.bw/.bigwig). BGZF BED/bedGraph (.gz) also needs an adjacent .tbi or .csi index."
 "viewer.tracks" = "Reads, variants and their indexes"

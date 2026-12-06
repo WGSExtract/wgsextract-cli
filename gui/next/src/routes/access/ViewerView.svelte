@@ -53,6 +53,7 @@
   let confirmedOnlineOnly = $state(false);
   const session = $derived(result && "files" in result ? result : undefined);
   const problem = $derived(result && "problem" in result ? result.problem : undefined);
+  const problemFile = $derived(result && "fileName" in result ? result.fileName : undefined);
 
   function revoke(id: string, keepalive = false) {
     void viewerPost("close", { id }, keepalive).catch(() => {});
@@ -331,7 +332,7 @@
     {#if problem === "trackOnlineOnly"}
       <OnlineOnlyDialog
         bind:dialog={onlineDialog}
-        name={entry.name}
+        name={problemFile ?? entry.name}
         confirm={() => {
           confirmedOnlineOnly = true;
           void load(true);

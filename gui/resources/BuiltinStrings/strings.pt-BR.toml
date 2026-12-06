@@ -5506,6 +5506,7 @@
 "viewer.trackInvalid" = "Não foi possível ler %{file}. Verifique os intervalos BED/bedGraph e os valores numéricos, ou recrie o índice com a predefinição BED (tabix -p bed; adicione -C para CSI). Para bigWig, verifique se o arquivo é válido e completo."  # i18n-source-hash:9dd0905b
 "viewer.trackLimit" = "Trilhas suplementares demais. Remova caminhos para manter no máximo 16 trilhas e reabra o arquivo da biblioteca."  # i18n-source-hash:19dd986f
 "viewer.trackMissing" = "Arquivo suplementar %{file} não encontrado. Verifique o caminho completo e a grafia no campo de trilhas opcionais."  # i18n-source-hash:7371ae1f
+"viewer.trackOnlineOnly" = "Este arquivo, seu índice ou a referência correspondente está disponível somente online. Disponibilize-o neste dispositivo primeiro e abra-o novamente."  # i18n-source-hash:9d10410d
 "viewer.trackTooLarge" = "%{file} excede o limite de trilhas de texto sem índice (32 MiB). Use bgzip com um índice tabix adjacente ou converta a cobertura para bigWig."  # i18n-source-hash:fa3f9349
 "viewer.trackUnsupported" = "Arquivo suplementar %{file} não suportado. Use BED (.bed), bedGraph (.bedgraph) ou bigWig (.bw/.bigwig). BGZF BED/bedGraph (.gz) também precisa de um índice .tbi ou .csi adjacente."  # i18n-source-hash:2278fc46
 "viewer.tracks" = "Leituras, variantes e seus índices"  # i18n-source-hash:c369f330

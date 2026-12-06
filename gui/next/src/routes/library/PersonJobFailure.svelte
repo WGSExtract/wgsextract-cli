@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../../jobs/api.ts";
+  import { tick } from "svelte";
+  import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
+  import { jobMayHaveStarted, JobRequestError, onlineOnlyName, type Job, type JobsApi } from "../../jobs/api.ts";
   import type { DownloadConsent as Consent } from "../../jobs/consent.ts";
   import DownloadConsent from "../../jobs/DownloadConsent.svelte";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
@@ -11,29 +13,36 @@
 
   let { job, api, store }: { job: Job; api?: JobsApi; store: JobsStore } = $props();
   let consent = $state<Consent>();
+  let onlineOnly = $state<{ approval?: string; name: string }>();
+  let onlineDialog = $state<HTMLDialogElement>();
   let failed = $state(false);
   const pending = $derived(store.rerunState(job.id));
 
-  async function review(approval?: string) {
+  async function review(approval?: string, allowOnlineOnly = false) {
     if (!api || store.disconnected || store.alternateAttempts.has(job.id)) return;
     const previous = job.id;
     const attempt = store.reserveRerun(previous);
     if (!attempt) return;
     failed = false;
+    onlineOnly = undefined;
     try {
-      const next = await api.rerun(previous, false, approval, true);
+      const next = await api.rerun(previous, false, approval, true, allowOnlineOnly);
       if (!next?.id || next.id === previous) throw new Error("Missing rerun receipt");
       attempt.markAccepted(next.id);
     } catch (error) {
       if (error instanceof JobRequestError && error.consent) {
         consent = error.consent;
+      } else if (error instanceof JobRequestError && error.status === 409 && error.code === "file_online_only") {
+        onlineOnly = { approval, name: onlineOnlyName(error.message, job.op) };
+        await tick();
+        onlineDialog?.showModal();
       } else {
         if (jobMayHaveStarted(error)) attempt.markUncertain();
         failed = true;
       }
     } finally {
       attempt.release();
-      if (!consent) void store.refresh();
+      if (!consent && !onlineOnly) void store.refresh();
     }
   }
 </script>
@@ -69,3 +78,13 @@
     }}
   />
 {/if}
+
+<OnlineOnlyDialog
+  bind:dialog={onlineDialog}
+  name={onlineOnly?.name ?? ""}
+  confirm={() => {
+    const request = onlineOnly;
+    onlineOnly = undefined;
+    if (request) void review(request.approval, true);
+  }}
+/>

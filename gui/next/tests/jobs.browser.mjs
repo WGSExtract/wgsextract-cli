@@ -1611,6 +1611,59 @@ test(
 );
 
 test(
+  "#2223: rerunning a job with online-only input prompts for confirmation and retries with allowOnlineOnly",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const bodies = [];
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "cloud-failed",
+              op: "info",
+              status: "failed",
+              created: "2026-01-01",
+              output_count: 0,
+              error: { code: "failed", message: "Stopped." },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/cloud-failed/rerun", async (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      if (body.allowOnlineOnly !== true) {
+        await route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "file_online_only",
+              message: "Make cloud.bam available on this device first.",
+            },
+          },
+        });
+        return;
+      }
+      await route.fulfill({ status: 202, json: { id: "cloud-rerun-2", rerun_of: "cloud-failed" } });
+    });
+    await page.goto(`${url}/next/#jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByRole("button", { name: "Run again offline" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByText("The server accepted the new job.").waitFor();
+    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true }]);
+  }
+);
+
+test(
   "A rerun stays reserved across navigation until the accepted attempt is listed",
   { timeout: 30_000 },
   async (t) => {

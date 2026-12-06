@@ -212,9 +212,14 @@ def inspect_submission(
             name, params, values, checked, guard, prerequisites, variant_verdicts
         )
     )
+    has_online_only_inputs = any(
+        item["code"] == "input_online_only" and item["field"] == "inputs"
+        for item in diagnostics
+    )
     if (
         name == "qc/relate"
         and values.get("require_pair")
+        and not has_online_only_inputs
         and not any(item["severity"] == "error" for item in diagnostics)
         and not has_relatedness_pair(checked.get("inputs", []), guard)
     ):
