@@ -30,8 +30,8 @@ UNRECORDED_SUBCOMMANDS = frozenset({"ref needs", "deps ready"})
 
 
 def state_directory() -> Path:
-    """The ``state_directory`` setting, else ``state`` in the data folder (beside
-    reference/, so uninstalling removes it)."""
+    """The ``state_directory`` setting, else ``state`` in the user's data folder
+    (beside reference/ unless the install is machine-wide; uninstalling removes it)."""
     from wgsextract_cli.core.config import ensure_settings_loaded, settings
 
     ensure_settings_loaded()
@@ -40,9 +40,9 @@ def state_directory() -> Path:
 
 
 def _default_state_directory() -> Path:
-    from wgsextract_cli.core.runtime import repo_root
+    from wgsextract_cli.core.runtime import user_state_root
 
-    return repo_root() / "state"
+    return user_state_root() / "state"
 
 
 def last_run_path(*, failed: bool = False) -> Path:

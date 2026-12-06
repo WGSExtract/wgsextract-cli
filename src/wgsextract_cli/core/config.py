@@ -316,6 +316,33 @@ def load_config() -> dict[str, Any]:
                 config_path,
                 workspace_config,
             )
+    return _layered(_machine_defaults(), _settings_file(config_path))
+
+
+def _machine_defaults() -> dict[str, Any]:
+    """A machine-wide install's config.toml (in its shared data folder): the
+    defaults every user's own config.toml overrides. ``save_config`` never
+    writes it; the install does."""
+    # Not core.runtime: this runs on every start, even --version (#1506).
+    from wgsextract_cli.core.install_record import machine_install
+
+    install = machine_install()
+    return _settings_file(install.config_path) if install else {}
+
+
+def _layered(defaults: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` over ``defaults``, merging the tables both have."""
+    if not defaults:
+        return config
+    merged = {**defaults, **config}
+    for key, value in defaults.items():
+        if isinstance(value, dict) and isinstance(config.get(key), dict):
+            merged[key] = {**value, **config[key]}
+    return merged
+
+
+def _settings_file(config_path: Path) -> dict[str, Any]:
+    """One config.toml's settings, checked, with old names mapped to new."""
     config = {}
     if config_path.exists():
         try:

@@ -9,7 +9,11 @@ param(
     # failure print just the message and exit 1. Without it errors are thrown,
     # so a calling script (dev_setup.ps1) stops too.
     [switch]$PlainErrors,
-    [switch]$RecordInstallerLayout
+    [switch]$RecordInstallerLayout,
+    # install_windows.bat --scope machine: WGS Extract's own Pixi in PIXI_HOME
+    # (under Program Files), never one found on PATH, and no change to the
+    # user's PATH: the launcher names it directly.
+    [switch]$MachineScope
 )
 
 $ErrorActionPreference = "Stop"
@@ -220,10 +224,16 @@ function Add-PixiToUserPath {
 }
 
 function Ensure-Pixi {
-    # A Pixi already in ~\.pixi still counts when PIXI_HOME names another folder.
-    Add-PathForCurrentProcess (Join-Path $env:USERPROFILE ".pixi\bin")
-    Add-PathForCurrentProcess (Get-PixiBinDirectory)
-    $pixi = Get-Command pixi -ErrorAction SilentlyContinue
+    if ($MachineScope) {
+        $own = Join-Path (Get-PixiBinDirectory) "pixi.exe"
+        Add-PathForCurrentProcess (Get-PixiBinDirectory)
+        $pixi = if (Test-Path -LiteralPath $own -PathType Leaf) { Get-Command $own } else { $null }
+    } else {
+        # A Pixi already in ~\.pixi still counts when PIXI_HOME names another folder.
+        Add-PathForCurrentProcess (Join-Path $env:USERPROFILE ".pixi\bin")
+        Add-PathForCurrentProcess (Get-PixiBinDirectory)
+        $pixi = Get-Command pixi -ErrorAction SilentlyContinue
+    }
     if ($pixi) {
         Assert-PixiVersion -Executable $pixi.Source
         Write-Step "Pixi found: $($pixi.Source)"
@@ -259,11 +269,14 @@ function Ensure-Pixi {
         Copy-UrlOrFile -Source $url -Destination $download
         Assert-FileSha256 -Path $download -ExpectedSha256 $expected -Label "Pixi executable"
         [IO.File]::Move($download, (Join-Path $bin 'pixi.exe'))
-        $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
-        try {
-            $pathAdded = Add-PixiToUserPath -Directory $bin -Key $environment
-        } finally {
-            $environment.Dispose()
+        $pathAdded = $false
+        if (-not $MachineScope) {
+            $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+            try {
+                $pathAdded = Add-PixiToUserPath -Directory $bin -Key $environment
+            } finally {
+                $environment.Dispose()
+            }
         }
         Add-PathForCurrentProcess $bin
         if ($RecordInstallerLayout) {

@@ -209,3 +209,4 @@ cython_debug/
 
 /src/wgsextract_cli/assets/cli/help-index.json
 /src/wgsextract_cli/assets/cli/help-index.key
+/install.toml
