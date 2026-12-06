@@ -16,10 +16,10 @@ GUIDED_OPERATIONS = _REPORT_OPERATIONS | frozenset(
     {
         "bam/to-cram",
         "bam/to-bam",
-        "bam/sort",
+        "reads/sort",
         "bam/unalign",
         "bam/to-ubam",
-        "extract/bam-subset",
+        "reads/subset",
     }
 )
 

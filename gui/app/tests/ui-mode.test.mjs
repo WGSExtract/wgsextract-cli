@@ -300,7 +300,7 @@ test("Extract: FASTQ's FASTQ Management offers Merge and Split in Basic, merging
   const management = sections[1];
   assert.deepEqual(visibleActions(management.actions, "basic").map((action) => action.command.arguments.slice(0, 2)), [
     ["fastq", "merge"],
-    ["fastq", "split"],
+    ["reads", "split"],
   ]);
   const flags = Object.fromEntries(visibleControls(management, "basic").map((control) => [control.options[0].id, Boolean(control.options[0].selected)]));
   assert.deepEqual(flags, {

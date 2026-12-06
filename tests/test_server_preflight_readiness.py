@@ -41,7 +41,7 @@ _SIMPLE_VCF = (
 @pytest.mark.parametrize(
     ("op", "tool", "environment", "input_name"),
     [
-        ("basecall", "dorado", "jartools", "reads.pod5"),
+        ("reads/basecall", "dorado", "jartools", "reads.pod5"),
         ("qc/multiqc", "multiqc", "multiqc", "qc-result.json"),
     ],
 )
@@ -394,7 +394,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
             "POST",
             "/estimate",
             {
-                "op": "realign",
+                "op": "reads/realign",
                 "params": {"input": str(reads), "ref": str(tmp_path / "missing.fa")},
             },
         )
@@ -411,10 +411,10 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
         status, unindexed = client.request("POST", "/estimate", request)
         assert status == 200 and not unindexed["ready"]
         validate(unindexed, "Estimate")
-        assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
+        assert unindexed["diagnostics"][0]["repair_op"] == "reads/index"
         assert unindexed["diagnostics"][0]["code"] == "index_missing"
         repair = {
-            "op": "bam/index",
+            "op": "reads/index",
             "path": str(reads),
             "params": {"input": str(reads)},
         }
@@ -429,7 +429,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
             },
         )
         assert status == 200 and not vep["ready"]
-        assert vep["diagnostics"][0]["repair_op"] == "bam/index"
+        assert vep["diagnostics"][0]["repair_op"] == "reads/index"
 
         run_command(["samtools", "index", reads])
         os.utime(index, (1, 1))
@@ -442,7 +442,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
         status, stale = client.request("POST", "/estimate", request)
         assert status == 200 and not stale["ready"]
         assert stale["diagnostics"][0]["code"] == "index_stale"
-        assert stale["diagnostics"][0]["repair_op"] == "bam/index"
+        assert stale["diagnostics"][0]["repair_op"] == "reads/index"
         assert stale["diagnostics"][0]["repair"] == repair
         assert index.read_bytes() == original
         index.rename(reads.with_suffix(".bai"))
@@ -462,12 +462,11 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
     truncated.write_bytes(reads.read_bytes()[:-28])
     with _serve(tmp_path, [tmp_path]) as client:
         for path, code, repair in (
-            (reads, "alignment_not_coordinate_sorted", "bam/sort"),
+            (reads, "alignment_not_coordinate_sorted", "reads/sort"),
             (truncated, "alignment_quickcheck_failed", None),
         ):
-            status, body = client.request(
-                "POST", "/estimate", {"op": "bam/index", "params": {"input": str(path)}}
-            )
+            req = {"op": "reads/index", "params": {"input": str(path)}}
+            status, body = client.request("POST", "/estimate", req)
             assert status == 200 and not body["ready"]
             issue = body["diagnostics"][0]
             assert issue["code"] == code and issue.get("repair_op") == repair
@@ -484,7 +483,7 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
             "POST",
             "/estimate",
             {
-                "op": "bam/sort",
+                "op": "reads/sort",
                 "params": {"input": str(reads)},
             },
         )[1]["ready"]
@@ -492,7 +491,7 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
             "POST", "/estimate", {"op": "bam/to-bam", "params": {"input": str(reads)}}
         )
         assert any(
-            row.get("repair_op") == "bam/sort" for row in converted["diagnostics"]
+            row.get("repair_op") == "reads/sort" for row in converted["diagnostics"]
         )
 
 
@@ -582,7 +581,7 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
         assert status == 200 and not bad_index["ready"]
         assert bad_index["diagnostics"][0]["code"] == "index_mismatch"
         assert bad_index["diagnostics"][0]["repair"] == {
-            "op": "bam/index",
+            "op": "reads/index",
             "path": str(cram),
             "params": {"input": str(cram)},
         }
@@ -1067,7 +1066,7 @@ def test_1993_library_does_not_offer_index_writes_in_a_read_only_folder(
             status, body = client.request(
                 "POST",
                 "/estimate",
-                {"op": "bam/index", "params": {"input": str(reads)}},
+                {"op": "reads/index", "params": {"input": str(reads)}},
             )
             assert status == 200 and not body["ready"]
             assert body["diagnostics"][0]["code"] == "index_destination_unavailable"
@@ -1187,13 +1186,13 @@ def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -
     with _serve(tmp_path, [tmp_path]) as client:
         base = {"input": str(reads)}
         status, bam = client.request(
-            "POST", "/estimate", {"op": "realign", "params": base}
+            "POST", "/estimate", {"op": "reads/realign", "params": base}
         )
         assert status == 200 and bam["ready"] and bam["steps"]
         status, cram = client.request(
             "POST",
             "/estimate",
-            {"op": "realign", "params": {**base, "output_profile": "archive"}},
+            {"op": "reads/realign", "params": {**base, "output_profile": "archive"}},
         )
     assert status == 200 and cram["ready"]
     assert 0 < cram["output_bytes"] < bam["output_bytes"]

@@ -122,6 +122,7 @@ def test_1591_realign_checks_mode_before_remote_input_preflight(
                     "--network",
                     mode,
                     "--json",
+                    "reads",
                     "realign",
                     "--input",
                     http.url_for("reads.bam"),

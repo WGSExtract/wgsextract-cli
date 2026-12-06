@@ -122,7 +122,7 @@ def test_1093_unsort_leaves_no_sort_work_behind_in_the_selected_scratch(
                 pytest.skip(f"Symlinks unavailable: {error}")
     if configured_temp:
         monkeypatch.setitem(settings, "temp_directory", str(scratch))
-    result = api.bam.unsort(api.BamUnsortParams(input=source, outdir=output))
+    result = api.reads.unsort(api.ReadsUnsortParams(input=source, outdir=output))
     header = run_command(
         ["samtools", "view", "-H", result.outputs[0].path], capture_output=True
     ).stdout

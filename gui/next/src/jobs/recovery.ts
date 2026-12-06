@@ -27,7 +27,7 @@ export function canResumeDownload(job: Job) {
 
 // These operations put their main output in outdir. Operations that write next
 // to an input or expose independent output paths need their own recovery flow.
-const redirectable = new Set(["align", "realign", "bam/sort", "microarray"]);
+const redirectable = new Set(["reads/align", "reads/realign", "reads/sort", "microarray"]);
 
 export function canRedirect(job: Job) {
   return (

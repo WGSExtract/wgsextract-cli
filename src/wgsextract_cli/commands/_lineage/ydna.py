@@ -145,7 +145,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     if not is_vcf and not input_lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
             "Native Yleaf accepts BAM, CRAM or single-sample VCF/BCF. "
-            "Align FASTQ with `wgsextract align` first."
+            "Align FASTQ with `wgsextract reads align` first."
         )
     lib = resolve_y_lineage_reference(params.input, params.ref)
     check_y_lineage(

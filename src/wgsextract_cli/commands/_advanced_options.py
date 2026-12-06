@@ -43,8 +43,8 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--aadr-sex",
         "--parallel",
     ),
-    "realign": (*_ALIGNERS, "--input-ref", "--keep-fastq", "--force-extract"),
-    "align": _ALIGNERS,
+    "reads realign": (*_ALIGNERS, "--input-ref", "--keep-fastq", "--force-extract"),
+    "reads align": _ALIGNERS,
     "lineage y": (
         "--pos-file",
         "--tree-file",

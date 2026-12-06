@@ -50,8 +50,8 @@ These examples are intentionally small and explicit. Replace paths and reference
 wgsextract --input sample.cram info --detailed
 
 # Sort and index an alignment (sample.bam -> out/sample/sample_sorted.bam)
-wgsextract --input sample.bam --outdir out/sample bam sort
-wgsextract --input out/sample/sample_sorted.bam bam index
+wgsextract --input sample.bam --outdir out/sample reads sort
+wgsextract --input out/sample/sample_sorted.bam reads index
 
 # Convert BAM to CRAM for storage
 wgsextract --input sample.bam --ref /refs/hs38.fa bam to-cram

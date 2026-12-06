@@ -27,7 +27,7 @@ import {
 
 // Layout and explanation only. The live operation remains the authority for accepted values and defaults.
 export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
-  realign: {
+  "reads/realign": {
     action: "next.data.recipe.start-realign",
     output: "next.data.recipe.realigned-bam-or-cram",
     topic: "reference",
@@ -37,7 +37,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     lesson: "next.data.recipe.realigning-once-to-the-build-your",
     rows: [targetReference, alignmentFormat, aligner, faster],
   },
-  align: {
+  "reads/align": {
     action: "next.data.recipe.start-aligning",
     output: "next.data.recipe.aligned-bam-or-cram",
     topic: "sequencing",
@@ -279,7 +279,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     field("ann_vcf", "next.data.recipe.annotation-source"),
     field("cols", "next.data.recipe.columns-to-copy")
   ),
-  basecall: recipe(
+  "reads/basecall": recipe(
     "next.data.run.basecall.action",
     "next.data.run.basecall.output",
     "next.data.run.basecall.lesson",
@@ -556,7 +556,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "min_gp",
     "min_info"
   ),
-  "bam/merge": recipe(
+  "reads/merge": recipe(
     "next.data.run.bam-merge.action",
     "next.data.run.bam-merge.output",
     "next.data.run.bam-merge.lesson",
@@ -733,7 +733,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "r1",
     "r2"
   ),
-  "extract/bam-subset": recipe(
+  "reads/subset": recipe(
     "next.data.run.extract-bam-subset.action",
     "next.data.run.extract-bam-subset.output",
     "next.data.run.extract-bam-subset.lesson",
@@ -763,7 +763,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     summary: "next.data.recipe.compare-local-dna-files-to-estimate",
   },
-  "repair/ftdna-bam": recipe(
+  "reads/repair": recipe(
     "next.data.run.repair-ftdna-bam.action",
     "next.data.run.repair-ftdna-bam.output",
     "next.data.run.repair-ftdna-bam.lesson",

@@ -168,7 +168,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
   const toggle = { type: "boolean", default: false };
   const cases = [
     ["merge-fastq", "fastq/merge", "Merge FASTQ files", "Join sequencing lanes", { input: path, merge_lanes: toggle }],
-    ["split-fastq", "fastq/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
+    ["split-fastq", "reads/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
     [
       "compare-raw",
       "microarray/compare",
@@ -578,15 +578,15 @@ test(
         json: {
           ops: [
             { op: coverage, kind: "query" },
-            { op: "bam/index", kind: "job" },
+            { op: "reads/index", kind: "job" },
           ],
         },
       })
     );
-    await page.route("**/v1/ops/bam/index", (route) =>
+    await page.route("**/v1/ops/reads/index", (route) =>
       route.fulfill({
         json: {
-          op: "bam/index",
+          op: "reads/index",
           kind: "job",
           params: {
             required: ["input"],
@@ -600,7 +600,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
         json:
-          route.request().postDataJSON().op === "bam/index"
+          route.request().postDataJSON().op === "reads/index"
             ? ready
             : {
                 ...ready,
@@ -611,7 +611,7 @@ test(
                     field: "input",
                     severity: "error",
                     message: "No usable index was found.",
-                    repair: { op: "bam/index", path: input, params: { input } },
+                    repair: { op: "reads/index", path: input, params: { input } },
                   },
                 ],
               },
@@ -655,7 +655,7 @@ test(
                   field: "input",
                   severity: "error",
                   message: "No usable index was found.",
-                  repair_op: "bam/index",
+                  repair_op: "reads/index",
                 },
               ],
             }

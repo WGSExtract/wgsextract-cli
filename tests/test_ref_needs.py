@@ -156,7 +156,9 @@ def test_realign_decodes_a_cram_with_a_matching_target(tmp_path, library, capsys
     cram = _cram(tmp_path, HS37D5_LIKE)
     target = _install_fasta(tmp_path / "elsewhere", "target.fa", HS37D5_LIKE, like=cram)
 
-    missing = _needs(capsys, library, "realign", "--input", cram, "--ref", str(target))
+    missing = _needs(
+        capsys, library, "reads", "realign", "--input", cram, "--ref", str(target)
+    )
 
     assert missing == []
 

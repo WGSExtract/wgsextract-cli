@@ -11,8 +11,8 @@ const kit = ["RAW", "KIT"];
 const reads = ["FASTQ"];
 const alignmentOrVariants = [...alignment, ...variants];
 const alignmentInputs = new Set([
-  "align",
-  "realign",
+  "reads/align",
+  "reads/realign",
   "info",
   "info/calculate-coverage",
   "info/coverage-sample",
@@ -26,7 +26,7 @@ const alignmentInputs = new Set([
   "vcf/impute",
   "vcf/phase",
   "vcf/sv",
-  "extract/bam-subset",
+  "reads/subset",
   "extract/custom",
   "extract/mito-fasta",
   "extract/mito-vcf",
@@ -37,20 +37,20 @@ const alignmentInputs = new Set([
   "extract/ydna-bam",
   "extract/ydna-vcf",
   "bam/identify",
-  "bam/index",
-  "bam/merge",
-  "bam/sort",
+  "reads/index",
+  "reads/merge",
+  "reads/sort",
   "bam/to-bam",
   "bam/to-cram",
   "bam/to-ubam",
   "bam/unalign",
-  "bam/unindex",
-  "bam/unsort",
+  "reads/unindex",
+  "reads/unsort",
   "analyze/comprehensive",
   "lineage/y-str",
   "methylation/pileup",
   "qc/contamination",
-  "repair/ftdna-bam",
+  "reads/repair",
   "health/cyp2d6",
   "health/hla",
   "health/smn",
@@ -108,7 +108,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
   if (op === "vcf/trio" && ["proband", "mother", "father"].includes(field)) return alignmentOrVariants;
-  if (op === "align" && field === "r1") return [...reads, ...alignment];
+  if (op === "reads/align" && field === "r1") return [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...reads];
   if (field !== "input" && field !== "inputs") return [];
@@ -120,7 +120,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
-  if (["fastq/info", "fastq/merge", "fastq/split"].includes(op)) return reads;
+  if (["fastq/info", "fastq/merge", "reads/split"].includes(op)) return reads;
   return [];
 }
 
@@ -129,9 +129,9 @@ export function primaryInputs(op: string, schema: InputSchema) {
     .flatMap(({ fields }) => fields)
     .filter((field) => pathField(field) && sourceFormats(op, field.name).length);
   const names =
-    op === "align"
+    op === "reads/align"
       ? ["r1"]
-      : op === "realign" || op === "vcf/phase"
+      : op === "reads/realign" || op === "vcf/phase"
         ? ["input"]
         : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
   return names.flatMap((name) => fields.filter((field) => field.name === name));
@@ -159,12 +159,12 @@ export function libraryChoices(library: Library | undefined, person: string | nu
 }
 
 export function offlineRefHref(op: string) {
-  return ["align", "realign", "ref/index"].includes(op) ? "#references/genomes" : "#references/data";
+  return ["reads/align", "reads/realign", "ref/index"].includes(op) ? "#references/genomes" : "#references/data";
 }
 
 const repairFields = new Map([
-  ["bam/index", "input"],
-  ["bam/sort", "input"],
+  ["reads/index", "input"],
+  ["reads/sort", "input"],
   ["vcf/index", "vcf_input"],
   ["vcf/bgzf", "vcf_input"],
   ["vcf/sort", "vcf_input"],
@@ -195,7 +195,7 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
   return {
     href: `#tools/${tool.slug}?${query}`,
     label: message(
-      op === "bam/sort"
+      op === "reads/sort"
         ? "next.jobs.failure.sortRepair"
         : op === "vcf/sort"
           ? "next.jobs.failure.sortVcfRepair"

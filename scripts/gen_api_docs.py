@@ -27,7 +27,7 @@ GROUPS = (
     api.qc,
     api.ancestry,
     api.health,
-    api.align,
+    api.reads,
     api.pet,
     api.vcf,
     api.cohort,

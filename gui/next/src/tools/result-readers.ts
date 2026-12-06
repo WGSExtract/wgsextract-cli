@@ -24,8 +24,8 @@ const alignment: Reader = {
 };
 const variants: Reader = { metrics: [["variants", "count"]] };
 const recipes: Readonly<Record<string, Reader>> = {
-  align: alignment,
-  realign: alignment,
+  "reads/align": alignment,
+  "reads/realign": alignment,
   "vcf/call": {
     metrics: [
       ["types", "text"],
@@ -129,9 +129,9 @@ const recipes: Readonly<Record<string, Reader>> = {
   },
   "bam/to-cram": alignment,
   "bam/to-bam": alignment,
-  "bam/sort": alignment,
-  "bam/unsort": alignment,
-  "bam/unindex": { metrics: [["removed_indexes", "count"]] },
+  "reads/sort": alignment,
+  "reads/unsort": alignment,
+  "reads/unindex": { metrics: [["removed_indexes", "count"]] },
   "extract/mito-vcf": variants,
   "extract/ydna-vcf": variants,
   "sign/create": { metrics: [["files", "count"]] },

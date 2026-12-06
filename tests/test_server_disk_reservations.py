@@ -40,7 +40,7 @@ from pathlib import Path
 
 request = json.loads(sys.stdin.readline())
 print(json.dumps({"event": "progress", "stage": "waiting"}), flush=True)
-if request["op"] == "bam/sort":
+if request["op"] == "reads/sort":
     outdir = Path(request["params"]["outdir"])
     name = Path(request["params"]["input"]).name
     while not (outdir / f"finish-{name}").exists():
@@ -112,17 +112,17 @@ def test_1997_disk_budgets_follow_active_jobs_and_distinct_filesystems(
         assert set(disks()) == {str(work), str(temp)}
         first_status, first = client.request(
             "POST",
-            "/ops/bam/sort",
+            "/ops/reads/sort",
             {"input": str(input_), "outdir": str(work), "threads": 2, "memory": "512M"},
         )
         later = work / "queued.bam"
         _, second = client.request(
             "POST",
-            "/ops/bam/sort",
+            "/ops/reads/sort",
             {"input": str(later), "outdir": str(work), "threads": 2, "memory": "512M"},
         )
         queued_status, queued = client.request(
-            "POST", "/ops/bam/index", {"input": str(input_)}
+            "POST", "/ops/reads/index", {"input": str(input_)}
         )
         assert second["status"] == "queued"
         wait_until_ready(first["id"])
@@ -168,7 +168,7 @@ def test_1997_disk_budgets_follow_active_jobs_and_distinct_filesystems(
         automatic = work / "automatic.bam"
         automatic.write_bytes(input_.read_bytes())
         _, sorting = client.request(
-            "POST", "/ops/bam/sort", {"input": str(automatic), "outdir": str(work)}
+            "POST", "/ops/reads/sort", {"input": str(automatic), "outdir": str(work)}
         )
         wait_until_ready(sorting["id"])
         assert all(disk["reserved_bytes"] is None for disk in disks().values())
@@ -213,7 +213,7 @@ def test_1997_interrupted_job_recovery_does_not_restore_reservations(
 ) -> None:
     job = Job(
         "20261203-111200-112233",
-        "bam/sort",
+        "reads/sort",
         "job",
         {"input": str(work / "sample.bam"), "outdir": str(work)},
         status="running",

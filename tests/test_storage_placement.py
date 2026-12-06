@@ -155,7 +155,7 @@ def test_1727_sort_warns_when_output_is_also_scratch(
         encoding="utf-8",
     )
     main([
-        "bam", "sort", "--input", source, "--ref", str(reference),
+        "reads", "sort", "--input", source, "--ref", str(reference),
         "--outdir", str(output), "--threads", "1", "--config", str(config),
         "--json",
     ])  # fmt: skip

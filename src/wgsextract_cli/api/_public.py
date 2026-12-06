@@ -9,7 +9,6 @@ from wgsextract_cli.core.utils import MissingDependencyError as MissingDependenc
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 
-from ._exports.align import *  # noqa: F403
 from ._exports.analyze import *  # noqa: F403
 from ._exports.ancestry import *  # noqa: F403
 from ._exports.bam import *  # noqa: F403
@@ -29,6 +28,7 @@ from ._exports.mygenomes import *  # noqa: F403
 from ._exports.pet import *  # noqa: F403
 from ._exports.qc import *  # noqa: F403
 from ._exports.raw import *  # noqa: F403
+from ._exports.reads import *  # noqa: F403
 from ._exports.ref import *  # noqa: F403
 from ._exports.repair import *  # noqa: F403
 from ._exports.report import *  # noqa: F403

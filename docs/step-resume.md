@@ -240,7 +240,7 @@ Each of the three commands takes these options:
 | `--dry-run` | Print each step, whether it would run or be skipped, and why. Realign also estimates disk space by stage and filesystem. |
 
 ```console
-$ wgsextract realign --input sample_hg19.bam --ref hs38.fa --dry-run
+$ wgsextract reads realign --input sample_hg19.bam --ref hs38.fa --dry-run
 realign plan (sample_hg19_aligned.bam.steps.json):
   extract  skip  complete (2026-11-05T02:16:41+00:00)
   align    run   an earlier run was interrupted during it
@@ -261,7 +261,7 @@ mounts and keep the output directory and its journal together; realign does
 not move your source or relocate checkpoints across volumes for you.
 
 ```sh
-wgsextract realign --input /data/source.bam --ref /references/hs38.fa \
+wgsextract reads realign --input /data/source.bam --ref /references/hs38.fa \
   --outdir /data/realigned --tmp-dir /scratch/wgse \
   --format CRAM --dry-run
 ```

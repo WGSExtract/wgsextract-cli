@@ -356,7 +356,11 @@ def test_genome_keeps_an_input_in_any_spelling_argparse_accepts(genome, argv):
             "proband",
             "p.vcf.gz",
         ),
-        (["align", "--r1", "a_R1.fq.gz", "--r2", "a_R2.fq.gz"], "r1", "a_R1.fq.gz"),
+        (
+            ["reads", "align", "--r1", "a_R1.fq.gz", "--r2", "a_R2.fq.gz"],
+            "r1",
+            "a_R1.fq.gz",
+        ),
     ],
 )
 def test_genome_keeps_command_inputs_the_user_gave(genome, argv, field, expected):

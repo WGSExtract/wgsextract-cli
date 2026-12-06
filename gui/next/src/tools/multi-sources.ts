@@ -35,7 +35,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     excludeGvcf: true,
     guidance: "Choose at least two samples. You can use a joint VCF or add a .somalier sketch from an earlier run.",
   },
-  "bam/merge": {
+  "reads/merge": {
     field: "inputs",
     title: "Read files to merge",
     accepts: "a coordinate-sorted BAM or CRAM",

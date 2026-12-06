@@ -1,6 +1,6 @@
 # Oxford Nanopore
 
-`align` and `realign` detect ONT from `@RG PL:ONT` or UUID read names in
+`reads align` and `reads realign` detect ONT from `@RG PL:ONT` or UUID read names in
 BAM/CRAM/FASTQ (including gzipped FASTQ). Read groups take precedence; mixed
 platforms are not assigned one platform. An explicit `--platform` overrides
 detection.
@@ -45,7 +45,7 @@ A BAM/CRAM whose read groups name several platforms (ONT and Illumina reads
 merged, say) is reported by `info` (the `Platforms` line, `platforms` in the
 manifest's metrics and details, warning `mixed_platforms`). Commands whose
 defaults depend on the platform refuse it unless an option chooses:
-`align`/`realign` (`--platform`), `vcf deepvariant` (`--model-type`, `--ont`
+`reads align`/`reads realign` (`--platform`), `vcf deepvariant` (`--model-type`, `--ont`
 or `--pacbio`), `vcf sv` (`--caller`, `--ont` or `--pacbio`) and `health repeats`
 (`--caller`); `vcf clair3` calls `PL:ONT` read groups only. Other callers
 (`vcf snp`, `vcf indel`, `vcf phase` and the like) and `methylation pileup`
@@ -53,8 +53,8 @@ warn `mixed_platforms` and carry on. Or split the reads by read group with `samt
 each platform separately.
 
 ONT and PacBio FASTQs gain automatic long-read alignment defaults, as does
-`realign` of single-end PacBio BAM/CRAM. Native PacBio `m84…/…/ccs` names
-select HiFi/CCS (`map-hifi` with minimap2), not CLR; `align` may use pbmm2
+`reads realign` of single-end PacBio BAM/CRAM. Native PacBio `m84…/…/ccs` names
+select HiFi/CCS (`map-hifi` with minimap2), not CLR; `reads align` may use pbmm2
 when installed, just as for PacBio BAM input. Ultima- and MGI-named FASTQs, paired
 `PL:PACBIO` and `PL:DNBSEQ` BAMs retain the previous Illumina alignment
 defaults unless `--platform` is explicit. The pre-existing
@@ -87,12 +87,12 @@ The usual realignment disk-space preflight also applies to streamed ONT reads.
 
 ### Experimental CPU backend: bonefish
 
-Pass `--aligner bonefish` to `align` or `realign` for ONT DNA or PacBio HiFi.
+Pass `--aligner bonefish` to `reads align` or `reads realign` for ONT DNA or PacBio HiFi.
 The default aligner selection is unchanged. For example:
 
 ```sh
-wgsextract align --r1 reads.fastq.gz --platform ont --aligner bonefish --ref hs38.fa
-wgsextract realign --input reads.cram --platform hifi --aligner bonefish \
+wgsextract reads align --r1 reads.fastq.gz --platform ont --aligner bonefish --ref hs38.fa
+wgsextract reads realign --input reads.cram --platform hifi --aligner bonefish \
   --input-ref original.fa --ref hs38.fa --format CRAM
 ```
 
@@ -115,7 +115,7 @@ before using it on a whole genome.
 
 ### Lossless output profiles
 
-`align` and `realign` accept `--output-profile default|archive|calling|fast`.
+`reads align` and `reads realign` accept `--output-profile default|archive|calling|fast`.
 The default leaves `--format` and the installed encoder's defaults unchanged.
 The other profiles select CRAM when `--format` is omitted. An explicit
 profile conflicts with `--format BAM` and is refused; use
@@ -161,8 +161,8 @@ or a full ONT-genome benchmark. See the [size/time tables and methodology](
 resource_estimates.md#lossless-output-profile-measurements).
 
 ```bash
-wgsextract realign --input ont.cram --ref hs38.fa --output-profile archive
-wgsextract align --r1 reads_R1.fastq.gz --r2 reads_R2.fastq.gz \
+wgsextract reads realign --input ont.cram --ref hs38.fa --output-profile archive
+wgsextract reads align --r1 reads_R1.fastq.gz --r2 reads_R2.fastq.gz \
   --ref hs38.fa --output-profile calling
 ```
 
@@ -196,7 +196,7 @@ calling output, convert to BAM (`bam to-bam`), or specify `vcf gatk
 A whole-genome ONT realignment runs for days. In one pass, its sort spills
 grow to more than the output (about 260 GB of temporary files for a 104 GB
 51x CRAM, beside a 170 GB output), and a run killed near the end starts
-over. So `realign` aligns long reads (ONT and PacBio, with minimap2) from a
+over. So `reads realign` aligns long reads (ONT and PacBio, with minimap2) from a
 coordinate-sorted, indexed BAM or CRAM in chunks of about `--chunk-size` of
 the input (default `4G`; `0` aligns in one pass):
 
@@ -236,7 +236,7 @@ These still align in one pass:
 CRAM, such as GIAB's HG002 CRAM:
 
 ```bash
-wgsextract realign \
+wgsextract reads realign \
   --input https://ont-open-data.s3.amazonaws.com/giab_2023.05/analysis/hg002/sup/PAO83395.pass.cram \
   --ref hs38.fa.gz --outdir hg002
 ```
@@ -265,10 +265,10 @@ wgsextract realign \
 ## Combining flow-cell runs
 
 A sample sequenced on several flow cells, each aligned to the same reference,
-becomes one BAM or CRAM with `bam merge`:
+becomes one BAM or CRAM with `reads merge`:
 
 ```bash
-wgsextract bam merge run1.bam run2.bam --sample HG002 --output HG002.bam
+wgsextract reads merge run1.bam run2.bam --sample HG002 --output HG002.bam
 ```
 
 - **Read groups.** Each run keeps its own read group, so callers can tell the
@@ -304,7 +304,7 @@ wgsextract bam merge run1.bam run2.bam --sample HG002 --output HG002.bam
 
 ## Basecalling
 
-`basecall` turns POD5 signal (a file, or a folder searched recursively) into an
+`reads basecall` turns POD5 signal (a file, or a folder searched recursively) into an
 unaligned BAM with ONT's [Dorado](https://github.com/nanoporetech/dorado), 1.0
 or newer. Dorado is optional and is licensed under the **Oxford Nanopore
 Technologies PLC. Public License Version 2.0** (the licence file of release
@@ -329,8 +329,8 @@ Dorado stops the command with that hint before anything runs. FAST5 input is
 refused with the `pod5 convert fast5` command that converts it.
 
 ```bash
-wgsextract basecall --input pod5/ --modified-bases 5mCG_5hmCG
-wgsextract align --r1 pod5.hac.5mCG_5hmCG.bam --ref hs38.fa.gz
+wgsextract reads basecall --input pod5/ --modified-bases 5mCG_5hmCG
+wgsextract reads align --r1 pod5.hac.5mCG_5hmCG.bam --ref hs38.fa.gz
 wgsextract methylation pileup --input pod5.hac.5mCG_5hmCG_aligned.bam --ref hs38.fa.gz
 ```
 
@@ -349,7 +349,7 @@ wgsextract methylation pileup --input pod5.hac.5mCG_5hmCG_aligned.bam --ref hs38
 - **Output.** `<POD5 file or folder stem>.<model>[.<modifications>].bam` beside
   the POD5 input, or in `--outdir`, so a `sup` re-basecall doesn't replace the
   `hac` BAM. It keeps Dorado's read group (`PL:ONT`, the models in `DS`) and
-  read tags, `MM`/`ML` included, so `align --r1` detects ONT and carries the
+  read tags, `MM`/`ML` included, so `reads align --r1` detects ONT and carries the
   modifications into the aligned BAM. The manifest records the reads, device,
   Dorado version and models, and with `--modified-bases` how many reads got
   `MM`/`ML` tags; it warns (`no_modification_tags`) when none did, and
@@ -616,7 +616,7 @@ or Docker. No GPU execution provider is supported by this stage.
 
 On a 1 Mb slice (chr20:10-11 Mb) of public HG002 R10.4.1 sup reads (ONT's
 GIAB 2023.05 release, which records `basecaller_cfg
-dna_r10.4.1_e8.2_400bps_sup@v4.0.0`), realigned with `realign` and scored with
+dna_r10.4.1_e8.2_400bps_sup@v4.0.0`), realigned with `reads realign` and scored with
 `rtg vcfeval` against GIAB v4.2.1 inside its confident regions (1,355 SNVs and
 234 indels):
 
@@ -780,7 +780,7 @@ about 54x; 8,108 strand-combined CpGs with at least 5 calls):
 | 5hmC (`--5hmc`) | 1.0% |
 | Per-site agreement with ONT's published HG002 60x CpG calls | Pearson 0.98, Spearman 0.94, median difference 2.9 points |
 
-The same reads realigned with `wgsextract realign` gave the same result, so the
+The same reads realigned with `wgsextract reads realign` gave the same result, so the
 tags survive realignment.
 
 Platform detection, tagged CPU alignment/realignment, x86-64 DeepVariant
@@ -1118,7 +1118,7 @@ older WGSE provenance's CC BY-only wording does not establish commercial
 permission. The steps were:
 
 - `extract` a region from ONT's alignment;
-- `realign` it to hs38 with the ONT preset;
+- `reads realign` it to hs38 with the ONT preset;
 - call variants with `vcf deepvariant`, `vcf clair3` and `vcf sv`;
 - score the calls against GIAB.
 
@@ -1156,15 +1156,15 @@ Time and peak memory on chr20 (278,216 reads), 4 threads:
 | Step | Wall time | Peak RSS |
 | --- | --- | --- |
 | `extract --region chr20`, streamed over HTTPS from ONT's 100 GB CRAM | 3.7 min | 1.7 GB |
-| `realign` to full hs38 (`--memory 512M`) | 40 min | 14.8 GB |
+| `reads realign` to full hs38 (`--memory 512M`) | 40 min | 14.8 GB |
 | `vcf deepvariant` (CPU container) | 31 min | 9.8 GB |
 | `vcf clair3` | 10.5 min | 4.7 GB |
 | `vcf sv` | 70 s | 0.7 GB |
 
-`realign`'s peak is mostly minimap2's hs38 `map-ont` index. With the default
+`reads realign`'s peak is mostly minimap2's hs38 `map-ont` index. With the default
 sort memory (about 1 GB per thread on a 30 GB machine) it exceeded a 14 GB
 limit and was killed, so plan for at least 16 GB of RAM for ONT alignment.
-`align` and `realign` now warn before minimap2 starts when its estimate does
+`reads align` and `reads realign` now warn before minimap2 starts when its estimate does
 not fit, and suggest `--threads` and `--memory` that do; see
 [resource estimates](resource_estimates.md#minimap2-long-reads).
 Scaled from chr20 (2.1% of the genome), a 51x whole genome on 4 threads would
@@ -1205,11 +1205,11 @@ whole-genome ONT run from these numbers:
 
 | Step | Host, threads | Wall time | Peak RAM | Disk |
 | --- | --- | ---: | ---: | --- |
-| `realign --format CRAM --memory 512M`, streamed from the URL, [chunked](#chunked-realignment) (26 chunks) | Apple M1, 16 GB; 7 | 21.4 h (457,208 CPU s) | 10.5 GB (minimap2; its index build alone 9.8 GB) | output 185.5 GB CRAM 3.1 (1.79x the input); preflight asked for about 211 GiB in the output directory with the index and the largest chunk |
+| `reads realign --format CRAM --memory 512M`, streamed from the URL, [chunked](#chunked-realignment) (26 chunks) | Apple M1, 16 GB; 7 | 21.4 h (457,208 CPU s) | 10.5 GB (minimap2; its index build alone 9.8 GB) | output 185.5 GB CRAM 3.1 (1.79x the input); preflight asked for about 211 GiB in the output directory with the index and the largest chunk |
 | `vcf deepvariant --ont` (Google's 1.10.0 CPU image) | Ryzen 5 5600X; 10 | 11.3 h: make_examples 4.9 h, call_variants 6.2 h, postprocess_variants 12 min | not recorded | work directory not recorded (fitted in 150 GB); VCF 231 MB |
 | `vcf clair3 --gpu` (Clair3 2.0.5 GPU image) | Ryzen 5 5600X, RTX 3090; 6 | 2.5 h: pileup 76 min, WhatsHap phasing 42 min, full-alignment 29 min | 15.2 GiB; GPU 6.1 GiB | **about 100 GiB** of temporary files in the output directory (below); VCF 79 MB |
 
-- **Before you start.** `realign`, `vcf deepvariant` and `vcf clair3` print
+- **Before you start.** `reads realign`, `vcf deepvariant` and `vcf clair3` print
   this computer's requirement in one line, and refuse to start without the
   disk, or the least RAM, it needs (`--no-preflight` overrides): for this CRAM
   on 7 threads, realign asks for about 221 GiB, 26 GiB of RAM and 21 h
@@ -1235,7 +1235,7 @@ whole-genome ONT run from these numbers:
   [Clair3's temporary space](resource_estimates.md#clair3s-temporary-space)).
 - **Scaling from a slice.** chr20 with `--gpu` and 6 threads took 599 s, which
   scales to about 8 h; the whole genome took 2.5 h. The earlier 4-thread
-  projections (above) were 32 h for `realign`, 25 h for DeepVariant and 8 h
+  projections (above) were 32 h for `reads realign`, 25 h for DeepVariant and 8 h
   for Clair3 on the CPU.
 
 Accuracy against GIAB v4.2.1 inside its benchmark regions (`rtg vcfeval` 3.13
@@ -1303,7 +1303,7 @@ called on larger hosts; see
 - `tests/fixtures/ont_hg002/` (about 270 KB) holds 44 HG002 reads with their
   MM/ML tags, covering chr20:14,542,001-14,554,000 at about 27x, with that
   reference window and the truth calls in it: 18 small variants and one
-  313 bp deletion. `tests/test_ont_hg002.py` aligns the reads with `align`,
+  313 bp deletion. `tests/test_ont_hg002.py` aligns the reads with `reads align`,
   then checks:
   - platform detection, read groups and tag retention;
   - Sniffles finding the deletion;

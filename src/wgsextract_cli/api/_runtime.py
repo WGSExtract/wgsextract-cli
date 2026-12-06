@@ -426,7 +426,7 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
             input_path,
             "input",
             probe_remote=not (
-                params.COMMAND == "realign" and getattr(params, "dry_run", False)
+                params.COMMAND == "reads realign" and getattr(params, "dry_run", False)
             ),
         )
     for name in () if params.PRIVATE_PROVENANCE else INPUT_ARGS:

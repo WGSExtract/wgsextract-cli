@@ -22,7 +22,7 @@ const buildOverride = { label: [/build override/i], help: [/use the detected bui
 const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
-  "bam/merge.sample": outputSample,
+  "reads/merge.sample": outputSample,
   "bam/to-ubam.sample": outputSample,
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },

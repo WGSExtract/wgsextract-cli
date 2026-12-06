@@ -36,7 +36,7 @@ from its Params fields, so the API and ``--help`` cannot drift.
 
 Stability: the names exported here and the group modules (``api.extract``,
 ``api.info``, ``api.bam``, ``api.qc``, ``api.ancestry``, ``api.health``,
-``api.align``, ``api.vcf``, ``api.lineage``, ``api.methylation``,
+``api.reads``, ``api.vcf``, ``api.lineage``, ``api.methylation``,
 ``api.microarray``, ``api.raw``, ``api.ref``, ``api.repair``, ``api.report``,
 ``api.lookup``, ``api.sample``, ``api.mygenomes``, ``api.support``,
 ``api.pet``, ``api.analyze``, ``api.sign``, ``api.deps``, ``api.examples``,

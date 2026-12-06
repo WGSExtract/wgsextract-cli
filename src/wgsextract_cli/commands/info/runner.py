@@ -483,7 +483,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         raise UsageError(
             f"{Path(input_file).name} is an unaligned BAM (uBAM): its reads have no "
             "coordinates, so it has no coverage. Align it first ('wgsextract "
-            "realign')."
+            "reads realign')."
         )
 
     # A header without sequences has no reference to sign.

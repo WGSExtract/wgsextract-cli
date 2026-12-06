@@ -960,7 +960,7 @@ test(
     another = true;
     jobs.push({
       id: "refresh-library",
-      op: "bam/index",
+      op: "reads/index",
       status: "succeeded",
       created: "2026-01-01",
       finished: "2099-01-01",
@@ -1219,7 +1219,7 @@ test(
       route.fulfill({
         json: {
           id: "fixture-middot",
-          op: "realign",
+          op: "reads/realign",
           status: "failed",
           error: { message: "Output folder unavailable" },
         },
@@ -1323,14 +1323,14 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t, ["--mock-tool-jobs"]);
-    const description = await fetch(`${url}/v1/ops/realign`);
+    const description = await fetch(`${url}/v1/ops/reads/realign`);
     assert.equal(description.status, 200);
     assert.ok((await description.json()).params.required.includes("input"));
     const browser = await openBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
     const submissions = [];
     page.on("request", (request) => {
-      if (request.method() === "POST" && request.url().endsWith("/v1/ops/realign")) {
+      if (request.method() === "POST" && request.url().endsWith("/v1/ops/reads/realign")) {
         submissions.push(request.headers()["x-wgse-job-id"]);
       }
     });
@@ -1383,7 +1383,7 @@ test(
     await page.screenshot({ path: `${toolOutput}/tool-dark.png`, animations: "disabled" });
 
     await page.route(
-      "**/v1/ops/realign",
+      "**/v1/ops/reads/realign",
       async (route) => {
         assert.ok((await route.fetch()).ok());
         await route.abort();
@@ -1399,7 +1399,7 @@ test(
     assert.equal(submissions.length, 1);
     assert.match(submissions[0], /^[a-f0-9-]{36}$/);
     assert.ok(page.url().endsWith(`/next/#jobs/${submissions[0]}`));
-    const duplicate = await fetch(`${url}/v1/ops/realign`, {
+    const duplicate = await fetch(`${url}/v1/ops/reads/realign`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-wgse-job-id": submissions[0] },
       body: "{}",
@@ -1494,7 +1494,7 @@ test(
     );
     for (const [slug, op, field, label, name] of [
       ["variant-table", "vcf/table", "bed", "BED regions", "panel.bed"],
-      ["align", "align", "ref", "Target reference", "custom.fa"],
+      ["align", "reads/align", "ref", "Target reference", "custom.fa"],
     ]) {
       const pathField = (label) => ({ type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "file" });
       await page.route(`**/v1/ops/${op}`, (route) =>
@@ -2634,7 +2634,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   await page.route("**/v1/library", (route) => route.fulfill({ json: inventory }));
   const ops = [
     { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
-    { op: "align", kind: "job", summary: "Align FASTQ" },
+    { op: "reads/align", kind: "job", summary: "Align FASTQ" },
     { op: "lineage/y-str", kind: "job", summary: "Y-STR" },
     { op: "ancestry/relate", kind: "job", summary: "Relatedness" },
   ];
@@ -2928,7 +2928,7 @@ test(
     );
     await page.route("**/api/next/jobs?detail=1", (route) =>
       route.fulfill({
-        json: { jobs: [{ id: "align", op: "align", status: "queued", created: "2026-01-01T10:00:00Z" }] },
+        json: { jobs: [{ id: "align", op: "reads/align", status: "queued", created: "2026-01-01T10:00:00Z" }] },
       })
     );
 
@@ -3108,7 +3108,7 @@ test("#2091: a reads-only person page links to an alignment saved elsewhere", { 
           job: "align-reads",
         },
       ],
-      jobs: [{ id: "align-reads", op: "align", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
+      jobs: [{ id: "align-reads", op: "reads/align", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
     },
     "alice"
   );
@@ -3171,7 +3171,7 @@ test(
             ],
           },
         ],
-        jobs: [{ id: "realign-reads", op: "realign", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
+        jobs: [{ id: "realign-reads", op: "reads/realign", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
       },
       "alice"
     );
@@ -3432,7 +3432,7 @@ test(
           jobs: [
             {
               id: "index-job",
-              op: "bam/index",
+              op: "reads/index",
               status: "succeeded",
               created: "2026-01-01T09:59:59Z",
               finished: "2026-01-01T10:00:00Z",
@@ -3485,7 +3485,7 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
           ? [
               {
                 id: "index-job",
-                op: "bam/index",
+                op: "reads/index",
                 status: "succeeded",
                 created: "2026-01-01T10:00:00Z",
               },
@@ -3546,10 +3546,10 @@ test(
           jobs: [
             { id: "reference-probe", op: "ref/status", kind: "query", status: "running", created },
             { id: "dependency-probe", op: "deps/list", kind: "query", status: "running", created },
-            { id: "other-job", op: "align", kind: "job", status: "running", created },
+            { id: "other-job", op: "reads/align", kind: "job", status: "running", created },
             {
               id: "known-job",
-              op: "realign",
+              op: "reads/realign",
               kind: "job",
               status: replay ? "running" : "interrupted",
               created,
@@ -3807,7 +3807,7 @@ test(
           jobs: [
             {
               id: "job-gordon-realign",
-              op: "realign",
+              op: "reads/realign",
               status: "running",
               created: "2026-12-06T09:00:00Z",
               started: "2026-12-06T09:01:00Z",
@@ -4016,7 +4016,7 @@ test(
           jobs: [
             {
               id: "job-gordon-realign",
-              op: "realign",
+              op: "reads/realign",
               status: "running",
               created: "2026-12-06T09:00:00Z",
               started: "2026-12-06T09:01:00Z",
@@ -4042,7 +4042,7 @@ test(
             },
             {
               id: "job-unassigned-idx",
-              op: "bam/index",
+              op: "reads/index",
               status: "running",
               created: "2026-12-06T09:03:00Z",
               started: "2026-12-06T09:03:10Z",

@@ -334,6 +334,7 @@ def test_real_fastq_alignment(real_dataset: RealDataset, tmp_path: Path) -> None
 
     _run_ok(
         [
+            "reads",
             "align",
             "--r1",
             str(real_dataset.fastq_r1),

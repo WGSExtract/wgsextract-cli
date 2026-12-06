@@ -547,7 +547,7 @@ jobs:
           scope: ci-policy
       - run: |
           pixi run --no-install -e ci-policy -x wgsextract --help
-          pixi run --no-install -e ci-policy -x wgsextract realign --help
+          pixi run --no-install -e ci-policy -x wgsextract reads realign --help
           pixi run --no-install -e ci-policy -x wgsextract deps check --help
 
   pages:

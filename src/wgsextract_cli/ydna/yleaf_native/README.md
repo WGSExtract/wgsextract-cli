@@ -10,7 +10,7 @@ Derived from [Yleaf](https://github.com/genid/Yleaf) v4.1.6 (GPL-3.0-or-later).
 `analysis.analyze()` accepts single-sample VCF/BCF, indexed BAM or CRAM, a build
 (`hg19`, `hg38`, `t2t`), tree (`yfull`, `yfull_v10`, `ftdna`, `isogg`) and
 optional reference FASTA. The CLI exposes the same settings through
-`lineage y`. Align FASTQ with `wgsextract align` first; the old
+`lineage y`. Align FASTQ with `wgsextract reads align` first; the old
 `--yleaf-path` and `--extra-args` are replaced by native typed flags.
 
 The adapter calls only the existing samtools/bcftools tools, not Yleaf.

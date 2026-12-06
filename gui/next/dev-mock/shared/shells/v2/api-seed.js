@@ -127,7 +127,7 @@
         { created: at(7, 40), started: at(7, 40), finished: at(7, 40, 12), status: "failed", stopWork: 0,
           error: { kind: "failure", message: files.alex.name + " has no index (.bai), so it can’t be read by region." },
           mock: { label: "Call SNPs for Alex" } }),
-      make("realign", { input: files.gordon.path, ref: WORKSPACE + "/reference/genomes/hs38.fa.gz", outdir: files.gordon.path.replace(/\/[^/]*$/, "/"), format: "CRAM" },
+      make("reads/realign", { input: files.gordon.path, ref: WORKSPACE + "/reference/genomes/hs38.fa.gz", outdir: files.gordon.path.replace(/\/[^/]*$/, "/"), format: "CRAM" },
         { created: at(8, 14, 40), started: at(8, 15), status: "running",
           mock: { label: "Realign Gordon to hs38", person: "gordon", hours: 213.2 / 60, tempGB: 41, flags: ["realign-done"], outputs: [{ path: files.gordon.path.replace(/\.bam$/, "_aligned.cram"), gb: 34, kind: "cram", library: true }] } }),
       make("lineage/y-str", { input: files.reginald.path },

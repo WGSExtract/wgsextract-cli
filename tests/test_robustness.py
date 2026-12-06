@@ -19,15 +19,15 @@ BARE_COMMANDS = [
     ["info", "calculate-coverage"],
     ["info", "coverage-sample"],
     ["info", "chip"],
-    ["bam", "sort"],
-    ["bam", "index"],
-    ["bam", "unindex"],
-    ["bam", "unsort"],
+    ["reads", "sort"],
+    ["reads", "index"],
+    ["reads", "unindex"],
+    ["reads", "unsort"],
     ["bam", "to-cram"],
     ["bam", "to-bam"],
     ["bam", "unalign"],
     ["bam", "identify"],
-    ["extract", "bam-subset"],
+    ["reads", "subset"],
     ["extract", "mito"],
     ["extract", "ydna"],
     ["extract", "unmapped"],
@@ -47,7 +47,7 @@ BARE_COMMANDS = [
     ["pet-align"],
     ["ref", "download"],
     ["ref", "index"],
-    ["align"],
+    ["reads", "align"],
 ]
 
 # Commands given a directory where a file is expected ("{dir}").
@@ -57,15 +57,15 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "info", "calculate-coverage"],
     ["--input", "{dir}", "info", "coverage-sample"],
     ["--input", "{dir}", "info", "chip"],
-    ["--input", "{dir}", "bam", "sort"],
-    ["--input", "{dir}", "bam", "index"],
-    ["--input", "{dir}", "bam", "unindex"],
-    ["--input", "{dir}", "bam", "unsort"],
+    ["--input", "{dir}", "reads", "sort"],
+    ["--input", "{dir}", "reads", "index"],
+    ["--input", "{dir}", "reads", "unindex"],
+    ["--input", "{dir}", "reads", "unsort"],
     ["--input", "{dir}", "bam", "to-cram"],
     ["--input", "{dir}", "bam", "to-bam"],
     ["--input", "{dir}", "bam", "unalign", "--r1", "r1", "--r2", "r2"],
     ["--input", "{dir}", "bam", "identify"],
-    ["--input", "{dir}", "extract", "bam-subset", "-f", "0.1"],
+    ["--input", "{dir}", "reads", "subset", "-f", "0.1"],
     ["--input", "{dir}", "extract", "mito"],
     ["--input", "{dir}", "extract", "ydna"],
     ["--input", "{dir}", "extract", "unmapped", "--r1", "u1", "--r2", "u2"],
@@ -80,14 +80,14 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "lineage", "mt"],
     ["--input", "{dir}", "lineage", "y"],
     ["--input", "{dir}", "lineage", "y-str"],
-    ["--input", "{dir}", "repair", "ftdna-bam"],
+    ["--input", "{dir}", "reads", "repair"],
     ["--input", "{dir}", "repair", "ftdna-vcf"],
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
     ["pet-align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
     ["ref", "download", "--url", "http://fake", "--out", "{dir}"],
     ["--ref", "{dir}", "ref", "index"],
-    ["align", "--r1", "{dir}"],
+    ["reads", "align", "--r1", "{dir}"],
 ]
 
 
@@ -110,9 +110,11 @@ def test_help_exits_zero() -> None:
     assert "usage" in stdout.lower()
 
 
-@pytest.mark.parametrize("command", ["ftdna-bam", "ftdna-vcf"])
-def test_repair_accepts_empty_stdin(command: str) -> None:
-    rc, stdout, stderr = run_cli(["repair", command], stdin_str="", timeout=TIMEOUT)
+@pytest.mark.parametrize(
+    "argv", [["reads", "repair"], ["repair", "ftdna-vcf"]], ids=" ".join
+)
+def test_repair_accepts_empty_stdin(argv: list[str]) -> None:
+    rc, stdout, stderr = run_cli(argv, stdin_str="", timeout=TIMEOUT)
     assert "Traceback" not in stdout + stderr
     assert rc == 0, stderr
 
@@ -132,7 +134,7 @@ def test_directory_inputs_fail_cleanly(args: list[str], tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        ["align", "--ref", "{dir}"],
+        ["reads", "align", "--ref", "{dir}"],
         ["qc", "fastp"],
         ["pet-align", "--species", "dog", "--ref", "{dir}"],
     ],

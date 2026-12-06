@@ -589,7 +589,7 @@ def _mito_check(
         "Haplogrep classifies, so the haplogroup would be wrong. Use an "
         "alignment or VCF made against a reference whose chrM is the rCRS "
         "(hg38, hs37d5, or CHM13v2.0's rCRS analysis set), or CHM13v2.0's own "
-        "chrM; `wgsextract realign` re-maps a BAM or CRAM.",
+        "chrM; `wgsextract reads realign` re-maps a BAM or CRAM.",
         origin,
     )
 

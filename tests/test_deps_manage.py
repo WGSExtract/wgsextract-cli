@@ -212,7 +212,7 @@ def test_needs_names_a_tool_an_option_asks_for(host, multiqc_env, capsys):
 def test_needs_leaves_a_tool_the_user_installs_to_them(host, capsys):
     """Dorado's licence must be accepted, which ref needs never does for the
     user: the app asks the user to install it (the Tools page asks first)."""
-    (item,) = _needs(capsys, "basecall", "--input", "pod5")
+    (item,) = _needs(capsys, "reads", "basecall", "--input", "pod5")
 
     assert item["name"] == "dorado" and item["installArguments"] is None
 
@@ -412,9 +412,11 @@ def test_needs_pharmcats_own_environment(host, fake_pixi, capsys):
 
 
 def test_needs_trusts_an_executable_the_user_named(host, capsys):
-    """basecall --dorado-path is checked by basecall itself."""
-    named = _needs(capsys, "basecall", "--dorado-path", "dorado", "--input", "pod5")
-    unnamed = _needs(capsys, "basecall", "--input", "pod5")
+    """reads basecall --dorado-path is checked by basecall itself."""
+    named = _needs(
+        capsys, "reads", "basecall", "--dorado-path", "dorado", "--input", "pod5"
+    )
+    unnamed = _needs(capsys, "reads", "basecall", "--input", "pod5")
 
     assert "dorado" not in [item["name"] for item in named]
     assert "dorado" in [item["name"] for item in unnamed]

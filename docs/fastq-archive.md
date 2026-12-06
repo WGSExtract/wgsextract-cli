@@ -1,15 +1,15 @@
 # FASTQ archives
 
-Use `fastq archive` to compress a single FASTQ or a synchronized pair. Use
-`fastq restore` before running tools that expect FASTQ, including `align`.
+Use `reads archive` to compress a single FASTQ or a synchronized pair. Use
+`reads restore` before running tools that expect FASTQ, including `reads align`.
 Neither command contacts the network, needs a reference genome, or modifies
 its input. They use Zstandard from the Python standard library (3.14+) or
 the `backports.zstd` dependency on earlier versions; no external tool is
 needed.
 
 ```sh
-wgsextract fastq archive --r1 reads_R1.fastq.gz --r2 reads_R2.fastq.gz --output reads.wgfq
-wgsextract fastq restore --input reads.wgfq --output restored_R1.fastq --output-r2 restored_R2.fastq
+wgsextract reads archive --r1 reads_R1.fastq.gz --r2 reads_R2.fastq.gz --output reads.wgfq
+wgsextract reads restore --input reads.wgfq --output restored_R1.fastq --output-r2 restored_R2.fastq
 ```
 
 Omit `--r2` and `--output-r2` for single-end reads. All output paths must be

@@ -32,8 +32,8 @@ from pathlib import Path as Path
 from typing import Any as Any
 from typing import NamedTuple as NamedTuple
 
-from wgsextract_cli.api._specs.align import RealignParams as RealignParams
-from wgsextract_cli.cli.registration.realign import register as register
+from wgsextract_cli.api._specs.reads import ReadsRealignParams as ReadsRealignParams
+from wgsextract_cli.cli.registration.reads import register as register
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import ultima as ultima
 from wgsextract_cli.core.alignment.memory import available_memory as available_memory
@@ -218,13 +218,13 @@ class _OfflineRemotePolicy(ResumePolicy):
         )
 
 
-def run_realign(params: RealignParams) -> None:
-    """The ``realign`` operation (``api.align.realign``)."""
+def run_realign(params: ReadsRealignParams) -> None:
+    """The ``reads realign`` operation (``api.reads.realign``)."""
     align_cmd.add_read_inputs(params.r1, params.r2)
     run(params)
 
 
-def run(params: RealignParams) -> None:
+def run(params: ReadsRealignParams) -> None:
     job = RealignJob.of(params)
     validate_output_profile(job.output_profile or "default")
     if is_url(job.input):

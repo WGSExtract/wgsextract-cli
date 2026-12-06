@@ -160,7 +160,7 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   });
   const job = {
     id: "reference-needed",
-    op: "realign",
+    op: "reads/realign",
     status: "failed",
     kind: "job",
     created: "2026-12-04",
@@ -244,10 +244,10 @@ test(
         },
       });
     });
-    const command = "wgsextract bam sort --input '/allowed/resolved with spaces.bam' --network off";
+    const command = "wgsextract reads sort --input '/allowed/resolved with spaces.bam' --network off";
     const job = {
       id: "live-output",
-      op: "bam/sort",
+      op: "reads/sort",
       status: "running",
       created: "2026-12-04T00:00:00Z",
       invocation: { shell: "posix", command },
@@ -506,19 +506,19 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
     },
     {
       id: "index-first",
-      op: "bam/index",
+      op: "reads/index",
       status: "failed",
       created: "2026-01-01T04:22:00Z",
       analysis_key: "index-input",
     },
     {
       id: "index-second",
-      op: "bam/index",
+      op: "reads/index",
       status: "succeeded",
       created: "2026-01-01T04:24:00Z",
       analysis_key: "index-input",
     },
-    { id: "sort-dismiss", op: "bam/sort", status: "failed", created: "2026-01-01T04:25:00Z" },
+    { id: "sort-dismiss", op: "reads/sort", status: "failed", created: "2026-01-01T04:25:00Z" },
   ].map((job) => ({ kind: "job", output_count: 0, ...job }));
   const dismissedJobIDs = [];
   await page.addInitScript(() => {
@@ -674,9 +674,9 @@ test(
       route.fulfill({
         json: {
           jobs: [
-            { id: "running", op: "realign", status: "running", created },
+            { id: "running", op: "reads/realign", status: "running", created },
             { id: "background", op: "deps/list", status: "running", created },
-            { id: "queued", op: "bam/sort", status: "queued", created },
+            { id: "queued", op: "reads/sort", status: "queued", created },
             {
               id: "transfer",
               op: "ref/library",
@@ -687,21 +687,21 @@ test(
             },
             {
               id: "failed-sort",
-              op: "bam/sort",
+              op: "reads/sort",
               status: "failed",
               created,
               error: { message: "Output disk is full." },
             },
             {
               id: "failed-index",
-              op: "bam/index",
+              op: "reads/index",
               status: "failed",
               created,
               error: { message: "Index couldn’t be written." },
             },
             ...Array.from({ length: 8 }, (_, i) => ({
               id: `saved-${i}`,
-              op: "bam/index",
+              op: "reads/index",
               status: "succeeded",
               created,
             })),
@@ -1313,7 +1313,7 @@ test(
     await page.clock.install();
     const original = {
       id: "realign-fixture",
-      op: "realign",
+      op: "reads/realign",
       status: "running",
       created: "2026-01-01",
       progress: { step: "extract", step_status: "running" },
@@ -1356,7 +1356,7 @@ test(
     const timeline = page.getByRole("list", { name: "Reported steps for Realign genome" });
     await timeline.getByText("· Started", { exact: true }).waitFor();
     await streamOpened.promise;
-    jobs = [original, { id: "queued", op: "bam/sort", status: "queued", created: "2026-01-01" }];
+    jobs = [original, { id: "queued", op: "reads/sort", status: "queued", created: "2026-01-01" }];
     holdNext = true;
     await page.clock.fastForward(5000);
     await snapshotStarted.promise;
@@ -1392,7 +1392,13 @@ test(
   { timeout: 30_000 },
   async (t) => {
     const { page, url } = await openBrowser(t);
-    const job = { id: "realign-replay", op: "realign", status: "running", created: "2026-01-01", output_count: 0 };
+    const job = {
+      id: "realign-replay",
+      op: "reads/realign",
+      status: "running",
+      created: "2026-01-01",
+      output_count: 0,
+    };
     let progress = { step: "align", step_status: "running" };
     let reconnect = false;
     const replay = Promise.withResolvers();
@@ -1456,7 +1462,7 @@ test(
     const { page, url } = await openBrowser(t);
     const original = {
       id: "original",
-      op: "bam/sort",
+      op: "reads/sort",
       status: "failed",
       created: "2026-01-01",
       output_count: 0,
@@ -1581,7 +1587,7 @@ test(
               status: "failed",
               created: "2026-01-01",
               output_count: 0,
-              error: { code: "index_missing", repair_op: "bam/index" },
+              error: { code: "index_missing", repair_op: "reads/index" },
             },
           ],
         },
@@ -1620,7 +1626,7 @@ test(
     });
     const original = {
       id: "interrupted",
-      op: "realign",
+      op: "reads/realign",
       status: "interrupted",
       created: "2026-01-01",
       supports_step_resume: true,
@@ -1712,7 +1718,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   });
   const original = {
     id: "interrupted",
-    op: "realign",
+    op: "reads/realign",
     status: "interrupted",
     created: "2026-01-01",
     supports_step_resume: true,
@@ -1797,10 +1803,10 @@ test(
     const cancelRequests = [];
     const historyRequests = [];
     let jobs = [
-      { id: "active-run", op: "realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
+      { id: "active-run", op: "reads/realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
       {
         id: "needs-you",
-        op: "bam/sort",
+        op: "reads/sort",
         status: "failed",
         created: "2026-12-06T05:00:00Z",
         finished: "2026-12-06T05:01:00Z",
@@ -1809,7 +1815,7 @@ test(
       },
       ...Array.from({ length: 6 }, (_, i) => ({
         id: `done-${i + 1}`,
-        op: i % 2 === 0 ? "bam/index" : "info/coverage-sample",
+        op: i % 2 === 0 ? "reads/index" : "info/coverage-sample",
         status: i === 2 ? "cancelled" : "succeeded",
         created: `2026-12-06T0${i}:00:00Z`,
         finished: `2026-12-06T0${i}:10:00Z`,
@@ -1930,7 +1936,7 @@ test(
     jobs = [
       {
         id: "remote-done",
-        op: "bam/index",
+        op: "reads/index",
         status: "succeeded",
         created: "2026-12-06T01:00:00Z",
         finished: "2026-12-06T01:05:00Z",

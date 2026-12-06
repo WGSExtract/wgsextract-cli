@@ -378,7 +378,7 @@ def test_1183_a_stale_index_doesnt_block_the_command_that_rebuilds_it(
     hour_ago = time.time() - 3600
     os.utime(f"{sample.bam}.bai", (hour_ago, hour_ago))
 
-    code, details = ready(capsys, "bam", "index", "--input", sample.bam)
+    code, details = ready(capsys, "reads", "index", "--input", sample.bam)
 
     index = item(details, "index", "s.bam.bai")
     assert (code, index["status"], index["blocking"]) == (0, "stale", False)

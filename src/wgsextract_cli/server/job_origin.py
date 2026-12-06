@@ -92,8 +92,8 @@ def operation_label(op: str) -> str:
         "lineage/y": "Y haplogroup",
         "lineage/mt": "mtDNA haplogroup",
         "microarray": "DNA-test export",
-        "bam/sort": "Sort alignment",
-        "bam/index": "Index alignment",
+        "reads/sort": "Sort alignment",
+        "reads/index": "Index alignment",
         "vcf/sort": "Sort VCF",
     }
     return labels.get(op) or op.replace("/", " · ").replace("-", " ").capitalize()

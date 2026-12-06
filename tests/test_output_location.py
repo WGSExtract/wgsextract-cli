@@ -123,13 +123,13 @@ def test_1087_zipped_microarray_outputs_do_not_land_in_lab_folder(tmp_path):
 
 
 def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
-    """Even when `bam index` writes .bai beside the source BAM in the lab folder,
+    """Even when `reads index` writes .bai beside the source BAM in the lab folder,
     its manifest goes into WGSEv6/manifests/ — never into the lab folder."""
     import shutil
 
     from tests.htslib_helpers import sam_to_bam
     from wgsextract_cli import api
-    from wgsextract_cli.api import BamIndexParams, InfoParams
+    from wgsextract_cli.api import InfoParams, ReadsIndexParams
 
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
@@ -144,7 +144,7 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
     )
     Path(f"{bam}.bai").unlink(missing_ok=True)
     (lab / "sample.sam").unlink(missing_ok=True)
-    api.bam.index(BamIndexParams(input=bam))
+    api.reads.index(ReadsIndexParams(input=bam))
     assert (lab / "sample.bam.bai").is_file()
     assert sorted(
         p.name for p in lab.iterdir() if not p.match(".wgse_publish-*.guard")

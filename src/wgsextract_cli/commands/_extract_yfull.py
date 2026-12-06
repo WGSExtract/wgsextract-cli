@@ -55,19 +55,19 @@ def t2t_reference(ref: str | None) -> str:
 def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:
     """Realign ``reads`` to ``target`` in ``work``; the aligned BAM. Its
     intermediate outputs stay out of this command's result."""
-    from wgsextract_cli.api._specs.align import RealignParams
+    from wgsextract_cli.api._specs.reads import ReadsRealignParams
 
     from .realign import run_realign
 
     outdir = work / "realign"
-    params = RealignParams(
+    params = ReadsRealignParams(
         input=Path(reads),
         ref=Path(target),
         outdir=outdir,
         threads=threads,
         format="BAM",
     )
-    with execution_context.bound(result=CommandResult(command="realign")):
+    with execution_context.bound(result=CommandResult(command="reads realign")):
         run_realign(params)
     aligned = sorted(outdir.glob("*_aligned.bam"))
     if not aligned:

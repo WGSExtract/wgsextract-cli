@@ -36,7 +36,7 @@ from ._command_migration_rewrite import (
 
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS so
 # the automatic one-time migration runs once after upgrade.
-MIGRATION_VERSION = 1
+MIGRATION_VERSION = 2
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -67,6 +67,20 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "panel bed": "health panel bed",
         "panel check": "health panel check",
         "panel audit": "health panel audit",
+        # Phase 2: reads
+        "align": "reads align",
+        "realign": "reads realign",
+        "basecall": "reads basecall",
+        "bam sort": "reads sort",
+        "bam unsort": "reads unsort",
+        "bam index": "reads index",
+        "bam unindex": "reads unindex",
+        "bam merge": "reads merge",
+        "fastq split": "reads split",
+        "extract bam-subset": "reads subset",
+        "repair ftdna-bam": "reads repair",
+        "fastq archive": "reads archive",
+        "fastq restore": "reads restore",
     }
 )
 

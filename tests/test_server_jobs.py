@@ -63,12 +63,12 @@ def test_1992_library_associates_live_realign_only_with_its_unchanged_input(
     ]
     with _serve(tmp_path, [work], worker_command=worker) as http:
         status, job = http.request(
-            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+            "POST", "/ops/reads/realign", {"input": str(source), "outdir": str(work)}
         )
         assert status == 202
         assert job["status"] == "running"
         status, later = http.request(
-            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+            "POST", "/ops/reads/realign", {"input": str(source), "outdir": str(work)}
         )
         assert status == 202 and later["status"] == "queued"
         local = _inventory(http, including_unlisted=True)
@@ -284,7 +284,7 @@ def test_1087_server_transport_keeps_explicit_bam_over_configured_archive_profil
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "output_profile", "archive")
-    op = find("align")
+    op = find("reads/align")
     params = params_from_json(
         op, {"r1": str(tmp_path / "reads.fastq"), "format": "BAM"}
     )

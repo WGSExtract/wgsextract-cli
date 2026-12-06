@@ -442,7 +442,7 @@ def test_732_imputation_rejects_escaping_panel_paths(tmp_path, op, escape):
 @pytest.mark.parametrize(
     ("op", "params"),
     [
-        ("bam/merge", {"inputs": ["{home}/a.bam"] * 2, "output": "~/m.bam"}),
+        ("reads/merge", {"inputs": ["{home}/a.bam"] * 2, "output": "~/m.bam"}),
         ("bam/unalign", {"input": "{home}/a.bam", "r1": "~/r1.fq", "r2": "r2.fq"}),
         ("extract/custom", {"input": "{home}/a.bam", "region": "~/t.bed"}),
         ("vcf/deepvariant", {"input": "{home}/a.bam", "region": "chr1 ~/t.bed"}),

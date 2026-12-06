@@ -7,7 +7,7 @@
   window.WGSM.data.jobs = [
     {
       id: "20261111-081502-3fa9c1",
-      op: "realign",
+      op: "reads/realign",
       title: "Realign to hs38",
       icon: "realign",
       genome: "hg003",

@@ -38,8 +38,7 @@ JOURNEY = [
     "microarray",
     "lineage",
     "extract",
-    "realign",
-    "align",
+    "reads",
     "vcf",
     "vep",
     "report",
@@ -797,7 +796,7 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
 
 def test_next_step_hints_skip_what_the_run_cannot_fill():
     args = parser.argparse.Namespace(input=None, genome="family/joe")
-    assert hints.next_steps("realign", args, []) == []
+    assert hints.next_steps("reads realign", args, []) == []
     assert hints.next_steps("microarray", args, [])[0].endswith("--genome family/joe")
 
 

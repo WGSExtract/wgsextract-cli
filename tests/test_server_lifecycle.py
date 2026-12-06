@@ -189,7 +189,7 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
     existing.write_text("original data", encoding="utf-8")
     interrupted = Job(
         id="interrupted-sort",
-        op="bam/sort",
+        op="reads/sort",
         kind="job",
         params={
             "input": str(bam),
@@ -296,13 +296,13 @@ def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
         "native_aligners": "off",
     }
     with _serve(tmp_path, [work, data]) as client:
-        status, first = client.request("POST", "/ops/realign?wait=30", params)
+        status, first = client.request("POST", "/ops/reads/realign?wait=30", params)
         assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
     alignment = next(work.glob("*_aligned.bam"))
     modified = alignment.stat().st_mtime_ns
     interrupted = Job(
         id="interrupted-realign",
-        op="realign",
+        op="reads/realign",
         kind="job",
         params={**params, "restart": True, "force_steps": ["align"]},
         status="running",
@@ -466,7 +466,7 @@ def test_serve_command_publishes_its_address_and_cleans_up(
             assert fasta.is_file()
         status, result = client.request(
             "POST",
-            "/ops/bam/unindex",
+            "/ops/reads/unindex",
             {"input": str(work / "sample.bam")},
             token=info["token"],
         )

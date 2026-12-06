@@ -444,7 +444,7 @@ def test_1994_library_reads_header_and_checks_index_presence_without_modifying_i
     assert first["readiness"] == {"index": "missing", "coordinate_sorted": False}
     repaired = _library_files(client, including_unlisted=True)[reads.name]
     assert repaired["readiness"]["repairs"] == [
-        {"op": "bam/sort", "path": str(reads), "params": {"input": str(reads)}}
+        {"op": "reads/sort", "path": str(reads), "params": {"input": str(reads)}}
     ]
     outside = tmp_path / "outside.bai"
     run_command(["samtools", "index", reads, outside])

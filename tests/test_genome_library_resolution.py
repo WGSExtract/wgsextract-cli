@@ -347,7 +347,12 @@ def test_explicit_r2_finds_its_r1(library):
     genome = _genome(library, "ken", "ken_1.fastq", "ken_2.fastq")
 
     args = _select(
-        "ken", {"r2"}, command="align", r1=None, r2=str(genome / "ken_2.fastq")
+        "ken",
+        {"r2"},
+        command="reads",
+        reads_cmd="align",
+        r1=None,
+        r2=str(genome / "ken_2.fastq"),
     )
 
     assert args.r1 == str(genome / "ken_1.fastq")
@@ -359,7 +364,7 @@ def test_configured_reads_are_used(library):
         'fastq_r1 = "b_R1.fq"\nfastq_r2 = "b_R2.fq"\n', encoding="utf-8"
     )
 
-    args = _select("ken", command="align", r1=None, r2=None)
+    args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
     assert (args.r1, args.r2) == (str(genome / "b_R1.fq"), str(genome / "b_R2.fq"))
 
@@ -368,7 +373,7 @@ def test_configured_r1_finds_its_r2(library):
     genome = _genome(library, "ken", "a_R1.fq", "a_R2.fq", "b_R1.fq", "b_R2.fq")
     (genome / GENOME_CONFIG_NAME).write_text('fastq_r1 = "b_R1.fq"\n', encoding="utf-8")
 
-    args = _select("ken", command="align", r1=None, r2=None)
+    args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
     assert (args.r1, args.r2) == (str(genome / "b_R1.fq"), str(genome / "b_R2.fq"))
 
@@ -377,13 +382,13 @@ def test_several_pacbio_read_bams_are_ambiguous(library):
     _genome(library, "ken", "a.ccs.bam", "b.subreads.bam")
 
     with pytest.raises(WGSExtractError, match="Ambiguous PacBio read BAM"):
-        _select("ken", command="align", r1=None, r2=None)
+        _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
 
 def test_a_genome_without_reads_leaves_align_inputs_alone(library):
     _genome(library, "ken", "ken.bam")
 
-    args = _select("ken", command="align", r1=None, r2=None)
+    args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
     assert (args.r1, args.r2) == (None, None)
 

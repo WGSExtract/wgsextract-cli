@@ -43,12 +43,12 @@ test(
                 {
                   code: "index_missing",
                   message: "No usable index.",
-                  repair_op: "bam/index",
+                  repair_op: "reads/index",
                   path: body.params.input,
                 },
               ]
             : [],
-          output_bytes: { "bam/to-cram": 3500, "bam/sort": 5200, "bam/unalign": 7900 }[body.op] ?? null,
+          output_bytes: { "bam/to-cram": 3500, "reads/sort": 5200, "bam/unalign": 7900 }[body.op] ?? null,
           temp_bytes: null,
           wall_time_class: body.op === "bam/unalign" ? "under_hour" : null,
           disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
@@ -94,7 +94,7 @@ test(
     await page.getByText("Offline estimate unavailable.").waitFor();
     assert.equal(await page.getByText("Internal service detail").count(), 0);
     assert.equal(
-      checks.find((body) => body.op === "extract/bam-subset" && body.params.outdir.startsWith("/unavailable/"))?.params
+      checks.find((body) => body.op === "reads/subset" && body.params.outdir.startsWith("/unavailable/"))?.params
         .network,
       "off"
     );
@@ -156,7 +156,7 @@ test(
     await percent.fill("25");
     await page.getByText(/A subset leaves reads out by design/).waitFor();
     assert.equal(await page.getByRole("button", { name: /delete|trash|remove/i }).count(), 0);
-    const endpoint = `${url}/v1/ops/extract/bam-subset`;
+    const endpoint = `${url}/v1/ops/reads/subset`;
     await page.route(endpoint, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       await route.fulfill({ status: 409, json: { error: { code: "workspace_busy" } } });
@@ -223,7 +223,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   const page = await openPage(t);
   const input = "/data/Alice/reads.bam";
   const summary = { id: "labelled-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
-  const sorted = { ...summary, id: "saved-sort", op: "bam/sort" };
+  const sorted = { ...summary, id: "saved-sort", op: "reads/sort" };
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });

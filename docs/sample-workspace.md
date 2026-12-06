@@ -68,7 +68,7 @@ wgsextract example-genome list
 wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam --dry-run
 wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam
 
-pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam align --platform hifi --ref /path/to/hs38.fa
+pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam reads align --platform hifi --ref /path/to/hs38.fa
 pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam vcf sv --pacbio --ref /path/to/hs38.fa
 ```
 

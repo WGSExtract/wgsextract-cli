@@ -480,7 +480,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     .sections.find((section) => section.id === "bam-commands")
     .actions.find((action) => action.id === "repair-ftdna-bam");
   assert.equal(repairBamAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
-  assert.deepEqual(repairBamAction.command.arguments, ["repair", "ftdna-bam", "--input", "{{bam_path}}"]);
+  assert.deepEqual(repairBamAction.command.arguments, ["reads", "repair", "--input", "{{bam_path}}"]);
   assert.deepEqual(repairBamAction.command.optionalArguments[0], ["--outdir", "{{out_dir}}"]);
 
   const annotate = bundle.manifest.pages

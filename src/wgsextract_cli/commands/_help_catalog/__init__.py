@@ -37,11 +37,9 @@ _LIBRARY = "Into the reference library (reflib)"
 def _build_catalog() -> dict[str, CommandHelp]:
     # Group modules import the helpers and constants defined above.
     from . import (
-        align,
         analyze,
         ancestry,
         bam,
-        basecall,
         benchmark,
         cohort,
         config,
@@ -60,7 +58,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
         pet_align,
         qc,
         raw,
-        realign,
+        reads,
         ref,
         repair,
         report,
@@ -87,9 +85,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
         ancestry,
         health,
         extract,
-        realign,
-        basecall,
-        align,
+        reads,
         vcf,
         cohort,
         vep,

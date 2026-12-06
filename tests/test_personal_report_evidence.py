@@ -95,7 +95,7 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
 
     first_bam = str(first / "sample.bam")
     sorted_run = run(
-        "bam",
+        "reads",
         "sort",
         "--input",
         first_bam,

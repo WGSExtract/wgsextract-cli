@@ -553,7 +553,7 @@ def test_cli_align_manifest_lists_the_alignment_and_its_read_counts(tmp_path):
         pytest.skip("bwa/samtools not found in PATH")
     ref, r1, r2 = _write_paired_reads(tmp_path, pairs=150)
     rc, stdout, stderr = run_cli(
-        ["align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref)]
+        ["reads", "align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref)]
         + ["--outdir", str(tmp_path / "out"), "--json"]
     )
     assert rc == 0, stderr
@@ -628,7 +628,7 @@ def test_cli_failed_run_reports_failure_with_exit_1(tmp_path):
         ["vcf", "deepvariant", "--batch-size", "0"],
         ["vcf", "deepvariant", "--gpu", "--checkpoint", "model.ckpt"],
         ["vcf", "deepvariant", "--ont", "--pacbio"],
-        ["realign", "--aligner", "bwa", "--preset", "map-ont"],
+        ["reads", "realign", "--aligner", "bwa", "--preset", "map-ont"],
     ],
 )
 def test_cli_conflicting_options_exit_2_before_any_work(tmp_path, argv):
@@ -650,12 +650,12 @@ def test_cli_conflicting_options_exit_2_before_any_work(tmp_path, argv):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["align", "--platform", "ont", "--gpu"],
-        ["align", "--aligner", "bwa", "--preset", "map-ont"],
-        ["align", "--aligner", "bwa", "--long-read"],
-        ["align", "--aligner", "bwa-mem2", "--gpu"],
-        ["align", "--aligner", "pbmm2", "--platform", "ont"],
-        ["align", "--aligner", "pbmm2", "--platform", "clr", "--gpu"],
+        ["reads", "align", "--platform", "ont", "--gpu"],
+        ["reads", "align", "--aligner", "bwa", "--preset", "map-ont"],
+        ["reads", "align", "--aligner", "bwa", "--long-read"],
+        ["reads", "align", "--aligner", "bwa-mem2", "--gpu"],
+        ["reads", "align", "--aligner", "pbmm2", "--platform", "ont"],
+        ["reads", "align", "--aligner", "pbmm2", "--platform", "clr", "--gpu"],
     ],
 )
 def test_cli_conflicting_align_options_exit_2(tmp_path, argv):
@@ -676,8 +676,8 @@ def test_cli_conflicting_align_options_exit_2(tmp_path, argv):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["bam", "merge", "{bam}"],
-        ["bam", "merge", "{bam}", "{bam}"],
+        ["reads", "merge", "{bam}"],
+        ["reads", "merge", "{bam}", "{bam}"],
         ["bam", "to-ubam", "--r2", "{bam}"],
         ["benchmark", "--coverage", "0"],
         ["qc", "fake-data", "--legacy-bam", "--full-size"],
@@ -778,10 +778,10 @@ def _record_count(path: str, ref: Path) -> int:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["bam", "sort", "--input", "{a}"],
+        ["reads", "sort", "--input", "{a}"],
         ["bam", "to-cram", "--input", "{a}"],
-        ["bam", "unsort", "--input", "{a}"],
-        ["bam", "merge", "{a}", "{b}", "--output", "merged.bam"],
+        ["reads", "unsort", "--input", "{a}"],
+        ["reads", "merge", "{a}", "{b}", "--output", "merged.bam"],
     ],
     ids=["sort", "to-cram", "unsort", "merge"],
 )

@@ -116,7 +116,7 @@ run actually launched.
 as `null`. `vcf trio --proband` reads the proband (role `proband`) instead of either. `vcf phase`
 reads both: its reads as `input` and its calls as `vcf_input`.
 
-`align` and `realign` report the effective lossless output profile
+`reads align` and `reads realign` report the effective lossless output profile
 (`default`, `archive` or `calling`) in `metrics.output_profile`; see
 [output profiles](ont.md#lossless-output-profiles).
 
@@ -186,7 +186,7 @@ would take minutes. The mtime is not hashed, so a copied file keeps its
 fingerprint. Only regular files are read. A named pipe, `/dev/stdin` or a process
 substitution is recorded with `size_bytes` and `fingerprint` set to `null` and
 is never opened, so the command still gets its whole stream.
-`align` separately spools one-shot read streams before validating and mapping
+`reads align` separately spools one-shot read streams before validating and mapping
 them; fingerprint collection itself still never consumes stream input.
 
 A fingerprint identifies a file cheaply ("is this the same BAM as last time?").
@@ -276,16 +276,16 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `alt_unaware`, `duplicates_unmarked` | `info`, `vcf snp`/`indel`, `microarray` | The alignment has ALT contigs without ALT-aware mapping, or its duplicates are not marked. |
 | `high_homozygosity`, `low_homozygosity`, `high_no_call_rate` | `microarray` | Genotype statistics outside the expected range. |
 | `liftover_ambiguous` | `microarray` on hg38 | Sites the hg38-to-hg19 chain places more than once (`ambiguous`), or distinct sites that land on one hg19 position (`collision`), are exported as no-calls rather than placed arbitrarily. The run's `liftover_*` metrics count every outcome. |
-| `alignment_memory` | `align`, `realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
-| `aligner_stalled` | `align`, `realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
-| `dense_suffix_array_unused` | `align`, `realign` asked to use the dense suffix-array file; `ref dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
-| `native_aligner_unusable` | `align`, `realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
-| `bwa_mem3_fast` | `align`, `realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
+| `alignment_memory` | `reads align`, `reads realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
+| `aligner_stalled` | `reads align`, `reads realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
+| `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
+| `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
+| `bwa_mem3_fast` | `reads align`, `reads realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
 | `short_read_phasing`, `no_variants_phased` | `vcf phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
 | `high_depth_imputation` | `vcf impute` | The reads average more than 8x on the autosomes (`depth`): calling them directly is as accurate and keeps rare variants. |
 | `rare_imputed_not_listed` | `vcf clinvar`, `vcf gnomad --max-af`, `analyze` | Imputed alleles rarer than 1% in the panel (`count`) were left out of the findings. |
 | `imputed_vcf` | `qc vcf`, `microarray` | The VCF was written by `vcf impute` (`tool`, `panel`): its genotypes are predicted from a reference panel, not read from the sample. `microarray` exports its `ImpLowConf` genotypes as no-calls. |
-| `parabricks_low_memory` | `align`/`realign`/`vcf gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
+| `parabricks_low_memory` | `reads align`/`reads realign`/`vcf gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
 | `parabricks_host_memory` | `--gpu` commands | Less RAM is available than the Parabricks tool needs for a whole genome, though the computer has its minimum (`tool`, `needed_gib`, `available_gib`); the run continues and may be killed partway. |
 | `parabricks_memory` | `--gpu` commands with `--no-gpu-memory-check` | The GPU or host memory is below what the tool needs (`tool`); the run continues and may fail. |
 | `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. `vcf chain-annotate` still writes an indexed, header-only VCF. |
@@ -309,10 +309,10 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `y_haplogroup_failed` | `analyze comprehensive` | `lineage y` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
 | `annotation_skipped`, `annotation_failed` | `vcf chain-annotate`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
 | `stale_gtex_sidecar` | `vcf chain-annotate` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
-| `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `bam merge` | Read groups differ in a way that loses or merges information. |
-| `read_group_renamed` | `bam merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
-| `read_name_collision`, `sample_name_assumed` | `bam merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
-| `mod_tags_partial`, `mod_models_differ` | `bam merge` | Only some runs carry MM/ML tags (`inputs` lists those without), or the runs' basecalls name different modified-base models (`models`). |
+| `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `reads merge` | Read groups differ in a way that loses or merges information. |
+| `read_group_renamed` | `reads merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
+| `read_name_collision`, `sample_name_assumed` | `reads merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
+| `mod_tags_partial`, `mod_models_differ` | `reads merge` | Only some runs carry MM/ML tags (`inputs` lists those without), or the runs' basecalls name different modified-base models (`models`). |
 | `few_modification_tags`, `opposite_strand_modifications`, `pacbio_5hmc_limited`, `unknown_platform` | `methylation` | The input's MM/ML modification tags are sparse, strand-mixed, or from a platform with limited calls. |
 | `genotype_ambiguous`, `high_copy_number`, `no_call` | `typing` | A star-allele or HLA call is ambiguous, has extra copies, or failed (`gene`). For CYP2D6, an ambiguous call (`filter`, `call_info`, `candidates`) or Cyrius's `LowQ_high_CN` (about 6 or more CYP2D6 copies; `cyp2d6_cyp2d7_copies`) writes no PharmCAT outside call. |
 | `paraphase_ont_experimental` | `health paralogs` | The input read groups are ONT; these calls are experimental and unvalidated. |
@@ -348,14 +348,14 @@ as generic warnings.
 How refusals are classified:
 
 - **Your option choice is unsupported → 2.** Conflicting flags (`vcf sv
-  --pacbio --ont`, `align --r2` with ONT, Ultima or pbmm2 reads, `vcf gatk
+  --pacbio --ont`, `reads align --r2` with ONT, Ultima or pbmm2 reads, `vcf gatk
   --scatter --gpu`, a `--batch-size` that is not positive), aligner, preset
-  and platform combinations that `align` and `realign` refuse (`--preset` with
+  and platform combinations that `reads align` and `reads realign` refuse (`--preset` with
   BWA, BWA for long reads, pbmm2 for ONT, `--gpu` with ONT, Ultima,
   `bwa-mem2`, PacBio CLR/subreads or a minimap2 preset Parabricks lacks, pbmm2
   with a temporary directory), `vcf deepvariant --gpu` with `--checkpoint` or
   a model Parabricks lacks, conflicting DeepVariant model selectors, a Clair3
-  `--model` for another platform, a malformed `vcf sv --region`, `bam merge`
+  `--model` for another platform, a malformed `vcf sv --region`, `reads merge`
   with fewer than two distinct inputs or an `--output` extension that
   contradicts `--cram`, `bam to-ubam` without exactly one of `--input` and
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
@@ -410,14 +410,14 @@ installed version is older than the available release. This lookup is offline.
 
 These commands record full manifests: `info` (including `--detailed`),
 `info chip`, `info calculate-coverage`, `info coverage-sample`, `ref status`,
-`align`, `realign`, every `vcf` subcommand, every `extract` subcommand,
+`reads align`, `reads realign`, every `vcf` subcommand, every `extract` subcommand,
 `lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,
 `microarray`, every `bam`, `qc`, `ref`, `vep` and `typing` subcommand,
 `analyze`, `pet`, `methylation`, `repair`, `benchmark`, `example-genome
 download`, `sign` and `report`.
 
-`align` and `realign` record the `aligner` (bwa, bwa-mem2, bwa-mem3, minimap2
+`reads align` and `reads realign` record the `aligner` (bwa, bwa-mem2, bwa-mem3, minimap2
 or pbmm2) and the alignment's `records`. When bwa-mem3 ran, `bwa_mem3_mode`
 records its output: `compat=bwa-mem` (bwa's records), `compat=bwa-mem2`
 (bwa-mem2's) or `fast`. When one of WGS Extract's aligner builds ran in the
@@ -447,16 +447,16 @@ Other commands' metrics:
   `indexed` and `unaligned`. An unaligned BAM (uBAM) has no `@SQ` lines, or
   kept them but isn't coordinate-sorted and has no mapped record: all of its
   records when it has at most 1,000, else by its index's counts (a longer
-  unindexed file is taken as aligned). Its card says so, and `bam sort`,
-  `bam index`, `bam unsort`, `bam to-ubam` and the coverage commands refuse
+  unindexed file is taken as aligned). Its card says so, and `reads sort`,
+  `reads index`, `reads unsort`, `bam to-ubam` and the coverage commands refuse
   it.
 - `health pgx` records the source, callability thresholds, and counts of
   absent definitions filled or left missing in
   `details.pharmcat_reference_evidence`. The `pharmcat_reference_evidence`
   output also lists the definitions it couldn't fill.
-- `bam` subcommands that write a BAM/CRAM record its `records` as `align` does
+- `bam` subcommands that write a BAM/CRAM record its `records` as `reads align` does
   (an unsorted or unaligned BAM has no index to count from, so it has none);
-  `bam merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
+  `reads merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
   the combined `autosomal_depth` (each run's in `details.runs`); `bam unalign`
   its `read_groups`.
 - Y extractions (`extract ydna-bam`, `extract ydna-vcf`, `extract y-mt-extract`,

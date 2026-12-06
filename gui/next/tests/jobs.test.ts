@@ -151,10 +151,10 @@ test("#2009: only later, matching successes resolve independent attempts", () =>
     { id: "different-score", op: "health/pgs", status: "failed", created, analysis_key: "bmi" },
     { id: "newer-failure", op: "health/pgs", status: "failed", created: later, analysis_key: "height" },
     { id: "success", op: "health/pgs", status: "succeeded", created: later, analysis_key: "height" },
-    { id: "dismissed", op: "bam/index", status: "failed", created },
-    { id: "ancestor", op: "bam/index", status: "failed", created },
-    { id: "retry", op: "bam/index", status: "failed", created, rerun_of: "ancestor" },
-    { id: "success-after-retry", op: "bam/index", status: "succeeded", created: later, rerun_of: "retry" },
+    { id: "dismissed", op: "reads/index", status: "failed", created },
+    { id: "ancestor", op: "reads/index", status: "failed", created },
+    { id: "retry", op: "reads/index", status: "failed", created, rerun_of: "ancestor" },
+    { id: "success-after-retry", op: "reads/index", status: "succeeded", created: later, rerun_of: "retry" },
   ];
   const { attention, history, resolved } = groupJobs(jobs, new Set(["dismissed"]));
   assert.deepEqual(
@@ -245,8 +245,8 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
     publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
     "#references/genomes"
   );
-  assert.equal(offlineRefHref("align"), "#references/genomes");
-  assert.equal(offlineRefHref("realign"), "#references/genomes");
+  assert.equal(offlineRefHref("reads/align"), "#references/genomes");
+  assert.equal(offlineRefHref("reads/realign"), "#references/genomes");
   assert.equal(offlineRefHref("ref/index"), "#references/genomes");
   assert.equal(offlineRefHref("vep/run"), "#references/data");
   assert.equal(offlineRefHref("microarray"), "#references/data");

@@ -104,9 +104,10 @@ _ALLOWED_EXACT = frozenset(
 )
 _ALLOWED_PREFIXES = ("docs/release-notes/v",)
 
-# Command paths that are also ordinary English noun phrases; only match them in
-# command/code/identifier contexts (quotes, backticks, or after `wgsextract `).
+# Command paths that are also ordinary English words or noun phrases; only match
+# them in command/code/op/identifier contexts rather than bare prose.
 _ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
+_SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall"})
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
 
@@ -178,6 +179,19 @@ def test_rename_table_targets_exist_and_sources_are_retired() -> None:
         ["typing", "cyp2d6", "--help"],
         ["score", "pgs", "--help"],
         ["panel", "bed", "--help"],
+        ["align", "--help"],
+        ["realign", "--help"],
+        ["basecall", "--help"],
+        ["bam", "sort", "--help"],
+        ["bam", "unsort", "--help"],
+        ["bam", "index", "--help"],
+        ["bam", "unindex", "--help"],
+        ["bam", "merge", "--help"],
+        ["fastq", "split", "--help"],
+        ["extract", "bam-subset", "--help"],
+        ["repair", "ftdna-bam", "--help"],
+        ["fastq", "archive", "--help"],
+        ["fastq", "restore", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -1008,10 +1022,73 @@ def test_gitattributes_patterns_match_existing_files() -> None:
     assert not unmatched, f".gitattributes patterns matched no files: {unmatched}"
 
 
+def test_migrate_paths_rewrites_phase2_reads_and_upgrades_v1_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 2 migrates retired reads manifests/jobs and runs when a v1 marker exists."""
+    lib = tmp_path / "mygenomes"
+    jobs_dir = tmp_path / "state" / "server" / "jobs"
+    lib.mkdir()
+    jobs_dir.mkdir(parents=True)
+    state_dir = tmp_path / "state"
+    (state_dir / MARKER_FILENAME).write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": 1,
+                "migrated_roots": [str(lib.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (lib / "align.manifest.json").write_text(
+        json.dumps(_manifest("align")), encoding="utf-8"
+    )
+    (lib / "sort.manifest.json").write_text(
+        json.dumps(_manifest("bam sort")), encoding="utf-8"
+    )
+    (jobs_dir / "job-realign.json").write_text(
+        json.dumps(_job_doc("job-realign", "realign", "realign")), encoding="utf-8"
+    )
+    (jobs_dir / "job-subset.json").write_text(
+        json.dumps(_job_doc("job-subset", "extract/bam-subset", "extract bam-subset")),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+    assert summary is not None and summary.version == MIGRATION_VERSION
+    assert summary.rewritten == 4
+    assert (
+        json.loads((lib / "align.manifest.json").read_text())["command"]
+        == "reads align"
+    )
+    assert (
+        json.loads((lib / "sort.manifest.json").read_text())["command"] == "reads sort"
+    )
+    realign_job = json.loads((jobs_dir / "job-realign.json").read_text())
+    assert realign_job["op"] == "reads/realign"
+    assert realign_job["result"]["command"] == "reads realign"
+    subset_job = json.loads((jobs_dir / "job-subset.json").read_text())
+    assert subset_job["op"] == "reads/subset"
+    assert subset_job["result"]["command"] == "reads subset"
+
+
 def _retired_patterns() -> tuple[
     re.Pattern[str], re.Pattern[str], re.Pattern[str], list[tuple[str, re.Pattern[str]]]
 ]:
-    unambiguous = [k for k in RENAMED_COMMANDS if k not in _ENGLISH_PHRASE_COMMANDS]
+    unambiguous = [
+        k
+        for k in RENAMED_COMMANDS
+        if k not in _ENGLISH_PHRASE_COMMANDS and k not in _SINGLE_WORD_COMMANDS
+    ]
+    unambiguous_ops = [k for k in RENAMED_OPS if k not in _SINGLE_WORD_COMMANDS]
 
     def _guard_new_prefix(token: str, sep: str) -> str:
         # e.g. "health panel bed" contains "panel bed" — don't flag the new command.
@@ -1031,7 +1108,7 @@ def _retired_patterns() -> tuple[
         r"(?<![A-Za-z0-9_-])("
         + "|".join(
             _guard_new_prefix(k, "/")
-            for k in sorted(RENAMED_OPS, key=len, reverse=True)
+            for k in sorted(unambiguous_ops, key=len, reverse=True)
         )
         + r")(?![A-Za-z0-9_/-])"
     )
@@ -1040,6 +1117,17 @@ def _retired_patterns() -> tuple[
         guarded = _guard_new_prefix(phrase, " ")
         phrase_parts.append(rf'(?<=["\'`]){guarded}(?=["\'`])')
         phrase_parts.append(rf"(?<=wgsextract ){guarded}(?![A-Za-z0-9_/-])")
+    single_alt = "|".join(
+        re.escape(w) for w in sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True)
+    )
+    phrase_parts.extend(
+        [
+            rf"(?<=wgsextract )(?:{single_alt})(?![A-Za-z0-9_/-])",
+            rf"(?<=/ops/)(?:{single_alt})(?![A-Za-z0-9_/-])",
+            r"(?<![A-Za-z0-9_])api\.align(?![A-Za-z0-9_])",
+            r"(?<![A-Za-z0-9_])(?:AlignParams|RealignParams|BasecallParams)(?![A-Za-z0-9_])",
+        ]
+    )
     phrase_rx = re.compile("|".join(phrase_parts))
 
     pair_rxs: list[tuple[str, re.Pattern[str]]] = []

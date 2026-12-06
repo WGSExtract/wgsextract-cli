@@ -301,7 +301,7 @@ def validate(value: object, name: str) -> None:
 @pytest.mark.parametrize(
     ("problem", "code", "repair"),
     [
-        ("index", "index_missing", "bam/index"),
+        ("index", "index_missing", "reads/index"),
         ("reference", "reference_missing", "ref/library-list"),
     ],
 )
@@ -446,7 +446,7 @@ def test_2006_served_realign_schema_groups_fields_without_changing_validation(
     tmp_path: Path,
 ) -> None:
     with _serve(tmp_path, [tmp_path]) as client:
-        status, payload = client.request("GET", "/ops/realign")
+        status, payload = client.request("GET", "/ops/reads/realign")
     assert status == 200
     schema = payload["params"]
     assert [group["id"] for group in schema["x-ui-groups"]][:3] == [
@@ -467,7 +467,7 @@ def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
         for op, field, kind in (
             ("analyze/batch-gen", "directory", "directory"),
             ("health/callability", "ref", "directory"),
-            ("align", "r1", "file"),
+            ("reads/align", "r1", "file"),
         ):
             status, payload = client.request("GET", f"/ops/{op}")
             assert status == 200
@@ -545,7 +545,7 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
     )
     out = allowed / "new-output"
     params = {"input": str(reads), "outdir": str(out), "threads": 1}
-    body = {"op": "bam/sort", "params": params}
+    body = {"op": "reads/sort", "params": params}
     with _serve(tmp_path, [allowed]) as client:
         assert client.request("POST", "/estimate", body, token=None)[0] == 401
         status, estimate = client.request("POST", "/estimate", body)
@@ -558,14 +558,14 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         assert estimate["disk"][0]["paths"] == [str(out)]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not out.exists()
-        status, job = client.request("POST", "/ops/bam/sort?wait=60", params)
+        status, job = client.request("POST", "/ops/reads/sort?wait=60", params)
         assert (status, job["status"]) == (200, "succeeded"), job
         assert (out / "sample_sorted.bam").is_file()
         params["input"] = str(tmp_path / "outside.bam")
         assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
             "path_not_allowed"
         )
-        body["op"] = "bam/unindex"
+        body["op"] = "reads/unindex"
         body["params"] = {"input": str(reads)}
         assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
             "destructive"
@@ -729,7 +729,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         )
         assert conversion["temp_bytes"] == 0
         assert conversion["memory_bytes"] > 0 and conversion["threads"] == 2
-        index = estimate("bam/index", input=str(bam))
+        index = estimate("reads/index", input=str(bam))
         assert index["output_bytes"] > 0 and index["memory_bytes"] is None
 
         call = estimate("vcf/call", **reads, types="snp,indel")
@@ -882,7 +882,7 @@ def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
 ) -> None:
     job = Job(
         id="finished-example",
-        op="bam/sort",
+        op="reads/sort",
         kind="job",
         params={"input": str(tmp_path / "input.bam"), "ref": str(tmp_path / "ref.fa")},
         status="succeeded",

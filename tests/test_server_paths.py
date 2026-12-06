@@ -82,7 +82,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
         # #431: realign reads URLs on the command line; a server would fetch
         # whatever a request names.
         (
-            "realign",
+            "reads/realign",
             {"input": "http://127.0.0.1:9/x.cram", "outdir": "{work}"},
             400,
             "usage",
@@ -120,7 +120,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
             "path_not_allowed",
         ),
         (
-            "extract/bam-subset",
+            "reads/subset",
             {"input": "{work}/a.bam", "fraction": 0.5, "region": "beds/t.bed"},
             400,
             "usage",
@@ -230,7 +230,7 @@ def test_path_guard_refuses_network_paths_without_opening_them(path):
 @pytest.mark.parametrize(
     ("op", "body"),
     [
-        ("bam/merge", {"inputs": [_IN, _IN], "output": "D:evil.bam"}),
+        ("reads/merge", {"inputs": [_IN, _IN], "output": "D:evil.bam"}),
         ("bam/unalign", {"input": _IN, "r1": "D:evil.fq", "r2": "b.fq"}),
         ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "D:evil.fq"}),
         ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "b.fq", "se": "D:e.fq"}),

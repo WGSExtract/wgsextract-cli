@@ -53,8 +53,8 @@ class DiagnosticRequired(TypedDict):
 
 
 ReadinessRepair = Literal[
-    "bam/index",
-    "bam/sort",
+    "reads/index",
+    "reads/sort",
     "vcf/index",
     "vcf/bgzf",
     "vcf/sort",

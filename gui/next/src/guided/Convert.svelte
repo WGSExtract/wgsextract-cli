@@ -66,7 +66,7 @@
   let selected = $state<Conversion>();
   const choices = $derived(conversionChoices(input));
   const choice = $derived(choices.find((item) => item.op === selected) ?? choices[0]);
-  const basic = $derived(choices.filter((item) => !["bam/to-ubam", "extract/bam-subset"].includes(item.op)));
+  const basic = $derived(choices.filter((item) => !["bam/to-ubam", "reads/subset"].includes(item.op)));
   const advanced = $derived(choices.filter((item) => !basic.includes(item)));
   let referenceOverride = $state<{ input: string; path: string }>();
   const reference = $derived(referenceOverride?.input === input ? referenceOverride.path : "");
@@ -214,7 +214,7 @@
         }}
       />
       <span class="choice-copy">
-        <strong>{item.op === "bam/sort" ? message("next.ui.guided.convert.bam") : item.label}</strong><small>
+        <strong>{item.op === "reads/sort" ? message("next.ui.guided.convert.bam") : item.label}</strong><small>
           {item.detail}
         </small>
       </span>
@@ -299,7 +299,7 @@
             {#each advanced as item (item.op)}{@render formatRow(item, "advanced")}{/each}
           </div>
         </fieldset>
-        {#if choice.op === "extract/bam-subset"}
+        {#if choice.op === "reads/subset"}
           <label>
             {message("next.ui.guided.convert.reads-to-keep")}
             <input
@@ -419,7 +419,7 @@
       <ConvertRun
         {input}
         op={choice.op}
-        format={choice.op === "bam/sort" ? "BAM" : choice.label}
+        format={choice.op === "reads/sort" ? "BAM" : choice.label}
         {params}
         {submissions}
         {trackConversion}

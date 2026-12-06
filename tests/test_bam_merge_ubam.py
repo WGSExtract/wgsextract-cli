@@ -1,4 +1,4 @@
-"""bam merge and bam to-ubam on tiny synthetic BAMs."""
+"""reads merge and bam to-ubam on tiny synthetic BAMs."""
 
 import argparse
 import subprocess
@@ -131,23 +131,23 @@ def test_to_ubam_adds_read_group_to_fastq(tmp_path):
 
 @needs_samtools
 @pytest.mark.parametrize(
-    ("command", "why"),
+    ("group", "command", "why"),
     [
-        ("sort", "no coordinates to sort by"),
-        ("index", "no coordinates to index"),
-        ("unsort", "read-name order already"),
-        ("to-ubam", "already"),
+        ("reads", "sort", "no coordinates to sort by"),
+        ("reads", "index", "no coordinates to index"),
+        ("reads", "unsort", "read-name order already"),
+        ("bam", "to-ubam", "already"),
     ],
 )
 def test_unaligned_bam_is_refused_where_only_an_aligned_one_makes_sense(
-    tmp_path, command, why
+    tmp_path, group, command, why
 ):
     bam = _bam(tmp_path / "s.bam", _pair("r1", "chr1", 100))
     cmd_to_ubam(_ubam_args(tmp_path, input=bam))
     ubam = tmp_path / "out" / "s_unaligned.bam"
     out = tmp_path / "o"
     with pytest.raises(UsageError, match=rf"unaligned BAM \(uBAM\).*{why}"):
-        run_wgsextract("bam", command, "--input", str(ubam), "--outdir", str(out))
+        run_wgsextract(group, command, "--input", str(ubam), "--outdir", str(out))
     assert not out.exists() or not any(out.iterdir())
     assert not Path(f"{ubam}.bai").exists()
 
@@ -293,15 +293,15 @@ def test_merge_1896_failed_publication_preserves_previous_generation(
 
 @needs_samtools
 @pytest.mark.parametrize(
-    ("command", "alias"),
+    ("group", "command", "alias"),
     [
-        ("sort", "s_sorted.csi"),
-        ("to-ubam", "s_unaligned.bam"),
-        ("index", "s.bam.bai"),
+        ("reads", "sort", "s_sorted.csi"),
+        ("bam", "to-ubam", "s_unaligned.bam"),
+        ("reads", "index", "s.bam.bai"),
     ],
 )
 def test_alignment_writers_1896_refuse_input_aliases(
-    tmp_path: Path, command: str, alias: str
+    tmp_path: Path, group: str, command: str, alias: str
 ) -> None:
     bam = tmp_path / "s.bam"
     _bam(bam, _pair("r1", "chr1", 100))
@@ -311,7 +311,7 @@ def test_alignment_writers_1896_refuse_input_aliases(
 
     opts = ["--outdir", str(tmp_path)] if command != "index" else []
     with pytest.raises(WGSExtractError, match="overwrite.*input"):
-        run_wgsextract("bam", command, "--input", str(bam), *opts)
+        run_wgsextract(group, command, "--input", str(bam), *opts)
 
     assert out.samefile(bam)
     assert bam.read_bytes() == before
@@ -327,7 +327,7 @@ def test_sort_1896_refuses_bed_aliased_to_output_index(tmp_path: Path) -> None:
 
     with pytest.raises(WGSExtractError, match="overwrite.*input"):
         run_wgsextract(
-            "bam",
+            "reads",
             "sort",
             "--input",
             bam,
@@ -351,7 +351,7 @@ def test_index_1896_replaces_stale_preferred_csi(tmp_path: Path, name: str) -> N
     _samtools("index", "-c", str(source), str(stale))
     _bam(source, _pair("r2", "chr2", 100))
 
-    run_wgsextract("bam", "index", "--input", str(source))
+    run_wgsextract("reads", "index", "--input", str(source))
 
     assert not stale.exists()
     assert _samtools("view", "-c", str(source), "chr2:90-160").strip() == "2"
@@ -365,7 +365,7 @@ def test_index_1896_names_crai_from_cram_content(tmp_path: Path, name: str) -> N
     cram = tmp_path / name
     _samtools("view", "-C", "-T", str(ref), "-o", str(cram), bam)
 
-    result = api.bam.index(api.BamIndexParams(input=cram))
+    result = api.reads.index(api.ReadsIndexParams(input=cram))
 
     assert [Path(output.path) for output in result.outputs] == [Path(f"{cram}.crai")]
     assert not Path(f"{cram}.bai").exists()
@@ -380,7 +380,7 @@ def test_unindex_1896_removes_short_index_for_neutral_suffix(tmp_path: Path) -> 
     index = tmp_path / "s.bai"
     _samtools("index", source, str(index))
 
-    run_wgsextract("bam", "unindex", "--input", source)
+    run_wgsextract("reads", "unindex", "--input", source)
 
     assert not index.exists()
     assert _samtools("view", "-c", source).strip() == "2"
@@ -399,6 +399,7 @@ def test_realign_1896_refuses_input_alias_before_creating_a_journal(
 
     with pytest.raises(WGSExtractError, match="overwrite.*input"):
         run_wgsextract(
+            "reads",
             "realign",
             "--input",
             str(source),

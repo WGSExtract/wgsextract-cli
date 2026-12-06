@@ -24,7 +24,7 @@ from .job_paths import output_folder
 from .operations import Operation, is_network_path
 
 VolumeKey = tuple[str, str | int]
-_INLINE_OUTPUT = frozenset({"bam/index", "bam/to-bam", "bam/to-cram", "vcf/bgzf"})
+_INLINE_OUTPUT = frozenset({"reads/index", "bam/to-bam", "bam/to-cram", "vcf/bgzf"})
 _LONG_READ_PLATFORMS = frozenset({"hifi", "pacbio", "clr", "ont", "nanopore"})
 _ALIGNMENT_PLANS = frozenset({"align", "realign"})
 
@@ -201,7 +201,7 @@ def _individual_plans(
     name: Literal["sort", "align", "realign", "to-bam", "to-cram"]
     extract_fastq = False
     aligner, preset = "bwa", None
-    if op.name == "bam/sort":
+    if op.name == "reads/sort":
         name = "sort"
         paths = [params.get("input")]
         format_ = Path(paths[0]).suffix[1:].upper() if isinstance(paths[0], str) else ""
@@ -211,8 +211,8 @@ def _individual_plans(
         name, format_, paths = "to-bam", "BAM", [params.get("input")]
     elif op.name == "bam/to-cram":
         name, format_, paths = "to-cram", "CRAM", [params.get("input")]
-    elif op.name in {"align", "realign"}:
-        name = "align" if op.name == "align" else "realign"
+    elif op.name in {"reads/align", "reads/realign"}:
+        name = "align" if op.name == "reads/align" else "realign"
         mode = _alignment_mode(params)
         if mode is None:
             return None

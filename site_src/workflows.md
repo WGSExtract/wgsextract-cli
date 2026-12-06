@@ -172,7 +172,7 @@ For research on noncoding variants, `vcf regulatory` adds offline [SCREEN cCRE o
 :::
 
 ::: callout
-{{ text: **NVIDIA GPU option:** `align`, `realign`, `vcf gatk` and `vcf deepvariant` accept `--gpu` for Parabricks on Linux x86_64. Prepare Docker, NVIDIA Container Toolkit, a suitable GPU (16 GB+), and the Parabricks image yourself; the CLI only validates them. Native Windows/macOS and Linux ARM64 GPU paths are unsupported; WSL2 is untested. Ultima flow workflows are not supported by this path. See [GPU setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md#nvidia-gpus-parabricks){.inline-link} and [hardware and acceleration](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md){.inline-link}. }}
+{{ text: **NVIDIA GPU option:** `reads align`, `reads realign`, `vcf gatk` and `vcf deepvariant` accept `--gpu` for Parabricks on Linux x86_64. Prepare Docker, NVIDIA Container Toolkit, a suitable GPU (16 GB+), and the Parabricks image yourself; the CLI only validates them. Native Windows/macOS and Linux ARM64 GPU paths are unsupported; WSL2 is untested. Ultima flow workflows are not supported by this path. See [GPU setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md#nvidia-gpus-parabricks){.inline-link} and [hardware and acceleration](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md){.inline-link}. }}
 :::
 :::
 :::
@@ -188,7 +188,7 @@ Raw reads are closest to the sequencer output. They preserve information before 
 
 If you plan to compare outputs with third-party services, choose the reference build intentionally. Aligning to hg38 and then trying to use hg19-specific annotations or SNP chip positions can produce confusing results unless you lift over or regenerate the appropriate files.
 
-An explicit `--aligner` is always used as given, and combinations that make no sense (for example `--aligner bwa` with a PacBio platform) are rejected rather than silently changed. minimap2 accepts the PacBio preset names `ccs` and `subread`, mapped to `map-hifi` and `map-pb`. `realign` checks free disk space before starting and reuses previously extracted FASTQs when they exist. Ultima Genomics BAM/CRAMs (`PL:ULTIMA`) are recognized and aligned with BWA-MEM, preserving available flow tags (`tp`, `t0`) in the correct orientation. GATK supplies flow-mode duplicate marking; without it, samtools marking is used with a warning. bcftools uses `-X ultima`; GATK flow calling and DeepVariant's `ULTIMA` model additionally require flow metadata and tags.
+An explicit `--aligner` is always used as given, and combinations that make no sense (for example `--aligner bwa` with a PacBio platform) are rejected rather than silently changed. minimap2 accepts the PacBio preset names `ccs` and `subread`, mapped to `map-hifi` and `map-pb`. `reads realign` checks free disk space before starting and reuses previously extracted FASTQs when they exist. Ultima Genomics BAM/CRAMs (`PL:ULTIMA`) are recognized and aligned with BWA-MEM, preserving available flow tags (`tp`, `t0`) in the correct orientation. GATK supplies flow-mode duplicate marking; without it, samtools marking is used with a warning. bcftools uses `-X ultima`; GATK flow calling and DeepVariant's `ULTIMA` model additionally require flow metadata and tags.
 
 Ultima data includes MyHeritage and Nebula/DNA360 WGS. Automatic DeepVariant `ULTIMA` selection requires an Ultima read group, its flow order (`FO`), and detected flow tags; prepare the experimental `google/deepvariant:gh1100-ultima` image for that path, which is not enabled on ARM64. MyHeritage CRAMs without flow tags are called as ordinary short reads instead: by default DeepVariant selects `WGS`, using `google/deepvariant:1.10.0` on Linux x86_64/macOS or the locally built ARM64 image on Linux ARM64. The selected image must already be installed for the Docker path. Low-pass MyHeritage WGS (about 2x) is too shallow for reliable genotypes without imputation, which WGS Extract does not provide. `info` recognizes MyHeritage's Ultima read names (v0.6.6 and later).
 
@@ -201,16 +201,16 @@ Paired short-read realignment streams into BWA/BWA-MEM2 without FASTQ intermedia
 ```
 wgsextract --input sample_R1.fastq.gz qc fastqc
 wgsextract qc fastp --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz
-wgsextract align --r1 sample_fp_1.fastq.gz --r2 sample_fp_2.fastq.gz --ref /refs/hs38.fa
+wgsextract reads align --r1 sample_fp_1.fastq.gz --r2 sample_fp_2.fastq.gz --ref /refs/hs38.fa
 
 # Long reads: pick the platform; the aligner follows (pbmm2 or minimap2)
-wgsextract align --r1 sample.hifi.fastq.gz --platform hifi --ref /refs/hs38.fa
+wgsextract reads align --r1 sample.hifi.fastq.gz --platform hifi --ref /refs/hs38.fa
 
 # Ultima Genomics reads (single-end FASTQ): flow-aware alignment and duplicates
-wgsextract align --r1 sample.ultima.fastq.gz --platform ultima --ref /refs/hs38.fa
+wgsextract reads align --r1 sample.ultima.fastq.gz --platform ultima --ref /refs/hs38.fa
 
 # Re-align an existing BAM/CRAM to a different reference (Ultima detected from its read group)
-wgsextract --input sample.hg19.bam --ref /refs/hs38.fa realign
+wgsextract --input sample.hg19.bam --ref /refs/hs38.fa reads realign
 ```
 :::
 :::
@@ -231,7 +231,7 @@ Before deleting a larger original file, make sure the converted file opens, inde
 ::: card
 ### Sort
 ```
-wgsextract --input sample.bam bam sort
+wgsextract --input sample.bam reads sort
 ```
 Required by most variant callers and random-access tools. Writes `sample_sorted.bam` (or `_sorted.cram` for CRAM input). Coordinate sorting is different from name sorting; use the one expected by your downstream command.
 :::
@@ -239,7 +239,7 @@ Required by most variant callers and random-access tools. Writes `sample_sorted.
 ::: card
 ### Index
 ```
-wgsextract --input sample_sorted.bam bam index
+wgsextract --input sample_sorted.bam reads index
 ```
 Creates `.bai` or `.crai` random-access indexes. Keep indexes beside the primary alignment file so tools can find them automatically.
 :::

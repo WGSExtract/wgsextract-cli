@@ -1,9 +1,9 @@
 ## Changed
 
-- Reorganised the ancestry, lineage and health CLI groups, Python API modules
-  (`wgsextract_cli.api.ancestry`, `wgsextract_cli.api.health`,
-  `wgsextract_cli.api.lineage`) and HTTP API operation paths (`/v1/ops/...`)
-  around user tasks
+- Reorganised the `ancestry`, `lineage`, `health` and `reads` CLI groups,
+  Python API modules (`wgsextract_cli.api.ancestry`, `wgsextract_cli.api.health`,
+  `wgsextract_cli.api.lineage`, `wgsextract_cli.api.reads`) and HTTP API
+  operation paths (`/v1/ops/...`) around user tasks
   ([#2181, CLI and API reorganisation](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
   Old command paths and HTTP operation names have been removed with no aliases
   or route redirects.
@@ -45,3 +45,21 @@
   | `panel bed` | `health panel bed` |
   | `panel check` | `health panel check` |
   | `panel audit` | `health panel audit` |
+
+- **Command names changed (phase 2: `reads`):**
+
+  | Old command | New command |
+  | --- | --- |
+  | `align` | `reads align` |
+  | `realign` | `reads realign` |
+  | `basecall` | `reads basecall` |
+  | `bam sort` | `reads sort` |
+  | `bam unsort` | `reads unsort` |
+  | `bam index` | `reads index` |
+  | `bam unindex` | `reads unindex` |
+  | `bam merge` | `reads merge` |
+  | `fastq split` | `reads split` |
+  | `extract bam-subset` | `reads subset` |
+  | `repair ftdna-bam` | `reads repair` |
+  | `fastq archive` | `reads archive` |
+  | `fastq restore` | `reads restore` |

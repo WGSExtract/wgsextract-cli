@@ -16,7 +16,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.realign");
     },
-    ops: ["realign"],
+    ops: ["reads/realign"],
     group: "Align",
     keywords: "bwa bwa-mem2 bwa-mem3 minimap2 reference build",
   },
@@ -25,7 +25,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.align-fastq");
     },
-    ops: ["align"],
+    ops: ["reads/align"],
     group: "Align",
     keywords: "fastq bwa bwa-mem2 bwa-mem3 minimap2",
   },
@@ -59,7 +59,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.basecall-nanopore-signal");
     },
-    ops: ["basecall"],
+    ops: ["reads/basecall"],
     group: "Long reads",
   },
   {
@@ -257,7 +257,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.merge-read-files");
     },
-    ops: ["bam/merge"],
+    ops: ["reads/merge"],
     group: "Files",
   },
   {
@@ -384,7 +384,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.random-read-subset");
     },
-    ops: ["extract/bam-subset"],
+    ops: ["reads/subset"],
     group: "Extract",
   },
   {
@@ -410,7 +410,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.repair-familytreedna-files");
     },
-    ops: ["repair/ftdna-bam", "repair/ftdna-vcf"],
+    ops: ["reads/repair", "repair/ftdna-vcf"],
     group: "Files",
     keywords: "ftdna gatk filter",
   },
@@ -462,7 +462,16 @@ const entries = [
     get label() {
       return message("next.data.catalog.sort-index");
     },
-    ops: ["bam/sort", "bam/index", "bam/unsort", "bam/unindex", "vcf/sort", "vcf/index", "vcf/bgzf", "ref/index"],
+    ops: [
+      "reads/sort",
+      "reads/index",
+      "reads/unsort",
+      "reads/unindex",
+      "vcf/sort",
+      "vcf/index",
+      "vcf/bgzf",
+      "ref/index",
+    ],
     group: "Files",
   },
   {
@@ -698,16 +707,16 @@ export const operationLabels: Record<string, string> = {
   get "info/chip"() {
     return message("next.data.catalog.dna-test-chip-facts");
   },
-  get "bam/sort"() {
+  get "reads/sort"() {
     return message("next.data.catalog.coordinate-sort-and-index");
   },
-  get "bam/index"() {
+  get "reads/index"() {
     return message("next.data.catalog.index-bam-or-cram");
   },
-  get "bam/unsort"() {
+  get "reads/unsort"() {
     return message("next.data.catalog.make-an-unsorted-copy");
   },
-  get "bam/unindex"() {
+  get "reads/unindex"() {
     return message("next.data.catalog.remove-alignment-index");
   },
   get "vcf/sort"() {

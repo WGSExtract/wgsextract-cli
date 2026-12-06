@@ -29,8 +29,8 @@ UNSUPPORTED = [
     (["health", "smn"], "SMNCopyNumberCaller"),
     (["health", "repeats"], "ExpansionHunter"),
     (["qc", "contamination"], "VerifyBamID2"),
-    (["align", "--aligner", "pbmm2"], "pbmm2"),
-    (["realign", "--aligner", "pbmm2"], "pbmm2"),
+    (["reads", "align", "--aligner", "pbmm2"], "pbmm2"),
+    (["reads", "realign", "--aligner", "pbmm2"], "pbmm2"),
 ]
 
 
@@ -82,8 +82,8 @@ def test_unsupported_windows_command_fails_before_work(
 @pytest.mark.parametrize(
     "command",
     [
-        ["align", "--gpu"],
-        ["realign", "--gpu"],
+        ["reads", "align", "--gpu"],
+        ["reads", "realign", "--gpu"],
         ["vcf", "gatk", "--gpu"],
         ["vcf", "deepvariant", "--gpu"],
     ],

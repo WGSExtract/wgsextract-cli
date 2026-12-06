@@ -69,8 +69,8 @@ ALIGNMENT_AND_VCF_COMMANDS = frozenset({"info gene"})
 HEADER_ONLY_COMMANDS = frozenset(
     {
         "bam identify",
-        "bam index",
-        "bam unindex",
+        "reads index",
+        "reads unindex",
         "sample show",
         "sample set",
         "sample unset",

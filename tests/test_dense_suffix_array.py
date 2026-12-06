@@ -167,7 +167,7 @@ def test_723_legacy_automatic_dense_file_cannot_escape_memory_planning(
             _run_realign(source, str(ref), out, dense_suffix_array=enabled)
         else:
             _run(
-                "align", "--r1", reads.r1, "--r2", reads.r2, "--ref", str(ref),
+                "reads", "align", "--r1", reads.r1, "--r2", reads.r2, "--ref", str(ref),
                 "--outdir", str(out), "--threads", "2", "--aligner", "bwa",
             )  # fmt: skip
 

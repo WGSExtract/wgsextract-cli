@@ -30,8 +30,8 @@ def reads(tmp_path):
 
 
 def _align(tmp_path, ref, r1, r2=None):
-    return api.align.align(
-        api.AlignParams(
+    return api.reads.align(
+        api.ReadsAlignParams(
             r1=r1, r2=r2, ref=ref, outdir=tmp_path / "aligned",
             aligner="bwa", native_aligners="off", threads=1, memory="16M",
         )
@@ -203,8 +203,8 @@ def test_cancelling_read_validation_preserves_previous_alignment(tmp_path, reads
         if event.stage == "reads_validation":
             token.cancel()
 
-    result = api.align.align(
-        api.AlignParams(
+    result = api.reads.align(
+        api.ReadsAlignParams(
             r1=r1, r2=r2, ref=ref, outdir=tmp_path / "aligned",
             aligner="bwa", native_aligners="off", threads=1, memory="16M",
         ),
@@ -247,7 +247,7 @@ def test_piped_standard_input_is_validated_and_mapped_once(tmp_path, reads):
     out = tmp_path / "piped"
     done = subprocess.run(
         [
-            sys.executable, "-m", "wgsextract_cli.main", "align",
+            sys.executable, "-m", "wgsextract_cli.main", "reads", "align",
             "--r1", "/dev/stdin", "--platform", "illumina", "--ref", str(ref),
             "--aligner", "bwa", "--native-aligners", "off", "--threads", "1",
             "--memory", "16M", "--outdir", str(out),
@@ -276,8 +276,8 @@ def test_cancellation_interrupts_waiting_for_a_fifo_producer(tmp_path, reads):
             timer.start()
 
     try:
-        result = api.align.align(
-            api.AlignParams(
+        result = api.reads.align(
+            api.ReadsAlignParams(
                 r1=fifo, ref=ref, outdir=tmp_path / "aligned", platform="illumina",
                 aligner="bwa", native_aligners="off", threads=1, memory="16M",
             ),

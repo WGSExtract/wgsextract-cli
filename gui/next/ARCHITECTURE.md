@@ -279,7 +279,7 @@ the Phase 0 scaffold.
 ### Guided conversion
 
 Convert submits existing typed operations (`bam/to-cram`, `bam/to-bam`,
-`bam/sort`, `bam/unalign`, `bam/to-ubam`, `extract/bam-subset`) with networking
+`reads/sort`, `bam/unalign`, `bam/to-ubam`, `reads/subset`) with networking
 off. Each run writes into a separate `convert-*` directory under the selected
 folder or the source's `WGSEv6` output area. Person-scoped forms use only ready
 BAM/CRAM files assigned to that person. The task leaves the source in place

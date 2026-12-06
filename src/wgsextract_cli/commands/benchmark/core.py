@@ -46,8 +46,8 @@ def _run_core_benchmark_analysis_steps(
     subset_dir = steps_dir / "bam-subset"
     subset_bam = subset_dir / f"{analysis_bam.stem}_subset.bam"
     subset_cmd = [
-        "extract",
-        "bam-subset",
+        "reads",
+        "subset",
         "--input",
         str(analysis_bam),
         "--ref",
@@ -125,7 +125,7 @@ def _run_core_benchmark_analysis_steps(
             name="BAM coordinate sort",
             slug="05-bam-sort",
             command_args=[
-                "bam",
+                "reads",
                 "sort",
                 "--input",
                 str(analysis_bam),

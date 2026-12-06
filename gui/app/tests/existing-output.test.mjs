@@ -196,7 +196,7 @@ test("output-only commands return kind=already-run when fresh, and kind=none whe
   assert.equal((await findExistingOutput(baseManifest, mtAction, ctx, root, new ResultPaths())).kind, "none");
 
   // Excluded/forced actions are never intercepted.
-  const indexAction = { id: "bam-index", title: "Index", command: { executable: "tool", arguments: ["bam", "index", "--input", "{{bam_path}}"] } };
+  const indexAction = { id: "bam-index", title: "Index", command: { executable: "tool", arguments: ["reads", "index", "--input", "{{bam_path}}"] } };
   assert.equal((await findExistingOutput(baseManifest, indexAction, ctx, root, new ResultPaths())).kind, "none");
 
   // actionWithForce appends --force for force commands and --restart for step workflows.
@@ -206,8 +206,8 @@ test("output-only commands return kind=already-run when fresh, and kind=none whe
   const realignAction = {
     id: "realign",
     title: "Realign",
-    command: { executable: "tool", arguments: ["realign", "--input", "{{bam_path}}"] },
-    serverOperation: { operation: "realign", parameters: {} },
+    command: { executable: "tool", arguments: ["reads", "realign", "--input", "{{bam_path}}"] },
+    serverOperation: { operation: "reads/realign", parameters: {} },
   };
   const forcedRealign = await actionWithForce(realignAction, ctx, root);
   assert.deepEqual(forcedRealign.command.optionalArguments, [["--restart"]]);

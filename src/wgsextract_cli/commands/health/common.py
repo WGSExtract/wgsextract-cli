@@ -43,7 +43,7 @@ def require_index(path: str) -> None:
     """Typing reads regions of the input, which needs its index."""
     if not alignment_index(path):
         raise WGSExtractError(
-            f"{path} needs an index (.bai/.crai): wgsextract bam index -i {path}"
+            f"{path} needs an index (.bai/.crai): wgsextract reads index -i {path}"
         )
 
 

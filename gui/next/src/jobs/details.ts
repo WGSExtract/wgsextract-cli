@@ -5,11 +5,11 @@ import { text } from "../strings.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
 
 const taskNames: Record<string, () => string> = {
-  align: () => text.alignJob,
-  realign: () => text.realignJob,
+  "reads/align": () => text.alignJob,
+  "reads/realign": () => text.realignJob,
   microarray: () => text.makeDna,
-  "bam/sort": () => message("next.jobs.task.sort"),
-  "bam/index": () => message("next.jobs.task.index"),
+  "reads/sort": () => message("next.jobs.task.sort"),
+  "reads/index": () => message("next.jobs.task.index"),
   "vcf/bgzf": () => message("next.data.catalog.compress-vcf-with-bgzf"),
   "vcf/sort": () => message("next.data.catalog.sort-vcf"),
   "ref/library": () => message("next.jobs.task.downloadData"),
@@ -18,7 +18,7 @@ const taskNames: Record<string, () => string> = {
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
 export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
-  if (job.op === "realign" && person) return message("next.jobs.task.realignPerson", { person });
+  if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
   if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });

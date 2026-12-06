@@ -15,8 +15,8 @@ _PANEL_CNV_PATHS = {
 # Requests each operation accepts with every path inside _DATA, beyond its
 # required fields; a field's companions are what it needs beside it.
 _BASE_REQUESTS: dict[str, dict[str, Any]] = {
-    "align": {"r1": "C:/data/r1.fq"},
-    "realign": {"input": "C:/data/a.bam"},
+    "reads/align": {"r1": "C:/data/r1.fq"},
+    "reads/realign": {"input": "C:/data/a.bam"},
     "pet-align": {"r1": _FILE},
     "qc/fastp": {"r1": _FILE},
     "analyze/batch-gen": {"output": _DATA + r"\batch.csv"},
@@ -25,9 +25,9 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "bam/to-ubam": {"input": _FILE},
     # Each needs one thing to do.
     "fastq/merge": {"input": _FILE, "merge_lanes": True},
-    "fastq/split": {"input": _FILE, "split_pairs": True},
+    "reads/split": {"input": _FILE, "split_pairs": True},
     "extract/custom": {"region": "chrM"},
-    "extract/bam-subset": {"fraction": 0.5},
+    "reads/subset": {"fraction": 0.5},
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},
     "info/calculate-coverage": {"input": _FILE},
@@ -67,8 +67,8 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "vep/delete": {"vep_cache": _DATA},
 }
 _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
-    ("basecall", "regions_bed"): {"alignment": _FILE, "regions_bed": _FILE},
-    ("basecall", "alignment"): {"alignment": _FILE, "regions_bed": _FILE},
+    ("reads/basecall", "regions_bed"): {"alignment": _FILE, "regions_bed": _FILE},
+    ("reads/basecall", "alignment"): {"alignment": _FILE, "regions_bed": _FILE},
     ("bam/to-ubam", "r1"): {"input": None, "r1": _FILE},
     ("bam/to-ubam", "r2"): {"input": None, "r1": _FILE},
     ("methylation/regions", "phase_blocks"): {
@@ -135,8 +135,8 @@ _IN = r"C:\data\a.bam"
 _ALIGN_REQUESTS = {
     # Windows accepts slash separators. On POSIX, the native API otherwise
     # sees the backslashes as part of the read-group file name.
-    "align": {"r1": "C:/data/r1.fq", "ref": r"C:\data\ref.fa"},
-    "realign": {"input": "C:/data/a.bam", "ref": r"C:\data\ref.fa"},
+    "reads/align": {"r1": "C:/data/r1.fq", "ref": r"C:\data\ref.fa"},
+    "reads/realign": {"input": "C:/data/a.bam", "ref": r"C:\data\ref.fa"},
 }
 
 
@@ -190,7 +190,7 @@ _CALLER_PATHS = [
 
 _REPAIR_PATHS = [
     (op, item)
-    for op in ("repair/ftdna-bam", "repair/ftdna-vcf")
+    for op in ("reads/repair", "repair/ftdna-vcf")
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]

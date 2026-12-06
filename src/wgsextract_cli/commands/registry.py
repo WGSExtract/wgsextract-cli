@@ -50,9 +50,7 @@ COMMAND_MODULES = tuple(
         "repair",
         "qc",
         "ref",
-        "align",
-        "realign",
-        "basecall",
+        "reads",
         "pet",
         "vep",
         "analyze",
@@ -110,14 +108,9 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Copy Y, mtDNA, unmapped or one region's reads to a file.",
     ),
     CommandTier(
-        "realign",
+        "reads",
         CORE,
-        "Re-map a BAM/CRAM to another build, e.g. hg19 to hg38.",
-    ),
-    CommandTier(
-        "align",
-        CORE,
-        "Map raw FASTQ reads to a reference, making a BAM/CRAM.",
+        "Align, realign, basecall, sort, index and archive reads.",
     ),
     CommandTier(
         "vcf",
@@ -158,7 +151,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Report a problem: a redacted, pre-filled GitHub bug report.",
     ),
     CommandTier("help", SETUP, "List every command, or explain one: 'help vcf snp'."),
-    CommandTier("bam", ADVANCED, "Sort, index, convert and merge BAM/CRAM files."),
+    CommandTier("bam", ADVANCED, "Convert, unalign and identify BAM/CRAM files."),
     CommandTier(
         "ancestry", ADVANCED, "Admixture, relatedness and runs of homozygosity."
     ),
@@ -168,16 +161,14 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Research-only clinical, PGx, gene and panel analyses.",
     ),
     CommandTier("qc", ADVANCED, "Read and VCF quality reports; fake test data."),
-    CommandTier(
-        "fastq", ADVANCED, "Archive and restore FASTQ reads without changing bytes."
-    ),
+    CommandTier("fastq", ADVANCED, "Describe and merge FASTQ files by lane and run."),
     CommandTier(
         "raw",
         ADVANCED,
         "Diploid consensus FASTA (.dfna) and RAW transforms.",
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
-    CommandTier("repair", ADVANCED, "Fix FTDNA BAM/VCF formatting problems."),
+    CommandTier("repair", ADVANCED, "Fix FTDNA VCF formatting problems."),
     CommandTier(
         "analyze", ADVANCED, "Run several analyses in one go, for one or many genomes."
     ),
@@ -185,11 +176,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "methylation",
         ADVANCED,
         "5mC/5hmC methylation from Nanopore and PacBio reads.",
-    ),
-    CommandTier(
-        "basecall",
-        ADVANCED,
-        "Nanopore POD5 signal to reads with Dorado (optional).",
     ),
     CommandTier(
         "pet-align", ADVANCED, "Align and call variants for a cat or dog genome."
@@ -215,7 +201,17 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
 # optional or hard-to-install tools inside the core groups.
 ADVANCED_SUBCOMMANDS = frozenset(
     {
-        "extract bam-subset",
+        "reads basecall",
+        "reads sort",
+        "reads unsort",
+        "reads index",
+        "reads unindex",
+        "reads merge",
+        "reads split",
+        "reads subset",
+        "reads repair",
+        "reads archive",
+        "reads restore",
         "lineage y-private",
         "vcf freebayes",
         "vcf gatk",
@@ -299,7 +295,7 @@ JOURNEYS: tuple[Journey, ...] = (
         "A BAM or CRAM on the wrong build (hg19 when you want hg38, or the reverse)",
         (
             ("info", "see which build it is"),
-            ("realign", "re-map it to the other build"),
+            ("reads realign", "re-map it to the other build"),
             ("info", "check the new file, then continue as above"),
         ),
     ),
@@ -307,7 +303,7 @@ JOURNEYS: tuple[Journey, ...] = (
         "FASTQ files (raw reads)",
         (
             ("info", "see the layout, read count, read length and platform"),
-            ("align", "map the reads to a reference, making a BAM/CRAM"),
+            ("reads align", "map the reads to a reference, making a BAM/CRAM"),
             ("info", "check the result, then continue as for a BAM/CRAM"),
         ),
     ),

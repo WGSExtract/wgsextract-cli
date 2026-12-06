@@ -68,9 +68,9 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Select BAM, Stats | BAM / CRAM: Analyze & Report: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
 | Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage; Detailed WES Coverage | `info calculate-coverage`, `--wes`, `--by BED` | Bins and denominators differ; WES reports depth per exome target |
 | Header (view, save) | BAM / CRAM: Analyze & Report: Header | `bam identify --header` | Save the printed header from the CLI |
-| Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `bam index`, `bam sort`, `bam to-cram`, `bam to-bam` | |
-| Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `realign` | |
-| Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: BAM Subset with WES Regions | `extract bam-subset --wes` | The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names |
+| Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `reads index`, `reads sort`, `bam to-cram`, `bam to-bam` | |
+| Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `reads realign` | |
+| Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: BAM Subset with WES Regions | `reads subset --wes` | The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names |
 | Microarray: formats, Recommended, Generate | BAM / CRAM: Extract & Transform: Generate | `microarray --formats ...` | `all` means CombinedKit only (below) |
 | MT FASTA / BAM / VCF | BAM / CRAM: Extract & Transform: MT-only | `extract mito-fasta`, `extract mt-bam`, `extract mito-vcf` | |
 | Y BAM; Y+MT BAM | BAM / CRAM: Extract & Transform: Y-only; Y and MT | `extract ydna-bam`, `extract y-mt-extract` | No `chrY_KI270740v1_random` reads (#1184) |
@@ -81,13 +81,13 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | mt haplogroup (Haplogrep) | BAM / CRAM: Analyze & Report: Run Mito Haplogrep | `lineage mt` | Haplogrep 3, not 2.4.0 |
 | Unmapped export | BAM / CRAM: Extract & Transform: Unmapped | `extract unmapped`, `--fastq` | Paired singletons kept as a separate output; the app always writes the FASTQs |
 | Unalign | BAM / CRAM: Extract & Transform: To FASTQ (Advanced) | `bam unalign` | |
-| Align (BWA, minimap2) | FASTQ: Extract & Transform: Run Align | `align` | Also BWA-MEM2 and pbmm2; platform checks |
+| Align (BWA, minimap2) | FASTQ: Extract & Transform: Run Align | `reads align` | Also BWA-MEM2 and pbmm2; platform checks |
 | fastp; FastQC (+MultiQC) | FASTQ: Analyze & Report: FastP; FastQC | `qc fastp`, `qc fastqc --multiqc` | |
 | Whole-genome SNP VCF | BAM / CRAM: Extract & Transform: BCFTools | `vcf snp` | Sex-aware ploidy |
 | InDel VCF | BAM / CRAM: Extract & Transform: BCFTools | `vcf indel` | v44.2 wrote no indels (below) |
 | Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF / gVCF: Analyze & Report | `vcf annotate`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
 | CNV / SV (hidden in v4) | BAM / CRAM: Extract & Transform (Advanced) | `vcf cnv`, `vcf sv` | New |
-| DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `extract bam-subset --fraction 0.1` | Combines with `--wes` |
+| DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `reads subset --fraction 0.1` | Combines with `--wes` |
 | DEBUG: parallel CombinedKit | BAM / CRAM: Extract & Transform: Generate | `microarray` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
 | DEBUG: memory/threads | Settings | `cpu_threads`, `memory_limit`, `--threads` | |
 | Language, fonts, Save Window (JPEG) | Settings | none | No Finnish locale or screenshot save yet |
@@ -117,12 +117,12 @@ wgsextract lineage y --input sample.cram --outdir new_outputs
 wgsextract lineage mt --input sample.cram --outdir new_outputs
 
 # Exome subset: the library's exome BED, or your own
-wgsextract extract bam-subset --input sample.cram --wes --outdir new_outputs
+wgsextract reads subset --input sample.cram --wes --outdir new_outputs
 wgsextract extract custom --input sample.cram --region exome_targets.bed --outdir new_outputs
 
 # FASTQ QC, alignment and variant calling
 wgsextract qc fastqc --input sample_R1.fastq.gz --r2 sample_R2.fastq.gz --multiqc
-wgsextract align --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz --ref hs38.fa
+wgsextract reads align --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz --ref hs38.fa
 wgsextract vcf snp --input sample.cram --outdir new_outputs
 wgsextract vcf indel --input sample.cram --outdir new_outputs
 ```

@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import messages
-from wgsextract_cli.core.command_messages.extract import CLI_HELP
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.y_contigs import Y_SCOPES
 
@@ -70,49 +69,6 @@ class MtBamParams(_ExtractParams):
     """The chrM reads as ``<input>_mtDNA.bam``."""
 
     COMMAND = "extract mt-bam"
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamSubsetParams(_ExtractParams):
-    """A random fraction of the reads as ``<input>_subset.bam``, optionally
-    limited to a region or gene; or with ``wes`` the reads in the reference
-    library's exome (WES) regions for the input's build as ``<input>_WES.bam``
-    (``<input>_WES_subset.bam`` with a fraction too). ``fraction`` or ``wes``
-    is required."""
-
-    COMMAND = "extract bam-subset"
-
-    fraction: float | None = param(
-        None,
-        help=CLI_HELP["arg_fraction"],
-        flags=("--fraction", "-f"),
-        doc="Fraction of the reads to keep, e.g. 0.1 for 10%.",
-    )
-    wes: bool = param(
-        False,
-        help=CLI_HELP["arg_wes"],
-        action="store_true",
-        doc="Keep only the reads in the reference library's exome (WES) regions "
-        "for the input's build (GRCh37 or GRCh38), matched to its contig names.",
-    )
-    region: str | None = param(
-        None,
-        help=SHARED_CLI_HELP["arg_region"],
-        flags=("-r", "--region"),
-        may_name_file=True,
-    )
-    gene: str | None = param(None, help=_GENE_HELP, doc=_GENE_DOC)
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.fraction is None and not self.wes:
-            raise UsageError("--fraction or --wes is required.")
-        if self.fraction is not None and not 0 < self.fraction <= 1:
-            raise UsageError("--fraction must be above 0 and at most 1.")
-        if self.wes and (self.region or self.gene):
-            raise UsageError(
-                "--wes selects the exome regions; it takes no --region or --gene."
-            )
 
 
 @dataclass(frozen=True, kw_only=True)

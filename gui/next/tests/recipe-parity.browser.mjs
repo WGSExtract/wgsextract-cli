@@ -55,8 +55,8 @@ async function setup(t, schemas) {
 test("#2009: paired reads and caller modes check the actual offline request", { timeout: 45_000 }, async (t) => {
   const evidence = enumField("none", "gvcf");
   const { page, go } = await setup(t, {
-    align: { r1: path, r2: path, ref: path, format: enumField("BAM", "CRAM") },
-    realign: { input: path, ref: path, dry_run: toggle, format: enumField("BAM", "CRAM") },
+    "reads/align": { r1: path, r2: path, ref: path, format: enumField("BAM", "CRAM") },
+    "reads/realign": { input: path, ref: path, dry_run: toggle, format: enumField("BAM", "CRAM") },
     "vcf/call": { input: path, types: { ...text, default: "snp,indel" }, reference_evidence: evidence },
     "vcf/deepvariant": {
       input: path,
@@ -151,12 +151,12 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const { page, url } = await setup(t, {
-      align: { r1: path },
+      "reads/align": { r1: path },
       "vcf/table": { vcf_input: path },
       report: { input: path },
     });
     const jobs = {
-      alignment: { op: "align", result: { metrics: { records: 12, mapped_records: "90" } } },
+      alignment: { op: "reads/align", result: { metrics: { records: 12, mapped_records: "90" } } },
       table: {
         op: "vcf/table",
         result: { metrics: { rows: 4 }, outputs: [{ path: "/fixture/file.tsv", role: "variant_table" }] },

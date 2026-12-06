@@ -47,7 +47,7 @@ export const fileRecipes = {
     summary: "next.data.recipe.combine-lanes-or-sequencing-runs-for",
     lesson: "next.data.recipe.choose-at-least-one-merge-option",
   },
-  "fastq/split": {
+  "reads/split": {
     rows: [
       field("input", "next.data.recipe.fastq-to-split", "next.data.recipe.choose-the-file-containing-the-reads"),
       field(
@@ -213,7 +213,7 @@ export function fileRecipeErrors(op: string, drafts: Record<string, Draft>): Rec
   const toggles =
     op === "fastq/merge"
       ? ["merge_lanes", "merge_runs", "interleave"]
-      : op === "fastq/split"
+      : op === "reads/split"
         ? ["split_pairs", "split_lanes", "split_runs"]
         : [];
   if (toggles.length && !toggles.some((name) => drafts[name] === true))

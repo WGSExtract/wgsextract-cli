@@ -94,7 +94,7 @@ test("summarizeCoverage prefers usable measured alignments and skips files being
 });
 
 test("summarizePerson tracks running progress, attention badges, quick fixes and filtering", () => {
-  const runningJob = makeJob({ id: "j-run", op: "realign", status: "running" });
+  const runningJob = makeJob({ id: "j-run", op: "reads/realign", status: "running" });
   const failedJob = makeJob({ id: "j-fail", op: "vcf/snp", status: "failed" });
   const ada: Person = {
     id: "ada",
@@ -185,7 +185,7 @@ test("summarizePerson tracks running progress, attention badges, quick fixes and
 test("SSE progress replaces the job snapshot atomically without mixing scope or stale ETA", () => {
   const runningJob = makeJob({
     id: "j-realign",
-    op: "realign",
+    op: "reads/realign",
     status: "running",
     progress: { stage: "align", fraction: 0.5, fraction_scope: "job", eta_s: 600 },
   });
@@ -321,7 +321,7 @@ test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassi
   });
   const indexUnassignedJob = makeJob({
     id: "j-idx",
-    op: "bam/index",
+    op: "reads/index",
     status: "queued",
     inputs: { paths: ["C:\\Data\\incoming.bam"] },
   });
@@ -426,7 +426,7 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
   });
   const runningByPerson = makeJob({
     id: "j-sam-person",
-    op: "align",
+    op: "reads/align",
     status: "queued",
   });
 

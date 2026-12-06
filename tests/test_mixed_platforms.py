@@ -104,7 +104,7 @@ def test_alignment_refuses_to_pick_a_preset(reads, tmp_path, command):
     reads_option = "--r1" if command == "align" else "--input"
     with pytest.raises(UsageError, match="--platform") as error:
         run_wgsextract(
-            command, reads_option, reads.mixed, "--ref", reads.ref,
+            "reads", command, reads_option, reads.mixed, "--ref", reads.ref,
             "--outdir", str(tmp_path),
         )  # fmt: skip
     assert "illumina, ont" in str(error.value)

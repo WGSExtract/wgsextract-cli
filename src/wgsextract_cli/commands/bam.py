@@ -7,15 +7,17 @@ from pathlib import Path
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.bam import (
     BamIdentifyParams,
-    BamIndexParams,
-    BamMergeParams,
-    BamSortParams,
     BamToBamParams,
     BamToCramParams,
     BamUnalignParams,
-    BamUnindexParams,
-    BamUnsortParams,
     _InputParams,
+)
+from wgsextract_cli.api._specs.reads import (
+    ReadsIndexParams,
+    ReadsMergeParams,
+    ReadsSortParams,
+    ReadsUnindexParams,
+    ReadsUnsortParams,
 )
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
@@ -101,7 +103,7 @@ def _refuse_unaligned(input_path: str, cram_opt: list[str] | None, why: str) -> 
 
 
 _UNALIGNED_NO_COORDINATES = (
-    "its reads have no coordinates to {}. Align it first ('wgsextract realign')."
+    "its reads have no coordinates to {}. Align it first ('wgsextract reads realign')."
 )
 
 
@@ -155,7 +157,7 @@ def _preflight_sort_space(
 
 
 def _setup(
-    params: BamSortParams | BamToCramParams | BamToBamParams | BamUnalignParams,
+    params: ReadsSortParams | BamToCramParams | BamToBamParams | BamUnalignParams,
     *,
     sort: bool = False,
 ) -> tuple[str, BaseArgs, str | None]:
@@ -218,7 +220,7 @@ def _print_header(input_path: str) -> None:
     human_output(header.rstrip("\n"))
 
 
-def run_sort(params: BamSortParams) -> None:
+def run_sort(params: ReadsSortParams) -> None:
     input_path, base, region = _setup(params, sort=True)
     threads, memory, outdir, cram_opt, resolved_ref = base
     _refuse_unaligned(input_path, cram_opt, _UNALIGNED_NO_COORDINATES.format("sort by"))
@@ -303,7 +305,7 @@ def run_sort(params: BamSortParams) -> None:
     )
 
 
-def run_index(params: BamIndexParams) -> None:
+def run_index(params: ReadsIndexParams) -> None:
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     input_path = _require_input(params)
@@ -325,7 +327,7 @@ def run_index(params: BamIndexParams) -> None:
     current_result().add_output(index, "alignment_index")
 
 
-def run_unindex(params: BamUnindexParams) -> None:
+def run_unindex(params: ReadsUnindexParams) -> None:
     input_path = _require_input(params)
     if not Path(input_path).is_file():
         raise WGSExtractError(f"Input is not a valid file: {input_path}")
@@ -351,7 +353,7 @@ def run_unindex(params: BamUnindexParams) -> None:
     current_result().add_metrics(removed_indexes=removed)
 
 
-def run_unsort(params: BamUnsortParams) -> None:
+def run_unsort(params: ReadsUnsortParams) -> None:
     """Name-sort a copy: mates side by side, as in an interleaved FASTQ, and
     SO:queryname in its header. Relabelling a coordinate-sorted file unsorted
     would leave its mates apart."""
@@ -585,12 +587,12 @@ def _read_groups(header: str) -> dict[str, str]:
     }
 
 
-cmd_sort = cli_handler(BamSortParams, run_sort)
-cmd_index = cli_handler(BamIndexParams, run_index)
-cmd_unindex = cli_handler(BamUnindexParams, run_unindex)
-cmd_unsort = cli_handler(BamUnsortParams, run_unsort)
+cmd_sort = cli_handler(ReadsSortParams, run_sort)
+cmd_index = cli_handler(ReadsIndexParams, run_index)
+cmd_unindex = cli_handler(ReadsUnindexParams, run_unindex)
+cmd_unsort = cli_handler(ReadsUnsortParams, run_unsort)
 cmd_tocram = cli_handler(BamToCramParams, run_to_cram)
 cmd_tobam = cli_handler(BamToBamParams, run_to_bam)
 cmd_unalign = cli_handler(BamUnalignParams, run_unalign)
 cmd_identify = cli_handler(BamIdentifyParams, run_identify)
-cmd_merge = cli_handler(BamMergeParams, run_merge)
+cmd_merge = cli_handler(ReadsMergeParams, run_merge)

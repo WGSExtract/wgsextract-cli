@@ -58,8 +58,11 @@ def test_1786_folder_policy_refuses_nul_in_run_and_request_paths(tmp_path):
 @pytest.mark.parametrize(
     ("op", "field"),
     [
-        *(("align", f) for f in ("r1", "r2", "input", "ref", "outdir")),
-        *(("realign", f) for f in ("input", "r1", "r2", "input_ref", "ref", "outdir")),
+        *(("reads/align", f) for f in ("r1", "r2", "input", "ref", "outdir")),
+        *(
+            ("reads/realign", f)
+            for f in ("input", "r1", "r2", "input_ref", "ref", "outdir")
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -80,7 +83,7 @@ def test_1924_server_rejects_an_unsafe_alignment_sample(tmp_path):
     sample = "sample\tname"
     with pytest.raises(RequestError) as refused:
         params_from_json(
-            find("align"), {"r1": str(tmp_path / "reads.fq"), "sample": sample}
+            find("reads/align"), {"r1": str(tmp_path / "reads.fq"), "sample": sample}
         )
     assert (refused.value.status, refused.value.code) == (400, "usage")
     assert repr(sample) in str(refused.value)
@@ -283,8 +286,8 @@ def test_path_guard_covers_every_repair_path(op, field, value):
 
 def test_repair_paths_cover_every_file():
     assert {(op, item.name) for op, item in _REPAIR_PATHS} == {
-        ("repair/ftdna-bam", "input"), ("repair/ftdna-bam", "output"),
-        ("repair/ftdna-bam", "ref"), ("repair/ftdna-bam", "outdir"),
+        ("reads/repair", "input"), ("reads/repair", "output"),
+        ("reads/repair", "ref"), ("reads/repair", "outdir"),
         ("repair/ftdna-vcf", "input"), ("repair/ftdna-vcf", "output"),
         ("repair/ftdna-vcf", "outdir"),
     }  # fmt: skip

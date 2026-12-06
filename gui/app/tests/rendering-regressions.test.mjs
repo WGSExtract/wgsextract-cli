@@ -198,14 +198,15 @@ test("WGSExtract Unmapped always writes its FASTQs, whatever formats are checked
 });
 
 test("WGSExtract BAM Subset takes the subset fraction, the WES regions or both", () => {
-  assert.deepEqual(wgsCommand("extract", "bam-subset", { extract_extra: "0.1" }), [
-    "extract", "bam-subset", "--input", "sample.bam", "--fraction", "0.1",
+  const extractPage = "extract";
+  assert.deepEqual(wgsCommand(extractPage, "bam-subset", { extract_extra: "0.1" }), [
+    "reads", "subset", "--input", "sample.bam", "--fraction", "0.1",
   ]);
-  assert.deepEqual(wgsCommand("extract", "bam-subset", {}, { extract_wes: ["--wes"] }), [
-    "extract", "bam-subset", "--input", "sample.bam", "--wes",
+  assert.deepEqual(wgsCommand(extractPage, "bam-subset", {}, { extract_wes: ["--wes"] }), [
+    "reads", "subset", "--input", "sample.bam", "--wes",
   ]);
-  assert.deepEqual(wgsCommand("extract", "bam-subset", { extract_extra: "0.5" }, { extract_wes: ["--wes"] }), [
-    "extract", "bam-subset", "--input", "sample.bam", "--fraction", "0.5", "--wes",
+  assert.deepEqual(wgsCommand(extractPage, "bam-subset", { extract_extra: "0.5" }, { extract_wes: ["--wes"] }), [
+    "reads", "subset", "--input", "sample.bam", "--fraction", "0.5", "--wes",
   ]);
 });
 
@@ -325,7 +326,7 @@ test("WGSExtract Run Haplogrep uses the Haplogrep installed with the CLI unless 
 
 test("WGSExtract Realign re-aligns the BAM/CRAM chosen in Inputs", () => {
   assert.deepEqual(wgsCommand("extract", "realign", { realign_ref: "new.fa", fastq_r1: "ignored.fq" }), [
-    "realign", "--input", "sample.bam", "--ref", "new.fa",
+    "reads", "realign", "--input", "sample.bam", "--ref", "new.fa",
   ]);
 });
 
@@ -411,14 +412,14 @@ test("WGSExtract BAM Information puts Viewer after Detailed Info, and Coverage h
 
 test("WGSExtract Advanced CLI actions pass only the options that are set", () => {
   assert.deepEqual(wgsCommand("extract", "bam-merge", { merge_input_1: "lane1.bam", merge_input_2: "lane2.bam" }), [
-    "bam", "merge", "lane1.bam", "lane2.bam",
+    "reads", "merge", "lane1.bam", "lane2.bam",
   ]);
   assert.deepEqual(wgsCommand("extract", "bam-merge", { merge_input_1: "a.bam", merge_input_2: "b.bam", merge_input_3: "c.bam", merge_sample: "HG002" }, { merge_cram: ["--cram"] }), [
-    "bam", "merge", "a.bam", "b.bam", "c.bam", "--cram", "--sample", "HG002",
+    "reads", "merge", "a.bam", "b.bam", "c.bam", "--cram", "--sample", "HG002",
   ]);
   assert.deepEqual(wgsCommand("info-bam", "typing-str", { str_sex: "female" }), ["health", "repeats", "--input", "sample.bam", "--sex", "female"]);
   assert.deepEqual(wgsCommand("extract-fastq", "align", { fastq_r1: "r1.fq", align_platform: "ont" }, { align_gpu: ["--gpu"] }), [
-    "align", "--r1", "r1.fq", "--ref", "ref.fa", "--format", "BAM", "--platform", "ont", "--gpu",
+    "reads", "align", "--r1", "r1.fq", "--ref", "ref.fa", "--format", "BAM", "--platform", "ont", "--gpu",
   ]);
   assert.deepEqual(wgsCommand("info-bam", "run-haplogrep", { haplogrep_tree: "mitotree-rcrs", qc_min_depth: "5" }), [
     "lineage", "mt", "--input", "sample.bam", "--tree", "mitotree-rcrs", "--qc-min-depth", "5",

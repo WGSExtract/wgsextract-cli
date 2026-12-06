@@ -178,9 +178,9 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
     )
     failed = Job(
         "parity-failed",
-        "bam/index",
+        "reads/index",
         "job",
-        saved_params("bam/index", {"input": str(paths["nebula"])}),
+        saved_params("reads/index", {"input": str(paths["nebula"])}),
         status="failed",
         created=CREATED,
         started=CREATED,
@@ -193,10 +193,10 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
     )
     alignment = Job(
         "parity-realign",
-        "realign",
+        "reads/realign",
         "job",
         saved_params(
-            "realign",
+            "reads/realign",
             {
                 "input": str(paths["father"]),
                 "outdir": str(paths["aligned"].parent),

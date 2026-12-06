@@ -1,4 +1,4 @@
-"""Parameter declarations for the align API and command runners."""
+"""Parameter declarations for ``reads align``, ``reads realign`` and ``reads basecall``."""
 
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from wgsextract_cli.core.alignment.read_group_values import validate_read_group_
 from wgsextract_cli.core.command_messages.align import CLI_HELP
 from wgsextract_cli.core.utils import UsageError
 
-from .._network import DownloadParams
-from .._params import Params, param
-from .._shared import (
+from ..._network import DownloadParams
+from ..._params import Params, param
+from ..._shared import (
     dry_run_param,
     force_steps_param,
     input_param,
@@ -134,12 +134,12 @@ _ENGINE_UI = {
 
 
 @dataclass(frozen=True, kw_only=True)
-class AlignParams(Params):
+class ReadsAlignParams(Params):
     """Align FASTQ reads (or a BAM/CRAM of long or Ultima reads) to ``ref`` as ``<reads stem>_aligned.bam`` (or ``.cram``) with its index.
     ``r1`` is required; the CLI's ``--genome`` may fill it in from a sample
     workspace."""
 
-    COMMAND = "align"
+    COMMAND = "reads align"
     UI_FIELDS = {
         **_ENGINE_UI,
         "r1": ("essentials", "Read 1", -2, False),
@@ -153,7 +153,7 @@ class AlignParams(Params):
         doc=(
             "Read 1 FASTQ (or FASTA of long reads), or a BAM/CRAM of long reads "
             "(PacBio is detected) or of Ultima reads. Short reads in a BAM/CRAM "
-            "go through realign."
+            "go through reads realign."
         ),
         path="file",
     )
@@ -234,7 +234,7 @@ class AlignParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class RealignParams(Params):
+class ReadsRealignParams(Params):
     """Re-align a BAM/CRAM to ``ref`` (possibly a different build) as
     ``<input stem>_aligned.bam`` (or ``.cram``) with its index.
 
@@ -247,7 +247,7 @@ class RealignParams(Params):
     recorded in ``<output>.steps.json`` and skipped on a rerun whose inputs,
     settings and tools are unchanged."""
 
-    COMMAND = "realign"
+    COMMAND = "reads realign"
     UI_FIELDS = {
         **_ENGINE_UI,
         "r1": ("essentials", "Use existing read 1 FASTQ", 23, True),
@@ -266,9 +266,9 @@ class RealignParams(Params):
     )
     aligner: str = param(
         "auto",
-        help="Aligner to use (matches the 'align' command).",
+        help="Aligner to use (matches 'reads align').",
         doc="Aligner: auto, bwa, bwa-mem2, bwa-mem3, minimap2, pbmm2 or "
-        "experimental bonefish, chosen as for align.",
+        "experimental bonefish, chosen as for reads align.",
         choices=ALIGNERS,
     )
     fast: bool = _fast_param()
@@ -333,7 +333,7 @@ class RealignParams(Params):
         "The aligned BAM or CRAM to realign. ONT and PacBio reads may also be "
         "an http(s) URL of one (command line and Python only), streamed "
         "without a local copy; its index is downloaded beside the output.",
-        required_message="--input <BAM|CRAM> is required for realign. Pass it "
+        required_message="--input <BAM|CRAM> is required for reads realign. Pass it "
         "before the subcommand or via --input.",
         url=True,
     )
@@ -355,15 +355,15 @@ DORADO_MODELS = ("fast", "hac", "sup")
 
 
 @dataclass(frozen=True, kw_only=True)
-class BasecallParams(DownloadParams):
+class ReadsBasecallParams(DownloadParams):
     """Basecall Nanopore POD5 signal with ONT's Dorado into an unaligned BAM,
     ``<input stem>.<model>[.<modifications>].bam``, that keeps the MM/ML
-    base-modification tags and feeds ``align`` (``r1``) directly. Dorado is
-    an optional tool the user installs; ``download`` permits model selection
+    base-modification tags and feeds ``reads align`` (``r1``) directly. Dorado
+    is an optional tool the user installs; ``download`` permits model selection
     and downloads into ``models_dir`` (including chemistry/model identifiers
     sent to Oxford Nanopore). Without it, use a local model directory."""
 
-    COMMAND = "basecall"
+    COMMAND = "reads basecall"
 
     input: Path = param(
         doc="A POD5 file, or a folder searched (recursively) for them.",

@@ -1,0 +1,74 @@
+"""Help entries for ``reads``."""
+
+from . import CommandHelp, _h
+
+ENTRIES: dict[str, CommandHelp] = {
+    "reads align": _h(
+        "<reads stem>_aligned.bam or .cram (+ index).",
+        "wgsextract reads align --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz --ref hs38.fa",
+        "wgsextract reads align --r1 hifi_reads.fastq.gz --preset map-hifi --ref hs38.fa",
+    ),
+    "reads realign": _h(
+        "<input stem>_aligned.bam or .cram (+ index); with --keep-fastq, also "
+        "<input stem>_R1/_R2.fastq.gz (single-end ONT/PacBio: <input "
+        "stem>.fastq.gz). Completed steps are recorded in "
+        "<output>.steps.json, so a rerun resumes after a crash.",
+        "wgsextract reads realign --input sample_hg19.bam --ref hs38.fa",
+        "wgsextract reads realign --input sample_hg19.bam --ref hs38.fa --dry-run",
+    ),
+    "reads basecall": _h(
+        "<POD5 file or folder stem>.<model>[.<modifications>][.subset].bam: "
+        "unaligned reads with Dorado's tags (MM/ML with --modified-bases), "
+        "beside the POD5 input or in --outdir.",
+        "wgsextract reads basecall --input pod5/ --modified-bases 5mCG_5hmCG",
+        "wgsextract reads basecall --input pod5/ --model sup --regions-bed panel.bed "
+        "--alignment sample_aligned.bam",
+        "wgsextract reads basecall --input reads.pod5 --device cpu --model fast",
+    ),
+    "reads sort": _h(
+        "<input stem>_sorted.bam or .cram (+ index).",
+        "wgsextract reads sort --input sample.bam",
+    ),
+    "reads unsort": _h(
+        "<input stem>_unsorted.bam or .cram.",
+        "wgsextract reads unsort --input sample.bam",
+    ),
+    "reads index": _h(
+        "Beside the input: <input>.bai or .crai.",
+        "wgsextract reads index --input sample.bam",
+    ),
+    "reads unindex": _h(
+        "Deletes the input's .bai/.crai index; writes no files.",
+        "wgsextract reads unindex --input sample.bam",
+    ),
+    "reads merge": _h(
+        "merged.bam or merged.cram (+ index), or the --output path; each run "
+        "keeps its own read group under one sample name (SM).",
+        "wgsextract reads merge lane1.bam lane2.bam --output sample.bam",
+        "wgsextract reads merge run1.bam run2.bam --sample HG002 --output HG002.bam",
+    ),
+    "reads split": _h(
+        "<sample>[_<flowcell>][_L<lane>][_R1|_R2].fastq.gz, BGZF, one per part, "
+        "with each part's read count. The source file is not modified.",
+        "wgsextract reads split --input sample_interleaved.fastq.gz --split-pairs",
+        "wgsextract reads split --input sample_R1.fastq.gz --split-runs",
+    ),
+    "reads subset": _h(
+        "<input stem>_subset.bam (+ .bai).",
+        "wgsextract reads subset --input sample.cram --fraction 0.1",
+    ),
+    "reads repair": _h(
+        "<input stem>_repaired.bam (+ .bai), or the --output path.",
+        "wgsextract reads repair --input ftdna.bam",
+    ),
+    "reads archive": _h(
+        "A new .wgfq archive (--output). Source files are not modified.",
+        "wgsextract reads archive --r1 sample_R1.fastq.gz --output sample.wgfq",
+        "wgsextract reads archive --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz --output sample.wgfq",
+    ),
+    "reads restore": _h(
+        "Verified uncompressed FASTQ (--output and, for pairs, --output-r2).",
+        "wgsextract reads restore --input sample.wgfq --output sample.fastq",
+        "wgsextract reads restore --input sample.wgfq --output sample_R1.fastq --output-r2 sample_R2.fastq",
+    ),
+}

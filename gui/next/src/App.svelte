@@ -290,7 +290,7 @@
     jobs.disconnected
       ? ""
       : jobs.snapshot
-          .filter((job) => job.op === "realign" && active(job))
+          .filter((job) => job.op === "reads/realign" && active(job))
           .map(({ id, status }) => `${id}:${status}`)
           .sort()
           .join(",")

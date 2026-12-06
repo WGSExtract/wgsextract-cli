@@ -65,6 +65,7 @@ class TestPerformanceBoostSmoke:
         # Run alignment and check if optimized tools are used
         rc, stdout, stderr = run_cli(
             [
+                "reads",
                 "align",
                 "--r1",
                 self.r1,

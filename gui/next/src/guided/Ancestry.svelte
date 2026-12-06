@@ -79,11 +79,11 @@
     const op =
       genome.readiness?.coordinate_sorted === false
         ? alignment
-          ? "bam/sort"
+          ? "reads/sort"
           : "vcf/sort"
         : genome.readiness?.index === "missing"
           ? alignment
-            ? "bam/index"
+            ? "reads/index"
             : "vcf/index"
           : undefined;
     if (op) return `#tools/sort-index?${new URLSearchParams({ op, person: person.id, file: genome.id })}`;

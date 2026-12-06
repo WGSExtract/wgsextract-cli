@@ -75,7 +75,7 @@ you start yourself:
   samtools and tabix after `--`.
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
-  `--allow-destructive`: `bam unindex`, `sample unset`,
+  `--allow-destructive`: `reads unindex`, `sample unset`,
   `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
   `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
   `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
@@ -255,7 +255,7 @@ With the same bearer token, `GET /v1/system` returns `architecture`,
 (`NVIDIA` if a working local probe finds a device). Unavailable readings
 are `null`. No serial numbers, device names, or hostnames are returned.
 
-`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}`. It uses
+`POST /v1/estimate` accepts `{"op": "reads/sort", "params": {…}}`. It uses
 the same parameter defaults, path and output-folder checks, destructive
 permissions and network ceiling as `POST /v1/ops/{op}`. It does not start a
 job, create output folders, stage working copies, or contact a download
@@ -312,7 +312,7 @@ For example:
 
 ```json
 {
-  "op": "bam/index",
+  "op": "reads/index",
   "path": "/genomes/sample.bam",
   "params": {"input": "/genomes/sample.bam"}
 }
@@ -320,8 +320,8 @@ For example:
 
 | Diagnostic | Repair |
 | --- | --- |
-| `index_missing`, `index_stale`, `index_mismatch` | `bam/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
-| `alignment_not_coordinate_sorted` | `bam/sort` with the mapped alignment. |
+| `index_missing`, `index_stale`, `index_mismatch` | `reads/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
+| `alignment_not_coordinate_sorted` | `reads/sort` with the mapped alignment. |
 | `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
 | `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
 | `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
@@ -663,7 +663,7 @@ were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
 lacks evidence of a single sample. A `sample` value that only labels the
-output (for example, in `bam merge`) is not sample selection. Next withholds
+output (for example, in `reads merge`) is not sample selection. Next withholds
 inferred result ownership without changing a file's folder grouping or explicit
 assignment. Saved alignment sample lists name known samples but do not prove
 every read group has an SM tag. The server checks completeness separately
@@ -948,7 +948,7 @@ curl -H "Authorization: ******" \
   the API's `CancelToken`: tools stop, including running containers, and the
   manifest is written with status `cancelled` (exit code 130). If the job is
   still running 30 seconds later, it is killed. As on the CLI, partial
-  outputs are kept unless the `atomic_outputs` setting is on. `align` is an
+  outputs are kept unless the `atomic_outputs` setting is on. `reads align` is an
   always-atomic exception: its failed or cancelled validation/writes preserve
   previous completed outputs.
 - **Persistence.** Job records are kept in `<state>/server/jobs/<id>.json`,
@@ -987,7 +987,7 @@ The verification job reports `result.details.verification`:
 | Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must match a freshly rebuilt index and have no competing sidecar. | Yes, only if all checks pass. |
 | `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
 | `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
-| `extract/bam-subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
+| `reads/subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
 
 An equivalent job reports `status: "equivalent"`, `removable: true`, the
 source, output and index identities, and `records` and `flag_counts` (counts

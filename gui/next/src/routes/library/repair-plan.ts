@@ -5,8 +5,8 @@ import { text } from "../../strings.ts";
 import { fileIssue, referenceIssue } from "./model.ts";
 
 const indexRecipes = {
-  BAM: { op: "bam/index", creates: "next.library.repair.bam", coordinate: true },
-  CRAM: { op: "bam/index", creates: "next.library.repair.cram", coordinate: true },
+  BAM: { op: "reads/index", creates: "next.library.repair.bam", coordinate: true },
+  CRAM: { op: "reads/index", creates: "next.library.repair.cram", coordinate: true },
   VCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
   gVCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
 } as const;
