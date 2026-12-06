@@ -1,6 +1,7 @@
 import type { TerminalEntry } from "../../../shared/types.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { errorMessage, formatLabel } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminalOutput, findTerminalEntry } from "./terminal-output.js";
@@ -28,6 +29,8 @@ export function renderStopJob(job: TerminalEntry | undefined): string {
 }
 
 export function requestStopJob(id: string) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) return;
     const job = findTerminalEntry(id);
     const run = stoppableRun(job);
     if (!job || !run || state.pendingConfirmation) return;
@@ -42,8 +45,8 @@ export function requestStopJob(id: string) {
         confirmButtonTitle: state.labels.jobsStopConfirmLabel ?? "Stop job",
         input: "",
         onConfirm: async () => {
-            // The job may have finished while the confirmation was open.
-            if (job.kind !== "command" || runningJobControls.get(id) !== run || run.controller.signal.aborted || run.stopRequested) return;
+            // The job may have finished or switched bundles while the confirmation was open.
+            if (!isBundleTokenCurrent(bundle) || job.kind !== "command" || runningJobControls.get(id) !== run || run.controller.signal.aborted || run.stopRequested) return;
             run.stopRequested = true;
             // If it just left the queue, wait for the stop endpoint rather than dropping the stream.
             await sendStop(job, run);

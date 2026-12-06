@@ -2,23 +2,32 @@ import type { PathPickResponse } from "../../../shared/types.js";
 import { api } from "./api.js";
 import { desktopText } from "./desktop-text.js";
 import { errorMessage } from "./model.js";
+import { captureBundleToken, isBundleSwitching, isBundleTokenCurrent } from "./operations-state.js";
 import { pathPickerDefaultPath, type PathPickerSpec } from "./path-picker-defaults.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
 
 export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknown) {
+    const kind = pathPickerKind(spec);
+    const isBundlePicker = kind === "bundle";
+    const bundle = captureBundleToken();
+    const canProceed = () => (isBundlePicker ? !isBundleSwitching() : isBundleTokenCurrent(bundle));
+    if (!canProceed()) {
+        return null;
+    }
     try {
         const result = await api<PathPickResponse>("/api/path/pick", {
             method: "POST",
+            bundleGeneration: isBundlePicker ? null : bundle.bundleGeneration,
             body: {
-                kind: pathPickerKind(spec),
+                kind,
                 title: pathPickerTitle(spec),
                 defaultPath: pathPickerDefaultPath(spec, currentValue, state),
                 ...(spec?.multiple ? { multiple: true } : {}),
             },
         });
-        if (result.cancelled) {
+        if (!canProceed() || result.cancelled) {
             return null;
         }
         if (Array.isArray(result.paths) && result.paths.length > 0) {
@@ -27,8 +36,10 @@ export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknow
         return result.path ?? null;
     }
     catch (error) {
-        appendTerminal("error", pathPickerTitle(spec), errorMessage(error));
-        scheduleRender();
+        if (canProceed()) {
+            appendTerminal("error", pathPickerTitle(spec), errorMessage(error));
+            scheduleRender();
+        }
         return null;
     }
 }

@@ -1,3 +1,4 @@
+import { matchesKeywordQuery, sortTableRows, type SortColumn, type TableSort } from "../../components/table-sort.ts";
 import { validDepth } from "../../coverage/model.ts";
 import { active, type Job, type Progress } from "../../jobs/api.ts";
 import { jobTitle } from "../../jobs/details.ts";
@@ -20,6 +21,7 @@ import type { QuickFix } from "./repair-plan.ts";
 
 export type LibraryFilter = "all" | "attention" | "running";
 export type LibraryView = "people" | "files";
+export type PersonSortColumn = "person" | "files" | "build" | "coverage" | "state";
 export type SummaryTone = "ready" | "being_made" | "needs_fix" | "failed" | "neutral";
 
 const fileKindOrder = ["CRAM", "BAM", "VCF", "gVCF", "BCF", "FASTQ", "MICROARRAY"] as const;
@@ -31,6 +33,15 @@ function canonicalFileKind(tag: string) {
   if (upper === "UNKNOWN") return "UNKNOWN";
   if (upper === "CRAM" || upper === "BAM" || upper === "VCF" || upper === "BCF" || upper === "FASTQ") return upper;
   return tag.trim() || upper;
+}
+
+export function countListedFiles(files: readonly GenomeFile[]) {
+  const copies = copyIds([...files]);
+  let total = 0;
+  for (const file of files) {
+    if (!copies.has(file.id)) total += 1;
+  }
+  return total;
 }
 
 export function summarizeFileTypes(files: readonly GenomeFile[]) {
@@ -100,18 +111,30 @@ function coverageTier(file: GenomeFile) {
   return 4;
 }
 
-export function summarizeCoverage(files: readonly GenomeFile[]) {
+function primaryCoverageFile(files: readonly GenomeFile[]) {
   const candidates = files
     .filter((file) => file.status !== "being_made" && file.status !== "online_only" && numericDepth(file) !== undefined)
     .sort((a, b) => coverageTier(a) - coverageTier(b) || (numericDepth(b) ?? 0) - (numericDepth(a) ?? 0));
-  return candidates[0] ? coverageDepth(candidates[0]) : undefined;
+  return candidates[0];
+}
+
+export function summarizeCoverage(files: readonly GenomeFile[]) {
+  const chosen = primaryCoverageFile(files);
+  return chosen ? coverageDepth(chosen) : undefined;
+}
+
+export function summarizeCoverageDepth(files: readonly GenomeFile[]) {
+  const chosen = primaryCoverageFile(files);
+  return chosen ? numericDepth(chosen) : undefined;
 }
 
 export interface PersonSummary {
   person: Person;
+  fileCount: number;
   fileSummary: string;
   builds: string[];
   coverage?: string;
+  coverageDepth?: number;
   work?: Job;
   attentionJob?: Job;
   running: boolean;
@@ -222,9 +245,12 @@ function jobSearchTokens(person: Person, job: Job) {
 }
 
 export function summarizePerson(person: Person, context: PersonSummaryContext): PersonSummary {
+  const fileCount = countListedFiles(person.files);
   const fileSummary = summarizeFileTypes(person.files);
   const builds = summarizeBuilds(person.files);
-  const coverage = summarizeCoverage(person.files);
+  const coverageFile = primaryCoverageFile(person.files);
+  const coverage = coverageFile ? coverageDepth(coverageFile) : undefined;
+  const coverageNumeric = coverageFile ? numericDepth(coverageFile) : undefined;
   const work = resolveWork(person, context);
   const attentionJob = resolveAttentionJob(person, context);
   const runningPaths = context.activePaths ?? activeInputPaths(context.jobs.values());
@@ -257,9 +283,11 @@ export function summarizePerson(person: Person, context: PersonSummaryContext): 
 
   return {
     person,
+    fileCount,
     fileSummary,
     builds,
     coverage,
+    coverageDepth: coverageNumeric,
     work,
     attentionJob,
     running,
@@ -273,16 +301,37 @@ export function summarizePerson(person: Person, context: PersonSummaryContext): 
   };
 }
 
-function matchesQuery(haystack: string, query: string) {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return terms.every((term) => haystack.includes(term));
+const personSortColumns: readonly SortColumn<PersonSummary, PersonSortColumn>[] = [
+  { id: "person", label: "person", value: (row) => row.person.name },
+  {
+    id: "files",
+    label: "files",
+    value: (row) => (row.fileCount > 0 ? row.fileCount : null),
+    tieBreak: (row) => row.person.name,
+  },
+  {
+    id: "build",
+    label: "build",
+    value: (row) => (row.builds.length ? row.builds.join(" · ") : null),
+    tieBreak: (row) => row.person.name,
+  },
+  { id: "coverage", label: "coverage", value: (row) => row.coverageDepth ?? null, tieBreak: (row) => row.person.name },
+  { id: "state", label: "state", value: (row) => row.statusLabel, tieBreak: (row) => row.person.name },
+];
+
+export function sortPersonSummaries(
+  rows: readonly PersonSummary[],
+  sort: TableSort<PersonSortColumn> | null,
+  locale?: string
+): PersonSummary[] {
+  return sortTableRows(rows, personSortColumns, sort, locale);
 }
 
 export function filterPersonSummaries(rows: readonly PersonSummary[], filter: LibraryFilter, query: string) {
   return rows.filter((row) => {
     if (filter === "attention" && !row.needsAttention) return false;
     if (filter === "running" && !row.running) return false;
-    return matchesQuery(row.searchText, query);
+    return matchesKeywordQuery([row.searchText], query);
   });
 }
 
@@ -311,8 +360,7 @@ export function filterLibraryFiles(
   return files.filter((file) => {
     if (filter === "attention" && !fileIssue(file)) return false;
     if (filter === "running" && !fileIsRunning(file, jobs, paths)) return false;
-    const haystack = [ownerText, ...fileSearchTokens(file)].filter(Boolean).join(" ").toLocaleLowerCase();
-    return matchesQuery(haystack, query);
+    return matchesKeywordQuery([ownerText, ...fileSearchTokens(file)], query);
   });
 }
 
@@ -343,10 +391,8 @@ export function filterLibraryFileGroups(
         : groupJob.status === "queued"
           ? text.queued
           : text.running;
-    const haystack = [ownerText, jobStatus, ...jobSearchTokens(summary.person, groupJob)]
-      .filter(Boolean)
-      .join(" ")
-      .toLocaleLowerCase();
-    return matchesQuery(haystack, query) ? [{ summary, files: [] }] : [];
+    return matchesKeywordQuery([ownerText, jobStatus, ...jobSearchTokens(summary.person, groupJob)], query)
+      ? [{ summary, files: [] }]
+      : [];
   });
 }
