@@ -51,9 +51,19 @@ export function renderUpdatePopover() {
         </header>${versionList}
         ${renderUpdateProgress()}
         ${message ? `<p class="update-message">${escapeHTML(message)}</p>` : ""}
-        ${renderUpdateAction()}
+        ${renderUpdateActions()}
       </section>
     `;
+}
+
+function renderUpdateActions() {
+    const primary = renderUpdateAction();
+    if (!primary) return "";
+    // Until it is downloading or installing, the update can wait: first-time setup carries on in this version.
+    const later = ["available", "downloaded", "error"].includes(state.update.status)
+        ? `<button type="button" class="secondary-button" data-update-later>${escapeHTML(desktopText("update.notNow"))}</button>`
+        : "";
+    return `<div class="update-actions">${later}${primary}</div>`;
 }
 
 function renderUpdateProgress() {

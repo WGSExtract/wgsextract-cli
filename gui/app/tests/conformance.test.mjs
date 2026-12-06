@@ -163,7 +163,7 @@ test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report
   assert.equal(shown(true, {}), "report-issue --print --last-failed --description Crashed");
 });
 
-test("#1138: CLI bug reports are disabled with a setup-log explanation until setup succeeds", async (t) => {
+test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setup's own Report a Problem", async (t) => {
   const copy = await exampleBundleCopy(t);
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
@@ -181,8 +181,8 @@ test("#1138: CLI bug reports are disabled with a setup-log explanation until set
         if (status === "ok" || status === "warning") {
           assert.equal(reason, undefined);
         } else {
-          assert.match(reason, /Finish setup/);
-          assert.match(reason, /copy the setup output/);
+          assert.match(reason, /needs the WGS Extract CLI, which setup installs/);
+          assert.match(reason, /use Report a Problem in the Setup section/);
         }
       }
     }

@@ -355,7 +355,6 @@
           "id": "microarray-generate",
           "role": "primary",
           "title": "actions.microarray.microarray-formats.microarray-generate.title",
-          "advancedTitle": "actions.microarray.microarray-formats.microarray-generate.advancedTitle",
           "tooltip": "actions.microarray.microarray-formats.microarray-generate.tooltip",
           "disabledTooltip": "actions.microarray.microarray-formats.microarray-generate.disabledTooltip",
           "disabledWhen": [

@@ -3,10 +3,14 @@ import { effectiveNetworkMode, networkAllowed } from "../../../../shared/network
 import type { LooseRecord, RunProcess } from "../../../../shared/types.js";
 import { isBootstrapLibrary } from "../cli-network-policy.js";
 import { HttpError } from "../errors.js";
+import { json } from "../http.js";
 import { streamNDJSON } from "../ndjson.js";
 import { acceptNetworkConsentForSetup, readNetworkSettings } from "../network-settings.js";
 import { wrapEmitWithEventLog } from "../setup-event-log.js";
+import { reportEnvironment, setupProblemReportURL } from "../setup-problem-report.js";
 import { runSetup, runUninstall } from "../setup-runner.js";
+import { openSystemBrowser } from "../system-browser.js";
+import { requireViewerLoopback } from "../viewer-files.js";
 import { preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { readBody } from "./json.js";
@@ -18,6 +22,22 @@ export function setupRoutes(context: RequestHandlerContext): PostRoutes {
     return {
         "/api/setup/stream": (request, response) => handleStepStream(request, response, context, runSetup),
         "/api/uninstall/stream": (request, response) => handleStepStream(request, response, context, runUninstall),
+        "/api/setup/report-problem": async (request, response) => {
+            requireViewerLoopback(request);
+            const body = await readBody(request, context);
+            const manifest = context.manifest;
+            const url = setupProblemReportURL(manifest.setup?.problemReport, {
+                title: String(body.title ?? ""),
+                details: String(body.details ?? ""),
+            }, {
+                ...reportEnvironment(),
+                appVersion: context.appVersion,
+                bundleVersion: typeof manifest.version === "string" ? manifest.version : undefined,
+            });
+            if (!url) throw new HttpError(404, "This app has no place to report setup problems.");
+            await (context.openBrowser ?? openSystemBrowser)(new URL(url));
+            json(response, { ok: true });
+        },
     };
 }
 

@@ -135,7 +135,7 @@ if /I "%WGSE_NATIVE_ARCH%"=="ARM64" (
     echo ERROR: Native Windows ARM64 ^(win-arm64^) is not yet qualified.
     echo Do not use Prism, ARM64EC, WSL or x86 containers as a substitute.
     echo Track native toolchain qualification in issue #236.
-    exit /b 1
+    goto fail
 )
 if /I "%WGSE_SCOPE%"=="machine" call :machine_paths
 if errorlevel 1 exit /b 1
@@ -161,10 +161,10 @@ if "%DRY_RUN%"=="1" (
 
 if /I "%WGSE_SCOPE%"=="machine" (
     powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_machine_install.ps1" -Action Prepare -Source "!SCRIPT_DIR:~0,-1!" -InstallDir "!WGSE_MACHINE_CLI!" -DataRoot "!WGSE_MACHINE_DATA!"
-    if errorlevel 1 exit /b 1
+    if errorlevel 1 goto fail
     rem Carry on in the program folder: everything below installs there.
     set "SCRIPT_DIR=!WGSE_MACHINE_CLI!\"
-    cd /d "!WGSE_MACHINE_CLI!" || exit /b 1
+    cd /d "!WGSE_MACHINE_CLI!" || goto fail
 )
 if exist "%SCRIPT_DIR%.wgse-bootstrap" goto bootstrap_required
 if exist "%SCRIPT_DIR%pixi.toml" goto bootstrap_done
@@ -182,7 +182,7 @@ if "%SKIP_PIXI_BOOTSTRAP%"=="1" set "BOOTSTRAP_PREREQ_ARGS=-SkipPixiInstall"
 if /I "%WGSE_SCOPE%"=="machine" set "BOOTSTRAP_PREREQ_ARGS=!BOOTSTRAP_PREREQ_ARGS! -MachineScope"
 if exist "!SCRIPT_DIR!scripts\windows_install_layout.ps1" (
     powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action Record
-    if errorlevel 1 exit /b 1
+    if errorlevel 1 goto fail
     echo Ensuring Pixi is installed...
     powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\bootstrap_windows_prereqs.ps1" -PlainErrors -RecordInstallerLayout !BOOTSTRAP_PREREQ_ARGS!
 ) else (
@@ -200,7 +200,7 @@ where pixi >nul 2>nul
 if errorlevel 1 (
     echo ERROR: Pixi was not found on PATH.
     echo Install Pixi from https://pixi.sh and restart this terminal before rerunning.
-    exit /b 1
+    goto fail
 )
 
 if not exist "%PIXI_CACHE_DIR%" mkdir "%PIXI_CACHE_DIR%"
@@ -219,13 +219,13 @@ if "%SKIP_PIXI_INSTALL%"=="0" (
     echo Installing the WGS Extract CLI and native GATK Pixi environments...
     if exist "!SCRIPT_DIR!scripts\windows_pixi_install.ps1" (
         powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_pixi_install.ps1"
-        if errorlevel 1 exit /b 1
+        if errorlevel 1 goto fail
     ) else (
         rem A standalone launcher can bootstrap an older release without the retry helper.
         pixi install --locked
-        if errorlevel 1 exit /b 1
+        if errorlevel 1 goto fail
         pixi install --locked -e gatk
-        if errorlevel 1 exit /b 1
+        if errorlevel 1 goto fail
     )
 ) else (
     echo Skipping Pixi install.
@@ -237,24 +237,24 @@ if /I "%WGSE_SCOPE%"=="machine" (
     set "WGSE_LONG_PATHS_ARG="
     if "%ENABLE_LONG_PATHS%"=="1" set "WGSE_LONG_PATHS_ARG=-EnableLongPaths"
     powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_machine_install.ps1" -Action Finalize -InstallDir "!WGSE_MACHINE_CLI!" -DataRoot "!WGSE_MACHINE_DATA!" -PixiExe "!PIXI_HOME!\bin\pixi.exe" !WGSE_LONG_PATHS_ARG!
-    if errorlevel 1 exit /b 1
+    if errorlevel 1 goto fail
     rem Users can't write the program folder: compile Python's cache now.
     if "%SKIP_PIXI_INSTALL%"=="0" (
         pixi run --no-install --frozen python -m compileall -q "!WGSE_MACHINE_CLI!\src"
-        if errorlevel 1 exit /b 1
+        if errorlevel 1 goto fail
     )
 )
 
 if "%SKIP_CHECKS%"=="0" (
     echo Checking the installed tools...
     if not exist "%SCRIPT_DIR%tmp" mkdir "%SCRIPT_DIR%tmp"
-    if errorlevel 1 exit /b 1
+    if errorlevel 1 goto fail
     type nul > "%SCRIPT_DIR%tmp\.managed-help-cache"
-    if errorlevel 1 exit /b 1
+    if errorlevel 1 goto fail
     pixi run wgsextract help --all --json >nul
-    if errorlevel 1 exit /b 1
+    if errorlevel 1 goto fail
     pixi run wgsextract deps check
-    if errorlevel 1 exit /b 1
+    if errorlevel 1 goto fail
 ) else (
     echo Skipping final tool checks.
 )
@@ -275,7 +275,7 @@ set "WGSE_PROGRAM_FILES=%ProgramW6432%"
 if not defined WGSE_PROGRAM_FILES set "WGSE_PROGRAM_FILES=%ProgramFiles%"
 if not defined ProgramData (
     echo ERROR: ProgramData is not set.
-    exit /b 1
+    goto fail
 )
 set "WGSE_MACHINE_CLI=%WGSE_PROGRAM_FILES%\WGSExtract\CLI"
 set "WGSE_MACHINE_DATA=%ProgramData%\WGSExtract"
@@ -283,6 +283,12 @@ set "PIXI_HOME=%WGSE_PROGRAM_FILES%\WGSExtract\pixi"
 set "PIXI_CACHE_DIR=%WGSE_MACHINE_DATA%\pixi\cache"
 set "PIXI_PROJECT_ENVIRONMENT_DIR=%WGSE_MACHINE_DATA%\pixi\envs"
 exit /b 0
+
+:fail
+rem Started as "cmd /c install_windows.bat" (as PowerShell and CI start it), an
+rem "exit /b 1" inside a ( ) block ends with exit code 0 when more commands
+rem follow it in that block. Failures inside blocks come here instead.
+exit /b 1
 
 :bootstrap_source
 set "WGSE_REPO_URL=!WGSEXTRACT_REPO_URL!"

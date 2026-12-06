@@ -15,6 +15,11 @@
   "terminalTextDirection": "ltr",
   "setup": {
     "initialInstallSizeGB": 6,
+    // Report a Problem needs the CLI, which setup installs; this works before it (.github/ISSUE_TEMPLATE/bug_report.yml).
+    "problemReport": {
+      "url": "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml&labels=bug",
+      "field": "diagnostics"
+    },
     "steps": [
       {
         "id": "xcode-command-line-tools",

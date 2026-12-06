@@ -262,7 +262,15 @@ export interface SetupStep {
 
 export interface SetupSpec {
     steps?: SetupStep[];
+    /** Where to report a setup that failed or never ran; the app offers it before setup has installed anything. */
+    problemReport?: ProblemReportSpec;
     [key: string]: unknown;
+}
+
+/** A GitHub new-issue link the app fills in: `title`, and the report in `field` (an issue form's field id, or `body`). */
+export interface ProblemReportSpec {
+    url: string;
+    field?: string;
 }
 
 export interface BundleManifest {

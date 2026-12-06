@@ -82,9 +82,9 @@
 "pages.extract.summary" = "BAM et CRAM sont des fichiers compressés contenant des séquences d’ADN alignées sur un génome de référence. Utilisez cette page pour les extraire ou les transformer : trier, indexer ou convertir, prendre l’ADN mitochondrial, les lectures du chromosome Y ou non alignées, des sous-ensembles aléatoires ou des régions personnalisées, réaligner sur une autre référence ou appeler des variants."  # i18n-source-hash:dde3b52d
 "pages.dna-test-files.title" = "Générer des fichiers de puces à ADN"  # i18n-source-hash:b6f1bc04
 "sidebar.groups.tasks" = "Tâches"  # i18n-source-hash:090ec5f5
-"pages.dna-test-files.summary" = "Créez des fichiers pour des sites de tests ADN comme GEDmatch, MyHeritage et FamilyTreeDNA. Choisissez un fichier BAM, CRAM ou VCF."  # i18n-source-hash:e7cb8427
+"pages.dna-test-files.summary" = "Créez des fichiers pour des sites d’analyse de génotype comme Gene Inspector, Genvue, PatientUser, Genomelink, DNAGenics et GEDmatch. Choisissez un fichier BAM, CRAM ou gVCF. Les références à des entreprises ou services tiers sont fournies à titre d’information uniquement et ne constituent ni une approbation ni une recommandation."  # i18n-source-hash:9bbb4ca4
 "sections.extract.dna-test-files-link.title" = "Générer des fichiers de puces à ADN à partir de BAM, CRAM ou VCF"  # i18n-source-hash:ba7dd778
-"sections.dna-test-files.raw-tools-link.title" = "Vous avez déjà un fichier RAW de test ADN ? Ouvrir les outils RAW"  # i18n-source-hash:f596dfb4
+"sections.dna-test-files.raw-tools-link.title" = "Vous avez déjà un fichier RAW de puce à ADN ? Ouvrir les outils RAW"  # i18n-source-hash:bed7ca62
 "pages.yfull.title" = "yFull"  # i18n-ignore
 "pages.yfull.summary" = "Créer le BAM du chromosome Y et de l’ADN mitochondrial sur T2T CHM13 que demande yFull, à partir de n’importe quel BAM ou CRAM."  # i18n-source-hash:76ba4679
 "sections.yfull.yfull-bam.title" = "BAM T2T Y et MT seulement pour yFull"  # i18n-source-hash:d556426f
@@ -139,8 +139,7 @@
 "options.microarray.microarray-formats.microarray_formats.aadr-1240k.title" = "AADR 1240K"  # i18n-ignore i18n-source-hash:9ab152e9
 "options.microarray.microarray-formats.microarray_formats.human-origins-v1.title" = "Human Origins v1"  # i18n-ignore i18n-source-hash:ae8f0ce5
 "options.microarray.microarray-formats.microarray_formats.reich-combined.title" = "Reich Combined"  # i18n-ignore i18n-source-hash:8e60210a
-"actions.microarray.microarray-formats.microarray-generate.title" = "Créer des fichiers pour les sites de tests ADN (GEDmatch, MyHeritage, FTDNA…)"  # i18n-source-hash:68e170b4
-"actions.microarray.microarray-formats.microarray-generate.advancedTitle" = "Générer les formats cibles de puces"  # i18n-source-hash:90fd5cda
+"actions.microarray.microarray-formats.microarray-generate.title" = "Générer"  # i18n-source-hash:fc45f9b7
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simuler des fichiers microarray grand public à partir de données WGS pour des formats tels que 23andMe, AncestryDNA et FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Sélectionnez le fichier de données BAM ou CRAM, pas son index .bai ou .crai."  # i18n-source-hash:2d5c2c4d
 "sections.ancestry.haplogroup-analysis.title" = "Analyse des haplogroupes"  # i18n-source-hash:0c5dd003
@@ -1454,7 +1453,7 @@
 "actions.tools.tool-management.tool-unavailable.title" = "Non disponible"  # i18n-source-hash:d1a17af1
 "actions.tools.tool-management.tool-unavailable.tooltip" = "Cet outil n’est pas disponible sur cet ordinateur."  # i18n-source-hash:611cdb46
 "prerequisites.kinds.tool" = "%{name} (outil optionnel)"  # i18n-source-hash:c1846e26
-"actions.settings.report-issue.setup-required" = "Terminez la configuration avant de créer un rapport de bogue CLI. En cas d’échec de la configuration, copiez sa sortie dans un ticket GitHub."  # i18n-source-hash:c52b8084
+"actions.settings.report-issue.setup-required" = "Ce rapport nécessite la CLI WGS Extract, installée par la configuration. Tant que la configuration n’est pas terminée, utilisez « Signaler un problème » dans la section Configuration."  # i18n-source-hash:c2c8baf9
 "pages.fastq.header" = "FASTQ : Analyse & rapports"  # i18n-source-hash:68e08863
 "sections.info-bam.coverage.title" = "Étendue de la couverture"  # i18n-source-hash:7f4fadbb
 "pages.info-bam.header" = "BAM / CRAM : Analyse & rapports"  # i18n-source-hash:545b3484
@@ -1533,7 +1532,7 @@
 "options.dfasta.source.gvcf.title" = "gVCF"  # i18n-ignore
 "controls.dfasta.vcf_path.label" = "gVCF"  # i18n-ignore
 "controls.dfasta.vcf_path.tooltip" = "Le gVCF (.g.vcf.gz) à convertir. Un VCF de variants seuls marque tous les autres sites comme la référence."  # i18n-source-hash:1b531e98
-"sections.cli.dfna-generate.subtitle" = "Convertir le BAM/CRAM ou le gVCF en FASTA consensus diploïde conservant les coordonnées (.dfna.gz), avec les codes diploïdes IUPAC, les codes BDHV de délétion hétérozygote et des contigs d'insertion en fin de fichier. Pour un BAM/CRAM, son gVCF est d'abord appelé (bcftools.g.vcf.gz, conservé dans le dossier de sortie) ; un génome entier prend des heures, indiquez une région pour essayer un chromosome. Reconvertissez un .dfna en gVCF dans RAW : Extraire & transformer."  # i18n-source-hash:634fe3c1
+"sections.cli.dfna-generate.subtitle" = "Convertir le BAM/CRAM ou le gVCF en FASTA consensus diploïde conservant les coordonnées (.dfna.gz), avec les codes diploïdes IUPAC, les codes BDHV de délétion hétérozygote et des contigs d'insertion en fin de fichier. Pour un BAM/CRAM, son gVCF est d'abord généré (.g.vcf.gz) et conservé dans le dossier de sortie. Traiter le génome entier prend des heures ; en mode avancé, vous pouvez indiquer une région pour essayer d'abord un chromosome. Pour reconvertir un .dfna en gVCF, voir la page RAW : Extraire & transformer."  # i18n-source-hash:f854af87
 "actions.cli.generate-dfna.title" = "Générer le FASTA diploïde (.dfna.gz)"  # i18n-source-hash:5c8f1e28
 "actions.cli.generate-dfna.tooltip" = "Convertir le BAM/CRAM ou le gVCF sélectionné en FASTA consensus diploïde conservant les coordonnées (.dfna.gz + .fai/.gzi). Pour un BAM/CRAM, son gVCF est d'abord appelé et conservé à côté."  # i18n-source-hash:0f4149c0
 "actions.cli.generate-dfna.disabledTooltip" = "Choisissez le BAM/CRAM ou le gVCF lui-même, pas son index."  # i18n-source-hash:669855bc
