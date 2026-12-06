@@ -183,6 +183,55 @@ def test_1636_sigterm_stops_worker_and_leaves_stage_retryable(
     assert _driver(root, "    run.stage('benchmark', ['true'])\n").returncode == 0
 
 
+def test_2142_sigterm_before_wait_stops_worker_without_waiting_for_exit(
+    tmp_path: Path, coord: Path
+) -> None:
+    root = tmp_path / "run"
+    ready = tmp_path / "ready"
+    interrupted = _driver(
+        root,
+        """\
+    import subprocess, time
+    ready = Path(sys.argv[2])
+    buf1 = b'a' * 16_000_000
+    buf2 = b'a' * 16_000_000
+    real_popen = subprocess.Popen
+    def delayed_return_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        subprocess.Popen = real_popen
+        deadline = time.monotonic() + 2.0
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        # Hold straight-line non-CALL bytecode across the child's SIGTERM so the
+        # signal arrives after Popen's child exec and before LongRun starts waiting.
+        _ = (buf1 * 4) == (buf2 * 4)
+        return proc
+    subprocess.Popen = delayed_return_popen
+    try:
+        run.stage(
+            'benchmark',
+            [
+                '/bin/bash',
+                '-c',
+                'echo "$$"; echo ready > "$1"; sleep 0.01; kill -TERM "$PPID"; exec sleep 30',
+                '_',
+                str(ready),
+            ],
+        )
+    finally:
+        subprocess.Popen = real_popen
+""",
+        str(ready),
+    )
+    assert interrupted.returncode == 143
+    assert not (root / "benchmark" / "PASS").exists()
+    lines = (root / "benchmark" / "stage.log").read_text(encoding="utf-8").splitlines()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(lines[-1]), 0)
+    assert "step=benchmark exit=143" in coord.read_text(encoding="utf-8")
+    assert _driver(root, "    run.stage('benchmark', ['true'])\n").returncode == 0
+
+
 @pytest.mark.parametrize(
     ("end_leader", "status"), [("kill -KILL $$", 137), ("exit 7", 7)]
 )
