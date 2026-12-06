@@ -179,6 +179,8 @@ external locations or replace config values.
 | `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
 | `POST /v1/jobs/analysis-batch` | Queue up to 128 offline jobs before any of the batch starts. Use a shared `op` for Library analyses or an `op` in each job for a mixed batch. Returns `{"ids": [...]}` in request order. |
 | `GET /v1/job-history` | Saved job count and bytes, and the server's effective `min_jobs` and `max_bytes` |
+| `DELETE /v1/job-history/{id}` | Loopback only. Remove one finished job record and log from history without deleting output files (`409 job_active` if queued or running) |
+| `POST /v1/job-history/remove` | Loopback only. Remove selected (`{"ids": [...]}`) or all (`{"all_finished": true}`) finished job records and logs without deleting output files |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish. On loopback, `X-WGSE-Job-Invocation: 1` includes the recorded CLI equivalent when available. |
 | `GET /v1/jobs/{id}/coverage` | Loopback only. Coverage statistics from the job receipt and depth bands from its verified TSV, when available. |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
@@ -1054,6 +1056,12 @@ the logical file sizes of their records, worker logs and the SQLite summary
 index. It excludes active jobs and their growing logs, caches and user
 outputs. This is a soft budget: history may remain over it if only protected
 data remains. Changes to `config.toml` apply at the next server start.
+To remove finished history entries explicitly on loopback, send
+`DELETE /v1/job-history/{id}` or `POST /v1/job-history/remove` with
+`{"ids": [...]}` or `{"all_finished": true}`. Both refuse active (`queued` or
+`running`) jobs on explicit IDs (`409 job_active`), are disabled on
+non-loopback listeners (`403 job_history_local_only`), and never delete output
+files on disk.
 MCP has separate, temporary session history and does not use this policy.
 
 ### Working copies

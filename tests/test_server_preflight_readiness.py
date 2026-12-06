@@ -235,25 +235,29 @@ def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
     endpoint = "/library?include_unlisted=1"
     with _serve(tmp_path, [folder]) as client:
         _, library = client.request("GET", endpoint)
-        [file] = library["people"][0]["files"]
-        assert "quick_compress" not in file["readiness"]
-        assert "isn't sorted by position" in file["readiness"]["index_blocker"]
-        status, response = client.request(
-            "POST",
-            "/estimate",
+        readiness = library["people"][0]["files"][0]["readiness"]
+        assert "quick_compress" not in readiness
+        assert readiness["coordinate_sorted"] is False and readiness["quick_sort"]
+        assert readiness["repairs"] == [
             {
-                "op": "vcf/bgzf",
+                "op": "vcf/sort",
+                "path": str(source),
                 "params": {"input": str(source), "new_copy": True},
-            },
-        )
+            }
+        ]
+        bgzf_req = {
+            "op": "vcf/bgzf",
+            "params": {"input": str(source), "new_copy": True},
+        }
+        status, response = client.request("POST", "/estimate", bgzf_req)
         assert status == 400
         assert "isn't sorted by position" in response["error"]["message"]
         assert not source.with_suffix(".vcf.gz").exists()
 
         source.write_text(_SIMPLE_VCF, encoding="utf-8")
         _, library = client.request("GET", endpoint)
-        [file] = library["people"][0]["files"]
-        assert file["readiness"]["quick_compress"]
+        readiness = library["people"][0]["files"][0]["readiness"]
+        assert readiness["quick_compress"] and "quick_sort" not in readiness
 
 
 @needs_tools("samtools")

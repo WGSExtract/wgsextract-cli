@@ -110,6 +110,7 @@ from .vcf_specs.files import VcfIndexParams as VcfIndexParams
 from .vcf_specs.files import VcfInfoParams as VcfInfoParams
 from .vcf_specs.files import VcfMergeParams as VcfMergeParams
 from .vcf_specs.files import VcfPrepareParams as VcfPrepareParams
+from .vcf_specs.files import VcfSortParams as VcfSortParams
 from .vcf_specs.files import VcfTableParams as VcfTableParams
 from .vcf_specs.files import VcfToFastaParams as VcfToFastaParams
 from .vcf_specs.files import VcfTrioParams as VcfTrioParams
@@ -432,6 +433,7 @@ __all__ = [
     "VcfIndexParams",
     "VcfUnindexParams",
     "VcfBgzfParams",
+    "VcfSortParams",
     "VcfGvcfToVcfParams",
     "VcfMergeParams",
     "VcfTableParams",
@@ -454,6 +456,7 @@ __all__ = [
     "index",
     "unindex",
     "bgzf",
+    "sort",
     "gvcf_to_vcf",
     "merge",
     "pharmgkb",
@@ -679,6 +682,20 @@ def bgzf(
     from wgsextract_cli.commands.vcf.index_files import run_vcf_bgzf
 
     return execute(params, run_vcf_bgzf, progress=progress, cancel=cancel, check=check)
+
+
+def sort(
+    params: VcfSortParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Coordinate-sort the VCF into BGZF (role ``sorted_vcf``, with its
+    ``records``) and index it (``sorted_vcf_index``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_sort
+
+    return execute(params, run_vcf_sort, progress=progress, cancel=cancel, check=check)
 
 
 def gvcf_to_vcf(

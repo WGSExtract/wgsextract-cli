@@ -98,6 +98,9 @@ from ..vcf import (
     VcfSnpParams as VcfSnpParams,
 )
 from ..vcf import (
+    VcfSortParams as VcfSortParams,
+)
+from ..vcf import (
     VcfSpliceaiParams as VcfSpliceaiParams,
 )
 from ..vcf import (

@@ -462,7 +462,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.sort-index");
     },
-    ops: ["bam/sort", "bam/index", "bam/unsort", "bam/unindex", "vcf/index", "vcf/bgzf", "ref/index"],
+    ops: ["bam/sort", "bam/index", "bam/unsort", "bam/unindex", "vcf/sort", "vcf/index", "vcf/bgzf", "ref/index"],
     group: "Files",
   },
   {
@@ -709,6 +709,9 @@ export const operationLabels: Record<string, string> = {
   },
   get "bam/unindex"() {
     return message("next.data.catalog.remove-alignment-index");
+  },
+  get "vcf/sort"() {
+    return message("next.data.catalog.sort-vcf");
   },
   get "vcf/index"() {
     return message("next.data.catalog.index-vcf-or-bcf");

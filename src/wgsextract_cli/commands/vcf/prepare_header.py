@@ -161,7 +161,11 @@ class HeaderPlan:
 
 
 def plan_header(
-    header: str, scan: Scan, ref_lengths: Mapping[str, int] | None
+    header: str,
+    scan: Scan,
+    ref_lengths: Mapping[str, int] | None,
+    *,
+    declared_by: str = "vcf prepare",
 ) -> HeaderPlan:
     """The prepared VCF's header. The contig lines keep the input's names so
     that ``bcftools annotate --rename-chrs`` renames records and header alike."""
@@ -229,7 +233,7 @@ def plan_header(
 
     chrom = next(i for i, line in enumerate(kept) if line.startswith("#CHROM"))
     at = chrom if contig_at is None else contig_at
-    tags = _tag_lines(scan)
+    tags = _tag_lines(scan, declared_by=declared_by)
     text_lines = [*kept[:at], *lines, *kept[at:chrom], *tags, *kept[chrom:]]
     text = "\n".join(text_lines) + "\n"
     return HeaderPlan(
@@ -250,9 +254,14 @@ def plan_header(
     )
 
 
-def _tag_lines(scan: Scan) -> list[str]:
+def _tag_lines(scan: Scan, *, declared_by: str = "vcf prepare") -> list[str]:
+    description = (
+        DECLARED
+        if declared_by == "vcf prepare"
+        else f"Used by the input VCF without a header line; declared by {declared_by}"
+    )
     lines = [
-        f'##FILTER=<ID={name},Description="{DECLARED}">'
+        f'##FILTER=<ID={name},Description="{description}">'
         for name in scan.undeclared["FILTER"]
     ]
     for kind in ("INFO", "FORMAT"):
@@ -262,7 +271,7 @@ def _tag_lines(scan: Scan) -> list[str]:
             number = "1" if kind == "FORMAT" and name == "GT" else "."
             lines.append(
                 f"##{kind}=<ID={name},Number={number},Type=String,"
-                f'Description="{DECLARED}">'
+                f'Description="{description}">'
             )
     return lines
 

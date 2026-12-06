@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import logging
@@ -999,7 +1000,10 @@ def test_gitattributes_patterns_match_existing_files() -> None:
         if not stripped or stripped.startswith("#"):
             continue
         pattern = stripped.split()[0]
-        if "/" in pattern and not list(ROOT.glob(pattern)):
+        # Avoid ROOT.glob(var), which ci_test_dependencies treats as a repo-wide "**" input.
+        if "/" in pattern and not any(
+            glob.iglob(pattern, root_dir=ROOT, recursive=True)
+        ):
             unmatched.append(pattern)
     assert not unmatched, f".gitattributes patterns matched no files: {unmatched}"
 

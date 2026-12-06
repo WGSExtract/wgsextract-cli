@@ -23,7 +23,7 @@ def fixture_callers_on_windows(monkeypatch):
     verify_platform = dispatch.verify_platform_support
 
     def verify(args):
-        if args.command != "typing" or args.typing_cmd != "str":
+        if args.command != "health" or args.health_cmd != "repeats":
             verify_platform(args)
 
     # The real STR callers are unavailable; these use fixture executables.

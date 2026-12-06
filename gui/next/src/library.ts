@@ -38,6 +38,7 @@ export interface GenomeFile {
     variant_problem?: string;
     variant_check_pending?: boolean;
     quick_compress?: boolean;
+    quick_sort?: boolean;
     possible_source_names?: string[];
     coordinate_sorted?: boolean;
     catalog_reference?: "installed" | "missing" | "unindexed" | "incomplete";

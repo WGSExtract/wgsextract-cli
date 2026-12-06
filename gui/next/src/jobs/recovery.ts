@@ -3,9 +3,14 @@ import type { Job } from "./api.ts";
 export function needsPublicData(job: Job) {
   return (
     job.error?.code === "public_data_missing" ||
+    job.result?.error?.code === "public_data_missing" ||
     job.failure?.reason === "public_data" ||
     job.failure?.reason === "offline"
   );
+}
+
+export function publicDataHref(job: Pick<Job, "op" | "reference_download">) {
+  return job.op === "ref/library" || Boolean(job.reference_download) ? "#references/genomes" : "#references/data";
 }
 
 export function canReviewDownload(job: Job) {

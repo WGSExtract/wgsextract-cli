@@ -30,7 +30,7 @@ from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
 from wgsextract_cli.core.file_lock import held
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.mini_genome import status as test_genome_status
-from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
     configured_reference_library,
@@ -120,7 +120,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 and not genomes_dir.exists()
             )
         )
-        return {
+        payload: dict[str, Any] = {
             "referenceLibrary": {
                 "path": reflib,
                 "exists": available,
@@ -143,6 +143,9 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             if available
             else {"versions": []},
         }
+        if available:
+            payload["ancestry"] = _ancestry_status(reflib)
+        return payload
     datasets = resolve_mygenomes_library(params.mygenomes_library)
     input_path = fspath(params.input) if params.input else None
     annotation_vcf = fspath(params.annotation_vcf) if params.annotation_vcf else ""
@@ -191,10 +194,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "installed": somalier_resources.installed(reflib),
             "file": str(somalier_resources.folder(reflib)),
         },
-        "ancestry": {
-            "installed": ancestry_reference.installed(reflib),
-            "file": str(ancestry_reference.path(reflib)),
-        },
+        "ancestry": _ancestry_status(reflib),
         "gnomadSv": {
             f"{source}_{build}": gnomad_sv.installed(reflib, source, build)
             for source, build in gnomad_sv.CATALOGUES
@@ -236,6 +236,15 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         "ploidy": _ploidy_status(reflib),
         "mappabilityMaps": _mappability_map_status(reflib),
         "testGenome": test_genome,
+    }
+
+
+def _ancestry_status(reflib: str) -> dict[str, Any]:
+    path = ancestry_reference.path(reflib)
+    return {
+        "installed": read_scope.may_follow(path)
+        and ancestry_reference.installed(reflib),
+        "file": str(path),
     }
 
 
@@ -583,18 +592,9 @@ def _index_build_active(lock: Path) -> bool:
 def _resolve_reference_library(ref: Path | None) -> str:
     """``ref``, else config reference_library, else reference_fasta's library,
     else the default library."""
-    if ref and (library := _library_of(ref)):
-        return library
+    if ref:
+        return reference_library_of(ref)
     return configured_reference_library(settings)
-
-
-def _library_of(ref: str | os.PathLike[str]) -> str | None:
-    ref_path = str(absolute_path(fspath(ref)))
-    if Path(ref_path).is_dir():
-        return ref_path
-    if Path(ref_path).is_file():
-        return reference_library_of(ref_path)
-    return None
 
 
 def _ploidy_status(reflib: str) -> dict[str, Any]:

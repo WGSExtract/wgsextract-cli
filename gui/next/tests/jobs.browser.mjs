@@ -177,8 +177,57 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   await page.getByText("No result manifest was recorded for this job.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
   await page.getByRole("main").getByRole("link", { name: "Review reference data" }).press("Enter");
-  await page.waitForURL(/#references$/);
+  await page.waitForURL(/#references\/genomes$/);
 });
+
+test(
+  "#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    page.setDefaultTimeout(15_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const microarrayJob = {
+      id: "microarray-batch-cancelled",
+      op: "microarray",
+      status: "cancelled",
+      kind: "job",
+      created: "2026-12-06",
+      output_count: 0,
+      error: { code: "public_data_missing", message: "Cancelled because this batch needs Microarray targets." },
+    };
+    const genomeJob = {
+      id: "genome-download-cancelled",
+      op: "ref/library",
+      status: "cancelled",
+      kind: "job",
+      created: "2026-12-06",
+      output_count: 0,
+      error: { code: "public_data_missing", message: "Reference genome download requires consent." },
+    };
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+      route.fulfill({ json: { jobs: [microarrayJob, genomeJob] } })
+    );
+    await page.route("**/api/next/jobs/microarray-batch-cancelled?connect=1", (route) =>
+      route.fulfill({ json: microarrayJob })
+    );
+    await page.route("**/api/next/jobs/genome-download-cancelled?connect=1", (route) =>
+      route.fulfill({ json: genomeJob })
+    );
+
+    await page.goto(`${url}/next/#jobs/microarray-batch-cancelled`, { waitUntil: "domcontentloaded" });
+    const microarrayLink = page.getByRole("main").getByRole("link", { name: "Review reference data" });
+    await microarrayLink.waitFor();
+    assert.equal(await microarrayLink.getAttribute("href"), "#references/data");
+
+    await page.goto(`${url}/next/#jobs/genome-download-cancelled`, { waitUntil: "domcontentloaded" });
+    const genomeLink = page.getByRole("main").getByRole("link", { name: "Review reference data" });
+    await genomeLink.waitFor();
+    assert.equal(await genomeLink.getAttribute("href"), "#references/genomes");
+  }
+);
 
 test(
   "#2009: live job output pauses scrollback and exposes a bounded copy and full log",
@@ -789,7 +838,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
   assert.equal(
     await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
-    "#settings/tools"
+    "#tools/programs"
   );
   const raw = failure.getByText(/\/fixture\/pixi install/);
   assert.equal(await raw.isVisible(), false);
@@ -1735,6 +1784,166 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   await page.getByText("The server accepted the new job.").waitFor();
   assert.equal(attempts, 2);
 });
+
+test(
+  "#2203: local desktop removes single and bulk job history with output-preservation confirmation and hides controls remotely",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let remote = false;
+    const cancelRequests = [];
+    const historyRequests = [];
+    let jobs = [
+      { id: "active-run", op: "realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
+      {
+        id: "needs-you",
+        op: "bam/sort",
+        status: "failed",
+        created: "2026-12-06T05:00:00Z",
+        finished: "2026-12-06T05:01:00Z",
+        output_count: 0,
+        error: { message: "Disk full" },
+      },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `done-${i + 1}`,
+        op: i % 2 === 0 ? "bam/index" : "info/coverage-sample",
+        status: i === 2 ? "cancelled" : "succeeded",
+        created: `2026-12-06T0${i}:00:00Z`,
+        finished: `2026-12-06T0${i}:10:00Z`,
+        output_count: 1,
+        inputs: { paths: [`/fixtures/sample-${i + 1}.bam`] },
+      })),
+    ];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+    await page.route("**/api/next/jobs/active-run/events", (route) => route.fulfill({ status: 503 }));
+    await page.route(/\/api\/next\/jobs\/[^/]+$/, (route) => {
+      if (route.request().method() === "DELETE") cancelRequests.push(route.request().url());
+      return route.fulfill({ status: 409, json: { error: { code: "finished" } } });
+    });
+    await page.route(/\/v1\/job-history\/[A-Za-z0-9-]+$/, (route) => {
+      const request = route.request();
+      assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
+      if (request.method() === "DELETE") {
+        const id = request.url().split("/").at(-1);
+        historyRequests.push({ method: "DELETE", id });
+        const removed = jobs.some((job) => job.id === id) ? [id] : [];
+        jobs = jobs.filter((job) => job.id !== id);
+        return route.fulfill({ json: { removed } });
+      }
+      return route.fulfill({ status: 405, json: {} });
+    });
+    await page.route("**/v1/job-history/remove", (route) => {
+      const request = route.request();
+      assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
+      const { ids } = request.postDataJSON();
+      historyRequests.push({ method: "POST", ids });
+      const existing = new Set(jobs.map((job) => job.id));
+      const removed = ids.filter((id) => existing.has(id));
+      const removedSet = new Set(removed);
+      jobs = jobs.filter((job) => !removedSet.has(job.id));
+      return route.fulfill({ json: { removed } });
+    });
+
+    await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+    const history = page.getByRole("region", { name: "History" });
+    await history.getByRole("button", { name: "Clear finished history" }).waitFor();
+    await assertMainFits(page);
+
+    // Per-row remove: cancelling keeps the entry; confirming removes it while keeping outputs.
+    const firstRow = history.getByRole("listitem").first();
+    await firstRow.getByText("sample-6.bam", { exact: true }).waitFor();
+    await firstRow.getByRole("button", { name: /Remove .* from history/ }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText(/Saved output files on disk are kept/).waitFor();
+    assert.equal(
+      await dialog.getByRole("button", { name: "Keep history" }).evaluate((el) => el === document.activeElement),
+      true
+    );
+    await dialog.getByRole("button", { name: "Keep history" }).click();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await history.getByText("sample-6.bam", { exact: true }).count(), 1);
+    assert.deepEqual(historyRequests, []);
+
+    await firstRow.getByRole("button", { name: /Remove .* from history/ }).click();
+    await dialog.getByRole("button", { name: "Remove from history" }).click();
+    await page.getByText("Removed 1 entry from history. Saved output files were kept.").waitFor();
+    assert.equal(await history.getByText("sample-6.bam", { exact: true }).count(), 0);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await history.getByRole("button", { name: "Clear finished history" }).waitFor();
+    assert.equal(await history.getByText("sample-6.bam", { exact: true }).count(), 0);
+
+    // Select all toggles all visible rows; partial selection marks it indeterminate.
+    const selectAll = history.getByRole("checkbox", { name: "Select all" });
+    await selectAll.check();
+    await history.getByRole("button", { name: "Remove selected (5)" }).waitFor();
+    await selectAll.uncheck();
+    assert.equal(await history.getByRole("button", { name: /Remove selected/ }).count(), 0);
+
+    // Bulk checkbox selection + Remove selected.
+    const rows = history.getByRole("listitem");
+    await rows.nth(0).getByRole("checkbox").check();
+    await rows.nth(1).getByRole("checkbox").check();
+    assert.equal(await selectAll.evaluate((el) => Boolean(el.indeterminate)), true);
+    await history.getByRole("button", { name: "Remove selected (2)" }).click();
+    await dialog.getByRole("heading", { name: "Remove 2 selected jobs from history?" }).waitFor();
+    await dialog.getByText(/Saved output files on disk are kept/).waitFor();
+    await dialog.getByRole("button", { name: "Remove from history" }).click();
+    await page.getByText("Removed 2 entries from history. Saved output files were kept.").waitFor();
+    assert.equal(await history.getByRole("listitem").count(), 3);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    assert.equal(await history.getByRole("listitem").count(), 3);
+
+    // Narrow viewport check before clearing remaining history.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertMainFits(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Clear finished history keeps active and Needs you jobs intact.
+    await history.getByRole("button", { name: "Clear finished history" }).click();
+    await dialog.getByRole("heading", { name: "Clear 3 finished jobs from history?" }).waitFor();
+    await dialog
+      .getByText(/Running, queued, and Needs you jobs stay, and saved output files on disk are kept/)
+      .waitFor();
+    await dialog.getByRole("button", { name: "Clear finished history" }).click();
+    await page.getByText("Removed 3 entries from history. Saved output files were kept.").waitFor();
+    await history.getByText("No finished jobs.").waitFor();
+    await page.getByRole("region", { name: "Running", exact: true }).getByRole("article").waitFor();
+    await page.getByRole("region", { name: "Needs you" }).getByRole("article").waitFor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await history.getByText("No finished jobs.").waitFor();
+    assert.deepEqual(cancelRequests, []);
+    assert.deepEqual(historyRequests, [
+      { method: "DELETE", id: "done-6" },
+      { method: "POST", ids: ["done-5", "done-4"] },
+      { method: "POST", ids: ["done-3", "done-2", "done-1"] },
+    ]);
+
+    // Remote browser must not expose history-removal controls.
+    remote = true;
+    jobs = [
+      {
+        id: "remote-done",
+        op: "bam/index",
+        status: "succeeded",
+        created: "2026-12-06T01:00:00Z",
+        finished: "2026-12-06T01:05:00Z",
+        output_count: 1,
+      },
+    ];
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await history.getByRole("listitem").waitFor();
+    assert.equal(await history.getByRole("button", { name: "Clear finished history" }).count(), 0);
+    assert.equal(await history.getByRole("button", { name: /Remove .* from history/ }).count(), 0);
+    assert.equal(await history.getByRole("checkbox").count(), 0);
+  }
+);
 
 async function verifyJobsWorkflow(page, url, mutations) {
   const downloads = page.getByRole("region", { name: "Downloads", exact: true });

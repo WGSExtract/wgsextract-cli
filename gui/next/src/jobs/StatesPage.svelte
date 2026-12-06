@@ -39,7 +39,7 @@
       description: message("next.context.cramReferenceHelp"),
       code: "reference_missing",
       action: message("next.settings.reviewReferences"),
-      href: recoveryLink("reference_missing")?.href ?? "#references",
+      href: recoveryLink("reference_missing")?.href ?? "#references/genomes",
     },
     {
       context: "Genome viewer, when a file moved or its index is missing",
@@ -56,7 +56,7 @@
       title: "A tool this task needs isn’t installed",
       description: "Without its required software, this task can’t start. Other tasks still work.",
       action: "See what’s missing",
-      href: "#settings/tools",
+      href: "#tools/programs",
     },
     {
       context: "When the connection to the computer is delayed",

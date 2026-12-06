@@ -23,6 +23,7 @@ from wgsextract_cli.core.artifact_facts import (
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.builds import build_from_path
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
@@ -39,8 +40,11 @@ from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import (
     COPY_SUFFIXES,
     GZIP_CHECK_DEFERRED,
+    SORT_SUFFIXES,
+    UNSORTED_VCF,
     gzip_copy_problem,
     probe_vcf_header,
+    vcf_order_problem,
 )
 
 from .index_access import index_access_problem
@@ -56,6 +60,7 @@ from .repair_hints import (
     index_hint,
     repair_hint,
     sort_hint,
+    vcf_sort_hint,
 )
 from .transport import Diagnostic, RepairHint
 
@@ -529,7 +534,7 @@ def _index_diagnostics(
     *,
     plain_vcf: bool,
 ) -> list[Diagnostic]:
-    if name in {"bam/index", "bam/unindex", "vcf/unindex", "vcf/bgzf"}:
+    if name in {"bam/index", "bam/unindex", "vcf/unindex", "vcf/bgzf", "vcf/sort"}:
         return []
     alignment = kind in {"bam", "cram"}
     if kind == "vcf":
@@ -537,26 +542,55 @@ def _index_diagnostics(
             indexable = is_bgzf(str(path))
         except WGSExtractError:
             return []
-        if not indexable:
-            if name not in {"vcf/index", "vcf/merge"}:
-                return []
-            problem = None if plain_vcf else gzip_copy_problem(path)
-            return [
-                diagnostic(
-                    problem.code if problem else "variant_not_indexable",
-                    field,
-                    problem.message
-                    if problem
-                    else "Compress this VCF as BGZF before indexing.",
-                    path=path,
-                    severity="error",
-                    repair=None
-                    if problem and problem != GZIP_CHECK_DEFERRED
-                    else bgzf_hint(
-                        path, quick=path.name.lower().endswith(COPY_SUFFIXES)
-                    ),
-                )
-            ]
+        if name in {"vcf/index", "vcf/merge"}:
+            problem = None if (indexable or plain_vcf) else gzip_copy_problem(path)
+            order_problem = (
+                vcf_order_problem(path, file_generation(path), compressed=not plain_vcf)
+                if problem is None
+                else None
+            )
+            if order_problem == UNSORTED_VCF:
+                return [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        UNSORTED_VCF,
+                        path=path,
+                        severity="error",
+                        repair=vcf_sort_hint(
+                            path, quick=path.name.lower().endswith(SORT_SUFFIXES)
+                        ),
+                    )
+                ]
+            if order_problem:
+                return [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        order_problem,
+                        path=path,
+                        severity="error",
+                    )
+                ]
+            if not indexable:
+                return [
+                    diagnostic(
+                        problem.code if problem else "variant_not_indexable",
+                        field,
+                        problem.message
+                        if problem
+                        else "Compress this VCF as BGZF before indexing.",
+                        path=path,
+                        severity="error",
+                        repair=None
+                        if problem and problem != GZIP_CHECK_DEFERRED
+                        else bgzf_hint(
+                            path, quick=path.name.lower().endswith(COPY_SUFFIXES)
+                        ),
+                    )
+                ]
+        elif not indexable:
+            return []
     if name == "vcf/index":
         return []
     needed = alignment and (

@@ -21,7 +21,7 @@
     type Estimate,
   } from "./api.ts";
   import { maternalTool, yDnaEligibility } from "../sample-sex.ts";
-  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
+  import { compatibleFile, libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
@@ -466,7 +466,7 @@
       )
     )
       problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
-    if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
+    if ((op === "vcf/bgzf" || op === "vcf/sort") && repair && values.new_copy !== true && !validated.params.output) {
       problems.output = formText.chooseANewOutputFileFor;
     }
     const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
@@ -819,7 +819,7 @@
       </section>
     {/if}
     {#if offlineData || operation.params.properties.download}
-      <p class="offline">{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
+      <p class="offline">{referenceText.toolOffline} <a href={offlineRefHref(op)}>{referenceText.manage}</a></p>
     {/if}
     {#if advanced.length}
       <details
