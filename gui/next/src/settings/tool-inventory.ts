@@ -1,8 +1,21 @@
+import { matchesKeywordQuery, sortTableRows, type SortColumn, type TableSort } from "../components/table-sort.ts";
 import type { Tool } from "./api.ts";
 import { setupLabel } from "./setup-labels.ts";
+import { settingsText as t } from "./strings.ts";
 
-export function inventoryGroups(tools: Tool[]) {
-  const groups = new Map<string, { id: string; environment?: string; tools: Tool[]; install?: Tool; remove?: Tool }>();
+export type ToolFilter = "all" | "installed" | "not-installed";
+export type ToolSortColumn = "name" | "status" | "version";
+
+export type ToolGroup = {
+  id: string;
+  environment?: string;
+  tools: Tool[];
+  install?: Tool;
+  remove?: Tool;
+};
+
+export function inventoryGroups(tools: Tool[]): ToolGroup[] {
+  const groups = new Map<string, ToolGroup>();
   for (const tool of tools) {
     const { name, environment, canInstall, canUninstall } = tool;
     if (tool.group !== "optional") continue;
@@ -17,6 +30,24 @@ export function inventoryGroups(tools: Tool[]) {
     groups.set(id, group);
   }
   return [...groups.values()];
+}
+
+export function matchesToolFilter(tool: Tool, filter: ToolFilter, query: string): boolean {
+  if (filter !== "all" && (filter === "installed") !== (tool.status === "installed")) return false;
+  return matchesKeywordQuery(
+    [tool.name, tool.group, tool.environment, tool.status, t.toolStatuses[tool.status], tool.version, tool.note],
+    query
+  );
+}
+
+const toolSortColumns: readonly SortColumn<Tool, ToolSortColumn>[] = [
+  { id: "name", label: "name", value: (tool) => tool.name },
+  { id: "status", label: "status", value: (tool) => t.toolStatuses[tool.status], tieBreak: (tool) => tool.name },
+  { id: "version", label: "version", value: (tool) => tool.version ?? null, tieBreak: (tool) => tool.name },
+];
+
+export function sortTools(tools: readonly Tool[], sort: TableSort<ToolSortColumn> | null, locale?: string): Tool[] {
+  return sortTableRows(tools, toolSortColumns, sort, locale);
 }
 
 export function downloadSource(tool: Tool) {

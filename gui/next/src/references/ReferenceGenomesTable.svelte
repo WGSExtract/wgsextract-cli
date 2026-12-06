@@ -1,12 +1,21 @@
 <script lang="ts">
+  import SortableHeader from "../components/SortableHeader.svelte";
   import Status from "../components/Status.svelte";
+  import TableControls from "../components/TableControls.svelte";
+  import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
   import type { Job } from "../jobs/api.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j } from "../jobs/text.ts";
-  import { message } from "../locale.ts";
+  import { activeLocale, message } from "../locale.ts";
   import { text } from "../strings.ts";
   import type { CatalogGenome, Inventory, ReferenceAligner, ReferenceCheck } from "./api.ts";
-  import { filterGenomeRows, type GenomeFilter, type GenomeRow } from "./genome-rows.ts";
+  import {
+    filterGenomeRows,
+    sortGenomeRows,
+    type GenomeFilter,
+    type GenomeRow,
+    type GenomeSortColumn,
+  } from "./genome-rows.ts";
   import { referenceIndexes, usedBy, type UnmatchedReference } from "./model.ts";
   import RowTransferProgress from "./RowTransferProgress.svelte";
   import { referenceSize, referenceText as t } from "./strings.ts";
@@ -49,10 +58,18 @@
 
   let filter = $state<GenomeFilter>("all");
   let query = $state("");
+  let sort = $state<TableSort<GenomeSortColumn> | null>(null);
   let aligners = $state<Record<string, ReferenceAligner>>({});
   let table = $state<HTMLTableElement>();
 
-  const visible = $derived(filterGenomeRows(rows, filter, query));
+  const filtered = $derived(filterGenomeRows(rows, filter, query));
+  const visible = $derived(sortGenomeRows(filtered, sort, activeLocale()));
+  const filtering = $derived(filter !== "all" || query.trim().length > 0);
+  const sortColumns = $derived<ReadonlyArray<SortOption<GenomeSortColumn>>>([
+    { id: "name", label: t.name },
+    { id: "size", label: t.size },
+    { id: "state", label: t.state },
+  ]);
   const neededCount = $derived(rows.filter((row) => Boolean(row.needed)).length);
   const genomesOnDisk = $derived(
     inventory.status.referenceGenomeLibrary.exists ?? inventory.folders?.state === "ready"
@@ -62,6 +79,19 @@
       ? inventory.status.genomes.reduce((sum, { sizeBytes }) => sum + (sizeBytes ?? 0), 0)
       : undefined
   );
+
+  function toggleSort(column: GenomeSortColumn) {
+    sort = nextTableSort(sort, column);
+  }
+
+  function setSort(next: TableSort<GenomeSortColumn> | null) {
+    sort = next;
+  }
+
+  function clearFilters() {
+    filter = "all";
+    query = "";
+  }
 
   $effect(() => {
     const target = requested && table?.querySelector<HTMLElement>("[data-requested]");
@@ -73,8 +103,19 @@
 </script>
 
 <section class="table-section" aria-label={text.referenceGenomes}>
-  <div class="inventory-toolbar">
-    <div class="inventory-controls">
+  <TableControls
+    bind:query
+    searchLabel={t.searchGenomes}
+    {sort}
+    {sortColumns}
+    onSortChange={setSort}
+    total={rows.length}
+    shown={visible.length}
+    {filtering}
+    noMatchesMessage={t.noMatches}
+    onClearFilters={clearFilters}
+  >
+    {#snippet filters()}
       <label class="inventory-filter">
         <span>{t.filterStatus}</span>
         <select bind:value={filter}>
@@ -86,20 +127,15 @@
           <option value="not-installed">{t.filterNotInstalled}</option>
         </select>
       </label>
-      <input
-        type="search"
-        class="inventory-search"
-        bind:value={query}
-        placeholder={t.searchGenomes}
-        aria-label={t.searchGenomes}
-      />
-    </div>
-    {#if genomesOnDisk}
-      <span class="storage-summary">
-        {installedBytes == null ? t.installedUnknownSize : t.installedSize(referenceSize(installedBytes))}
-      </span>
-    {/if}
-  </div>
+    {/snippet}
+    {#snippet trailing()}
+      {#if genomesOnDisk}
+        <span class="storage-summary">
+          {installedBytes == null ? t.installedUnknownSize : t.installedSize(referenceSize(installedBytes))}
+        </span>
+      {/if}
+    {/snippet}
+  </TableControls>
 
   {#if visible.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
@@ -107,9 +143,9 @@
       <table bind:this={table} class="data-table inventory-table" aria-label={text.referenceGenomes}>
         <thead>
           <tr>
-            <th scope="col">{t.name}</th>
-            <th scope="col" class="num">{t.size}</th>
-            <th scope="col">{t.state}</th>
+            <SortableHeader column="name" label={t.name} {sort} onSort={toggleSort} />
+            <SortableHeader column="size" label={t.size} align="end" {sort} onSort={toggleSort} />
+            <SortableHeader column="state" label={t.state} {sort} onSort={toggleSort} />
             <th scope="col">{t.action}</th>
           </tr>
         </thead>
@@ -281,9 +317,7 @@
         </tbody>
       </table>
     </div>
-  {:else if rows.length}
-    <p role="status">{t.noMatches}</p>
-  {:else}
+  {:else if !rows.length}
     <p>{t.empty}</p>
   {/if}
 
