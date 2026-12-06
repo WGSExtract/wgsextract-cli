@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import { json, readJSONBody } from "../http.js";
+import { withJobSubmission } from "../job-admission-gate.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { isNumericLoopback } from "../local-job-server-url.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
@@ -46,6 +47,15 @@ function isAllowed(method: string, pathname: string) {
     );
 }
 
+function isJobSubmission(method: string, pathname: string) {
+    return method === "POST" && (
+        operation.test(pathname) ||
+        pathname === "/v1/jobs/analysis-batch" ||
+        jobRerunRoute.test(pathname) ||
+        alternateOutput.test(pathname)
+    );
+}
+
 function isLoopback(address: string | undefined) {
     return address !== undefined && isNumericLoopback(address.replace(/^::ffff:/i, ""));
 }
@@ -84,33 +94,38 @@ export async function serveJobServerBridge(
         const parameters = method === "POST" ? requestObject(await readJSONBody(request, context.maxBodyBytes, preserveJSONNumber)) : undefined;
         const body = parameters && JSON.stringify(offlineParameters(url.pathname, parameters));
         if (controller.signal.aborted) return;
-        await withCurrentWorkspace(context, async () => {
-            if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
-            const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
-            if (controller.signal.aborted) return;
-            if (!address || context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
-            const picker = method === "GET" && url.pathname === "/v1/browse" && url.searchParams.has("picker");
-            const artifact = method === "GET" && artifactRoute.test(url.pathname);
-            const signal = rerun || picker || artifact
-                ? AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
-                : controller.signal;
-            if (rerun) {
-                await guardedRerun(address, url.pathname, parameters ?? {}, response, signal, async (target) => {
-                    if (signal.aborted) return;
-                    if (jobServer.activeAddress() !== address || context.setupContextChanging) throw unavailable();
+        await withCurrentWorkspace(context, () => {
+            const run = async () => {
+                if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
+                const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
+                if (controller.signal.aborted) return;
+                if (!address || context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
+                const picker = method === "GET" && url.pathname === "/v1/browse" && url.searchParams.has("picker");
+                const artifact = method === "GET" && artifactRoute.test(url.pathname);
+                const signal = rerun || picker || artifact
+                    ? AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+                    : controller.signal;
+                if (rerun) {
+                    await guardedRerun(address, url.pathname, parameters ?? {}, response, signal, async (target) => {
+                        if (signal.aborted) return;
+                        if (jobServer.activeAddress() !== address || context.setupContextChanging) throw unavailable();
+                        await forward(request, response, method, url, target, address, undefined, signal);
+                    });
+                } else if (picker) {
+                    return json(response, await browsePicker(address, url.searchParams, signal));
+                } else if (artifact) {
+                    const target = await savedArtifact(address, url, signal);
                     await forward(request, response, method, url, target, address, undefined, signal);
-                });
-            } else if (picker) {
-                return json(response, await browsePicker(address, url.searchParams, signal));
-            } else if (artifact) {
-                const target = await savedArtifact(address, url, signal);
-                await forward(request, response, method, url, target, address, undefined, signal);
-            } else {
-                const search = url.pathname === "/v1/estimate"
-                    ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
-                    : url.search;
-                await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal);
-            }
+                } else {
+                    const search = url.pathname === "/v1/estimate"
+                        ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
+                        : url.search;
+                    await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal);
+                }
+            };
+            return isJobSubmission(method, url.pathname)
+                ? withJobSubmission(jobServer, run, { signal: controller.signal })
+                : run();
         }, request);
     } finally {
         response.removeListener("close", disconnect);

@@ -182,6 +182,63 @@ test("process manager escalates cancelled SIGTERM-ignoring trees to SIGKILL", po
   assert.ok(await waitFor(() => !processExists(sleepPID)), "the SIGTERM-ignoring child is gone");
 });
 
+test("#2197: aborted run keeps exited pending when tree termination fails while child stays alive", async (t) => {
+  const manager = createProcessManager({
+    maxOutputBytes: 1_048_576,
+    maxErrorBytes: 65_536,
+    terminateTree: async () => {
+      throw new Error("simulated tree kill failure");
+    },
+  });
+  const abortController = new AbortController();
+  const collector = firstLineCollector();
+  let terminatedCalled = false;
+  let childPid;
+  t.after(() => {
+    if (childPid != null && processExists(childPid)) {
+      try {
+        process.kill(childPid, process.platform === "win32" ? undefined : "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    }
+  });
+
+  const run = manager.runProcess(
+    process.execPath,
+    ["-e", "console.log(process.pid); setInterval(() => {}, 1000);"],
+    {
+      env: process.env,
+      signal: abortController.signal,
+      onStdout: collector.onStdout,
+      onTerminated: () => {
+        terminatedCalled = true;
+      },
+    },
+  );
+  childPid = Number(await collector.line);
+  assert.ok(processExists(childPid));
+
+  let exitedSettled = false;
+  assert.ok(run.exited, "runProcess exposes an exited promise");
+  void run.exited.then(() => {
+    exitedSettled = true;
+  });
+
+  abortController.abort();
+  await assert.rejects(run, /Process cancelled\./);
+
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(processExists(childPid), true, "child is still alive after failed tree termination");
+  assert.equal(terminatedCalled, false, "onTerminated must not fire when tree termination fails");
+  assert.equal(exitedSettled, false, "exited must stay pending while the child is still alive");
+
+  process.kill(childPid, process.platform === "win32" ? undefined : "SIGKILL");
+  await run.exited;
+  assert.equal(exitedSettled, true);
+  assert.ok(await waitFor(() => !processExists(childPid)), "exited resolves once the child actually exits");
+});
+
 test("terminateAllProcesses kills SIGTERM-ignoring trees", posixOnly, async () => {
   const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536, terminationGraceMs: 300 });
   const collector = firstLineCollector();
