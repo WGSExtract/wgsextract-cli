@@ -938,6 +938,7 @@
                 })}
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
+              createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}
             />
           {/if}
           {#if editor}

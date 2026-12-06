@@ -916,6 +916,8 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
     ["DELETE", "/v1/library/register"],
     ["PATCH", `/v1/library/people/${"a".repeat(32)}`, {}],
     ["POST", "/v1/library/people/example", {}],
+    ["GET", "/v1/library/people"],
+    ["GET", "/v1/library/scan"],
     ["POST", `/v1/library/files/${"a".repeat(64)}/remove`, {}],
     ["GET", "/v1/library/suggest"],
     ["GET", "/v1/jobs/job-1/rerun"],
@@ -964,6 +966,8 @@ test("#1992: authenticated library edits forward confirmation and keep the CLI's
   });
   const edits = [
     [person, { version, name: "Example", note: "" }],
+    ["/v1/library/people", { version, name: "New person", relationship: "Sister", note: "" }],
+    ["/v1/library/scan", { root: "root", path: "family" }],
     [`${person}/remove`, { version, confirmed: true }],
     [visibility, { version, confirmed: true, listed: false }],
     ["/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }],

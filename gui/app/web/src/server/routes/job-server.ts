@@ -30,7 +30,8 @@ const reads = new Set([
     workingCopies,
 ]);
 const posts = new Set([
-    "/v1/estimate", "/v1/jobs/analysis-batch", jobHistoryRemove, "/v1/library/register", librarySuggest,
+    "/v1/estimate", "/v1/jobs/analysis-batch", jobHistoryRemove,
+    "/v1/library/register", "/v1/library/scan", "/v1/library/people", librarySuggest,
 ]);
 const verifyConversion = "/v1/ops/bam/verify-conversion";
 const removeSource = "/v1/ops/bam/remove-source";

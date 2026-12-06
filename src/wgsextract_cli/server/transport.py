@@ -356,6 +356,19 @@ class LibraryRevision(TypedDict):
     version: LibraryVersion
 
 
+class LibraryPersonCreateRequired(LibraryRevision):
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+
+
+class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
+    note: Annotated[str, Constraints(pattern="^.{0,500}$")]
+    relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+
+
+class LibraryPersonCreated(LibraryRevision):
+    person_id: str
+
+
 class LibraryPersonUpdateRequired(LibraryRevision):
     name: Annotated[str, Constraints(pattern="^.{1,120}$")]
     note: Annotated[str, Constraints(pattern="^.{0,500}$")]
@@ -371,6 +384,52 @@ class LibraryConfirmation(LibraryRevision):
 
 class LibraryVisibility(LibraryConfirmation):
     listed: bool
+
+
+class LibraryScanRequest(TypedDict):
+    root: Annotated[str, Constraints(minLength=1)]
+    path: str
+
+
+class LibraryScanFileRequired(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind
+    size_bytes: int
+    file_version: LibraryVersion
+    in_library: bool
+
+
+class LibraryScanFile(LibraryScanFileRequired, total=False):
+    build: str
+    vendor: str
+    origin: Literal["lab", "generated"]
+    unlisted: bool
+    existing_person_id: str
+
+
+class LibraryScanProposalRequired(TypedDict):
+    key: str
+    kind: Literal["genome", "microarray"]
+    name: str
+    folder: str
+    files: list[LibraryScanFile]
+
+
+class LibraryScanProposal(LibraryScanProposalRequired, total=False):
+    sample_id: str
+    existing_person_id: str
+    other_names: list[str]
+
+
+class LibraryScanResult(TypedDict):
+    root: str
+    path: str
+    folder_name: str
+    proposals: list[LibraryScanProposal]
+    file_count: int
+    truncated: bool
 
 
 class Index(TypedDict):

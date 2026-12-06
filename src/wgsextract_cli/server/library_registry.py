@@ -32,6 +32,7 @@ from .transport import (
     Library,
     LibraryFile,
     LibraryPerson,
+    LibraryPersonCreated,
     LibraryRegistration,
     LibraryRevision,
     LibrarySelection,
@@ -71,6 +72,7 @@ class PersonEdit(TypedDict, total=False):
     name: str
     note: str
     relationship: str
+    created: Literal[True]
     removed: Literal[True]
 
 
@@ -525,6 +527,20 @@ class LibraryRegistry:
                 people[person_id] = person
             if not hidden:
                 people[person_id]["files"].append(file)
+        for person_id, edit in registry.people.items():
+            if (
+                person_id in people
+                or not edit.get("created")
+                or edit.get("removed")
+                or not (name := edit.get("name", "").strip())
+            ):
+                continue
+            person = LibraryPerson(id=person_id, name=name, files=[])
+            if note := edit.get("note"):
+                person["note"] = note
+            if relationship := edit.get("relationship"):
+                person["relationship"] = relationship
+            people[person_id] = person
         for person in people.values():
             person["files"].sort(key=file_order)
         # Cover both registry edits and an inventory change under the same opaque token.
@@ -553,6 +569,50 @@ class LibraryRegistry:
                 "The library changed. Refresh and review it again.",
             )
         return library
+
+    def known_state(
+        self, guard: PathGuard, browse_guard: PathGuard
+    ) -> tuple[dict[str, str], set[str], dict[str, list[str]]]:
+        with self.lock:
+            registry = self._read()
+            scanned = self._inventory(registry, guard, browse_guard)
+            library = self._combine(scanned, registry)
+        assigned: dict[str, str] = {}
+        people_by_name: dict[str, list[str]] = {}
+        for person in library["people"]:
+            people_by_name.setdefault(person["name"].casefold(), []).append(
+                person["id"]
+            )
+            for file in person["files"]:
+                assigned[file["id"]] = person["id"]
+        unlisted = {file["id"] for file in library["unlisted"]}
+        return assigned, unlisted, people_by_name
+
+    def create_person(
+        self,
+        version: str,
+        changes: PersonEdit,
+        guard: PathGuard,
+        browse_guard: PathGuard,
+    ) -> LibraryPersonCreated:
+        with self.lock:
+            registry = self._read()
+            scanned = self._inventory(registry, guard, browse_guard)
+            self._checked(version, scanned, registry)
+            if len(registry.people) >= MAX_RECORDS:
+                raise _limit()
+            person_id = uuid4().hex
+            entry: PersonEdit = {"name": changes["name"], "created": True}
+            if note := changes.get("note"):
+                entry["note"] = note
+            if relationship := changes.get("relationship"):
+                entry["relationship"] = relationship
+            registry.people[person_id] = entry
+            self._write(registry)
+            return LibraryPersonCreated(
+                person_id=person_id,
+                version=self._combine(scanned, registry)["version"],
+            )
 
     def edit_person(
         self,
