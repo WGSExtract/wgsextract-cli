@@ -137,6 +137,34 @@ test("#1975 collapsing during an Expand all save leaves the section collapsed af
   assert.deepEqual(persisted, { "bam/formats": false, "bam/output": true });
 });
 
+test("#2135 overlapping state saves commit in order without blocking section toggles", async (t) => {
+  resetState();
+  const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  const persisted = { selectedPageID: null, sectionExpansion: {} };
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    const { state: patch } = JSON.parse(body);
+    if (patch.selectedPageID === "settings") {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    if (patch.selectedPageID !== undefined) persisted.selectedPageID = patch.selectedPageID;
+    if (patch.sectionExpansion) Object.assign(persisted.sectionExpansion, patch.sectionExpansion);
+    return Response.json(persisted);
+  });
+  state.activePageID = "settings";
+  const older = persistBundleState();
+  await firstSave.promise;
+  state.activePageID = "home";
+  const newer = persistBundleState();
+  await persistSectionExpansion({ "home/output": true });
+  assert.deepEqual(persisted.sectionExpansion, { "home/output": true });
+  releaseFirstSave.resolve();
+  await Promise.all([older, newer]);
+  assert.equal(persisted.selectedPageID, "home");
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };

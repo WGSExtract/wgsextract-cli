@@ -6,6 +6,9 @@ export type PersistBundleStateOptions = {
     removeCheckedIDs?: string[];
 };
 
+/** Keep overlapping state saves in order without blocking section toggles. */
+let bundleStateSaveQueue = Promise.resolve();
+
 export async function persistBundleState(options: PersistBundleStateOptions = {}) {
     const fieldValues = { ...state.fieldValues };
     for (const id of options.removeFieldIDs ?? []) {
@@ -18,23 +21,26 @@ export async function persistBundleState(options: PersistBundleStateOptions = {}
     for (const id of options.removeCheckedIDs ?? []) {
         delete checkedOptions[id];
     }
-    await api<void>("/api/state/save", {
-        method: "POST",
-        body: {
-            state: {
-                localizationCode: state.usingSystemDefaultLocale ? null : state.localizationCode,
-                configFilePaths: state.configFilePaths,
-                fieldValues,
-                autoFilledFieldIDs: [...state.autoFilledFieldIDs].filter((id) => Object.hasOwn(fieldValues, id)),
-                checkedOptions,
-                selectedPageID: state.activePageID,
-                iconSet: state.iconSet,
-                colorTheme: state.colorTheme,
-                webUIFont: state.webUIFont,
-                uiMode: state.uiMode,
-            },
+    const body = {
+        state: {
+            localizationCode: state.usingSystemDefaultLocale ? null : state.localizationCode,
+            configFilePaths: { ...state.configFilePaths },
+            fieldValues,
+            autoFilledFieldIDs: [...state.autoFilledFieldIDs].filter((id) => Object.hasOwn(fieldValues, id)),
+            checkedOptions,
+            selectedPageID: state.activePageID,
+            iconSet: state.iconSet,
+            colorTheme: state.colorTheme,
+            webUIFont: state.webUIFont,
+            uiMode: state.uiMode,
         },
-    });
+    };
+    const save = bundleStateSaveQueue.then(() => api<void>("/api/state/save", {
+        method: "POST",
+        body,
+    }));
+    bundleStateSaveQueue = save.catch(() => undefined);
+    await save;
 }
 
 /** Keep overlapping section clicks in order without blocking field saves. */
