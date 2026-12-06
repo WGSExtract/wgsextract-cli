@@ -330,7 +330,7 @@ def _require_local_history_removal(http: Handler, query: dict[str, list[str]]) -
             "job_history_local_only",
             "Removing job history requires a local server.",
         )
-    if query:
+    if query or http._request_url().query:
         raise RequestError(
             400, "usage", "Job history removal does not accept query parameters."
         )

@@ -323,7 +323,11 @@ class JobManager:
         self._check_saved_id(job_id)
 
     def _check_memory_id(self, job_id: str) -> None:
-        if job_id in self._jobs or job_id in self._submitting:
+        if (
+            job_id in self._jobs
+            or job_id in self._submitting
+            or job_id in self._removing
+        ):
             raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def _check_saved_id(self, job_id: str) -> None:

@@ -11,7 +11,7 @@ import stat
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
@@ -70,7 +70,7 @@ _OLDEST = "finished, record_mtime, id"
 _JOB_ID = re.compile(r"[A-Za-z0-9-]+")
 MAX_JOB_ID_LENGTH = 128
 MAX_HISTORY_REMOVE_IDS = 10_000
-_REMOVE_BUSY_TIMEOUT_SECONDS = 10.0
+REMOVE_BUSY_TIMEOUT_SECONDS = 10.0
 
 
 def validate_job_id(job_id: object) -> str:
@@ -186,13 +186,20 @@ class JobHistory:
                 "PRIMARY KEY (path, size, mtime, finished, job_id))"
             )
             db.execute(
+                "CREATE INDEX library_outputs_job_id ON library_outputs (job_id)"
+            )
+            db.execute(
                 "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
                 "PRIMARY KEY (path, finished, job_id))"
             )
+            db.execute("CREATE INDEX guided_sources_job_id ON guided_sources (job_id)")
             db.execute(
                 "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
-                "digest TEXT, finished TEXT, record_mtime INTEGER, coverage TEXT, "
-                "PRIMARY KEY (path, size, mtime, digest))"
+                "digest TEXT, finished TEXT, record_mtime INTEGER, job_id TEXT, "
+                "coverage TEXT, PRIMARY KEY (path, size, mtime, digest))"
+            )
+            db.execute(
+                "CREATE INDEX coverage_sources_job_id ON coverage_sources (job_id)"
             )
             for path in directory.glob("*.json"):
                 if not _JOB_ID.fullmatch(path.stem) or _file_stat(path) is None:
@@ -306,10 +313,10 @@ class JobHistory:
             evidence, summary = coverage
             identity = evidence.identity
             db.execute(
-                "INSERT INTO coverage_sources VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO coverage_sources VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(path, size, mtime, digest) DO UPDATE SET "
                 "finished = excluded.finished, record_mtime = excluded.record_mtime, "
-                "coverage = excluded.coverage "
+                "job_id = excluded.job_id, coverage = excluded.coverage "
                 "WHERE (excluded.finished, excluded.record_mtime) >= "
                 "(coverage_sources.finished, coverage_sources.record_mtime)",
                 (
@@ -319,6 +326,7 @@ class JobHistory:
                     evidence.digest,
                     job.finished or "",
                     record.st_mtime_ns,
+                    summary["job_id"],
                     json.dumps(summary),
                 ),
             )
@@ -573,9 +581,28 @@ class JobHistory:
         db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
         db.execute("DELETE FROM library_outputs WHERE job_id = ?", (job_id,))
         db.execute("DELETE FROM guided_sources WHERE job_id = ?", (job_id,))
+        db.execute("DELETE FROM coverage_sources WHERE job_id = ?", (job_id,))
+
+    @staticmethod
+    def _delete_index_rows_batch(
+        db: sqlite3.Connection, job_ids: Collection[str]
+    ) -> None:
+        payload = json.dumps(list(job_ids))
         db.execute(
-            "DELETE FROM coverage_sources WHERE json_extract(coverage, '$.job_id') = ?",
-            (job_id,),
+            "DELETE FROM jobs WHERE id IN (SELECT value FROM json_each(?))",
+            (payload,),
+        )
+        db.execute(
+            "DELETE FROM library_outputs WHERE job_id IN (SELECT value FROM json_each(?))",
+            (payload,),
+        )
+        db.execute(
+            "DELETE FROM guided_sources WHERE job_id IN (SELECT value FROM json_each(?))",
+            (payload,),
+        )
+        db.execute(
+            "DELETE FROM coverage_sources WHERE job_id IN (SELECT value FROM json_each(?))",
+            (payload,),
         )
 
     def finished_ids(self) -> list[str]:
@@ -591,49 +618,73 @@ class JobHistory:
             ).fetchall()
         return list(dict.fromkeys([*(row[0] for row in rows), *pending]))
 
+    def _removable_targets(
+        self, db: sqlite3.Connection, candidates: list[str]
+    ) -> list[tuple[str, Path, bool]]:
+        statuses = dict(
+            db.execute(
+                "SELECT id, status FROM jobs "
+                "WHERE id IN (SELECT value FROM json_each(?))",
+                (json.dumps(candidates),),
+            ).fetchall()
+        )
+        with self._pending_lock:
+            pending_ids = {job_id for job_id in candidates if job_id in self._pending}
+        targets: list[tuple[str, Path, bool]] = []
+        for job_id in candidates:
+            status = statuses.get(job_id)
+            if status is not None and status not in FINISHED:
+                continue
+            record = self.directory / f"{job_id}.json"
+            has_record = _file_stat(record) is not None
+            if status is None and has_record:
+                saved = read_record(record)
+                if saved is None or saved.id != job_id or not saved.done:
+                    continue
+            if has_record or status is not None or job_id in pending_ids:
+                targets.append((job_id, record, has_record))
+        return targets
+
     def remove(self, job_ids: Iterable[str]) -> list[str]:
         """Remove durable history records and logs without touching output files."""
-        removed: list[str] = []
+        candidates = [
+            job_id for job_id in dict.fromkeys(job_ids) if _JOB_ID.fullmatch(job_id)
+        ]
+        if not candidates:
+            return []
         with (
             self._lock,
             self._rerun_lock,
             closing(sqlite3.connect(self.path)) as db,
         ):
-            for job_id in job_ids:
-                if not _JOB_ID.fullmatch(job_id):
-                    continue
-                row = db.execute(
-                    "SELECT status FROM jobs WHERE id = ?", (job_id,)
-                ).fetchone()
-                if row is not None and row[0] not in FINISHED:
-                    continue
-                record = self.directory / f"{job_id}.json"
-                has_record = _file_stat(record) is not None
-                if row is None and has_record:
-                    saved = read_record(record)
-                    if saved is None or saved.id != job_id or not saved.done:
-                        continue
-                with self._pending_lock:
-                    was_pending = self._pending.pop(job_id, None) is not None
-                if not (has_record or row is not None or was_pending):
-                    continue
-                retired = record.with_suffix(".json.retired")
-                if has_record:
-                    os.replace(record, retired)
-                try:
-                    with db:
-                        self._delete_index_rows(db, job_id)
-                except sqlite3.Error:
+            targets = self._removable_targets(db, candidates)
+            if not targets:
+                return []
+            target_ids = [job_id for job_id, _, _ in targets]
+            retired_records: list[tuple[Path, Path]] = []
+            try:
+                for _, record, has_record in targets:
                     if has_record:
+                        retired = record.with_suffix(".json.retired")
+                        os.replace(record, retired)
+                        retired_records.append((record, retired))
+                with db:
+                    self._delete_index_rows_batch(db, target_ids)
+            except (OSError, sqlite3.Error):
+                for record, retired in reversed(retired_records):
+                    with suppress(OSError):
                         os.replace(retired, record)
-                    raise
-                if has_record:
-                    self._discard(retired)
+                raise
+            with self._pending_lock:
+                for job_id in target_ids:
+                    self._pending.pop(job_id, None)
+            for _, retired in retired_records:
+                self._discard(retired)
+            for job_id in target_ids:
                 (self.directory / f"{job_id}.log").unlink(missing_ok=True)
                 (self.directory / f"{job_id}.rerun").unlink(missing_ok=True)
                 self._rerun_origins.discard(job_id)
-                removed.append(job_id)
-        return removed
+            return target_ids
 
     def prune(self, release: Callable[[str, bool], bool]) -> bool:
         """Prune one bounded batch; return whether to schedule another."""
@@ -701,6 +752,7 @@ def _is_busy(manager: JobManager, job_id: str) -> bool:
         or job_id in manager._finishing
         or job_id in manager._record_readers
         or job_id in manager._saving
+        or job_id in manager._unsaved
     )
 
 
@@ -772,7 +824,7 @@ def remove_job_history(
 
     reserved: list[str] = []
     in_memory: set[str] = set()
-    deadline = time.monotonic() + _REMOVE_BUSY_TIMEOUT_SECONDS
+    deadline = time.monotonic() + REMOVE_BUSY_TIMEOUT_SECONDS
     try:
         with manager._lock:
             reserved = _prepare_removal_targets(
@@ -785,6 +837,12 @@ def remove_job_history(
             if not reserved:
                 return []
             manager._removing.update(reserved)
+            if any(
+                job_id in manager._unsaved and job_id not in manager._saving
+                for job_id in reserved
+            ):
+                manager._save_requested = True
+                manager._lock.notify_all()
             _wait_condition(
                 manager._lock,
                 lambda: any(_is_busy(manager, job_id) for job_id in reserved),
@@ -813,7 +871,6 @@ def remove_job_history(
                 if job_id in manager._jobs:
                     in_memory.add(job_id)
                     del manager._jobs[job_id]
-                manager._unsaved.pop(job_id, None)
                 manager._prune_blocked.discard(job_id)
                 if job_id in manager._finished:
                     manager._finished.remove(job_id)

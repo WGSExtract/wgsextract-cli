@@ -20,10 +20,10 @@ from wgsextract_cli.core.config import save_config, scoped_config, typed_setting
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
-from wgsextract_cli.server import jobs
+from wgsextract_cli.server import job_history, jobs
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.job_history import JobHistoryPolicy
-from wgsextract_cli.server.job_record import Job, save_record
+from wgsextract_cli.server.job_record import FINISHED, Job, read_record, save_record
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.transport import Status
@@ -861,3 +861,280 @@ def test_2203_remove_history_refuses_non_loopback_listener(
             server.server_close()
         manager.shutdown()
         thread.join(timeout=5)
+
+
+def test_2203_submission_rejects_job_id_while_removal_is_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    job_id = "2b5f7a4d-9a8d-4f90-8c34-3f62f2c3a411"
+    _saved_job(jobs_dir, job_id, 0, status="succeeded")
+    (jobs_dir / f"{job_id}.rerun").write_text('{"id": "origin"}', encoding="utf-8")
+
+    unlinking_log, release_unlink = Event(), Event()
+    real_unlink = Path.unlink
+
+    def paused_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path == jobs_dir / f"{job_id}.log":
+            unlinking_log.set()
+            assert release_unlink.wait(10)
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", paused_unlink)
+    manager = JobManager(jobs_dir, config_path=None)
+    listing = find("example-genome/list")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            removal = pool.submit(manager.remove_history, [job_id], strict=True)
+            assert unlinking_log.wait(10)
+            assert not (jobs_dir / f"{job_id}.json").exists()
+
+            with pytest.raises(RequestError) as check_err:
+                manager.check_job_id(job_id)
+            assert (check_err.value.status, check_err.value.code) == (
+                409,
+                "job_id_in_use",
+            )
+
+            with pytest.raises(RequestError) as submit_err:
+                manager.submit(listing, {"target_root": str(tmp_path)}, job_id=job_id)
+            assert (submit_err.value.status, submit_err.value.code) == (
+                409,
+                "job_id_in_use",
+            )
+
+            release_unlink.set()
+            assert removal.result(timeout=5) == [job_id]
+            assert not (jobs_dir / f"{job_id}.log").exists()
+            assert not (jobs_dir / f"{job_id}.rerun").exists()
+
+            reused = manager.submit(
+                listing, {"target_root": str(tmp_path)}, job_id=job_id
+            )
+            done = manager.wait(reused.id, 15)
+            assert done is not None and done.status == "succeeded"
+            assert (jobs_dir / f"{job_id}.json").is_file()
+            assert (jobs_dir / f"{job_id}.log").is_file()
+        finally:
+            release_unlink.set()
+            manager.shutdown()
+
+
+def test_2203_remove_history_rejects_blank_and_raw_query_strings(
+    tmp_path: Path, work: Path
+) -> None:
+    jobs_dir = tmp_path / "state" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    _saved_job(jobs_dir, "remove-me", 0, status="succeeded")
+
+    with _serve(tmp_path, [work]) as client:
+        for query in ("?force=1", "?force", "?force=", "?&", "?="):
+            status, err = client.request("DELETE", f"/job-history/remove-me{query}")
+            assert (status, err["error"]["code"]) == (400, "usage"), query
+            status, err = client.request(
+                "POST", f"/job-history/remove{query}", {"ids": ["remove-me"]}
+            )
+            assert (status, err["error"]["code"]) == (400, "usage"), query
+        assert client.request("GET", "/jobs/remove-me")[0] == 200
+    assert (jobs_dir / "remove-me.json").is_file()
+
+
+def test_2203_bulk_history_removal_uses_indexed_batch_queries(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run_bulk(label: str, count: int) -> tuple[list[str], list[str]]:
+        jobs_dir = tmp_path / label / "jobs"
+        jobs_dir.mkdir(parents=True)
+        ids: list[str] = []
+        for idx in range(count):
+            job_id = f"cov-{idx:03d}"
+            ids.append(job_id)
+            bam = work / f"{label}-{idx:03d}.bam"
+            _saved_job(
+                jobs_dir,
+                job_id,
+                idx % 60,
+                status="succeeded",
+                op="info/calculate-coverage",
+                params={"input": str(bam)},
+                result={
+                    "status": "ok",
+                    "inputs": [
+                        {
+                            "path": str(bam),
+                            "role": "input",
+                            "kind": "bam",
+                            "size_bytes": 100,
+                            "mtime": "2026-01-01T00:00:00+00:00",
+                            "exists": True,
+                            "fingerprint": f"wgse-fp1:{idx:064x}",
+                        }
+                    ],
+                    "details": {"metrics": {"ard_mapped": 30.5}},
+                },
+            )
+        manager = JobManager(jobs_dir, config_path=None, allowed=[work])
+        try:
+            with contextlib.closing(sqlite3.connect(manager.history.path)) as db:
+                assert (
+                    db.execute("SELECT COUNT(*) FROM coverage_sources").fetchone()[0]
+                    == count
+                )
+                for table, column in (
+                    ("jobs", "id"),
+                    ("library_outputs", "job_id"),
+                    ("guided_sources", "job_id"),
+                    ("coverage_sources", "job_id"),
+                ):
+                    plan = [
+                        row[3]
+                        for row in db.execute(
+                            f"EXPLAIN QUERY PLAN DELETE FROM {table} "
+                            f"WHERE {column} IN (SELECT value FROM json_each(?))",
+                            (json.dumps(ids),),
+                        ).fetchall()
+                    ]
+                    assert any(f"SEARCH {table} USING" in step for step in plan), plan
+                    assert not any(f"SCAN {table}" in step for step in plan), plan
+
+            executed: list[str] = []
+            real_connect = sqlite3.connect
+
+            class _CountingConnection(sqlite3.Connection):
+                def execute(
+                    self, sql: str, *args: Any, **kwargs: Any
+                ) -> sqlite3.Cursor:
+                    executed.append(sql)
+                    return super().execute(sql, *args, **kwargs)
+
+            def counting_connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+                kwargs.setdefault("factory", _CountingConnection)
+                conn: sqlite3.Connection = real_connect(*args, **kwargs)
+                return conn
+
+            monkeypatch.setattr(sqlite3, "connect", counting_connect)
+            removed = manager.remove_history(ids)
+            monkeypatch.setattr(sqlite3, "connect", real_connect)
+            assert removed == ids
+            assert manager.history_usage()["jobs"] == 0
+            with contextlib.closing(sqlite3.connect(manager.history.path)) as db:
+                assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+                assert (
+                    db.execute("SELECT COUNT(*) FROM coverage_sources").fetchone()[0]
+                    == 0
+                )
+        finally:
+            manager.shutdown()
+        deletes = [stmt for stmt in executed if stmt.startswith("DELETE ")]
+        return executed, deletes
+
+    small_all, small_deletes = run_bulk("small", 5)
+    large_all, large_deletes = run_bulk("large", 60)
+    assert len(small_deletes) == 4
+    assert len(large_deletes) == 4
+    assert len(large_all) == len(small_all) == 5
+
+
+def test_2203_remove_history_waits_for_terminal_save_and_preserves_unsaved_on_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_save_record = save_record
+
+    # Part 1: removal waits for delayed terminal publication before deleting.
+    delayed_dir = tmp_path / "delayed" / "jobs"
+    terminal_started, allow_terminal = Event(), Event()
+
+    def delayed_save(directory: Path, record: dict[str, Any]) -> None:
+        if directory == delayed_dir and record.get("status") in FINISHED:
+            terminal_started.set()
+            assert allow_terminal.wait(10)
+        real_save_record(directory, record)
+
+    monkeypatch.setattr(job_history, "save_record", delayed_save)
+    manager = JobManager(delayed_dir, config_path=None)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            job = manager.submit(
+                find("example-genome/list"), {"target_root": str(tmp_path)}
+            )
+            assert terminal_started.wait(10)
+            on_disk = read_record(delayed_dir / f"{job.id}.json")
+            assert on_disk is not None and not on_disk.done
+            removal = pool.submit(manager.remove_history, [job.id], strict=True)
+            with manager._lock:
+                assert manager._lock.wait_for(
+                    lambda: job.id in manager._removing, timeout=5
+                )
+            assert not removal.done()
+            allow_terminal.set()
+            assert removal.result(timeout=5) == [job.id]
+            assert not (delayed_dir / f"{job.id}.json").exists()
+            assert not (delayed_dir / f"{job.id}.log").exists()
+        finally:
+            allow_terminal.set()
+            manager.shutdown()
+
+    restarted = JobManager(delayed_dir, config_path=None)
+    try:
+        assert restarted.summaries() == []
+    finally:
+        restarted.shutdown()
+
+    # Part 2: persistent save failure returns job_busy and keeps _unsaved;
+    # once saving recovers, a retry publishes and removes cleanly.
+    failed_dir = tmp_path / "failed" / "jobs"
+    fail_terminal = True
+    failed_once = Event()
+
+    def flaky_save(directory: Path, record: dict[str, Any]) -> None:
+        if (
+            directory == failed_dir
+            and record.get("status") in FINISHED
+            and fail_terminal
+        ):
+            failed_once.set()
+            raise OSError("simulated disk full")
+        real_save_record(directory, record)
+
+    monkeypatch.setattr(job_history, "save_record", flaky_save)
+    monkeypatch.setattr(job_history, "REMOVE_BUSY_TIMEOUT_SECONDS", 0.15)
+    manager = JobManager(failed_dir, config_path=None)
+    try:
+        job = manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}
+        )
+        done = manager.wait(job.id, 15)
+        assert done is not None and done.status == "succeeded"
+        assert failed_once.wait(10)
+        with manager._lock:
+            assert manager._lock.wait_for(
+                lambda: job.id not in manager._saving, timeout=5
+            )
+            assert job.id in manager._unsaved
+
+        on_disk = read_record(failed_dir / f"{job.id}.json")
+        assert on_disk is not None and not on_disk.done
+
+        with pytest.raises(RequestError) as busy_err:
+            manager.remove_history([job.id], strict=True)
+        assert (busy_err.value.status, busy_err.value.code) == (409, "job_busy")
+        with manager._lock:
+            assert job.id in manager._unsaved
+        assert manager.get(job.id) is not None
+
+        fail_terminal = False
+        assert manager.remove_history([job.id], strict=True) == [job.id]
+        with manager._lock:
+            assert job.id not in manager._unsaved
+        assert not (failed_dir / f"{job.id}.json").exists()
+        assert not (failed_dir / f"{job.id}.log").exists()
+    finally:
+        fail_terminal = False
+        manager.shutdown()
+
+    restarted = JobManager(failed_dir, config_path=None)
+    try:
+        assert restarted.summaries() == []
+    finally:
+        restarted.shutdown()
