@@ -2,17 +2,13 @@
   import Status from "../components/Status.svelte";
   import type { Job } from "../jobs/api.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
-  import { jobsText as j } from "../jobs/text.ts";
-  import { message } from "../locale.ts";
-  import { settingsText } from "../settings/strings.ts";
   import { text } from "../strings.ts";
-  import type { DownloadSelection, Inventory } from "./api.ts";
+  import { canRemoveReferenceResource, type DownloadSelection, type Inventory } from "./api.ts";
   import { filterDataRows, type DataFilter, type DataRow } from "./data-rows.ts";
-  import ResourceAction from "./ResourceAction.svelte";
+  import DataRowActions from "./DataRowActions.svelte";
   import { resourceText } from "./resource-text.ts";
   import RowTransferProgress from "./RowTransferProgress.svelte";
-  import { referenceText as t } from "./strings.ts";
-  import VepCache from "./VepCache.svelte";
+  import { referenceSize, referenceText as t } from "./strings.ts";
 
   let {
     inventory,
@@ -39,7 +35,7 @@
 
   const r = $derived(resourceText());
   const library = $derived(inventory.status.referenceLibrary.path);
-  const canRemove = $derived(inventory.resourceRemovalAllowed === true);
+  const canRemove = $derived(canRemoveReferenceResource(inventory));
   const canDownload = $derived(inventory.downloadsAvailable === true);
   const visible = $derived(filterDataRows(rows, filter, query));
 </script>
@@ -74,30 +70,28 @@
           <tr>
             <th scope="col">{t.name}</th>
             <th scope="col">{t.build}</th>
+            <th scope="col" class="num">{t.size}</th>
             <th scope="col">{t.state}</th>
             <th scope="col">{t.action}</th>
           </tr>
         </thead>
         <tbody>
           {#each visible as row (row.id)}
-            {@const actionEmpty =
-              !row.activeJob &&
-              ((row.kind === "bootstrap" && row.state === "installed") ||
-                (row.kind === "ancestry" && row.state !== "missing") ||
-                (row.kind === "vep" && !row.manageable))}
+            {@const actionEmpty = !row.activeJob && row.kind === "vep" && !row.manageable}
             <tr>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
                   <span>{row.name}</span>
+                  {#if row.kind === "bootstrap" && row.required}
+                    <span class="tag">{r.requiredTag}</span>
+                  {/if}
                   {#if row.viewer}<span class="tag" data-kind="plain">{t.viewerTag}</span>{/if}
                 </div>
                 {#if row.kind === "bootstrap"}
                   <small class="row-meta">{row.detail}</small>
-                {:else if row.source}
-                  <small class="row-meta">{row.source}</small>
                 {/if}
-                {#if row.kind === "managed" && row.scopeNote}
-                  <small class="row-meta">{row.scopeNote}</small>
+                {#if row.purpose}
+                  <small class="row-meta">{row.purpose}</small>
                 {/if}
                 {#if row.kind === "vep" && row.cache.versions.length}
                   <small class="row-meta">
@@ -108,8 +102,49 @@
                       .join(", ")}
                   </small>
                 {/if}
+                {#if row.source || row.license || row.version || row.note || (row.kind === "managed" && row.scopeNote)}
+                  <details class="row-details">
+                    <summary>{t.details}</summary>
+                    {#if row.version}
+                      <small class="detail-line"><strong>{r.metaVersion}:</strong> {row.version}</small>
+                    {/if}
+                    {#if row.source}
+                      <small class="detail-line"><strong>{r.metaSource}:</strong> {row.source}</small>
+                    {/if}
+                    {#if row.license}
+                      <small class="detail-line"><strong>{r.metaLicense}:</strong> {row.license}</small>
+                    {/if}
+                    {#if row.diskBytes}
+                      <small class="detail-line">
+                        <strong>{r.metaInstalledSize}:</strong>
+                        {referenceSize(row.diskBytes)}
+                      </small>
+                    {/if}
+                    {#if row.estimatedSize}
+                      <small class="detail-line">
+                        <strong>{r.metaDownloadSize}:</strong>
+                        {row.estimatedSize}
+                      </small>
+                    {/if}
+                    {#if row.kind === "managed" && row.scopeNote}
+                      <small class="detail-line">{row.scopeNote}</small>
+                    {/if}
+                    {#if row.note}
+                      <small class="detail-line">{row.note}</small>
+                    {/if}
+                  </details>
+                {/if}
               </th>
               <td data-label={t.build}>{row.build}</td>
+              <td class="num" data-label={t.size}>
+                {#if row.diskBytes}
+                  {referenceSize(row.diskBytes)}
+                {:else if row.estimatedSize}
+                  {row.estimatedSize}
+                {:else}
+                  —
+                {/if}
+              </td>
               <td data-label={t.state}>
                 {#if row.activeJob}
                   <RowTransferProgress job={row.activeJob} name={row.name} {store} />
@@ -154,126 +189,19 @@
                 {/if}
               </td>
               <td data-actions data-empty={actionEmpty || undefined}>
-                <div class="inventory-row-actions">
-                  {#if row.activeJob}
-                    {@const activeJob = row.activeJob}
-                    <button
-                      class="utility-button"
-                      type="button"
-                      disabled={store.disconnected || !!activeJob.cancel_requested || !!stopping}
-                      onclick={() => stopTransfer(activeJob)}
-                    >
-                      {j.stop}
-                    </button>
-                  {:else if row.kind === "bootstrap"}
-                    {#if row.state !== "installed"}
-                      <a class="utility-button" href="#setup">{settingsText.updateInSetup}</a>
-                    {:else}
-                      <span class="action-empty">—</span>
-                    {/if}
-                  {:else if row.kind === "managed"}
-                    {@const present = row.builds.some((item) => item.state !== "missing")}
-                    <button
-                      type="button"
-                      class="utility-button"
-                      disabled={!canDownload || busy}
-                      aria-label={r.install(row.name)}
-                      onclick={() =>
-                        review({
-                          kind: "resource",
-                          id: row.resourceId,
-                          label: row.name,
-                          options: row.buildKey ? { build: row.buildKey } : undefined,
-                        })}
-                    >
-                      {message("next.references.installAction")}
-                    </button>
-                    {#if row.scope === "multi"}
-                      {#each row.builds as item (item.buildKey)}
-                        {#if item.state !== "missing"}
-                          <ResourceAction
-                            action="verify"
-                            copy={r}
-                            label={`${row.name} · ${item.buildLabel}`}
-                            buttonLabel={`${message("next.references.verifyAction")} ${item.buildLabel}`}
-                            selection={{
-                              resource: row.resourceId,
-                              expected: library,
-                              options: { build: item.buildKey },
-                            }}
-                            {changed}
-                          />
-                        {/if}
-                      {/each}
-                      {#if canRemove && present}
-                        <ResourceAction
-                          action="remove"
-                          copy={r}
-                          label={row.name}
-                          buttonLabel={message("next.references.removeAction")}
-                          selection={{ resource: row.resourceId, expected: library }}
-                          {changed}
-                        />
-                      {/if}
-                    {:else}
-                      {#if present}
-                        <ResourceAction
-                          action="verify"
-                          copy={r}
-                          label={row.name}
-                          buttonLabel={message("next.references.verifyAction")}
-                          selection={{
-                            resource: row.resourceId,
-                            expected: library,
-                            options: row.buildKey ? { build: row.buildKey } : undefined,
-                          }}
-                          {changed}
-                        />
-                      {/if}
-                      {#if canRemove && present}
-                        <ResourceAction
-                          action="remove"
-                          copy={r}
-                          label={row.name}
-                          buttonLabel={message("next.references.removeAction")}
-                          selection={{
-                            resource: row.resourceId,
-                            expected: library,
-                            options: row.buildKey ? { build: row.buildKey } : undefined,
-                          }}
-                          {changed}
-                        />
-                      {/if}
-                    {/if}
-                  {:else if row.kind === "ancestry"}
-                    {#if row.state === "missing"}
-                      <button
-                        type="button"
-                        class="utility-button"
-                        disabled={!canDownload || busy}
-                        aria-label={r.install(row.name)}
-                        onclick={() => review({ kind: "ancestry", id: "hgdp1kg-v1", label: row.name })}
-                      >
-                        {message("next.references.installAction")}
-                      </button>
-                    {:else}
-                      <span class="action-empty">—</span>
-                    {/if}
-                  {:else if row.kind === "vep"}
-                    {#if row.manageable}
-                      <details class="vep-inline">
-                        <summary>{t.manageVep}</summary>
-                        <div class="vep-panel">
-                          <VepCache cache={row.cache} copy={r} {canDownload} {canRemove} {busy} {review} {changed} />
-                        </div>
-                      </details>
-                    {:else}
-                      <span class="action-empty">—</span>
-                    {/if}
-                  {:else}
-                    <small class="action-empty">{t.annotationManage}</small>
-                  {/if}
-                </div>
+                <DataRowActions
+                  {row}
+                  {library}
+                  {canDownload}
+                  {canRemove}
+                  {busy}
+                  {stopping}
+                  {store}
+                  copy={r}
+                  {review}
+                  {changed}
+                  {stopTransfer}
+                />
               </td>
             </tr>
           {/each}
@@ -286,7 +214,7 @@
 
   <div class="table-footnotes">
     <p class="utility-caption">{t.annotationNote}</p>
-    {#if inventory.status.managedResources && !canRemove}
+    {#if (inventory.status.managedResources || Object.keys(inventory.status.annotations ?? {}).length > 0) && !canRemove}
       <p class="utility-caption">{r.removalDisabled}</p>
     {/if}
     <details class="utility-disclosure">
@@ -320,30 +248,25 @@
     font-weight: 400;
     margin-top: 2px;
   }
+  .row-details {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    color: var(--c-text-2);
+  }
+  .row-details summary {
+    cursor: pointer;
+    color: var(--c-primary);
+    font-weight: 500;
+  }
+  .detail-line {
+    display: block;
+    margin-top: 2px;
+    color: var(--c-text-2);
+    overflow-wrap: anywhere;
+  }
   .build-states {
     display: grid;
     gap: 4px;
-  }
-  .action-empty {
-    color: var(--c-text-3);
-    font-size: var(--fs-xs);
-  }
-  .vep-inline {
-    inline-size: 100%;
-  }
-  .vep-inline > summary {
-    cursor: pointer;
-    color: var(--c-primary);
-    font-weight: 600;
-    font-size: var(--fs-sm);
-  }
-  .vep-inline > summary:hover {
-    text-decoration: underline;
-  }
-  .vep-panel {
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--c-border);
   }
   .table-footnotes {
     margin-block-start: var(--sp-3);

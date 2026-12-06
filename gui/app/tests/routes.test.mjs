@@ -1182,6 +1182,79 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
   assert.equal((await disconnected.json()).removalAllowed, false);
 });
 
+test("#2194: annotation, ancestry and bootstrap resource actions validate builds, verify offline and confirm removal", async (t) => {
+  const library = path.resolve("reference-fixture");
+  const status = {
+    referenceLibrary: { path: library, exists: true }, referenceGenomeLibrary: { available: true },
+    genomes: [], annotations: {}, vepCache: { versions: [] },
+  };
+  const cliToken = "private-cli-test-token";
+  const verified = [];
+  const startedJobs = [];
+  const cli = createServer(async (request, response) => {
+    assert.equal(request.headers.authorization, `Bearer ${cliToken}`);
+    const url = new URL(request.url, "http://localhost");
+    if (request.method === "POST") {
+      const operation = url.pathname.split("/ops/")[1];
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const params = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      assert.equal(params.network, "off");
+      if (operation === "ref/status" && params.verify_resource) {
+        verified.push({ resource: params.verify_resource, build: params.resource_build });
+        return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "verify", status: "running" }));
+      }
+      if (operation !== "ref/status") startedJobs.push({ operation, params });
+      const id = operation.split("/").at(-1);
+      return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
+    }
+    if (url.pathname.endsWith("/events")) {
+      return response.writeHead(200, { "content-type": "text/event-stream" }).end('data: {"status":"succeeded"}\n\n');
+    }
+    const id = url.pathname.split("/").at(-1);
+    const details = id === "verify" ? { status: "verified" } : status;
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "succeeded", result: { details } }));
+  });
+  t.after(() => new Promise((resolve) => {
+    cli.closeAllConnections();
+    cli.close(resolve);
+  }));
+  await new Promise((resolve) => cli.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${cli.address().port}/v1`, token: cliToken, destructiveAllowed: true };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: () => Promise.resolve(address) } }, { fresh: true });
+  const manage = (body) => apiFetch(baseURL, "/api/next/references/resource", { body });
+
+  // Bootstrap supports verify only, never remove.
+  assert.equal((await manage({ resource: "bootstrap", action: "remove", expected: library, confirmed: true })).status, 400);
+  const bootstrapVerify = await manage({ resource: "bootstrap", action: "verify", expected: library });
+  assert.equal(bootstrapVerify.status, 200);
+  assert.equal((await bootstrapVerify.json()).checked.status, "verified");
+
+  // Per-build annotation resources require an explicit build choice.
+  assert.equal((await manage({ resource: "cadd", action: "verify", expected: library })).status, 400);
+  assert.equal((await manage({ resource: "gerp", action: "remove", expected: library, confirmed: true })).status, 400);
+  const caddRemove = await manage({ resource: "cadd", action: "remove", expected: library, confirmed: true, options: { build: "hg19" } });
+  assert.equal(caddRemove.status, 200);
+  assert.equal((await caddRemove.json()).job.id, "cadd");
+
+  // Multi-build and shared resources verify and remove cleanly.
+  const clinvarVerify = await manage({ resource: "clinvar", action: "verify", expected: library, options: { build: "hg38" } });
+  assert.equal(clinvarVerify.status, 200);
+  const ancestryRemove = await manage({ resource: "ancestry", action: "remove", expected: library, confirmed: true });
+  assert.equal(ancestryRemove.status, 200);
+  assert.equal((await ancestryRemove.json()).job.id, "ancestry");
+
+  assert.deepEqual(verified, [
+    { resource: "bootstrap", build: "hg38" },
+    { resource: "clinvar", build: "hg38" },
+  ]);
+  assert.deepEqual(startedJobs, [
+    { operation: "ref/cadd", params: { ref: library, build: "hg19", delete: true, network: "off" } },
+    { operation: "ref/ancestry", params: { ref: library, delete: true, network: "off" } },
+  ]);
+});
+
 test("#1992: Next setup stays offline before consent and settings write only selected TOML fields", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const control = manifest.pages[0].sections[0].controls[1];

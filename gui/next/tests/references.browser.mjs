@@ -825,3 +825,162 @@ test(
     }
   }
 );
+
+test(
+  "#2194: annotation databases, ancestry and bootstrap support consent-gated install/update, metadata details, verification and confirmed removal",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+
+    const library = "/fixtures/ref";
+    const status = {
+      referenceLibrary: { path: library, exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {
+        clinvar: {
+          hg38: { installed: true, file: `${library}/downloads/clinvar_hg38.vcf.gz` },
+          hg19: { installed: false },
+        },
+        gnomad: { hg38: { installed: false }, hg19: { installed: false } },
+        cadd: { hg38: { installed: false }, hg19: { installed: true, file: `${library}/downloads/cadd_hg19.tsv.gz` } },
+        spliceai: { hg38: { installed: false }, hg19: { installed: false } },
+        pharmgkb: { hg38: { installed: true, file: `${library}/downloads/pharmgkb_hg38.tsv.gz` } },
+      },
+      resourceSizes: { clinvar: 205_000_000, cadd: 86_000_000_000, ancestry: 16_200_000 },
+      bootstrap: {
+        installed: true,
+        installedVersion: "0.3.0",
+        availableVersion: "0.4.0",
+        updateAvailable: true,
+        downloadBytes: 193_219_540,
+      },
+      ancestry: { installed: true, file: `${library}/ancestry/wgsextract-ancestry-hgdp1kg-v1.npz` },
+      vepCache: { versions: [] },
+    };
+
+    const downloadCalls = [];
+    const resourceCalls = [];
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status,
+          listing: { genomes: [] },
+          removalAllowed: false,
+          resourceRemovalAllowed: true,
+          downloadsAvailable: true,
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/references/download", (route) => {
+      const payload = route.request().postDataJSON();
+      downloadCalls.push(payload);
+      if (payload.approval) {
+        if (payload.id === "bootstrap") {
+          status.bootstrap.installedVersion = "0.4.0";
+          status.bootstrap.updateAvailable = false;
+        }
+        return route.fulfill({ json: { job: { id: `dl-${payload.id}` } } });
+      }
+      return route.fulfill({
+        json: {
+          consent: {
+            mode: "low",
+            approval: `approve-${payload.id}`,
+            origins: ["https://fixtures.invalid"],
+            files: [`${payload.id}.dat`],
+            folders: [`${library}/downloads`],
+            downloadBytes: payload.id === "gnomad" ? 900_000_000_000 : 193_219_540,
+          },
+        },
+      });
+    });
+    await page.route("**/api/next/references/resource", (route) => {
+      const payload = route.request().postDataJSON();
+      resourceCalls.push(payload);
+      if (payload.action === "verify") return route.fulfill({ json: { checked: { status: "verified" } } });
+      assert.equal(payload.confirmed, true);
+      if (payload.resource === "ancestry") status.ancestry.installed = false;
+      if (payload.resource === "cadd" && payload.options?.build === "hg19")
+        status.annotations.cadd.hg19 = { installed: false };
+      return route.fulfill({ json: { job: { id: `rm-${payload.resource}` } } });
+    });
+
+    await page.goto(`${url}/next/#references/data`);
+    const table = page.getByRole("table", { name: "Reference data" });
+
+    // Zero download calls happen on page load.
+    await table.getByRole("row", { name: /ClinVar/ }).waitFor();
+    assert.equal(downloadCalls.length, 0);
+
+    // Details disclosure shows version, source, license and sizes offline.
+    const clinvarRow = table.getByRole("row", { name: /ClinVar/ });
+    await clinvarRow.locator("summary", { hasText: /^Details$/ }).click();
+    assert.match(await clinvarRow.innerText(), /NCBI ClinVar|Public domain/);
+
+    // Bootstrap direct update goes through consent disclosure before starting.
+    const bootstrapRow = table.getByRole("row", { name: /Bootstrap support files/ });
+    await bootstrapRow.getByRole("button", { name: "Update Bootstrap support files…" }).click();
+    const bootstrapDialog = page.getByRole("dialog", { name: "Download Bootstrap support files?" });
+    await bootstrapDialog.getByText("https://fixtures.invalid", { exact: true }).waitFor();
+    assert.equal(downloadCalls.length, 1);
+    assert.equal(downloadCalls[0].id, "bootstrap");
+    assert.equal(downloadCalls[0].approval, undefined);
+    await bootstrapDialog.getByRole("button", { name: "Allow and download" }).click();
+    await bootstrapDialog.waitFor({ state: "hidden" });
+    assert.equal(downloadCalls.length, 2);
+    assert.equal(downloadCalls[1].approval, "approve-bootstrap");
+
+    // gnomAD release selector passes release=4.1 and surfaces the 900 GB streaming note in consent.
+    const gnomadRow = table.getByRole("row", { name: /gnomAD allele frequencies/ });
+    await gnomadRow.getByRole("combobox", { name: "Release for gnomAD allele frequencies" }).selectOption("4.1");
+    await gnomadRow.getByRole("button", { name: "Install gnomAD allele frequencies · v4.1…" }).click();
+    const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" });
+    assert.match(await gnomadDialog.innerText(), /900 GB/);
+    assert.deepEqual(downloadCalls.at(-1), { kind: "resource", id: "gnomad", options: { release: "4.1" } });
+    await gnomadDialog.getByRole("button", { name: "Cancel" }).click();
+    await gnomadDialog.waitFor({ state: "hidden" });
+
+    // CADD build selector switches between GRCh38 (missing -> Install) and GRCh37 (installed -> Verify/Remove).
+    const caddRow = table.getByRole("row", { name: /CADD/ });
+    const caddSelect = caddRow.getByRole("combobox", { name: "Build for CADD" });
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38…" }).count(), 1);
+    assert.equal(await caddRow.getByRole("button", { name: /Remove CADD/ }).count(), 0);
+    await caddSelect.selectOption("hg19");
+    await caddRow.getByRole("button", { name: "Verify CADD · GRCh37" }).click();
+    await caddRow.getByText("Verified offline.", { exact: true }).waitFor();
+    await caddRow.getByRole("button", { name: "Remove CADD · GRCh37" }).click();
+    const caddConfirm = page.getByRole("dialog", { name: "Remove CADD · GRCh37?" });
+    await caddConfirm.getByRole("button", { name: "Remove CADD · GRCh37" }).click();
+    await caddConfirm.waitFor({ state: "hidden" });
+    assert.deepEqual(resourceCalls.at(-1), {
+      resource: "cadd",
+      expected: library,
+      options: { build: "hg19" },
+      action: "remove",
+      confirmed: true,
+    });
+
+    // Ancestral Roots supports verify and confirmed removal when installed.
+    const ancestryRow = table.getByRole("row", { name: /Ancestral Roots reference/ });
+    await ancestryRow.getByRole("button", { name: "Verify Ancestral Roots reference" }).click();
+    await ancestryRow.getByRole("button", { name: "Remove Ancestral Roots reference" }).click();
+    const ancestryConfirm = page.getByRole("dialog", { name: "Remove Ancestral Roots reference?" });
+    await ancestryConfirm.getByRole("button", { name: "Remove Ancestral Roots reference" }).click();
+    await ancestryConfirm.waitFor({ state: "hidden" });
+    assert.deepEqual(resourceCalls.at(-1), {
+      resource: "ancestry",
+      expected: library,
+      action: "remove",
+      confirmed: true,
+    });
+
+    await assertMainFits(page);
+  }
+);
