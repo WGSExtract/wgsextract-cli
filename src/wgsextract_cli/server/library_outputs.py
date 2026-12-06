@@ -38,15 +38,8 @@ def destructive_removal_blocker(
     *,
     truncated: bool,
     provenance_incomplete: bool,
-    recovery_pending: bool,
 ) -> RequestError | None:
     """Return a fail-closed error when destructive removal is unsafe."""
-    if recovery_pending:
-        return RequestError(
-            409,
-            "catalog_recovery_required",
-            "Cannot delete generated outputs while catalog transaction recovery is pending.",
-        )
     if truncated:
         return RequestError(
             409,
@@ -96,7 +89,7 @@ def _find_allowed_root(
     return None
 
 
-def _locate_dir_in_scope(
+def _find_dir_parts_in_scope(
     folder: Path, scope: PathGuard
 ) -> tuple[Path, tuple[str, ...]] | None:
     if not folder.is_absolute() or not scope.allows(folder):
@@ -116,12 +109,22 @@ def _locate_dir_in_scope(
             for part in parts
         ):
             return None
-        try:
-            with _directory(root, parts):
-                return root, parts
-        except RequestError:
-            return None
+        return root, parts
     return None
+
+
+def _locate_dir_in_scope(
+    folder: Path, scope: PathGuard
+) -> tuple[Path, tuple[str, ...]] | None:
+    found = _find_dir_parts_in_scope(folder, scope)
+    if found is None:
+        return None
+    root, parts = found
+    try:
+        with _directory(root, parts):
+            return root, parts
+    except RequestError:
+        return None
 
 
 def _dir_inside_scope(folder: Path, scope: PathGuard) -> bool:

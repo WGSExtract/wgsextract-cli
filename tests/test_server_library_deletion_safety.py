@@ -19,10 +19,12 @@ from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.server import library as server_library
+from wgsextract_cli.server import library_metadata as server_metadata
 from wgsextract_cli.server import library_registry as server_registry
 from wgsextract_cli.server.library import _id, file_stamp
-from wgsextract_cli.server.library_catalog_tx import recover_catalog_transaction
+from wgsextract_cli.server.library_catalog_io import save_catalog
 from wgsextract_cli.server.library_lineage import LibraryIdentity, LibraryResult
+from wgsextract_cli.server.library_mygenomes import prepare_mygenomes_origins
 from wgsextract_cli.server.library_outputs import (
     delete_verified_outputs,
     verified_indexes,
@@ -35,6 +37,27 @@ def _make_file(path: Path, data: bytes = b"synthetic") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
+
+
+def _make_lab_entry(
+    name: str,
+    lab_filename: str,
+    mg_root: Path,
+    *,
+    extra_gen_rel: str | None = None,
+) -> tuple[Any, Path]:
+    entry = create_entry(name, "genome", mg_root)
+    lab_file = _make_file(entry.folder / lab_filename, f"{name}-lab".encode())
+    to_add = [catalog_file(lab_file, mg_root)]
+    if extra_gen_rel is not None:
+        gen_file = _make_file(entry.folder / extra_gen_rel, f"{name}-gen".encode())
+        to_add.append(catalog_file(gen_file, mg_root))
+    add_files(entry, to_add)
+    rec = entry.find(lab_file)
+    assert rec is not None
+    rec.origin = "lab"
+    entry.save()
+    return entry, lab_file
 
 
 def _by_name(person: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -52,26 +75,12 @@ def test_2255_reassigned_lab_file_preserves_catalog_provenance_and_blocks_deleti
     mg_root.mkdir()
     monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
 
-    alice = create_entry("Alice", "genome", mg_root)
-    alice_lab_vcf = _make_file(alice.folder / "sample_VarQC.vcf.gz", b"lab-varqc-vcf")
-    alice_gen_vcf = _make_file(alice.folder / "wgse" / "alice_out.vcf.gz", b"gen-vcf")
-    add_files(
-        alice,
-        [catalog_file(alice_lab_vcf, mg_root), catalog_file(alice_gen_vcf, mg_root)],
+    alice, alice_lab_vcf = _make_lab_entry(
+        "Alice", "sample_VarQC.vcf.gz", mg_root, extra_gen_rel="wgse/alice_out.vcf.gz"
     )
-    alice_rec = alice.find(alice_lab_vcf)
-    assert alice_rec is not None
-    alice_rec.origin = "lab"
-    alice.save()
-
-    bob = create_entry("Bob", "genome", mg_root)
-    bob_bam = _make_file(bob.folder / "bob.bam", b"bob-lab-bam")
-    bob_gen = _make_file(bob.folder / "wgse" / "bob_out.vcf.gz", b"bob-gen-vcf")
-    add_files(bob, [catalog_file(bob_bam, mg_root), catalog_file(bob_gen, mg_root)])
-    bob_rec = bob.find(bob_bam)
-    assert bob_rec is not None
-    bob_rec.origin = "lab"
-    bob.save()
+    bob, _ = _make_lab_entry(
+        "Bob", "bob.bam", mg_root, extra_gen_rel="wgse/bob_out.vcf.gz"
+    )
 
     with _serve(
         tmp_path, [mg_root], browse_roots=[mg_root], allow_destructive=True
@@ -506,29 +515,22 @@ def test_2255_verified_indexes_and_delete_outputs_protect_unscanned_disk_owners(
     assert not both_vcf.exists() and not both_gz.exists() and not both_csi.exists()
 
 
-def test_2255_cross_person_batch_unlist_rolls_back_first_catalog_on_second_save_failure(
+def test_2255_batch_partial_failure_commits_per_person_reports_applied_and_keeps_lab_protected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mg_root = tmp_path / "mygenomes"
     mg_root.mkdir()
     monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
 
-    alice = create_entry("Alice", "genome", mg_root)
+    alice, alice_lab = _make_lab_entry(
+        "Alice", "alice_lab.bam", mg_root, extra_gen_rel="wgse/alice_out.vcf.gz"
+    )
     assert alice.created
-    alice_lab = _make_file(alice.folder / "alice_lab.bam", b"alice-lab-original")
-    add_files(alice, [catalog_file(alice_lab, mg_root)])
-    alice_rec = alice.find(alice_lab)
-    assert alice_rec is not None
-    alice_rec.origin = "lab"
-    alice.save()
+    bob, _ = _make_lab_entry("Bob", "bob.bam", mg_root)
+    carol, _ = _make_lab_entry("Carol", "carol.bam", mg_root)
 
-    bob = create_entry("Bob", "genome", mg_root)
-    bob_bam = _make_file(bob.folder / "bob.bam", b"bob-lab-original")
-    add_files(bob, [catalog_file(bob_bam, mg_root)])
-    bob.save()
-
-    alice_toml_before = alice.config_path.read_bytes()
     bob_toml_before = bob.config_path.read_bytes()
+    carol_toml_before = carol.config_path.read_bytes()
     reg_path = tmp_path / "state" / "library.json"
 
     with _serve(
@@ -537,25 +539,32 @@ def test_2255_cross_person_batch_unlist_rolls_back_first_catalog_on_second_save_
         inv = _inventory(client, including_unlisted=True)
         people = _people_by_name(inv)
         alice_id = people["Alice"]["id"]
+        bob_id = people["Bob"]["id"]
+        carol_id = people["Carol"]["id"]
         alice_fid = _by_name(people["Alice"])["alice_lab.bam"]["id"]
         bob_fid = _by_name(people["Bob"])["bob.bam"]["id"]
-        assert _by_name(people["Alice"])["alice_lab.bam"]["origin"] == "lab"
-        reg_before = reg_path.read_text(encoding="utf-8") if reg_path.exists() else None
+        carol_fid = _by_name(people["Carol"])["carol.bam"]["id"]
 
-        # 1. Second catalog os.replace fails after first catalog already committed.
         real_replace = os.replace
-        config_replaces = 0
 
-        def _fail_second_replace(src: Any, dst: Any, **kwargs: Any) -> None:
-            nonlocal config_replaces
-            if Path(dst).name == GENOME_CONFIG_NAME:
-                config_replaces += 1
-                if config_replaces == 2:
-                    raise OSError(errno.ENOSPC, "No space left on device")
-            real_replace(src, dst, **kwargs)
+        def _make_fail_second_catalog() -> Any:
+            calls = 0
 
+            def _replace(src: Any, dst: Any, **kwargs: Any) -> None:
+                nonlocal calls
+                if Path(dst).name == GENOME_CONFIG_NAME:
+                    calls += 1
+                    if calls == 2:
+                        raise OSError(errno.ENOSPC, "No space left on device")
+                real_replace(src, dst, **kwargs)
+
+            return _replace
+
+        # 1. Batch unlist across Alice, Bob, Carol where Bob's catalog save fails:
+        #    Alice is cleanly applied to both catalog and registry; Bob and Carol
+        #    are untouched; error names applied and unapplied people.
         with monkeypatch.context() as mp:
-            mp.setattr(os, "replace", _fail_second_replace)
+            mp.setattr(os, "replace", _make_fail_second_catalog())
             status, err = client.request(
                 "POST",
                 "/library/files/visibility",
@@ -563,29 +572,197 @@ def test_2255_cross_person_batch_unlist_rolls_back_first_catalog_on_second_save_
                     "version": inv["version"],
                     "confirmed": True,
                     "listed": False,
+                    "file_ids": [alice_fid, bob_fid, carol_fid],
+                },
+            )
+        assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+        assert "Applied: Alice." in err["error"]["message"]
+        assert "Not applied: Bob, Carol." in err["error"]["message"]
+        assert bob.config_path.read_bytes() == bob_toml_before
+        assert carol.config_path.read_bytes() == carol_toml_before
+        assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
+        assert list(bob.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
+        assert not (tmp_path / "state" / "library-catalog-recovery.json").exists()
+
+        after_partial = _inventory(client, including_unlisted=True)
+        assert {item["name"] for item in after_partial["unlisted"]} == {"alice_lab.bam"}
+        after_people = _people_by_name(after_partial)
+        assert "alice_lab.bam" not in _by_name(after_people["Alice"])
+        assert _by_name(after_people["Bob"])["bob.bam"]["origin"] == "lab"
+        assert _by_name(after_people["Carol"])["carol.bam"]["origin"] == "lab"
+        assert load_entry(alice.folder, alice.id).is_excluded(alice_lab)
+
+        # No lab file became deletable for Alice, Bob, or Carol.
+        for pid, expected_removable in (
+            (alice_id, ["alice_out.vcf.gz"]),
+            (bob_id, []),
+            (carol_id, []),
+        ):
+            status, preview = client.request(
+                "GET", f"/library/people/{pid}/removable-outputs"
+            )
+            assert status == 200
+            assert preview["destructive_allowed"] is True
+            assert [item["name"] for item in preview["files"]] == expected_removable
+
+        # 2. Unlist Bob cleanly, then batch restore [Alice, Bob] where Bob fails:
+        #    Alice is restored with her lab mark intact; Bob remains unlisted and retryable.
+        status, bob_unlisted = client.request(
+            "POST",
+            "/library/files/visibility",
+            {
+                "version": after_partial["version"],
+                "confirmed": True,
+                "listed": False,
+                "file_ids": [bob_fid],
+            },
+        )
+        assert status == 200
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "replace", _make_fail_second_catalog())
+            status, err = client.request(
+                "POST",
+                "/library/files/visibility",
+                {
+                    "version": bob_unlisted["version"],
+                    "confirmed": True,
+                    "listed": True,
                     "file_ids": [alice_fid, bob_fid],
                 },
             )
         assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
-        assert config_replaces == 3  # Alice commit, Bob fail, Alice rollback
-        assert alice.config_path.read_bytes() == alice_toml_before
-        assert bob.config_path.read_bytes() == bob_toml_before
-        assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
-        assert list(bob.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
-        reg_after = reg_path.read_text(encoding="utf-8") if reg_path.exists() else None
-        assert reg_after == reg_before
+        assert "Applied: Alice." in err["error"]["message"]
+        assert "Not applied: Bob." in err["error"]["message"]
 
-        # Alice's explicitly lab-marked file in the created=True entry must NOT reappear as generated.
-        after = _inventory(client, including_unlisted=True)
-        after_people = _people_by_name(after)
-        assert _by_name(after_people["Alice"])["alice_lab.bam"]["origin"] == "lab"
-        assert after["unlisted"] == []
+        mid_restore = _inventory(client, including_unlisted=True)
+        assert {item["name"] for item in mid_restore["unlisted"]} == {"bob.bam"}
+        assert (
+            _by_name(_people_by_name(mid_restore)["Alice"])["alice_lab.bam"]["origin"]
+            == "lab"
+        )
+        restored_alice_rec = load_entry(alice.folder, alice.id).find(alice_lab)
+        assert restored_alice_rec is not None and restored_alice_rec.origin == "lab"
+
+        # Retrying Bob's restore succeeds and preserves Bob's lab mark.
+        status, bob_restored = client.request(
+            "POST",
+            "/library/files/visibility",
+            {
+                "version": mid_restore["version"],
+                "confirmed": True,
+                "listed": True,
+                "file_ids": [bob_fid],
+            },
+        )
+        assert status == 200
+        restored_inv = _inventory(client, including_unlisted=True)
+        assert restored_inv["version"] == bob_restored["version"]
+        assert restored_inv["unlisted"] == []
+        assert (
+            _by_name(_people_by_name(restored_inv)["Bob"])["bob.bam"]["origin"] == "lab"
+        )
+
+        # 3. Batch origin toggle across [Alice, Bob] where Bob's save fails:
+        #    Alice's origin is applied cleanly; Bob's catalog stays lab; error reports both.
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "replace", _make_fail_second_catalog())
+            status, err = client.request(
+                "POST",
+                "/library/files/origin",
+                {
+                    "version": restored_inv["version"],
+                    "file_ids": [alice_fid, bob_fid],
+                    "origin": "generated",
+                },
+            )
+        assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+        assert "Applied: Alice." in err["error"]["message"]
+        assert "Not applied: Bob." in err["error"]["message"]
+        after_origin_fail = _inventory(client, including_unlisted=True)
+        assert (
+            _by_name(_people_by_name(after_origin_fail)["Alice"])["alice_lab.bam"][
+                "origin"
+            ]
+            == "generated"
+        )
+        assert (
+            _by_name(_people_by_name(after_origin_fail)["Bob"])["bob.bam"]["origin"]
+            == "lab"
+        )
+
+        # 4. Registry-side lab mark must never be removed if catalog write fails.
+        reg_doc = json.loads(reg_path.read_text(encoding="utf-8"))
+        reg_doc.setdefault("origins", {})[alice_fid] = "lab"
+        reg_path.write_text(json.dumps(reg_doc), encoding="utf-8")
+        # Restore Alice's catalog to lab first? No, test catalog failure while Alice
+        # has registry.origins[alice_fid] = "lab" and catalog currently says "generated".
+        inv_with_reg_lab = _inventory(client, including_unlisted=True)
+
+        def _fail_all_catalog_replaces(src: Any, dst: Any, **kwargs: Any) -> None:
+            if Path(dst).name == GENOME_CONFIG_NAME:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real_replace(src, dst, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "replace", _fail_all_catalog_replaces)
+            status, err = client.request(
+                "POST",
+                "/library/files/origin",
+                {
+                    "version": inv_with_reg_lab["version"],
+                    "file_ids": [alice_fid],
+                    "origin": "lab",
+                },
+            )
+        assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+        reg_after_fail = json.loads(reg_path.read_text(encoding="utf-8"))
+        assert reg_after_fail["origins"][alice_fid] == "lab"
+
+        # Mark Alice back to lab cleanly before testing registry-write failure on unlist.
+        status, alice_lab_rev = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": inv_with_reg_lab["version"],
+                "file_ids": [alice_fid],
+                "origin": "lab",
+            },
+        )
+        assert status == 200
+        assert alice_fid not in json.loads(reg_path.read_text(encoding="utf-8")).get(
+            "origins", {}
+        )
+
+        # 5. If library.json write fails AFTER alice/genome-config.toml removes
+        #    alice_lab.bam during unlist, alice_lab.bam (now in `excluded`) must still
+        #    stay protected as `lab` and refuse deletion.
+        def _fail_registry_write(path: Path, data: bytes) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(server_registry, "atomic_write", _fail_registry_write)
+            status, err = client.request(
+                "POST",
+                "/library/files/visibility",
+                {
+                    "version": alice_lab_rev["version"],
+                    "confirmed": True,
+                    "listed": False,
+                    "file_ids": [alice_fid],
+                },
+            )
+        assert (status, err["error"]["code"]) == (500, "registry_save_failed")
+
+        after_reg_fail = _inventory(client, including_unlisted=True)
+        alice_after_reg_fail = _by_name(_people_by_name(after_reg_fail)["Alice"])
+        assert alice_after_reg_fail["alice_lab.bam"]["origin"] == "lab"
 
         status, preview = client.request(
             "GET", f"/library/people/{alice_id}/removable-outputs"
         )
         assert status == 200
-        assert preview["files"] == []
+        assert [item["name"] for item in preview["files"]] == ["alice_out.vcf.gz"]
 
         status, refused = client.request(
             "POST",
@@ -600,406 +777,257 @@ def test_2255_cross_person_batch_unlist_rolls_back_first_catalog_on_second_save_
         assert (status, refused["error"]["code"]) == (403, "lab_file_protected")
         assert alice_lab.exists()
 
-        # 2. Real read-only second folder fails during staging before touching Alice's TOML.
-        if sys.platform != "win32" and os.geteuid() != 0:
-            bob.folder.chmod(0o555)
-            try:
-                status, err = client.request(
-                    "POST",
-                    "/library/files/visibility",
-                    {
-                        "version": after["version"],
-                        "confirmed": True,
-                        "listed": False,
-                        "file_ids": [alice_fid, bob_fid],
-                    },
-                )
-                assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
-            finally:
-                bob.folder.chmod(0o755)
-            assert alice.config_path.read_bytes() == alice_toml_before
-            assert bob.config_path.read_bytes() == bob_toml_before
-            assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
 
-
-def test_2255_cross_person_restore_origin_registry_failure_and_legacy_rollback(
+def test_2255_catalog_stamp_captured_at_load_detects_concurrent_edit_before_save(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mg_root = tmp_path / "mygenomes"
     mg_root.mkdir()
     monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
 
-    alice = create_entry("Alice", "genome", mg_root)
-    assert alice.created
-    alice_lab = _make_file(alice.folder / "alice_lab.bam", b"alice-lab")
-    add_files(alice, [catalog_file(alice_lab, mg_root)])
-    alice_rec = alice.find(alice_lab)
-    assert alice_rec is not None
-    alice_rec.origin = "lab"
-    alice.save()
+    alice, alice_lab = _make_lab_entry("Alice", "alice_lab.bam", mg_root)
+    cli_added = _make_file(alice.folder / "cli_added.bam", b"cli-added-lab")
 
-    bob = create_entry("Bob", "genome", mg_root)
-    bob_bam = _make_file(bob.folder / "bob.bam", b"bob-lab")
-    add_files(bob, [catalog_file(bob_bam, mg_root)])
-    bob_rec = bob.find(bob_bam)
-    assert bob_rec is not None
-    bob_rec.origin = "lab"
-    bob.save()
+    guard = PathGuard([mg_root])
 
-    # Legacy folder without a pre-existing genome-config.toml.
+    # 1. Direct load -> concurrent CLI edit -> save must fail with 409 and keep CLI edit.
+    prepared = prepare_mygenomes_origins(
+        alice.folder, guard, [(alice_lab, "generated")]
+    )
+    assert prepared is not None
+
+    cli_entry = load_entry(alice.folder, alice.id)
+    add_files(cli_entry, [catalog_file(cli_added, mg_root)])
+    cli_rec = cli_entry.find(cli_added)
+    assert cli_rec is not None
+    cli_rec.origin = "lab"
+    cli_entry.save()
+
+    with pytest.raises(RequestError) as conflict_err:
+        save_catalog(prepared)
+    assert (conflict_err.value.status, conflict_err.value.code) == (
+        409,
+        "library_changed",
+    )
+    reloaded = load_entry(alice.folder, alice.id)
+    assert reloaded.find(cli_added) is not None
+    reloaded_lab = reloaded.find(alice_lab)
+    assert reloaded_lab is not None and reloaded_lab.origin == "lab"
+    assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
+
+    # 2. Legacy folder with no catalog at load -> concurrent CLI creates catalog -> 409 conflict.
     legacy_dir = mg_root / "Legacy"
-    _make_file(legacy_dir / "legacy.bam", b"legacy-lab")
-    legacy_cfg = legacy_dir / GENOME_CONFIG_NAME
-    assert not legacy_cfg.exists()
+    legacy_bam = _make_file(legacy_dir / "legacy.bam", b"legacy-bam")
+    prepared_legacy = prepare_mygenomes_origins(
+        legacy_dir, guard, [(legacy_bam, "generated")]
+    )
+    assert prepared_legacy is not None
+    assert prepared_legacy.expected_stamp is None
+
+    cli_legacy = load_entry(legacy_dir, "Legacy")
+    cli_legacy.first_tested = "2019"
+    cli_legacy.save()
+
+    with pytest.raises(RequestError) as legacy_err:
+        save_catalog(prepared_legacy)
+    assert (legacy_err.value.status, legacy_err.value.code) == (409, "library_changed")
+    assert load_entry(legacy_dir, "Legacy").first_tested == "2019"
+
+    # 3. HTTP request with concurrent edit landing between catalog load and save -> 409.
+    cli_note_file = _make_file(alice.folder / "cli_second.bam", b"cli-second")
+    real_save_catalog = server_metadata.save_catalog
+
+    def _edit_before_save(item: Any) -> None:
+        concurrent = load_entry(alice.folder, alice.id)
+        add_files(concurrent, [catalog_file(cli_note_file, mg_root)])
+        concurrent.save()
+        real_save_catalog(item)
 
     with _serve(
         tmp_path, [mg_root], browse_roots=[mg_root], allow_destructive=True
     ) as client:
         inv = _inventory(client, including_unlisted=True)
-        people = _people_by_name(inv)
-        alice_fid = _by_name(people["Alice"])["alice_lab.bam"]["id"]
-        bob_fid = _by_name(people["Bob"])["bob.bam"]["id"]
-        legacy_fid = _by_name(people["Legacy"])["legacy.bam"]["id"]
-
-        real_replace = os.replace
-
-        def _make_fail_second() -> Any:
-            calls = 0
-
-            def _replace(src: Any, dst: Any, **kwargs: Any) -> None:
-                nonlocal calls
-                if Path(dst).name == GENOME_CONFIG_NAME:
-                    calls += 1
-                    if calls == 2:
-                        raise OSError(errno.ENOSPC, "No space left on device")
-                real_replace(src, dst, **kwargs)
-
-            return _replace
-
-        # 1. Batch origin toggle across Legacy (creates new TOML) + Bob (fails):
-        #    rollback must unlink the newly created Legacy genome-config.toml.
+        alice_fid = _by_name(_people_by_name(inv)["Alice"])["alice_lab.bam"]["id"]
         with monkeypatch.context() as mp:
-            mp.setattr(os, "replace", _make_fail_second())
+            mp.setattr(server_metadata, "save_catalog", _edit_before_save)
             status, err = client.request(
                 "POST",
                 "/library/files/origin",
                 {
                     "version": inv["version"],
-                    "file_ids": [legacy_fid, bob_fid],
+                    "file_ids": [alice_fid],
                     "origin": "generated",
                 },
             )
-        assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
-        assert not legacy_cfg.exists()
-        assert load_entry(bob.folder, bob.id).find(bob_bam).origin == "lab"  # type: ignore[union-attr]
-
-        # 2. Registry write failure after BOTH Alice and Bob catalogs commit rolls back both TOMLs.
-        alice_before = alice.config_path.read_bytes()
-        bob_before = bob.config_path.read_bytes()
-
-        def _fail_registry_write(path: Path, data: bytes) -> None:
-            raise OSError(errno.ENOSPC, "No space left on device")
-
-        with monkeypatch.context() as mp:
-            mp.setattr(server_registry, "atomic_write", _fail_registry_write)
-            status, _ = client.request(
-                "POST",
-                "/library/files/visibility",
-                {
-                    "version": inv["version"],
-                    "confirmed": True,
-                    "listed": False,
-                    "file_ids": [alice_fid, bob_fid],
-                },
-            )
-        assert status == 500
-        assert alice.config_path.read_bytes() == alice_before
-        assert bob.config_path.read_bytes() == bob_before
-        assert (
-            _by_name(
-                _people_by_name(_inventory(client, including_unlisted=True))["Alice"]
-            )["alice_lab.bam"]["origin"]
-            == "lab"
-        )
-
-        # 3. Clean batch unlist succeeds; then batch restore failing on Bob rolls back Alice
-        #    and keeps restore records intact so retrying restore succeeds completely.
-        status, unlisted_rev = client.request(
-            "POST",
-            "/library/files/visibility",
-            {
-                "version": inv["version"],
-                "confirmed": True,
-                "listed": False,
-                "file_ids": [alice_fid, bob_fid],
-            },
-        )
-        assert status == 200
-        alice_unlisted = alice.config_path.read_bytes()
-        bob_unlisted = bob.config_path.read_bytes()
-
-        with monkeypatch.context() as mp:
-            mp.setattr(os, "replace", _make_fail_second())
-            status, err = client.request(
-                "POST",
-                "/library/files/visibility",
-                {
-                    "version": unlisted_rev["version"],
-                    "confirmed": True,
-                    "listed": True,
-                    "file_ids": [alice_fid, bob_fid],
-                },
-            )
-        assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
-        assert alice.config_path.read_bytes() == alice_unlisted
-        assert bob.config_path.read_bytes() == bob_unlisted
-
-        # Retrying restore after disk space returns succeeds and preserves Alice's lab mark.
-        status, restored_rev = client.request(
-            "POST",
-            "/library/files/visibility",
-            {
-                "version": unlisted_rev["version"],
-                "confirmed": True,
-                "listed": True,
-                "file_ids": [alice_fid, bob_fid],
-            },
-        )
-        assert status == 200
-        final = _inventory(client, including_unlisted=True)
-        assert final["version"] == restored_rev["version"]
-        assert final["unlisted"] == []
-        assert (
-            _by_name(_people_by_name(final)["Alice"])["alice_lab.bam"]["origin"]
-            == "lab"
-        )
-        reloaded_alice = load_entry(alice.folder, alice.id)
-        restored_rec = reloaded_alice.find(alice_lab)
-        assert restored_rec is not None and restored_rec.origin == "lab"
+        assert (status, err["error"]["code"]) == (409, "library_changed")
+        reloaded_after_http = load_entry(alice.folder, alice.id)
+        assert reloaded_after_http.find(cli_note_file) is not None
+        after_lab = reloaded_after_http.find(alice_lab)
+        assert after_lab is not None and after_lab.origin == "lab"
+        assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.tmp")) == []
 
 
-def test_2255_rollback_preserves_newer_concurrent_catalog_edit_and_reports_conflict(
+def test_2255_unreadable_malformed_symlinked_or_oversized_catalog_blocks_destructive_removal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    mg_root = tmp_path / "mygenomes"
-    mg_root.mkdir()
-    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    def _assert_blocked(case_name: str, setup_broken: Any) -> None:
+        case_dir = tmp_path / case_name
+        mg_root = case_dir / "mygenomes"
+        shared_root = case_dir / "shared"
+        mg_root.mkdir(parents=True)
+        ext_vcf = _make_file(
+            shared_root / "Shared" / "sample_VarQC.vcf.gz", b"lab-varqc-vcf"
+        )
+        broken_dir = mg_root / "Z_Broken"
+        broken_dir.mkdir(parents=True)
+        cleanup = setup_broken(broken_dir, case_dir)
+        monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+        try:
+            with _serve(
+                case_dir / "state",
+                [shared_root, mg_root],
+                browse_roots=[shared_root, mg_root],
+                allow_destructive=True,
+            ) as client:
+                inv = _inventory(client, including_unlisted=True)
+                shared_person = _people_by_name(inv)["Shared"]
+                vcf = _by_name(shared_person)["sample_VarQC.vcf.gz"]
+                status, preview = client.request(
+                    "GET", f"/library/people/{shared_person['id']}/removable-outputs"
+                )
+                assert status == 200
+                assert preview["destructive_allowed"] is False
 
-    alice = create_entry("Alice", "genome", mg_root)
-    alice_lab = _make_file(alice.folder / "alice_lab.bam", b"alice-lab")
-    alice_cli_lab = _make_file(alice.folder / "cli_added.bam", b"cli-added-lab")
-    add_files(alice, [catalog_file(alice_lab, mg_root)])
-    alice_rec = alice.find(alice_lab)
-    assert alice_rec is not None
-    alice_rec.origin = "lab"
-    alice.save()
+                status, denied = client.request(
+                    "POST",
+                    f"/library/people/{shared_person['id']}/remove",
+                    {
+                        "version": preview["version"],
+                        "confirmed": True,
+                        "delete_outputs": True,
+                        "delete_file_ids": [vcf["id"]],
+                    },
+                )
+                assert (status, denied["error"]["code"]) == (
+                    409,
+                    "provenance_incomplete",
+                )
+                assert ext_vcf.exists()
+        finally:
+            if cleanup is not None:
+                cleanup()
 
-    bob = create_entry("Bob", "genome", mg_root)
-    bob_bam = _make_file(bob.folder / "bob.bam", b"bob-lab")
-    add_files(bob, [catalog_file(bob_bam, mg_root)])
-    bob.save()
+    # 1. Malformed TOML syntax error in another MyGenomes catalog.
+    _assert_blocked(
+        "malformed_toml",
+        lambda broken_dir, _: (
+            (broken_dir / GENOME_CONFIG_NAME).write_text(
+                "[entry\nbroken = true\n", encoding="utf-8"
+            )
+            and None
+        ),
+    )
 
-    recovery_path = tmp_path / "state" / "library-catalog-recovery.json"
+    # 2. Oversized genome-config.toml (> 1 MiB).
+    _assert_blocked(
+        "oversized_toml",
+        lambda broken_dir, _: (
+            (broken_dir / GENOME_CONFIG_NAME).write_bytes(b"#" * ((1 << 20) + 16))
+            and None
+        ),
+    )
 
+    # 3. Symlinked genome-config.toml (POSIX).
+    if sys.platform != "win32":
+
+        def _setup_symlink(broken_dir: Path, case_dir: Path) -> None:
+            outside = _make_file(case_dir / "outside.toml", b'[entry]\nname = "Out"\n')
+            os.symlink(outside, broken_dir / GENOME_CONFIG_NAME)
+
+        _assert_blocked("symlink_toml", _setup_symlink)
+
+    # 4. Unreadable genome-config.toml (chmod 000 on non-root POSIX).
+    if sys.platform != "win32" and os.geteuid() != 0:
+
+        def _setup_chmod(broken_dir: Path, _: Path) -> Any:
+            cfg = broken_dir / GENOME_CONFIG_NAME
+            cfg.write_text('[entry]\nname = "Secret"\n', encoding="utf-8")
+            cfg.chmod(0o000)
+            return lambda: cfg.chmod(0o600)
+
+        _assert_blocked("chmod_000_toml", _setup_chmod)
+
+    # 5. Person's OWN malformed genome-config.toml also marks discovery incomplete.
+    own_dir = tmp_path / "own_malformed"
+    own_mg = own_dir / "mygenomes"
+    own_person_dir = own_mg / "Dan"
+    own_vcf = _make_file(own_person_dir / "wgse" / "dan_out.vcf.gz", b"dan-vcf")
+    (own_person_dir / GENOME_CONFIG_NAME).write_text("files = true\n", encoding="utf-8")
+    monkeypatch.setitem(settings, "mygenomes_library", str(own_mg))
     with _serve(
-        tmp_path, [mg_root], browse_roots=[mg_root], allow_destructive=True
+        own_dir / "state", [own_mg], browse_roots=[own_mg], allow_destructive=True
     ) as client:
         inv = _inventory(client, including_unlisted=True)
-        people = _people_by_name(inv)
-        alice_id = people["Alice"]["id"]
-        alice_fid = _by_name(people["Alice"])["alice_lab.bam"]["id"]
-        bob_fid = _by_name(people["Bob"])["bob.bam"]["id"]
-
-        real_replace = os.replace
-        config_replaces = 0
-
-        def _concurrent_cli_edit_then_fail_bob(
-            src: Any, dst: Any, **kwargs: Any
-        ) -> None:
-            nonlocal config_replaces
-            if Path(dst).name == GENOME_CONFIG_NAME:
-                config_replaces += 1
-                if config_replaces == 2:
-                    # Simulate a newer CLI edit landing on Alice after Alice committed.
-                    cli_entry = load_entry(alice.folder, alice.id)
-                    add_files(cli_entry, [catalog_file(alice_cli_lab, mg_root)])
-                    cli_rec = cli_entry.find(alice_cli_lab)
-                    assert cli_rec is not None
-                    cli_rec.origin = "lab"
-                    cli_entry.save()
-                    raise OSError(errno.ENOSPC, "No space left on device")
-            real_replace(src, dst, **kwargs)
-
-        with monkeypatch.context() as mp:
-            mp.setattr(os, "replace", _concurrent_cli_edit_then_fail_bob)
-            status, err = client.request(
-                "POST",
-                "/library/files/visibility",
-                {
-                    "version": inv["version"],
-                    "confirmed": True,
-                    "listed": False,
-                    "file_ids": [alice_fid, bob_fid],
-                },
-            )
-        assert (status, err["error"]["code"]) == (409, "catalog_rollback_conflict")
-
-        # Newer CLI edit on Alice's catalog must be preserved, not overwritten.
-        reloaded_alice = load_entry(alice.folder, alice.id)
-        cli_rec_after = reloaded_alice.find(alice_cli_lab)
-        assert cli_rec_after is not None and cli_rec_after.origin == "lab"
-        assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.bak.tmp")) != []
-        assert recovery_path.exists()
-        recovery_doc = json.loads(recovery_path.read_text(encoding="utf-8"))
-        assert recovery_doc["status"] == "rollback_conflict"
-
-        # Destructive removal is blocked while the conflict recovery record is pending.
+        dan = _people_by_name(inv)["Dan"]
+        vcf = _by_name(dan)["dan_out.vcf.gz"]
         status, preview = client.request(
-            "GET", f"/library/people/{alice_id}/removable-outputs"
+            "GET", f"/library/people/{dan['id']}/removable-outputs"
         )
         assert status == 200
         assert preview["destructive_allowed"] is False
 
         status, denied = client.request(
             "POST",
-            f"/library/people/{alice_id}/remove",
+            f"/library/people/{dan['id']}/remove",
             {
                 "version": preview["version"],
                 "confirmed": True,
                 "delete_outputs": True,
-                "delete_file_ids": [alice_fid],
+                "delete_file_ids": [vcf["id"]],
             },
         )
-        assert (status, denied["error"]["code"]) == (409, "catalog_recovery_required")
-        assert alice_lab.exists()
-
-        # Recovery helper also refuses to overwrite Alice's newer CLI edit.
-        with pytest.raises(RequestError) as rec_err:
-            recover_catalog_transaction(recovery_path, PathGuard([mg_root]))
-        assert (rec_err.value.status, rec_err.value.code) == (
-            409,
-            "catalog_rollback_conflict",
-        )
-        assert recovery_path.exists()
+        assert (status, denied["error"]["code"]) == (409, "provenance_incomplete")
+        assert own_vcf.exists()
 
 
-def test_2255_persistent_rollback_failure_persists_recovery_and_blocks_deletion(
+def test_2255_legacy_folder_with_deep_output_subdirs_still_allows_destructive_removal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mg_root = tmp_path / "mygenomes"
-    mg_root.mkdir()
+    legacy_dir = mg_root / "Legacy"
+    lab_bam = _make_file(legacy_dir / "legacy.bam", b"legacy-lab-bam")
+    deep_out = _make_file(
+        legacy_dir / "wgse" / "run1" / "x" / "deep.vcf.gz", b"deep-gen-vcf"
+    )
+    gen_out = _make_file(legacy_dir / "wgse" / "removable.vcf.gz", b"gen-vcf")
     monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
 
-    alice = create_entry("Alice", "genome", mg_root)
-    assert alice.created
-    alice_lab = _make_file(alice.folder / "alice_lab.bam", b"alice-lab-original")
-    add_files(alice, [catalog_file(alice_lab, mg_root)])
-    alice_rec = alice.find(alice_lab)
-    assert alice_rec is not None
-    alice_rec.origin = "lab"
-    alice.save()
-
-    bob = create_entry("Bob", "genome", mg_root)
-    bob_bam = _make_file(bob.folder / "bob.bam", b"bob-lab-original")
-    add_files(bob, [catalog_file(bob_bam, mg_root)])
-    bob.save()
-
-    alice_toml_before = alice.config_path.read_bytes()
-    recovery_path = tmp_path / "state" / "library-catalog-recovery.json"
-
     with _serve(
-        tmp_path, [mg_root], browse_roots=[mg_root], allow_destructive=True
+        tmp_path / "state", [mg_root], browse_roots=[mg_root], allow_destructive=True
     ) as client:
         inv = _inventory(client, including_unlisted=True)
-        people = _people_by_name(inv)
-        alice_id = people["Alice"]["id"]
-        alice_fid = _by_name(people["Alice"])["alice_lab.bam"]["id"]
-        bob_fid = _by_name(people["Bob"])["bob.bam"]["id"]
-
-        real_replace = os.replace
-        config_replaces = 0
-
-        def _fail_second_and_rollback(src: Any, dst: Any, **kwargs: Any) -> None:
-            nonlocal config_replaces
-            if Path(dst).name == GENOME_CONFIG_NAME:
-                config_replaces += 1
-                if config_replaces >= 2:
-                    raise OSError(errno.ENOSPC, "No space left on device")
-            real_replace(src, dst, **kwargs)
-
-        with monkeypatch.context() as mp:
-            mp.setattr(os, "replace", _fail_second_and_rollback)
-            status, err = client.request(
-                "POST",
-                "/library/files/visibility",
-                {
-                    "version": inv["version"],
-                    "confirmed": True,
-                    "listed": False,
-                    "file_ids": [alice_fid, bob_fid],
-                },
-            )
-        assert (status, err["error"]["code"]) == (500, "catalog_rollback_failed")
-        assert config_replaces == 3
-        assert recovery_path.exists()
-        recovery_doc = json.loads(recovery_path.read_text(encoding="utf-8"))
-        assert recovery_doc["status"] == "needs_recovery"
-        assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.bak.tmp")) != []
-
-        # Even though Alice's unrolled-back created=True entry now omits alice_lab.bam,
-        # destructive removal MUST be blocked until recovery completes.
+        legacy = _people_by_name(inv)["Legacy"]
         status, preview = client.request(
-            "GET", f"/library/people/{alice_id}/removable-outputs"
+            "GET", f"/library/people/{legacy['id']}/removable-outputs"
         )
         assert status == 200
-        assert preview["destructive_allowed"] is False
+        assert preview["destructive_allowed"] is True
+        removable = {item["name"]: item for item in preview["files"]}
+        assert "removable.vcf.gz" in removable
 
-        status, denied = client.request(
+        status, removed = client.request(
             "POST",
-            f"/library/people/{alice_id}/remove",
+            f"/library/people/{legacy['id']}/remove",
             {
                 "version": preview["version"],
                 "confirmed": True,
                 "delete_outputs": True,
-                "delete_file_ids": [alice_fid],
+                "delete_file_ids": [removable["removable.vcf.gz"]["id"]],
             },
-        )
-        assert (status, denied["error"]["code"]) == (409, "catalog_recovery_required")
-        assert alice_lab.exists()
-
-        # Further catalog edits also refuse while recovery is pending.
-        after_fail = _inventory(client, including_unlisted=True)
-        status, edit_denied = client.request(
-            "POST",
-            "/library/files/origin",
-            {
-                "version": after_fail["version"],
-                "file_ids": [bob_fid],
-                "origin": "generated",
-            },
-        )
-        assert (status, edit_denied["error"]["code"]) == (
-            409,
-            "catalog_recovery_required",
-        )
-
-        # Once disk space returns, recovery restores Alice's backup and lab mark.
-        assert recover_catalog_transaction(recovery_path, PathGuard([mg_root])) is True
-        assert not recovery_path.exists()
-        assert alice.config_path.read_bytes() == alice_toml_before
-        assert list(alice.folder.glob(f".{GENOME_CONFIG_NAME}.*.bak.tmp")) == []
-
-        recovered_inv = _inventory(client, including_unlisted=True)
-        assert (
-            _by_name(_people_by_name(recovered_inv)["Alice"])["alice_lab.bam"]["origin"]
-            == "lab"
-        )
-        status, recovered_preview = client.request(
-            "GET", f"/library/people/{alice_id}/removable-outputs"
         )
         assert status == 200
-        assert recovered_preview["destructive_allowed"] is True
-        assert recovered_preview["files"] == []
+        assert not gen_out.exists()
+        assert lab_bam.exists() and deep_out.exists()
 
 
 def test_2255_origin_edit_refused_when_source_catalog_is_outside_allowed_guard(

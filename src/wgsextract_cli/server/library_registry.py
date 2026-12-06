@@ -24,21 +24,18 @@ from .library_metadata import (
     RemovedCatalogRecord,
     RemovedPrimaryRecord,
     apply_job_origins,
+    apply_origin_batch,
     apply_primary_marks,
-    commit_origin_updates,
+    apply_visibility_batch,
     commit_person_edit,
     commit_primary_update,
-    commit_visibility_batch,
     delete_verified_outputs,
     destructive_removal_blocker,
     discover_source_overlays,
     effective_origin,
-    explicit_catalog_origin,
-    has_pending_catalog_recovery,
-    mutate_origins,
+    is_protected_catalog_file,
     mutate_primary,
-    mutate_visibility_batch,
-    read_mygenomes_overlay,
+    read_mygenomes_overlay_status,
     removable_outputs_plan,
     removable_outputs_version,
     sync_deleted_output_catalogs,
@@ -240,7 +237,6 @@ class LibraryRegistry:
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
-        self._recovery_path = path.with_name("library-catalog-recovery.json")
         self._sex = LibrarySexScreen(path.parent / "library-sex-facts")
 
     def close(self) -> None:
@@ -438,10 +434,9 @@ class LibraryRegistry:
                 if (
                     file.get("job")
                     and file["id"] not in registry.origins
-                    and explicit_catalog_origin(
+                    and not is_protected_catalog_file(
                         resolved.locations[file["id"]], all_overlays
                     )
-                    != "lab"
                 ):
                     file["origin"] = "generated"
         for group in (
@@ -534,9 +529,13 @@ class LibraryRegistry:
             pid: folder for pid, (folder, _root) in scanned.person_folders.items()
         }
         overlays: dict[str, MyGenomesOverlay] = {}
+        person_catalog_unreadable = False
         for pid, folder in person_folders.items():
-            if overlay := read_mygenomes_overlay(folder, guard):
-                overlays[pid] = overlay
+            res = read_mygenomes_overlay_status(folder, guard)
+            if res.unreadable:
+                person_catalog_unreadable = True
+            elif res.overlay is not None:
+                overlays[pid] = res.overlay
         source_discovery = discover_source_overlays(
             locations.values(), person_folders.values(), guard, browse_guard
         )
@@ -551,7 +550,9 @@ class LibraryRegistry:
             person_folders=person_folders,
             overlays=overlays,
             source_overlays=source_discovery.overlays,
-            provenance_incomplete=source_discovery.incomplete,
+            provenance_incomplete=(
+                person_catalog_unreadable or source_discovery.incomplete
+            ),
         )
         for file_id, assignment in migrated.items():
             self._set_assignment(registry, resolved, file_id, assignment)
@@ -656,7 +657,6 @@ class LibraryRegistry:
                 registry,
                 guard,
                 lambda: self._write(registry),
-                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
@@ -664,7 +664,6 @@ class LibraryRegistry:
         return destructive_removal_blocker(
             truncated=scanned.truncated,
             provenance_incomplete=scanned.provenance_incomplete,
-            recovery_pending=has_pending_catalog_recovery(self._recovery_path),
         )
 
     def removable_outputs(
@@ -802,7 +801,6 @@ class LibraryRegistry:
                 registry,
                 guard,
                 lambda: self._write(registry),
-                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
@@ -818,18 +816,15 @@ class LibraryRegistry:
             registry = self._read()
             scanned = self._inventory(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
-            by_person = mutate_origins(
-                file_ids, origin, library, scanned, registry, MAX_RECORDS
-            )
-            commit_origin_updates(
+            apply_origin_batch(
                 file_ids,
                 origin,
-                by_person,
+                library,
                 scanned,
                 registry,
+                MAX_RECORDS,
                 guard,
                 lambda: self._write(registry),
-                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
@@ -857,18 +852,15 @@ class LibraryRegistry:
             registry = self._read()
             scanned = self._inventory(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
-            unlisted_by_person, restored_by_person = mutate_visibility_batch(
-                file_ids, listed, library, scanned, registry, MAX_RECORDS, guard
-            )
-            commit_visibility_batch(
+            apply_visibility_batch(
+                file_ids,
                 listed,
-                unlisted_by_person,
-                restored_by_person,
+                library,
                 scanned,
                 registry,
+                MAX_RECORDS,
                 guard,
                 lambda: self._write(registry),
-                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
