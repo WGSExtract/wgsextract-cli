@@ -23,7 +23,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.command_renames import canonical_command, normalize_manifest
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import MANIFEST_SUFFIX, SCHEMA_ID
 
@@ -316,7 +315,7 @@ def _alignment(document: Mapping[str, Any]) -> dict[str, Scalar]:
 
 def _lineage(document: Mapping[str, Any]) -> dict[str, Scalar]:
     metrics = document.get("metrics") or {}
-    command = canonical_command(str(document.get("command") or ""))
+    command = str(document.get("command") or "")
     if command == "lineage mt":
         return {
             "mt_haplogroup": metrics.get("haplogroup"),
@@ -424,7 +423,7 @@ def build_sections(documents: Iterable[Mapping[str, Any]]) -> list[Section]:
     latest: dict[tuple[str, str], Mapping[str, Any]] = {}
     for document in ordered:
         sample = sample_name(document)
-        command = canonical_command(str(document.get("command") or ""))
+        command = str(document.get("command") or "")
         if not sample or command in _OWN_COMMANDS:
             continue
         # Warnings accumulate over every run; metrics come from each command's
@@ -567,7 +566,7 @@ def find_documents(
             logging.warning(f"Skipping unreadable result document {path}: {e}")
             continue
         if is_result_document(document):
-            documents.append((path, normalize_manifest(document)))
+            documents.append((path, document))
         else:
             logging.debug(f"Not a {SCHEMA_ID} document: {path}")
     return documents

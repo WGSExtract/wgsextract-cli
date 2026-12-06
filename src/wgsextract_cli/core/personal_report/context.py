@@ -15,7 +15,6 @@ from wgsextract_cli.core import (
     read_scope,
     variant_confidence,
 )
-from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.multiqc import find_documents
 from wgsextract_cli.core.report_documents import (
     ReportAttemptDocument,
@@ -119,7 +118,7 @@ class Source:
 
     @property
     def command(self) -> str:
-        return canonical_command(str(self.document.get("command") or ""))
+        return str(self.document.get("command") or "")
 
     @property
     def status(self) -> str:
@@ -226,18 +225,14 @@ def collect_sources(folder: Path, extra: Iterable[Path] = ()) -> list[Source]:
     ``folder`` or outputs of a manifest already kept."""
     found: dict[str, Source] = {}
     for path, document in find_documents(folder):
-        if (
-            canonical_command(str(document.get("command") or ""))
-            not in _IGNORED_COMMANDS
-        ):
+        if str(document.get("command") or "") not in _IGNORED_COMMANDS:
             found[_key(path)] = Source(Path(os.path.abspath(path)), document)
     candidates: dict[str, Source] = {}
     for directory in extra:
         for path, document in find_documents(directory):
             key = _key(path)
             if (
-                canonical_command(str(document.get("command") or ""))
-                not in _IGNORED_COMMANDS
+                str(document.get("command") or "") not in _IGNORED_COMMANDS
                 and key not in found
             ):
                 candidates[key] = Source(Path(os.path.abspath(path)), document)

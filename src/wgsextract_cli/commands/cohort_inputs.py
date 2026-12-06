@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.builds import canonical_build
-from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.core.utils import UsageError
 
@@ -216,7 +215,7 @@ def ancestry_join(
     try:
         data = read_json(artifact.path)
         if (
-            canonical_command(str(data.get("command") or "")) != "ancestry admixture"
+            str(data.get("command") or "") != "ancestry admixture"
             or data["status"] != "ok"
         ):
             raise ValueError

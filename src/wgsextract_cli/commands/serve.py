@@ -198,8 +198,11 @@ def _run(args: argparse.Namespace) -> None:
         if transport
         else state / "jobs"
     )
+    from wgsextract_cli.core.command_migration import ensure_migrated
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.network_policy import network_mode
+
+    ensure_migrated(extra_roots=roots)
 
     discovery = state / ("mcp.json" if transport == "http" else "server.json")
     manager = JobManager(

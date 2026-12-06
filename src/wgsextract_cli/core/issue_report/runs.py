@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.utils import UsageError
 
 from .redaction import _DATA_EXTENSIONS, _PROGRAM_EXTENSIONS, _SAFE_PROGRAMS, file_stems
@@ -31,7 +30,7 @@ class RunRecord:
 
     @property
     def command(self) -> str:
-        return canonical_command(str(self.manifest.get("command") or "wgsextract"))
+        return str(self.manifest.get("command") or "wgsextract")
 
     @property
     def failed(self) -> bool:

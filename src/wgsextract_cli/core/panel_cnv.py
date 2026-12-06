@@ -11,7 +11,6 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.lookup.identifiers import contig_key
 from wgsextract_cli.core.panel import Annotations
 from wgsextract_cli.core.utils import UsageError
@@ -104,7 +103,7 @@ def _provenance(
 ) -> tuple[str, str]:
     if not isinstance(manifest, dict) or (
         manifest.get("schema") != "wgsextract.result/1"
-        or canonical_command(str(manifest.get("command") or "")) != "health target-cnv"
+        or str(manifest.get("command") or "") != "health target-cnv"
         or manifest.get("status") != "ok"
         or manifest.get("exit_code") != 0
     ):

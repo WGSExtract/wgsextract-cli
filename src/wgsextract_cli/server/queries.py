@@ -20,7 +20,6 @@ from time import monotonic
 from typing import Any, Generic, TypeGuard, TypeVar
 
 from wgsextract_cli.core import acmg, personal_report
-from wgsextract_cli.core.command_renames import normalize_manifest
 from wgsextract_cli.core.paths import sqlite_readonly_uri
 from wgsextract_cli.core.region_selection import region_coordinates
 from wgsextract_cli.core.results import MANIFEST_SUFFIX
@@ -146,7 +145,6 @@ def read_manifest(guard: PathGuard, arguments: ManifestInputs) -> dict[str, obje
     document = _read_json(path)
     if not _is_object(document) or document.get("schema") != RESULT_SCHEMA:
         raise RequestError(400, "usage", f"{path} is not a {RESULT_SCHEMA} manifest.")
-    document = normalize_manifest(document)
     if not arguments.full:
         document.pop("provenance", None)
     return document

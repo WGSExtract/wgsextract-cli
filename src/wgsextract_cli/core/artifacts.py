@@ -39,7 +39,6 @@ from wgsextract_cli.core.artifact_facts import (
     index_state,
     read_header,
 )
-from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.output_schema import Constraints
 
 if TYPE_CHECKING:
@@ -114,14 +113,11 @@ class RunRecord:
         )
         for item in items or [{}]:
             status = item.get("status") if outcome != "reused" else None
-            raw_command = item.get("command")
             self.children.append(
                 ChildRun(
                     step=step,
                     run=item.get("run"),
-                    command=canonical_command(raw_command)
-                    if isinstance(raw_command, str)
-                    else raw_command,
+                    command=item.get("command"),
                     status=status
                     if status in ("ok", "failed", "cancelled")
                     else outcome,
@@ -147,7 +143,7 @@ class RunRecord:
         record = ChildRun(
             step=step,
             run=child if isinstance(child, str) and _RUN_ID.fullmatch(child) else None,
-            command=canonical_command(str(document.get("command") or command)),
+            command=str(document.get("command") or command),
             status=status if status in ("ok", "failed", "cancelled") else outcome,
             reason=reason,
         )
@@ -636,7 +632,7 @@ def producer_from_dict(value: object) -> Producer | None:
     return Producer(
         value.get("run"),
         value.get("root"),
-        canonical_command(value["command"]),
+        value["command"],
         value.get("step"),
     )
 

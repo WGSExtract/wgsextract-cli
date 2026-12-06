@@ -89,6 +89,13 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
     try:
         with run_logging(args, tokens):
             if hasattr(args, "func"):
+                if args.command != "serve" and not (
+                    args.command == "mygenomes"
+                    and getattr(args, "mygenomes_cmd", None) == "migrate"
+                ):
+                    from .core.command_migration import ensure_migrated
+
+                    ensure_migrated()
                 from .cli.dispatch import dispatch_command
 
                 dispatch_command(args, explicit_dests)

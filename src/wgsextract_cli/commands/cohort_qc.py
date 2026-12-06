@@ -18,7 +18,6 @@ from wgsextract_cli.commands.cohort_inputs import (
     read_json,
     verify_artifact,
 )
-from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import fingerprint, warn
 from wgsextract_cli.core.sample_types import is_superpopulation
@@ -28,10 +27,7 @@ from wgsextract_cli.core.utils import UsageError
 def _qc_result(artifact: Artifact, command: str, label: str) -> dict[str, Any]:
     verify_artifact(artifact, label)
     data = read_json(artifact.path)
-    if (
-        canonical_command(str(data.get("command") or "")) != command
-        or data.get("status") != "ok"
-    ):
+    if str(data.get("command") or "") != command or data.get("status") != "ok":
         raise ValueError
     return data
 
