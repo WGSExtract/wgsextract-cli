@@ -263,7 +263,7 @@
     if (op === "extract/bam-subset") return output(stem + "_subset.bam", bamSize * (p.fraction || 0.1), "bam");
     var associated = p.y_scope === "associated" ? "_associated" : "";
     if (op === "extract/ydna-bam") return output(stem + "_Y" + (p.poz ? "_poz" : associated) + ".bam", bamSize * (p.poz ? 0.008 : 0.02), "bam");
-    if (op === "extract/y-mt-extract") return output(stem + "_Y_MT" + associated + ".bam", bamSize * 0.01, "bam");
+    if (op === "extract/y-mt-extract") return output(stem + (p.t2t ? "_Y_MT_T2T.bam" : "_Y_MT" + associated + ".bam"), bamSize * 0.01, "bam");
     if (op === "extract/region") {
       var target = { mt: "MT", y: "Y", ymt: "Y_MT", autox: "autosomes_X" }[p.target];
       return String(p.formats || "bam").split(",").map(function (format) {

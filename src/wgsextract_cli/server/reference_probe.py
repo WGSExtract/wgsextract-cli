@@ -15,6 +15,9 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from .operations import PathGuard
+from .preflight_analysis_data import Asset
+from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
+from .transport import Diagnostic
 
 _MAX_REFERENCE_METADATA = 8 << 20
 
@@ -112,6 +115,77 @@ def _reference_metadata(
         for row in sequences
         if "SN" in row and row.get("LN", "").isdigit()
     }, sequences
+
+
+def t2t_diagnostics(
+    path: Path,
+    specified: Path | None,
+    guard: PathGuard,
+    prerequisites: set[Asset],
+) -> list[Diagnostic]:
+    """Check that T2T CHM13 v2.0 is installed and indexed for YFull realignment."""
+    from wgsextract_cli.commands._extract_yfull import (
+        T2T_CODE,
+        T2T_FASTA,
+        find_t2t_reference,
+    )
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+
+    fasta = find_t2t_reference(specified, allowed=guard.allows)
+    if fasta is None:
+        urls = tuple(
+            str(row["url"])
+            for row in get_available_genomes()
+            if row.get("code") == T2T_CODE and row.get("url")
+        )
+        prerequisites.add(Asset(T2T_CODE, urls))
+        repair = reference_download_hint(path, T2T_CODE)
+        return [
+            {
+                "code": "reference_unconfirmed",
+                "field": "ref",
+                "severity": "error",
+                "message": (
+                    f"T2T CHM13 v2.0 ({T2T_FASTA}) is not installed. "
+                    "Download it from Reference data to realign Y and mtDNA reads for YFull."
+                ),
+                "path": str(path),
+                "repair_op": repair["op"],
+                "repair": repair,
+            }
+        ]
+    sidecars = fasta_sidecars(fasta)
+    if not sidecars:
+        return [
+            {
+                "code": "reference_metadata_unavailable",
+                "field": "ref",
+                "severity": "error",
+                "message": (
+                    f"T2T CHM13 v2.0 ({T2T_FASTA}) cannot be indexed in place "
+                    "(it may be ordinary gzip instead of BGZF, or unreadable). "
+                    "Recompress it as BGZF or decompress it, or reinstall "
+                    f"{T2T_CODE} from Reference data."
+                ),
+                "path": str(fasta),
+            }
+        ]
+    missing = [
+        item.name for item in sidecars if not guard.allows(item) or not item.is_file()
+    ]
+    if missing:
+        issue: Diagnostic = {
+            "code": "reference_metadata_unavailable",
+            "field": "ref",
+            "severity": "error",
+            "message": f"T2T CHM13 v2.0 ({T2T_FASTA}) is missing local sidecars: {', '.join(missing)}.",
+            "path": str(fasta),
+        }
+        if index_repair := fasta_index_hint(fasta, guard):
+            issue["repair_op"] = index_repair["op"]
+            issue["repair"] = index_repair
+        return [issue]
+    return []
 
 
 def _inspectable(path: Path, guard: PathGuard) -> bool:

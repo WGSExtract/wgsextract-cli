@@ -31,6 +31,7 @@ export interface Recipe {
   topic?: "files" | "reference" | "variants" | "health" | "ancestry" | "sequencing" | "privacy";
   summary: string;
   caveat?: string;
+  externalLink?: { href: string; label: string; intro?: string };
 }
 
 export const choice = (value: string, label: string, help?: string): RecipeChoice => ({ value, label, help });

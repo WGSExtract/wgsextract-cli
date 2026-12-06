@@ -3,6 +3,7 @@ import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
 import { text } from "../../strings.ts";
+import { compatibleFile } from "../../tools/context.ts";
 import { parentPath, readGroups } from "./read-pairs.ts";
 
 export const personHref = (id: string) => `#person/${encodeURIComponent(id)}`;
@@ -57,12 +58,12 @@ export function needsReferenceDownload(file: GenomeFile) {
   return status === "missing" || status === "incomplete";
 }
 
-export function fileIssue(file: GenomeFile) {
+function issueFor(file: GenomeFile, ignoreReference: boolean) {
   if (file.compressed_copy_id) return;
   if (file.readiness?.possible_source_names?.length) return text.readySourceFiles;
   if (file.readiness?.variant_problem) return text.variantCannotUse;
   const index = file.readiness?.index === "missing";
-  const reference = referenceIssue(file);
+  const reference = ignoreReference ? undefined : referenceIssue(file);
   if (file.readiness?.coordinate_sorted === false) return text.needsSorting;
   if (index && reference) return text.needsIndexReference;
   if (index) return text.needsIndex;
@@ -70,6 +71,10 @@ export function fileIssue(file: GenomeFile) {
   if (file.readiness?.index_blocker) return text.needsFix;
   if (file.readiness?.quick_compress) return text.needsCompressedCopy;
   if (file.status === "needs_fix") return text.needsFix;
+}
+
+export function fileIssue(file: GenomeFile) {
+  return issueFor(file, false);
 }
 
 export function copyIds(files: GenomeFile[]) {
@@ -95,6 +100,24 @@ export function buildName(build: string | null | undefined) {
 
 export function canMakeDna(file: GenomeFile) {
   return file.status === "ready" && !file.compressed_copy_id && !fileIssue(file) && acceptsDna(file.name);
+}
+
+export function canMakeDfasta(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !fileIssue(file) &&
+    compatibleFile(file, "raw/to-fasta", "input")
+  );
+}
+
+export function canMakeYfull(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !issueFor(file, file.tag === "BAM") &&
+    compatibleFile(file, "extract/y-mt-extract", "input")
+  );
 }
 
 export function buildReference(file: GenomeFile) {
