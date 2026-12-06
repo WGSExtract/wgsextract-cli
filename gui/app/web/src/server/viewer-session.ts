@@ -176,11 +176,15 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     }
     await guardedViewerPath(fasta, library.referenceRoots);
     await guardedViewerPath(fai, library.referenceRoots);
-    const genes = await installedViewerGenes(fasta, library.referenceRoot);
-    const cytobands = await installedViewerCytobands(fasta, library.referenceRoot);
-    const transcripts = await installedViewerTranscripts(fasta, library.referenceRoot);
-    const annotations = await installedViewerAnnotations(fasta, library.referenceRoot);
-    const rsid = await installedViewerRsidIndex(fasta, library.referenceRoot);
+    const onlineOnlyOptions = {
+        allowOnlineOnly: confirmOnlineOnly,
+        checkOnlineOnly: context.isOnlineOnlyPath,
+    };
+    const genes = await installedViewerGenes(fasta, library.referenceRoot, onlineOnlyOptions);
+    const cytobands = await installedViewerCytobands(fasta, library.referenceRoot, onlineOnlyOptions);
+    const transcripts = await installedViewerTranscripts(fasta, library.referenceRoot, onlineOnlyOptions);
+    const annotations = await installedViewerAnnotations(fasta, library.referenceRoot, onlineOnlyOptions);
+    const rsid = await installedViewerRsidIndex(fasta, library.referenceRoot, onlineOnlyOptions);
     if (initialRsid) {
         if (!rsid.index) {
             return { problem: "invalidLocus" };
@@ -208,7 +212,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     position ??= localViewerLocus(resolved.locus);
     let supplemental;
     try {
-        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot);
+        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot, onlineOnlyOptions);
     } catch (error) {
         if (error instanceof ViewerFileError) return { problem: error.code, fileName: error.fileName };
         throw error;

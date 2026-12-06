@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { LocalTrack } from "../../../shared/genome-viewer.js";
+import { isOnlineOnlyPath, type ViewerOnlineOnlyOptions } from "./cloud-offline.js";
 import { errnoCode } from "./errors.js";
 import { guardedViewerPath } from "./viewer-files.js";
 import { viewerReferenceMetadata } from "./viewer-reference-metadata.js";
@@ -57,7 +58,11 @@ async function existingIndex(file: string): Promise<string | undefined> {
 }
 
 /** Auto-discovers installed, indexed, build-matched annotation tracks in the reference library. */
-export async function installedViewerAnnotations(fasta: string, referenceRoot: string): Promise<LocalTrack<string>[]> {
+export async function installedViewerAnnotations(
+    fasta: string,
+    referenceRoot: string,
+    options?: ViewerOnlineOnlyOptions,
+): Promise<LocalTrack<string>[]> {
     const metadata = await viewerReferenceMetadata(fasta);
     if (!metadata) return [];
     const build = annotationBuild(metadata.reference, metadata.build);
@@ -86,12 +91,24 @@ export async function installedViewerAnnotations(fasta: string, referenceRoot: s
                 if (!regex.test(entry)) continue;
                 const file = path.join(dir, entry);
                 try {
-                    await guardedViewerPath(file, [referenceRoot]);
+                    const canonical = await guardedViewerPath(file, [referenceRoot]);
+                    if (
+                        !options?.allowOnlineOnly &&
+                        await isOnlineOnlyPath(canonical, { checkOnlineOnly: options?.checkOnlineOnly })
+                    ) {
+                        continue;
+                    }
                     let index: string | undefined;
                     if (spec.format !== "bigwig") {
                         index = await existingIndex(file);
                         if (!index) continue;
-                        await guardedViewerPath(index, [referenceRoot]);
+                        const canonicalIndex = await guardedViewerPath(index, [referenceRoot]);
+                        if (
+                            !options?.allowOnlineOnly &&
+                            await isOnlineOnlyPath(canonicalIndex, { checkOnlineOnly: options?.checkOnlineOnly })
+                        ) {
+                            continue;
+                        }
                     }
                     if (!await validateReferenceAnnotation(file, spec.format, index, metadata.reference)) continue;
                     found = {

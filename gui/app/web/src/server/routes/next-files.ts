@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { saveArtifact } from "../artifact-save.js";
 import { artifactDisposition, artifactFilename, openCheckedArtifact, streamArtifact } from "../artifact-stream.js";
 import { inlineType, systemOpenable } from "../../../../shared/artifact-type.js";
+import { isOnlineOnlyPath } from "../cloud-offline.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
@@ -92,7 +93,17 @@ async function libraryEntry(id: string, address: JobServerAddress, signal: Abort
     return { path: found.location, ...(found.size_bytes === undefined ? {} : { size_bytes: found.size_bytes }) };
 }
 
-async function isOnlineOnlyLibraryFile(resolved: string, address: JobServerAddress, signal: AbortSignal) {
+async function isOnlineOnlyArtifact(
+    resolved: string,
+    address: JobServerAddress,
+    signal: AbortSignal,
+    context: RequestHandlerContext,
+    checkLibrary: boolean,
+) {
+    if (await isOnlineOnlyPath(resolved, { signal, checkOnlineOnly: context.isOnlineOnlyPath })) {
+        return true;
+    }
+    if (!checkLibrary) return false;
     let snapshot: LibrarySnapshot;
     try {
         snapshot = await readJobServerJSON<LibrarySnapshot>(address, "/v1/library?include_unlisted=1", signal);
@@ -199,7 +210,7 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
             if (checked.state === "changed") throw new HttpError(409, "The file changed. Refresh and try again.");
             if (checked.state === "denied") throw new HttpError(403, "This file is not available in the allowed folders.");
             if (checked.state !== "available") throw new HttpError(404, "This saved file is no longer available.");
-            if (!libraryId && await isOnlineOnlyLibraryFile(checked.resolved, address, signal)) {
+            if (await isOnlineOnlyArtifact(checked.resolved, address, signal, context, !libraryId)) {
                 throw new HttpError(409, `Make ${path.basename(checked.resolved)} available on this device first.`);
             }
             if (save) {
@@ -208,7 +219,8 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
                 ensureCurrentJobServer();
                 const rechecked = await checkFile(file, roots);
                 if (rechecked.state !== "available") throw new HttpError(409, "The saved file changed.");
-                if (await isOnlineOnlyLibraryFile(rechecked.resolved, address, signal)) {
+                const recheckSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+                if (await isOnlineOnlyArtifact(rechecked.resolved, address, recheckSignal, context, true)) {
                     throw new HttpError(409, `Make ${path.basename(rechecked.resolved)} available on this device first.`);
                 }
                 const handle = await openCheckedArtifact(checked.resolved, checked.identity);

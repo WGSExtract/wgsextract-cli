@@ -23,6 +23,7 @@
     fileUnverified,
     guidedFileHref,
     isAlignment,
+    onlineOnlyReason,
     referenceHref,
     referenceIssue,
     sourceFolder,
@@ -61,7 +62,8 @@
 
   const file = $derived(group.files[0]);
   const related = $derived(copy ? [...group.files, copy] : group.files);
-  const onlineOnly = $derived(related.some(({ status }) => status === "online_only"));
+  const onlineOnlyMessage = $derived(onlineOnlyReason(related));
+  const onlineOnly = $derived(onlineOnlyMessage !== undefined);
   const transfers = $derived(
     related.flatMap((item) =>
       item.status !== "being_made" && item.status !== "online_only" && /^[a-f0-9]{64}$/.test(item.id)
@@ -109,9 +111,7 @@
             : percent(fraction)
       : issue !== undefined && issue !== text.needsFix
         ? issue
-        : onlineOnly
-          ? text.makeAvailableFirst(file.name)
-          : undefined
+        : onlineOnlyMessage
   );
   const coverage = $derived.by(() => {
     if (!isAlignment(file) || file.status === "being_made" || file.status === "online_only") return "";

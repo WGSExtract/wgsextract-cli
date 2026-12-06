@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1112,4 +1112,76 @@ test("dbSNP rsID search rejects wrong-build databases and escaping symlinks and 
     const escaped = await (await f.open()).json();
     assert.equal(escaped.files.rsids.available, false);
     assert.equal(escaped.files.rsids.notices[0].code, "rsidIndexInvalid");
+});
+
+test("#2253: local viewer track omits online-only optional annotation files without opening them", async (t) => {
+    const f = await geneFixture(t, "chr1", 248956422);
+    const downloads = path.dirname(f.table);
+    const genesPath = f.table;
+    await writeFile(genesPath, "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t100\t200\n");
+
+    const cytoPath = path.join(downloads, "cytobands_hg38.tsv");
+    const cytoLines = [];
+    for (const [chr, length] of cytobandChromosomeLengths("hg38")) {
+        cytoLines.push(`${chr}\t0\t${length}\tp11\tgneg`);
+    }
+    await writeFile(cytoPath, `${cytoLines.join("\n")}\n`);
+
+    const transcriptsSource = path.resolve("../../tests/fixtures/viewer_transcripts/transcripts_hg38.bed.gz");
+    const transcriptsPath = path.join(downloads, "transcripts_hg38.bed.gz");
+    await copyFile(transcriptsSource, transcriptsPath);
+    await copyFile(`${transcriptsSource}.tbi`, `${transcriptsPath}.tbi`);
+
+    const dbsnpPath = path.join(downloads, "dbsnp_common_hg38.vcf.gz");
+    await writeFile(dbsnpPath, minimalBgzf("##fileformat=VCFv4.0\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\trs1\tA\tG\t.\t.\t.\n"));
+    await writeFile(`${dbsnpPath}.tbi`, minimalTabix(["chr1"], "vcf"));
+
+    const rsidPath = path.join(downloads, "dbsnp_common_hg38.rsid.sqlite");
+    writeRsidSqlite(rsidPath, "hg38", [[1001, "1", 100]]);
+
+    const optionalPaths = [genesPath, cytoPath, transcriptsPath, dbsnpPath, rsidPath];
+    const canonicalOptional = new Set(await Promise.all(optionalPaths.map((file) => realpath(file))));
+    const checked = [];
+    f.context.isOnlineOnlyPath = async (filePath) => {
+        checked.push(filePath);
+        return canonicalOptional.has(filePath);
+    };
+
+    // Removing read bits proves open() is never invoked (otherwise readers would emit *Invalid on EACCES).
+    if (process.platform !== "win32") {
+        for (const file of optionalPaths) await chmod(file, 0o000);
+        t.after(async () => {
+            for (const file of optionalPaths) await chmod(file, 0o644).catch(() => {});
+        });
+    }
+
+    const session = await (await f.open()).json();
+    assert.equal(session.problem, undefined);
+    assert.deepEqual(session.files.genes, { features: [], notices: [{ code: "geneMapMissing", fileName: "genes_hg38.tsv" }] });
+    assert.equal(session.files.cytobands.features.length, 0);
+    assert.equal(session.files.cytobands.notices[0].code, "cytobandMissing");
+    assert.equal(session.files.transcripts.url, undefined);
+    assert.equal(session.files.transcripts.notices[0].code, "transcriptsMissing");
+    assert.deepEqual(session.files.tracks.map((track) => track.name), ["sample.bam"]);
+    assert.equal(session.files.rsids.available, false);
+    assert.equal(session.files.rsids.notices[0].code, "rsidMissing");
+    for (const target of canonicalOptional) {
+        assert.ok(checked.includes(target), `expected cloud check for ${target}`);
+    }
+
+    // With explicit confirmation via contextual open, readable optional files are loaded.
+    if (process.platform !== "win32") {
+        for (const file of optionalPaths) await chmod(file, 0o644);
+    }
+    const fileId = "b".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "ready" }] }], unassigned: [] },
+    });
+    const confirmed = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
+    assert.equal(confirmed.problem, undefined);
+    assert.equal(confirmed.files.genes.features.length, 1);
+    assert.equal(confirmed.files.cytobands.features.length, 1);
+    assert.ok(confirmed.files.transcripts.url);
+    assert.equal(confirmed.files.rsids.available, true);
+    assert.deepEqual(confirmed.files.tracks.map((track) => track.name), ["sample.bam", "dbSNP"]);
 });

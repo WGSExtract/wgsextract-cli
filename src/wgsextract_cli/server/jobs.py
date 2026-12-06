@@ -388,6 +388,7 @@ class JobManager:
                 approved_download_plan=approved_download_plan,
                 batch=batch,
                 origin=origin,
+                allow_online_only=allow_online_only,
             )
 
     def prepare_submission(
@@ -421,6 +422,7 @@ class JobManager:
         approved_download_plan: str | None,
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
+        allow_online_only: bool = False,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -434,6 +436,7 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
+            allow_online_only=allow_online_only,
             batch=batch,
             batch_member=batch is not None,
             origin=origin,

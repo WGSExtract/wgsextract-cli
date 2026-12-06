@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -18,6 +18,13 @@ const { isLocalDesktopRequest, takeApiToken } = await import("../dist/web/src/se
 const { recordWorkspaceMove } = await import("../dist/web/src/server/users-workspace.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
+const {
+  isCloudOfflineAttributes,
+  WINDOWS_FILE_ATTRIBUTE_DIRECTORY,
+  WINDOWS_FILE_ATTRIBUTE_OFFLINE,
+  WINDOWS_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+  WINDOWS_FILE_ATTRIBUTE_RECALL_ON_OPEN,
+} = await import("../dist/web/src/server/cloud-offline.js");
 
 const apiToken = "test-token-0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -3291,4 +3298,98 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
   assert.equal((await slowDs).status, 200);
   assert.equal(oldDynamicActions.size, 0);
   assert.equal(replacementDynamicActions.size, 0, "stale datasource completion must not populate replacement bundle dynamicActions");
+});
+
+test("#2253: online-only job report outside the Library refuses view/download/save even if library snapshot fails", async (t) => {
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_OFFLINE), true);
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_RECALL_ON_OPEN), true);
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS), true);
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_DIRECTORY | WINDOWS_FILE_ATTRIBUTE_OFFLINE), false);
+  assert.equal(isCloudOfflineAttributes(0x20), false);
+
+  let allowed = [];
+  const outputs = [];
+  let libraryFails = false;
+  const upstream = createServer((request, response) => {
+    assert.equal(request.headers.authorization, `Bearer ${apiToken}`);
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname === "/v1/library") {
+      if (libraryFails) {
+        return response.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "unavailable" }));
+      }
+      // HTML/PDF reports are absent from the genome Library.
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ people: [], unassigned: [], unlisted: [] }));
+    }
+    const data = url.pathname === "/v1" ? { allowed_paths: allowed }
+      : url.pathname === "/v1/jobs/report-job" ? { id: "report-job", status: "succeeded", result: { outputs } }
+      : undefined;
+    return response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: apiToken, concurrentJobEvents: true };
+  let pickerCalls = 0;
+  const picker = createServer((_request, response) => {
+    pickerCalls++;
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cancelled: true }));
+  });
+  await new Promise((resolve) => picker.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    picker.closeAllConnections();
+    return new Promise((resolve) => picker.close(resolve));
+  });
+
+  const onlineOnlyFiles = new Set();
+  const checkedPaths = [];
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    nativePicker: { port: picker.address().port, token: apiToken },
+    jobServer: { activeAddress: () => address, address: async () => address },
+    isOnlineOnlyPath: async (filePath) => {
+      checkedPaths.push(filePath);
+      return onlineOnlyFiles.has(filePath);
+    },
+  });
+  const root = path.join(await realpath(tempRoot), "allowed");
+  await mkdir(root);
+  const reportHtml = path.join(root, "report.html");
+  await writeFile(reportHtml, "<!doctype html><p>Cloud Report</p>");
+  allowed = [root];
+  outputs.push({ path: reportHtml });
+  onlineOnlyFiles.add(reportHtml);
+
+  const receiptRes = await (await apiFetch(baseURL, "/api/next/jobs/report-job/outputs")).json();
+  const baseFile = `/api/next/files/jobs/report-job/${receiptRes.files[0].receipt}`;
+
+  // Remove read permission so any attempt to open() the file would fail with EACCES rather than 409 online-only.
+  if (process.platform !== "win32") {
+    await chmod(reportHtml, 0o000);
+    t.after(() => chmod(reportHtml, 0o644).catch(() => {}));
+  }
+
+  for (const failSnapshot of [false, true]) {
+    libraryFails = failSnapshot;
+    for (const [target, options] of [
+      [`${baseFile}/view`, {}],
+      [`${baseFile}/download`, { method: "POST", headers: { "content-type": "application/json" } }],
+      [`${baseFile}/download`, {}],
+      [`${baseFile}/save`, { method: "POST", headers: { "content-type": "application/json" } }],
+    ]) {
+      const blocked = await apiFetch(baseURL, target, options);
+      assert.equal(blocked.status, 409);
+      assert.match(await blocked.text(), /Make report\.html available on this device first\./);
+    }
+  }
+  assert.equal(pickerCalls, 0);
+  assert.ok(checkedPaths.includes(reportHtml));
+
+  // Once local, view succeeds normally.
+  onlineOnlyFiles.delete(reportHtml);
+  if (process.platform !== "win32") await chmod(reportHtml, 0o644);
+  const ok = await apiFetch(baseURL, `${baseFile}/view`);
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), "<!doctype html><p>Cloud Report</p>");
 });

@@ -81,8 +81,21 @@ def _subtract_intervals(
     return result
 
 
+def _is_online_only(path: Path) -> bool:
+    try:
+        from wgsextract_cli.core.paths import is_cloud_offline_path
+    except ImportError:
+        return False
+    return is_cloud_offline_path(path)
+
+
 def _cytoband_exclusions(
-    reflib_root: str | None, build: str | None, contig: str, chrom_len: int
+    reflib_root: str | None,
+    build: str | None,
+    contig: str,
+    chrom_len: int,
+    *,
+    allow_online_only: bool = False,
 ) -> list[tuple[int, int]]:
     if not reflib_root or build not in ("hg19", "hg38"):
         return []
@@ -90,7 +103,11 @@ def _cytoband_exclusions(
     pad = min(2_000_000, chrom_len // 20)
     for subdir in ("downloads", "ref"):
         path = Path(reflib_root, subdir, f"cytobands_{build}.tsv")
-        if not path.is_file() or path.stat().st_size > 1024 * 1024:
+        if (
+            not path.is_file()
+            or (not allow_online_only and _is_online_only(path))
+            or path.stat().st_size > 1024 * 1024
+        ):
             continue
         exclusions: list[tuple[int, int]] = []
         try:
@@ -110,14 +127,21 @@ def _cytoband_exclusions(
 
 
 def safe_intervals(
-    contig: str, chrom_len: int, reflib_root: str | None, build: str | None
+    contig: str,
+    chrom_len: int,
+    reflib_root: str | None,
+    build: str | None,
+    *,
+    allow_online_only: bool = False,
 ) -> list[tuple[int, int]]:
     """Non-telomeric, non-centromeric 1-based inclusive intervals on contig."""
     if chrom_len <= SMALL_CONTIG_BP:
         return [(1, chrom_len)]
     telomere = min(5_000_000, max(10_000, chrom_len // 10))
     base = (telomere + 1, chrom_len - telomere)
-    exclusions = _cytoband_exclusions(reflib_root, build, contig, chrom_len)
+    exclusions = _cytoband_exclusions(
+        reflib_root, build, contig, chrom_len, allow_online_only=allow_online_only
+    )
     if not exclusions:
         if contig in ("chr1", "1") and build in _CHR1_CENTROMERES:
             exclusions = [_CHR1_CENTROMERES[build]]
@@ -141,6 +165,8 @@ def _gene_probe_centers(
     contig: str,
     intervals: list[tuple[int, int]],
     chrom_len: int,
+    *,
+    allow_online_only: bool = False,
 ) -> list[int]:
     if not build or chrom_len <= SMALL_CONTIG_BP:
         return []
@@ -151,7 +177,11 @@ def _gene_probe_centers(
     if reflib_root and build in ("hg19", "hg38"):
         for subdir in ("downloads", "ref", "microarray"):
             path = Path(reflib_root, subdir, f"genes_{build}.tsv")
-            if not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
+            if (
+                not path.is_file()
+                or (not allow_online_only and _is_online_only(path))
+                or path.stat().st_size > 8 * 1024 * 1024
+            ):
                 continue
             try:
                 with path.open("r", encoding="utf-8") as handle:
@@ -410,7 +440,11 @@ def _score_probe(
         min_hq = min(hq_slice)
         mean_hq = hq_sum / WINDOW_BP
         low_mapq_frac = (tot_sum - hq_sum) / tot_sum
-        ref_slice = ref_seq[offset : offset + WINDOW_BP] if len(ref_seq) >= offset + WINDOW_BP else ""
+        ref_slice = (
+            ref_seq[offset : offset + WINDOW_BP]
+            if len(ref_seq) >= offset + WINDOW_BP
+            else ""
+        )
         no_n = "N" not in ref_slice
         variants = 0
         for idx in range(offset, offset + WINDOW_BP):
@@ -600,14 +634,15 @@ def _choose_vcf_locus(
     lengths: dict[str, int],
     bcftools: str,
     reflib_root: str | None,
+    *,
+    allow_online_only: bool = False,
 ) -> str:
     """Select a readable 4 kb window centered on an actual VCF variant entry."""
     build = detect_build(lengths)
     present = [c for c in _vcf_present_contigs(input_path, bcftools) if c in lengths]
-    ordered = (
-        [c for c in present if _is_primary_contig(c)]
-        + [c for c in present if not _is_primary_contig(c)]
-    )
+    ordered = [c for c in present if _is_primary_contig(c)] + [
+        c for c in present if not _is_primary_contig(c)
+    ]
     if not ordered:
         first = _first_variant_record(input_path, bcftools)
         if first and first[0] in lengths:
@@ -621,7 +656,9 @@ def _choose_vcf_locus(
     for contig in ordered[:3]:
         chrom_len = lengths[contig]
         win = min(VCF_WINDOW_BP, chrom_len)
-        intervals = safe_intervals(contig, chrom_len, reflib_root, build)
+        intervals = safe_intervals(
+            contig, chrom_len, reflib_root, build, allow_online_only=allow_online_only
+        )
         for search_intervals in (intervals, [(1, chrom_len)]):
             for s, e in search_intervals:
                 pos = _first_variant_position(input_path, contig, s, e, bcftools)
@@ -639,7 +676,9 @@ def _choose_vcf_locus(
 
     contig = ordered[0]
     chrom_len = lengths[contig]
-    intervals = safe_intervals(contig, chrom_len, reflib_root, build)
+    intervals = safe_intervals(
+        contig, chrom_len, reflib_root, build, allow_online_only=allow_online_only
+    )
     s, e = intervals[0]
     w_start, w_end = _clamp_window((s + e) // 2, min(VCF_WINDOW_BP, chrom_len), s, e)
     return f"{contig}:{w_start}-{w_end}"
@@ -652,10 +691,14 @@ def choose_initial_locus(
     tool: str,
     is_alignment: bool,
     reflib_root: str | None = None,
+    *,
+    allow_online_only: bool = False,
 ) -> str:
     """Select an initial locus on a populated contig (100 bp for BAM/CRAM, 4 kb for VCF)."""
     if not is_alignment:
-        return _choose_vcf_locus(input_path, lengths, tool, reflib_root)
+        return _choose_vcf_locus(
+            input_path, lengths, tool, reflib_root, allow_online_only=allow_online_only
+        )
 
     contig = next(iter(lengths))
     chrom_len = lengths[contig]
@@ -663,9 +706,18 @@ def choose_initial_locus(
         return f"{contig}:1-{chrom_len}"
 
     build = detect_build(lengths)
-    intervals = safe_intervals(contig, chrom_len, reflib_root, build)
+    intervals = safe_intervals(
+        contig, chrom_len, reflib_root, build, allow_online_only=allow_online_only
+    )
 
-    preferred = _gene_probe_centers(reflib_root, build, contig, intervals, chrom_len)
+    preferred = _gene_probe_centers(
+        reflib_root,
+        build,
+        contig,
+        intervals,
+        chrom_len,
+        allow_online_only=allow_online_only,
+    )
     probes = _build_probes(intervals, chrom_len, preferred)
     best: tuple[tuple[int | float, ...], int, int] | None = None
     well_mapped_seen = 0
