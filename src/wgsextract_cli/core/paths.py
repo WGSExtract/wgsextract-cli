@@ -78,7 +78,13 @@ def is_cloud_offline(info: os.stat_result) -> bool:
 
 
 def is_cloud_offline_path(path: PathInput) -> bool:
-    """Return True when ``path`` is a Windows online-only cloud placeholder."""
+    """Return True when ``path`` itself is a Windows online-only cloud placeholder.
+
+    Uses ``lstat()`` so it inspects the path entry without following symlinks.
+    Callers that follow symlinks when opening a file must check
+    ``is_cloud_offline()`` on the ``stat()`` result of the file actually opened;
+    person-photo paths reject links separately via ``is_linked()``.
+    """
     try:
         return is_cloud_offline(Path(path).lstat())
     except OSError:

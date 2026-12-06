@@ -18,7 +18,6 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.builds import build_from_reference_header
 from wgsextract_cli.core.mygenomes.files import Role, microarray_vendor
-from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
 
 # A Y-only or mtDNA-only file has no chr1 to tell its build by; its one
 # chromosome's length does. chrY differs in each assembly. The mitochondrion
@@ -58,8 +57,7 @@ def mtdna_fasta_build(path: Path) -> str | None:
     """The build of a one-sequence mtDNA FASTA by its sequence's length: rCRS
     (hg38) or Yoruba (hg19). None for anything bigger or not one sequence."""
     try:
-        info = path.lstat()
-        if is_cloud_offline(info) or info.st_size > _MT_FASTA_LIMIT:
+        if path.stat().st_size > _MT_FASTA_LIMIT:
             return None
         data = path.read_bytes()
         if data[:2] == b"\x1f\x8b":
@@ -93,7 +91,7 @@ def file_facts(path: Path, role: Role, archive: bool = False) -> dict[str, Any]:
     """Build and sample names of an alignment or VCF (a Y-only or mtDNA-only
     one too), the build of an mtDNA FASTA, the vendor of microarray raw data;
     empty when there is nothing quick to learn."""
-    if archive or is_cloud_offline_path(path):
+    if archive:
         return {}
     if role == "microarray":
         vendor = microarray_vendor(path)

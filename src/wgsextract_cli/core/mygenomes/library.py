@@ -30,7 +30,6 @@ from wgsextract_cli.core.mygenomes.files import (
     is_index,
 )
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
-from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
 
@@ -210,7 +209,7 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
 
 def _fact(entry: Entry, name: str) -> str:
     workspace = SampleWorkspace(entry.folder)
-    if not workspace.path.is_file() or is_cloud_offline_path(workspace.path):
+    if not workspace.path.is_file():
         return ""
     fact = workspace.fact(name, None)
     if fact is None:

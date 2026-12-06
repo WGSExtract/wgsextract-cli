@@ -11,7 +11,6 @@ from time import monotonic
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import index_paths
-from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.quick_sex import (
     MULTISAMPLE_REASON,
     SexEvidence,
@@ -105,11 +104,6 @@ class LibrarySexScreen:
 
         if not allowed(str(path)):
             return
-        try:
-            if is_cloud_offline(path.lstat()):
-                return
-        except OSError:
-            return
         # A registered file can bypass the directory scan. Apply the same
         # bounded workspace read, and pass that document to every fact lookup.
         bounded: _Workspace | None
@@ -197,14 +191,7 @@ class LibrarySexScreen:
             if kind != "raw" and not indexes:
                 publish(SexEvidence(method="no local index; sex was not checked"))
                 return
-            if indexes:
-                index_path = Path(indexes[0])
-                if is_cloud_offline(index_path.lstat()):
-                    publish(SexEvidence(method="the local index could not be read"))
-                    return
-                index_stamp = file_stamp(index_path.stat())
-            else:
-                index_stamp = ()
+            index_stamp = file_stamp(Path(indexes[0]).stat()) if indexes else ()
         except OSError:
             publish(SexEvidence(method="the local index could not be read"))
             return
@@ -280,12 +267,7 @@ class LibrarySexScreen:
         self, file_id: str, key: _Key, kind: str, allowed: Callable[[str], bool]
     ) -> SexEvidence:
         path, stamp, _ = key
-        info = path.lstat()
-        if (
-            not allowed(str(path))
-            or is_cloud_offline(info)
-            or file_stamp(info) != stamp
-        ):
+        if not allowed(str(path)) or file_stamp(path.lstat()) != stamp:
             return SexEvidence(method="the file changed before it could be checked")
         store = SampleWorkspace(self.root / file_id)
         if fact := store.detected("sex", path):

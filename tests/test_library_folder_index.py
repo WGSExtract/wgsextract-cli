@@ -5,9 +5,8 @@ from __future__ import annotations
 import os
 import stat
 import threading
-import time
 from pathlib import Path
-from types import SimpleNamespace
+from types import SimpleNamespace, TracebackType
 from unittest.mock import patch
 
 import pytest
@@ -29,6 +28,38 @@ def _make_library(root: Path, names: tuple[str, ...]) -> None:
         (folder / f"{name.lower()}.bam").write_bytes(b"fixture")
 
 
+class _ObservedLock:
+    """Wraps a Lock to signal once a given number of callers reach acquisition."""
+
+    def __init__(self, expected_callers: int) -> None:
+        self._inner = threading.Lock()
+        self._count_lock = threading.Lock()
+        self._expected_callers = expected_callers
+        self._attempts = 0
+        self.all_arrived = threading.Event()
+
+    def reset(self, expected_callers: int) -> None:
+        with self._count_lock:
+            self._expected_callers = expected_callers
+            self._attempts = 0
+            self.all_arrived.clear()
+
+    def __enter__(self) -> bool:
+        with self._count_lock:
+            self._attempts += 1
+            if self._attempts >= self._expected_callers:
+                self.all_arrived.set()
+        return self._inner.__enter__()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self._inner.__exit__(exc_type, exc_val, exc_tb)
+
+
 def test_2191_folder_index_single_flight_coalesces_expired_and_unknown_rescans(
     tmp_path: Path,
 ) -> None:
@@ -40,6 +71,7 @@ def test_2191_folder_index_single_flight_coalesces_expired_and_unknown_rescans(
 
     # 1. Cold/expired cache: 5 concurrent callers share a single scan.
     index = PersonFolderIndex(ttl_seconds=30.0)
+    rescan_lock = _ObservedLock(expected_callers=5)
     scan_calls = 0
     scan_lock = threading.Lock()
     scan_started = threading.Event()
@@ -55,79 +87,72 @@ def test_2191_folder_index_single_flight_coalesces_expired_and_unknown_rescans(
 
     results: list[tuple[Path, str] | None] = [None] * 5
     errors: list[BaseException] = []
-    followers_ready = [threading.Event() for _ in range(4)]
 
     def worker(slot: int, person_id: str) -> None:
         try:
-            if slot > 0:
-                followers_ready[slot - 1].set()
             results[slot] = index.resolve(person_id, guard, scan=slow_scan)
         except BaseException as exc:  # pragma: no cover - surfaced below
             errors.append(exc)
 
-    first = threading.Thread(target=worker, args=(0, ids["Ada"]))
-    first.start()
-    assert scan_started.wait(timeout=5)
+    with patch.object(index, "_rescan_lock", rescan_lock):
+        first = threading.Thread(target=worker, args=(0, ids["Ada"]))
+        first.start()
+        assert scan_started.wait(timeout=5)
 
-    followers = [
-        threading.Thread(
-            target=worker,
-            args=(slot, ids["Ada"] if slot % 2 == 0 else ids["Grace"]),
-        )
-        for slot in range(1, 5)
-    ]
-    for thread in followers:
-        thread.start()
-    for ready in followers_ready:
-        assert ready.wait(timeout=5)
-    time.sleep(0.05)
-    allow_finish.set()
+        followers = [
+            threading.Thread(
+                target=worker,
+                args=(slot, ids["Ada"] if slot % 2 == 0 else ids["Grace"]),
+            )
+            for slot in range(1, 5)
+        ]
+        for thread in followers:
+            thread.start()
+        # Followers have captured seen_generation and reached _rescan_lock.
+        assert rescan_lock.all_arrived.wait(timeout=5)
+        allow_finish.set()
 
-    first.join(timeout=5)
-    for thread in followers:
-        thread.join(timeout=5)
+        first.join(timeout=5)
+        for thread in followers:
+            thread.join(timeout=5)
 
-    assert not errors
-    assert scan_calls == 1
-    assert all(result is not None for result in results)
-    assert results[0] == (root / "Ada", "Ada")
-    assert results[1] == (root / "Grace", "Grace")
+        assert not errors
+        assert scan_calls == 1
+        assert all(result is not None for result in results)
+        assert results[0] == (root / "Ada", "Ada")
+        assert results[1] == (root / "Grace", "Grace")
 
-    # 2. Unknown IDs: concurrent misses against a warm index coalesce into 1 scan.
-    scan_calls = 0
-    scan_started.clear()
-    allow_finish.clear()
-    unknown_results: list[tuple[Path, str] | None] = [
-        (root, "sentinel") for _ in range(5)
-    ]
-    followers_ready = [threading.Event() for _ in range(4)]
+        # 2. Unknown IDs: concurrent misses against a warm index coalesce into 1 scan.
+        scan_calls = 0
+        scan_started.clear()
+        allow_finish.clear()
+        rescan_lock.reset(expected_callers=5)
+        unknown_results: list[tuple[Path, str] | None] = [
+            (root, "sentinel") for _ in range(5)
+        ]
 
-    def unknown_worker(slot: int, fake_id: str) -> None:
-        try:
-            if slot > 0:
-                followers_ready[slot - 1].set()
-            unknown_results[slot] = index.resolve(fake_id, guard, scan=slow_scan)
-        except BaseException as exc:  # pragma: no cover - surfaced below
-            errors.append(exc)
+        def unknown_worker(slot: int, fake_id: str) -> None:
+            try:
+                unknown_results[slot] = index.resolve(fake_id, guard, scan=slow_scan)
+            except BaseException as exc:  # pragma: no cover - surfaced below
+                errors.append(exc)
 
-    first = threading.Thread(target=unknown_worker, args=(0, "0" * 32))
-    first.start()
-    assert scan_started.wait(timeout=5)
+        first = threading.Thread(target=unknown_worker, args=(0, "0" * 32))
+        first.start()
+        assert scan_started.wait(timeout=5)
 
-    followers = [
-        threading.Thread(target=unknown_worker, args=(slot, f"{slot}" * 32))
-        for slot in range(1, 5)
-    ]
-    for thread in followers:
-        thread.start()
-    for ready in followers_ready:
-        assert ready.wait(timeout=5)
-    time.sleep(0.05)
-    allow_finish.set()
+        followers = [
+            threading.Thread(target=unknown_worker, args=(slot, f"{slot}" * 32))
+            for slot in range(1, 5)
+        ]
+        for thread in followers:
+            thread.start()
+        assert rescan_lock.all_arrived.wait(timeout=5)
+        allow_finish.set()
 
-    first.join(timeout=5)
-    for thread in followers:
-        thread.join(timeout=5)
+        first.join(timeout=5)
+        for thread in followers:
+            thread.join(timeout=5)
 
     assert not errors
     assert scan_calls == 1
@@ -144,6 +169,7 @@ def test_2191_registry_resolve_person_folder_single_flight_and_eviction(
 
     reg = LibraryRegistry(tmp_path / "registry.json")
     try:
+        rescan_lock = _ObservedLock(expected_callers=3)
         scan_calls = 0
         scan_started = threading.Event()
         allow_finish = threading.Event()
@@ -156,14 +182,14 @@ def test_2191_registry_resolve_person_folder_single_flight_and_eviction(
             return scan_library(scope)
 
         results: list[tuple[Path, str] | None] = [None] * 3
-        ready_events = [threading.Event(), threading.Event()]
 
         def caller(slot: int) -> None:
-            if slot > 0:
-                ready_events[slot - 1].set()
             results[slot] = reg.resolve_person_folder(ada_id, guard)
 
-        with patch.object(library_registry_mod, "scan_library", side_effect=gated_scan):
+        with (
+            patch.object(reg._folder_index, "_rescan_lock", rescan_lock),
+            patch.object(library_registry_mod, "scan_library", side_effect=gated_scan),
+        ):
             t0 = threading.Thread(target=caller, args=(0,))
             t0.start()
             assert scan_started.wait(timeout=5)
@@ -171,9 +197,7 @@ def test_2191_registry_resolve_person_folder_single_flight_and_eviction(
             t2 = threading.Thread(target=caller, args=(2,))
             t1.start()
             t2.start()
-            assert ready_events[0].wait(timeout=5)
-            assert ready_events[1].wait(timeout=5)
-            time.sleep(0.05)
+            assert rescan_lock.all_arrived.wait(timeout=5)
             allow_finish.set()
             for t in (t0, t1, t2):
                 t.join(timeout=5)

@@ -17,7 +17,6 @@ from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     VCF_SUFFIXES,
 )
-from wgsextract_cli.core.paths import is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
 Origin = Literal["lab", "generated"]
@@ -106,7 +105,7 @@ def classify(path: Path) -> tuple[Role, bool]:
 
 def _zip_member(path: Path) -> str | None:
     """The one data file a ZIP holds (an index beside it aside), else None."""
-    if not path.name.lower().endswith(".zip") or is_cloud_offline_path(path):
+    if not path.name.lower().endswith(".zip"):
         return None
     try:
         with zipfile.ZipFile(path) as archive:
@@ -125,8 +124,6 @@ def _zip_member(path: Path) -> str | None:
 
 def _prefix(path: Path) -> str:
     """The first few kilobytes of a plain, gzipped or single-file-ZIP text file."""
-    if is_cloud_offline_path(path):
-        return ""
     try:
         member = _zip_member(path)
         if member is not None:

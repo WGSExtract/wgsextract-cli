@@ -5,7 +5,6 @@ import zlib
 from functools import lru_cache
 from pathlib import Path
 
-from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.vcf_repair import COPY_BYTES, copy_destination
 
 from .library import file_stamp
@@ -23,13 +22,9 @@ def _same_contents(
     if not (0 < remaining <= COPY_BYTES and 0 < copy_stamp[2] <= _COMPRESSED_BYTES):
         return False
     try:
-        source_info = source.lstat()
-        copy_info = copy.lstat()
         if (
-            is_cloud_offline(source_info)
-            or is_cloud_offline(copy_info)
-            or file_stamp(source_info) != source_stamp
-            or file_stamp(copy_info) != copy_stamp
+            file_stamp(source.lstat()) != source_stamp
+            or file_stamp(copy.lstat()) != copy_stamp
         ):
             return False
         with source.open("rb") as left, gzip.open(copy, "rb") as right:
