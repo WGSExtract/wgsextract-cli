@@ -1,11 +1,12 @@
 <script lang="ts">
   import { ChevronRight, User, Wrench } from "@lucide/svelte";
+  import Avatar from "./components/Avatar.svelte";
   import Segmented from "./components/Segmented.svelte";
   import Status from "./components/Status.svelte";
   import YHaplogroup from "./components/YHaplogroup.svelte";
   import { fraction, type Job, type Progress } from "./jobs/api.ts";
   import { activeInputPaths } from "./jobs/rail.ts";
-  import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import type { GenomeFile, JobUpdate, Person } from "./library.ts";
   import { message } from "./locale.ts";
   import type { OpenViewer } from "./routes/access/viewer.ts";
   import FileRow from "./routes/library/FileRow.svelte";
@@ -235,8 +236,7 @@
             <tr class="person-summary-row" onclick={(event) => openPersonRow(event, person.id)}>
               <th scope="row" class="person-cell">
                 <div class="person-identity">
-                  <!-- TODO(#2212): replace initials span with Avatar component once #2212 merges -->
-                  <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+                  <Avatar {person} />
                   <div class="person-meta">
                     <div class="person-title">
                       <a class="person-link" href={personHref(person.id)}>{person.name}</a>
@@ -320,8 +320,7 @@
             <tr class="person-row">
               <th scope="rowgroup">
                 <div class="person">
-                  <!-- TODO(#2212): replace initials span with Avatar component once #2212 merges -->
-                  <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+                  <Avatar {person} />
                   <a href={personHref(person.id)}>{person.name}</a>
                   {#if person.relationship}<small>{person.relationship}</small>{/if}
                   {@render lineageBadges(person)}

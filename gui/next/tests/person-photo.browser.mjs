@@ -258,6 +258,24 @@ test(
     await headerImg.waitFor();
     await sidebarImg.waitFor();
 
+    // Library summary rows and All files headers render Avatar photos for Ada and initials for Grace.
+    await page.locator('nav.sidebar a.nav[href="#library"]').click();
+    const adaSummaryRow = page.locator("tr.person-summary-row", { hasText: "Ada Lovelace" });
+    const graceSummaryRow = page.locator("tr.person-summary-row", { hasText: "Grace Hopper" });
+    await adaSummaryRow.locator("img.avatar-img.ready").waitFor();
+    assert.equal(await adaSummaryRow.locator("img.avatar-img.ready").evaluate((img) => img.naturalWidth > 0), true);
+    assert.equal((await graceSummaryRow.locator(".avatar").textContent())?.trim(), "GH");
+    assert.equal(await graceSummaryRow.locator("img").count(), 0);
+    await page.getByText("All files", { exact: true }).click();
+    await page.locator("tr.person-row", { hasText: "Ada Lovelace" }).locator("img.avatar-img.ready").waitFor();
+    assert.equal(
+      (await page.locator("tr.person-row", { hasText: "Grace Hopper" }).locator(".avatar").textContent())?.trim(),
+      "GH"
+    );
+    await sidebarAda.click();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
+    await headerImg.waitFor();
+
     if (browser.browserType().name() === "chromium") {
       await mkdir(screenshotDir, { recursive: true });
       await page.screenshot({ path: `${screenshotDir}person-photo.png`, fullPage: false });
