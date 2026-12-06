@@ -11,7 +11,10 @@ import {
   remoteViewerStatus,
 } from "../src/routes/access/remote-viewer.ts";
 
-function installFetchStub(t: test.TestContext, handler: (url: URL, init: RequestInit | undefined) => Response) {
+function installFetchStub(
+  t: test.TestContext,
+  handler: (url: URL, init: RequestInit | undefined) => Response | Promise<Response>
+) {
   const previousFetch = globalThis.fetch;
   const previousLocation = globalThis.location;
   const previousWindow = globalThis.window;
@@ -25,7 +28,7 @@ function installFetchStub(t: test.TestContext, handler: (url: URL, init: Request
   });
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
-    return Promise.resolve(handler(url, init));
+    return Promise.resolve().then(() => handler(url, init));
   };
   t.after(() => {
     globalThis.fetch = previousFetch;
@@ -117,4 +120,61 @@ test("#2196: remoteViewerProblemMessage localizes remote errors across languages
   setLocale("de");
   assert.match(remoteViewerProblemMessage("remoteOffline"), /Netzwerkeinstellungen/);
   assert.match(remoteViewerProblemMessage("remoteConfigurationInvalid"), /config\.toml/);
+});
+
+test("#2235: remoteViewerOpen reports remoteUnavailable on network, body-read, truncated JSON and malformed session failures", async (t) => {
+  let nextResponse: () => Response | Promise<Response> = () => Response.json({});
+  installFetchStub(t, () => nextResponse());
+  const payload = {
+    requestID: "req-2235",
+    id: "conn-1",
+    path: "/srv/sample.cram",
+    index: "/srv/sample.cram.crai",
+    reference: "/srv/hs38.fa.gz",
+    locus: "chr20:1000-2000",
+    confirmed: true,
+  };
+
+  // Network error on fetch.
+  nextResponse = () => Promise.reject(new TypeError("Connection reset"));
+  assert.deepEqual(await remoteViewerOpen(payload, new AbortController().signal), { problem: "remoteUnavailable" });
+
+  // Body-read error after 200 headers arrive.
+  nextResponse = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new TypeError("Truncated response stream"));
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  assert.deepEqual(await remoteViewerOpen(payload, new AbortController().signal), { problem: "remoteUnavailable" });
+
+  // Browser-side AbortError while caller signal is not aborted.
+  nextResponse = () => Promise.reject(new DOMException("Stream aborted", "AbortError"));
+  assert.deepEqual(await remoteViewerOpen(payload, new AbortController().signal), { problem: "remoteUnavailable" });
+
+  // Caller-aborted signal still rethrows.
+  const aborted = new AbortController();
+  aborted.abort();
+  nextResponse = () => Promise.reject(new DOMException("Caller aborted", "AbortError"));
+  await assert.rejects(() => remoteViewerOpen(payload, aborted.signal), { name: "AbortError" });
+
+  // Truncated JSON payload.
+  nextResponse = () =>
+    new Response('{"id":"remote-truncated","locus":', {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  assert.deepEqual(await remoteViewerOpen(payload, new AbortController().signal), { problem: "remoteUnavailable" });
+
+  // Parsed JSON with empty session id is rejected.
+  nextResponse = () =>
+    Response.json({
+      id: "",
+      locus: "chr20:1000-2000",
+      files: { reference: {}, tracks: [] },
+    });
+  assert.deepEqual(await remoteViewerOpen(payload, new AbortController().signal), { problem: "remoteUnavailable" });
 });

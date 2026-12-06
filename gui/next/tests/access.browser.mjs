@@ -864,3 +864,147 @@ test(
     assert.deepEqual(outside, []);
   }
 );
+
+test(
+  "#2235: lost, truncated or unreadable remote open responses close the request owner while preserving handed-off sessions",
+  { timeout: 45_000 },
+  async (t) => {
+    const closeCalls = [];
+    const liveGrants = new Map();
+    const opened = [];
+    const openWaiters = new Map();
+    const closeWaiters = new Map();
+    let attempt = 0;
+
+    function waitForOpen(index) {
+      if (opened[index]) return Promise.resolve(opened[index]);
+      return new Promise((resolve) => {
+        openWaiters.set(index, resolve);
+      });
+    }
+
+    function waitForClose(id) {
+      if (closeCalls.some((call) => call?.id === id)) return Promise.resolve();
+      return new Promise((resolve) => {
+        closeWaiters.set(id, resolve);
+      });
+    }
+
+    const { page, outside } = await openRemoteFixturePage(t, {
+      onOpen: (route) => {
+        const index = attempt;
+        attempt += 1;
+        const body = route.request().postDataJSON();
+        const requestID = body.requestID;
+        assert.equal(typeof requestID, "string");
+        assert.ok(requestID.length > 0);
+        opened.push(requestID);
+        const sessionID = `remote-attempt-${attempt}`;
+        // Simulate the backend creating a live grant owned by requestID before sending the response.
+        liveGrants.set(sessionID, requestID);
+        const waiter = openWaiters.get(index);
+        if (waiter) {
+          openWaiters.delete(index);
+          waiter(requestID);
+        }
+        if (attempt === 1) return route.abort("connectionreset");
+        if (attempt === 2) {
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: `{"id":"${sessionID}","locus":`,
+          });
+        }
+        return route.fulfill({ json: remoteSessionFixture(sessionID) });
+      },
+      onClose: (payload) => {
+        closeCalls.push(payload);
+        const id = payload?.id;
+        for (const [grantID, owner] of liveGrants) {
+          if (grantID === id || owner === id) liveGrants.delete(grantID);
+        }
+        const waiter = closeWaiters.get(id);
+        if (waiter) {
+          closeWaiters.delete(id);
+          waiter();
+        }
+      },
+    });
+
+    const connectButton = page.getByRole("button", { name: "Connect and view remote file", exact: true });
+    const remoteAlert = page.locator("details.remote-viewer").getByRole("alert");
+    await fillRemoteForm(page);
+
+    // 1. Network abort after server created the grant must close the request owner.
+    await connectButton.click();
+    const abortedRequestID = await waitForOpen(0);
+    await waitForClose(abortedRequestID);
+    await remoteAlert.waitFor();
+    assert.equal(liveGrants.size, 0);
+    assert.equal(await page.locator('iframe[src="/viewer/context"]').count(), 0);
+    assert.equal(await connectButton.isDisabled(), false);
+
+    // 2. Truncated JSON response after server created the grant must close the request owner.
+    await connectButton.click();
+    const truncatedRequestID = await waitForOpen(1);
+    await waitForClose(truncatedRequestID);
+    await remoteAlert.waitFor();
+    assert.equal(liveGrants.size, 0);
+    assert.equal(await page.locator('iframe[src="/viewer/context"]').count(), 0);
+    assert.equal(await connectButton.isDisabled(), false);
+
+    // 3. Body-read failure after 200 headers arrive must close the request owner.
+    await page.evaluate(() => {
+      const originalFetch = globalThis.fetch.bind(globalThis);
+      let intercepted = false;
+      globalThis.__wgseBodyReadError = { requestID: "" };
+      globalThis.fetch = (input, init) => {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!intercepted && target.includes("/api/viewer/remote/open")) {
+          intercepted = true;
+          const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+          globalThis.__wgseBodyReadError.requestID = body.requestID ?? "";
+          return Promise.resolve(
+            new globalThis.Response(
+              new globalThis.ReadableStream({
+                start(controller) {
+                  controller.error(new TypeError("Truncated response body"));
+                },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          );
+        }
+        return originalFetch(input, init);
+      };
+    });
+    await connectButton.click();
+    await page.waitForFunction(() => Boolean(globalThis.__wgseBodyReadError?.requestID));
+    const bodyReadRequestID = await page.evaluate(() => globalThis.__wgseBodyReadError.requestID);
+    assert.ok(bodyReadRequestID);
+    await waitForClose(bodyReadRequestID);
+    await remoteAlert.waitFor();
+    assert.equal(await page.locator('iframe[src="/viewer/context"]').count(), 0);
+    assert.equal(await connectButton.isDisabled(), false);
+
+    // 4. Subsequent successful open hands off to ViewerView without closing the grant until ViewerView closes.
+    await connectButton.click();
+    const okRequestID = await waitForOpen(2);
+    await page
+      .frameLocator('iframe[src="/viewer/context"]')
+      .locator("#ready")
+      .filter({ hasText: "remote-attempt-3" })
+      .waitFor();
+    assert.equal(liveGrants.has("remote-attempt-3"), true);
+    assert.equal(
+      closeCalls.some((call) => call?.id === okRequestID || call?.id === "remote-attempt-3"),
+      false
+    );
+
+    await page.getByRole("button", { name: "Back to genome viewer", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('iframe[src="/viewer/context"]'));
+    await waitForClose("remote-attempt-3");
+    assert.equal(liveGrants.size, 0);
+    assert.deepEqual(outside, []);
+  }
+);

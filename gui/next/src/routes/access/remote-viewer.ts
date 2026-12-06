@@ -54,6 +54,7 @@ function isLibraryViewerSession(value: unknown): value is LibraryViewerSession {
   return (
     isRecord(value) &&
     typeof value.id === "string" &&
+    value.id.length > 0 &&
     typeof value.locus === "string" &&
     isRecord(value.files) &&
     isRecord(value.files.reference) &&
@@ -82,6 +83,7 @@ async function postRemote(
   signal?: AbortSignal
 ): Promise<{ ok: true; data: unknown } | { ok: false; failure: RemoteViewerFailure }> {
   let response: Response;
+  let raw: string;
   try {
     response = await desktopFetch(`/api/viewer/remote/${action}`, {
       method: "POST",
@@ -89,11 +91,11 @@ async function postRemote(
       body: JSON.stringify(body),
       signal,
     });
+    raw = await response.text();
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    if (signal?.aborted || (!signal && error instanceof DOMException && error.name === "AbortError")) throw error;
     return { ok: false, failure: { problem: "remoteUnavailable" } };
   }
-  const raw = await response.text();
   let data: unknown = {};
   if (raw.trim()) {
     try {
