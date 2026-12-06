@@ -11,6 +11,63 @@ export const referenceText = {
   get intro() {
     return message("next.references.intro");
   },
+  get genomesIntro() {
+    return message("next.references.genomesIntro");
+  },
+  get dataIntro() {
+    return message("next.references.dataIntro");
+  },
+  get allBuilds() {
+    return message("next.references.allBuilds");
+  },
+  get ancestryReference() {
+    return message("next.references.ancestryReference");
+  },
+  get filterStatus() {
+    return message("next.references.filterStatus");
+  },
+  get filterAll() {
+    return message("next.references.filterAll");
+  },
+  get filterInstalled() {
+    return message("next.references.filterInstalled");
+  },
+  get filterNeeded() {
+    return message("next.references.filterNeeded");
+  },
+  get filterNotInstalled() {
+    return message("next.references.filterNotInstalled");
+  },
+  get filterViewer() {
+    return message("next.references.filterViewer");
+  },
+  get searchGenomes() {
+    return message("next.references.searchGenomes");
+  },
+  get searchData() {
+    return message("next.references.searchData");
+  },
+  get noMatches() {
+    return message("next.references.noMatches");
+  },
+  get size() {
+    return message("next.references.size");
+  },
+  get details() {
+    return message("next.references.details");
+  },
+  get viewerTag() {
+    return message("next.references.viewerTag");
+  },
+  get manageVep() {
+    return message("next.references.manageVep");
+  },
+  get updateAvailable() {
+    return message("next.references.updateAvailable");
+  },
+  get unmatchedTitle() {
+    return message("next.references.unmatchedTitle");
+  },
   get basics() {
     return message("next.references.basics");
   },

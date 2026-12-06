@@ -63,6 +63,7 @@
 
 <style>
   .learn-external {
+    display: inline;
     padding: 0;
     border: none;
     background: none;

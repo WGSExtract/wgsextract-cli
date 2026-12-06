@@ -51,6 +51,12 @@ export const text = {
   get references() {
     return message("next.shell.references");
   },
+  get referenceGenomes() {
+    return message("next.shell.referenceGenomes");
+  },
+  get programTools() {
+    return message("next.shell.programTools");
+  },
   get learn() {
     return message("next.shell.learn");
   },

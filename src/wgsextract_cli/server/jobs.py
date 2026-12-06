@@ -36,7 +36,13 @@ from . import job_paths
 from .conversion_jobs import ConversionJobs
 from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
-from .job_history import JobHistory, JobHistoryPolicy, Listing, merge_listings
+from .job_history import (
+    JobHistory,
+    JobHistoryPolicy,
+    Listing,
+    merge_listings,
+    remove_job_history,
+)
 from .job_origin import start_log
 from .job_queue import (
     AnalysisBatch,
@@ -109,6 +115,7 @@ class JobManager:
 
     _pump = pump
     publish_batch = publish_batch
+    remove_history = remove_job_history
 
     def __init__(
         self,
@@ -166,6 +173,8 @@ class JobManager:
         # Finished jobs whose record or summary is not saved yet (a full
         # disk), in order: kept in memory and retried, never evicted.
         self._unsaved: dict[str, None] = {}
+        self._saving: set[str] = set()
+        self._removing: set[str] = set()
         self._save_requested = False
         self._prune_blocked: set[str] = set()
         self._writer_closing = False
@@ -228,6 +237,7 @@ class JobManager:
             if (
                 job is not None
                 or job_id in self._submitting
+                or job_id in self._removing
                 or not re.fullmatch(r"[A-Za-z0-9-]+", job_id)
             ):
                 return job
@@ -310,25 +320,15 @@ class JobManager:
         job_paths.require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
-        self._check_saved_id(job_id)
+        self.history.check_saved_id(job_id)
 
     def _check_memory_id(self, job_id: str) -> None:
-        if job_id in self._jobs or job_id in self._submitting:
+        if (
+            job_id in self._jobs
+            or job_id in self._submitting
+            or job_id in self._removing
+        ):
             raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
-
-    def _check_saved_id(self, job_id: str) -> None:
-        directory = os.path.abspath(self.directory)
-        record = os.path.abspath(os.path.join(directory, f"{job_id}.json"))
-        if not record.startswith(directory.rstrip(os.sep) + os.sep):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID is outside the job store."
-            )
-        # A record name is occupied even if it is a dangling link.
-        try:
-            os.lstat(record)
-        except FileNotFoundError:
-            return
-        raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def submit(
         self,
@@ -447,7 +447,7 @@ class JobManager:
             workspace.cleanup.enter_context(
                 job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
             )
-            self._check_saved_id(job.id)
+            self.history.check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
                     lambda: (
@@ -944,14 +944,19 @@ class JobManager:
                 batch = (
                     [self._jobs[job_id] for job_id in self._unsaved] if saving else []
                 )
+                self._saving.update(job.id for job in batch)
             for job in batch:
-                if self.history.save(job):
-                    with self._lock:
-                        del self._unsaved[job.id]
+                saved = self.history.save(job)
+                with self._lock:
+                    self._saving.discard(job.id)
+                    if saved:
+                        self._unsaved.pop(job.id, None)
                         self._retry_history(job.id)
-                        self._finished.append(job.id)
-                        if len(self._finished) > MAX_FINISHED_JOBS:
-                            del self._jobs[self._finished.popleft()]
+                        if job.id in self._jobs:
+                            self._finished.append(job.id)
+                            if len(self._finished) > MAX_FINISHED_JOBS:
+                                del self._jobs[self._finished.popleft()]
+                    self._lock.notify_all()
             if not self._ephemeral and self.history.prune(self._release_history):
                 with self._lock:
                     self._prune_requested = True
@@ -970,6 +975,7 @@ class JobManager:
                 or job_id in self._launchers
                 or job_id in self._finishing
                 or job_id in self._unsaved
+                or job_id in self._removing
             ):
                 self._prune_blocked.add(job_id)
                 return False

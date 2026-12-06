@@ -94,6 +94,7 @@ def operation_label(op: str) -> str:
         "microarray": "DNA-test export",
         "bam/sort": "Sort alignment",
         "bam/index": "Index alignment",
+        "vcf/sort": "Sort VCF",
     }
     return labels.get(op) or op.replace("/", " · ").replace("-", " ").capitalize()
 

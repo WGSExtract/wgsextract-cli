@@ -307,13 +307,13 @@
             {#if repair}<button class="quiet" type="button" onclick={repair}>{t.repair}</button>{/if}
             <a class="ui-button" data-size="small" href={indexHref}>{t.indexTool}</a>
           {:else if problem.startsWith("reference")}
-            <a class="ui-button" data-size="small" href="#references">{t.references}</a>
+            <a class="ui-button" data-size="small" href="#references/genomes">{t.references}</a>
           {:else if problem === "trackMissing"}
             <a class="ui-button" data-size="small" href="#add">{t.add}</a>
           {:else if problem === "trackDenied"}
             <a class="ui-button" data-size="small" href="#settings">{text.settings}</a>
           {:else if problem === "headerToolMissing"}
-            <a class="ui-button" data-size="small" href="#settings/tools">{t.setupTools}</a>
+            <a class="ui-button" data-size="small" href="#tools/programs">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
             <a class="ui-button" data-size="small" href="#library">{t.library}</a>
           {/if}

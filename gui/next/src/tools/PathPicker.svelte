@@ -198,7 +198,7 @@
       </ul>
     {:else}<p>
         {message("next.ui.tools.pathPicker.no-local-references-were-reported-browse")}
-        <a href="#references" onclick={() => dialog.close()}>
+        <a href="#references/genomes" onclick={() => dialog.close()}>
           {message("next.ui.tools.pathPicker.reference-data")}
         </a>.
       </p>{/if}
