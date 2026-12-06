@@ -17,6 +17,7 @@ from wgsextract_cli.core.y_lineage_gate import (
     check_y_lineage,
     resolve_y_lineage_reference,
 )
+from wgsextract_cli.core.ystr_compare import load_ftdna_csv, record_concordance
 
 from .ydna import _yleaf_build
 
@@ -36,6 +37,7 @@ def run_y_str(params: YStrParams) -> None:
 
     input_file = str(params.input)
     verify_paths_exist({"--input": input_file})
+    lab_profile = load_ftdna_csv(params.compare) if params.compare is not None else None
     is_cram = input_file.lower().endswith(".cram")
     if not is_cram and not input_file.lower().endswith(".bam"):
         raise WGSExtractError(
@@ -137,6 +139,8 @@ def run_y_str(params: YStrParams) -> None:
         human_output(f"{c.marker.name:<13}{c.value or '-':>8}  {reads:>5}  {note}")
     human_output("-" * 52)
     human_output(f"Results: {table}\nFTDNA-order CSV: {ftdna_csv}\n")
+    if lab_profile is not None:
+        record_concordance(calls, lab_profile, table, result=result)
 
 
 cmd_ystr = cli_handler(YStrParams, run_y_str)
