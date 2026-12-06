@@ -302,6 +302,8 @@ def _compare_marker(
             note = "microvariant difference"
     else:
         concordance = "mismatch"
+        if parsed_lab is None:
+            note = "unparseable lab allele"
 
     matches_nist = (
         marker.ftdna_minus_nist != 0

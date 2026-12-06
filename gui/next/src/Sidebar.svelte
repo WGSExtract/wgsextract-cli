@@ -5,17 +5,17 @@
     BookOpen,
     CircleArrowUp,
     Database,
-    Dna,
     Eye,
     LibraryBig,
     LogOut,
     Plus,
-    Server,
     Settings,
     SlidersHorizontal,
+    Smartphone,
     Terminal,
     Wrench,
   } from "@lucide/svelte";
+  import WgseIcon from "./icons/WgseIcon.svelte";
   import type { Job } from "./jobs/api.ts";
   import type { RailJob } from "./jobs/rail.ts";
   import { initials, type Person } from "./library.ts";
@@ -191,7 +191,7 @@
       <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
     </a>
     <a class="nav" href="#references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
-      <Dna size={17} aria-hidden="true" />{text.referenceGenomes}
+      <WgseIcon name="reference-genome" size={17} aria-hidden="true" />{text.referenceGenomes}
     </a>
     <a
       class="nav"
@@ -216,7 +216,7 @@
     </a>
     {#if !remote}
       <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}>
-        <Server size={17} aria-hidden="true" />{accessText.phone.title}
+        <Smartphone size={17} aria-hidden="true" />{accessText.phone.title}
       </a>
     {/if}
     <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}>
