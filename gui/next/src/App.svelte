@@ -403,9 +403,9 @@
     }
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
     if (demo) return;
-    themeWrite = themeWrite
-      .then(() => saveDesktopState({ colorTheme: next }, desktopSettings?.bundleGeneration, scope.signal))
-      .catch(() => {});
+    const bundleGeneration = desktopSettings?.bundleGeneration;
+    const save = () => saveDesktopState({ colorTheme: next }, bundleGeneration, scope.signal);
+    themeWrite = themeWrite.then(save).catch(() => {});
   }
 
   $effect(() => {
