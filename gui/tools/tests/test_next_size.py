@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -146,6 +147,31 @@ class NextSizeTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("src/NewLarge.ts: next_size_exceeded", report)
         self.assertEqual(updated, original)
+
+    @unittest.skipIf(
+        sys.platform == "win32" or getattr(os, "geteuid", lambda: 0)() == 0,
+        "needs POSIX permissions as a non-root user",
+    )
+    def test_unreadable_subtree_fails_without_rewriting_baseline(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = {"src/locked/Grown.ts": 900}
+            ceilings = self._setup_tree(
+                root,
+                {"src/App.svelte": 10, "src/locked/Grown.ts": 901},
+                original,
+            )
+            locked = root / "src/locked"
+            locked.chmod(0)
+            try:
+                err = io.StringIO()
+                with redirect_stderr(err), redirect_stdout(io.StringIO()):
+                    code = check_sizes(root, ceilings, tighten=True)
+            finally:
+                locked.chmod(0o755)
+            self.assertEqual(code, 2)
+            self.assertIn("next_size_unreadable_source", err.getvalue())
+            self.assertEqual(json.loads(ceilings.read_text(encoding="utf-8")), original)
 
     def test_malformed_baseline_fails_with_code_2(self) -> None:
         with TemporaryDirectory() as directory:

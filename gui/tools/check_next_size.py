@@ -7,6 +7,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 NEXT_ROOT = Path(__file__).resolve().parents[1] / "next"
 BASELINE = Path(__file__).with_name("next_size_baseline.json")
@@ -49,9 +50,13 @@ def tighten_baseline(
     return tightened
 
 
+def walk_error(error: OSError) -> NoReturn:
+    raise error
+
+
 def source_sizes(root: Path) -> dict[str, int]:
     sizes: dict[str, int] = {}
-    for directory, children, names in os.walk(root):
+    for directory, children, names in os.walk(root, onerror=walk_error):
         children[:] = [
             name
             for name in children
@@ -67,7 +72,11 @@ def source_sizes(root: Path) -> dict[str, int]:
 
 
 def check_sizes(root: Path, baseline: Path, *, tighten: bool = False) -> int:
-    sizes = source_sizes(root)
+    try:
+        sizes = source_sizes(root)
+    except OSError as error:
+        print(f"next_size_unreadable_source: {error}", file=sys.stderr)
+        return 2
     if not sizes:
         print(f"next_size_empty: no Next UI sources in {root}")
         return 1
