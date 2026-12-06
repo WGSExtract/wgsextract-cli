@@ -7,10 +7,15 @@
     canonicalizeFormats,
     microarrayFormatSpecs,
     microarrayMatrixSections,
+    normalizeFormatKey,
     presetSelection,
     type FormatPreset,
   } from "./microarray-formats.ts";
-  import { useMicroarrayResources, type MicroarrayResources } from "./microarray-resources.svelte.ts";
+  import {
+    sharedMicroarrayResources,
+    useMicroarrayResources,
+    type MicroarrayResources,
+  } from "./microarray-resources.svelte.ts";
 
   let {
     selected,
@@ -40,11 +45,11 @@
     resources?: MicroarrayResources;
   } = $props();
 
-  const localResources = untrack(() => resources) ?? useMicroarrayResources();
+  const localResources = untrack(() => resources ?? sharedMicroarrayResources()) ?? useMicroarrayResources();
   const activeResources = $derived(resources ?? localResources);
   const aadr2mInstalled = $derived(activeResources.aadr2mInstalled);
   const sections = $derived(microarrayMatrixSections());
-  const selectedSet = $derived(new Set(selected));
+  const selectedSet = $derived(new Set(selected.map(normalizeFormatKey)));
   const firstFormatId = microarrayFormatSpecs[0].id;
 
   function applyPreset(preset: FormatPreset) {
@@ -54,7 +59,7 @@
   function toggle(formatId: string, checked: boolean) {
     const next = checked
       ? canonicalizeFormats([...selected, formatId])
-      : canonicalizeFormats(selected.filter((value) => value !== formatId));
+      : canonicalizeFormats(selected.filter((value) => normalizeFormatKey(value) !== formatId));
     onchange(next);
   }
 </script>
@@ -91,15 +96,16 @@
               <div class="version-options">
                 {#each group.formats as format (format.id)}
                   {@const needsAadr2m = "requiresAadr2m" in format && format.requiresAadr2m === true}
-                  {@const formatDisabled = disabled || (needsAadr2m && !aadr2mInstalled)}
-                  {@const checked = !formatDisabled && selectedSet.has(format.id)}
+                  {@const unavailable = needsAadr2m && !aadr2mInstalled}
+                  {@const formatDisabled = disabled || unavailable}
+                  {@const checked = !unavailable && selectedSet.has(format.id)}
                   {@const recommended = "recommended" in format && format.recommended === true}
                   {@const footnote = "footnote" in format ? format.footnote : undefined}
                   <label
                     class="format-chip"
                     class:checked
                     class:disabled={formatDisabled}
-                    title={needsAadr2m && !aadr2mInstalled
+                    title={unavailable
                       ? message("next.data.dna-test.aadr-2m-needs-panel")
                       : recommended
                         ? message("next.data.dna-test.recommended-format")
@@ -158,7 +164,12 @@
                 {/if}
               </p>
             {:else if activeResources.error}
-              <p class="aadr-error" role="alert">{activeResources.error}</p>
+              <p class="aadr-error" role="alert">
+                {activeResources.error}
+                {#if activeResources.jobHref}
+                  <a href={activeResources.jobHref}>{message("next.ui.guided.dnaTest.view-job")}</a>
+                {/if}
+              </p>
             {/if}
           </div>
         {/if}
@@ -174,6 +185,7 @@
           id={`${id}-custom`}
           class="tool-input"
           {disabled}
+          aria-invalid={invalid}
           value={rawValue ?? selected.join(",")}
           oninput={(event) => onRawChange?.(event.currentTarget.value)}
         />

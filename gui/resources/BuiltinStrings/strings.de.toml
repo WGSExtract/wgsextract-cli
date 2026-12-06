@@ -4128,9 +4128,14 @@
 "next.ui.guided.convertRun.view-job" = "View Job"  # i18n-source-hash:1c1b839b
 "next.ui.guided.dnaTest.a-t-and-c-g-markers" = "A/T- und C/G-Markierungen"  # i18n-source-hash:302655b0
 "next.ui.guided.dnaTest.aadr-2m-download-note" = "Etwa 135 MB von Harvard Dataverse (CC0); der Server ist oft langsam, daher kann der Download länger dauern."  # i18n-source-hash:a59a2993
+"next.ui.guided.dnaTest.aadr-2m-install-cancelled" = "Die Installation von AADR 2M wurde angehalten."  # i18n-source-hash:a8eea967
+"next.ui.guided.dnaTest.aadr-2m-install-failed" = "Die Installation von AADR 2M ist fehlgeschlagen. Prüfen Sie die Jobdetails, bevor Sie es erneut versuchen."  # i18n-source-hash:46114ed0
+"next.ui.guided.dnaTest.aadr-2m-install-interrupted" = "Die Installation von AADR 2M wurde unterbrochen. Prüfen Sie die Jobdetails, um sie erneut zu starten oder fortzusetzen."  # i18n-source-hash:b741d64a
 "next.ui.guided.dnaTest.aadr-2m-installed" = "Das AADR-2M-SNP-Panel ist lokal installiert."  # i18n-source-hash:1ea6c7d5
 "next.ui.guided.dnaTest.aadr-2m-missing" = "AADR 2M ist nicht verfügbar, bis das AADR-v66.p1-2M-SNP-Panel (~135 MB) lokal installiert ist."  # i18n-source-hash:a29e5f18
 "next.ui.guided.dnaTest.aadr-metadata-sex" = "AADR-Metadaten-Geschlecht"  # i18n-source-hash:efe61bd3
+"next.ui.guided.dnaTest.aadr-panel-count.one" = "%{count} AADR-Panel (%{files} PLINK/EIGENSTRAT-Dateien)"  # i18n-source-hash:957b6dfe
+"next.ui.guided.dnaTest.aadr-panel-count.other" = "%{count} AADR-Panels (%{files} PLINK/EIGENSTRAT-Dateien)"  # i18n-source-hash:30da5486
 "next.ui.guided.dnaTest.aadr-sample-label" = "AADR-Probenbezeichnung"  # i18n-source-hash:59d86bde
 "next.ui.guided.dnaTest.absolute-path-to-a-bam-cram" = "Absoluter Pfad zu einem BAM, CRAM oder VCF"  # i18n-source-hash:3945f3ac
 "next.ui.guided.dnaTest.automatic-unless-specified" = "Automatisch, sofern nicht angegeben"  # i18n-source-hash:0a8fc764
@@ -4148,6 +4153,8 @@
 "next.ui.guided.dnaTest.export-options" = "Exportoptionen"  # i18n-source-hash:b5fd8d39
 "next.ui.guided.dnaTest.find-submitted-job" = "Eingereichte Stelle finden"  # i18n-source-hash:37e2ba88
 "next.ui.guided.dnaTest.install-aadr-2m" = "AADR-2M-SNP-Panel installieren…"  # i18n-source-hash:83854f80
+"next.ui.guided.dnaTest.kit-file-count.one" = "%{count} Kit-Datei"  # i18n-source-hash:bb5840bb
+"next.ui.guided.dnaTest.kit-file-count.other" = "%{count} Kit-Dateien"  # i18n-source-hash:32fb320b
 "next.ui.guided.dnaTest.local-reference-data-note" = "Läuft offline mit lokalen Microarray-Ziel- und AADR-Referenzdaten."  # i18n-source-hash:5fbcd2c6
 "next.ui.guided.dnaTest.looking-for-the-submitted-job" = "Auf der Suche nach dem eingereichten Job..."  # i18n-source-hash:d5cc9fc4
 "next.ui.guided.dnaTest.make-raw-data-files-in-dna" = "Erstellen Sie Rohdatendateien in DNA-Testformaten. WGS Extract speichert sie lokal; überprüfen Sie die Regeln jedes Dienstes, bevor Sie sie teilen."  # i18n-source-hash:2a06768e

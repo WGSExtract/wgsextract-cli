@@ -137,6 +137,8 @@ test(
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 33);
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
+    const preview = page.getByRole("region", { name: "Output preview" });
+    await preview.getByText("30 kit files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     await assertMainFits(page);
 
     // Select None clears everything and disables Make the files.
@@ -144,6 +146,22 @@ test(
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 0);
     const run = page.getByRole("button", { name: "Make the files" });
     assert.equal(await run.isDisabled(), true);
+
+    // AADR-only selection previews 6 PLINK/EIGENSTRAT files per panel and omits CombinedKit v5.
+    await aadr1240k.check();
+    await preview.getByText("1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
+    await page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).check();
+    await preview.getByText("2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
+
+    // Mixed consumer + AADR omits the implicit CombinedKit v5 as well.
+    await page.getByRole("button", { name: "Select None" }).click();
+    await t23v5.check();
+    await aadr1240k.check();
+    await preview.getByText("1 kit file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    await preview.getByText("23andMe · v5 · AADR · 1240K", { exact: true }).waitFor();
+    assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
     // Select Recommended restores Classic's 3 recommended formats.
     await page.getByRole("button", { name: "Select Recommended" }).click();
@@ -161,6 +179,7 @@ test(
     await page.getByRole("checkbox", { name: "MyHeritage · v3", exact: true }).check();
     await page.getByRole("checkbox", { name: "Nucleus Genomics · v1", exact: true }).check();
     await aadr1240k.check();
+    await preview.getByText("6 kit files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
 
     await page.getByText("More options", { exact: true }).click();
     await page.getByLabel("AADR sample label").fill("research_01");
@@ -182,6 +201,18 @@ test(
     assert.equal(submitted.download, false);
     assert.equal(submitted.aadr_sample_id, "research_01");
     assert.equal(submitted.aadr_sex, "F");
+
+    // Locking the form after submission preserves checked state on submitted checkboxes while keeping AADR 2M unchecked.
+    await page
+      .locator(".guided-action")
+      .getByRole("link", { name: /View (job|result)/ })
+      .waitFor();
+    assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 7);
+    assert.equal(await aadr1240k.isDisabled(), true);
+    assert.equal(await aadr1240k.isChecked(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).isChecked(), true);
+    assert.equal(await aadr2m.isDisabled(), true);
+    assert.equal(await aadr2m.isChecked(), false);
   }
 );
 
@@ -289,9 +320,97 @@ test(
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr.vcf.gz");
     await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).click();
     await page.locator(".guided-action").getByRole("link", { name: "View job" }).waitFor();
+    assert.equal(await aadr2m.isDisabled(), true);
+    assert.equal(await aadr2m.isChecked(), true);
     assert.equal(submittedBodies.length, 1);
     assert.equal(submittedBodies[0].formats, "aadr_2m");
     assert.equal(submittedBodies[0].download, false);
+  }
+);
+
+test(
+  "#2201: unsuccessful AADR 2M install states replace pending status and retain the job link",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const cases = [
+      { terminal: "failed", jobId: "aadr-fail-1", text: /installation failed/i, role: "alert" },
+      { terminal: "cancelled", jobId: "aadr-cancel-2", text: /installation was stopped/i, role: "status" },
+      { terminal: "interrupted", jobId: "aadr-interrupt-3", text: /installation was interrupted/i, role: "alert" },
+    ];
+    let index = 0;
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixtures/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: {},
+            managedResources: {
+              hg38: { "microarray-targets": "installed" },
+              hg19: { "microarray-targets": "installed" },
+              shared: { aadr: "missing" },
+            },
+            vepCache: { versions: [] },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          downloadsAvailable: true,
+        },
+      })
+    );
+    await page.route("**/api/next/references/download", (route) => {
+      const payload = route.request().postDataJSON();
+      const current = cases[index];
+      if (payload.approval) {
+        return route.fulfill({ json: { job: { id: current.jobId } } });
+      }
+      return route.fulfill({
+        json: {
+          consent: {
+            mode: "low",
+            approval: `ticket-${current.jobId}`,
+            origins: ["https://dataverse.harvard.edu"],
+            folders: ["/fixtures/ref/aadr"],
+            files: ["v66.p1_2m.snp"],
+            downloadBytes: 135_000_000,
+          },
+        },
+      });
+    });
+    await page.route("**/v1/jobs/aadr-*/events", (route) => {
+      const current = cases[index];
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: status\ndata: {"status":"${current.terminal}"}\n\n`,
+      });
+    });
+
+    await page.goto(`${url}/next/#dna-test`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
+    const bar = page.locator(".aadr-panel-bar");
+
+    for (let i = 0; i < cases.length; i++) {
+      index = i;
+      const current = cases[i];
+      await install.click();
+      const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+      await dialog.getByRole("button", { name: "Allow and download" }).click();
+      await dialog.waitFor({ state: "hidden" });
+
+      const messageBox = bar.getByRole(current.role);
+      await messageBox.getByText(current.text).waitFor();
+      assert.equal(await bar.getByText("Job requested.").count(), 0);
+      const jobLink = messageBox.getByRole("link", { name: "View job" });
+      assert.equal(await jobLink.getAttribute("href"), `#jobs/${current.jobId}`);
+      assert.equal(await aadr2m.isDisabled(), true);
+    }
   }
 );
 

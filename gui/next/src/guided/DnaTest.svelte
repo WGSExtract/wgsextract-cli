@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { message, plural } from "../locale.ts";
   import { text } from "../strings.ts";
   import { untrack } from "svelte";
   import { watchJob, type Person } from "../library.ts";
@@ -19,9 +19,9 @@
     dnaRequest,
     dnaSourcePath,
     filterEnabledFormats,
-    formatDisplayName,
     hasAadrFormat,
     isVcf,
+    microarrayOutputPreview,
     type DnaAttempt,
     type DnaExportOptions,
     type DnaSubmission,
@@ -76,15 +76,40 @@
     () => "microarray",
     () => (available === "ready" && !locked ? params : undefined)
   );
-  const outputFormats = $derived(activeSelected.map(formatDisplayName));
-  const addsCombined = $derived(outputFormats.length > 0 && !activeSelected.includes("all"));
-  const previewItems = $derived([...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])]);
+  const outputPreview = $derived(microarrayOutputPreview(activeSelected));
   const previewText = $derived(
-    previewItems.length <= 5
-      ? previewItems.join(" · ")
-      : `${previewItems.slice(0, 4).join(" · ")} · +${previewItems.length - 4}`
+    outputPreview.items.length <= 5
+      ? outputPreview.items.join(" · ")
+      : `${outputPreview.items.slice(0, 4).join(" · ")} · +${outputPreview.items.length - 4}`
   );
-  const fileCount = $derived(previewItems.length);
+  const hasOutputs = $derived(outputPreview.totalFiles > 0);
+  const previewHeadline = $derived.by(() => {
+    const parts: string[] = [];
+    if (outputPreview.kitCount) {
+      parts.push(
+        plural(
+          {
+            one: "next.ui.guided.dnaTest.kit-file-count.one",
+            other: "next.ui.guided.dnaTest.kit-file-count.other",
+          },
+          outputPreview.kitCount
+        )
+      );
+    }
+    if (outputPreview.researchPanelCount) {
+      parts.push(
+        plural(
+          {
+            one: "next.ui.guided.dnaTest.aadr-panel-count.one",
+            other: "next.ui.guided.dnaTest.aadr-panel-count.other",
+          },
+          outputPreview.researchPanelCount,
+          { files: outputPreview.researchFileCount }
+        )
+      );
+    }
+    return parts.length ? parts.join(" · ") : message("next.ui.guided.dnaTest.choose-at-least-one-format");
+  });
   const aadrSelected = $derived(hasAadrFormat(activeSelected));
 
   function savedOptions(path: string) {
@@ -347,12 +372,8 @@
     <Preflight check={preflight} op="microarray" part="notices" />
     <div class="guided-action sticky-actions">
       <section class="guided-action-copy" aria-label={message("next.ui.guided.dnaTest.output-preview")}>
-        <strong>
-          {fileCount
-            ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}`
-            : message("next.ui.guided.dnaTest.choose-at-least-one-format")}
-        </strong>
-        {#if fileCount}
+        <strong>{previewHeadline}</strong>
+        {#if hasOutputs}
           <small>
             {previewText}{options.reasons ? message("next.ui.guided.dnaTest.blank-call-table") : ""}
           </small>
@@ -377,7 +398,7 @@
           >
             {message("next.ui.guided.dnaTest.try-again")}
           </button>
-        {:else if !locked && fileCount}
+        {:else if !locked && hasOutputs}
           {#if params}<Preflight check={preflight} op="microarray" compact part="summary" />
           {:else}<small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>{/if}
         {/if}

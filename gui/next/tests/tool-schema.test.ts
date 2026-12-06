@@ -301,6 +301,18 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
   assert.ok(formats && typeof formats !== "string");
   assert.equal(formats.matrix, "microarray");
   assert.equal(formats.choices?.length, 34);
+
+  const schema: InputSchema = { properties: { formats: { type: "string" } } };
+  assert.match(recipeErrors("microarray", "microarray", schema, { formats: "aadr_2m" }).formats ?? "", /AADR 2M/);
+  assert.match(
+    recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5, AADR-2M" }, { aadr2mInstalled: false })
+      .formats ?? "",
+    /AADR 2M/
+  );
+  assert.deepEqual(
+    recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5,aadr_2m" }, { aadr2mInstalled: true }),
+    {}
+  );
 });
 
 test("#2009: compatibility only lists capabilities the connected operation describes", () => {

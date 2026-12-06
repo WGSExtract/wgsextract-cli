@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formText } from "./form-text.ts";
   import { formatList, message as uiText } from "../locale.ts";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
@@ -50,7 +50,7 @@
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
   import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
-  import { message as messageText } from "../locale.ts";
+  import { provideMicroarrayResources } from "../guided/microarray-resources.svelte.ts";
   import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
   import { forceOffline, nonLocalFields, preflightFailure } from "./offline-preflight.ts";
@@ -110,6 +110,7 @@
   let selectedMode = $state("");
   let paired = $state(false);
   const controller = new AbortController();
+  const microarray = provideMicroarrayResources(untrack(() => op === "microarray"));
   const recipe = $derived(recipeFor(op, slug));
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
@@ -283,9 +284,7 @@
       : person && choices.length === 1
         ? choices[0]
         : undefined;
-    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) {
-      update(entry.field, entry.path);
-    }
+    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) update(entry.field, entry.path);
   });
 
   $effect(() => {
@@ -451,12 +450,12 @@
     const problems = {
       ...validated.errors,
       ...nonLocalFields(details.params, validated.params),
-      ...recipeErrors(op, slug, details.params, values),
+      ...recipeErrors(op, slug, details.params, values, { aadr2mInstalled: microarray.aadr2mInstalled }),
       ...(regionChooser ? regionErrors(regionMode, values) : {}),
       ...(trio.length === 3 ? trioErrors(values) : {}),
     };
-    if (modeValue && !values[modeValue]) problems[modeValue] = messageText("next.recipe.chooseScore");
-    if (mate && paired && !values.r2) problems.r2 = messageText("next.recipe.chooseMate");
+    if (modeValue && !values[modeValue]) problems[modeValue] = uiText("next.recipe.chooseScore");
+    if (mate && paired && !values.r2) problems.r2 = uiText("next.recipe.chooseMate");
     if (
       values.pgs_ids &&
       !validPgsIds(
@@ -465,7 +464,7 @@
           .filter((line) => line.trim())
       )
     )
-      problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
+      problems.pgs_ids = uiText("next.recipe.invalidPgsIds");
     if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
       problems.output = formText.chooseANewOutputFileFor;
     }
@@ -769,7 +768,7 @@
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
     {#if op === "microarray" && source?.file.coverage}
-      <p class="source-note">{messageText("next.coverage.markerCaveat")}</p>
+      <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
     {#if operation.destructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}

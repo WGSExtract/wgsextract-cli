@@ -1,8 +1,9 @@
-import { onMount } from "svelte";
+import { getContext, onMount, setContext } from "svelte";
 import type { DownloadConsent } from "../jobs/consent.ts";
 import { jobHref } from "../jobs/format.ts";
 import { watchJob } from "../library.ts";
 import { message } from "../locale.ts";
+import { aadrInstallOutcome } from "./dna-test.ts";
 import {
   downloadReference,
   readReferences,
@@ -11,6 +12,8 @@ import {
   type ResourceState,
 } from "../references/api.ts";
 import { referenceText as t } from "../references/strings.ts";
+
+const MICROARRAY_RESOURCES_CONTEXT = Symbol("microarray-resources");
 
 export interface MicroarrayResources {
   readonly aadrState: ResourceState | undefined;
@@ -27,7 +30,7 @@ export interface MicroarrayResources {
   refresh(): Promise<void>;
 }
 
-export function useMicroarrayResources(): MicroarrayResources {
+export function useMicroarrayResources(enabled = true): MicroarrayResources {
   let inventory = $state<Inventory>();
   let reviewing = $state(false);
   let disclosure = $state<DownloadConsent>();
@@ -58,7 +61,7 @@ export function useMicroarrayResources(): MicroarrayResources {
   }
 
   onMount(() => {
-    void refresh();
+    if (enabled) void refresh();
     return () => {
       controller.abort();
       stopWatch?.();
@@ -66,11 +69,46 @@ export function useMicroarrayResources(): MicroarrayResources {
     };
   });
 
+  function watchInstallJob(id: string) {
+    jobId = id;
+    status = t.started;
+    stopWatch?.();
+    stopWatch = watchJob(
+      id,
+      () => {},
+      (terminal) => {
+        if (controller.signal.aborted || jobId !== id) return;
+        stopWatch = undefined;
+        const outcome = aadrInstallOutcome(terminal);
+        if (outcome.kind === "succeeded") {
+          status = "";
+          error = "";
+          jobId = undefined;
+        } else if (outcome.kind === "status") {
+          status = outcome.message;
+          error = "";
+        } else {
+          status = "";
+          error = outcome.message;
+        }
+        void refresh();
+      }
+    );
+  }
+
+  function formatDownloadError(cause: unknown, approval?: string) {
+    const clientError = cause instanceof ReferenceRequestError && cause.status < 500;
+    if (approval && !clientError) return t.startUncertain;
+    if (clientError) return cause.message;
+    return approval ? t.startRefused : t.reviewFailed;
+  }
+
   async function reviewAadr(approval?: string) {
     if (reviewing) return;
     reviewing = true;
     status = "";
     error = "";
+    if (!stopWatch) jobId = undefined;
     try {
       const result = await downloadReference(
         { kind: "resource", id: "aadr", label: message("next.references.aadr") },
@@ -80,40 +118,25 @@ export function useMicroarrayResources(): MicroarrayResources {
       if (controller.signal.aborted) return;
       if (result.kind === "review") {
         disclosure = result.consent;
-      } else if (result.kind === "installed") {
-        disclosure = undefined;
+        return;
+      }
+      disclosure = undefined;
+      if (result.kind === "installed") {
+        stopWatch?.();
+        stopWatch = undefined;
+        jobId = undefined;
         await refresh();
       } else if (result.kind === "started") {
-        disclosure = undefined;
-        jobId = result.id;
-        status = t.started;
-        stopWatch?.();
-        stopWatch = watchJob(
-          result.id,
-          () => {},
-          (terminal) => {
-            if (terminal === "succeeded" && !controller.signal.aborted) {
-              status = "";
-              jobId = undefined;
-              void refresh();
-            }
-          }
-        );
+        watchInstallJob(result.id);
       } else {
-        disclosure = undefined;
+        if (!stopWatch) jobId = undefined;
         error = t.startUncertain;
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
       disclosure = undefined;
-      const uncertain = Boolean(approval) && !(cause instanceof ReferenceRequestError && cause.status < 500);
-      error = uncertain
-        ? t.startUncertain
-        : cause instanceof ReferenceRequestError && cause.status < 500
-          ? cause.message
-          : approval
-            ? t.startRefused
-            : t.reviewFailed;
+      if (!stopWatch) jobId = undefined;
+      error = formatDownloadError(cause, approval);
     } finally {
       reviewing = false;
     }
@@ -155,4 +178,14 @@ export function useMicroarrayResources(): MicroarrayResources {
     dismiss,
     refresh,
   };
+}
+
+export function provideMicroarrayResources(enabled = true): MicroarrayResources {
+  const resources = useMicroarrayResources(enabled);
+  if (enabled) setContext(MICROARRAY_RESOURCES_CONTEXT, resources);
+  return resources;
+}
+
+export function sharedMicroarrayResources(): MicroarrayResources | undefined {
+  return getContext<MicroarrayResources | undefined>(MICROARRAY_RESOURCES_CONTEXT);
 }

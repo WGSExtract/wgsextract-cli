@@ -1,4 +1,4 @@
-import { recommendedMicroarrayFormats } from "../guided/microarray-formats.ts";
+import { recommendedMicroarrayFormats, unavailableFormats } from "../guided/microarray-formats.ts";
 import { recipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
@@ -150,17 +150,41 @@ export function initialRecipeDrafts(op: string, slug: string): Record<string, Dr
   return {};
 }
 
-export function recipeErrors(op: string, slug: string, schema: InputSchema, drafts: Record<string, Draft>) {
+function checklistFieldError(
+  op: string,
+  slug: string,
+  field: PresentedField,
+  drafts: Record<string, Draft>,
+  options?: { aadr2mInstalled?: boolean }
+): string | undefined {
+  const control = field.presentation?.control;
+  if (control !== "checklist" && control !== "ordered") return;
+  const list = listValue(field, drafts[field.name] ?? (slug === "scores" ? "" : undefined));
+  if ((field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) && !list.values.length) {
+    return "Choose at least one.";
+  }
+  if (
+    op === "microarray" &&
+    field.name === "formats" &&
+    unavailableFormats(list.values, { aadr2mInstalled: options?.aadr2mInstalled === true }).length
+  ) {
+    return message("next.data.dna-test.aadr-2m-needs-panel");
+  }
+  return undefined;
+}
+
+export function recipeErrors(
+  op: string,
+  slug: string,
+  schema: InputSchema,
+  drafts: Record<string, Draft>,
+  options?: { aadr2mInstalled?: boolean }
+) {
   const errors = fileRecipeErrors(op, drafts);
   const recipe = recipeFor(op, slug);
   for (const field of resolveRows(schema, recipe, op)) {
-    const control = field.presentation?.control;
-    if (control !== "checklist" && control !== "ordered") continue;
-    if (
-      (field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) &&
-      !listValue(field, drafts[field.name] ?? (slug === "scores" ? "" : undefined)).values.length
-    )
-      errors[field.name] = "Choose at least one.";
+    const problem = checklistFieldError(op, slug, field, drafts, options);
+    if (problem) errors[field.name] = problem;
   }
   if (op === "vcf/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
     errors.research_acmg = "Confirm research-only use before checking inputs.";

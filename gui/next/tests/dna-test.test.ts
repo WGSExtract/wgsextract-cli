@@ -3,12 +3,16 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { analyses } from "../src/batch/analyses.ts";
 import {
+  AADR_FILES_PER_PANEL,
+  aadrInstallOutcome,
   defaultDnaOptions,
   dnaRequest,
   filterEnabledFormats,
   microarrayFormatSpecs,
+  microarrayOutputPreview,
   presetSelection,
   recommendedMicroarrayFormats,
+  unavailableFormats,
   type DnaOptions,
 } from "../src/guided/dna-test.ts";
 
@@ -114,9 +118,88 @@ test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includ
     sample: "S2",
   });
   assert.deepEqual(filterEnabledFormats(["aadr_2m", "23andme_v5"], { aadr2mInstalled: false }), ["23andme_v5"]);
+  assert.deepEqual(filterEnabledFormats(["AADR_2M", "aadr-2m", "23andme_v5"], { aadr2mInstalled: false }), [
+    "23andme_v5",
+  ]);
+  assert.deepEqual(unavailableFormats(["23andme_v5", "aadr_2m", "AADR-2M"], { aadr2mInstalled: false }), [
+    "aadr_2m",
+    "AADR-2M",
+  ]);
+  assert.deepEqual(unavailableFormats(["aadr_2m"], { aadr2mInstalled: true }), []);
   const nonAadr = dnaRequest({ ...options, aadrSampleId: "ignored", aadrSex: "M" });
   assert.equal(nonAadr?.aadr_sample_id, undefined);
   assert.equal(nonAadr?.aadr_sex, undefined);
+});
+
+test("#2201: output preview models research panels separately and omits CombinedKit v5 beside AADR", () => {
+  assert.deepEqual(microarrayOutputPreview([]), {
+    kitFiles: [],
+    researchPanels: [],
+    kitCount: 0,
+    researchPanelCount: 0,
+    researchFileCount: 0,
+    totalFiles: 0,
+    retainsCombinedKit: false,
+    items: [],
+  });
+
+  // Consumer-only selection retains CombinedKit v5 implicitly.
+  const singleVendor = microarrayOutputPreview(["23andme_v5"]);
+  assert.equal(singleVendor.retainsCombinedKit, true);
+  assert.equal(singleVendor.kitCount, 2);
+  assert.equal(singleVendor.researchPanelCount, 0);
+  assert.equal(singleVendor.totalFiles, 2);
+  assert.deepEqual(singleVendor.items, ["23andMe · v5", "CombinedKit v5"]);
+
+  // Explicit CombinedKit v5 is not duplicated.
+  const recommended = microarrayOutputPreview([...recommendedMicroarrayFormats]);
+  assert.equal(recommended.retainsCombinedKit, true);
+  assert.equal(recommended.kitCount, 3);
+  assert.deepEqual(recommended.items, ["CombinedKit v5", "23andMe · v5", "23andMe · v3+v5"]);
+
+  // AADR-only omits CombinedKit v5 and counts 6 PLINK/EIGENSTRAT files per panel.
+  const aadrOnly = microarrayOutputPreview(["aadr_1240k"]);
+  assert.equal(aadrOnly.retainsCombinedKit, false);
+  assert.equal(aadrOnly.kitCount, 0);
+  assert.equal(aadrOnly.researchPanelCount, 1);
+  assert.equal(aadrOnly.researchFileCount, AADR_FILES_PER_PANEL);
+  assert.equal(aadrOnly.totalFiles, 6);
+  assert.deepEqual(aadrOnly.items, ["AADR · 1240K"]);
+
+  const twoPanels = microarrayOutputPreview(["aadr_ho", "aadr_1240k"]);
+  assert.equal(twoPanels.retainsCombinedKit, false);
+  assert.equal(twoPanels.kitCount, 0);
+  assert.equal(twoPanels.researchPanelCount, 2);
+  assert.equal(twoPanels.researchFileCount, 12);
+  assert.deepEqual(twoPanels.items, ["AADR · HOv1", "AADR · 1240K"]);
+
+  // Mixed consumer + AADR omits CombinedKit v5 (even if "all" was selected), while keeping CombinedKit v3.
+  const mixed = microarrayOutputPreview(["23andme_v5", "aadr_1240k"]);
+  assert.equal(mixed.retainsCombinedKit, false);
+  assert.equal(mixed.kitCount, 1);
+  assert.equal(mixed.researchPanelCount, 1);
+  assert.equal(mixed.researchFileCount, 6);
+  assert.equal(mixed.totalFiles, 7);
+  assert.deepEqual(mixed.items, ["23andMe · v5", "AADR · 1240K"]);
+
+  const mixedWithAll = microarrayOutputPreview(["all", "combined_v3", "23andme_v5", "aadr_1240k"]);
+  assert.equal(mixedWithAll.retainsCombinedKit, false);
+  assert.equal(mixedWithAll.kitCount, 2);
+  assert.equal(mixedWithAll.researchPanelCount, 1);
+  assert.deepEqual(mixedWithAll.items, ["CombinedKit v3", "23andMe · v5", "AADR · 1240K"]);
+});
+
+test("#2201: AADR 2M install outcomes handle every terminal job state", () => {
+  assert.deepEqual(aadrInstallOutcome("succeeded"), { kind: "succeeded" });
+  const failed = aadrInstallOutcome("failed");
+  assert.equal(failed.kind, "error");
+  assert.match(failed.message, /failed/i);
+  const cancelled = aadrInstallOutcome("cancelled");
+  assert.equal(cancelled.kind, "status");
+  assert.match(cancelled.message, /stopped/i);
+  const interrupted = aadrInstallOutcome("interrupted");
+  assert.equal(interrupted.kind, "error");
+  assert.match(interrupted.message, /interrupted/i);
 });
 
 test("#2201: batch microarray analysis uses the shared Classic recommended preset", () => {

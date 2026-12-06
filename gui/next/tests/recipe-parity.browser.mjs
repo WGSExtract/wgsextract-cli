@@ -161,6 +161,63 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   );
   await page.locator("#tool-field-input").fill("/allowed/sample.bam");
   assert.equal((await microEstimate).postDataJSON().params.download, false);
+
+  // Typing unavailable AADR 2M under Other format IDs cannot bypass the resource gate into estimates or submission.
+  const aadr2mEstimates = [];
+  await page.route("**/v1/estimate", (route) => {
+    const body = route.request().postDataJSON();
+    if (/aadr[_-]2m/i.test(String(body?.params?.formats ?? ""))) aadr2mEstimates.push(body);
+    return route.fulfill({
+      json: {
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        uncertainty: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+      },
+    });
+  });
+  await formats.getByText("Other format IDs", { exact: true }).click();
+  const customFormats = formats.locator("#tool-field-formats-custom");
+  const checkButton = page.getByRole("button", { name: /^(Check inputs|Recheck)$/ });
+  const start = page.getByRole("button", { name: "Make DNA-test files" });
+  await customFormats.fill("23andme_v5,aadr_2m");
+  await checkButton.click();
+  await page
+    .getByText(/Needs the AADR 2M SNP panel/)
+    .first()
+    .waitFor();
+  assert.equal(await start.isDisabled(), true);
+  assert.equal(aadr2mEstimates.length, 0);
+
+  await customFormats.fill("AADR-2M");
+  await checkButton.click();
+  await page
+    .getByText(/Needs the AADR 2M SNP panel/)
+    .first()
+    .waitFor();
+  assert.equal(aadr2mEstimates.length, 0);
+
+  // Submitting valid formats locks the form while preserving checked state on the matrix.
+  await formats.getByRole("button", { name: "Select Recommended" }).click();
+  await checkButton.click();
+  await start.and(page.locator(":enabled")).waitFor();
+  await page.route("**/v1/ops/microarray", async (route) => {
+    if (route.request().method() === "POST") {
+      return route.fulfill({ status: 202, json: { id: "tool-microarray-job" } });
+    }
+    return route.fallback();
+  });
+  await page.route("**/v1/jobs/tool-microarray-job*", (route) =>
+    route.fulfill({ json: { id: "tool-microarray-job", op: "microarray", status: "running" } })
+  );
+  await start.click();
+  await formats.getByRole("checkbox", { name: "CombinedKit v5", exact: true }).and(page.locator(":disabled")).waitFor();
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isChecked(), false);
 });
 
 test(

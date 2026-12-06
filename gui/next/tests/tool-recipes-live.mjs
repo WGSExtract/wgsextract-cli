@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { catalog } from "../src/tools/catalog.ts";
+import { microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
@@ -82,10 +83,13 @@ const cli = `
 import json
 import sys
 sys.path.insert(0, "src")
+from pathlib import Path
 from wgsextract_cli.api._specs.extract import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
-from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams
+from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayParams
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
+from wgsextract_cli.commands.microarray import _output_units
+from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.commands.vcf.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
 from wgsextract_cli.core.microarray.aadr import aadr_panel
@@ -103,7 +107,28 @@ def microarray_formats(candidates):
             continue
         yield candidate
 
-requested = json.load(sys.stdin)
+def preview_contract(cases):
+    results = {}
+    for formats_csv in cases:
+        items = formats_csv.split(",")
+        aadr = any(aadr_panel(item) for item in items)
+        units, _ = _output_units(
+            MicroarrayParams(input=Path("/tmp/sample.vcf.gz"), formats=formats_csv),
+            "/tmp",
+            "sample",
+            {},
+            aadr,
+            None,
+        )
+        results[formats_csv] = {
+            "retainsCombinedKit": reuse.COMBINED in units,
+            "aadrPanels": sum(1 for key in units if key.startswith("aadr_")),
+            "kitCount": sum(1 for key in units if not key.startswith("aadr_")),
+        }
+    return results
+
+payload = json.load(sys.stdin)
+requested = payload["formats"]
 build_choices = {
     f"microarray/liftover.{field.name}": [
         value for value in ("36", "37", "38", "t2t") if field.spec.cli_type(value) == value
@@ -123,6 +148,7 @@ tokens = {
 print(json.dumps({
     "operations": {key: value.describe_http(False) for key, value in operations().items()},
     "tokens": tokens,
+    "microarrayUnits": preview_contract(payload["previewCases"]),
 }))
 `;
 
@@ -145,14 +171,38 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
   const formats = recipeFor("microarray", "microarray")?.rows.find(
     (row) => typeof row !== "string" && row.name === "formats"
   );
-  const { operations, tokens } = JSON.parse(
+  const previewCases = [
+    "23andme_v5",
+    "all,23andme_v5,23andme_v35",
+    "aadr_1240k",
+    "aadr_ho,aadr_1240k",
+    "23andme_v5,aadr_1240k",
+    "all,23andme_v5,aadr_1240k",
+    "combined_v3,aadr_1240k",
+  ];
+  const { operations, tokens, microarrayUnits } = JSON.parse(
     execFileSync(process.argv[2] ?? "python3", ["-c", cli], {
       cwd: new URL("../../../", import.meta.url),
       encoding: "utf8",
       maxBuffer: 8 * 1024 * 1024,
-      input: JSON.stringify(typeof formats === "object" ? formats.choices.map(({ value }) => value) : []),
+      input: JSON.stringify({
+        formats: typeof formats === "object" ? formats.choices.map(({ value }) => value) : [],
+        previewCases,
+      }),
     })
   );
+  for (const csv of previewCases) {
+    const preview = microarrayOutputPreview(csv.split(","));
+    assert.deepEqual(
+      {
+        retainsCombinedKit: preview.retainsCombinedKit,
+        aadrPanels: preview.researchPanelCount,
+        kitCount: preview.kitCount,
+      },
+      microarrayUnits[csv],
+      `preview mismatch for ${csv}`
+    );
+  }
   const describe = process.argv[3] ? await desktopSchemas(process.argv[3]) : (op) => operations[op];
   const unindex = await describe("vcf/unindex");
   assert.equal(unindex.destructive, true, "Removing a variant index must remain a destructive operation");

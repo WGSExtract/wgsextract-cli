@@ -1,26 +1,53 @@
 import type { GenomeFile, TerminalJobStatus } from "../library.ts";
+import { message } from "../locale.ts";
 import {
+  AADR_FILES_PER_PANEL,
   filterEnabledFormats,
   formatDisplayName,
   hasAadrFormat,
   microarrayFormatSpecs,
+  microarrayOutputPreview,
+  normalizeFormatKey,
   presetSelection,
   recommendedMicroarrayFormats,
+  unavailableFormats,
   type FormatPreset,
   type MicroarrayFormatId,
+  type MicroarrayOutputPreview,
 } from "./microarray-formats.ts";
 import { localPath, type Parameters } from "./operations.ts";
 
 export {
+  AADR_FILES_PER_PANEL,
   filterEnabledFormats,
   formatDisplayName,
   hasAadrFormat,
   microarrayFormatSpecs,
+  microarrayOutputPreview,
+  normalizeFormatKey,
   presetSelection,
   recommendedMicroarrayFormats,
+  unavailableFormats,
   type FormatPreset,
   type MicroarrayFormatId,
+  type MicroarrayOutputPreview,
 };
+
+export type AadrInstallOutcome =
+  { kind: "succeeded" } | { kind: "status"; message: string } | { kind: "error"; message: string };
+
+export function aadrInstallOutcome(terminal: TerminalJobStatus): AadrInstallOutcome {
+  switch (terminal) {
+    case "succeeded":
+      return { kind: "succeeded" };
+    case "cancelled":
+      return { kind: "status", message: message("next.ui.guided.dnaTest.aadr-2m-install-cancelled") };
+    case "interrupted":
+      return { kind: "error", message: message("next.ui.guided.dnaTest.aadr-2m-install-interrupted") };
+    case "failed":
+      return { kind: "error", message: message("next.ui.guided.dnaTest.aadr-2m-install-failed") };
+  }
+}
 
 export interface DnaOptions {
   input: string;
