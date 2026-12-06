@@ -123,7 +123,9 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, RefAncestryParams) and not params.delete:
         from wgsextract_cli.core import ancestry_reference
 
-        return [(ancestry_reference.URL, ancestry_reference.path(str(params.library())))]
+        return [
+            (ancestry_reference.URL, ancestry_reference.path(str(params.library())))
+        ]
     if isinstance(params, RefYbrowseParams) and not (
         params.delete or params.snapshot or params.grch37
     ):
@@ -162,7 +164,9 @@ def _annotation_download_files(params: Params) -> list[tuple[str, Path]]:
                 GNOMAD_V4_URL,
             )
 
-            parts = download_path(params.library(), f".gnomad_hg38_parts_v{_TABLE_SCHEMA}")
+            parts = download_path(
+                params.library(), f".gnomad_hg38_parts_v{_TABLE_SCHEMA}"
+            )
             return [
                 (GNOMAD_V4_URL.format(contig=contig), parts / f"{contig}.tsv.gz")
                 for contig in GNOMAD_V4_CONTIGS

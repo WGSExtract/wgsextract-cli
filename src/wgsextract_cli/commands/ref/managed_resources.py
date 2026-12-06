@@ -1,6 +1,8 @@
 """Local inventory and targeted verification for reference library resources."""
 
+import json
 import stat
+import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -14,18 +16,29 @@ from wgsextract_cli.core import (
     ybrowse_grch37,
 )
 from wgsextract_cli.core.aadr_resources import aadr_2m_path, require_aadr_2m
+from wgsextract_cli.core.annotation_resources import _check_indexed
 from wgsextract_cli.core.bigwig_resources import open_bigwig, verify_library_bigwig
+from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.cytobands import cytoband_path
+from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
+from wgsextract_cli.core.microarray import raw_liftover_chains
+from wgsextract_cli.core.microarray import targets as microarray_targets
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.ref_library.assets import first_existing_file
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    LEGACY_BOOTSTRAP_SENTINELS,
+    PLOIDY_FILENAMES,
+)
 from wgsextract_cli.core.ref_library.download_manifest import (
+    file_digest,
     manifest_path,
     verify_if_recorded,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
-from wgsextract_cli.core.reference_processing import bootstrap_has_support_assets
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.result_files import fingerprint
+from wgsextract_cli.core.results import manifest_path_for
+from wgsextract_cli.core.utils import WGSExtractError
 
 BUILDS = ("hg19", "hg38")
 _ANNOTATION_EXTENSIONS: dict[str, tuple[str, ...]] = {
@@ -204,14 +217,170 @@ def test_genome_inventory(datasets: Path) -> dict[str, Any]:
 def _verify_tabix(target: Path, label: str) -> None:
     if not read_scope.may_follow(target):
         raise WGSExtractError(f"{label} is outside the allowed folders.")
-    if not any(_file(Path(f"{target}{ext}")) for ext in (".tbi", ".csi")):
+    indexes: list[Path] = []
+    for ext in (".tbi", ".csi"):
+        index = Path(f"{target}{ext}")
+        if not read_scope.may_follow(index):
+            raise WGSExtractError(f"{label} index is outside the allowed folders.")
+        if index.is_file():
+            indexes.append(index)
+    if not indexes:
         raise WGSExtractError(f"{label} is missing its tabix index.")
-    manifest = manifest_path(target)
-    if read_scope.may_follow(manifest):
-        verify_if_recorded(target)
-    result = run_command(["tabix", "-l", str(target)], capture_output=True)
-    if not result.stdout.strip():
-        raise WGSExtractError(f"{label} index has no sequences.")
+    verify_if_recorded(target)
+    for index in indexes:
+        verify_if_recorded(index)
+    try:
+        _check_indexed(str(target))
+    except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
+        raise WGSExtractError(f"{label} failed verification: {exc}") from exc
+
+
+def _verify_chain_digest(path: Path, expected_sha256: str, label: str) -> None:
+    if not read_scope.may_follow(path):
+        raise WGSExtractError(f"{label} is outside the allowed folders.")
+    if not path.is_file():
+        raise WGSExtractError(f"{label} is missing.")
+    actual, _ = file_digest(path, current().cancel)
+    if actual != expected_sha256:
+        raise WGSExtractError(f"{label} ({path}) does not match its expected SHA-256.")
+    verify_if_recorded(path)
+
+
+def _verify_bootstrap_manifest(root: Path) -> None:
+    manifest = manifest_path_for(root / "bootstrap")
+    legacy = root / manifest.name
+    if not read_scope.may_follow(manifest):
+        raise WGSExtractError(
+            f"Bootstrap manifest {manifest} is outside the allowed folders."
+        )
+    if not manifest.is_file():
+        if not read_scope.may_follow(legacy):
+            raise WGSExtractError(
+                f"Bootstrap manifest {legacy} is outside the allowed folders."
+            )
+        manifest = legacy
+    if not manifest.is_file():
+        return
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise WGSExtractError(
+            f"Bootstrap manifest {manifest} is unreadable: {exc}"
+        ) from exc
+    outputs = data.get("outputs") if isinstance(data, dict) else None
+    if not isinstance(outputs, list):
+        raise WGSExtractError(f"Bootstrap manifest {manifest} is invalid.")
+    resolved_root = root.resolve()
+    for record in outputs:
+        if (
+            not isinstance(record, dict)
+            or record.get("role") != "reference_resource"
+            or record.get("exists") is not True
+            or not isinstance(record.get("path"), str)
+        ):
+            continue
+        raw_path = Path(record["path"])
+        try:
+            in_root = raw_path.is_relative_to(root) or raw_path.is_relative_to(
+                resolved_root
+            )
+        except ValueError:
+            in_root = False
+        if not in_root:
+            continue
+        if not read_scope.may_follow(raw_path):
+            raise WGSExtractError(
+                f"Bootstrap asset {raw_path} is outside the allowed folders."
+            )
+        if not raw_path.is_file():
+            raise WGSExtractError(f"Bootstrap asset {raw_path} is missing.")
+        expected_size = record.get("size_bytes")
+        if (
+            isinstance(expected_size, int)
+            and not isinstance(expected_size, bool)
+            and raw_path.stat().st_size != expected_size
+        ):
+            raise WGSExtractError(
+                f"Bootstrap asset {raw_path} size does not match {manifest}."
+            )
+        expected_fp = record.get("fingerprint")
+        if isinstance(expected_fp, str) and fingerprint(raw_path) != expected_fp:
+            raise WGSExtractError(
+                f"Bootstrap asset {raw_path} does not match the digest recorded in {manifest}."
+            )
+
+
+def _verify_bootstrap(library: str) -> None:
+    root = Path(library)
+    if not read_scope.may_follow(root) or not root.is_dir():
+        raise WGSExtractError(
+            "The reference library bootstrap is missing or outside the allowed folders."
+        )
+    archive = root / BOOTSTRAP_FILENAME
+    for suffix in ("", ".partial", ".partial.segments", ".partial.source"):
+        leftover = Path(f"{archive}{suffix}")
+        if not read_scope.may_follow(leftover):
+            raise WGSExtractError(
+                f"Bootstrap path {leftover} is outside the allowed folders."
+            )
+        if leftover.exists() or leftover.is_symlink():
+            raise WGSExtractError(
+                "The reference library bootstrap is incomplete (interrupted archive remains)."
+            )
+    for name in LEGACY_BOOTSTRAP_SENTINELS:
+        path = root / name
+        if not read_scope.may_follow(path):
+            raise WGSExtractError(
+                f"Bootstrap support file {name} is outside the allowed folders."
+            )
+        if not path.is_file() or path.stat().st_size == 0:
+            raise WGSExtractError(
+                f"The reference library bootstrap is missing required file {name}."
+            )
+        verify_if_recorded(path)
+    for name in PLOIDY_FILENAMES:
+        path = root / name
+        if not read_scope.may_follow(path):
+            raise WGSExtractError(
+                f"Bootstrap ploidy file {name} is outside the allowed folders."
+            )
+        if not path.is_file():
+            raise WGSExtractError(
+                f"The reference library bootstrap is missing required file {name}."
+            )
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise WGSExtractError(
+                f"Bootstrap ploidy file {name} is unreadable: {exc}"
+            ) from exc
+        if not text.strip():
+            raise WGSExtractError(f"Bootstrap ploidy file {name} is empty.")
+        verify_if_recorded(path)
+    for chain in (
+        raw_liftover_chains.HG19_TO_CHM13_CHAIN,
+        raw_liftover_chains.CHM13_TO_GRCH38_CHAIN,
+    ):
+        _verify_chain_digest(root / chain.name, chain.sha256, chain.name)
+    for chain in (
+        raw_liftover_chains.CHM13_TO_HG19_CHAIN,
+        raw_liftover_chains.GRCH38_TO_CHM13_CHAIN,
+    ):
+        optional = root / chain.name
+        if not read_scope.may_follow(optional):
+            raise WGSExtractError(
+                f"Bootstrap chain {chain.name} is outside the allowed folders."
+            )
+        if optional.is_file():
+            _verify_chain_digest(optional, chain.sha256, chain.name)
+    forward = microarray_targets.HG19_TO_HG38_CHAIN
+    installed = microarray_targets.installed_chain_copy(forward, [library])
+    if installed is None:
+        raise WGSExtractError(
+            f"The reference library bootstrap is missing required file {forward.name}."
+        )
+    _verify_chain_digest(installed, forward.sha256, forward.name)
+    _verify_bootstrap_manifest(root)
 
 
 def _verify_annotation(library: str, kind: str, build: str) -> None:
@@ -223,9 +392,7 @@ def _verify_annotation(library: str, kind: str, build: str) -> None:
             f"{kind} ({build}) is missing or outside the library's allowed folders."
         )
     if target.name.endswith(".bw"):
-        manifest = manifest_path(target)
-        if read_scope.may_follow(manifest):
-            verify_if_recorded(target)
+        verify_if_recorded(target)
         verify_library_bigwig(str(target), kind)
         open_bigwig(str(target)).close()
         return
@@ -252,8 +419,7 @@ def verify_resource(library: str, kind: str, build: str) -> dict[str, str]:
             )
         ancestry_reference.load(library, fetch=False)
     elif kind == "bootstrap":
-        if not bootstrap_has_support_assets(library):
-            raise WGSExtractError("The reference library bootstrap is missing.")
+        _verify_bootstrap(library)
     elif kind == "ybrowse":
         ybrowse.require_allowed_paths(
             [Path(library, "ybrowse", "hg38", "current.json")]
@@ -285,9 +451,7 @@ def verify_resource(library: str, kind: str, build: str) -> dict[str, str]:
                 if kind == "dbsnp"
                 else Path(genome_wide_target_path(library, build))
             )
-            if not target or not read_scope.may_follow(target):
-                raise WGSExtractError("The table is outside the allowed folders.")
-            result = run_command(["tabix", "-l", str(target)], capture_output=True)
-            if not result.stdout.strip():
-                raise WGSExtractError(f"The {build} table index has no sequences.")
+            if not target:
+                raise WGSExtractError(f"{kind} ({build}) is missing.")
+            _verify_tabix(target, f"{kind} ({build})")
     return {"resource": kind, "build": build, "status": "verified"}

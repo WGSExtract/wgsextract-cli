@@ -321,3 +321,69 @@ def test_2194_extended_annotation_deletes_scope_to_resource_and_build(tmp_path):
     api.ref.phylop(api.RefPhylopParams(ref=reflib, build="hg19", delete=True))
     assert not (downloads / "phylop_hg19.bw").exists()
     assert (downloads / "phylop_hg38.bw").is_file()
+
+
+def test_2194_annotation_delete_removes_partial_only_downloads_and_preserves_build(
+    tmp_path: Path,
+) -> None:
+    reflib = tmp_path / "reference"
+    downloads = reflib / "downloads"
+    hg38_partials = [
+        downloads / "cadd_hg38.tsv.gz.partial",
+        downloads / "cadd_hg38.tsv.gz.partial.segments",
+        downloads / "cadd_hg38.tsv.gz.partial.source",
+        downloads / "cadd_indel_hg38.tsv.gz.partial",
+        downloads / "cadd_hg38.tsv.gz.tbi.partial",
+    ]
+    hg19_partials = [
+        downloads / "cadd_hg19.tsv.gz.partial",
+        downloads / "cadd_hg19.tsv.gz.partial.source",
+    ]
+    _touch(*hg38_partials, *hg19_partials)
+
+    api.ref.cadd(api.RefCaddParams(ref=reflib, build="hg38", delete=True))
+
+    for path in hg38_partials:
+        assert not path.exists(), path
+    for path in hg19_partials:
+        assert path.is_file(), path
+
+
+@pytest.mark.parametrize("subdir", ["downloads", "ref"])
+def test_2194_annotation_delete_never_follows_symlinked_dirs_outside_scope(
+    tmp_path: Path, subdir: str
+) -> None:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.ref_library.removal import (
+        annotation_resource_paths,
+        gnomad_staging_dirs,
+    )
+
+    library = tmp_path / "library"
+    outside = tmp_path / "outside"
+    library.mkdir()
+    outside_files = [
+        outside / "clinvar_hg38.vcf.gz",
+        outside / "clinvar_hg38.vcf.gz.tbi",
+        outside / "cadd_hg38.tsv.gz.partial",
+        outside / "gnomad_hg38.tsv.gz",
+        outside / "pharmgkb_hg38.tsv.gz",
+        outside / "dbsnp_common_hg38.vcf.gz",
+        outside / ".gnomad_hg38_parts_v4" / "chr1.tsv.gz",
+    ]
+    _touch(*outside_files)
+    (library / subdir).symlink_to(outside, target_is_directory=True)
+
+    with read_scope.limited_to_folders([library]):
+        assert annotation_resource_paths(str(library), "clinvar") == []
+        assert annotation_resource_paths(str(library), "cadd", build="hg38") == []
+        assert gnomad_staging_dirs(str(library)) == []
+
+        api.ref.clinvar(api.RefClinvarParams(ref=library, delete=True))
+        api.ref.cadd(api.RefCaddParams(ref=library, build="hg38", delete=True))
+        api.ref.gnomad(api.RefGnomadParams(ref=library, delete=True))
+        api.ref.pharmgkb(api.RefPharmgkbParams(ref=library, delete=True))
+        api.ref.dbsnp(api.RefDbsnpParams(ref=library, delete=True))
+
+    for path in outside_files:
+        assert path.is_file(), path

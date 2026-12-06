@@ -377,9 +377,59 @@ def test_ref_status_reports_a_bwa_mem2_index_without_its_0123_file(tmp_path, cap
     assert "wgse-bwa-mem2 0.5.0+; bwa-mem2 needs .0123" in printed
 
 
+def _populate_verified_bootstrap(library: Path, monkeypatch) -> dict[str, Path]:
+    import hashlib
+    from dataclasses import replace
+
+    from wgsextract_cli.core.microarray import raw_liftover_chains
+    from wgsextract_cli.core.microarray import targets as microarray_targets
+
+    files = {
+        "chm13v2-grch38.chain": b"chain 100 chr1 100 + 0 100 chr1 100 + 0 100 1\n100\n",
+        "hg19-chm13v2.chain": b"chain 100 chr1 100 + 0 100 chr1 100 + 0 100 2\n100\n",
+        "hg19ToHg38.over.chain.gz": b"fake-hg19-to-hg38-chain\n",
+        "microarray/raw_file_templates/head/MyHeritage_V2.csv": b"RSID,CHROM,POS,RESULT\n",
+        "xgen_plus_spikein.GRCh38num.bed": b"1\t10\t20\n",
+        "ploidy_hg19.txt": b"* * * M 2\n",
+        "ploidy_hg38.txt": b"* * * M 2\n",
+    }
+    created: dict[str, Path] = {}
+    for rel, content in files.items():
+        path = library / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        created[rel] = path
+    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    monkeypatch.setattr(
+        raw_liftover_chains,
+        "CHM13_TO_GRCH38_CHAIN",
+        replace(
+            raw_liftover_chains.CHM13_TO_GRCH38_CHAIN,
+            sha256=hashlib.sha256(files["chm13v2-grch38.chain"]).hexdigest(),
+        ),
+    )
+    monkeypatch.setattr(
+        raw_liftover_chains,
+        "HG19_TO_CHM13_CHAIN",
+        replace(
+            raw_liftover_chains.HG19_TO_CHM13_CHAIN,
+            sha256=hashlib.sha256(files["hg19-chm13v2.chain"]).hexdigest(),
+        ),
+    )
+    monkeypatch.setattr(
+        microarray_targets,
+        "HG19_TO_HG38_CHAIN",
+        replace(
+            microarray_targets.HG19_TO_HG38_CHAIN,
+            sha256=hashlib.sha256(files["hg19ToHg38.over.chain.gz"]).hexdigest(),
+        ),
+    )
+    return created
+
+
 @needs_htslib
 def test_2194_inventory_reports_resource_sizes_and_verifies_resources(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
     import pytest
 
@@ -396,7 +446,7 @@ def test_2194_inventory_reports_resource_sizes_and_verifies_resources(
         encoding="utf-8",
     )
     bgzip_index(vcf)
-    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    _populate_verified_bootstrap(library, monkeypatch)
 
     status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     assert status["resourceSizes"]["clinvar"] > 0
@@ -413,3 +463,156 @@ def test_2194_inventory_reports_resource_sizes_and_verifies_resources(
     )
     with pytest.raises(api.CommandFailed, match="missing"):
         _status(ref=library, verify_resource="ancestry", resource_build="hg38")
+
+
+@needs_htslib
+def test_2194_verify_tabix_checks_index_manifest_and_truncation(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    import json
+
+    import pytest
+
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        file_digest,
+        manifest_path,
+    )
+
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+
+    # 1) Recorded .tbi digest mismatch must fail even when the stale index is readable.
+    pgkb = downloads / "pharmgkb_hg38.vcf"
+    pgkb.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    pgkb_gz = Path(bgzip_index(pgkb))
+    pgkb_tbi = Path(f"{pgkb_gz}.tbi")
+    for path, url in (
+        (pgkb_gz, "https://example.invalid/pharmgkb.vcf.gz"),
+        (pgkb_tbi, "https://example.invalid/pharmgkb.vcf.gz.tbi"),
+    ):
+        digest, size = file_digest(path)
+        manifest_path(path).write_text(
+            json.dumps(
+                {
+                    "verification": "trust-on-first-use",
+                    "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+                    "sha256": digest,
+                    "size": size,
+                    "etag": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+    assert (
+        _status(ref=library, verify_resource="pharmgkb", resource_build="hg38")[
+            "status"
+        ]
+        == "verified"
+    )
+    # Replace .tbi with a different valid tabix index.
+    other = tmp_path / "other.vcf"
+    other.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr2\t20\t.\tC\tT\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    other_gz = Path(bgzip_index(other))
+    pgkb_tbi.write_bytes(Path(f"{other_gz}.tbi").read_bytes())
+    with pytest.raises(api.CommandFailed, match="SHA-256"):
+        _status(ref=library, verify_resource="pharmgkb", resource_build="hg38")
+
+    # 2) Without a manifest, a truncated BGZF data file with an intact .tbi must fail.
+    clinvar = downloads / "clinvar_hg38.vcf"
+    clinvar.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    clinvar_gz = Path(bgzip_index(clinvar))
+    assert (
+        _status(ref=library, verify_resource="clinvar", resource_build="hg38")["status"]
+        == "verified"
+    )
+    # Strip the trailing 28-byte BGZF EOF block; tabix -l still lists chr1 from .tbi.
+    clinvar_gz.write_bytes(clinvar_gz.read_bytes()[:-28])
+    with pytest.raises(api.CommandFailed, match="truncated"):
+        _status(ref=library, verify_resource="clinvar", resource_build="hg38")
+
+
+def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+
+    import pytest
+
+    from wgsextract_cli.core.result_files import fingerprint
+    from wgsextract_cli.core.results import manifest_path_for
+
+    library = tmp_path / "reference"
+    library.mkdir()
+    datasets = tmp_path / "datasets"
+
+    # Marker-only library: inventory stays fast/installed, but Verify fails.
+    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    inv = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert inv["bootstrap"]["installed"] is True
+    with pytest.raises(api.CommandFailed, match="missing required file"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+
+    # Complete bootstrap with pinned chains and recorded run manifest verifies cleanly.
+    created = _populate_verified_bootstrap(library, monkeypatch)
+    template = created["microarray/raw_file_templates/head/MyHeritage_V2.csv"]
+    manifest = manifest_path_for(library / "bootstrap")
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "outputs": [
+                    {
+                        "path": str(template),
+                        "role": "reference_resource",
+                        "exists": True,
+                        "size_bytes": template.stat().st_size,
+                        "fingerprint": fingerprint(template),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")[
+            "status"
+        ]
+        == "verified"
+    )
+
+    # Corrupted template caught by recorded bootstrap manifest integrity check.
+    original_template = template.read_bytes()
+    template.write_bytes(b"CORRUPTED-TEMPLATE-DATA\n")
+    with pytest.raises(api.CommandFailed, match="size|digest"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+    template.write_bytes(original_template)
+
+    # Corrupted pinned chain caught offline by SHA-256 check.
+    chain = created["hg19-chm13v2.chain"]
+    original_chain = chain.read_bytes()
+    chain.write_bytes(b"tampered-chain\n")
+    with pytest.raises(api.CommandFailed, match="SHA-256"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+    chain.write_bytes(original_chain)
+
+    # Missing ploidy file fails Verify even when marker is present.
+    created["ploidy_hg38.txt"].unlink()
+    with pytest.raises(api.CommandFailed, match="ploidy_hg38.txt"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")

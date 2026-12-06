@@ -195,3 +195,75 @@ def test_bootstrap_upgrade_preserves_non_template_files_and_refuses_symlinks(tmp
 
     assert custom.read_bytes() == b"user-version\n"
     assert outside_file.read_bytes() == b"outside-secret\n"
+
+
+def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    from tests.server_helpers import _serve
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+    from wgsextract_cli.server.operations import PathGuard, RequestError
+
+    library = tmp_path / "library"
+    outside = tmp_path / "outside"
+    library.mkdir()
+    outside.mkdir()
+    old_ploidy_text = reference_processing._OLD_PLOIDY_TEMPLATES["GRCh38"]
+    external_ploidy = outside / "old_ploidy.txt"
+    external_ploidy.write_text(old_ploidy_text, encoding="utf-8")
+    (library / "ploidy_hg38.txt").symlink_to(external_ploidy)
+
+    with pytest.raises(RequestError) as refused:
+        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+    assert refused.value.code == "path_not_allowed"
+
+    config_path = config.get_config_path()
+    with config_path.open("a", encoding="utf-8") as handle:
+        handle.write(f'\nreference_library = "{library.as_posix()}"\n')
+    config.reload_settings()
+
+    with _serve(tmp_path, [library], network="off") as client:
+        status, error = client.request(
+            "POST", "/downloads", {"kind": "resource", "id": "bootstrap"}
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+
+        status, error = client.request(
+            "POST", "/ops/ref/bootstrap", {"ref": str(library)}
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.install_ploidy_files(str(library))
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.download_bootstrap(str(library))
+    assert external_ploidy.read_text(encoding="utf-8") == old_ploidy_text
+
+    # Symlinked normalization folder and symlinked merge destination outside scope.
+    (library / "ploidy_hg38.txt").unlink()
+    (library / "reference").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+    assert refused.value.code == "path_not_allowed"
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.normalize_bootstrap_layout(str(library))
+
+    (library / "reference").unlink()
+    staged = library / "reference" / "nested.txt"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("new\n", encoding="utf-8")
+    secret = outside / "secret.txt"
+    secret.write_text("keep\n", encoding="utf-8")
+    (library / "nested.txt").symlink_to(secret)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+    assert refused.value.code == "path_not_allowed"
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.normalize_bootstrap_layout(str(library))
+    assert secret.read_text(encoding="utf-8") == "keep\n"

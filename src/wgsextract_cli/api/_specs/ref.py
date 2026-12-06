@@ -270,6 +270,22 @@ class RefBootstrapParams(_InLibrary, Params):
 
     ref: Path | None = ref_param()
 
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.core.ref_library.bootstrap_scope import (
+            bootstrap_guarded_paths,
+        )
+
+        filled = with_config_defaults(self, only={"ref"})
+        if filled.ref is not None:
+            if self.ref is None:
+                yield "ref", filled.ref.expanduser()
+            library = _library_named(filled.ref)
+        else:
+            library = self.library()
+        yield "ref", library
+        for path in bootstrap_guarded_paths(library):
+            yield "ref", path
+
 
 @dataclass(frozen=True, kw_only=True)
 class RefMicroarrayTargetsParams(_InLibrary, Params):
