@@ -9,13 +9,24 @@ interface DevReloadOptions {
     enabled: boolean;
     distRoot: string;
     webRoot: string;
+    platform?: NodeJS.Platform;
+    pollIntervalMs?: number;
 }
 
-export function createDevReload({ enabled, distRoot, webRoot }: DevReloadOptions) {
+export function createDevReload({ enabled, distRoot, webRoot, platform = process.platform, pollIntervalMs }: DevReloadOptions) {
     const clients = new Set<ServerResponse>();
     const instanceId = randomUUID();
+    let resolveWatcherReady: (() => void) | undefined;
+    const watcherReady = new Promise<void>((resolve) => {
+        resolveWatcherReady = resolve;
+    });
+    const markWatcherReady = () => {
+        resolveWatcherReady?.();
+        resolveWatcherReady = undefined;
+    };
     return {
         instanceId,
+        watcherReady,
         addClient(response: ServerResponse) {
             response.writeHead(200, {
                 "content-type": "text/event-stream; charset=utf-8",
@@ -28,18 +39,22 @@ export function createDevReload({ enabled, distRoot, webRoot }: DevReloadOptions
         },
         installWatcher() {
             if (!enabled) {
+                markWatcherReady();
                 return () => { };
             }
-            if (process.platform === "win32") {
-                return installPollingWatcher([path.join(distRoot, "web", "src", "client"), path.join(distRoot, "shared")], webRoot, clients);
+            if (platform === "win32") {
+                const intervalMs = resolvePollingIntervalMs(pollIntervalMs, process.env.WEBUI_DEV_RELOAD_POLL_INTERVAL_MS);
+                const close = installPollingWatcher([path.join(distRoot, "web", "src", "client"), path.join(distRoot, "shared")], webRoot, clients, intervalMs);
+                markWatcherReady();
+                return close;
             }
             const installedWatchers: FSWatcher[] = [];
             for (const directory of [path.join(distRoot, "web", "src", "client"), path.join(distRoot, "shared"), webRoot]) {
                 try {
                     const directories = watchedDirectories(directory, webRoot);
-                    const watchers = directories.map((watchedDirectory) => watch(watchedDirectory.path, {
+                    const watchers = directories.map((watchedDirectory) => watch(watchedDirectory, {
                         persistent: false,
-                        recursive: watchedDirectory.recursive,
+                        recursive: false,
                     }, (_event, fileName) => {
                         const name = String(fileName ?? "");
                         if (directory === webRoot && !["index.html", "styles.css"].includes(name)) {
@@ -53,16 +68,19 @@ export function createDevReload({ enabled, distRoot, webRoot }: DevReloadOptions
                     console.warn(`Could not watch ${directory}: ${errorMessage(error)}`);
                 }
             }
-            const close = () => installedWatchers.splice(0).forEach((watcher) => watcher.close());
+            const close = () => {
+                installedWatchers.splice(0).forEach((watcher) => watcher.close());
+                process.off("exit", close);
+            };
             process.once("exit", close);
+            markWatcherReady();
             return close;
         },
     };
 }
 
-function installPollingWatcher(sourceDirectories: string[], webRoot: string, clients: Set<ServerResponse>) {
+function installPollingWatcher(sourceDirectories: string[], webRoot: string, clients: Set<ServerResponse>, pollIntervalMs: number) {
     let previousSnapshot = pollingSnapshot(sourceDirectories, webRoot);
-    const pollIntervalMs = pollingIntervalMs(process.env.WEBUI_DEV_RELOAD_POLL_INTERVAL_MS);
     const interval = setInterval(() => {
         const nextSnapshot = pollingSnapshot(sourceDirectories, webRoot);
         if (nextSnapshot !== previousSnapshot) {
@@ -71,12 +89,18 @@ function installPollingWatcher(sourceDirectories: string[], webRoot: string, cli
         }
     }, pollIntervalMs);
     interval.unref();
-    const close = () => clearInterval(interval);
+    const close = () => {
+        clearInterval(interval);
+        process.off("exit", close);
+    };
     process.once("exit", close);
     return close;
 }
 
-function pollingIntervalMs(value: string | undefined) {
+function resolvePollingIntervalMs(override: number | undefined, value: string | undefined) {
+    if (override !== undefined && Number.isFinite(override) && override > 0) {
+        return override;
+    }
     if (value === undefined) {
         return 500;
     }
@@ -124,14 +148,11 @@ function fileSnapshot(filePath: string) {
     }
 }
 
-function watchedDirectories(directory: string, webRoot: string): Array<{ path: string; recursive: boolean }> {
+function watchedDirectories(directory: string, webRoot: string): string[] {
     if (directory === webRoot) {
-        return [{ path: directory, recursive: false }];
+        return [directory];
     }
-    if (process.platform === "win32") {
-        return [{ path: directory, recursive: true }];
-    }
-    return recursiveDirectories(directory).map((path) => ({ path, recursive: false }));
+    return recursiveDirectories(directory);
 }
 
 function recursiveDirectories(directory: string): string[] {

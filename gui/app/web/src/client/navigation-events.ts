@@ -171,12 +171,8 @@ async function selectUIMode(value: string) {
     await persistAndRender();
 }
 
-/** Redraws even when saving fails, so what the user just changed (the page, the mode) always shows. */
+/** Redraws immediately so navigation and mode changes do not stall behind disk writes. */
 async function persistAndRender() {
-    try {
-        await persistBundleState();
-    }
-    finally {
-        scheduleRender();
-    }
+    scheduleRender();
+    await persistBundleState();
 }

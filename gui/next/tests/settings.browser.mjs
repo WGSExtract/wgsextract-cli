@@ -878,7 +878,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
       return route.abort();
     }
   );
-  await page.route(`${url}/v1/library`, (route) => route.fulfill({ status: 404 }));
+  await page.route(/\/v1\/library(\?|$)/, (route) => route.fulfill({ status: 404 }));
   const passiveJobs = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/next/jobs");
   await page.route("**/api/**", async (route) => {
     const request = route.request();

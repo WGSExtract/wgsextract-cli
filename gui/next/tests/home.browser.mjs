@@ -560,6 +560,7 @@ for (const reload of [false, true])
       const url = await startPreview(t);
       const browser = await openBrowser(t);
       const page = await browser.newPage();
+      if (!reload) await page.clock.install();
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
       });
@@ -582,6 +583,22 @@ for (const reload of [false, true])
           },
         ],
       }));
+      await page.route(`${url}/api/manifest`, (route) => route.fulfill({ json: { localizationCode: "en" } }));
+      await page.route(`${url}/api/next/settings`, (route) =>
+        route.fulfill({
+          json: {
+            ui: "next",
+            workspace: "/fixture",
+            bundleWorkspace: "/fixture/app",
+            path: "/fixture/config.toml",
+            target: "/fixture/config.toml",
+            network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+            values: { keep_awake: false },
+          },
+        })
+      );
+      await page.route(`${url}/v1/disks`, (route) => route.fulfill({ json: { disks: [] } }));
+      await page.route(`${url}/v1/jobs?source=*`, (route) => route.fulfill({ json: { jobs: [] } }));
       await page.route(`${url}/v1/library?include_unlisted=1`, (route) =>
         route.fulfill({ json: { version: "fixture", unassigned: [], people } })
       );
@@ -634,7 +651,11 @@ for (const reload of [false, true])
       await confirm.getByRole("button", { name: "Cancel" }).click();
       preflightMissing = false;
       await review.click();
+      const queuedSnapshot = page.waitForResponse(
+        (response) => response.url() === `${url}/api/next/jobs?detail=1` && jobs.length === 3
+      );
       await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+      await queuedSnapshot;
       await page.getByText("Batch results · 0 of 3 finished").click();
       await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
       for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Queued`, { exact: true }).waitFor();
@@ -652,6 +673,9 @@ for (const reload of [false, true])
             status: "cancelled",
             error: { code: "public_data_missing", message: "Cancelled because this batch needs the fixture asset." },
           });
+        const updatedSnapshot = page.waitForResponse(`${url}/api/next/jobs?detail=1`);
+        await page.clock.fastForward(5_000);
+        await updatedSnapshot;
         await page.getByText("Cancelled because this batch needs the fixture asset.", { exact: true }).nth(1).waitFor();
       }
       assert.equal(jobs.length, 3);
@@ -1048,6 +1072,119 @@ test(
     await grouped.getByRole("button", { name: "Review fix" }).click();
     await review.getByText("already.vcf.gz", { exact: true }).filter({ visible: true }).waitFor();
     await review.getByRole("button", { name: "Review missing index…" }).waitFor();
+  }
+);
+
+test(
+  "#2176: Library quick fix and Review fix sort an unsorted VCF and list the sorted copy",
+  { timeout: 65_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(20_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    let published = false;
+    const jobs = [];
+    const unsortedPath = "/fixture/unsorted.vcf.gz";
+    const sortedPath = "/fixture/unsorted_sorted.vcf.gz";
+    await page.route(`${url}/v1/library?include_unlisted=1`, (route) =>
+      route.fulfill({
+        json: {
+          version: "fixture",
+          people: [
+            {
+              id: "ada",
+              name: "Ada",
+              files: published
+                ? [
+                    {
+                      id: "u",
+                      name: "unsorted.vcf.gz",
+                      generation: "u1",
+                      kind: "VCF",
+                      status: "ready",
+                      location: unsortedPath,
+                      size_bytes: 512,
+                      readiness: {
+                        coordinate_sorted: false,
+                        index_blocker: "A sorted file with this name already exists. It won't be replaced.",
+                      },
+                    },
+                    {
+                      id: "s",
+                      name: "unsorted_sorted.vcf.gz",
+                      generation: "s1",
+                      kind: "VCF",
+                      status: "ready",
+                      location: sortedPath,
+                      size_bytes: 480,
+                      source_ids: ["u"],
+                      sources_complete: true,
+                      readiness: { index: "present" },
+                    },
+                  ]
+                : [
+                    {
+                      id: "u",
+                      name: "unsorted.vcf.gz",
+                      generation: "u1",
+                      kind: "VCF",
+                      status: "ready",
+                      location: unsortedPath,
+                      size_bytes: 512,
+                      readiness: {
+                        coordinate_sorted: false,
+                        quick_sort: true,
+                        repairs: [
+                          { op: "vcf/sort", path: unsortedPath, params: { input: unsortedPath, new_copy: true } },
+                        ],
+                      },
+                    },
+                  ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+    await page.route(`${url}/v1/estimate`, (route) =>
+      route.fulfill({ json: { ready: true, diagnostics: [], output_bytes: 1_200_000 } })
+    );
+    await page.route(`${url}/v1/ops/vcf/sort`, (route) => {
+      const params = route.request().postDataJSON();
+      assert.equal(params.input, unsortedPath);
+      assert.equal(params.new_copy, true);
+      const id = route.request().headers()["x-wgse-job-id"];
+      jobs.push({ id, op: "vcf/sort", status: "succeeded", created: "2026-01-01", finished: "2099-01-01" });
+      published = true;
+      return route.fulfill({ status: 202, json: { id } });
+    });
+
+    // Individual Review fix dialog offers "Sort and index…" and confirms before queueing.
+    await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
+    await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
+    const review = page.getByRole("dialog", { name: "Review fix" });
+    await review.getByRole("button", { name: "Sort and index…" }).click();
+    const confirm = page.getByRole("dialog", { name: "Sort and index this VCF?" });
+    await confirm.getByText(/unsorted_sorted\.vcf\.gz and its index/).waitFor();
+    await confirm.getByText(/Estimated disk space for the copy and index/).waitFor();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await review.getByRole("button", { name: "Close" }).click();
+
+    // Library batch quick fix queues vcf/sort and lists the sorted copy once finished.
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".library-notice").getByRole("button", { name: "Fix 1 quick one" }).click();
+    const sheet = page.getByRole("dialog", { name: "Fix Library files" });
+    await sheet.getByText("unsorted_sorted.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
+    await sheet.getByRole("button", { name: "Start 1 job" }).click();
+    const library = page.getByRole("table", { name: "Library", exact: true });
+    await library.getByText("unsorted_sorted.vcf.gz", { exact: true }).waitFor();
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].op, "vcf/sort");
   }
 );
 
