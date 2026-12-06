@@ -4,12 +4,9 @@
   import { text } from "../strings.ts";
   import type { DesktopSettings, Theme } from "./api.ts";
   import Desktop from "./Desktop.svelte";
-  import { toolSettingsRoute } from "./dependency-route.ts";
   import LanguageControl from "./LanguageControl.svelte";
   import Setup from "./Setup.svelte";
-  import Tools from "./Tools.svelte";
   import { settingsText as t } from "./strings.ts";
-  import { installAllowed } from "./setup-run.ts";
 
   let {
     route,
@@ -21,8 +18,6 @@
     theme,
     saveTheme,
     showAbout,
-    requested,
-    returnTo,
     recovered,
     canAdd = false,
     hasAlignment = false,
@@ -36,26 +31,13 @@
     theme: Theme;
     saveTheme: (theme: Theme) => void;
     showAbout: () => void;
-    requested?: string;
-    returnTo?: string;
     recovered: (core: boolean) => void;
     canAdd?: boolean;
     hasAlignment?: boolean;
   } = $props();
 </script>
 
-{#if route === toolSettingsRoute}
-  {#if returnTo}<a class="ui-button" data-size="small" href={returnTo}>{t.returnToTask}</a>{/if}
-  {#key requested}
-    <Tools
-      {demo}
-      settings={state}
-      docsAllowed={installAllowed(state?.network)}
-      {requested}
-      changed={() => recovered(false)}
-    />
-  {/key}
-{:else if demo}
+{#if demo}
   <h1>{route === "setup" ? t.setup : text.settings}</h1>
   <p>{t.demo}</p>
   {#if route === "settings"}
@@ -64,7 +46,7 @@
       <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /><LanguageControl /></div>
     </section>
   {/if}
-  <a class="ui-button" href="#settings/tools">{t.analysisTools}</a>
+  <a class="ui-button" href="#tools/programs">{t.reviewTools}</a>
 {:else if state}
   {#if route === "setup"}
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />

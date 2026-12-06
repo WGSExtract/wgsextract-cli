@@ -32,7 +32,8 @@ async function freePort() {
 }
 
 /** Start scripts/dev.mjs for test t and return its URL; it stops when t ends, aborts or the runner dies. */
-export async function startPreview(t, args = ["--mock-speed", "10"], headers = {}) {
+export async function startPreview(t, args = ["--mock-speed", "10"], headers = {}, { attempts = 100 } = {}) {
+  if (t.signal.aborted) throw new Error("Preview aborted before start");
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   // Its own process group, so it can be killed whole; the IPC channel lets it exit when this runner dies.
@@ -50,18 +51,38 @@ export async function startPreview(t, args = ["--mock-speed", "10"], headers = {
   child.stdout.on("data", (chunk) => {
     logs += chunk;
   });
-  t.signal.addEventListener("abort", () => stop(child), { once: true });
-  t.after(async () => {
+  async function shutdown() {
     stop(child);
     const timer = setTimeout(() => stop(child, "SIGKILL"), 5_000);
-    await exited;
-    clearTimeout(timer);
-  });
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (child.exitCode !== null) throw new Error(logs);
-    const ready = await fetch(`${url}/v1/library`, { headers }).catch(() => null);
-    if (ready?.ok) return url;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    timer.unref();
+    try {
+      await exited;
+    } finally {
+      clearTimeout(timer);
+    }
   }
-  throw new Error(`Preview did not start:\n${logs}`);
+  t.signal.addEventListener("abort", () => stop(child), { once: true });
+  t.after(shutdown);
+  try {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (t.signal.aborted) break;
+      if (child.exitCode !== null || child.signalCode !== null) {
+        await exited;
+        throw new Error(logs || `Preview exited (${child.exitCode ?? child.signalCode})`);
+      }
+      const ready = await fetch(`${url}/v1/library`, { headers, signal: t.signal }).catch(() => null);
+      if (ready?.ok) {
+        if (t.signal.aborted) break;
+        return url;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(
+      t.signal.aborted ? `Preview aborted before readiness:\n${logs}` : `Preview did not start:\n${logs}`
+    );
+  } catch (error) {
+    // Clean up before rejecting so synthetic callers cannot leak a preview or hold the process open (#2133).
+    await shutdown();
+    throw error;
+  }
 }

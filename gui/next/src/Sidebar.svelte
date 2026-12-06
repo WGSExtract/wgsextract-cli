@@ -5,6 +5,7 @@
     BookOpen,
     CircleArrowUp,
     Database,
+    Dna,
     Eye,
     LibraryBig,
     Plus,
@@ -12,6 +13,7 @@
     Settings,
     SlidersHorizontal,
     Terminal,
+    Wrench,
   } from "@lucide/svelte";
   import type { Job } from "./jobs/api.ts";
   import type { RailJob } from "./jobs/rail.ts";
@@ -21,6 +23,7 @@
   import { text } from "./strings.ts";
   import { accessText, type DesktopAccessPage } from "./routes/access/text.ts";
   import { jobsText } from "./jobs/text.ts";
+  import type { ReferenceSection } from "./references/routes.ts";
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref } from "./routes/library/model.ts";
   import { desktopToken, saveUIPreference } from "./settings/api.ts";
@@ -31,8 +34,9 @@
     route,
     selection,
     settings,
-    references,
+    referenceSection,
     tools,
+    programTools,
     jobsRoute,
     activeJobs,
     attentionJobs,
@@ -51,8 +55,9 @@
     route: string;
     selection: string | null;
     settings: boolean;
-    references: boolean;
+    referenceSection: ReferenceSection | null;
     tools: boolean;
+    programTools: boolean;
     jobsRoute: boolean;
     activeJobs: number;
     attentionJobs: number;
@@ -177,8 +182,18 @@
   <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
     <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
   </a>
-  <a class="nav" href="#references" aria-current={references ? "page" : undefined}>
+  <a class="nav" href="#references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
+    <Dna size={17} aria-hidden="true" />{text.referenceGenomes}
+  </a>
+  <a
+    class="nav"
+    href="#references/data"
+    aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
+  >
     <Database size={17} aria-hidden="true" />{text.references}
+  </a>
+  <a class="nav" href="#tools/programs" aria-current={programTools ? "page" : undefined}>
+    <Wrench size={17} aria-hidden="true" />{text.programTools}
   </a>
   <div class="rail-bottom">
     {#if !compact}{@render liveWork()}{/if}

@@ -1453,6 +1453,55 @@ test("#2083: only the authenticated loopback working-copy routes reach the CLI",
   assert.equal((await deletion.json()).error.code, "working_copy_busy");
 });
 
+test("#2203: only authenticated loopback job-history removal routes reach the CLI", async (t) => {
+  const cliToken = "example-cli-history-token";
+  const upstream = createServer(async (request, response) => {
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.setHeader("content-type", "application/json");
+    if (request.method === "DELETE" && request.url === "/v1/job-history/done-1") {
+      return response.end(JSON.stringify({ removed: ["done-1"] }));
+    }
+    if (request.method === "DELETE" && request.url === "/v1/job-history/active-1") {
+      return response.writeHead(409).end(JSON.stringify({ error: {
+        code: "job_active", message: "Active job cannot be removed.",
+      } }));
+    }
+    if (request.method === "POST" && request.url === "/v1/job-history/remove") {
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const body = JSON.parse(raw);
+      return response.end(JSON.stringify({ removed: body.ids ?? [] }));
+    }
+    return response.writeHead(418).end("{}");
+  });
+  t.after(() => upstream.close());
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL, port } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
+
+  assert.equal((await fetch(`${baseURL}/v1/job-history/done-1`, { method: "DELETE" })).status, 401);
+  assert.equal((await rawRequest(port, "/v1/job-history/done-1", {
+    method: "DELETE", headers: { host: "lan.example", "x-gfc-token": apiToken },
+  })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/v1/job-history/done-1?force=1", { method: "DELETE" })).status, 400);
+  assert.equal((await apiFetch(baseURL, "/v1/job-history/remove?all=1", { body: { ids: ["done-1"] } })).status, 400);
+  assert.equal((await apiFetch(baseURL, "/v1/job-history/bad%2Fid", { method: "DELETE" })).status, 404);
+  assert.equal((await apiFetch(baseURL, "/v1/job-history/done-1")).status, 404);
+
+  const single = await apiFetch(baseURL, "/v1/job-history/done-1", { method: "DELETE" });
+  assert.equal(single.status, 200);
+  assert.deepEqual(await single.json(), { removed: ["done-1"] });
+
+  const active = await apiFetch(baseURL, "/v1/job-history/active-1", { method: "DELETE" });
+  assert.equal(active.status, 409);
+  assert.equal((await active.json()).error.code, "job_active");
+
+  const bulk = await apiFetch(baseURL, "/v1/job-history/remove", { body: { ids: ["done-1", "done-2"] } });
+  assert.equal(bulk.status, 200);
+  assert.deepEqual(await bulk.json(), { removed: ["done-1", "done-2"] });
+});
+
 test("#2052: tool checks keep reports redacted and show friendly paths only in the local inventory", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";

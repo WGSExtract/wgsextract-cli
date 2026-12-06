@@ -71,14 +71,14 @@
         revision={settings.workspaceRevision}
         class="setup-tool-check"
       >
-        <a class="ui-button" data-size="small" href="#settings/tools">{t.manageOptionalTools}</a>
+        <a class="ui-button" data-size="small" href="#tools/programs">{t.manageOptionalTools}</a>
       </ToolCheck>
     </li>
     <li>
       <h2>{t.references}</h2>
       <p>{t.reference}</p>
       <p>{t.referenceHelp}</p>
-      <a class="ui-button" data-size="small" href="#references">{t.reviewReferences}</a>
+      <a class="ui-button" data-size="small" href="#references/genomes">{t.reviewReferences}</a>
     </li>
   </ol>
   {#if settings.network.consent !== "pending"}

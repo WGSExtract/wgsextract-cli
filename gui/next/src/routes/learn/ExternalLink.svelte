@@ -60,3 +60,25 @@
     {/if}
   </small>
 {/if}
+
+<style>
+  .learn-external {
+    display: inline;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--c-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+  .learn-external:hover {
+    color: var(--c-primary-hover);
+  }
+  .learn-link-error {
+    display: block;
+    color: var(--c-warn);
+  }
+</style>

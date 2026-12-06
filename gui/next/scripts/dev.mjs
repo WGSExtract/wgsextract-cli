@@ -55,6 +55,33 @@ if (values["library-edits"] && (!real || !loopback)) {
 }
 
 let mock;
+let vite;
+let stopping = false;
+function closeMock() {
+  mock?.closeAllConnections();
+  mock?.close();
+}
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  closeMock();
+  if (!vite) process.exit(0);
+  vite.httpServer?.closeAllConnections?.();
+  // Don't let an in-flight Vite dep pre-bundle stall shutdown (#2011, #2133).
+  setTimeout(() => process.exit(0), 250).unref();
+  void vite
+    .close()
+    .catch(() => {})
+    .finally(() => process.exit(0));
+}
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, shutdown);
+// A test that started this preview over IPC owns it: exit when that runner goes away, even if it was killed (#2011).
+if (process.channel) {
+  process.channel.unref();
+  if (!process.connected) shutdown();
+  else process.once("disconnect", shutdown);
+}
+
 let target = real?.target;
 if (!target) {
   ({ server: mock } = createMockServer({
@@ -66,11 +93,6 @@ if (!target) {
   await once(mock, "listening");
   target = `http://127.0.0.1:${mock.address().port}`;
 }
-function closeMock() {
-  mock?.closeAllConnections();
-  mock?.close();
-}
-let vite;
 try {
   vite = await createServer({
     root,
@@ -146,23 +168,9 @@ try {
     },
   });
   await vite.listen();
-  vite.printUrls();
+  if (!stopping) vite.printUrls();
 } catch (error) {
   closeMock();
-  await vite?.close();
-  throw error;
-}
-
-let stopping = false;
-function shutdown() {
-  if (stopping) return;
-  stopping = true;
-  closeMock();
-  void vite.close();
-}
-for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, shutdown);
-// A test that started this preview over IPC owns it: exit when that runner goes away, even if it was killed (#2011).
-if (process.channel) {
-  process.channel.unref();
-  process.once("disconnect", shutdown);
+  await vite?.close().catch(() => {});
+  if (!stopping) throw error;
 }

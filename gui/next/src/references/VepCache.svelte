@@ -36,7 +36,6 @@
   );
 </script>
 
-<h3>{t.vep}</h3>
 {#if cache.versions.length}
   <ul class="versions">
     {#each cache.versions as entry (entry)}
@@ -60,7 +59,7 @@
     {/each}
   </ul>
 {:else}
-  <p>{r.noCacheVersions}</p>
+  <p class="vep-empty">{r.noCacheVersions}</p>
 {/if}
 <div class="vep-fields">
   <label>
@@ -131,5 +130,10 @@
   }
   .vep-actions {
     margin-block-start: 8px;
+  }
+  .vep-empty {
+    margin: 0 0 8px;
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
   }
 </style>

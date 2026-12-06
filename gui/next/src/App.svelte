@@ -17,11 +17,10 @@
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import { resultRevision } from "./guided/saved-results.svelte.ts";
   import References from "./references/References.svelte";
-  import { referenceText } from "./references/strings.ts";
+  import { appDocumentTitle, referenceRevisionFromJobs, referenceSection } from "./references/routes.ts";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
-  import { statesText } from "./jobs/states.ts";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
@@ -53,19 +52,19 @@
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
   import ViewerView from "./routes/access/ViewerView.svelte";
   import { viewerReturnLabel, type OpenViewer, type ViewerEntry } from "./routes/access/viewer.ts";
-  import { accessText } from "./routes/access/text.ts";
   import { learnHref, learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
   import SettingsPage from "./settings/SettingsPage.svelte";
+  import Tools from "./settings/Tools.svelte";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
+  import { installAllowed } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
   import { desktop, desktopToken, saveDesktopState, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
-  import { settingsText } from "./settings/strings.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
   const installed = Boolean(desktopToken());
@@ -132,13 +131,15 @@
   const learn = $derived(learnLocation(route));
   const learning = $derived(learn !== null);
   const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
-  const examples = $derived(route === "references/examples");
-  const references = $derived(examples || route.split("?")[0] === "references");
+  const refSection = $derived(referenceSection(route));
+  const references = $derived(refSection !== null);
   const requestedReference = $derived(new URLSearchParams(route.split("?")[1]).get("genome"));
-  const tools = $derived(route === "tools" || route.startsWith("tools/"));
+  const tools = $derived(
+    route === "tools" || (route.startsWith("tools/") && !toolSettingsRoutes.isToolSettingsRoute(route))
+  );
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
-  const settings = $derived(route === "setup" || /^settings(?:\/(?:network|tools))?$/.test(route));
+  const settings = $derived(route === "setup" || /^settings(?:\/network)?$/.test(route));
   const bareSetup = $derived(!viewerEntry && route === "setup");
   const serverFailed = $derived.by(() => installed && (loadState === "error" || loadState === "unavailable"));
   const canEdit = $derived.by(() => !remote && libraryEdits && loadState === "ready" && Boolean(version));
@@ -277,7 +278,7 @@
   const back = $derived.by(() => {
     if (viewerEntry) return { label: viewerReturnLabel(viewerEntry, selection?.name), href: "" };
     if (jobId) return { label: text.jobs, href: "#jobs" };
-    if (statesRoute || toolSettings) return { label: text.settings, href: "#settings" };
+    if (statesRoute) return { label: text.settings, href: "#settings" };
     if (learn && learn.page !== "index") return { label: text.learn, href: learnHref() };
     const parent = adding
       ? people.find((person) => person.id === initialPerson)
@@ -285,17 +286,7 @@
     if (parent) return { label: parent.name, href: personHref(parent.id) };
     if (route.startsWith("person/") || adding) return { label: text.library, href: "#library" };
   });
-  const referenceRevision = $derived(
-    jobs.snapshot
-      .filter(
-        (job) =>
-          job.status === "succeeded" &&
-          ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)
-      )
-      .map((job) => job.id)
-      .sort()
-      .join(",")
-  );
+  const referenceRevision = $derived(referenceRevisionFromJobs(jobs.snapshot));
   const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
   const activeRealigns = $derived(
     jobs.disconnected
@@ -410,37 +401,23 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    const title =
-      route === "setup"
-        ? settingsText.setup
-        : toolSettings
-          ? settingsText.analysisTools
-          : settings
-            ? text.settings
-            : examples
-              ? referenceText.examples
-              : references
-                ? text.references
-                : statesRoute
-                  ? statesText.title
-                  : jobsRoute
-                    ? text.jobs
-                    : tools
-                      ? text.allTools
-                      : guided
-                        ? text.dnaTest
-                        : ancestry
-                          ? text.ancestry
-                          : learn
-                            ? text.learn
-                            : access
-                              ? accessText[access].title
-                              : convert
-                                ? text.convert
-                                : adding
-                                  ? text.add
-                                  : (selection?.name ?? text.library);
-    document.title = `${viewerEntry ? accessText.viewer.title : title} · ${text.title}`;
+    document.title = appDocumentTitle({
+      route,
+      viewerOpen: Boolean(viewerEntry),
+      toolSettings,
+      settings,
+      refSection,
+      statesRoute,
+      jobsRoute,
+      tools,
+      guided: Boolean(guided),
+      ancestry: Boolean(ancestry),
+      learn: Boolean(learn),
+      access,
+      convert: Boolean(convert),
+      adding,
+      personName: selection?.name,
+    });
   });
 
   $effect(() => {
@@ -642,6 +619,19 @@
   });
 </script>
 
+{#snippet programToolsPage()}
+  {#key dependency?.tool}
+    <Tools
+      {demo}
+      settings={desktopSettings}
+      docsAllowed={installAllowed(desktopSettings?.network)}
+      requested={dependency?.tool}
+      returnTo={dependency?.from && `#${dependency.from}`}
+      changed={() => afterSetup(false)}
+    />
+  {/key}
+{/snippet}
+
 {#snippet settingsPage(path: string)}
   <SettingsPage
     route={path}
@@ -653,8 +643,6 @@
     {theme}
     {saveTheme}
     {showAbout}
-    requested={dependency?.tool}
-    returnTo={dependency?.from && `#${dependency.from}`}
     recovered={afterSetup}
     canAdd={canEdit}
     hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
@@ -679,9 +667,10 @@
       people={orderedPeople}
       route={viewerEntry ? "viewer" : route}
       selection={viewerEntry ? null : (selection?.id ?? null)}
-      settings={settings || toolSettings}
-      {references}
+      settings={settings && !toolSettings}
+      referenceSection={toolSettings ? null : refSection}
       tools={tools && !toolSettings}
+      programTools={toolSettings}
       jobsRoute={!viewerEntry && jobsRoute}
       activeJobs={rail.count}
       attentionJobs={rail.attention}
@@ -712,18 +701,18 @@
       </div>
     {/if}
     {#if dependency?.from}
-      <div class="page" data-width="narrow">{@render settingsPage(toolSettingsRoutes.toolSettingsRoute)}</div>
+      <div class="page" data-width="standard">{@render programToolsPage()}</div>
     {/if}
     <div class="page" data-width={pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
       {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
       {#if serverFailed && !settings && !learning && !access && (tools || guided || convert || references || jobsRoute)}
         <ServerRecovery retry={() => void load()} />
       {/if}
-      {#if references}
-        {#key examples}
+      {#if refSection}
+        {#key refSection}
           <References
             {demo}
-            {examples}
+            section={refSection}
             {people}
             {unassigned}
             downloadsActive={referenceDownloadsActive}
@@ -733,6 +722,8 @@
             {jobsApi}
           />
         {/key}
+      {:else if toolSettings && !dependency?.from}
+        {@render programToolsPage()}
       {:else if jobId}
         {#key jobId}
           <JobResult

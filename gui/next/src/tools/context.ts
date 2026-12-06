@@ -75,6 +75,7 @@ const variantInputs = new Set([
   "vcf/pharmgkb",
   "vcf/phylop",
   "vcf/revel",
+  "vcf/sort",
   "vcf/spliceai",
   "vcf/sv-freq",
   "vcf/table",
@@ -157,11 +158,16 @@ export function libraryChoices(library: Library | undefined, person: string | nu
   ];
 }
 
+export function offlineRefHref(op: string) {
+  return ["align", "realign", "ref/index"].includes(op) ? "#references/genomes" : "#references/data";
+}
+
 const repairFields = new Map([
   ["bam/index", "input"],
   ["bam/sort", "input"],
   ["vcf/index", "vcf_input"],
   ["vcf/bgzf", "vcf_input"],
+  ["vcf/sort", "vcf_input"],
   ["ref/index", "ref"],
 ]);
 let recentRepair: { op: string; params: Record<string, Draft>; id: string } | undefined;
@@ -169,10 +175,11 @@ let recentRepair: { op: string; params: Record<string, Draft>; id: string } | un
 export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">, from: string) {
   const { repair } = diagnostic;
   const op = repair?.op ?? diagnostic.repair_op;
-  if (op === "ref/library-list") return { href: "#references", label: message("next.settings.reviewReferences") };
+  if (op === "ref/library-list")
+    return { href: "#references/genomes", label: message("next.settings.reviewReferences") };
   if (op === "ref/library" && typeof repair?.params.install === "string") {
     return {
-      href: `#references?genome=${encodeURIComponent(repair.params.install)}`,
+      href: `#references/genomes?genome=${encodeURIComponent(repair.params.install)}`,
       label: message("next.jobs.failure.referenceDownload"),
     };
   }
@@ -190,11 +197,13 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
     label: message(
       op === "bam/sort"
         ? "next.jobs.failure.sortRepair"
-        : op === "vcf/bgzf"
-          ? "next.jobs.failure.compressRepair"
-          : op === "ref/index"
-            ? "next.jobs.failure.referenceIndex"
-            : "next.jobs.failure.indexRepair"
+        : op === "vcf/sort"
+          ? "next.jobs.failure.sortVcfRepair"
+          : op === "vcf/bgzf"
+            ? "next.jobs.failure.compressRepair"
+            : op === "ref/index"
+              ? "next.jobs.failure.referenceIndex"
+              : "next.jobs.failure.indexRepair"
     ),
     remember: params
       ? () => {
