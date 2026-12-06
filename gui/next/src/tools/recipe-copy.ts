@@ -216,7 +216,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
       "next.data.recipe.summarize-calls-by-chromosome-and-save",
     ],
   },
-  "lineage/y-haplogroup": { build: lineageBuild },
+  "lineage/y": { build: lineageBuild },
   "lineage/y-str": { build: lineageBuild },
   "methylation/pileup": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-coordinate-sorted-indexed-bam"],
@@ -246,7 +246,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
       "next.data.recipe.remove-the-saved-platform-without-changing",
     ],
   },
-  "score/pgs": {
+  "health/pgs": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-vcf-or-gvcf-if"],
     build: ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
   },

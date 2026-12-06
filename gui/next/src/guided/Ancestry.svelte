@@ -51,7 +51,7 @@
     return value;
   });
   const ancestryParams = $derived(params && source === "kit" && build ? { ...params, build } : params);
-  const ancestryRun = $derived(runs.get(runKey("qc/ancestry", ancestryParams)));
+  const ancestryRun = $derived(runs.get(runKey("ancestry/admixture", ancestryParams)));
   const completed = $derived(
     [ancestryRun, ...lineageOptions.map((line) => runs.get(runKey(line.op, params)))]
       .map((run) => (run?.state === "submitted" && run.job?.status === "succeeded" ? run.id : ""))
@@ -69,8 +69,8 @@
   );
   const genomeIssue = $derived(genome && fileIssue(genome));
   const assignment = $derived(selectableFiles.find((file) => file.path === input));
-  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", assignment).blocked);
-  const saved = $derived(resultFor(lookup, "qc/ancestry"));
+  const yBlocked = $derived(yDnaEligibility("lineage/y", assignment).blocked);
+  const saved = $derived(resultFor(lookup, "ancestry/admixture"));
   const result = $derived(installed ? saved?.result : runResult(ancestryRun));
   const metrics = $derived(result?.metrics);
   const genomeRepair = $derived.by(() => {

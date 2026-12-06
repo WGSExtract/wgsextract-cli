@@ -162,7 +162,7 @@
         <details class="lineage-run">
           <summary>{message("next.ui.guided.ancestryProportions.run-again")}</summary>
           <GuidedRun
-            op="qc/ancestry"
+            op="ancestry/admixture"
             {params}
             {runs}
             label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions-again")}
@@ -170,7 +170,7 @@
         </details>
       {:else}
         <GuidedRun
-          op="qc/ancestry"
+          op="ancestry/admixture"
           {params}
           {runs}
           label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions")}

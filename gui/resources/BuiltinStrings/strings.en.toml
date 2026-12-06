@@ -3412,7 +3412,7 @@
 "next.relatedness.siblings" = "Full siblings"
 "next.relatedness.sites" = "Shared sites"
 "next.relatedness.third" = "3rd degree"
-"next.relatedness.thresholds" = "WGS Extract (qc relate) uses somalier’s relatedness, twice the kinship coefficient. Estimates start at 0.75 for the same person or an identical twin, 0.375 for 1st degree, 0.1875 for 2nd degree, and 0.09 for 3rd degree. Lower values are classified as unrelated. For 1st degree, IBS0 below 1% of shared sites suggests parent–child; otherwise it suggests full siblings. Estimates require at least 500 sites genotyped in both samples."
+"next.relatedness.thresholds" = "WGS Extract (ancestry relate) uses somalier’s relatedness, twice the kinship coefficient. Estimates start at 0.75 for the same person or an identical twin, 0.375 for 1st degree, 0.1875 for 2nd degree, and 0.09 for 3rd degree. Lower values are classified as unrelated. For 1st degree, IBS0 below 1% of shared sites suggests parent–child; otherwise it suggests full siblings. Estimates require at least 500 sites genotyped in both samples."
 "next.relatedness.title" = "Relatedness estimates"
 "next.relatedness.unavailable" = "Pair details are unavailable here. Check the saved files below for the original results."
 "next.relatedness.unrelated" = "Unrelated"

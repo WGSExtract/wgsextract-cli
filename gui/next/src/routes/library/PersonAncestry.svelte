@@ -26,10 +26,10 @@
     unavailable: boolean;
     retry: () => void;
   } = $props();
-  const proportions = $derived(results.find(({ job }) => job.op === "qc/ancestry"));
+  const proportions = $derived(results.find(({ job }) => job.op === "ancestry/admixture"));
   const rows = $derived(ancestryRows(proportions?.job.result?.metrics ?? {}, 7));
   const lineageSource = $derived(sources.find((file) => file.path && supportsLineage(file.path, "y")));
-  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", lineageSource).blocked);
+  const yBlocked = $derived(yDnaEligibility("lineage/y", lineageSource).blocked);
   const savedOnly = $derived(proportions && !sources.includes(proportions.file));
   const proportionsHref = $derived(
     savedOnly && proportions

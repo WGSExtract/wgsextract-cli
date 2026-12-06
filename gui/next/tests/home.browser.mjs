@@ -295,7 +295,7 @@ test(
       .click();
     await opener.and(page.locator(":focus")).waitFor();
     await opener.press("Enter");
-    await analysis.selectOption("lineage/y-haplogroup");
+    await analysis.selectOption("lineage/y");
     assert.equal(await page.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
     await page.getByText(/No Y chromosome detected \(female, declared\)/).waitFor();
     await page
@@ -357,7 +357,7 @@ for (const cancel of [false, true])
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
       });
-      const op = "qc/ancestry";
+      const op = "ancestry/admixture";
       const panel = "example-ancestry-panel.npz";
       const origin = "https://public.example";
       const jobs = [];
@@ -564,7 +564,7 @@ for (const reload of [false, true])
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
       });
-      const op = "lineage/y-haplogroup";
+      const op = "lineage/y";
       const jobs = [];
       let preflightMissing = true;
       const people = ["A", "B", "C"].map((name) => ({
@@ -1292,7 +1292,7 @@ test(
     });
     for (const [slug, op, field, label] of [
       ["batch-file", "analyze/batch-gen", "directory", "Sample folder"],
-      ["callability", "vcf/callability", "ref", "Reference library"],
+      ["callability", "health/callability", "ref", "Reference library"],
     ]) {
       await page.route(`**/v1/ops/${op}`, (route) =>
         route.fulfill({
@@ -1470,10 +1470,10 @@ test(
 test("#2074: switching an exclusive option leaves other groups intact", { timeout: 30_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await openBrowser(t)).newPage();
-  await page.route("**/v1/ops/lineage/y-haplogroup", (route) =>
+  await page.route("**/v1/ops/lineage/y", (route) =>
     route.fulfill({
       json: {
-        op: "lineage/y-haplogroup",
+        op: "lineage/y",
         params: {
           "x-ui-input-alternatives": [
             [["tree"], ["tree_file"]],
@@ -2497,7 +2497,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
     { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
     { op: "align", kind: "job", summary: "Align FASTQ" },
     { op: "lineage/y-str", kind: "job", summary: "Y-STR" },
-    { op: "qc/relate", kind: "job", summary: "Relatedness" },
+    { op: "ancestry/relate", kind: "job", summary: "Relatedness" },
   ];
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops } }));
   const path = { type: "string", format: "path" };

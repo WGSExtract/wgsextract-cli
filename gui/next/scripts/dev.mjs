@@ -29,9 +29,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
 const guideOps = new Set([
   "/v1/ops/microarray",
-  "/v1/ops/qc/ancestry",
-  "/v1/ops/lineage/y-haplogroup",
-  "/v1/ops/lineage/mt-haplogroup",
+  "/v1/ops/ancestry/admixture",
+  "/v1/ops/lineage/y",
+  "/v1/ops/lineage/mt",
   "/v1/ops/bam/to-cram",
   "/v1/ops/bam/to-bam",
   "/v1/ops/bam/sort",

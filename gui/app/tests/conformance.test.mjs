@@ -132,7 +132,7 @@ test("#629: ACMG classes run only once research use is ticked and confirmed", as
   assert.match(disabledReason(action, context(false)) ?? "", /research use only, not a diagnosis/);
   assert.equal(disabledReason(action, context(true)), undefined);
   assert.match(action.confirm.message, /not a diagnosis/);
-  assert.match(displayCommand(action.command, context(true)), /vcf acmg --vcf-input \/tmp\/sample_vep\.vcf\.gz --research-acmg/);
+  assert.match(displayCommand(action.command, context(true)), /health acmg --vcf-input \/tmp\/sample_vep\.vcf\.gz --research-acmg/);
   assert.doesNotMatch(displayCommand(action.command, context(false)), /--research-acmg/);
   assert.equal(isActionVisible(action, context(true)), currentSetupPlatform() !== "windows");
 });

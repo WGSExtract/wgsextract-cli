@@ -73,7 +73,7 @@ test("#2009: a blocked download opens Network and privacy without changing conse
         jobs: [
           {
             id: "offline",
-            op: "score/pgs",
+            op: "health/pgs",
             kind: "job",
             created: "2026-01-01",
             status: "failed",

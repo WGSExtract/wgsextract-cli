@@ -61,7 +61,7 @@ test(
           ];
         })
       );
-      const summary = { id: `${id}-ancestry`, op: "qc/ancestry", status: "succeeded" };
+      const summary = { id: `${id}-ancestry`, op: "ancestry/admixture", status: "succeeded" };
       return {
         person: { id, name, files: [file] },
         file,
@@ -149,7 +149,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   assert.equal(await page.getByRole("button", { name: /Find .*haplogroup/ }).count(), 0);
   const [submitted] = await Promise.all([
     page.waitForResponse(
-      (response) => response.url() === `${url}/v1/ops/qc/ancestry` && response.request().method() === "POST",
+      (response) => response.url() === `${url}/v1/ops/ancestry/admixture` && response.request().method() === "POST",
       { timeout: 10_000 }
     ),
     page.getByRole("button", { name: "Estimate ancestry proportions" }).and(page.locator(":enabled")).press("Enter"),
@@ -246,7 +246,7 @@ test(
         },
       })
     );
-    const saved = { id: "kit-ancestry", op: "qc/ancestry", status: "succeeded" };
+    const saved = { id: "kit-ancestry", op: "ancestry/admixture", status: "succeeded" };
     await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [saved] } }));
     await page.route("**/v1/jobs/kit-ancestry", (route) =>
       route.fulfill({
@@ -275,7 +275,7 @@ test("a completed lineage job excluded by source lookup remains in Jobs", { time
   const browser = await launchBrowser(t);
   const page = await browser.newPage();
   const input = "/data/Alice/mixed.bam";
-  const op = "lineage/mt-haplogroup";
+  const op = "lineage/mt";
   const id = "mixed-lineage";
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
@@ -324,7 +324,7 @@ test("a completed lineage job excluded by source lookup remains in Jobs", { time
 test("#2091: a missing index blocks new tasks, not verified saved lineage", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage();
-  const op = "lineage/y-haplogroup";
+  const op = "lineage/y";
   const id = "verified-lineage";
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
@@ -433,7 +433,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
       },
     })
   );
-  const yOp = { op: "lineage/y-haplogroup", kind: "job", summary: "Find Y haplogroup" };
+  const yOp = { op: "lineage/y", kind: "job", summary: "Find Y haplogroup" };
   let submittedForce = false;
   const saved = new Map([
     ["old-y", { path: "/data/sample.bam", haplogroup: longCall, finished: "2026-01-01" }],
@@ -466,7 +466,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
       json: {
         ops: [
           yOp,
-          { op: "lineage/mt-haplogroup", kind: "job", summary: "Find mtDNA haplogroup" },
+          { op: "lineage/mt", kind: "job", summary: "Find mtDNA haplogroup" },
           { op: "sample/set", kind: "query", summary: "Save sample facts" },
         ],
       },

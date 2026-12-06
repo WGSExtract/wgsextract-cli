@@ -386,7 +386,7 @@ test("#2009: Relatedness reads only unchanged, allowed TSVs from a successful jo
     if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
     const id = request.url.split("/").at(-1);
     const data = request.url === "/v1" ? { allowed_paths: roots } : {
-      id, op: id === "compare" ? "qc/relate" : "qc/ancestry", status: "succeeded", result: { outputs },
+      id, op: id === "compare" ? "ancestry/relate" : "ancestry/admixture", status: "succeeded", result: { outputs },
     };
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
   });
@@ -1001,7 +1001,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
   });
   const id = "b88856fa-8b78-43c2-908d-ee0ee84dc4a2";
   const origin = encodeURIComponent(JSON.stringify({ surface: "person", people: ["Example Person"] }));
-  assert.equal((await apiFetch(baseURL, "/v1/ops/panel/bed?wait=1", {
+  assert.equal((await apiFetch(baseURL, "/v1/ops/health/panel/bed?wait=1", {
     body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}',
     headers: { "x-wgse-job-id": id, "x-wgse-origin": origin },
   })).status, 202);
@@ -1016,7 +1016,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
     assert.equal((await result.json()).error.code, code);
   }
   assert.equal((await apiFetch(baseURL, "/v1/jobs/job-1", { method: "DELETE" })).status, 202);
-  assert.equal(submissions[0].route, "/v1/ops/panel/bed?wait=1");
+  assert.equal(submissions[0].route, "/v1/ops/health/panel/bed?wait=1");
   assert.equal(submissions[0].id, id);
   assert.equal(submissions[0].origin, origin);
   assert.equal(submissions[0].body.network, "off");

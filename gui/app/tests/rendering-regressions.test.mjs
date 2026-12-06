@@ -119,7 +119,7 @@ test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header 
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y-haplogroup", "--input", "sample.bam"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam"]);
   assert.deepEqual(wgsCommand("info-bam", "run-yleaf", { yleaf_tree: "isogg" }, {
     yleaf_ancient: ["--ancient"], yleaf_no_ref_inference: ["--no-ref-inference"],
   }).slice(4), ["--tree", "isogg", "--ancient", "--no-ref-inference"]);
@@ -317,7 +317,7 @@ test("WGSExtract FastQC runs on R1, adds R2 when chosen and merges with MultiQC 
 });
 
 test("WGSExtract Run Haplogrep uses the Haplogrep installed with the CLI unless a path is set", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt-haplogroup", "--input", "sample.bam"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt", "--input", "sample.bam"]);
   assert.deepEqual(wgsCommand("info-bam", "run-haplogrep", { haplogrep_path: "tools/haplogrep3" }).slice(4, 6), [
     "--haplogrep-path", "tools/haplogrep3",
   ]);
@@ -416,12 +416,12 @@ test("WGSExtract Advanced CLI actions pass only the options that are set", () =>
   assert.deepEqual(wgsCommand("extract", "bam-merge", { merge_input_1: "a.bam", merge_input_2: "b.bam", merge_input_3: "c.bam", merge_sample: "HG002" }, { merge_cram: ["--cram"] }), [
     "bam", "merge", "a.bam", "b.bam", "c.bam", "--cram", "--sample", "HG002",
   ]);
-  assert.deepEqual(wgsCommand("info-bam", "typing-str", { str_sex: "female" }), ["typing", "str", "--input", "sample.bam", "--sex", "female"]);
+  assert.deepEqual(wgsCommand("info-bam", "typing-str", { str_sex: "female" }), ["health", "repeats", "--input", "sample.bam", "--sex", "female"]);
   assert.deepEqual(wgsCommand("extract-fastq", "align", { fastq_r1: "r1.fq", align_platform: "ont" }, { align_gpu: ["--gpu"] }), [
     "align", "--r1", "r1.fq", "--ref", "ref.fa", "--format", "BAM", "--platform", "ont", "--gpu",
   ]);
   assert.deepEqual(wgsCommand("info-bam", "run-haplogrep", { haplogrep_tree: "mitotree-rcrs", qc_min_depth: "5" }), [
-    "lineage", "mt-haplogroup", "--input", "sample.bam", "--tree", "mitotree-rcrs", "--qc-min-depth", "5",
+    "lineage", "mt", "--input", "sample.bam", "--tree", "mitotree-rcrs", "--qc-min-depth", "5",
   ]);
 });
 

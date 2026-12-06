@@ -113,8 +113,8 @@
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(operation && sourceRule(op, operation.params));
-  const familyOption = $derived(op === "qc/relate" && operation?.params.properties.pedigree_records);
-  const requirePair = $derived(op === "qc/relate" && operation?.params.properties.require_pair);
+  const familyOption = $derived(op === "ancestry/relate" && operation?.params.properties.pedigree_records);
+  const requirePair = $derived(op === "ancestry/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
   const inactive = $derived(inactiveFields(op, drafts));
   const hiddenFields = $derived(
@@ -237,7 +237,7 @@
   );
   const combined = $derived(op === scoresOp && slug === "scores");
   const offlineData = $derived(
-    op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
+    op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign", "health/callability"].includes(op)
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const validation = $derived(operation && prepareCheck(operation));
@@ -473,7 +473,7 @@
     if (multi && multiSelected.length < multi.minimum && !jointVcf) {
       if (multi.primary) delete problems[multi.primary];
       problems[multi.field] =
-        op === "qc/relate"
+        op === "ancestry/relate"
           ? formText.selectAtLeastTwoSamplesOr
           : multi.minimum === 1
             ? formText.selectAtLeastOneFileOr

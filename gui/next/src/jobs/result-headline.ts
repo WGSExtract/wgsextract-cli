@@ -15,7 +15,7 @@ export function resultHeadline(job?: HeadlineJob) {
     const shown = typeof depth === "number" ? formatDepth(depth) : undefined;
     if (shown) return message("next.coverage.sourceMean", { depth: shown });
   }
-  if (job?.op === "qc/relate") {
+  if (job?.op === "ancestry/relate") {
     const { samples, pairs } = metrics;
     if (
       typeof samples === "number" &&
@@ -31,9 +31,9 @@ export function resultHeadline(job?: HeadlineJob) {
       });
     }
   }
-  if (job?.op === "lineage/mt-haplogroup" || job?.op === "lineage/y-haplogroup") {
+  if (job?.op === "lineage/mt" || job?.op === "lineage/y") {
     const haplogroup = typeof metrics.haplogroup === "string" ? metrics.haplogroup.trim() : "";
-    if (haplogroup && job.op === "lineage/y-haplogroup") {
+    if (haplogroup && job.op === "lineage/y") {
       const call = yHaplogroupDisplay(haplogroup);
       const { few } = yMarkerEvidence(metrics);
       return [
@@ -46,7 +46,7 @@ export function resultHeadline(job?: HeadlineJob) {
     }
     if (haplogroup) return message("next.jobs.headline.mt", { haplogroup });
   }
-  if (job?.op === "qc/ancestry") {
+  if (job?.op === "ancestry/admixture") {
     const [top] = ancestryRows(metrics, 7);
     if (top) return message("next.jobs.headline.ancestry", { label: top.label, share: percent(top.share) });
   }

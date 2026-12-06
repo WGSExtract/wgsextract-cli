@@ -34,7 +34,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.ancestry-proportions");
     },
-    ops: ["qc/ancestry"],
+    ops: ["ancestry/admixture"],
     group: "Lineage",
     keywords: "admixture ancestral roots ancestry proportions k7 k12 hgdp populations",
   },
@@ -84,7 +84,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.vcf-gene-callability");
     },
-    ops: ["vcf/callability"],
+    ops: ["health/callability"],
     group: "Quality",
   },
   {
@@ -290,7 +290,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.mtdna-haplogroup");
     },
-    ops: ["lineage/mt-haplogroup"],
+    ops: ["lineage/mt"],
     group: "Lineage",
     keywords: "haplogrep phylotree mitotree maternal",
   },
@@ -316,7 +316,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.research-panel-audit");
     },
-    ops: ["panel/audit"],
+    ops: ["health/panel/audit"],
     group: "Reports",
   },
   {
@@ -324,7 +324,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gene-panel-bed");
     },
-    ops: ["panel/bed"],
+    ops: ["health/panel/bed"],
     group: "Long reads",
   },
   {
@@ -340,7 +340,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.polygenic-scores");
     },
-    ops: ["score/pgs"],
+    ops: ["health/pgs"],
     group: "Reports",
     keywords: "prs pgs catalog trait risk",
   },
@@ -349,7 +349,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.pharmacogenomics");
     },
-    ops: ["vcf/pharmcat"],
+    ops: ["health/pgx"],
     group: "Annotate",
     keywords: "pharmcat medicines drugs cpic cyp2c19",
   },
@@ -401,7 +401,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.relatedness");
     },
-    ops: ["qc/relate"],
+    ops: ["ancestry/relate"],
     group: "Quality",
     keywords: "somalier family sample swap kinship",
   },
@@ -428,7 +428,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.research-acmg-classes");
     },
-    ops: ["vcf/acmg"],
+    ops: ["health/acmg"],
     group: "Annotate",
   },
   {
@@ -496,7 +496,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gene-typing");
     },
-    ops: ["typing/hla", "typing/cyp2d6", "typing/smn", "typing/str"],
+    ops: ["health/hla", "health/cyp2d6", "health/smn", "health/repeats"],
     group: "Annotate",
   },
   {
@@ -549,7 +549,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.y-haplogroup");
     },
-    ops: ["lineage/y-haplogroup"],
+    ops: ["lineage/y"],
     group: "Lineage",
     keywords: "yleaf yfull ftdna isogg paternal",
   },

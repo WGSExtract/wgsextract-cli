@@ -50,7 +50,7 @@
         metrics,
       };
     }
-    if (job.op === "qc/ancestry") {
+    if (job.op === "ancestry/admixture") {
       const shares = ancestryRows(metrics ?? {}, 7)
         .filter(({ share }) => share > 0)
         .slice(0, 3);
@@ -78,7 +78,7 @@
   const relatedness = $derived.by(() => {
     const files = new Map(person.files.flatMap(({ path, name }) => (path ? [[pathKey(path), name]] : [])));
     return [...jobs.values()]
-      .filter(({ op, status }) => op === "qc/relate" && status === "succeeded")
+      .filter(({ op, status }) => op === "ancestry/relate" && status === "succeeded")
       .flatMap((job) => {
         const inputs = job.inputs?.paths ?? [];
         const sources = inputs.flatMap((path) => {
@@ -102,7 +102,7 @@
         paths: new Set(),
       };
       row.historic ??= historicYResultNotice(job, person, file);
-      row.paternal = job.op === "lineage/y-haplogroup";
+      row.paternal = job.op === "lineage/y";
       row.note ??= yResultForceNote(job);
       if (!row.historic) row.summary ??= summary(job);
       row.sources.add(file.name);

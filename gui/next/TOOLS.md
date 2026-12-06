@@ -47,13 +47,13 @@ PGS Catalog ID lists preserve the chosen order.
 | -------------------------------- | ---------------------------------------------------------------------------------------------------- | --------- |
 | `tools.html`                     | `realign`                                                                                            | On server |
 | `tool-align.html`                | `align`                                                                                              | On server |
-| `tool-ancestry-proportions.html` | `qc/ancestry`                                                                                        | On server |
+| `tool-ancestry-proportions.html` | `ancestry/admixture`                                                                                 | On server |
 | `tool-annotate-vcf.html`         | `vcf/annotate`                                                                                       | On server |
 | `tool-annotation-chain.html`     | `vcf/chain-annotate`                                                                                 | On server |
 | `tool-basecall.html`             | `basecall`                                                                                           | On server |
 | `tool-batch-file.html`           | `analyze/batch-gen`                                                                                  | On server |
 | `tool-call-variants.html`        | `vcf/call`                                                                                           | On server |
-| `tool-callability.html`          | `vcf/callability`                                                                                    | On server |
+| `tool-callability.html`          | `health/callability`                                                                                 | On server |
 | `tool-chip-info.html`            | `info/chip`                                                                                          | On server |
 | `tool-chromosome-set.html`       | `extract/region`, `extract/y-mt-extract`                                                             | On server |
 | `tool-clair3.html`               | `vcf/clair3`                                                                                         | On server |
@@ -77,23 +77,23 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-merge-vcf.html`            | `vcf/merge`                                                                                          | On server |
 | `tool-methylation.html`          | `methylation/pileup`                                                                                 | On server |
 | `tool-microarray.html`           | `microarray`                                                                                         | On server |
-| `tool-mt-haplogroup.html`        | `lineage/mt-haplogroup`                                                                              | On server |
+| `tool-mt-haplogroup.html`        | `lineage/mt`                                                                                         | On server |
 | `tool-mtdna.html`                | `extract/mito-fasta`, `extract/mito-vcf`, `extract/mt-bam`                                           | On server |
 | `tool-multiqc.html`              | `qc/multiqc`, `qc/multiqc-metrics`                                                                   | On server |
-| `tool-panel-audit.html`          | `panel/audit`                                                                                        | On server |
-| `tool-panel-bed.html`            | `panel/bed`                                                                                          | On server |
+| `tool-panel-audit.html`          | `health/panel/audit`                                                                                 | On server |
+| `tool-panel-bed.html`            | `health/panel/bed`                                                                                   | On server |
 | `tool-pet-align.html`            | `pet-align`                                                                                          | On server |
-| `tool-pgs.html`                  | `score/pgs`                                                                                          | On server |
-| `tool-pharmacogenomics.html`     | `vcf/pharmcat`                                                                                       | On server |
+| `tool-pgs.html`                  | `health/pgs`                                                                                         | On server |
+| `tool-pharmacogenomics.html`     | `health/pgx`                                                                                         | On server |
 | `tool-pharmgkb.html`             | `vcf/pharmgkb`                                                                                       | On server |
 | `tool-phase.html`                | `vcf/phase`                                                                                          | On server |
 | `tool-read-quality.html`         | `qc/fastqc`, `qc/fastp`                                                                              | On server |
 | `tool-read-subset.html`          | `extract/bam-subset`                                                                                 | On server |
 | `tool-region.html`               | `extract/custom`                                                                                     | On server |
-| `tool-relatedness.html`          | `qc/relate`                                                                                          | On server |
+| `tool-relatedness.html`          | `ancestry/relate`                                                                                    | On server |
 | `tool-repair-ftdna.html`         | `repair/ftdna-bam`, `repair/ftdna-vcf`                                                               | On server |
 | `tool-report.html`               | `report`                                                                                             | On server |
-| `tool-research-acmg.html`        | `vcf/acmg`                                                                                           | On server |
+| `tool-research-acmg.html`        | `health/acmg`                                                                                        | On server |
 | `tool-sample-facts.html`         | `sample/show`, `sample/set`, `sample/unset`                                                          | On server |
 | `tool-scores.html`               | `vcf/gnomad`, `vcf/revel`, `vcf/alphamissense`, `vcf/cadd`, `vcf/spliceai`, `vcf/gerp`, `vcf/phylop` | On server |
 | `tool-sign-verify.html`          | `sign/create`, `sign/verify`                                                                         | On server |
@@ -101,11 +101,11 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-structural-variants.html`  | `vcf/sv`                                                                                             | On server |
 | `tool-sv-frequency.html`         | `vcf/sv-freq`                                                                                        | On server |
 | `tool-trio.html`                 | `vcf/trio`                                                                                           | On server |
-| `tool-typing.html`               | `typing/hla`, `typing/cyp2d6`, `typing/smn`, `typing/str`                                            | On server |
+| `tool-typing.html`               | `health/hla`, `health/cyp2d6`, `health/smn`, `health/repeats`                                        | On server |
 | `tool-unmapped.html`             | `extract/unmapped`                                                                                   | On server |
 | `tool-variant-table.html`        | `vcf/table`                                                                                          | On server |
 | `tool-vcf-quality.html`          | `qc/vcf`                                                                                             | On server |
 | `tool-vep.html`                  | `vep/run`                                                                                            | On server |
 | `tool-y-chromosome.html`         | `extract/ydna-bam`, `extract/ydna-vcf`                                                               | On server |
-| `tool-y-haplogroup.html`         | `lineage/y-haplogroup`                                                                               | On server |
+| `tool-y-haplogroup.html`         | `lineage/y`                                                                                          | On server |
 | `tool-y-str.html`                | `lineage/y-str`                                                                                      | On server |

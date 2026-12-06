@@ -50,10 +50,10 @@ test("an action's command words run from its first word to its first option, or 
   assert.deepEqual(commandPrefix(["vcf", "variantqc", "--vcf", "{{input}}"]), { words: ["vcf", "variantqc"], open: false });
   assert.deepEqual(commandPrefix(["vcf", "{{caller}}", "--ref"]), { words: ["vcf"], open: true });
 
-  const prefixes = [commandPrefix(["vcf", "variantqc", "--vcf", "x"]), commandPrefix(["typing", "{{kind}}"])];
+  const prefixes = [commandPrefix(["vcf", "variantqc", "--vcf", "x"]), commandPrefix(["health", "{{kind}}"])];
   assert.ok(commandRunBy("vcf variantqc", prefixes));
   assert.ok(commandRunBy("vcf", prefixes));
-  assert.ok(commandRunBy("typing cyp2d6", prefixes));
+  assert.ok(commandRunBy("health cyp2d6", prefixes));
   assert.ok(!commandRunBy("vcf phase", prefixes));
 });
 
