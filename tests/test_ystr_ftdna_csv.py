@@ -1,0 +1,335 @@
+"""Synthetic input-robustness tests for FTDNA Y-STR CSV loading and comparison."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam
+from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.ystr_compare import compare_calls, load_ftdna_csv
+from wgsextract_cli.ydna.ystr.analysis import Call
+from wgsextract_cli.ydna.ystr.panel import markers, tracts
+
+
+def _marker(name: str):
+    return next(m for m in markers() if m.name == name)
+
+
+def _call(name: str, value: str, *, spanning: int = 10, support: int = 10) -> Call:
+    return Call(
+        marker=_marker(name),
+        status="called",
+        value=value,
+        spanning=spanning,
+        support=support,
+        alleles=[{value: support}],
+    )
+
+
+def _spanning_reads(marker: str, units: int, n: int, build: str = "hg38") -> list[str]:
+    m = _marker(marker)
+    (tract,) = tracts(build)[m.group]
+    assert m.hg38_value is not None
+    length = tract.hg38_length + (units - m.hg38_value) * m.period
+    seq = "C" * 20 + tract.left + "A" * length + tract.right + "C" * 20
+    pos = tract.start - 20 - len(tract.left)
+    return [
+        f"{marker}_{i}\t0\tchrY\t{pos}\t60\t{len(seq)}M\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
+        for i in range(n)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filename", "payload"),
+    [
+        (
+            "cp1252_umlaut.csv",
+            "Kit Number,Ancestor,DYS393,DYS390\nSYN001,M\u00fcller,13,24\n".encode(
+                "cp1252"
+            ),
+        ),
+        (
+            "utf16_excel.csv",
+            "Kit Number\tDYS393\tDYS390\nSYN001\t13\t24\n".encode("utf-16"),
+        ),
+        (
+            "workbook.xlsx",
+            b"PK\x03\x04\x14\x00\x06\x00\x80\xffnot-a-csv",
+        ),
+    ],
+)
+def test_load_rejects_non_utf8_exports_with_clear_error(
+    tmp_path: Path, filename: str, payload: bytes
+) -> None:
+    path = tmp_path / filename
+    path.write_bytes(payload)
+    with pytest.raises(WGSExtractError, match="not valid UTF-8"):
+        load_ftdna_csv(path)
+
+
+@pytest.mark.parametrize(
+    ("filename", "payload"),
+    [
+        ("with_nul.csv", b"DYS393,DYS390\n13\x00,24\n"),
+        ("utf16le_no_bom.csv", "DYS393\tDYS390\n13\t24\n".encode("utf-16-le")),
+    ],
+)
+def test_load_rejects_nul_bytes_with_clear_error(
+    tmp_path: Path, filename: str, payload: bytes
+) -> None:
+    path = tmp_path / filename
+    path.write_bytes(payload)
+    with pytest.raises(WGSExtractError, match="NUL bytes"):
+        load_ftdna_csv(path)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_load_accepts_utf8_exports_with_non_ascii_metadata(
+    tmp_path: Path, encoding: str
+) -> None:
+    path = tmp_path / f"utf8_{encoding}.csv"
+    path.write_text(
+        "Kit Number,Ancestor,DYS393,DYS390\nSYN001,M\u00fcller,13,24\n",
+        encoding=encoding,
+        newline="\n",
+    )
+    profile = load_ftdna_csv(path)
+    assert profile.markers == {"DYS393": "13", "DYS390": "24"}
+
+
+@pytest.mark.parametrize(
+    ("cell", "bad_token"),
+    [
+        ("14-Nov", "Nov"),
+        ("11-Apr", "Apr"),
+        ("Nov-14", "Nov"),
+        ("11-14-Nov", "Nov"),
+        ("11-foo", "foo"),
+        ("abc", "abc"),
+        ("11-?", "?"),
+        ("11-N/A", "N/A"),
+        ("04.11.2026", "04.11.2026"),
+        ("11.2.3", "11.2.3"),
+    ],
+)
+def test_load_rejects_excel_mangled_and_non_numeric_multicopy_cells(
+    tmp_path: Path, cell: str, bad_token: str
+) -> None:
+    path = tmp_path / "mangled.csv"
+    path.write_text(
+        f'DYS393,DYS385\n13,"{cell}"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="DYS385") as exc_info:
+        load_ftdna_csv(path)
+    message = str(exc_info.value)
+    assert cell in message
+    assert bad_token in message
+    assert "not a numeric repeat count" in message
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "expected_marker"),
+    [
+        (
+            "vertical_date.csv",
+            "Marker,Value\nDYS393,13\nDYS385,11-Apr\n",
+            "DYS385",
+        ),
+        (
+            "repeated_family_non_numeric.csv",
+            "DYS393,DYS385,DYS385\n13,14,Nov\n",
+            "DYS385",
+        ),
+        (
+            "separate_copy_non_numeric.csv",
+            "DYS393,DYS385a,DYS385b\n13,14,Nov\n",
+            "DYS385b",
+        ),
+        (
+            "separate_copy_excel_date.csv",
+            "DYS393,DYS385a,DYS385b\n13,11-Apr,14\n",
+            "DYS385a",
+        ),
+        (
+            "extra_copy_non_numeric.csv",
+            "DYS393,DYS385a,DYS385b,DYS385c\n13,11,14,Nov\n",
+            "DYS385c",
+        ),
+        (
+            "semicolon_mangled_date.csv",
+            "DYS393;DYS385\n13;14-Nov\n",
+            "DYS385",
+        ),
+        (
+            "semicolon_malformed_decimal.csv",
+            "DYS393;DYS385\n13;11-14,2,3\n",
+            "DYS385",
+        ),
+    ],
+)
+def test_load_rejects_non_numeric_multicopy_across_layouts(
+    tmp_path: Path, name: str, body: str, expected_marker: str
+) -> None:
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8", newline="\n")
+    with pytest.raises(WGSExtractError, match=expected_marker) as exc_info:
+        load_ftdna_csv(path)
+    assert "not a numeric repeat count" in str(exc_info.value)
+
+
+def test_load_ignores_whole_cell_blanks_on_multicopy_markers(tmp_path: Path) -> None:
+    path = tmp_path / "blank_multicopy.csv"
+    path.write_text(
+        "DYS393,DYS385,DYS459,YCAII,CDY\n13,-,N/A,?,---\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    profile = load_ftdna_csv(path)
+    assert profile.markers == {"DYS393": "13"}
+
+
+def test_semicolon_csv_normalizes_european_decimal_commas(tmp_path: Path) -> None:
+    horizontal = tmp_path / "eu_horizontal.csv"
+    horizontal.write_text(
+        "DYS393;DYS458;DYS385;DYS459;YCAII\n13,0;17,2;11-14,2;9, 10;19,23\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    profile = load_ftdna_csv(horizontal)
+    assert profile.markers["DYS393"] == "13"
+    assert profile.markers["DYS458"] == "17.2"
+    assert (profile.markers["DYS385a"], profile.markers["DYS385b"]) == ("11", "14.2")
+    assert (profile.markers["DYS459a"], profile.markers["DYS459b"]) == ("9", "10")
+    assert (profile.markers["YCAIIa"], profile.markers["YCAIIb"]) == ("19", "23")
+
+    report = compare_calls(
+        [
+            _call("DYS393", "13"),
+            _call("DYS458", "17.2"),
+            _call("DYS385a", "11"),
+            _call("DYS385b", "14.2"),
+        ],
+        profile,
+    )
+    by_marker = {row.marker: row for row in report.rows}
+    assert by_marker["DYS393"].concordance == "match"
+    assert by_marker["DYS458"].concordance == "match"
+    assert by_marker["DYS385a"].concordance == "match"
+    assert by_marker["DYS385b"].concordance == "match"
+
+    vertical = tmp_path / "eu_vertical.csv"
+    vertical.write_text(
+        "Marker;Value\nDYS393;13,0\nDYS458;17,2\nDYS385;11-14,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    v_profile = load_ftdna_csv(vertical)
+    assert v_profile.layout == "vertical"
+    assert v_profile.markers["DYS393"] == "13"
+    assert v_profile.markers["DYS458"] == "17.2"
+    assert (v_profile.markers["DYS385a"], v_profile.markers["DYS385b"]) == (
+        "11",
+        "14.2",
+    )
+
+
+def test_single_copy_non_numeric_lab_allele_reports_mismatch_without_offset(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "single_null.csv"
+    path.write_text("DYS393,DYS425\n13,null\n", encoding="utf-8", newline="\n")
+    profile = load_ftdna_csv(path)
+    report = compare_calls(
+        [_call("DYS393", "13"), _call("DYS425", "12")],
+        profile,
+    )
+    by_marker = {row.marker: row for row in report.rows}
+    assert by_marker["DYS425"].concordance == "mismatch"
+    assert by_marker["DYS425"].offset is None
+    assert by_marker["DYS425"].consistent_offset is False
+    assert "unparseable lab allele" in by_marker["DYS425"].note
+
+
+@needs_htslib
+def test_cli_compare_rejects_non_utf8_and_excel_date_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from wgsextract_cli.main import main
+
+    reads = _spanning_reads("DYS393", 13, 3) + _spanning_reads("DYS390", 24, 3)
+    bam = sam_to_bam(
+        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415", *reads],
+        tmp_path / "kit.bam",
+    )
+    outdir = tmp_path / "out"
+
+    cp1252_csv = tmp_path / "cp1252.csv"
+    cp1252_csv.write_bytes(
+        "Kit Number,Ancestor,DYS393,DYS390\nSYN001,M\u00fcller,13,24\n".encode("cp1252")
+    )
+    with pytest.raises(WGSExtractError, match="not valid UTF-8"):
+        run_wgsextract(
+            "lineage",
+            "y-str",
+            "--input",
+            str(bam),
+            "--outdir",
+            str(outdir),
+            "--panel",
+            "Y-12",
+            "--compare",
+            str(cp1252_csv),
+        )
+    with pytest.raises(SystemExit) as exc_utf8:
+        main(
+            [
+                "lineage",
+                "y-str",
+                "--input",
+                str(bam),
+                "--outdir",
+                str(outdir),
+                "--panel",
+                "Y-12",
+                "--compare",
+                str(cp1252_csv),
+            ]
+        )
+    assert exc_utf8.value.code == 1
+    captured_utf8 = capsys.readouterr()
+    combined_utf8 = captured_utf8.out + captured_utf8.err
+    assert "not valid UTF-8" in combined_utf8
+    assert "Traceback" not in combined_utf8
+
+    mangled_csv = tmp_path / "excel_date.csv"
+    mangled_csv.write_text(
+        "DYS393,DYS385\n13,11-Apr\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(SystemExit) as exc_date:
+        main(
+            [
+                "lineage",
+                "y-str",
+                "--input",
+                str(bam),
+                "--outdir",
+                str(outdir),
+                "--panel",
+                "Y-12",
+                "--compare",
+                str(mangled_csv),
+            ]
+        )
+    assert exc_date.value.code == 1
+    captured_date = capsys.readouterr()
+    combined_date = captured_date.out + captured_date.err
+    assert "11-Apr" in combined_date
+    assert "DYS385" in combined_date
+    assert "Traceback" not in combined_date
+    assert not (outdir / "ystr" / "kit.ystr.tsv").exists()

@@ -74,7 +74,9 @@ _VERTICAL_KIT_HEADERS = frozenset(
 )
 
 _ALLELE_RE = re.compile(r"^(\d+)(?:\.(\d+))?$")
+_DECIMAL_COMMA_RE = re.compile(r"^(\d+),(\d+)$")
 _MULTICOPY_SPLIT_RE = re.compile(r"[\s,;/\-]+")
+_MULTICOPY_DECIMAL_COMMA_SPLIT_RE = re.compile(r"[\s;/\-]+|,(?!\d)")
 _NORM_STRIP_RE = re.compile(r"[\s_\-/,&]+")
 
 
@@ -189,9 +191,16 @@ def _is_blank(raw: str) -> bool:
     return raw.strip().lower() in _BLANK_CELLS
 
 
-def normalize_allele(raw: str) -> str:
-    """Normalize an allele token (e.g. Excel ``13.0`` -> ``13``; keep ``17.2``)."""
+def normalize_allele(raw: str, *, decimal_comma: bool = False) -> str:
+    """Normalize an allele token (e.g. Excel ``13.0`` -> ``13``; keep ``17.2``).
+
+    When ``decimal_comma`` is true (for ``;``-delimited European CSV exports),
+    comma decimals such as ``17,2`` or ``13,0`` are normalized to ISFG dot
+    notation.
+    """
     token = raw.strip()
+    if decimal_comma and _DECIMAL_COMMA_RE.match(token):
+        token = token.replace(",", ".", 1)
     match = _ALLELE_RE.match(token)
     if not match:
         return token
@@ -213,12 +222,39 @@ def _allele_sort_key(value: str) -> tuple[int, int, int, str]:
     return (0, parsed[0], parsed[1], value) if parsed is not None else (1, 0, 0, value)
 
 
-def _split_multicopy_alleles(raw: str) -> list[str]:
-    return [
-        normalize_allele(p)
-        for p in _MULTICOPY_SPLIT_RE.split(raw.strip())
-        if p and not _is_blank(p)
-    ]
+def _invalid_multicopy_error(
+    marker: str, raw: str, token: str, source: Path
+) -> WGSExtractError:
+    return WGSExtractError(
+        f"Invalid multi-copy allele {raw!r} for marker {marker} in "
+        f"{source.name}: {token!r} is not a numeric repeat count "
+        "(spreadsheets such as Excel can turn repeat pairs like '11-14' or "
+        "'4-11' into dates like '14-Nov' or '11-Apr'). Export a fresh CSV "
+        "without saving it in a spreadsheet, or fix the cell."
+    )
+
+
+def _split_multicopy_alleles(
+    raw: str,
+    *,
+    marker: str,
+    source: Path,
+    decimal_comma: bool = False,
+) -> list[str]:
+    text = raw.strip()
+    if decimal_comma and _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.search(text):
+        raw_tokens = [
+            part for part in _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.split(text) if part
+        ]
+    else:
+        raw_tokens = [part for part in _MULTICOPY_SPLIT_RE.split(text) if part]
+    alleles: list[str] = []
+    for token in raw_tokens:
+        normalized = normalize_allele(token, decimal_comma=decimal_comma)
+        if parse_allele(normalized) is None:
+            raise _invalid_multicopy_error(marker, text, token, source)
+        alleles.append(normalized)
+    return alleles
 
 
 def _classify_header(header: str) -> tuple[str, str] | None:
@@ -235,11 +271,11 @@ def _classify_header(header: str) -> tuple[str, str] | None:
     return None
 
 
-def _read_rows(text: str) -> list[list[str]]:
+def _read_rows(text: str) -> tuple[list[list[str]], str]:
     """Parse CSV/TSV/semicolon text by choosing the delimiter with the most markers."""
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
-        return []
+        return [], ","
     sample = lines[:20]
     best_delim, best_score = ",", (-1, -1)
     for delim in (",", "\t", ";"):
@@ -257,7 +293,7 @@ def _read_rows(text: str) -> list[list[str]]:
         [cell.strip() for cell in row]
         for row in csv.reader(text.splitlines(), delimiter=best_delim)
     ]
-    return [row for row in rows if any(cell != "" for cell in row)]
+    return [row for row in rows if any(cell != "" for cell in row)], best_delim
 
 
 def _infer_lab_panel(marker_names: Sequence[str]) -> str | None:
@@ -296,8 +332,12 @@ def _finalize_pairs(
     *,
     source: Path,
     layout: Literal["horizontal", "vertical"],
+    decimal_comma: bool = False,
 ) -> FtdnaProfile:
     lut = _lookup()
+    family_member_names = {
+        n for members in lut.family_members.values() for n in members
+    }
     single_values: dict[str, str] = {}
     family_cells: dict[str, list[list[str]]] = defaultdict(list)
     extra_copy_cells: dict[str, list[str]] = defaultdict(list)
@@ -320,7 +360,10 @@ def _finalize_pairs(
             continue
         kind, target = kind_target
         if kind == "single":
-            normalized = normalize_allele(raw_value)
+            normalized = normalize_allele(raw_value, decimal_comma=decimal_comma)
+            if target in family_member_names and parse_allele(normalized) is None:
+                text = raw_value.strip()
+                raise _invalid_multicopy_error(target, text, text, source)
             existing = single_values.get(target)
             if existing is not None and existing.lower() != normalized.lower():
                 raise WGSExtractError(
@@ -329,11 +372,23 @@ def _finalize_pairs(
                 )
             single_values[target] = normalized
         elif kind == "family":
-            parts = _split_multicopy_alleles(raw_value)
+            parts = _split_multicopy_alleles(
+                raw_value,
+                marker=target,
+                source=source,
+                decimal_comma=decimal_comma,
+            )
             if parts:
                 family_cells[target].append(parts)
         else:
-            extra_copy_cells[target].extend(_split_multicopy_alleles(raw_value))
+            extra_copy_cells[target].extend(
+                _split_multicopy_alleles(
+                    raw_value,
+                    marker=header.strip() or target,
+                    source=source,
+                    decimal_comma=decimal_comma,
+                )
+            )
 
     resolved: dict[str, str] = {}
     mismatches: dict[str, str] = {}
@@ -403,9 +458,6 @@ def _finalize_pairs(
         else:
             resolved.update(present)
 
-    family_member_names = {
-        n for members in lut.family_members.values() for n in members
-    }
     for name, value in single_values.items():
         if name not in family_member_names:
             resolved[name] = value
@@ -483,7 +535,12 @@ def _find_horizontal_header(rows: Sequence[Sequence[str]]) -> int | None:
     return None
 
 
-def _parse_vertical(rows: Sequence[Sequence[str]], source: Path) -> FtdnaProfile | None:
+def _parse_vertical(
+    rows: Sequence[Sequence[str]],
+    source: Path,
+    *,
+    decimal_comma: bool = False,
+) -> FtdnaProfile | None:
     if not rows:
         return None
     header_cols = _vertical_header_columns(rows[0])
@@ -523,7 +580,9 @@ def _parse_vertical(rows: Sequence[Sequence[str]], source: Path) -> FtdnaProfile
     ]
     if not any(_classify_header(h) is not None for h, _ in pairs):
         return None
-    return _finalize_pairs(pairs, source=source, layout="vertical")
+    return _finalize_pairs(
+        pairs, source=source, layout="vertical", decimal_comma=decimal_comma
+    )
 
 
 def load_ftdna_csv(path: PathInput) -> FtdnaProfile:
@@ -533,15 +592,35 @@ def load_ftdna_csv(path: PathInput) -> FtdnaProfile:
         raise WGSExtractError(f"FTDNA Y-STR file not found: {csv_path}")
     try:
         text = csv_path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise WGSExtractError(
+            f"FTDNA Y-STR file {csv_path.name} is not valid UTF-8 text "
+            "(for example, a Windows-1252/Latin-1 CSV saved from Excel or a "
+            "binary workbook): export or save it as UTF-8 CSV and retry."
+        ) from exc
     except OSError as exc:
         raise WGSExtractError(
             f"Could not read FTDNA Y-STR file {csv_path}: {exc}"
         ) from exc
 
-    rows = _read_rows(text)
+    if "\x00" in text:
+        raise WGSExtractError(
+            f"FTDNA Y-STR file {csv_path.name} contains binary NUL bytes "
+            "(for example, a UTF-16 export or binary workbook): "
+            "export or save it as UTF-8 CSV and retry."
+        )
+
+    try:
+        rows, delimiter = _read_rows(text)
+    except csv.Error as exc:
+        raise WGSExtractError(
+            f"Could not parse FTDNA Y-STR CSV {csv_path.name}: {exc}. "
+            "Pass a plain UTF-8 CSV/TSV export."
+        ) from exc
     if not rows:
         raise WGSExtractError(f"FTDNA Y-STR file is empty: {csv_path.name}")
 
+    decimal_comma = delimiter == ";"
     header_idx = _find_horizontal_header(rows)
     if header_idx is not None:
         header, data_rows = rows[header_idx], rows[header_idx + 1 :]
@@ -559,9 +638,14 @@ def load_ftdna_csv(path: PathInput) -> FtdnaProfile:
             (col_name, values[i] if i < len(values) else "")
             for i, col_name in enumerate(header)
         ]
-        return _finalize_pairs(pairs, source=csv_path, layout="horizontal")
+        return _finalize_pairs(
+            pairs,
+            source=csv_path,
+            layout="horizontal",
+            decimal_comma=decimal_comma,
+        )
 
-    vertical = _parse_vertical(rows, csv_path)
+    vertical = _parse_vertical(rows, csv_path, decimal_comma=decimal_comma)
     if vertical is not None:
         return vertical
 
