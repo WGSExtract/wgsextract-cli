@@ -3,6 +3,8 @@ import test from "node:test";
 import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
+import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
+import { offlineRefHref } from "../src/tools/context.ts";
 import { relatednessPairs, relatednessPeople, relatednessSamples } from "../src/jobs/relatedness.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { copyInventory, copyUsageText } from "../src/working-copies.ts";
@@ -224,4 +226,28 @@ test("#2180: diagnosticAdvice routes vep_cache_missing to Reference data and mis
   assert.equal(missingFasta?.href, "#references/genomes");
   const mismatch = diagnosticAdvice({ code: "assembly_mismatch" }, { reason: "reference_mismatch" });
   assert.equal(mismatch?.href, "#references/genomes");
+});
+
+test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes", () => {
+  const cancelledMicroarray: Job = {
+    id: "micro-1",
+    op: "microarray",
+    status: "cancelled",
+    created: "2026-12-06",
+    error: { code: "public_data_missing", message: "Cancelled because this batch needs Microarray targets." },
+  };
+  assert.equal(needsPublicData(cancelledMicroarray), true);
+  assert.equal(publicDataHref(cancelledMicroarray), "#references/data");
+  assert.equal(publicDataHref({ op: "score/pgs" }), "#references/data");
+  assert.equal(publicDataHref({ op: "ref/clinvar" }), "#references/data");
+  assert.equal(publicDataHref({ op: "ref/library" }), "#references/genomes");
+  assert.equal(
+    publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
+    "#references/genomes"
+  );
+  assert.equal(offlineRefHref("align"), "#references/genomes");
+  assert.equal(offlineRefHref("realign"), "#references/genomes");
+  assert.equal(offlineRefHref("ref/index"), "#references/genomes");
+  assert.equal(offlineRefHref("vep/run"), "#references/data");
+  assert.equal(offlineRefHref("microarray"), "#references/data");
 });

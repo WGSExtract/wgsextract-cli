@@ -4,7 +4,7 @@
   import type { Job } from "./api.ts";
   import FailureNotice from "./FailureNotice.svelte";
   import { jobHref } from "./format.ts";
-  import { canReviewDownload, needsPublicData } from "./recovery.ts";
+  import { canReviewDownload, needsPublicData, publicDataHref } from "./recovery.ts";
 
   let {
     job,
@@ -56,7 +56,7 @@
   {:else if canReviewDownload(job) && needsPublicData(job)}
     <a class="ui-button" data-size="small" href={jobHref(job.id)}>{message("next.jobs.reviewDownloadRetry")}</a>
   {:else if needsPublicData(job) && job.failure?.reason !== "offline"}
-    <a class="ui-button" data-size="small" href="#references/genomes">{message("next.settings.reviewReferences")}</a>
+    <a class="ui-button" data-size="small" href={publicDataHref(job)}>{message("next.settings.reviewReferences")}</a>
   {/if}
   {@render actions?.()}
 {/snippet}

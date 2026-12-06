@@ -5,6 +5,7 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam
 from wgsextract_cli import api
 from wgsextract_cli.api import RefStatusParams
 from wgsextract_cli.commands.ref.status import print_ref_status, ref_status_values
+from wgsextract_cli.core import ancestry_reference, read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import (
     BOOTSTRAP_FILENAME,
@@ -96,6 +97,68 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path) -> None:
         ref=tmp_path / "absent-library", mygenomes_library=datasets, inventory_only=True
     )
     assert "ancestry" not in unavailable
+
+
+def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
+    tmp_path: Path, monkeypatch
+) -> None:
+    library = tmp_path / "reference"
+    outside = tmp_path / "outside"
+    datasets = tmp_path / "datasets"
+    (library / "ancestry").mkdir(parents=True)
+    outside.mkdir()
+    secret = outside / "secret.npz"
+    secret.write_bytes(b"outside")
+    ancestry_file = library / "ancestry" / ancestry_reference.NAME
+    ancestry_file.symlink_to(secret)
+
+    called = False
+    real_installed = ancestry_reference.installed
+
+    def spy_installed(reflib: str | None = None) -> bool:
+        nonlocal called
+        called = True
+        return real_installed(reflib)
+
+    monkeypatch.setattr(ancestry_reference, "installed", spy_installed)
+
+    with read_scope.limited_to_folders([library, datasets]):
+        inventory = _status(
+            ref=library, mygenomes_library=datasets, inventory_only=True
+        )
+        full = _status(ref=library, mygenomes_library=datasets, inventory_only=False)
+
+    assert inventory["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    assert full["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    assert not called
+
+    # Replacing the escaped symlink with a symlinked ancestry folder outside scope
+    # must also be refused before probing the target.
+    ancestry_file.unlink()
+    (library / "ancestry").rmdir()
+    outside_dir = outside / "ancestry"
+    outside_dir.mkdir()
+    (outside_dir / ancestry_reference.NAME).write_bytes(b"outside")
+    (library / "ancestry").symlink_to(outside_dir, target_is_directory=True)
+
+    with read_scope.limited_to_folders([library, datasets]):
+        folder_escape = _status(
+            ref=library, mygenomes_library=datasets, inventory_only=True
+        )
+
+    assert folder_escape["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    assert not called
+
+    # An in-scope ancestry file is still reported as installed.
+    (library / "ancestry").unlink()
+    (library / "ancestry").mkdir()
+    ancestry_file.write_bytes(b"inside")
+
+    with read_scope.limited_to_folders([library, datasets]):
+        allowed = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+
+    assert allowed["ancestry"] == {"installed": True, "file": str(ancestry_file)}
+    assert called
 
 
 def test_ref_status_bootstrap_distinguishes_installed_and_available_releases(

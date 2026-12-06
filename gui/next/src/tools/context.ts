@@ -157,6 +157,10 @@ export function libraryChoices(library: Library | undefined, person: string | nu
   ];
 }
 
+export function offlineRefHref(op: string) {
+  return ["align", "realign", "ref/index"].includes(op) ? "#references/genomes" : "#references/data";
+}
+
 const repairFields = new Map([
   ["bam/index", "input"],
   ["bam/sort", "input"],

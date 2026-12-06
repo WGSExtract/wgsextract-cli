@@ -21,7 +21,7 @@
     type Estimate,
   } from "./api.ts";
   import { maternalTool, yDnaEligibility } from "../sample-sex.ts";
-  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
+  import { compatibleFile, libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
@@ -819,7 +819,7 @@
       </section>
     {/if}
     {#if offlineData || operation.params.properties.download}
-      <p class="offline">{referenceText.toolOffline} <a href="#references/data">{referenceText.manage}</a></p>
+      <p class="offline">{referenceText.toolOffline} <a href={offlineRefHref(op)}>{referenceText.manage}</a></p>
     {/if}
     {#if advanced.length}
       <details

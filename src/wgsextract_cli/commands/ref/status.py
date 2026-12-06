@@ -144,10 +144,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             else {"versions": []},
         }
         if available:
-            payload["ancestry"] = {
-                "installed": ancestry_reference.installed(reflib),
-                "file": str(ancestry_reference.path(reflib)),
-            }
+            payload["ancestry"] = _ancestry_status(reflib)
         return payload
     datasets = resolve_mygenomes_library(params.mygenomes_library)
     input_path = fspath(params.input) if params.input else None
@@ -197,10 +194,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "installed": somalier_resources.installed(reflib),
             "file": str(somalier_resources.folder(reflib)),
         },
-        "ancestry": {
-            "installed": ancestry_reference.installed(reflib),
-            "file": str(ancestry_reference.path(reflib)),
-        },
+        "ancestry": _ancestry_status(reflib),
         "gnomadSv": {
             f"{source}_{build}": gnomad_sv.installed(reflib, source, build)
             for source, build in gnomad_sv.CATALOGUES
@@ -242,6 +236,15 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         "ploidy": _ploidy_status(reflib),
         "mappabilityMaps": _mappability_map_status(reflib),
         "testGenome": test_genome,
+    }
+
+
+def _ancestry_status(reflib: str) -> dict[str, Any]:
+    path = ancestry_reference.path(reflib)
+    return {
+        "installed": read_scope.may_follow(path)
+        and ancestry_reference.installed(reflib),
+        "file": str(path),
     }
 
 
