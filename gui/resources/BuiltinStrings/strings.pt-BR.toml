@@ -3117,6 +3117,12 @@
 "next.library.summary.person" = "Pessoa"  # i18n-source-hash:8c41ae88
 "next.library.summary.search" = "Filtrar pessoas ou arquivos"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Visualização da biblioteca"  # i18n-source-hash:58c2a275
+"next.lineage.links.group" = "Links externos para %{haplogroup}"  # i18n-source-hash:c1cb6776
+"next.lineage.links.hras" = "Onde é encontrado (HRAS)"  # i18n-source-hash:8ced17de
+"next.lineage.links.hrasTitle" = "Abrir %{haplogroup} no HRAS no seu navegador (apenas o nome do haplogrupo vai na URL)"  # i18n-source-hash:0f36f0ff
+"next.lineage.links.yfull" = "Abrir no YFull"  # i18n-source-hash:6988f1b7
+"next.lineage.links.yfullMtTitle" = "Abrir %{haplogroup} no YFull MTree no seu navegador (apenas o nome do haplogrupo vai na URL)"  # i18n-source-hash:cee31e2e
+"next.lineage.links.yfullYTitle" = "Abrir %{haplogroup} no YFull YTree no seu navegador (apenas o nome do haplogrupo vai na URL)"  # i18n-source-hash:bd94d411
 "next.recipe.ancestryEvidence" = "Proporções de ancestralidade registradas"  # i18n-source-hash:b5a3778c
 "next.recipe.ancientMarkers" = "DNA antigo"  # i18n-source-hash:629cc565
 "next.recipe.ancientMarkersHelp" = "Use as tabelas de marcadores de DNA antigo para o posicionamento na árvore do Y com baixa cobertura."  # i18n-source-hash:a8ba37d7
@@ -4315,6 +4321,7 @@
 "next.ui.jobs.jobResult.open-saved-tool-result" = "Abrir o resultado da ferramenta salva"  # i18n-source-hash:fe7dd547
 "next.ui.jobs.jobResult.reported-steps" = "Passos comunicados"  # i18n-source-hash:b39e90e5
 "next.ui.jobs.jobResult.results-appear-here-when-the-job" = "Os resultados aparecem aqui quando o trabalho termina."  # i18n-source-hash:5414d4e5
+"next.ui.jobs.jobResult.saved-mt-haplogroup" = "Haplogrupo de mtDNA salvo"  # i18n-source-hash:93ab8ce5
 "next.ui.jobs.jobResult.saved-y-haplogroup" = "Haplogroup Y Gravado"  # i18n-source-hash:31cb28f9
 "next.ui.jobs.jobResult.see-below-which-format-each-file" = "Veja abaixo qual formato cada arquivo usa e onde ele pode ser usado."  # i18n-source-hash:2baf0506
 "next.ui.jobs.jobsPage.and-confirm-if-you-want-it" = "e confirmar se queres que pare."  # i18n-source-hash:2003aafd

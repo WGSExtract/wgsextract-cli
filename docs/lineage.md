@@ -13,9 +13,11 @@ authorizes their public-data downloads; omit it once the needed resources
 are cached in the reference library to run offline. No sample data is uploaded.
 
 Maternal prediction uses Haplogrep 3, with optional haplocheck contamination
-testing. `lineage mt-haplogroup --tree-links` adds the YFull mtDNA branch and
-FTDNA's public mtDNA tree (use its branch search); the corresponding Y command
-adds YFull/FTDNA links.
+testing. `lineage mt-haplogroup --tree-links` adds links to the YFull MTree
+branch, HRAS (`hras.yseq.net`), and FTDNA's public mtDNA tree (use its branch
+search); the corresponding Y command adds YFull YTree, HRAS, and FTDNA links.
+These links put only the URL-encoded haplogroup name in the URL and fetch
+nothing in the background.
 
 Y haplogroups, Y-STRs and private-Y variants require a Y chromosome. The CLI
 checks the sample's declaration and available local evidence before running.

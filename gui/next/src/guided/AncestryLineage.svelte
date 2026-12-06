@@ -5,6 +5,7 @@
   import GuidedRun from "./GuidedRun.svelte";
   import { jobLink, type Parameters } from "./operations.ts";
   import type { ResultLookup } from "./saved-results.svelte.ts";
+  import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
@@ -89,6 +90,7 @@
               </p>{/if}
             {#if validMarkers !== undefined}<p>{text.yPanelMarkers(formatNumber(validMarkers))}</p>{/if}
             {#if tree}<p><strong>{message("next.ui.guided.ancestryLineage.tree")}</strong> {tree}</p>{/if}
+            <LineageExternalLinks op={line.op} metrics={result?.metrics} />
           {:else if blocked}
             <p>{message("next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable")}</p>
           {:else if !source}

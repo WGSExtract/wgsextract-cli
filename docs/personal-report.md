@@ -473,8 +473,9 @@ sample's findings: treat them as private genetic data.
 The HTML is self-contained: inline CSS, no scripts, fonts, images or other
 remote resources, and `no-referrer` on its links. It renders offline in any
 browser on macOS, Linux and Windows. Rendering makes no network calls; the
-only remote addresses are the haplogroup tree links, which open only when you
-click them.
+only remote addresses are the haplogroup links (YFull YTree/MTree, HRAS at
+`hras.yseq.net`, and FTDNA), which put only the URL-encoded haplogroup name in
+the URL and open only when you click them.
 
 ## JSON document
 

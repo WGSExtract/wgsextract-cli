@@ -4,7 +4,19 @@
   import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
 
-  let { href, onOpenSettings, children }: { href: string; onOpenSettings?: () => void; children: Snippet } = $props();
+  let {
+    href,
+    onOpenSettings,
+    button = false,
+    title,
+    children,
+  }: {
+    href: string;
+    onOpenSettings?: () => void;
+    button?: boolean;
+    title?: string;
+    children: Snippet;
+  } = $props();
   const { remote } = desktopLocation();
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
@@ -47,7 +59,15 @@
   }
 </script>
 
-<button class="v2-link learn-external" type="button" aria-busy={pending} onclick={open}>
+<button
+  class={button ? "ui-button" : "v2-link learn-external"}
+  data-kind={button ? "quiet" : undefined}
+  data-size={button ? "small" : undefined}
+  type="button"
+  {title}
+  aria-busy={pending}
+  onclick={open}
+>
   {@render children()}
 </button>{#if failure}
   <small class="learn-link-error" role="status">
@@ -80,6 +100,7 @@
   }
   .learn-link-error {
     display: block;
+    flex-basis: 100%;
     margin-top: var(--sp-1);
     color: var(--c-warn);
   }
