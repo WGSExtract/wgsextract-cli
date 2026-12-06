@@ -3118,6 +3118,16 @@
 "next.library.summary.person" = "Pessoa"  # i18n-source-hash:8c41ae88
 "next.library.summary.search" = "Filtrar pessoas ou arquivos"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Visualização da biblioteca"  # i18n-source-hash:58c2a275
+"next.personPhoto.choose" = "Escolher foto…"  # i18n-source-hash:e6271cb5
+"next.personPhoto.heicUnsupported" = "Este navegador não consegue exibir fotos HEIC/HEIF, portanto as iniciais são exibidas. Escolha uma foto JPEG, PNG ou WebP para mostrar uma imagem aqui."  # i18n-source-hash:be8d55e8
+"next.personPhoto.noFolder" = "Esta pessoa ainda não tem uma pasta na biblioteca, portanto não é possível salvar uma foto aqui."  # i18n-source-hash:0246cc48
+"next.personPhoto.remove" = "Remover foto"  # i18n-source-hash:c8f5eda8
+"next.personPhoto.removeFailed" = "Não foi possível remover a foto. Tente novamente."  # i18n-source-hash:639964da
+"next.personPhoto.removing" = "Removendo foto…"  # i18n-source-hash:1f4908e3
+"next.personPhoto.saveFailed" = "Não foi possível salvar essa foto. Tente outra imagem."  # i18n-source-hash:dd12a428
+"next.personPhoto.tooLarge" = "Essa foto é maior que o limite de 20 MB. Escolha uma imagem menor."  # i18n-source-hash:a2348c9b
+"next.personPhoto.unsupportedFormat" = "Formato de imagem não suportado. Escolha uma imagem JPEG, PNG, WebP, GIF, AVIF ou HEIC (SVG não é suportado)."  # i18n-source-hash:57f9c2b5
+"next.personPhoto.uploading" = "Salvando foto…"  # i18n-source-hash:48870194
 "next.recipe.ancestryEvidence" = "Proporções de ancestralidade registradas"  # i18n-source-hash:b5a3778c
 "next.recipe.ancientMarkers" = "DNA antigo"  # i18n-source-hash:629cc565
 "next.recipe.ancientMarkersHelp" = "Use as tabelas de marcadores de DNA antigo para o posicionamento na árvore do Y com baixa cobertura."  # i18n-source-hash:a8ba37d7

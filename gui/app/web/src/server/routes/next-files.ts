@@ -13,6 +13,7 @@ import { requireLocalDesktopRequest } from "../request-guard.js";
 import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
+import { openPersonPhoto, sendOpenedPersonPhoto } from "./job-server.js";
 import { checkFile, receiptFor, type FileRecord } from "./next-job-results.js";
 import { allowedPaths, readJobServerJSON } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
@@ -20,13 +21,14 @@ import { withCurrentWorkspace } from "./workspace.js";
 const prefix = "/api/next/files/";
 const routePattern = /^\/api\/next\/files\/(?:jobs\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]{43})|library\/([a-f0-9]{64}))\/(view|download|open|reveal|save)$/;
 const logPattern = /^\/api\/next\/files\/logs\/([A-Za-z0-9-]+)\/(download|save)$/;
+const personPhotoPattern = /^\/api\/next\/people\/([a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
 const grantLifetime = 3600;
 const cookieName = "wgse_file";
 type LibraryEntry = { id: string; name: string; location?: string; size_bytes?: number; status?: string };
 type LibrarySnapshot = { people: { removed?: boolean; files: LibraryEntry[] }[]; unassigned: LibraryEntry[] };
 
 export function isNextFilesPath(pathname: string) {
-    return pathname.startsWith(prefix) || pathname === "/api/next/library";
+    return pathname.startsWith(prefix) || pathname === "/api/next/library" || personPhotoPattern.test(pathname);
 }
 
 function grantSignature(context: RequestHandlerContext, pathname: string, host: string | undefined, expiry: number) {
@@ -95,8 +97,10 @@ async function jobOutput(id: string, receipt: string, context: RequestHandlerCon
 export async function serveNextFiles(request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext) {
     const match = routePattern.exec(url.pathname);
     const [, logId, logAction] = logPattern.exec(url.pathname) ?? [];
+    const [, photoPersonId] = personPhotoPattern.exec(url.pathname) ?? [];
     const library = url.pathname === "/api/next/library";
-    if (context.manifest.id !== "wgs-extract" || request.url !== url.pathname || (!library && !match && !logId)) {
+    const allowedUrl = photoPersonId ? request.url?.split("?", 1)[0] === url.pathname : request.url === url.pathname;
+    if (context.manifest.id !== "wgs-extract" || !allowedUrl || (!library && !match && !logId && !photoPersonId)) {
         throw new HttpError(404, "Not found");
     }
     if (request.headers["transfer-encoding"] ||
@@ -108,8 +112,10 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
     const native = action === "open" || action === "reveal" || save;
     const prepare = request.method === "POST";
     if (native || logId) requireLocalDesktopRequest(request);
-    if ((library && request.method !== "GET") || (native && !prepare) ||
-        (!prepare && request.method !== "HEAD" && request.method !== "GET")) throw new HttpError(405, "Method not allowed.");
+    if ((library && request.method !== "GET") || (photoPersonId && request.method !== "GET" && request.method !== "HEAD") ||
+        (native && !prepare) || (!prepare && request.method !== "HEAD" && request.method !== "GET")) {
+        throw new HttpError(405, "Method not allowed.");
+    }
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     response.once("close", disconnect);
@@ -125,7 +131,7 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
         const checked = await withCurrentWorkspace(context, async () => {
             const server = context.jobServer;
-            const address = library ? await server?.address().catch(() => undefined) : server?.activeAddress();
+            const address = library || photoPersonId ? await server?.address().catch(() => undefined) : server?.activeAddress();
             if (!address || context.jobServer !== server || context.setupContextChanging) {
                 throw new HttpError(503, "Job server unavailable.");
             }
@@ -138,6 +144,14 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
                 const { people, unassigned } = await readJobServerJSON<LibrarySnapshot>(address, "/v1/library", signal);
                 json(response, { people, unassigned });
                 return;
+            }
+            if (photoPersonId) {
+                const photo = await openPersonPhoto(
+                    request, request.method ?? "GET",
+                    `/v1/library/people/${photoPersonId}/photo${url.search}`,
+                    address, controller.signal, signal,
+                );
+                return { kind: "photo" as const, photo };
             }
             if (logId) {
                 if (save) {
@@ -200,7 +214,9 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
             }
             return { ...checked, kind: "file" as const, contentType, name: path.basename(file.path) };
         }, request);
-        if (checked?.kind === "log") {
+        if (checked?.kind === "photo") {
+            await sendOpenedPersonPhoto(checked.photo, response, controller.signal);
+        } else if (checked?.kind === "log") {
             const { log, status, logId } = checked;
             for (const header of ["accept-ranges", "content-range", "content-length", "etag"]) {
                 const value = log.headers[header];

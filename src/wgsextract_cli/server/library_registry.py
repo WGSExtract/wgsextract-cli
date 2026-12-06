@@ -11,12 +11,14 @@ from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .catalog_sizes import catalog_sizes
 from .library import LibraryScan, _id, file_order, file_stamp, scan_library
 from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
+from .library_folder_index import PersonFolderIndex
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness
 from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
@@ -185,6 +187,7 @@ class LibraryRegistry:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.Lock()
+        self._folder_index = PersonFolderIndex()
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
@@ -192,6 +195,13 @@ class LibraryRegistry:
 
     def close(self) -> None:
         self._sex.close()
+
+    def resolve_person_folder(
+        self, person_id: str, guard: PathGuard
+    ) -> tuple[Path, str] | None:
+        """Resolve a person's scanned folder from the scope-bound snapshot index,
+        rechecking filesystem safety and rescanning on miss, expiry, or change."""
+        return self._folder_index.resolve(person_id, guard, scan=scan_library)
 
     def _read(self) -> Registry:
         try:
@@ -255,6 +265,27 @@ class LibraryRegistry:
             raise _limit()
         atomic_write(self.path, payload)
 
+    def _attach_person_folders(
+        self,
+        people: list[LibraryPerson],
+        scanned: LibraryScan,
+        guard: PathGuard,
+        *,
+        include_unlisted: bool,
+    ) -> None:
+        for person in people:
+            if found := scanned.person_folders.get(person["id"]):
+                owner, root = found
+                person["folder"] = PurePath(
+                    root.name, owner.relative_to(root)
+                ).as_posix()
+                if include_unlisted:
+                    person["location"] = str(owner)
+                if photo := detect_person_photo(
+                    owner, person_name=person["name"], allowed=guard.allows
+                ):
+                    person["avatar"] = photo.to_wire()
+
     def snapshot(
         self,
         guard: PathGuard,
@@ -270,20 +301,16 @@ class LibraryRegistry:
     ) -> Library:
         guard = canonical_library_scope(guard)
         scanned = scan_library(guard)
+        self._folder_index.record(guard, scanned)
         with self.lock:
             registry = self._read()
         resolved = self._resolve(scanned, registry, guard, browse_guard)
         library = self._combine(resolved, registry)
         if not include_unlisted:
             library["unlisted"] = []
-        for person in library["people"]:
-            if found := scanned.person_folders.get(person["id"]):
-                owner, root = found
-                person["folder"] = PurePath(
-                    root.name, owner.relative_to(root)
-                ).as_posix()
-                if include_unlisted:
-                    person["location"] = str(owner)
+        self._attach_person_folders(
+            library["people"], scanned, guard, include_unlisted=include_unlisted
+        )
         identities: dict[LibraryIdentity, LibraryFile] = {}
         variant_headers: dict[str, VariantHeader] = {}
         browse_scope = canonical_library_scope(browse_guard)
@@ -468,7 +495,9 @@ class LibraryRegistry:
         self, registry: Registry, guard: PathGuard, browse_guard: PathGuard
     ) -> ResolvedScan:
         guard = canonical_library_scope(guard)
-        return self._resolve(scan_library(guard), registry, guard, browse_guard)
+        scanned = scan_library(guard)
+        self._folder_index.record(guard, scanned)
+        return self._resolve(scanned, registry, guard, browse_guard)
 
     def _combine(self, scanned: ResolvedScan, registry: Registry) -> Library:
         people: dict[str, LibraryPerson] = {}
@@ -543,6 +572,8 @@ class LibraryRegistry:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
             self._write(registry)
+            if changes.get("removed"):
+                self._folder_index.evict(person_id)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_visibility(

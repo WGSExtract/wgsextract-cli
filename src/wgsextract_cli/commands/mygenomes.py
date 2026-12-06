@@ -104,6 +104,8 @@ def run_show(params: MyGenomesShowParams) -> None:
     details = {**summary(found, files), "file_list": [v.to_json() for v in files]}
     current_result().set_details(details)
     human_output(f"{found.name} ({found.id}): {found.folder}")
+    if photo := details.get("photo"):
+        human_output(f"  Photo: {photo['path']} ({photo['media_type']})")
     for view in details["file_list"]:
         human_output(_file_line(view))
 

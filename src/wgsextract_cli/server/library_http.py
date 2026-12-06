@@ -7,6 +7,12 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .http_request import read_json_body
+from .library_photo import (
+    delete_person_photo,
+    person_photo_openapi,
+    serve_person_photo,
+    upload_person_photo,
+)
 from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
 from .operations import PathGuard, RequestError
 from .transport import LIBRARY_VERSION_PATTERN
@@ -212,6 +218,10 @@ LIBRARY_ROUTES = (
     ("DELETE", SUGGEST_PATH, _cancel_suggest),
     ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})", _edit_person),
     ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})/remove", _remove_person),
+    ("GET", rf"{_PERSON}/(?P<id>{_PERSON_ID})/photo", serve_person_photo),
+    ("HEAD", rf"{_PERSON}/(?P<id>{_PERSON_ID})/photo", serve_person_photo),
+    ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})/photo", upload_person_photo),
+    ("DELETE", rf"{_PERSON}/(?P<id>{_PERSON_ID})/photo", delete_person_photo),
     ("POST", rf"{_FILE}/(?P<id>{_FILE_ID})/visibility", _visibility),
 )
 
@@ -380,6 +390,7 @@ def library_paths(
             "LibraryConfirmation",
             _PERSON_ID,
         ),
+        f"{_PERSON}/{{id}}/photo": person_photo_openapi(_PERSON_ID, response, errors),
         f"{_FILE}/{{id}}/visibility": edit(
             "set_library_file_visibility",
             "Unlist or restore a file without changing it",

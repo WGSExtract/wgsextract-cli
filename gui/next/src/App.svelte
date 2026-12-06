@@ -895,17 +895,17 @@
           <a class="back" href="#library">{text.allPeople}</a>
         {:else}
           {#if selection}
-            {@const person = selection}
-            {@const work = rail.byPerson.get(person.id)}
+            {@const work = rail.byPerson.get(selection.id)}
             <PersonPage
-              {person}
+              person={selection}
               inventory={files}
               {jobs}
               work={work && { ...work, progress: jobs.progress(work) }}
               api={installed ? jobsApi : undefined}
               {review}
               unlist={canEdit ? unlist : undefined}
-              edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined}
+              edit={canEdit ? () => openEditor({ kind: "person", person: selection }) : undefined}
+              refreshLibrary={canEdit ? () => void load(false) : undefined}
               {installed}
               {historyRevision}
               {quickFix}

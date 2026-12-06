@@ -236,6 +236,34 @@ class LibraryFile(LibraryFileRequired, total=False):
     compressed_copy_id: str
 
 
+AvatarMediaType = Literal[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/heic",
+    "image/heif",
+]
+
+
+class LibraryAvatar(TypedDict):
+    path: str
+    mtime: int
+    media_type: AvatarMediaType
+    etag: str
+    removable: bool
+
+
+class LibraryAvatarUpdate(TypedDict):
+    avatar: LibraryAvatar
+
+
+class LibraryAvatarRemoval(TypedDict):
+    removed: bool
+    avatar: LibraryAvatar | None
+
+
 class LibraryPersonRequired(TypedDict):
     id: str
     name: str
@@ -248,6 +276,7 @@ class LibraryPerson(LibraryPersonRequired, total=False):
     folder: str
     location: str
     sex_evidence: LibrarySex
+    avatar: LibraryAvatar
 
 
 class Library(TypedDict):
