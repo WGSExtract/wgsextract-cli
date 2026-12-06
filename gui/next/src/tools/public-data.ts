@@ -1,0 +1,72 @@
+import type { JobsApi } from "../jobs/api.ts";
+import type { DownloadSelection } from "../references/api.ts";
+import type { Diagnostic, PublicDownloadTarget } from "./api.ts";
+import type { Params } from "./schema.ts";
+
+const missingCodes = new Set(["analysis_data_missing", "public_data_missing"]);
+const validKinds = new Set<PublicDownloadTarget["kind"]>(["analysis", "resource", "reference"]);
+const networkKeys = new Set(["network", "download", "allow_large_download"]);
+const terminalStatuses = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
+
+export function downloadTarget(diagnostic?: Partial<Diagnostic>): PublicDownloadTarget | undefined {
+  if (!diagnostic?.code || !missingCodes.has(diagnostic.code)) return;
+  const target = diagnostic.download;
+  if (!target || !validKinds.has(target.kind) || !target.id || !target.label) return;
+  return target;
+}
+
+export function cleanAnalysisParams(params?: Params): Record<string, unknown> {
+  if (!params) return {};
+  return Object.fromEntries(Object.entries(params).filter(([key]) => !networkKeys.has(key)));
+}
+
+export function selectionFor(target: PublicDownloadTarget, params?: Params): DownloadSelection {
+  if (target.kind === "analysis") {
+    return {
+      kind: "analysis",
+      id: target.id,
+      label: target.label,
+      options: cleanAnalysisParams(params),
+    };
+  }
+  return {
+    kind: target.kind,
+    id: target.id,
+    label: target.label,
+    ...(target.options ? { options: target.options } : {}),
+  };
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export async function waitForDownload(
+  api: JobsApi,
+  id: string,
+  signal: AbortSignal,
+  pollMs = 600
+): Promise<"succeeded" | "failed" | "cancelled"> {
+  while (true) {
+    signal.throwIfAborted();
+    const job = await api.get(id, signal);
+    if (terminalStatuses.has(job.status)) {
+      return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
+    }
+    await pause(pollMs, signal);
+  }
+}

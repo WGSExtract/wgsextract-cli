@@ -454,11 +454,22 @@ class Handler(LimitedHandler):
     def public_download(
         self, match: re.Match[str], query: dict[str, list[str]]
     ) -> None:
+        body = read_json_body(self)
+        origin = None
+        if isinstance(body, dict) and body.get("kind") == "analysis":
+            op_id = body.get("id")
+            if isinstance(op_id, str):
+                origin = submitted_origin(
+                    self.headers.get("X-WGSE-Origin"),
+                    local=self.server.loopback and bool(self.server.token),
+                    op=op_id,
+                )
         status, response = public_downloads.review_or_launch(
             self.server.manager,
             self.server.guard,
-            read_json_body(self),
+            body,
             self.headers.get("X-WGSE-Job-ID"),
+            origin=origin,
         )
         self._send_json(status, response)
 

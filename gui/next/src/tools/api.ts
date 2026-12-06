@@ -19,6 +19,13 @@ export interface Description extends Operation {
   command?: string;
 }
 
+export interface PublicDownloadTarget {
+  kind: "analysis" | "resource" | "reference";
+  id: string;
+  label: string;
+  options?: Record<string, string | boolean>;
+}
+
 export interface Diagnostic {
   code: string;
   field?: string;
@@ -26,6 +33,7 @@ export interface Diagnostic {
   message: string;
   repair_op?: string;
   repair?: RepairHint;
+  download?: PublicDownloadTarget;
   path?: string;
   tool?: string;
   environment?: string;
@@ -107,6 +115,39 @@ export const start = (
   origin: SubmissionOrigin = { surface: "tools" }
 ) => request<{ id: string }>(opPath(op), signal, params, id, origin);
 
+export function toolOrigin(
+  person: string | null,
+  file: string | null,
+  library: Person[] | undefined,
+  selection: { person?: { name: string } }[],
+  params: Params
+): SubmissionOrigin {
+  const selectedName = library?.find(({ id }) => id === person)?.name;
+  const surface = person ? "person" : file ? "library" : "tools";
+  const fields = [
+    "input",
+    "inputs",
+    "vcf_input",
+    "vcf_inputs",
+    "input2",
+    "r1",
+    "r2",
+    "proband",
+    "mother",
+    "father",
+    "alignment",
+    "gvcf",
+  ];
+  const paths = new Set(fields.flatMap((field) => params[field] ?? []));
+  const matches = library?.filter(({ files }) => files.some(({ path }) => path && paths.has(path))) ?? [];
+  const people = [
+    ...(selectedName ? [selectedName] : []),
+    ...matches.map(({ name }) => name),
+    ...selection.flatMap(({ person }) => (person ? [person.name] : [])),
+  ];
+  return { surface, people };
+}
+
 export function toolStarter(
   op: string,
   person: string | null,
@@ -114,32 +155,8 @@ export function toolStarter(
   library: Person[] | undefined,
   selection: { person?: { name: string } }[]
 ) {
-  const selectedName = library?.find(({ id }) => id === person)?.name;
-  const surface = person ? "person" : file ? "library" : "tools";
-  return (params: Params, id: string) => {
-    const fields = [
-      "input",
-      "inputs",
-      "vcf_input",
-      "vcf_inputs",
-      "input2",
-      "r1",
-      "r2",
-      "proband",
-      "mother",
-      "father",
-      "alignment",
-      "gvcf",
-    ];
-    const paths = new Set(fields.flatMap((field) => params[field] ?? []));
-    const matches = library?.filter(({ files }) => files.some(({ path }) => path && paths.has(path))) ?? [];
-    const people = [
-      ...(selectedName ? [selectedName] : []),
-      ...matches.map(({ name }) => name),
-      ...selection.flatMap(({ person }) => (person ? [person.name] : [])),
-    ];
-    return start(op, params, id, undefined, { surface, people });
-  };
+  return (params: Params, id: string) =>
+    start(op, params, id, undefined, toolOrigin(person, file, library, selection, params));
 }
 type BatchMemberRequest = { id: string; params: Params };
 type BatchRequest = { op: string; jobs: BatchMemberRequest[] } | { jobs: (BatchMemberRequest & { op: string })[] };

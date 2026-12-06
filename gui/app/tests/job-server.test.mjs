@@ -74,6 +74,7 @@ test("first public download needs current desktop consent for the exact selectio
     await assert.rejects(stat(missingMount), { code: "ENOENT" });
   });
   const launches = [];
+  const origins = [];
   const server = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, "Bearer fixture");
     let data = "";
@@ -87,11 +88,13 @@ test("first public download needs current desktop consent for the exact selectio
     assert.equal(request.url, "/v1/downloads");
     if (request.headers["x-wgse-job-id"]) {
       launches.push(params);
+      origins.push(request.headers["x-wgse-origin"]);
       response.writeHead(202).end(JSON.stringify({ id: request.headers["x-wgse-job-id"] }));
     } else {
       response.end(JSON.stringify({
         kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],
-        files: [`${params.id}.fa`], folders: ["/fixtures/references"], download_bytes: null,
+        files: [`${params.id}.fa`], folders: ["/fixtures/references"], download_bytes: 2048,
+        licences: ["CC0 1.0"],
       }));
     }
   });
@@ -107,7 +110,8 @@ test("first public download needs current desktop consent for the exact selectio
   const original = (await review()).consent;
   assert.deepEqual(original.origins, ["https://public.example"]);
   assert.deepEqual(original.folders, ["/fixtures/references"]);
-  assert.equal(original.downloadBytes, null);
+  assert.equal(original.downloadBytes, 2048);
+  assert.deepEqual(original.licences, ["CC0 1.0"]);
   const other = (await review({ id: "second", approval: original.approval })).consent;
   await save("off");
   assert.equal((await review({ id: "second", approval: other.approval })).consent.mode, "blocked");
@@ -137,6 +141,33 @@ test("first public download needs current desktop consent for the exact selectio
   assert.equal(launches.length, 1);
   assert.equal((await ancestry(file("changed"), changed.consent.approval)).job.id, changed.consent.approval);
   assert.deepEqual(launches[1], { ref: path.join(root, "changed"), network: "low", allow_large_download: true });
+
+  // #2177 / #2202: first-run analysis downloads strip network flags, forward origin, and enforce offline/single-use consent.
+  const analysis = (approval, extra = {}) => reviewReferenceDownload(
+    address,
+    {
+      kind: "analysis",
+      id: "score/pgs",
+      options: { input: "/fixtures/sample.vcf", build: "GRCh37", trait: "height", network: "full", download: true, ...extra },
+      approval,
+    },
+    undefined,
+    '{"surface":"tools"}',
+  );
+  await save("off");
+  assert.equal((await analysis()).consent.mode, "blocked");
+  await save("full");
+  const pgsReview = (await analysis()).consent;
+  assert.equal(pgsReview.mode, "full");
+  assert.deepEqual(pgsReview.licences, ["CC0 1.0"]);
+  const pgsLaunch = await analysis(pgsReview.approval);
+  assert.equal(pgsLaunch.job.id, pgsReview.approval);
+  assert.equal(launches[2].options.network, undefined);
+  assert.equal(launches[2].options.download, undefined);
+  assert.equal(launches[2].network, "full");
+  assert.equal(origins[1], '{"surface":"tools"}');
+  assert.ok((await analysis(pgsReview.approval)).consent.approval, "Analysis approval is single-use");
+  assert.equal(launches.length, 3);
 });
 
 test("batch freshness refuses moved artifacts, changed content and files outside the allowed roots", async (t) => {

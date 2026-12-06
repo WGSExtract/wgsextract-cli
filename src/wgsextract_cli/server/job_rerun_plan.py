@@ -13,7 +13,12 @@ from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.resource_mirrors import mirror_for
 from wgsextract_cli.core.utils import WGSExtractError
 
-from .analysis_downloads import analysis_files, can_review
+from .analysis_downloads import (
+    analysis_files,
+    analysis_licences,
+    analysis_transfer_size,
+    can_review,
+)
 from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_record import JobSnapshot
 from .operations import (
@@ -23,7 +28,11 @@ from .operations import (
     find,
     params_from_json,
 )
-from .reference_resources import resource_download_files, resource_transfer_size
+from .reference_resources import (
+    resource_download_files,
+    resource_licences,
+    resource_transfer_size,
+)
 from .transport import DownloadRerun, OfflineRerun
 
 
@@ -78,7 +87,17 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             ["https://api.github.com", "https://release-assets.githubusercontent.com"]
         )
     # Use only offline metadata. A reference can fall back to another mirror.
-    size = None if analysis else resource_transfer_size(params, files)
+    if analysis:
+        ref_root = getattr(params, "ref", None)
+        sizes = catalog_sizes(
+            ref_root if isinstance(ref_root, Path) and ref_root.is_dir() else None,
+            guard,
+        )
+        size = analysis_transfer_size(params, files, sizes)
+        licences = analysis_licences(params)
+    else:
+        size = resource_transfer_size(params, files)
+        licences = resource_licences(params, files)
     selection: object = None
     if isinstance(params, RefLibraryParams):
         selection = params.install
@@ -104,14 +123,17 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             size,
         ]
     )
-    return DownloadRerun(
-        kind="public-download",
-        plan=hashlib.sha256(signature.encode()).hexdigest(),
-        origins=sorted(origins),
-        files=sorted({path.name for _, path in files}),
-        folders=sorted({str(path.parent) for path in destinations}),
-        download_bytes=size,
-    )
+    plan_doc: DownloadRerun = {
+        "kind": "public-download",
+        "plan": hashlib.sha256(signature.encode()).hexdigest(),
+        "origins": sorted(origins),
+        "files": sorted({path.name for _, path in files}),
+        "folders": sorted({str(path.parent) for path in destinations}),
+        "download_bytes": size,
+    }
+    if licences:
+        plan_doc["licences"] = licences
+    return plan_doc
 
 
 def check_finished(job: JobSnapshot) -> None:

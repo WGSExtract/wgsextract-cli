@@ -14,6 +14,7 @@
     estimate,
     lookupJob,
     newJobId,
+    toolOrigin,
     toolStarter,
     system,
     type Capabilities,
@@ -41,7 +42,7 @@
   import ReferenceReadiness from "./ReferenceReadiness.svelte";
   import MultiSources from "./MultiSources.svelte";
   import LibraryPedigree from "./LibraryPedigree.svelte";
-  import { isVariantInput, linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
+  import { linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
   import { libraryPedigree } from "./pedigree.ts";
   import ToolRunStrip from "./ToolRunStrip.svelte";
   import type { JobsApi } from "../jobs/api.ts";
@@ -49,10 +50,8 @@
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
   import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
-  import { message as messageText } from "../locale.ts";
-  import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
-  import { forceOffline, nonLocalFields, preflightFailure } from "./offline-preflight.ts";
+  import { extraToolProblems, forceOffline, nonLocalFields, preflightFailure } from "./offline-preflight.ts";
 
   let {
     op,
@@ -249,6 +248,16 @@
   const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
   const incomplete = $derived(validation && Object.values(validation.problems)[0]);
   const estimates = $derived(plan && estimateSummary(plan));
+  const downloadProps = $derived({
+    params: validation?.params,
+    origin: validation && toolOrigin(person, file, library?.people, multiSelected, validation.params),
+    api: jobsApi,
+    disabled: busy || checking || !!blocked,
+    onStarted: (id: string) => submitted(id, false),
+    onDownloaded: () => {
+      if (validation && !job && !busy) void checkInputs(validation, false);
+    },
+  });
   async function load() {
     loadError = "";
     try {
@@ -455,38 +464,15 @@
       ...(regionChooser ? regionErrors(regionMode, values) : {}),
       ...(trio.length === 3 ? trioErrors(values) : {}),
     };
-    if (modeValue && !values[modeValue]) problems[modeValue] = messageText("next.recipe.chooseScore");
-    if (mate && paired && !values.r2) problems.r2 = messageText("next.recipe.chooseMate");
-    if (
-      values.pgs_ids &&
-      !validPgsIds(
-        String(values.pgs_ids)
-          .split(/\r?\n/)
-          .filter((line) => line.trim())
-      )
-    )
-      problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
-    if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
-      problems.output = formText.chooseANewOutputFileFor;
-    }
-    const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
-    if (multi && multiSelected.length < multi.minimum && !jointVcf) {
-      if (multi.primary) delete problems[multi.primary];
-      problems[multi.field] =
-        op === "qc/relate"
-          ? formText.selectAtLeastTwoSamplesOr
-          : multi.minimum === 1
-            ? formText.selectAtLeastOneFileOr
-            : formText.selectAtLeastTwoFiles;
-    }
-    if (
-      op === "analyze/comprehensive" &&
-      multi &&
-      source?.person &&
-      multiSelected.some((entry) => entry.person && entry.person.id !== source.person)
-    ) {
-      problems[multi.field] = formText.chooseVariantCallsFromTheSame;
-    }
+    extraToolProblems(op, values, validated.params, problems, {
+      modeValue,
+      matePaired: Boolean(mate && paired),
+      repair,
+      requirePair: Boolean(requirePair),
+      multi,
+      multiSelected,
+      sourcePerson: source?.person,
+    });
     return {
       params: validated.params,
       problems,
@@ -769,7 +755,7 @@
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
     {#if op === "microarray" && source?.file.coverage}
-      <p class="source-note">{messageText("next.coverage.markerCaveat")}</p>
+      <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
     {#if operation.destructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
@@ -846,7 +832,7 @@
       {:else if eligibility.warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
         <p role="status">{eligibility.warning}</p>
       {/if}
-      <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
+      <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} {...downloadProps} />
     </div>
     <section class="sticky-actions actionbar" aria-label={formText.toolActions}>
       {#if job}
@@ -880,6 +866,7 @@
           error={message}
           diagnostic={blockingDiagnostic ?? preflightError}
           {op}
+          {...downloadProps}
         />
         <div class="actions">
           {#if pending}

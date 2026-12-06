@@ -31,10 +31,13 @@ export interface JobEvent {
     data: LooseRecord;
 }
 
-export async function publicDownload(address: JobServerAddress, parameters: LooseRecord, id?: string): Promise<LooseRecord> {
+export async function publicDownload(
+    address: JobServerAddress, parameters: LooseRecord, id?: string, origin?: string,
+): Promise<LooseRecord> {
     const response = await openJobServerResponse(address, "POST", "/v1/downloads", {
         "content-type": "application/json",
         ...(id ? { "X-WGSE-Job-ID": id } : {}),
+        ...(id && origin ? { "X-WGSE-Origin": origin } : {}),
     }, JSON.stringify(parameters), AbortSignal.timeout(submissionTimeoutMs));
     try {
         const chunks: Buffer[] = [];

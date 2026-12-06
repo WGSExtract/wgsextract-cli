@@ -51,11 +51,12 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
         }),
         "/api/next/references/download": async (request, response) => {
             const route = jsonRoute(context, async (body) => {
-                if (["ancestry", "resource", "example-tag", "example-all"].some((kind) => body.kind === kind) || body.options) {
+                if (["ancestry", "analysis", "resource", "example-tag", "example-all"].some((kind) => body.kind === kind) || body.options) {
                     assertLocalResultRequest(request, "These downloads are only available on this computer.");
                 }
                 const server = await address();
-                if (body.kind !== "ancestry") return reviewReferenceDownload(server, body);
+                const origin = typeof request.headers["x-wgse-origin"] === "string" ? request.headers["x-wgse-origin"] : undefined;
+                if (body.kind !== "ancestry") return reviewReferenceDownload(server, body, undefined, origin);
                 const status = await referenceJob(server, "ref/status", { inventory_only: true });
                 const ancestry = status.ancestry;
                 if (!ancestry || typeof ancestry !== "object" || !("file" in ancestry) ||

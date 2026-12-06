@@ -57,7 +57,7 @@ export async function guardedRerun(
 
 type Plan = { kind: "offline" } | {
     kind: "public-download"; plan: string; origins: string[]; files: string[]; folders: string[];
-    downloadBytes: number | null;
+    downloadBytes: number | null; licences?: string[];
 };
 
 function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-download" }>,
@@ -69,7 +69,11 @@ function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-dow
             code: blocked ? "job_network_blocked" : "job_network_consent_required",
             message: blocked ? "Current network settings do not allow this transfer." : "Review the public download before continuing.",
         },
-        consent: { mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: plan.downloadBytes },
+        consent: {
+            mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders,
+            downloadBytes: plan.downloadBytes,
+            ...(plan.licences?.length ? { licences: plan.licences } : {}),
+        },
     }, blocked ? 403 : 409);
 }
 
@@ -98,7 +102,11 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
                 "files" in plan && list(plan.files) && "folders" in plan && list(plan.folders)) {
                 const bytes = "download_bytes" in plan && typeof plan.download_bytes === "number" && plan.download_bytes > 0
                     ? plan.download_bytes : null;
-                return { kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: bytes };
+                const licences = "licences" in plan && list(plan.licences) ? plan.licences : undefined;
+                return {
+                    kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders,
+                    downloadBytes: bytes, ...(licences ? { licences } : {}),
+                };
             }
         }
         throw badPlan();

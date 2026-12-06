@@ -1,4 +1,5 @@
 import { readDownloadConsent } from "../jobs/consent.ts";
+import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 import { desktopToken } from "../settings/api.ts";
 
 export type CatalogGenome = {
@@ -75,10 +76,10 @@ export type DatasetInventory = {
   testGenome?: TestGenome;
 };
 export type DownloadSelection = {
-  kind: "reference" | "example" | "example-tag" | "example-all" | "resource" | "ancestry";
+  kind: "reference" | "example" | "example-tag" | "example-all" | "resource" | "ancestry" | "analysis";
   id: string;
   label: string;
-  options?: Choices;
+  options?: Record<string, unknown>;
   note?: string;
 };
 
@@ -97,12 +98,14 @@ export class ReferenceRequestError extends Error {
   }
 }
 
-async function request(path: string, body: object, signal: AbortSignal) {
+async function request(path: string, body: Record<string, unknown>, signal: AbortSignal, origin?: SubmissionOrigin) {
+  const headers: Record<string, string> = { "content-type": "application/json", "x-gfc-token": desktopToken() };
+  if (origin) headers["X-WGSE-Origin"] = originHeader(origin);
   const response = await fetch(`/api/next/references${path}`, {
     method: "POST",
     redirect: "error",
     signal,
-    headers: { "content-type": "application/json", "x-gfc-token": desktopToken() },
+    headers,
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -153,9 +156,10 @@ export async function createReferenceFolders(expected: string[], signal: AbortSi
 export async function downloadReference(
   { kind, id, options }: DownloadSelection,
   approval: string | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  origin?: SubmissionOrigin
 ) {
-  const result = (await (await request("/download", { kind, id, approval, options }, signal)).json()) as {
+  const result = (await (await request("/download", { kind, id, approval, options }, signal, origin)).json()) as {
     consent?: unknown;
     job?: { id: string };
     uncertain?: boolean;

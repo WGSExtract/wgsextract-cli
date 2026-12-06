@@ -1918,6 +1918,7 @@
 "next.jobs.downloadFiles" = "Arquivos públicos (%{count})"  # i18n-source-hash:e5e1cd9b
 "next.jobs.downloadFolders" = "Os arquivos são salvos neste computador em"  # i18n-source-hash:f376e8b8
 "next.jobs.downloadHosts" = "Pedidos para"  # i18n-source-hash:04fe3438
+"next.jobs.downloadLicence" = "Licença"  # i18n-source-hash:fef8e889
 "next.jobs.downloadLow" = "O modo de rede está baixo. Permita esta transferência uma vez sem alterar a sua preferência."  # i18n-source-hash:6fdb52bb
 "next.jobs.downloadResumeHelp" = "Abra a ferramenta original para rever e autorizar este trabalho novamente."  # i18n-source-hash:41aaaf7c
 "next.jobs.downloadTitle" = "Retomar este download público?"  # i18n-source-hash:e1c01acf
@@ -3903,6 +3904,11 @@
 "next.storage.usageUnavailable" = "Não foi possível calcular o tamanho das pastas. Tente novamente."  # i18n-source-hash:00444e70
 "next.storage.useDefault" = "Usar local padrão"  # i18n-source-hash:906d22a2
 "next.storage.used" = "%{size} em uso"  # i18n-source-hash:97b00b47
+"next.tools.allowDownloadAndRun" = "Permitir o download e executar"  # i18n-source-hash:f8ecd1ff
+"next.tools.downloadFailed" = "O download não foi concluído. Verifique o registro da tarefa ou tente novamente."  # i18n-source-hash:a74945b4
+"next.tools.downloadReviewFailed" = "Não foi possível revisar o download público necessário."  # i18n-source-hash:4f376235
+"next.tools.downloadUncertain" = "Não foi possível confirmar o download. Verifique Tarefas antes de tentar novamente."  # i18n-source-hash:16426339
+"next.tools.downloadingData" = "Baixando %{label}…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Escolha um painel BED."  # i18n-source-hash:0bb82308
 "next.tools.errors.chooseBuild" = "Escolha a construção do alvo."  # i18n-source-hash:52a06072
 "next.tools.errors.chooseDnaFile" = "Escolha um arquivo de teste de ADN."  # i18n-source-hash:6ef152ee
@@ -3941,6 +3947,8 @@
 "next.tools.groups.longReads" = "Leituras longas"  # i18n-source-hash:8f84a4cd
 "next.tools.groups.quality" = "Qualidade"  # i18n-source-hash:a60f2c73
 "next.tools.groups.reports" = "Relatórios"  # i18n-source-hash:88bc3fe3
+"next.tools.reviewDownloadAndRun" = "Revisar download e executar…"  # i18n-source-hash:ed34ba71
+"next.tools.reviewDownloadAndRunTitle" = "Revisar download e executar"  # i18n-source-hash:117962da
 "next.tools.track.indexed" = "Indexado"  # i18n-source-hash:ec8be482
 "next.tools.track.needsIndex" = "Necessita de índice"  # i18n-source-hash:640d8259
 "next.tools.track.notListed" = "Não listado localmente"  # i18n-source-hash:ab395257

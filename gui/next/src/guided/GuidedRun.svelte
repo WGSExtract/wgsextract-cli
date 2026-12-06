@@ -163,4 +163,16 @@
     />
   {/if}
 </div>
-{#if !locked}<Preflight check={preflight} {op} />{/if}
+{#if !locked}
+  <Preflight
+    check={preflight}
+    {op}
+    params={planned}
+    origin={{ surface: "guided" }}
+    disabled={locked || operation !== "ready"}
+    onStarted={(jobId: string) => {
+      nextId = makeJobId();
+      runs.set(key, { state: "submitted", id: jobId });
+    }}
+  />
+{/if}

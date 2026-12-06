@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Job, JobsApi } from "../src/jobs/api.ts";
+import { readDownloadConsent } from "../src/jobs/consent.ts";
+import { cleanAnalysisParams, downloadTarget, selectionFor, waitForDownload } from "../src/tools/public-data.ts";
+
+test("#2202: downloadTarget accepts only missing-data diagnostics with valid targets", () => {
+  assert.equal(downloadTarget(undefined), undefined);
+  assert.equal(
+    downloadTarget({
+      code: "tool_missing",
+      download: { kind: "resource", id: "clinvar", label: "NCBI ClinVar" },
+    }),
+    undefined
+  );
+  assert.deepEqual(
+    downloadTarget({
+      code: "analysis_data_missing",
+      download: { kind: "resource", id: "phylop", label: "UCSC phyloP", options: { build: "hg38" } },
+    }),
+    { kind: "resource", id: "phylop", label: "UCSC phyloP", options: { build: "hg38" } }
+  );
+  assert.deepEqual(
+    downloadTarget({
+      code: "public_data_missing",
+      download: { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
+    }),
+    { kind: "analysis", id: "score/pgs", label: "Polygenic score data" }
+  );
+});
+
+test("#2177: selectionFor strips network flags from analysis params and keeps resource options", () => {
+  assert.deepEqual(
+    cleanAnalysisParams({
+      input: "/allowed/sample.vcf",
+      build: "GRCh37",
+      trait: "height",
+      network: "full",
+      download: true,
+      allow_large_download: true,
+    }),
+    { input: "/allowed/sample.vcf", build: "GRCh37", trait: "height" }
+  );
+  assert.deepEqual(
+    selectionFor(
+      { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
+      { input: "/allowed/sample.vcf", build: "GRCh37", trait: "height", network: "off", download: false }
+    ),
+    {
+      kind: "analysis",
+      id: "score/pgs",
+      label: "Polygenic score data",
+      options: { input: "/allowed/sample.vcf", build: "GRCh37", trait: "height" },
+    }
+  );
+  assert.deepEqual(selectionFor({ kind: "resource", id: "phylop", label: "UCSC phyloP", options: { build: "hg38" } }), {
+    kind: "resource",
+    id: "phylop",
+    label: "UCSC phyloP",
+    options: { build: "hg38" },
+  });
+});
+
+test("#2202: readDownloadConsent parses optional licences alongside hosts, files, folders and size", () => {
+  const full = readDownloadConsent({
+    mode: "full",
+    approval: "ticket-1",
+    origins: ["https://ftp.ncbi.nlm.nih.gov"],
+    files: ["clinvar_hg38.vcf.gz"],
+    folders: ["/library/downloads"],
+    downloadBytes: 201601306,
+    licences: ["NCBI molecular data: unrestricted redistribution"],
+  });
+  assert.deepEqual(full, {
+    mode: "full",
+    approval: "ticket-1",
+    origins: ["https://ftp.ncbi.nlm.nih.gov"],
+    files: ["clinvar_hg38.vcf.gz"],
+    folders: ["/library/downloads"],
+    downloadBytes: 201601306,
+    licences: ["NCBI molecular data: unrestricted redistribution"],
+  });
+  const blocked = readDownloadConsent({
+    mode: "blocked",
+    origins: ["https://www.pgscatalog.org"],
+    files: ["PGS000297.json"],
+    folders: ["/out/pgs_catalog"],
+    licences: ["PGS obtained from the Catalog should be cited appropriately"],
+  });
+  assert.equal(blocked?.mode, "blocked");
+  assert.equal(blocked?.approval, undefined);
+  assert.deepEqual(blocked?.licences, ["PGS obtained from the Catalog should be cited appropriately"]);
+});
+
+test("#2202: waitForDownload polls until terminal status", async () => {
+  const statuses = ["queued", "running", "succeeded"];
+  let calls = 0;
+  const api = {
+    get: (id: string) =>
+      Promise.resolve({
+        id,
+        op: "ref/clinvar",
+        status: statuses[Math.min(calls++, statuses.length - 1)],
+        created: "2026-01-01",
+      } as Job),
+  } as unknown as JobsApi;
+  const outcome = await waitForDownload(api, "dl-1", AbortSignal.timeout(5_000), 5);
+  assert.equal(outcome, "succeeded");
+  assert.equal(calls, 3);
+});

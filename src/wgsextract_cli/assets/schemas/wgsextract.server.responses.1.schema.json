@@ -75,6 +75,12 @@
               "type": "null"
             }
           ]
+        },
+        "licences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -214,6 +220,42 @@
         "params"
       ]
     },
+    "PublicDownloadTarget": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "analysis",
+            "resource",
+            "reference"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "label"
+      ]
+    },
     "Diagnostic": {
       "type": "object",
       "properties": {
@@ -245,6 +287,9 @@
         },
         "repair": {
           "$ref": "#/$defs/RepairHint"
+        },
+        "download": {
+          "$ref": "#/$defs/PublicDownloadTarget"
         },
         "path": {
           "type": "string"

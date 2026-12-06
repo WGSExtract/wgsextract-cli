@@ -7,11 +7,13 @@ from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
+from .analysis_downloads import can_review
+from .job_origin import ORIGIN_HEADER
 from .job_rerun_plan import public_download_plan
 from .jobs import JobManager
 from .operations import PathGuard, RequestError, find
 from .reference_resources import RESOURCE_INSTALLS
-from .transport import DownloadRerun, Job
+from .transport import DownloadRerun, Job, JobOrigin
 
 PATH = "/v1/downloads"
 _SELECTORS = {
@@ -21,12 +23,19 @@ _SELECTORS = {
     "example-all": ("example-genome/download", "all"),
 }
 _EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
+_ANALYSIS_NETWORK_KEYS = {"network", "download", "allow_large_download"}
 _KEYS = {"kind", "id"}
 _APPROVAL = {"plan", "network", "allow_large_download"}
+_OP_PATTERN = re.compile(r"[a-z0-9-]+(?:/[a-z0-9-]+)*")
 
 
 def review_or_launch(
-    manager: JobManager, guard: PathGuard, body: object, job_id: str | None
+    manager: JobManager,
+    guard: PathGuard,
+    body: object,
+    job_id: str | None,
+    *,
+    origin: JobOrigin | None = None,
 ) -> tuple[int, DownloadRerun | Job]:
     if not isinstance(body, dict) or set(body) - {"options"} not in (
         _KEYS,
@@ -34,10 +43,13 @@ def review_or_launch(
     ):
         raise _usage()
     kind, identifier = body["kind"], body["id"]
-    if (
-        not isinstance(kind, str)
-        or kind not in {*_SELECTORS, "resource"}
-        or not isinstance(identifier, str)
+    if not isinstance(kind, str) or not isinstance(identifier, str):
+        raise _usage()
+    if kind == "analysis":
+        if not _OP_PATTERN.fullmatch(identifier):
+            raise _usage()
+    elif (
+        kind not in {*_SELECTORS, "resource"}
         or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", identifier)
         or identifier.isdigit()
     ):
@@ -72,13 +84,15 @@ def review_or_launch(
             and identifier != "test-genome"
         ):
             selection["ref"] = configured_reference_library(settings)
+        extra: dict[str, Any] = {
+            "network": mode,
+            "allow_large_download": not review and body["allow_large_download"],
+        }
+        if kind == "analysis":
+            extra["download"] = not review
         submission = manager.prepare_submission(
             op,
-            {
-                **selection,
-                "network": mode,
-                "allow_large_download": not review and body["allow_large_download"],
-            },
+            {**selection, **extra},
             guard,
         )
         plan = public_download_plan(submission.params, guard)
@@ -94,6 +108,7 @@ def review_or_launch(
             guard=guard,
             job_id=job_id,
             approved_download_plan=plan["plan"],
+            origin=origin if kind == "analysis" else None,
         ).view()
 
 
@@ -102,6 +117,19 @@ def _selection(
 ) -> tuple[str, dict[str, Any]]:
     if not isinstance(options, dict):
         raise _usage()
+    if kind == "analysis":
+        cleaned = {
+            key: value
+            for key, value in options.items()
+            if key not in _ANALYSIS_NETWORK_KEYS
+        }
+        if not can_review(identifier, cleaned):
+            raise RequestError(
+                409,
+                "job_rerun_original_tool",
+                "This operation does not support reviewed public data downloads.",
+            )
+        return identifier, cleaned
     if kind == "resource":
         resource = RESOURCE_INSTALLS.get(identifier)
         if not resource:
@@ -132,10 +160,10 @@ def openapi_path(
     plan: dict[str, Any], job: dict[str, Any], errors: dict[str, Any]
 ) -> dict[str, Any]:
     selector = {
-        "kind": {"enum": [*_SELECTORS, "resource"]},
+        "kind": {"enum": [*_SELECTORS, "resource", "analysis"]},
         "id": {
             "type": "string",
-            "description": "Catalog genome code, public resource, example ID or tag (or 'all').",
+            "description": "Catalog genome code, public resource, analysis operation ID, example ID or tag (or 'all').",
         },
     }
 
@@ -146,7 +174,7 @@ def openapi_path(
                 **properties,
                 "options": {
                     "type": "object",
-                    "description": "Optional build or VEP cache choices for a resource; method, aspera_key or force for examples.",
+                    "description": "Optional build or VEP cache choices for a resource; operation parameters for an analysis run; method, aspera_key or force for examples.",
                 },
             },
             "required": list(properties),
@@ -156,7 +184,7 @@ def openapi_path(
     return {
         "post": {
             "operationId": "public_download",
-            "summary": "Review or start a scoped catalog or public resource download",
+            "summary": "Review or start a scoped catalog, public resource, or consented analysis download",
             "description": "Review first without network access. To launch, send the same selector, "
             "the reviewed plan, your current network mode and explicit Low-mode approval. "
             "No custom URLs or output paths. Example datasets may request replacement with force.",
@@ -166,7 +194,8 @@ def openapi_path(
                     "in": "header",
                     "description": "UUIDv4 required only when launching.",
                     "schema": {"type": "string", "format": "uuid"},
-                }
+                },
+                ORIGIN_HEADER,
             ],
             "requestBody": {
                 "required": True,

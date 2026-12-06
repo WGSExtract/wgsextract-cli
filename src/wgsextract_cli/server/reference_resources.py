@@ -5,7 +5,19 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_genomes import RefTestGenomeParams, mygenomes_library_for
-from wgsextract_cli.api._ref_resources import RefDbsnpParams
+from wgsextract_cli.api._ref_resources import (
+    RefAlphamissenseParams,
+    RefCaddParams,
+    RefClinvarParams,
+    RefDbsnpParams,
+    RefGerpParams,
+    RefGnomadParams,
+    RefGtexParams,
+    RefPharmgkbParams,
+    RefPhylopParams,
+    RefRevelParams,
+    RefSpliceaiParams,
+)
 from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
 from wgsextract_cli.api._specs._examples_catalog import _select_examples
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
@@ -14,9 +26,11 @@ from wgsextract_cli.api._specs.ref import (
     RefCytobandsParams,
     RefGeneMapParams,
     RefMicroarrayTargetsParams,
+    RefRegulatoryParams,
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams
 from wgsextract_cli.core.ref_library.layout import download_path
+from wgsextract_cli.core.resource_mirrors import resources
 
 from .catalog_sizes import transfer_bytes
 
@@ -33,6 +47,17 @@ RESOURCE_INSTALLS = {
         {},
         {"species", "assembly", "vep_version", "mirror", "engine", "variations"},
     ),
+    "clinvar": ("ref/clinvar", {}, set()),
+    "revel": ("ref/revel", {}, set()),
+    "alphamissense": ("ref/alphamissense", {}, set()),
+    "spliceai": ("ref/spliceai", {}, set()),
+    "phylop": ("ref/phylop", {}, {"build"}),
+    "gerp": ("ref/gerp", {}, {"build"}),
+    "cadd": ("ref/cadd", {}, {"build"}),
+    "gnomad": ("ref/gnomad", {"download": True}, {"release"}),
+    "pharmgkb": ("ref/pharmgkb", {}, set()),
+    "gtex": ("ref/gtex", {"download": True}, {"pairs"}),
+    "regulatory": ("ref/regulatory", {"download": True}, set()),
 }
 
 
@@ -96,7 +121,145 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
         ]
     if isinstance(params, VepDownloadParams):
         return _vep_files(params)
+    return _annotation_resource_files(params)
+
+
+def _annotation_resource_files(params: Params) -> list[tuple[str, Path]]:
+    if isinstance(params, RefClinvarParams):
+        from wgsextract_cli.core.annotation_resources import CLINVAR_URLS
+
+        return [
+            (url, download_path(params.library(), f"clinvar_{build}.vcf.gz"))
+            for build, url in CLINVAR_URLS.items()
+        ]
+    if isinstance(params, RefRevelParams):
+        from wgsextract_cli.core.annotation_resources import REVEL_URLS
+
+        return [
+            (url, download_path(params.library(), f"revel_{build}.tsv.gz"))
+            for build, url in REVEL_URLS.items()
+        ]
+    if isinstance(params, RefAlphamissenseParams) and not params.delete:
+        from wgsextract_cli.core.annotation_resources import ALPHAMISSENSE_URLS
+
+        return [
+            (url, download_path(params.library(), f"alphamissense_{build}.tsv.gz"))
+            for build, url in ALPHAMISSENSE_URLS.items()
+        ]
+    if isinstance(params, RefSpliceaiParams) and not params.delete:
+        from wgsextract_cli.core.annotation_resources import SPLICEAI_URLS
+
+        url = SPLICEAI_URLS.get("hg38")
+        if not url:
+            return []
+        dest = download_path(params.library(), "spliceai_hg38.vcf.gz")
+        return [(url, dest), (f"{url}.tbi", Path(f"{dest}.tbi"))]
+    if isinstance(params, RefPhylopParams):
+        from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
+
+        return [
+            (
+                PHYLOP_URLS[params.build],
+                download_path(params.library(), f"phylop_{params.build}.bw"),
+            )
+        ]
+    if isinstance(params, RefGerpParams):
+        from wgsextract_cli.core.bigwig_resources import GERP_URLS
+
+        return [
+            (
+                GERP_URLS[params.build],
+                download_path(params.library(), f"gerp_{params.build}.bw"),
+            )
+        ]
+    if isinstance(params, RefCaddParams):
+        from wgsextract_cli.core.annotation_resources import (
+            CADD_BASE_URL,
+            CADD_FILES,
+            CADD_SNV_FILE,
+        )
+
+        remote_dir, indel_name = CADD_FILES[params.build]
+        snv_url = f"{CADD_BASE_URL}/{remote_dir}/{CADD_SNV_FILE}"
+        indel_url = f"{CADD_BASE_URL}/{remote_dir}/{indel_name}"
+        snv_dest = download_path(params.library(), f"cadd_{params.build}.tsv.gz")
+        indel_dest = download_path(
+            params.library(), f"cadd_indel_{params.build}.tsv.gz"
+        )
+        return [
+            (snv_url, snv_dest),
+            (f"{snv_url}.tbi", Path(f"{snv_dest}.tbi")),
+            (indel_url, indel_dest),
+            (f"{indel_url}.tbi", Path(f"{indel_dest}.tbi")),
+        ]
+    if isinstance(params, RefGnomadParams) and params.download:
+        if params.release == "4.1":
+            from wgsextract_cli.core.gnomad_af import (
+                GNOMAD_AF_TABLE,
+                GNOMAD_V4_CONTIGS,
+                GNOMAD_V4_URL,
+            )
+
+            dest = download_path(params.library(), GNOMAD_AF_TABLE)
+            return [
+                (GNOMAD_V4_URL.format(contig=contig), dest)
+                for contig in GNOMAD_V4_CONTIGS
+            ]
+        from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
+
+        return [
+            (url, download_path(params.library(), f"gnomad_{build}.vcf.bgz"))
+            for build, url in GNOMAD_URLS.items()
+        ]
+    if isinstance(params, RefPharmgkbParams) and not params.delete:
+        from wgsextract_cli.core.pharmgkb import CLINICAL_URL, DEST_NAME, VARIANTS_URL
+
+        dest = download_path(params.library(), DEST_NAME)
+        return [(CLINICAL_URL, dest), (VARIANTS_URL, dest)]
+    if isinstance(params, RefGtexParams) and params.download:
+        from wgsextract_cli.core import gtex_data
+        from wgsextract_cli.core.resource_releases import pinned_resource
+
+        release = pinned_resource(gtex_data.resource(params.pairs), gtex_data.BUILD)
+        return [
+            (
+                release["upstream_url"],
+                gtex_data.path(str(params.library()), params.pairs),
+            )
+        ]
+    if isinstance(params, RefRegulatoryParams) and params.download and not params.bed:
+        from wgsextract_cli.core import regulatory_data
+
+        return [(regulatory_data.URL, regulatory_data.path(str(params.library())))]
     return []
+
+
+def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str]:
+    """Offline licence/terms notices for a public resource transfer."""
+    found: list[str] = []
+    catalog = resources()
+    for source, _ in files:
+        entry = catalog.get(source)
+        if entry and isinstance(licence := entry.get("licence"), str) and licence:
+            found.append(licence)
+    if isinstance(params, RefSpliceaiParams):
+        from wgsextract_cli.core.annotation_resources import SPLICEAI_TERMS
+
+        found.append(SPLICEAI_TERMS)
+    elif isinstance(params, RefPharmgkbParams):
+        from wgsextract_cli.core.pharmgkb import LICENSE
+
+        found.append(LICENSE)
+    elif isinstance(params, RefRegulatoryParams):
+        from wgsextract_cli.core.regulatory_data import TERMS
+
+        found.append(f"ENCODE data use policy ({TERMS})")
+    elif isinstance(params, (RefAadrParams, RefMicroarrayTargetsParams)):
+        found.append(
+            "UCSC Chain Files: free for non-commercial use by independent researchers "
+            "and nonprofit organizations; any other use needs a commercial licence from UCSC"
+        )
+    return list(dict.fromkeys(found))
 
 
 def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:

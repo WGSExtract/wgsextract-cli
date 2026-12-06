@@ -2,21 +2,38 @@
   import { message } from "../locale.ts";
   import { ChevronRight } from "@lucide/svelte";
   import Status from "../components/Status.svelte";
+  import type { JobsApi } from "../jobs/api.ts";
   import { stageLabel } from "../jobs/details.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
+  import type { SubmissionOrigin } from "../jobs/origin.ts";
   import type { Capabilities, Description, Diagnostic, Estimate } from "./api.ts";
   import { bytes, duration } from "./estimates.ts";
+  import PublicDataPrompt from "./PublicDataPrompt.svelte";
+  import { downloadTarget } from "./public-data.ts";
+  import type { Params } from "./schema.ts";
 
   let {
     plan,
     hardware,
     operation,
     blocking,
+    params,
+    origin,
+    api,
+    disabled = false,
+    onStarted,
+    onDownloaded,
   }: {
     plan?: Estimate;
     hardware?: Capabilities;
     operation: Description;
     blocking?: Diagnostic;
+    params?: Params;
+    origin?: SubmissionOrigin;
+    api?: JobsApi;
+    disabled?: boolean;
+    onStarted?: (id: string) => void;
+    onDownloaded?: () => void;
   } = $props();
   const resources = $derived(
     plan
@@ -137,8 +154,19 @@
   {#if plan}
     {#each plan.diagnostics as diagnostic, index (index)}
       {#if diagnostic !== blocking}
+        {@const target = downloadTarget(diagnostic)}
         <div class="diagnostic">
-          <FailureNotice {diagnostic} op={operation.op} kind={diagnostic.severity === "error" ? "failed" : "info"} />
+          <FailureNotice
+            {diagnostic}
+            op={operation.op}
+            kind={diagnostic.severity === "error" ? "failed" : "info"}
+            actions={target ? downloadAction : undefined}
+          />
+          {#snippet downloadAction()}
+            {#if target}
+              <PublicDataPrompt {target} {params} {origin} {api} {disabled} {onStarted} {onDownloaded} />
+            {/if}
+          {/snippet}
         </div>
       {/if}
     {/each}

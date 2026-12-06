@@ -29,13 +29,17 @@ class OfflineRerun(TypedDict):
     kind: Literal["offline"]
 
 
-class DownloadRerun(TypedDict):
+class DownloadRerunRequired(TypedDict):
     kind: Literal["public-download"]
     plan: str
     origins: list[str]
     files: list[str]
     folders: list[str]
     download_bytes: int | None
+
+
+class DownloadRerun(DownloadRerunRequired, total=False):
+    licences: list[str]
 
 
 class Capabilities(TypedDict):
@@ -73,9 +77,20 @@ class RepairHint(RepairTarget, total=False):
     requires_consent: Literal[True]
 
 
+class PublicDownloadTargetRequired(TypedDict):
+    kind: Literal["analysis", "resource", "reference"]
+    id: str
+    label: str
+
+
+class PublicDownloadTarget(PublicDownloadTargetRequired, total=False):
+    options: dict[str, str | bool]
+
+
 class Diagnostic(DiagnosticRequired, total=False):
     repair_op: ReadinessRepair
     repair: RepairHint
+    download: PublicDownloadTarget
     path: str
     tool: str
     environment: str

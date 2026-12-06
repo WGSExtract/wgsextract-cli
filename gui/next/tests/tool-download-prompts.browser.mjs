@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const vcfLibrary = {
+  people: [
+    {
+      id: "fixture",
+      name: "Fixture",
+      files: [{ id: "calls", tag: "VCF", name: "sample.vcf.gz", location: "/allowed/sample.vcf.gz", status: "ready" }],
+    },
+  ],
+  unassigned: [],
+};
+
+test(
+  "#2202: annotation tool shows disclosure on missing data, decline sends nothing, accept downloads and enables Start",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = {
+      op: "vcf/clinvar",
+      kind: "job",
+      params: {
+        properties: {
+          vcf_input: { type: "string", format: "path" },
+          clinvar_file: { type: "string", format: "path" },
+        },
+        required: ["vcf_input"],
+      },
+    };
+    let installed = false;
+    let mode = "full";
+    const downloadCalls = [];
+    const approvedCalls = [];
+
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
+    await page.route("**/v1/ops/vcf/clinvar", (route) => route.fulfill({ json: op }));
+    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/estimate*", (route) =>
+      route.fulfill({
+        json: installed
+          ? { ready: true, diagnostics: [], steps: [], uncertainty: [] }
+          : {
+              ready: false,
+              diagnostics: [
+                {
+                  code: "analysis_data_missing",
+                  field: "vcf_input",
+                  severity: "error",
+                  message: "Missing local analysis data: NCBI ClinVar.",
+                  download: { kind: "resource", id: "clinvar", label: "NCBI ClinVar" },
+                },
+              ],
+              steps: [],
+              uncertainty: [],
+            },
+      })
+    );
+    await page.route("**/api/next/references/download", async (route) => {
+      const body = route.request().postDataJSON();
+      downloadCalls.push(body);
+      if (body.approval) {
+        approvedCalls.push(body);
+        installed = true;
+        await route.fulfill({ json: { job: { id: "clinvar-dl-1" } } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          consent: {
+            mode,
+            approval: mode === "blocked" ? undefined : "clinvar-ticket-1",
+            origins: ["https://ftp.ncbi.nlm.nih.gov"],
+            folders: ["/fixtures/references/downloads"],
+            files: ["clinvar_hg38.vcf.gz", "clinvar_hg19.vcf.gz"],
+            downloadBytes: 403_173_321,
+            licences: ["NCBI molecular data: unrestricted redistribution"],
+          },
+        },
+      });
+    });
+    await page.route("**/api/next/jobs/clinvar-dl-1*", (route) =>
+      route.fulfill({ json: { id: "clinvar-dl-1", op: "ref/clinvar", status: "succeeded", created: "2026-01-01" } })
+    );
+
+    await page.goto(`${url}/next/#tools/clinvar?person=fixture&file=calls`);
+    const actions = page.getByRole("region", { name: "Tool actions" });
+    const review = actions.getByRole("button", { name: "Review download…" });
+    await review.waitFor();
+    const startButton = actions.getByRole("button", { name: "Annotate with ClinVar" });
+    assert.equal(await startButton.isDisabled(), true);
+    assert.equal(downloadCalls.length, 0, "Never downloads or reviews on page load");
+
+    // Open disclosure and decline: nothing sent.
+    await review.click();
+    const dialog = page.getByRole("dialog", { name: "Download NCBI ClinVar?" });
+    await dialog.getByText("https://ftp.ncbi.nlm.nih.gov", { exact: true }).waitFor();
+    await dialog.getByText("/fixtures/references/downloads", { exact: true }).waitFor();
+    await dialog.getByText("NCBI molecular data: unrestricted redistribution", { exact: true }).waitFor();
+    await dialog.getByText(/403/).waitFor();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(approvedCalls.length, 0);
+    assert.equal(await startButton.isDisabled(), true);
+
+    // Offline mode blocks accept and links to Network settings.
+    mode = "blocked";
+    await review.click();
+    await dialog.getByRole("link", { name: "Open Settings" }).waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Start download" }).count(), 0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    // Accept downloads ClinVar, rechecks preflight, and enables Start.
+    mode = "full";
+    await review.click();
+    await dialog.getByRole("button", { name: "Start download" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(approvedCalls.length, 1);
+    assert.equal(approvedCalls[0].approval, "clinvar-ticket-1");
+    await page.waitForFunction(() => {
+      const buttons = [...document.querySelectorAll("button")];
+      const start = buttons.find((b) => b.textContent?.trim() === "Annotate with ClinVar");
+      return Boolean(start && !start.disabled);
+    });
+  }
+);
+
+test(
+  "#2177: first Polygenic scores run offers Review download and run, honours offline mode, and starts after consent",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = {
+      op: "score/pgs",
+      kind: "job",
+      params: {
+        properties: {
+          input: { type: "string", format: "path" },
+          build: { type: "string", enum: ["GRCh37", "GRCh38"] },
+          trait: { type: "string" },
+          pgs_id: { type: "string" },
+          pgs_ids: { type: "array", items: { type: "string" } },
+          scoring_file: { type: "string", format: "path" },
+          network: { type: "string", enum: ["off", "low", "full"] },
+          download: { type: "boolean" },
+        },
+        required: ["input", "build"],
+      },
+    };
+    let mode = "full";
+    const downloadCalls = [];
+    const approvedCalls = [];
+
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
+    await page.route("**/v1/ops/score/pgs", (route) => route.fulfill({ json: op }));
+    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/estimate*", (route) =>
+      route.fulfill({
+        json: {
+          ready: false,
+          diagnostics: [
+            {
+              code: "analysis_data_missing",
+              field: "input",
+              severity: "error",
+              message: "Missing local analysis data: PGS Catalog metadata PGS000297.",
+              download: { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
+            },
+          ],
+          steps: [],
+          uncertainty: [],
+        },
+      })
+    );
+    await page.route("**/api/next/references/download", async (route) => {
+      const body = route.request().postDataJSON();
+      downloadCalls.push(body);
+      if (body.approval) {
+        approvedCalls.push({ body, origin: route.request().headers()["x-wgse-origin"] });
+        await route.fulfill({ json: { job: { id: "pgs-first-run-1" } } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          consent: {
+            mode,
+            approval: mode === "blocked" ? undefined : "pgs-ticket-1",
+            origins: ["https://www.pgscatalog.org", "https://ftp.ebi.ac.uk"],
+            folders: ["/allowed/pgs_catalog"],
+            files: ["PGS000297.json", "PGS000297_GRCh37.txt.gz"],
+            downloadBytes: null,
+            licences: ["PGS obtained from the Catalog should be cited appropriately"],
+          },
+        },
+      });
+    });
+    await page.route("**/api/next/jobs/pgs-first-run-1*", (route) =>
+      route.fulfill({
+        json: {
+          id: "pgs-first-run-1",
+          op: "score/pgs",
+          status: "succeeded",
+          created: "2026-01-01",
+          finished: "2026-01-01",
+          result: { status: "ok", metrics: {} },
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/#tools/pgs?person=fixture&file=calls`);
+    await page.getByLabel("Trait").selectOption("height");
+    await page.getByLabel("Build").selectOption("GRCh37");
+
+    const actions = page.getByRole("region", { name: "Tool actions" });
+    const review = actions.getByRole("button", { name: "Review download and run…" });
+    await review.waitFor();
+    assert.equal(downloadCalls.length, 0, "Never downloads on page load");
+
+    // Decline sends nothing.
+    await review.click();
+    const dialog = page.getByRole("dialog", { name: "Review download and run" });
+    await dialog.getByText("https://www.pgscatalog.org", { exact: true }).waitFor();
+    await dialog.getByText("https://ftp.ebi.ac.uk", { exact: true }).waitFor();
+    await dialog.getByText("/allowed/pgs_catalog", { exact: true }).waitFor();
+    await dialog.getByText("PGS obtained from the Catalog should be cited appropriately", { exact: true }).waitFor();
+    await dialog.getByText("Public files (2)").click();
+    await dialog.getByText("PGS000297.json", { exact: true }).waitFor();
+    assert.equal(downloadCalls[0].kind, "analysis");
+    assert.equal(downloadCalls[0].id, "score/pgs");
+    assert.equal(downloadCalls[0].options.network, undefined);
+    assert.equal(downloadCalls[0].options.download, undefined);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(approvedCalls.length, 0);
+
+    // Offline mode refuses and points to Network settings.
+    mode = "blocked";
+    await review.click();
+    const settingsLink = dialog.getByRole("link", { name: "Open Settings" });
+    await settingsLink.waitFor();
+    assert.equal(await settingsLink.getAttribute("href"), "#settings/network");
+    assert.equal(await dialog.getByRole("button", { name: "Allow download and run" }).count(), 0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    // Accept starts the first PGS run directly without a failed job first.
+    mode = "full";
+    await review.click();
+    await dialog.getByRole("button", { name: "Allow download and run" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(approvedCalls.length, 1);
+    assert.equal(approvedCalls[0].body.approval, "pgs-ticket-1");
+    assert.ok(approvedCalls[0].origin, "Origin header is forwarded for consented analysis run");
+    await actions.getByRole("link", { name: "View result" }).waitFor();
+  }
+);
+
+test(
+  "#2202: lineage Y-DNA and microarray tools offer consent-gated download prompts",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const ops = {
+      "lineage/y-haplogroup": {
+        op: "lineage/y-haplogroup",
+        kind: "job",
+        params: { properties: { input: { type: "string", format: "path" }, tree: { type: "string" } } },
+      },
+      microarray: {
+        op: "microarray",
+        kind: "job",
+        params: { properties: { input: { type: "string", format: "path" }, formats: { type: "string" } } },
+      },
+    };
+    const launches = [];
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(ops) } }));
+    await page.route("**/v1/ops/**", (route) => {
+      const key = route.request().url().split("/v1/ops/")[1];
+      return route.fulfill({ json: ops[key] });
+    });
+    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/estimate*", (route) => {
+      const { op } = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          ready: false,
+          diagnostics: [
+            {
+              code: "analysis_data_missing",
+              field: "input",
+              severity: "error",
+              message: `Missing local analysis data for ${op}.`,
+              download: { kind: "analysis", id: op, label: op },
+            },
+          ],
+          steps: [],
+          uncertainty: [],
+        },
+      });
+    });
+    await page.route("**/api/next/references/download", async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.approval) {
+        launches.push(body);
+        await route.fulfill({ json: { job: { id: `job-${body.id.replace("/", "-")}` } } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          consent: {
+            mode: "low",
+            approval: `ticket-${body.id}`,
+            origins:
+              body.id === "microarray"
+                ? ["https://hgdownload.soe.ucsc.edu"]
+                : ["https://github.com", "https://release-assets.githubusercontent.com"],
+            folders: ["/fixtures/references"],
+            files: body.id === "microarray" ? ["hg38ToHg19.over.chain.gz"] : ["yfull-tree-14.06.0.tar.gz"],
+            downloadBytes: 25_000_000,
+            licences:
+              body.id === "microarray"
+                ? ["UCSC Chain Files: free for non-commercial use"]
+                : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
+          },
+        },
+      });
+    });
+    await page.route("**/api/next/jobs/job-*", (route) => {
+      const id = route.request().url().split("/api/next/jobs/")[1].split("?")[0];
+      const op = id.includes("microarray") ? "microarray" : "lineage/y-haplogroup";
+      return route.fulfill({ json: { id, op, status: "succeeded", created: "2026-01-01", finished: "2026-01-01" } });
+    });
+
+    for (const [slug, opId, host, licence] of [
+      ["y-haplogroup", "lineage/y-haplogroup", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
+      ["microarray", "microarray", "https://hgdownload.soe.ucsc.edu", "UCSC Chain Files: free for non-commercial use"],
+    ]) {
+      await page.goto(`${url}/next/#tools/${slug}?person=fixture&file=calls`);
+      const actions = page.getByRole("region", { name: "Tool actions" });
+      await actions.getByRole("button", { name: "Review download and run…" }).click();
+      const dialog = page.getByRole("dialog", { name: "Review download and run" });
+      await dialog.getByText(host, { exact: true }).waitFor();
+      await dialog.getByText(licence, { exact: true }).waitFor();
+      await dialog.getByRole("button", { name: "Allow download and run" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await actions.getByRole("link", { name: "View result" }).waitFor();
+      assert.equal(launches.at(-1).id, opId);
+    }
+    assert.equal(launches.length, 2);
+  }
+);

@@ -57,7 +57,7 @@ from .repair_hints import (
     repair_hint,
     sort_hint,
 )
-from .transport import Diagnostic, RepairHint
+from .transport import Diagnostic, PublicDownloadTarget, RepairHint
 
 _CALLERS = frozenset(
     f"vcf/{name}"
@@ -101,6 +101,7 @@ def diagnostic(
     severity: Literal["error", "warning"] = "warning",
     path: Path | None = None,
     repair: RepairHint | None = None,
+    download: PublicDownloadTarget | None = None,
 ) -> Diagnostic:
     value: Diagnostic = {
         "code": code,
@@ -113,6 +114,8 @@ def diagnostic(
     if repair is not None:
         value["repair_op"] = repair["op"]
         value["repair"] = repair
+    if download is not None:
+        value["download"] = download
     return value
 
 
@@ -180,6 +183,22 @@ def check_inputs(
                     builds.add(build)
                 if name == "vcf/merge":
                     merge_lengths.update(lengths)
+        if not seen:
+            input_field = next(
+                (
+                    field
+                    for field, paths in checked.items()
+                    if field not in _REFERENCE_FIELDS and paths
+                ),
+                None,
+            )
+            if input_field is not None:
+                missing = missing_analysis_data(params, None)
+                if missing:
+                    prerequisites.update(missing)
+                    result.extend(
+                        _analysis_data_diagnostics(name, input_field, missing, values)
+                    )
     return result
 
 
@@ -460,27 +479,60 @@ def _check_one(
     missing = missing_analysis_data(params, build)
     if missing:
         prerequisites.update(missing)
-        names = ", ".join(asset.describe() for asset in missing)
-        can_download = values.get("download") and (
-            values.get("network") == "full"
-            or (values.get("network") == "low" and values.get("allow_large_download"))
-        )
-        if values.get("download") and not can_download:
-            hint = "The effective network policy blocks bulk downloads."
-        else:
+        rows.extend(_analysis_data_diagnostics(name, field, missing, values))
+    return rows, build, lengths
+
+
+def _analysis_data_diagnostics(
+    name: str,
+    field: str,
+    missing: list[Asset],
+    values: Mapping[str, Any],
+) -> list[Diagnostic]:
+    groups: dict[
+        tuple[str | None, str | None, tuple[tuple[str, str | bool], ...]],
+        list[Asset],
+    ] = {}
+    for asset in missing:
+        key = (asset.download_kind, asset.download_id, asset.download_options)
+        groups.setdefault(key, []).append(asset)
+    rows: list[Diagnostic] = []
+    can_download = values.get("download") and (
+        values.get("network") == "full"
+        or (values.get("network") == "low" and values.get("allow_large_download"))
+    )
+    skip_missing = name == "vcf/chain-annotate" and bool(
+        values.get("continue_on_error")
+    )
+    for assets in groups.values():
+        target = assets[0].download_target()
+        names = ", ".join(asset.describe() for asset in assets)
+        if target and target["kind"] == "resource":
             hint = (
-                "Install it first, or explicitly allow public data downloads with "
-                f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
+                f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
             )
+            severity: Literal["error", "warning"] = (
+                "warning" if skip_missing else "error"
+            )
+        else:
+            if values.get("download") and not can_download:
+                hint = "The effective network policy blocks bulk downloads."
+            else:
+                hint = (
+                    "Install it first, or explicitly allow public data downloads with "
+                    f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
+                )
+            severity = "warning" if can_download else "error"
         rows.append(
             diagnostic(
                 "analysis_data_missing",
                 field,
                 f"Missing local analysis data: {names}. {hint}",
-                severity="warning" if can_download else "error",
+                severity=severity,
+                download=target,
             )
         )
-    return rows, build, lengths
+    return rows
 
 
 def alignment_sort_order(header: str) -> str | None:
