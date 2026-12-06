@@ -515,8 +515,9 @@ After shortening, splitting or deleting an outlier, run
 `pixi run python scripts/check_python_size.py --refresh` and commit the reduced
 baseline. Refresh only lowers/removes existing ceilings: it cannot grandfather
 a new megafile or increase a budget, and refuses to write while a new/growing
-module violates its ceiling. Removed files require their obsolete entries to be
-removed (`python_size_stale_baseline`); remove only that entry if other budgets
+module violates its ceiling. Removed files emit a non-blocking
+`python_size_stale_baseline` warning rather than failing CI; clean them up with
+`--refresh` in periodic maintenance or remove only that entry if other budgets
 still reserve in-flight work. Global refresh also removes exemptions for files
 at or below their scope's default hard ceiling.
 Wait for reserved pre-policy versions to land before globally refreshing their

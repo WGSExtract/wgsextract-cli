@@ -40,6 +40,8 @@ export function createInitialState(): WebUIState {
         storageSummaryKey: "",
         loadingStorageSummary: false,
         setupRevision: 0,
+        bundleGeneration: 0,
+        bundleStateStale: false,
         workspaceLocationDraft: null,
         workspaceMove: null,
         activePageID: "",
@@ -81,14 +83,14 @@ export function createInitialState(): WebUIState {
         aboutDialogVisible: false,
         // Basic starts collapsed; loading the bundle applies the saved Advanced choice (see terminal-visibility.ts).
         isTerminalVisible: false,
-        isSidebarVisible: localStorage.getItem("wgsextractGui.sidebarVisible") !== "false",
+        isSidebarVisible: globalThis.localStorage?.getItem("wgsextractGui.sidebarVisible") !== "false",
         pendingConfirmation: null,
         pendingPrerequisites: null,
         pendingAlreadyRun: null,
         checkingPrerequisites: false,
-        sidebarWidth: Number(localStorage.getItem("wgsextractGui.sidebarWidth")) || 220,
-        terminalHeight: Number(localStorage.getItem("wgsextractGui.terminalHeight")) ||
-            Math.round(window.innerHeight * 0.2),
+        sidebarWidth: Number(globalThis.localStorage?.getItem("wgsextractGui.sidebarWidth")) || 220,
+        terminalHeight: Number(globalThis.localStorage?.getItem("wgsextractGui.terminalHeight")) ||
+            Math.round((globalThis.window?.innerHeight || 900) * 0.2),
     };
 }
 

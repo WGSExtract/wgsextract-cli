@@ -1,10 +1,14 @@
 import { rowMatchesFilter } from "../../../shared/rendering.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { nextLibrarySort } from "./view/library-sort.js";
 
 export function bindLibraryEvents(root: HTMLElement) {
     root.addEventListener("input", ({ target }) => {
+        if (root.inert || !isBundleTokenCurrent(captureBundleToken())) {
+            return;
+        }
         if (!(target instanceof HTMLInputElement) || !target.dataset.libraryFilter) {
             return;
         }
@@ -12,18 +16,21 @@ export function bindLibraryEvents(root: HTMLElement) {
         // Filter in place so the search box keeps focus and its caret.
         const table = target.closest(".library-list");
         let shown = 0;
-        table?.querySelectorAll<HTMLTableRowElement>("tr[data-filter-text]").forEach((row) => {
+        for (const row of table?.querySelectorAll<HTMLTableRowElement>("tr[data-filter-text]") ?? []) {
             row.hidden = !rowMatchesFilter(row.dataset.filterText ?? "", target.value);
             shown += row.hidden ? 0 : 1;
-        });
+        }
         const none = table?.querySelector<HTMLElement>("[data-library-no-matches]");
         if (none) none.hidden = shown > 0;
     });
     root.addEventListener("click", ({ target }) => {
+        if (root.inert || !isBundleTokenCurrent(captureBundleToken())) {
+            return;
+        }
         const button = target instanceof Element
             ? target.closest<HTMLButtonElement>("button[data-library-sort], button[data-library-sort-reset]")
             : null;
-        if (!button || !root.contains(button) || button.matches(":disabled")) {
+        if (!button || !root.contains(button) || button.matches(":disabled") || button.closest("[inert]")) {
             return;
         }
         const { librarySort, librarySortColumn, librarySortReset } = button.dataset;
@@ -37,6 +44,9 @@ export function bindLibraryEvents(root: HTMLElement) {
         scheduleRender();
     });
     root.addEventListener("change", ({ target }) => {
+        if (root.inert || !isBundleTokenCurrent(captureBundleToken())) {
+            return;
+        }
         if (target instanceof HTMLInputElement && target.dataset.libraryHideRows) {
             state.libraryHideRows.set(target.dataset.libraryHideRows, target.checked);
             scheduleRender();

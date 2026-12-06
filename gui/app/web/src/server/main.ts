@@ -16,7 +16,7 @@ import { createProcessManager } from "./process-runner.js";
 import { takeApiToken } from "./request-guard.js";
 import { createRequestHandler } from "./routes.js";
 import { forgetSetupWithStaleTools } from "./setup-runner.js";
-import { loadBundleState } from "./bundle-state.js";
+import { loadBundleState, replaceBundleContext } from "./bundle-state.js";
 import { migrateNetworkSettingsAfterCompletedSetup, readEffectiveNetworkMode } from "./network-settings.js";
 import { withCliNetworkPolicy } from "./cli-network-policy.js";
 import { createNetworkCostDetector, systemNetworkCost } from "./network-cost/detector.js";
@@ -90,6 +90,7 @@ const requestContext: RequestHandlerContext = {
     apiTokenInjectedByLauncher: launcherProvidedToken,
     appVersion: version.version,
     appVersionDev: version.dev,
+    bundleGeneration: 0,
     ...bundleRuntime,
     ...(defaultLocale != null ? { defaultLocale } : {}),
     distRoot,
@@ -103,18 +104,16 @@ const requestContext: RequestHandlerContext = {
     shutdown: shutdownController.shutdown,
     webRoot,
     loadBundle: (requestedSource) => exclusively(async () => {
-        const nextRuntime = await loadBundleRuntime(requestedSource, false);
-        requestContext.setupContextChanging = true;
-        try {
-            await terminateAllProcesses();
-            useBundleRuntime(nextRuntime);
-            requestContext.setupRevision = (requestContext.setupRevision ?? 0) + 1;
-        } finally {
-            requestContext.setupContextChanging = false;
-        }
+        const nextRuntime = await replaceBundleContext(
+            requestContext,
+            () => loadBundleRuntime(requestedSource, false),
+            useBundleRuntime,
+            terminateAllProcesses,
+        );
         return {
             bundleRootPath: nextRuntime.bundleRoot,
             sourceRootPath: nextRuntime.sourceBundleRoot,
+            bundleGeneration: requestContext.bundleGeneration,
         };
     }),
     moveWorkspace: (target, emit, signal) => exclusively(async () => {

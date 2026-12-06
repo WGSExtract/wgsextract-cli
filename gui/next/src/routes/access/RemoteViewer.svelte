@@ -156,26 +156,37 @@
     const reference = remoteReference;
     void runAction(
       async (signal, requestID, isCurrent) => {
-        const result = await remoteViewerOpen(
-          { requestID, id: connectionId, path, index, reference, locus, confirmed: true },
-          signal
-        );
-        if (!isCurrent()) {
-          if ("files" in result && result.id) void viewerPost("close", { id: result.id }, !mounted).catch(() => {});
-          return;
-        }
-        if ("problem" in result) {
-          error = remoteViewerProblemMessage(result.problem);
-          errorNetworkBlocked = Boolean(result.networkBlocked);
-          return;
-        }
-        if ("cancelled" in result) return;
-        confirmed = false;
-        if (
-          !open({ source: "remote", name: remoteTrackName(path), destination, presentation: result }, opener) &&
-          result.id
-        ) {
-          void viewerPost("close", { id: result.id }).catch(() => {});
+        let handedOff = false;
+        let closedGrant = false;
+        const closeGrant = (id: string, keepalive = false) => {
+          closedGrant = true;
+          void viewerPost("close", { id }, keepalive).catch(() => {});
+        };
+        try {
+          const result = await remoteViewerOpen(
+            { requestID, id: connectionId, path, index, reference, locus, confirmed: true },
+            signal
+          );
+          if (!isCurrent()) {
+            if ("files" in result && result.id) closeGrant(result.id, !mounted);
+            return;
+          }
+          if ("problem" in result) {
+            error = remoteViewerProblemMessage(result.problem);
+            errorNetworkBlocked = Boolean(result.networkBlocked);
+            return;
+          }
+          if ("cancelled" in result) return;
+          confirmed = false;
+          if (open({ source: "remote", name: remoteTrackName(path), destination, presentation: result }, opener)) {
+            handedOff = true;
+          } else if (result.id) {
+            closeGrant(result.id);
+          }
+        } finally {
+          if (!handedOff && !closedGrant && !signal.aborted) {
+            closeGrant(requestID, !mounted);
+          }
         }
       },
       { trackOwner: true, opening: true }

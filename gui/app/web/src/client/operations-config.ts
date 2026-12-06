@@ -4,49 +4,77 @@ import { boundFieldKey, configSettingBindings, errorMessage, formatLabel, syncSh
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
-import { persistBundleState, type PersistBundleStateOptions } from "./operations-state.js";
+import {
+    captureBundleToken,
+    createBundleQueue,
+    isBundleTokenCurrent,
+    persistBundleState,
+    type BundleToken,
+    type PersistBundleStateOptions,
+} from "./operations-state.js";
 import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
 import { askToMoveSettingFolder } from "./workspace-location.js";
 import type { ConfigLoadResponse, ConfigSaveResponse, ConfigSetting, ControlSpec } from "../../../shared/types.js";
 
 export async function loadInitialConfigs() {
+    const bundle = captureBundleToken();
     for (const control of configEditorControls(state.manifest ?? {})) {
+        if (!isBundleTokenCurrent(bundle)) {
+            return;
+        }
         if (!control.configFile) {
             continue;
         }
-        await loadConfig(control);
+        await loadConfig(control, bundle);
     }
 }
-export async function loadConfig(control: ControlSpec) {
+export async function loadConfig(control: ControlSpec, bundleToken: BundleToken = captureBundleToken()) {
     try {
-        const result = await loadConfigIntoState(control);
+        const result = await loadConfigIntoState(control, bundleToken);
+        if (!result || !isBundleTokenCurrent(bundleToken)) {
+            return;
+        }
         appendTerminal("config", formatLabel(state.labels.configLoadedFormat, { path: result.path }), result.warnings.join("\n"));
     }
     catch (error) {
+        if (!isBundleTokenCurrent(bundleToken)) {
+            return;
+        }
         appendTerminal("error", formatLabel(state.labels.configLoadErrorFormat, { label: control.label, error: errorMessage(error) }));
     }
 }
-export async function fieldValueChanged(value: string, control: ControlSpec) {
+export async function fieldValueChanged(value: string, control: ControlSpec, bundleToken: BundleToken = captureBundleToken()) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return;
+    }
     state.autoFilledFieldIDs.delete(control.id);
     const movable = configSettingBindings(control.id).find((binding) => binding.setting.moveContents === true);
     if (movable) {
-        await configSettingChanged(value, movable.setting, movable.control);
-        scheduleRender();
+        await configSettingChanged(value, movable.setting, movable.control, bundleToken);
+        if (isBundleTokenCurrent(bundleToken)) {
+            scheduleRender();
+        }
         return;
     }
     state.fieldValues[control.id] = value;
     clearActionPrecheckCache();
     const isMulti = control.kind === "path" && control.multiple === true && splitPathList(value).length > 1;
     const configValue = control.kind === "path" && control.multiple === true ? firstPathValue(value) : value;
-    await syncBoundConfigSettings(control.id, configValue, isMulti ? {} : { removeFieldIDs: [control.id] });
+    await syncBoundConfigSettings(control.id, configValue, isMulti ? {} : { removeFieldIDs: [control.id] }, bundleToken);
 }
-let checkedPersistQueue: Promise<void> = Promise.resolve();
+const enqueueCheckedPersist = createBundleQueue();
 
-export function checkedOptionsChanged(selectedIDs: Set<string>, control: ControlSpec) {
-    return checkedOptionGroupsChanged([{ control, selectedIDs }]);
+export function checkedOptionsChanged(selectedIDs: Set<string>, control: ControlSpec, bundleToken: BundleToken = captureBundleToken()) {
+    return checkedOptionGroupsChanged([{ control, selectedIDs }], bundleToken);
 }
 
-export function checkedOptionGroupsChanged(updates: readonly { control: ControlSpec; selectedIDs: Set<string> }[]) {
+export function checkedOptionGroupsChanged(
+    updates: readonly { control: ControlSpec; selectedIDs: Set<string> }[],
+    bundleToken: BundleToken = captureBundleToken(),
+) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return Promise.resolve();
+    }
     const snapshots = updates.map(({ control, selectedIDs }) => {
         const copy = new Set(selectedIDs);
         state.checkedOptions[control.id] = copy;
@@ -65,20 +93,31 @@ export function checkedOptionGroupsChanged(updates: readonly { control: ControlS
             }
         }
     }
-    const run = checkedPersistQueue.catch(() => {}).then(async () => {
+    return enqueueCheckedPersist(bundleToken, async () => {
         for (const binding of boundUpdates) {
-            await saveConfig(binding.control, false, [binding.setting]);
+            const saved = await saveConfig(binding.control, false, [binding.setting], bundleToken);
+            if (!saved || !isBundleTokenCurrent(bundleToken)) {
+                return;
+            }
         }
-        await persistBundleState(removeCheckedIDs.length ? { removeCheckedIDs } : {});
+        if (!isBundleTokenCurrent(bundleToken)) {
+            return;
+        }
+        await persistBundleState(removeCheckedIDs.length ? { removeCheckedIDs } : {}, bundleToken);
     });
-    checkedPersistQueue = run;
-    return run;
 }
-async function loadConfigIntoState(control: ControlSpec) {
+async function loadConfigIntoState(control: ControlSpec, bundleToken: BundleToken) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return null;
+    }
     const result = await api<ConfigLoadResponse>("/api/config/load", {
         method: "POST",
+        bundleGeneration: bundleToken.bundleGeneration,
         body: { controlID: control.id, path: state.configFilePaths[control.id] },
     });
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return null;
+    }
     state.configFilePaths[control.id] = result.path;
     clearActionPrecheckCache();
     for (const setting of control.settings ?? []) {
@@ -88,38 +127,69 @@ async function loadConfigIntoState(control: ControlSpec) {
     }
     return result;
 }
-async function syncBoundConfigSettings(controlID: string, value: string, removePersistedState: PersistBundleStateOptions) {
+async function syncBoundConfigSettings(
+    controlID: string,
+    value: string,
+    removePersistedState: PersistBundleStateOptions,
+    bundleToken: BundleToken,
+) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return;
+    }
     const bindings = configSettingBindings(controlID);
     if (!bindings.length) {
-        await persistBundleState();
+        await persistBundleState({}, bundleToken);
         return;
     }
     for (const binding of bindings) {
+        if (!isBundleTokenCurrent(bundleToken)) {
+            return;
+        }
         state.configValues[configValueKey(binding.control, binding.setting)] = value;
-        await saveConfig(binding.control, false, [binding.setting]);
+        const saved = await saveConfig(binding.control, false, [binding.setting], bundleToken);
+        if (!saved || !isBundleTokenCurrent(bundleToken)) {
+            return;
+        }
     }
-    await persistBundleState(removePersistedState);
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return;
+    }
+    await persistBundleState(removePersistedState, bundleToken);
 }
-export async function configSettingChanged(value: string, setting: ConfigSetting, control: ControlSpec) {
+export async function configSettingChanged(
+    value: string,
+    setting: ConfigSetting,
+    control: ControlSpec,
+    bundleToken: BundleToken = captureBundleToken(),
+) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return;
+    }
     const current = String(state.configValues[configValueKey(control, setting)] ?? "");
     if (setting.moveContents === true && current.trim() && value.trim() && current !== value) {
         // The folder's contents may move with it: the user decides, and until then the setting keeps its value.
-        askToMoveSettingFolder(control.id, setting.key ?? setting.id, current, value, () => saveSetting(value, setting, control));
+        askToMoveSettingFolder(control.id, setting.key ?? setting.id, current, value, () => saveSetting(value, setting, control, bundleToken), bundleToken);
         return;
     }
-    await saveSetting(value, setting, control);
+    await saveSetting(value, setting, control, bundleToken);
 }
-async function saveSetting(value: string, setting: ConfigSetting, control: ControlSpec) {
+async function saveSetting(value: string, setting: ConfigSetting, control: ControlSpec, bundleToken: BundleToken) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return;
+    }
     state.configValues[configValueKey(control, setting)] = value;
     clearActionPrecheckCache();
     const fieldKey = boundFieldKey(setting);
-    await saveConfig(control, false, [setting]);
+    const saved = await saveConfig(control, false, [setting], bundleToken);
+    if (!saved || !isBundleTokenCurrent(bundleToken)) {
+        return;
+    }
     if (fieldKey) {
         state.fieldValues[fieldKey] = value;
         clearDataSourceCache();
         clearFileStateCache();
         scheduleRender();
-        await persistBundleState({ removeFieldIDs: [fieldKey] });
+        await persistBundleState({ removeFieldIDs: [fieldKey] }, bundleToken);
     } else {
         clearStorageSummaryCache();
         scheduleRender();
@@ -129,19 +199,35 @@ async function saveSetting(value: string, setting: ConfigSetting, control: Contr
  * Saves `settings` (all of the editor's by default). A change saves only its own setting, so values this
  * window loaded earlier never undo what the CLI or another window saved since.
  */
-export async function saveConfig(control: ControlSpec, reportSuccess = false, settings = control.settings ?? []) {
+export async function saveConfig(
+    control: ControlSpec,
+    reportSuccess = false,
+    settings = control.settings ?? [],
+    bundleToken: BundleToken = captureBundleToken(),
+): Promise<boolean> {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return false;
+    }
     try {
         const values = Object.fromEntries(settings.filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true).map((setting) => [setting.key, state.configValues[configValueKey(control, setting)] ?? setting.value ?? ""]));
         const result = await api<ConfigSaveResponse>("/api/config/save", {
             method: "POST",
+            bundleGeneration: bundleToken.bundleGeneration,
             body: { controlID: control.id, path: state.configFilePaths[control.id], values },
         });
+        if (!isBundleTokenCurrent(bundleToken)) {
+            return false;
+        }
         state.configFilePaths[control.id] = result.path;
         if (reportSuccess) {
             appendTerminal("config", formatLabel(state.labels.configSavedFormat, { count: result.keyCount, path: result.path }));
         }
+        return true;
     }
     catch (error) {
+        if (!isBundleTokenCurrent(bundleToken)) {
+            return false;
+        }
         appendTerminal("error", formatLabel(state.labels.configSaveErrorFormat, { label: control.label, error: errorMessage(error) }));
         scheduleRender();
         throw error;

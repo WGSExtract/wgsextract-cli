@@ -12,7 +12,7 @@ import { streamNDJSON } from "../ndjson.js";
 import { normalizeContext } from "../paths.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
 import { withSetupLock } from "../setup-runner.js";
-import { preferredLocales } from "./bundle.js";
+import { captureBundleSnapshot, preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
 import { jsonRoute, readBody } from "./json.js";
 
@@ -45,12 +45,13 @@ export async function nextToolInventory(context: RequestHandlerContext, diagnost
 export function nextSetupRoutes(context: RequestHandlerContext): PostRoutes {
     return {
         "/api/next/setup": localSetup(context, jsonRoute(context, async (_body, request) => {
-            const revision = context.setupRevision ?? 0;
-            const state = await loadBundleState(context.bundleRoot);
-            const bundle = await context.localizedBundleLoader.load(context.defaultLocale, preferredLocales(request.headers["accept-language"]));
-            if (context.setupContextChanging || revision !== (context.setupRevision ?? 0)) throw new HttpError(409, "setupBundleChanged");
+            const snapshot = captureBundleSnapshot(context);
+            snapshot.assertCurrent();
+            const state = await loadBundleState(snapshot.bundleRoot);
+            const bundle = await snapshot.localizedBundleLoader.load(context.defaultLocale, preferredLocales(request.headers["accept-language"]));
+            snapshot.assertCurrent();
             return {
-                revision,
+                revision: snapshot.setupRevision,
                 steps: setupStepsForPlatform(bundle.manifest.setup?.steps ?? []).map(({ id, label }) => ({ id, label })),
                 lastRun: state.setupRun?.status,
             };
