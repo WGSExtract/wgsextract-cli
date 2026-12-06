@@ -38,6 +38,7 @@ const allowed = new Set([
     "https://www.h600.org/wiki/Characterizing+an+FTDNA+BigY+file",
     "https://www.ncbi.nlm.nih.gov/clinvar/",
     "https://www.ncbi.nlm.nih.gov/grc/human",
+    "https://www.yfull.com/faq/",
 ]);
 
 export function learnDocUrl(value: unknown): URL | undefined {

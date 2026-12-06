@@ -528,7 +528,7 @@ def run_y_mt_extract(params: YMtExtractParams) -> None:
     if params.t2t:
         from ._extract_yfull import y_mt_t2t
 
-        y_mt_t2t(base, input_path, params.threads)
+        y_mt_t2t(base, input_path, params.threads, ref=params.ref)
         return
 
     selection = y_selection(input_path, base, params.y_scope, mt=True)

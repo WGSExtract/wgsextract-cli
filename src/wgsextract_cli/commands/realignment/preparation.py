@@ -5,7 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import cram_encoded_with, get_bam_header
-from wgsextract_cli.core.alignment.read_counts import unpaired_sample
+from wgsextract_cli.core.alignment.read_counts import (
+    classify_pairing,
+    unpaired_sample,
+)
 from wgsextract_cli.core.alignment.sequencing import pacbio_platform
 from wgsextract_cli.core.chunked_alignment import (
     parse_size,
@@ -110,7 +113,7 @@ def _input_cram_reference(job: RealignJob) -> list[str]:
 def _refuse_unpaired_reads(path: str, cram_opt: list[str]) -> None:
     """Paired extraction drops single-end reads; refuse rather than lose them."""
     sample = unpaired_sample(path, cram_opt=cram_opt)
-    if sample.unpaired:
+    if classify_pairing(sample) in {"single_end", "mixed"}:
         raise WGSExtractError(
             f"{sample.unpaired:,} of {sample.records:,} sampled primary reads in "
             f"{path} (e.g. {sample.example}) are single-end: flagged neither first "
@@ -128,7 +131,7 @@ def _single_end_pacbio(input_path: str, cram_opt: list[str]) -> str | None:
     long-read path instead of refusing them. Paired PacBio-labelled input keeps
     the short-read defaults."""
     sample = unpaired_sample(input_path, cram_opt=cram_opt)
-    if not sample.records or sample.unpaired != sample.records:
+    if classify_pairing(sample) != "single_end":
         return None
     platform = pacbio_platform(
         get_bam_header(input_path, cram_opt[1] if cram_opt else None)

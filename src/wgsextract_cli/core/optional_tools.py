@@ -580,9 +580,26 @@ def _gvcf_tools(args: argparse.Namespace) -> list[str]:
     return ["bcftools"] if getattr(args, "reference_evidence", None) == "gvcf" else []
 
 
+def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
+    """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2."""
+    if getattr(args, "t2t", False) is not True:
+        return []
+    raw_input = getattr(args, "input", None)
+    if not raw_input:
+        return []
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.yfull_realign import yfull_realign_mappers
+
+    path = Path(os.path.expanduser(os.fspath(raw_input)))
+    if not read_scope.may_follow(path) or not path.is_file():
+        return []
+    return list(yfull_realign_mappers(path, ref=getattr(args, "ref", None)))
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
 # vep run and vep download replace the default engine's tools.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
+    "extract y-mt-extract": _y_mt_extract_tools,
     "vep run": lambda args: _vep_tools(args, download=False),
     "vep download": lambda args: _vep_tools(args, download=True),
     "vcf phase": _phase_tools,

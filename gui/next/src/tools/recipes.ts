@@ -6,9 +6,14 @@ import { fieldType, groupedFields, type Draft, type Field, type InputSchema } fr
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
 import { primaryInputs } from "./context.ts";
 import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
+import { yfullRecipe } from "./yfull-recipe.ts";
 
 export const scoresOp = "vcf/chain-annotate";
-const registry: Readonly<Record<string, Recipe | undefined>> = { ...recipes, ...fileRecipes };
+const registry: Readonly<Record<string, Recipe | undefined>> = {
+  ...recipes,
+  ...fileRecipes,
+  "extract/y-mt-extract": yfullRecipe,
+};
 export const recipeFor = (op: string, slug: string): Recipe | undefined =>
   localizedCopy(
     op === scoresOp && slug === "scores" ? combinedScores : Object.hasOwn(registry, op) ? registry[op] : undefined

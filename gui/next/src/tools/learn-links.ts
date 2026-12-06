@@ -26,7 +26,11 @@ const sections: ReadonlyArray<readonly [string, string | undefined, readonly str
   ["health", "medicines", ["pharmacogenomics", "pharmgkb", "typing"]],
   ["health", "polygenic", ["pgs"]],
   ["health", undefined, ["report"]],
-  ["ancestry", "lineage", ["mtdna", "y-chromosome", "chromosome-set", "y-haplogroup", "mt-haplogroup", "y-str"]],
+  [
+    "ancestry",
+    "lineage",
+    ["mtdna", "y-chromosome", "yfull", "chromosome-set", "y-haplogroup", "mt-haplogroup", "y-str"],
+  ],
   ["ancestry", "autosomal", ["ancestry-proportions"]],
   ["ancestry", "relatives", ["relatedness"]],
   ["privacy", "sharing", ["sign-verify"]],

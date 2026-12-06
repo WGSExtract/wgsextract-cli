@@ -55,7 +55,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-call-variants.html`        | `vcf/call`                                                                                           | On server |
 | `tool-callability.html`          | `vcf/callability`                                                                                    | On server |
 | `tool-chip-info.html`            | `info/chip`                                                                                          | On server |
-| `tool-chromosome-set.html`       | `extract/region`, `extract/y-mt-extract`                                                             | On server |
+| `tool-chromosome-set.html`       | `extract/region`                                                                                     | On server |
 | `tool-clair3.html`               | `vcf/clair3`                                                                                         | On server |
 | `tool-clinvar.html`              | `vcf/clinvar`                                                                                        | On server |
 | `tool-cnv.html`                  | `vcf/cnv`                                                                                            | On server |
@@ -109,3 +109,4 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-y-chromosome.html`         | `extract/ydna-bam`, `extract/ydna-vcf`                                                               | On server |
 | `tool-y-haplogroup.html`         | `lineage/y-haplogroup`                                                                               | On server |
 | `tool-y-str.html`                | `lineage/y-str`                                                                                      | On server |
+| `tool-yfull.html`                | `extract/y-mt-extract`                                                                               | On server |
