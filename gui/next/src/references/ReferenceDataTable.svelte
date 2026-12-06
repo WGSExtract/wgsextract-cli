@@ -80,6 +80,11 @@
         </thead>
         <tbody>
           {#each visible as row (row.id)}
+            {@const actionEmpty =
+              !row.activeJob &&
+              ((row.kind === "bootstrap" && row.state === "installed") ||
+                (row.kind === "ancestry" && row.state !== "missing") ||
+                (row.kind === "vep" && !row.manageable))}
             <tr>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
@@ -104,8 +109,8 @@
                   </small>
                 {/if}
               </th>
-              <td>{row.build}</td>
-              <td>
+              <td data-label={t.build}>{row.build}</td>
+              <td data-label={t.state}>
                 {#if row.activeJob}
                   <RowTransferProgress job={row.activeJob} name={row.name} {store} />
                 {:else if row.kind === "bootstrap"}
@@ -148,7 +153,7 @@
                   </Status>
                 {/if}
               </td>
-              <td>
+              <td data-actions data-empty={actionEmpty || undefined}>
                 <div class="inventory-row-actions">
                   {#if row.activeJob}
                     {@const activeJob = row.activeJob}

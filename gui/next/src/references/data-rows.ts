@@ -58,7 +58,7 @@ export type DataRow =
       cache: VepInventory;
       manageable: boolean;
       viewer: false;
-      state: "downloading" | "installed" | "missing";
+      state: "downloading" | ResourceState;
       activeJob?: Job;
     }
   | {
@@ -73,16 +73,11 @@ export type DataRow =
       activeJob?: Job;
     };
 
-function activeDataJob(jobs: readonly Job[], op: string, buildKey?: string): Job | undefined {
+function activeDataJob(jobs: readonly Job[], op: string): Job | undefined {
   return jobs.find((job) => {
     if (!active(job) || job.lane !== "download") return false;
     if (op === "vep") return job.op.startsWith("vep/");
-    if (job.op !== op) return false;
-    if (!buildKey) return true;
-    const inputs = job.inputs;
-    if (!inputs || typeof inputs !== "object") return true;
-    const raw = JSON.stringify(inputs).toLowerCase();
-    return raw.includes(buildKey.toLowerCase()) || (!raw.includes("hg19") && !raw.includes("hg38"));
+    return job.op === op;
   });
 }
 
@@ -90,6 +85,14 @@ function combinedResourceState(states: ResourceState[]): ResourceState {
   if (states.some((item) => item === "unindexed")) return "unindexed";
   if (states.some((item) => item === "installed")) return "installed";
   return "missing";
+}
+
+function vepCacheState(cache: VepInventory): ResourceState {
+  if (cache.states) {
+    const reported = Object.values(cache.states);
+    return reported.length > 0 ? combinedResourceState(reported) : "missing";
+  }
+  return cache.versions.length > 0 ? "installed" : "missing";
 }
 
 export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataRow[] {
@@ -147,7 +150,8 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       for (const buildKey of ["hg38", "hg19"] as const) {
         const buildLabel = t.buildLabel[buildKey];
         const buildState = resourceState(id, buildKey);
-        const activeJob = activeDataJob(jobs, `ref/${id}`, buildKey);
+        // Build-specific transfers (ref/dbsnp, ref/cytobands) lack explicit build metadata on Job,
+        // so keep them in the ReferenceTransfers fallback list rather than mis-attaching to both rows.
         rows.push({
           kind: "managed",
           id: `${id}-${buildKey}`,
@@ -159,8 +163,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
           buildKey,
           builds: [{ buildKey, buildLabel, state: buildState }],
           viewer,
-          state: activeJob ? "downloading" : buildState,
-          activeJob,
+          state: buildState,
         });
       }
     };
@@ -213,7 +216,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     cache: status.vepCache,
     manageable: Boolean(managed),
     viewer: false,
-    state: vepJob ? "downloading" : status.vepCache.versions.length > 0 ? "installed" : "missing",
+    state: vepJob ? "downloading" : vepCacheState(status.vepCache),
     activeJob: vepJob,
   });
 

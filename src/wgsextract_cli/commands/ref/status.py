@@ -120,7 +120,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 and not genomes_dir.exists()
             )
         )
-        return {
+        payload: dict[str, Any] = {
             "referenceLibrary": {
                 "path": reflib,
                 "exists": available,
@@ -143,6 +143,12 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             if available
             else {"versions": []},
         }
+        if available:
+            payload["ancestry"] = {
+                "installed": ancestry_reference.installed(reflib),
+                "file": str(ancestry_reference.path(reflib)),
+            }
+        return payload
     datasets = resolve_mygenomes_library(params.mygenomes_library)
     input_path = fspath(params.input) if params.input else None
     annotation_vcf = fspath(params.annotation_vcf) if params.annotation_vcf else ""

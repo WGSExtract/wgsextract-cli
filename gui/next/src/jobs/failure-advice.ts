@@ -23,7 +23,6 @@ const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
   reference_missing: "reference_missing",
   reference_unconfirmed: "reference_missing",
   reference_metadata_unavailable: "reference_missing",
-  vep_cache_missing: "reference_missing",
   reference_mismatch: "reference_mismatch",
   input_unavailable: "input_unreadable",
   fastq_input_missing: "input_unreadable",
@@ -77,6 +76,14 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
     return {
       title: message("next.jobs.failure.variantDamaged"),
       help: message("next.jobs.failure.variantDamagedHelp"),
+    };
+  }
+  if (code === "vep_cache_missing") {
+    return {
+      title: message("next.jobs.failure.referenceMissing"),
+      help: message("next.jobs.failure.referenceHelp"),
+      href: "#references/data",
+      label: message("next.settings.reviewReferences"),
     };
   }
   const reason =

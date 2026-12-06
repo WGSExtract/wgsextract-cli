@@ -146,3 +146,53 @@ test("#2180: buildDataRows builds unified reference data rows with viewer tags a
   assert.ok(filterDataRows(rows, "viewer", "").every((row) => row.viewer));
   assert.equal(filterDataRows(rows, "all", "clinvar").length, 1);
 });
+
+test("#2180: buildDataRows leaves build-specific transfers in fallback and derives VEP state from cache states", () => {
+  const base = (vepCache: Inventory["status"]["vepCache"]): Inventory => ({
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {},
+      managedResources: {
+        hg38: { dbsnp: "installed", cytobands: "missing" },
+        hg19: { dbsnp: "missing", cytobands: "installed" },
+      },
+      vepCache,
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  });
+  const jobs: Job[] = [
+    { id: "dl-dbsnp", op: "ref/dbsnp", lane: "download", status: "running", created: "2026-01-01" },
+    { id: "dl-cyto", op: "ref/cytobands", lane: "download", status: "running", created: "2026-01-01" },
+  ];
+
+  const unindexedRows = buildDataRows(
+    base({ versions: ["116_GRCh38"], states: { "116_GRCh38": "unindexed" }, path: "/fixtures/vep" }),
+    jobs
+  );
+  assert.equal(unindexedRows.find((row) => row.id === "dbsnp-hg38")?.activeJob, undefined);
+  assert.equal(unindexedRows.find((row) => row.id === "dbsnp-hg19")?.activeJob, undefined);
+  assert.equal(unindexedRows.find((row) => row.id === "dbsnp-hg38")?.state, "installed");
+  assert.equal(unindexedRows.find((row) => row.id === "dbsnp-hg19")?.state, "missing");
+  assert.equal(unindexedRows.find((row) => row.id === "cytobands-hg38")?.activeJob, undefined);
+  assert.equal(unindexedRows.find((row) => row.id === "cytobands-hg19")?.activeJob, undefined);
+  assert.equal(unindexedRows.find((row) => row.id === "vep")?.state, "unindexed");
+
+  const mixedVep = buildDataRows(
+    base({
+      versions: ["116_GRCh38", "115_GRCh37"],
+      states: { "116_GRCh38": "installed", "115_GRCh37": "unindexed" },
+    }),
+    []
+  );
+  assert.equal(mixedVep.find((row) => row.id === "vep")?.state, "unindexed");
+
+  const emptyStatesVep = buildDataRows(base({ versions: ["116_GRCh38"], states: {} }), []);
+  assert.equal(emptyStatesVep.find((row) => row.id === "vep")?.state, "missing");
+
+  const fallbackVep = buildDataRows(base({ versions: ["116_GRCh38"] }), []);
+  assert.equal(fallbackVep.find((row) => row.id === "vep")?.state, "installed");
+});

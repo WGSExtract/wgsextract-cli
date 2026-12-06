@@ -163,7 +163,7 @@
                   </details>
                 {/if}
               </th>
-              <td class="num">
+              <td class="num" data-label={t.size}>
                 {#if row.diskBytes}
                   {referenceSize(row.diskBytes)}
                 {:else if row.downloadBytes}
@@ -174,7 +174,7 @@
                   —
                 {/if}
               </td>
-              <td>
+              <td data-label={t.state}>
                 {#if row.activeJob}
                   <RowTransferProgress job={row.activeJob} name={row.name} {store} />
                 {:else}
@@ -193,7 +193,7 @@
                   {/if}
                 {/if}
               </td>
-              <td>
+              <td data-actions>
                 <div class="inventory-row-actions">
                   {#if row.activeJob}
                     {@const activeJob = row.activeJob}

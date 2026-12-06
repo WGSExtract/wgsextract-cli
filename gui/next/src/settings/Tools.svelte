@@ -160,30 +160,18 @@
         run={() => changeTool(tool, kind)}
       />
     {/snippet}
-    {#snippet row(tool: Tool, install?: Tool, remove?: Tool)}
+    {#snippet row(tool: Tool, install?: Tool, remove?: Tool, managedByGroup = false)}
       {@const focused = tool.name === requested}
+      {@const showUpdate = tool.group === "mandatory" && (tool.status === "missing" || tool.status === "blocked")}
+      {@const showCheck = !install && !remove && !showUpdate && !managedByGroup && tool.status !== "unavailable"}
+      {@const hasAction = Boolean(install || remove || showUpdate || showCheck)}
       <tr data-requested={focused || undefined} tabindex={focused ? -1 : undefined}>
-        <th scope="row">
+        <th scope="row" aria-label={tool.group === "mandatory" ? `${tool.name} ${t.mandatory}` : tool.name}>
           <div class="inventory-row-title">
             <span>{tool.name}</span>
             {#if tool.group === "mandatory"}<span class="tag">{t.mandatory}</span>{/if}
           </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
-        </th>
-        <td>
-          <Status tone={tool.status === "installed" ? "ready" : tool.status === "blocked" ? "needs_fix" : "neutral"}>
-            {t.toolStatuses[tool.status]}
-          </Status>
-        </td>
-        <td class="tool-version">{tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}</td>
-        <td>
-          <div class="inventory-row-actions">
-            {#if install}{@render action(install, "install", focused)}{/if}
-            {#if remove}{@render action(remove, "remove")}{/if}
-            {#if tool.group === "mandatory" && (tool.status === "missing" || tool.status === "blocked")}
-              <a class="utility-button" href="#setup">{t.updateInSetup}</a>
-            {/if}
-          </div>
           {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
             <details class="tool-details">
               <summary>{t.toolDiagnostic}</summary>
@@ -202,6 +190,35 @@
               {/if}
             </details>
           {/if}
+        </th>
+        <td data-label={t.toolStatus}>
+          <Status tone={tool.status === "installed" ? "ready" : tool.status === "blocked" ? "needs_fix" : "neutral"}>
+            {t.toolStatuses[tool.status]}
+          </Status>
+        </td>
+        <td class="tool-version" data-label={t.toolVersion}>
+          {tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}
+        </td>
+        <td data-actions data-empty={!hasAction || undefined}>
+          <div class="inventory-row-actions">
+            {#if install}{@render action(install, "install", focused)}{/if}
+            {#if remove}{@render action(remove, "remove")}{/if}
+            {#if showUpdate}
+              <a class="utility-button" href="#setup">{t.updateInSetup}</a>
+            {/if}
+            {#if showCheck}
+              <button
+                class="utility-button"
+                type="button"
+                disabled={checking || !!active}
+                aria-label={`${t.check}: ${tool.name}`}
+                onclick={check}
+              >
+                {t.check}
+              </button>
+            {/if}
+            {#if !hasAction}<span class="action-empty">—</span>{/if}
+          </div>
         </td>
       </tr>
     {/snippet}
@@ -235,7 +252,7 @@
       {#if required.length || groups.length}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the tool inventory.) -->
         <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="tool-inventory-title">
-          <table bind:this={table} class="data-table" aria-labelledby="tool-inventory-title">
+          <table bind:this={table} class="data-table inventory-table" aria-labelledby="tool-inventory-title">
             <thead>
               <tr>
                 <th scope="col">{t.toolName}</th>
@@ -254,18 +271,22 @@
               {@const shared = group.tools.length > 1 && !!group.environment}
               {@const focusedInstall =
                 shared && group.tools.find((tool) => tool === target && tool.canInstall && matchesFilter(tool))}
+              {@const groupHasAction = Boolean((group.install && !focusedInstall) || group.remove)}
+              {@const managedByGroup = shared && Boolean(group.install || group.remove)}
               <tbody class:shared-group={shared}>
                 {#if shared}
                   <tr class="tool-group">
                     <th scope="rowgroup" colspan="3">{t.toolGroup(group.environment ?? "")}</th>
-                    <td>
-                      {#if group.install && !focusedInstall}{@render action(
-                          group.install,
-                          "install",
-                          false,
-                          members
-                        )}{/if}
-                      {#if group.remove}{@render action(group.remove, "remove", false, members)}{/if}
+                    <td data-actions data-empty={!groupHasAction || undefined}>
+                      <div class="inventory-row-actions">
+                        {#if group.install && !focusedInstall}{@render action(
+                            group.install,
+                            "install",
+                            false,
+                            members
+                          )}{/if}
+                        {#if group.remove}{@render action(group.remove, "remove", false, members)}{/if}
+                      </div>
                     </td>
                   </tr>
                 {/if}
@@ -273,7 +294,8 @@
                   {@render row(
                     tool,
                     shared ? (focusedInstall === tool ? tool : undefined) : group.install,
-                    shared ? undefined : group.remove
+                    shared ? undefined : group.remove,
+                    managedByGroup
                   )}
                 {/each}
               </tbody>
@@ -289,7 +311,7 @@
     <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
   {/if}
   {#if docsAllowed}
-    <p>
+    <p class="tools-docs-link">
       <ExternalLink href="https://wgsextract.github.io/wgsextract-cli/installation.html">{t.installHelp}</ExternalLink>
     </p>
   {/if}
@@ -308,29 +330,36 @@
   .tool-version {
     font-variant-numeric: tabular-nums;
   }
-  .data-table {
-    table-layout: fixed;
-    min-width: 34rem;
+  .action-empty {
+    color: var(--c-text-3);
+    font-size: var(--fs-xs);
   }
-  thead th:nth-child(1) {
-    width: 24%;
+  .tools-docs-link {
+    margin-block-start: var(--sp-3);
+    font-size: var(--fs-sm);
   }
-  thead th:nth-child(2) {
-    width: 22%;
-  }
-  thead th:nth-child(3) {
-    width: 16%;
+  @media (min-width: 721px) {
+    .data-table {
+      table-layout: fixed;
+    }
+    thead th:nth-child(1) {
+      width: 28%;
+    }
+    thead th:nth-child(2) {
+      width: 20%;
+    }
+    thead th:nth-child(3) {
+      width: 14%;
+    }
+    .shared-group th[scope="row"] {
+      padding-inline-start: var(--sp-6);
+    }
   }
   .data-table :is(td, th) {
-    padding-block: var(--sp-2);
-    vertical-align: top;
     overflow-wrap: anywhere;
   }
   .tool-group {
     background: var(--c-surface-2);
-  }
-  .shared-group th[scope="row"] {
-    padding-inline-start: var(--sp-6);
   }
   [data-requested] {
     background: var(--c-surface-2);
@@ -340,6 +369,12 @@
   .requested-label,
   .tool-details code {
     display: block;
+  }
+  .tool-details {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    color: var(--c-text-3);
+    font-weight: 400;
   }
   .requested-label,
   .tool-details :is(p, code) {

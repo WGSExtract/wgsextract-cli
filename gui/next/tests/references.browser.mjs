@@ -798,6 +798,30 @@ test(
     await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, "#tools/programs");
     assert.equal(await nav.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
+    await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor();
     await assertMainFits(page);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const [hash, title] of [
+      ["references/genomes", "Reference genomes"],
+      ["references/data", "Reference data"],
+      ["tools/programs", "Tools"],
+    ]) {
+      await page.goto(`${url}/next/#${hash}`);
+      await page.getByRole("heading", { name: title, exact: true }).waitFor();
+      await page.locator(".inventory-table tbody tr").first().waitFor();
+      await assertMainFits(page);
+      const overflow = await page.evaluate(() => {
+        const doc = document.documentElement.scrollWidth - globalThis.innerWidth;
+        const scroller = document.querySelector(".table-scroll");
+        const tableOverflow = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
+        return { doc, tableOverflow };
+      });
+      assert.ok(overflow.doc <= 0, `${hash} page overflows horizontally by ${overflow.doc}px at 390px`);
+      assert.ok(
+        overflow.tableOverflow <= 0,
+        `${hash} table overflows horizontally by ${overflow.tableOverflow}px at 390px`
+      );
+    }
   }
 );

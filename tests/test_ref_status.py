@@ -78,6 +78,26 @@ def test_inventory_keeps_offline_resource_builds_separate(tmp_path):
     assert check["status"] == "verified"
 
 
+def test_inventory_only_reports_ancestry_reference(tmp_path: Path) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    datasets = tmp_path / "datasets"
+
+    missing = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    expected_file = library / "ancestry" / "wgsextract-ancestry-hgdp1kg-v1.npz"
+    assert missing["ancestry"] == {"installed": False, "file": str(expected_file)}
+
+    expected_file.parent.mkdir(parents=True)
+    expected_file.write_bytes(b"npz")
+    installed = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert installed["ancestry"] == {"installed": True, "file": str(expected_file)}
+
+    unavailable = _status(
+        ref=tmp_path / "absent-library", mygenomes_library=datasets, inventory_only=True
+    )
+    assert "ancestry" not in unavailable
+
+
 def test_ref_status_bootstrap_distinguishes_installed_and_available_releases(
     tmp_path: Path,
 ) -> None:
