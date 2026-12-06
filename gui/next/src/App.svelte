@@ -922,8 +922,7 @@
               {unlisted}
               {files}
               jobs={jobs.jobs}
-              liveWork={rail.byPerson}
-              attentionJobs={rail.attention}
+              {rail}
               jobProgress={jobs.progress}
               {progress}
               {review}
