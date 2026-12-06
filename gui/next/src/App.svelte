@@ -951,17 +951,13 @@
     {#if fixes}<FixReview
         files={fixes}
         canEdit={installed && canEdit}
-        close={() => {
-          fixes = undefined;
-        }}
+        close={() => (fixes = undefined)}
         submitted={watchLibraryJob}
         unlist={canEdit ? unlist : undefined}
         owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
         failure={repairFailure}
         reserved={batch.isReserved}
-        checked={() => {
-          void load(false);
-        }}
+        checked={() => void load(false)}
       />{/if}
     {#if batchReview.plan}<BatchSheet
         plan={batchReview.plan}

@@ -6,35 +6,28 @@ import re
 import threading
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.mygenomes.files import Origin
-from wgsextract_cli.core.person_photo import detect_person_photo
-from wgsextract_cli.core.ref_library.resolver import library_roots
 
-from .catalog_sizes import catalog_sizes
-from .library import LibraryScan, _id, file_order, file_stamp, scan_library
+from .library import LibraryScan, _id, file_stamp, scan_library
 from .library_active import SourceStamp
-from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
+from .library_browse import canonical_library_scope, genome_selection
 from .library_folder_index import PersonFolderIndex
-from .library_lineage import LibraryIdentity, LibraryResult, relate_library
+from .library_lineage import LibraryIdentity, LibraryResult
 from .library_metadata import (
-    MyGenomesOverlay,
     RemovedCatalogRecord,
     RemovedPrimaryRecord,
     apply_job_origins,
-    apply_primary_marks,
     clear_synced_person_override,
     delete_verified_outputs,
-    effective_origin,
     mutate_origins,
     mutate_primary,
     mutate_visibility_batch,
-    read_mygenomes_overlay,
     refresh_mygenomes_overlays,
     removable_outputs_plan,
     removable_outputs_version,
@@ -44,33 +37,35 @@ from .library_metadata import (
     sync_mygenomes_remove_files,
     sync_mygenomes_restore_files,
 )
-from .library_readiness import add_readiness
-from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
+from .library_sex import LibrarySexScreen
+from .library_snapshot import (
+    Location as Location,
+)
+from .library_snapshot import (
+    ResolvedScan as ResolvedScan,
+)
+from .library_snapshot import (
+    combine_library,
+    encoded_json,
+    enrich_snapshot,
+    resolve_scan,
+    selection_file,
+)
 from .library_variant_facts import VariantVerdicts
-from .library_variant_sources import VariantHeader, relate_variant_sources
-from .library_vcf_copies import relate_vcf_copies
 from .operations import PathGuard, RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
     CoverageSummary,
     Library,
-    LibraryFile,
-    LibraryPerson,
     LibraryPersonCreated,
     LibraryPersonRemoved,
     LibraryRegistration,
     LibraryRemovableOutputs,
     LibraryRevision,
-    LibrarySelection,
 )
 
 MAX_RECORDS = 2_000
 _PREVIEW_REGISTRY_LIMIT = 4 << 20
-
-
-class Location(TypedDict):
-    root: str
-    path: str
 
 
 class AssignmentRequired(TypedDict):
@@ -121,85 +116,6 @@ class Registry:
     def is_hidden(self, file_id: str) -> bool:
         entry = self.visibility.get(file_id)
         return bool(entry and entry["hidden"])
-
-
-@dataclass
-class ResolvedScan:
-    names: dict[str, str]
-    files: dict[str, tuple[LibraryFile, str | None]]
-    stamps: dict[str, tuple[int, ...]]
-    locations: dict[str, Path]
-    aliases: dict[str, set[str]]
-    visibility_only: set[str]
-    truncated: bool
-    person_folders: dict[str, Path] = field(default_factory=dict)
-    overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
-
-
-def _encoded(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-
-
-def _assignment_selection(
-    path: Path,
-    stamp: tuple[int, ...],
-    scope: PathGuard,
-    roots: list[tuple[Path, Path]],
-) -> LibrarySelection | None:
-    for root, actual in roots:
-        if not path.is_relative_to(actual):
-            continue
-        root_id = _id(root)
-        relative = path.relative_to(actual).as_posix()
-        try:
-            chosen = genome_selection(scope, root_id, relative)
-        except RequestError:
-            continue
-        if chosen.path == path and file_stamp(chosen.info) == stamp:
-            return LibrarySelection(
-                root=root_id, path=relative, file_version=chosen.file_version
-            )
-    return None
-
-
-def _location(root: Path, path: Path) -> Location:
-    return {"root": _id(root), "path": path.relative_to(root).as_posix()}
-
-
-def _resolve_path(
-    path: Path, *scopes: PathGuard, allow_online_only: bool = False
-) -> GenomeSelection:
-    candidates = sorted(
-        (
-            (root, scope)
-            for scope in scopes
-            for root in scope.roots
-            if path.parts[: len(root.parts)] == root.parts
-        ),
-        key=lambda item: len(item[0].parts),
-        reverse=True,
-    )
-    if not candidates:
-        raise _not_found("file")
-    root, scope = candidates[0]
-    location = _location(root, path)
-    return genome_selection(
-        scope,
-        location["root"],
-        location["path"],
-        durable=True,
-        allow_online_only=allow_online_only,
-    )
-
-
-def _selection_file(file_id: str, chosen: GenomeSelection) -> LibraryFile:
-    return LibraryFile(
-        id=file_id,
-        name=chosen.path.name,
-        kind=chosen.kind,
-        status="online_only" if chosen.online_only else "ready",
-        size_bytes=chosen.info.st_size,
-    )
 
 
 def _not_found(subject: str) -> RequestError:
@@ -313,33 +229,12 @@ class LibraryRegistry:
         }
         if registry.origins:
             body["origins"] = registry.origins
-        payload = _encoded(body) + b"\n"
+        payload = encoded_json(body) + b"\n"
         # A restore can change JSON true to false when the path is outside the scan.
         restore_reserve = sum(entry["hidden"] for entry in registry.visibility.values())
         if len(payload) + restore_reserve > _PREVIEW_REGISTRY_LIMIT:
             raise _limit()
         atomic_write(self.path, payload)
-
-    def _attach_person_folders(
-        self,
-        people: list[LibraryPerson],
-        scanned: LibraryScan,
-        guard: PathGuard,
-        *,
-        include_unlisted: bool,
-    ) -> None:
-        for person in people:
-            if found := scanned.person_folders.get(person["id"]):
-                owner, root = found
-                person["folder"] = PurePath(
-                    root.name, owner.relative_to(root)
-                ).as_posix()
-                if include_unlisted:
-                    person["location"] = str(owner)
-                if photo := detect_person_photo(
-                    owner, person_name=person["name"], allowed=guard.allows
-                ):
-                    person["avatar"] = photo.to_wire()
 
     def snapshot(
         self,
@@ -361,128 +256,20 @@ class LibraryRegistry:
             registry = self._read()
         resolved = self._resolve(scanned, registry, guard, browse_guard)
         library = self._combine(resolved, registry)
-        if not include_unlisted:
-            library["unlisted"] = []
-        self._attach_person_folders(
-            library["people"], scanned, guard, include_unlisted=include_unlisted
+        return enrich_snapshot(
+            library,
+            scanned,
+            resolved,
+            registry,
+            guard,
+            browse_guard,
+            include_unlisted=include_unlisted,
+            variant_verdicts=self.variant_verdicts,
+            sex=self._sex,
+            results=results,
+            coverage=coverage,
+            active_sources=active_sources,
         )
-        identities: dict[LibraryIdentity, LibraryFile] = {}
-        variant_headers: dict[str, VariantHeader] = {}
-        browse_scope = canonical_library_scope(browse_guard)
-        ref_root = library_roots(None).root
-        sizes = catalog_sizes(ref_root, guard)
-        hidden = {file["id"] for file in library["unlisted"]}
-        sex_snapshot = LibrarySexSnapshot()
-        for file in (
-            *library["unlisted"],
-            *library["unassigned"],
-            *(file for person in library["people"] for file in person["files"]),
-        ):
-            path = resolved.locations[file["id"]]
-            stamp = resolved.stamps[file["id"]]
-            if identity := LibraryIdentity.from_stamp(path, stamp):
-                identities[identity] = file
-            if include_unlisted:
-                file["location"] = str(path)
-            listed = file["id"] not in hidden
-            if file["status"] == "online_only":
-                if include_unlisted and listed:
-                    file["generation"] = hashlib.sha256(
-                        _encoded([file["id"], stamp])
-                    ).hexdigest()
-                continue
-            if not listed and file["kind"] in {"VCF", "gVCF"}:
-                continue
-            variant = add_readiness(
-                file,
-                path,
-                stamp,
-                guard,
-                browse_scope,
-                variant_verdicts=self.variant_verdicts,
-                ref_root=ref_root,
-                sizes=sizes,
-            )
-            if listed:
-                self._sex.add(
-                    file,
-                    path,
-                    stamp,
-                    guard,
-                    browse_scope,
-                    snapshot=sex_snapshot,
-                    scanned_workspace=scanned.workspaces.get(file["id"]),
-                )
-            if variant and include_unlisted:
-                variant_headers[file["id"]] = variant
-            if include_unlisted:
-                if listed:
-                    file["generation"] = hashlib.sha256(
-                        _encoded([file["id"], stamp])
-                    ).hexdigest()
-                if active_sources and (job := active_sources.get((path, stamp))):
-                    file["active_job"] = job
-        self._sex.finish(sex_snapshot)
-        if coverage is not None:
-            alignments = {
-                identity: file
-                for identity, file in identities.items()
-                if file["kind"] in {"BAM", "CRAM"}
-                and file["id"] not in hidden
-                and file["status"] != "online_only"
-            }
-            for identity, summary in coverage(alignments.keys()).items():
-                file = alignments[identity]
-                file["coverage"] = summary
-                file["depth"] = summary["mean_depth"]
-                if summary.get("depth_method") == "sampled_windows":
-                    file["depth_estimated"] = True
-                else:
-                    file.pop("depth_estimated", None)
-        if include_unlisted:
-            relate_variant_sources(library["people"], variant_headers)
-            roots = sorted(
-                (
-                    (root, canonical_library_scope(PathGuard([root])).roots[0])
-                    for root in browse_guard.roots
-                ),
-                key=lambda pair: -len(pair[1].parts),
-            )
-            for file in (
-                *library["unassigned"],
-                *(file for person in library["people"] for file in person["files"]),
-            ):
-                if file["status"] == "online_only":
-                    continue
-                path = resolved.locations[file["id"]]
-                if selection := _assignment_selection(
-                    path, resolved.stamps[file["id"]], browse_guard, roots
-                ):
-                    file["selection"] = selection
-        for person in library["people"]:
-            summarize_person_sex(person)
-        exact_copies = relate_library(identities, results(identities.keys()))
-        for person in library["people"]:
-            overlay = resolved.overlays.get(person["id"])
-            for file in person["files"]:
-                if (
-                    file.get("job")
-                    and file["id"] not in registry.origins
-                    and not (
-                        overlay
-                        and overlay.origin_by_path.get(
-                            path_key(resolved.locations[file["id"]])
-                        )
-                        == "lab"
-                    )
-                ):
-                    file["origin"] = "generated"
-        for group in (
-            library["unassigned"],
-            *(person["files"] for person in library["people"]),
-        ):
-            relate_vcf_copies(group, resolved.locations, resolved.stamps, exact_copies)
-        return library
 
     def _resolve(
         self,
@@ -491,111 +278,13 @@ class LibraryRegistry:
         guard: PathGuard,
         browse_guard: PathGuard,
     ) -> ResolvedScan:
-        names = {person["id"]: person["name"] for person in scanned.people}
-        files: dict[str, tuple[LibraryFile, str | None]] = {
-            file["id"]: (file, person["id"])
-            for person in scanned.people
-            for file in person["files"]
-        }
-        files.update((file["id"], (file, None)) for file in scanned.unassigned)
-        stamps = scanned.stamps.copy()
-        locations = scanned.locations.copy()
-        aliases: dict[str, set[str]] = {}
-        assigned: set[str] = set()
-        migrated: dict[str, Assignment] = {}
-        durable_browse = canonical_library_scope(browse_guard)
-        for stored_id, assignment in registry.assignments.items():
-            try:
-                chosen = (
-                    _resolve_path(
-                        Path(absolute), durable_browse, allow_online_only=True
-                    )
-                    if (absolute := assignment.get("location")) is not None
-                    else genome_selection(
-                        browse_guard,
-                        assignment["root"],
-                        assignment["path"],
-                        allow_online_only=True,
-                    )
-                )
-                file_id = _id(chosen.path)
-                if file_id != stored_id and (
-                    absolute is not None
-                    or _id(chosen.root / assignment["path"]) != stored_id
-                ):
-                    continue
-                aliases.setdefault(file_id, set()).add(stored_id)
-                if (
-                    not chosen.online_only
-                    and chosen.fingerprint != assignment.get("fingerprint")
-                ) or (file_id != stored_id and file_id in assigned):
-                    continue
-                stamp = file_stamp(chosen.info)
-                previous = files.get(file_id)
-                file = (
-                    previous[0]
-                    if previous and stamps[file_id] == stamp
-                    else _selection_file(file_id, chosen)
-                )
-                person_id = assignment["person"]
-                names.setdefault(person_id, assignment["name"])
-                files[file_id] = (file, person_id)
-                stamps[file_id] = stamp
-                locations[file_id] = chosen.path
-                assigned.add(file_id)
-                if absolute is None and not chosen.online_only:
-                    migrated[file_id] = {
-                        "person": person_id,
-                        "name": assignment["name"],
-                        "fingerprint": chosen.fingerprint,
-                        "location": str(chosen.path),
-                    }
-                else:
-                    migrated.pop(file_id, None)
-            except (OSError, RequestError):
-                continue
-
-        visibility_only: set[str] = set()
-        for file_id, entry in registry.visibility.items():
-            if file_id in files:
-                continue
-            try:
-                chosen = _resolve_path(
-                    Path(entry["location"]),
-                    guard,
-                    durable_browse,
-                    allow_online_only=True,
-                )
-                if _id(chosen.path) != file_id:
-                    continue
-                files[file_id] = (_selection_file(file_id, chosen), None)
-                stamps[file_id] = file_stamp(chosen.info)
-                locations[file_id] = chosen.path
-                visibility_only.add(file_id)
-            except (OSError, RequestError):
-                continue
-        person_folders = {
-            pid: folder for pid, (folder, _root) in scanned.person_folders.items()
-        }
-        overlays: dict[str, MyGenomesOverlay] = {}
-        for pid, folder in person_folders.items():
-            if overlay := read_mygenomes_overlay(folder, guard):
-                overlays[pid] = overlay
-        resolved = ResolvedScan(
-            names,
-            files,
-            stamps,
-            locations,
-            aliases,
-            visibility_only,
-            scanned.truncated,
-            person_folders=person_folders,
-            overlays=overlays,
+        return resolve_scan(
+            scanned,
+            registry,
+            guard,
+            browse_guard,
+            set_assignment=self._set_assignment,
         )
-        for file_id, assignment in migrated.items():
-            self._set_assignment(registry, resolved, file_id, assignment)
-            resolved.aliases.pop(file_id, None)
-        return resolved
 
     def _inventory(
         self, registry: Registry, guard: PathGuard, browse_guard: PathGuard
@@ -606,79 +295,7 @@ class LibraryRegistry:
         return self._resolve(scanned, registry, guard, browse_guard)
 
     def _combine(self, scanned: ResolvedScan, registry: Registry) -> Library:
-        people: dict[str, LibraryPerson] = {}
-        unassigned: list[LibraryFile] = []
-        unlisted: list[LibraryFile] = []
-        for file, person_id in scanned.files.values():
-            overlay = scanned.overlays.get(person_id) if person_id is not None else None
-            file["origin"] = effective_origin(
-                file["id"],
-                scanned.locations[file["id"]],
-                registry.origins,
-                overlay,
-            )
-            file.pop("primary", None)
-            hidden = registry.is_hidden(file["id"])
-            if hidden:
-                unlisted.append(file)
-            edit = registry.people.get(person_id, {}) if person_id is not None else {}
-            if person_id is None or edit.get("removed"):
-                if not hidden:
-                    unassigned.append(file)
-                continue
-            if person_id not in people:
-                person = LibraryPerson(
-                    id=person_id,
-                    name=edit.get("name", scanned.names[person_id]),
-                    files=[],
-                )
-                if note := edit.get("note"):
-                    person["note"] = note
-                if relationship := edit.get("relationship"):
-                    person["relationship"] = relationship
-                first_tested = (
-                    edit["first_tested"]
-                    if "first_tested" in edit
-                    else (overlay.first_tested if overlay else "")
-                )
-                if first_tested:
-                    person["first_tested"] = first_tested
-                people[person_id] = person
-            if not hidden:
-                people[person_id]["files"].append(file)
-        for person_id, edit in registry.people.items():
-            if (
-                person_id in people
-                or not edit.get("created")
-                or edit.get("removed")
-                or not (name := edit.get("name", "").strip())
-            ):
-                continue
-            person = LibraryPerson(id=person_id, name=name, files=[])
-            if note := edit.get("note"):
-                person["note"] = note
-            if relationship := edit.get("relationship"):
-                person["relationship"] = relationship
-            if first_tested := edit.get("first_tested"):
-                person["first_tested"] = first_tested
-            people[person_id] = person
-        for person_id, person in people.items():
-            person["files"].sort(key=file_order)
-            apply_primary_marks(person, person_id, scanned, registry)
-        # Cover both registry edits and an inventory change under the same opaque token.
-        library = Library(
-            people=sorted(
-                people.values(), key=lambda p: (p["name"].casefold(), p["id"])
-            ),
-            unassigned=sorted(unassigned, key=file_order),
-            unlisted=sorted(unlisted, key=file_order),
-            truncated=scanned.truncated,
-            version="",
-        )
-        library["version"] = hashlib.sha256(
-            _encoded([_id(self.path), registry.revision, library, scanned.stamps])
-        ).hexdigest()
-        return library
+        return combine_library(self.path, scanned, registry)
 
     def _checked(
         self, version: str, scanned: ResolvedScan, registry: Registry
@@ -768,6 +385,8 @@ class LibraryRegistry:
                 ):
                     clear_synced_person_override(registry, person_id, "first_tested")
             self._write(registry)
+            if changes.get("removed"):
+                self._folder_index.evict(person_id)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def removable_outputs(
@@ -881,6 +500,7 @@ class LibraryRegistry:
                     registry.origins.pop(fid, None)
             registry.people.setdefault(person_id, {})["removed"] = True
             self._write(registry)
+            self._folder_index.evict(person_id)
             receipt: LibraryPersonRemoved = {
                 "version": self._combine(scanned, registry)["version"]
             }
@@ -950,8 +570,6 @@ class LibraryRegistry:
                 ):
                     registry.origins.pop(fid, None)
             self._write(registry)
-            if changes.get("removed"):
-                self._folder_index.evict(person_id)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_visibility(
@@ -1024,7 +642,7 @@ class LibraryRegistry:
             )
         with self.lock:
             registry = self._read()
-            request_id = hashlib.sha256(_encoded(data)).hexdigest()
+            request_id = hashlib.sha256(encoded_json(data)).hexdigest()
             if (
                 (saved := registry.registration)
                 and saved["request"] == request_id
@@ -1085,7 +703,7 @@ class LibraryRegistry:
             file = (
                 previous[0]
                 if previous and scanned.stamps[file_id] == stamp
-                else _selection_file(file_id, selection)
+                else selection_file(file_id, selection)
             )
             scanned.names[person_id] = name
             scanned.files[file_id] = (file, person_id)

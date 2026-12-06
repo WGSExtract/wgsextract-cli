@@ -96,7 +96,13 @@ def test_2191_is_cloud_offline_detects_offline_and_recall_attributes(
         is False
     )
 
-    with patch.object(Path, "lstat", return_value=_fake_stat(base, attrs=offline_attr)):
+    with (
+        patch("wgsextract_cli.core.paths.sys.platform", "win32"),
+        patch(
+            "wgsextract_cli.core.paths.os.stat",
+            return_value=_fake_stat(base, attrs=offline_attr),
+        ),
+    ):
         assert is_cloud_offline_path(sample) is True
     assert is_cloud_offline_path(tmp_path / "missing.png") is False
 

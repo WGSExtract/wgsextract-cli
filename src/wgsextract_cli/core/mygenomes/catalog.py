@@ -220,9 +220,7 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
     config_path = folder / GENOME_CONFIG_NAME
     config_online_only = is_cloud_offline_path(config_path)
     raw = {} if config_online_only else read_genome_config(config_path)
-    return entry_from_raw(
-        folder, entry_id, raw, config_online_only=config_online_only
-    )
+    return entry_from_raw(folder, entry_id, raw, config_online_only=config_online_only)
 
 
 def _default_kind(entry_id: str) -> Kind:

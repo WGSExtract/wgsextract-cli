@@ -7,8 +7,6 @@ import io
 import os
 import struct
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -17,7 +15,7 @@ import pytest
 from tests.server_helpers import TOKEN, Client, _serve
 from wgsextract_cli.core import artifact_facts
 from wgsextract_cli.core.alignment import cram_header
-from wgsextract_cli.core.config import get_config_path
+from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.mygenomes import facts as mygenomes_facts
 from wgsextract_cli.core.mygenomes import files as mygenomes_files
 from wgsextract_cli.server import library_scan
@@ -514,25 +512,32 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
         assert by_name["alice_aligned.bam"]["build"] == "hg38"
         assert by_name["genome_Carol_Smith_v5_Full_20240101.txt"]["vendor"] == "23andMe"
 
-        # 2. Simulate a TOCTOU symlink swap right after fingerprinting while the fd is open
+        # 2. Simulate a TOCTOU symlink swap while the verified stream is open
         if hasattr(os, "symlink"):
-            real_fingerprint = library_scan._fingerprint
+            real_facts = library_scan.file_facts_from_stream
             swapped = False
 
-            def _swap_after_fingerprint(stream: BinaryIO, info: os.stat_result) -> str:
+            def _swap_before_facts(
+                stream: BinaryIO,
+                name: str,
+                role: mygenomes_files.Role,
+                archive: bool = False,
+            ) -> dict[str, Any]:
                 nonlocal swapped
-                digest = real_fingerprint(stream, info)
                 if (
-                    not swapped
+                    name == "alice_calls.vcf"
+                    and not swapped
                     and in_scope_vcf.exists()
                     and not in_scope_vcf.is_symlink()
                 ):
                     in_scope_vcf.unlink()
                     os.symlink(outside / "secret.vcf", in_scope_vcf)
                     swapped = True
-                return digest
+                return real_facts(stream, name, role, archive=archive)
 
-            monkeypatch.setattr(library_scan, "_fingerprint", _swap_after_fingerprint)
+            monkeypatch.setattr(
+                library_scan, "file_facts_from_stream", _swap_before_facts
+            )
             status, swapped_result = client.request(
                 "POST", "/library/scan", {"root": root, "path": ""}
             )
@@ -544,8 +549,6 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
             swapped_by_name = {
                 f["name"]: f for p in swapped_result["proposals"] for f in p["files"]
             }
-            # On macOS/Windows the post-swap lstat skips the file; on Linux the
-            # open fd returns only the original in-scope hg38 facts.
             if "alice_calls.vcf" in swapped_by_name:
                 assert swapped_by_name["alice_calls.vcf"]["build"] == "hg38"
 
@@ -617,27 +620,24 @@ def test_raw_gzip_unterminated_fname_is_byte_bounded(
             b"rs4\t1\t4000\tCC\n"
         )
 
-    real_open = library_scan._open_file
+    real_facts = library_scan.file_facts_from_stream
     damaged_reads: list[int] = []
 
-    @contextmanager
-    def _counting_open(
-        directory: int | Path,
-        root: Path,
-        parts: tuple[str, ...],
-        info: os.stat_result,
-    ) -> Iterator[BinaryIO]:
-        with real_open(directory, root, parts, info) as stream:
-            if parts and parts[-1] == "damaged.raw.gz":
-                wrapped = _CountingStream(stream)
-                try:
-                    yield wrapped  # type: ignore[misc]
-                finally:
-                    damaged_reads.append(wrapped.bytes_read)
-            else:
-                yield stream
+    def _counting_facts(
+        stream: BinaryIO,
+        name: str,
+        role: mygenomes_files.Role,
+        archive: bool = False,
+    ) -> dict[str, Any]:
+        if name == "damaged.raw.gz":
+            wrapped = _CountingStream(stream)
+            try:
+                return real_facts(wrapped, name, role, archive=archive)  # type: ignore[arg-type]
+            finally:
+                damaged_reads.append(wrapped.bytes_read)
+        return real_facts(stream, name, role, archive=archive)
 
-    monkeypatch.setattr(library_scan, "_open_file", _counting_open)
+    monkeypatch.setattr(library_scan, "file_facts_from_stream", _counting_facts)
 
     with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
         root = _root_id(client, "intake")
@@ -674,9 +674,7 @@ def test_scan_excludes_reference_roots_and_templates_as_starting_directory(
     (intake / "reflib" / "downloads").mkdir(parents=True)
     _write_vcf(intake / "reflib" / "genomes" / "grch38_sites.vcf", sample="REFLIB")
 
-    monkeypatch.setattr(
-        library_scan, "_reference_roots", lambda: (configured_ref.resolve(),)
-    )
+    monkeypatch.setitem(settings, "reference_library", str(configured_ref.resolve()))
 
     with _serve(tmp_path, [managed], browse_roots=[intake, configured_ref]) as client:
         intake_root = _root_id(client, "intake")
