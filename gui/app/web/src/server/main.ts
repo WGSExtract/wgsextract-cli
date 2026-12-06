@@ -193,7 +193,7 @@ async function loadBundleRuntime(requestedSource: string, preload: boolean) {
                 resolvedBundleRoot,
                 processManager.runProcess,
                 readEffectiveNetworkMode,
-                () => readAllowRemovals(path.join(usersWorkspaceFor(resolvedBundleRoot), "config.toml")),
+                { readAllowRemovals: () => readAllowRemovals(path.join(usersWorkspaceFor(resolvedBundleRoot), "config.toml")) },
             )
             : undefined,
         dynamicActions: new Map(),

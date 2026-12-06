@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { JobServer } from "./job-server.js";
+import { withJobSubmission } from "./job-admission-gate.js";
 import { followJob, getJob, startJob } from "./job-server-client.js";
 import { nextLocalPath } from "./next-local-path.js";
 
@@ -61,11 +62,17 @@ function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): T
 }
 
 export async function checkNextTools(server: JobServer | undefined, diagnostics = false) {
-    const address = await server?.address().catch(() => undefined);
-    if (!address) return { status: "runtime_unavailable" } as const;
+    if (!server) return { status: "runtime_unavailable" } as const;
     const signal = AbortSignal.timeout(45_000);
     try {
-        const started = await startJob(address, address.clientJobIDs ? randomUUID() : null, "deps/list", { network: "off" });
+        const submitted = await withJobSubmission(server, async () => {
+            const address = await server.address().catch(() => undefined);
+            if (!address) return undefined;
+            const started = await startJob(address, address.clientJobIDs ? randomUUID() : null, "deps/list", { network: "off" });
+            return { address, started };
+        }, { signal });
+        if (!submitted) return { status: "runtime_unavailable" } as const;
+        const { address, started } = submitted;
         if (started.kind !== "accepted") return { status: "check_rejected" } as const;
         await followJob(address, started.job.id, () => {}, signal);
         const job = await getJob(address, started.job.id, signal);

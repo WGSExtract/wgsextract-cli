@@ -263,7 +263,7 @@ setInterval(() => {}, 60_000);
     bundleRoot,
     manager.runProcess,
     async () => "off",
-    () => readAllowRemovals(configPath),
+    { readAllowRemovals: () => readAllowRemovals(configPath) },
   );
   const defaultAddress = await jobServer.address();
   assert.ok(defaultAddress);
@@ -272,7 +272,7 @@ setInterval(() => {}, 60_000);
   assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
 
   // Stop, enable in config.toml, start again: passes --allow-destructive and reports destructiveAllowed: true.
-  jobServer.stop();
+  await jobServer.stop();
   await writeFile(configPath, "[server]\nallow_removals = true\n");
   const optedInAddress = await jobServer.address();
   assert.ok(optedInAddress);
@@ -283,7 +283,7 @@ setInterval(() => {}, 60_000);
   assert.equal(optedInArgv.includes("--network"), true);
 
   // Stop, disable again: returns to no --allow-destructive.
-  jobServer.stop();
+  await jobServer.stop();
   await writeFile(configPath, "[server]\nallow_removals = false\n");
   const disabledAgain = await jobServer.address();
   assert.ok(disabledAgain);

@@ -68,6 +68,7 @@ export type StartJobResult =
 const submissionTimeoutMs = 15_000;
 const jobPollIntervalMs = 500;
 const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+const terminalJobStatuses = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 // Explicit agent: do not inherit an environment proxy, or hold idle CLI connection slots.
 const bridgeAgent = new Agent({ keepAlive: false });
 
@@ -226,6 +227,22 @@ export async function jobServerVersion(address: JobServerAddress, signal?: Abort
     const body = await response.json().catch(() => undefined) as LooseRecord | undefined;
     const version = typeof body?.version === "string" ? body.version.trim() : "";
     return version || undefined;
+}
+
+/** True when any listed job is not in a terminal status. Throws if job state cannot be read. */
+export async function hasActiveJobs(address: JobServerAddress, signal?: AbortSignal): Promise<boolean> {
+    const response = await request(address, "GET", "/jobs", undefined, signal);
+    if (!response.ok) {
+        throw new Error(`Listing jobs: HTTP ${response.status}`);
+    }
+    const body = await response.json() as unknown;
+    if (!body || typeof body !== "object" || !("jobs" in body) || !Array.isArray(body.jobs)) {
+        throw new Error("Invalid jobs listing response.");
+    }
+    return body.jobs.some((job: unknown) => {
+        if (!job || typeof job !== "object" || !("status" in job) || typeof job.status !== "string") return true;
+        return !terminalJobStatuses.has(job.status);
+    });
 }
 
 function request(address: JobServerAddress, method: string, path: string, body?: LooseRecord, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
