@@ -92,8 +92,8 @@ export async function serveJobServerBridge(
     if (libraryRemovableOutputs.test(url.pathname) && url.search) {
         throw new HttpError(400, "Removable outputs preview does not accept query parameters.", "usage");
     }
-    if (alternateOutput.test(url.pathname) && url.search && url.search !== "?check=1") {
-        throw new HttpError(400, "Alternate output only accepts the preflight flag.", "usage");
+    if (alternateOutput.test(url.pathname) && url.search && url.search !== "?check=1" && url.search !== "?allow_online_only=1") {
+        throw new HttpError(400, "Alternate output only accepts the preflight or online-only flag.", "usage");
     }
 
     const photoRoute = libraryPersonPhoto.test(url.pathname);

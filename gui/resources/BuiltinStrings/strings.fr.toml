@@ -696,6 +696,7 @@
 "next.access.viewer.problems.trackChanged" = "Ce fichier a changé depuis la fin du travail. Vérifiez plutôt le fichier actuel dans la bibliothèque."  # i18n-source-hash:ea2b6d1e
 "next.access.viewer.problems.trackDenied" = "Le fichier ou son index est en dehors des dossiers autorisés. Vérifiez les dossiers autorisés dans Paramètres."  # i18n-source-hash:80a6c441
 "next.access.viewer.problems.trackMissing" = "Ce fichier a été déplacé, supprimé ou n'est plus répertorié. Trouvez le fichier et ajoutez-le à nouveau à la bibliothèque."  # i18n-source-hash:ddb42afb
+"next.access.viewer.problems.trackOnlineOnly" = "Ce fichier est disponible en ligne uniquement. Rendez-le d’abord disponible sur cet appareil ou confirmez son téléchargement pour l’ouvrir ici."  # i18n-source-hash:3aa91d2e
 "next.access.viewer.problems.trackUnavailable" = "Cette piste n'est pas encore prête à s'ouvrir."  # i18n-source-hash:7426e097
 "next.access.viewer.problems.unsupportedFile" = "Le visualisateur lit les fichiers BAM, CRAM et BGZF compressés VCF. Utilisez une copie indexée dans l'un de ces formats."  # i18n-source-hash:106dd975
 "next.access.viewer.read" = "La bande colorée du haut représente la séquence de référence, avec une couleur par base. Pour un BAM ou un CRAM, le graphique de profondeur indique combien de lectures couvrent chaque position. Chaque barre grise en dessous représente une lecture. Une base colorée dans une lecture diffère de la référence. Un VCF présente des appels de variants, pas des lectures."  # i18n-source-hash:af094ffb
@@ -3851,6 +3852,7 @@
 "next.shell.dnaTest" = "Fichiers de test ADN"  # i18n-source-hash:2033cd51
 "next.shell.doWithGenome" = "Faire avec ce génome"  # i18n-source-hash:de58a12f
 "next.shell.done" = "Fait"  # i18n-source-hash:e9b450d1
+"next.shell.downloadAndContinue" = "Télécharger et continuer"  # i18n-source-hash:9dc41099
 "next.shell.downloadSize" = "Taille de téléchargement indiquée: %{size}"  # i18n-source-hash:2667c2f1
 "next.shell.downloadSizeUnknown" = "Télécharger la taille inconnue"  # i18n-source-hash:b3e82db2
 "next.shell.downloading" = "Téléchargement de %{name}"  # i18n-source-hash:929dfd0b
@@ -3901,6 +3903,7 @@
 "next.shell.loading" = "Chargement de la bibliothèque..."  # i18n-source-hash:78df555a
 "next.shell.local" = "Cet ordinateur"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Fait à partir de ces fichiers"  # i18n-source-hash:16c51db8
+"next.shell.makeAvailableFirst" = "Rendez d’abord %{name} disponible sur cet appareil."  # i18n-source-hash:30a8c43c
 "next.shell.makeDna" = "Faire des fichiers d'essai ADN"  # i18n-source-hash:468a4a46
 "next.shell.maternal" = "Maternelle"  # i18n-source-hash:3cc17950
 "next.shell.menu" = "Menu"  # i18n-ignore
@@ -3928,6 +3931,9 @@
 "next.shell.notMeasured" = "Non mesurée"  # i18n-source-hash:6e95bdc3
 "next.shell.note" = "Remarque"  # i18n-source-hash:2c924e30
 "next.shell.onComputer" = "Sur cet ordinateur"  # i18n-source-hash:bd141f51
+"next.shell.onlineOnly" = "En ligne uniquement"  # i18n-source-hash:f79cb9ff
+"next.shell.onlineOnlyDownloadBody" = "Rendez d’abord %{name} disponible sur cet appareil, ou continuez pour laisser votre stockage cloud le télécharger maintenant."  # i18n-source-hash:2284ff8e
+"next.shell.onlineOnlyDownloadTitle" = "Télécharger le fichier en ligne uniquement ?"  # i18n-source-hash:fbd10a6d
 "next.shell.openNamedPerson" = "Ouvrir %{name}"  # i18n-source-hash:078dbbb3
 "next.shell.openPerson" = "Personne ouverte"  # i18n-source-hash:f6638b5c
 "next.shell.pairDetected" = "R1 et R2"  # i18n-source-hash:20814467
@@ -5625,6 +5631,7 @@
 "viewer.trackInvalid" = "Impossible de lire %{file}. Vérifiez les intervalles BED/bedGraph et les valeurs numériques, ou reconstruisez l’index avec le préréglage BED (tabix -p bed ; ajoutez -C pour CSI). Pour bigWig, vérifiez que le fichier est valide et complet."  # i18n-source-hash:9dd0905b
 "viewer.trackLimit" = "Trop de pistes supplémentaires. Retirez des chemins pour conserver au maximum 16 pistes, puis rouvrez le fichier de bibliothèque."  # i18n-source-hash:19dd986f
 "viewer.trackMissing" = "Fichier supplémentaire %{file} introuvable. Vérifiez son chemin complet et son orthographe dans le champ des pistes facultatives."  # i18n-source-hash:7371ae1f
+"viewer.trackOnlineOnly" = "Ce fichier, son index ou la référence correspondante est disponible en ligne uniquement. Rendez-le d’abord disponible sur cet appareil, puis rouvrez-le."  # i18n-source-hash:9d10410d
 "viewer.trackTooLarge" = "%{file} dépasse la limite des pistes texte sans index (32 MiB). Utilisez bgzip avec un index tabix adjacent ou convertissez la couverture en bigWig."  # i18n-source-hash:fa3f9349
 "viewer.trackUnsupported" = "Fichier supplémentaire %{file} non pris en charge. Utilisez BED (.bed), bedGraph (.bedgraph) ou bigWig (.bw/.bigwig). BGZF BED/bedGraph (.gz) exige aussi un index .tbi ou .csi adjacent."  # i18n-source-hash:2278fc46
 "viewer.tracks" = "Lectures, variants et leurs index"  # i18n-source-hash:c369f330

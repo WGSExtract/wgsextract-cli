@@ -27,6 +27,7 @@ from wgsextract_cli.core.mygenomes.files import (
     is_index,
 )
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 # VCFs that hold only part of the calls: not the entry's main VCF.
@@ -39,6 +40,8 @@ def catalog_file(
     """A file as catalogued now: its role, origin, size and quick facts."""
     if not path.is_file():
         raise WGSExtractError(f"Not a file: {path}")
+    if is_cloud_offline_path(path):
+        raise UsageError(online_only_message(path))
     if is_index(path):
         raise UsageError(f"{path.name} is an index; add the file it indexes instead.")
     found, archive = classify(path)

@@ -189,6 +189,11 @@ export class JobRequestError extends Error {
   }
 }
 
+export function onlineOnlyName(message: string | undefined, fallback: string) {
+  const match = message && /^Make (.+) available on this device first\.?$/.exec(message.trim());
+  return match?.[1] || fallback;
+}
+
 export function jobMayHaveStarted(error: unknown) {
   if (!(error instanceof JobRequestError)) return true;
   if (error.code === "job_id_in_use") return true;
@@ -306,12 +311,17 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       });
       return desktopJson<{ removed: string[] }>(await checked(response));
     },
-    async rerun(id: string, resume: boolean, approval?: string, review = false): Promise<Job> {
+    async rerun(id: string, resume: boolean, approval?: string, review = false, allowOnlineOnly = false): Promise<Job> {
       const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
-        body: JSON.stringify({ resume, approval, ...(review ? { review } : {}) }),
+        body: JSON.stringify({
+          resume,
+          approval,
+          ...(review ? { review } : {}),
+          ...(allowOnlineOnly ? { allowOnlineOnly: true } : {}),
+        }),
       });
       return desktopJson<Job>(await checked(response));
     },

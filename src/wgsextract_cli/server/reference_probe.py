@@ -1,9 +1,11 @@
 """Bounded local FASTA metadata for preflight; never follow header URIs."""
 
+import stat
 from itertools import islice
 from pathlib import Path
 
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
     is_fasta_path,
@@ -116,10 +118,12 @@ def _reference_metadata(
 
 def _inspectable(path: Path, guard: PathGuard) -> bool:
     try:
+        info = path.stat()
         return (
             guard.allows(path)
-            and path.is_file()
-            and path.stat().st_size <= _MAX_REFERENCE_METADATA
+            and stat.S_ISREG(info.st_mode)
+            and not is_cloud_offline(info)
+            and info.st_size <= _MAX_REFERENCE_METADATA
         )
     except OSError:
         return False

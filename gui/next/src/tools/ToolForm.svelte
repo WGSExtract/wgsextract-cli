@@ -20,28 +20,19 @@
     type Description,
     type Estimate,
   } from "./api.ts";
-  import { maternalTool, yDnaEligibility } from "../sample-sex.ts";
+  import { yDnaEligibility } from "../sample-sex.ts";
   import { compatibleFile, libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
-  import {
-    recipeErrors,
-    recipeFor,
-    regionErrors,
-    resolveRows,
-    scoresOp,
-    trioErrors,
-    type PresentedField,
-    type RegionMode,
-  } from "./recipes.ts";
+  import { fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+  import { recipeFor, resolveRows, scoresOp, type PresentedField, type RegionMode } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
   import RecipeRegion from "./RecipeRegion.svelte";
   import ReferenceReadiness from "./ReferenceReadiness.svelte";
   import MultiSources from "./MultiSources.svelte";
   import LibraryPedigree from "./LibraryPedigree.svelte";
-  import { isVariantInput, linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
+  import { linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
   import { libraryPedigree } from "./pedigree.ts";
   import ToolRunStrip from "./ToolRunStrip.svelte";
   import type { JobsApi } from "../jobs/api.ts";
@@ -49,10 +40,9 @@
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
   import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
-  import { message as messageText } from "../locale.ts";
-  import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
-  import { forceOffline, nonLocalFields, preflightFailure } from "./offline-preflight.ts";
+  import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
+  import { onlineOnlyInputs, preflightFailure, prepareToolState, type prepareToolCheck } from "./offline-preflight.ts";
 
   let {
     op,
@@ -108,6 +98,8 @@
   let preflightError = $state<ApiError>();
   let selectedMode = $state("");
   let paired = $state(false);
+  let onlineNotices = $state<{ confirmOrRun: (action: () => void) => void }>();
+  let confirmedOnlineKey = $state("");
   const controller = new AbortController();
   const recipe = $derived(recipeFor(op, slug));
   const mode = $derived(operation && recipeMode(op, operation.params));
@@ -240,7 +232,44 @@
     op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
-  const validation = $derived(operation && prepareCheck(operation));
+  const toolState = $derived(
+    prepareToolState({
+      details: operation,
+      drafts,
+      inactive,
+      op,
+      slug,
+      requirePair: Boolean(requirePair),
+      regionChooser,
+      regionGene,
+      panelScopeName: panelScope?.name,
+      regionMode,
+      regionValue,
+      trioCount: trio.length,
+      modeOptions: mode?.options,
+      modeValue,
+      hasMate: Boolean(mate),
+      paired,
+      repair,
+      multi,
+      multiSelected,
+      pedigreeRecords: familyOption && useLibraryPed ? family.map(({ record }) => record) : undefined,
+      sourcePerson: source?.person,
+    })
+  );
+  const onlineOnlyFiles = $derived(
+    onlineOnlyInputs({
+      schema: operation?.params,
+      values: toolState.values,
+      library,
+      multi: multiSelected,
+      diagnostics: plan?.diagnostics,
+    })
+  );
+  const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
+  const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
+  const allowOnline = $derived(Boolean(onlineOnlyKey) && !onlineOnlyNeedsConfirm);
+  const validation = $derived(toolState.validation);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -405,11 +434,6 @@
     invalidateCheck();
   }
 
-  function chooseMode(value: string) {
-    selectedMode = value;
-    invalidateCheck();
-  }
-
   function editRegion(value: string) {
     if (regionMode === "chromosomes") {
       chromosomeDraft = value;
@@ -420,96 +444,26 @@
     }
   }
 
-  function activeDrafts() {
-    const values = Object.fromEntries(Object.entries(drafts).filter(([name]) => !inactive.includes(name)));
-    if (mate && !paired) delete values.r2;
-    for (const { value } of mode?.options ?? []) if (value !== modeValue) delete values[value];
-    if (multi) {
-      const paths = multiSelected.map(({ path }) => path);
-      if (multi.primary) values[multi.primary] = paths.shift() ?? "";
-      values[multi.field] = paths.join("\n");
-    }
-    if (familyOption && useLibraryPed) {
-      delete values.ped;
-      values.pedigree_records = family.map(({ record }) => record).join("\n");
-    }
-    if (!regionChooser) return values;
-    delete values.region;
-    if (regionGene) delete values.gene;
-    if (panelScope) delete values.bed;
-    if (regionMode === "bed") values.bed = drafts.bed ?? "";
-    else if (regionMode === "gene") values.gene = drafts.gene ?? "";
-    else if (regionMode !== "whole") values.region = regionValue ?? "";
-    return values;
-  }
-
-  function prepareCheck(details: Description) {
-    const values = activeDrafts();
-    const validated = collectParams(details.params, values);
-    forceOffline(op, details.params, validated.params);
-    if (requirePair) validated.params.require_pair = true;
-    const problems = {
-      ...validated.errors,
-      ...nonLocalFields(details.params, validated.params),
-      ...recipeErrors(op, slug, details.params, values),
-      ...(regionChooser ? regionErrors(regionMode, values) : {}),
-      ...(trio.length === 3 ? trioErrors(values) : {}),
-    };
-    if (modeValue && !values[modeValue]) problems[modeValue] = messageText("next.recipe.chooseScore");
-    if (mate && paired && !values.r2) problems.r2 = messageText("next.recipe.chooseMate");
-    if (
-      values.pgs_ids &&
-      !validPgsIds(
-        String(values.pgs_ids)
-          .split(/\r?\n/)
-          .filter((line) => line.trim())
-      )
-    )
-      problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
-    if ((op === "vcf/bgzf" || op === "vcf/sort") && repair && values.new_copy !== true && !validated.params.output) {
-      problems.output = formText.chooseANewOutputFileFor;
-    }
-    const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
-    if (multi && multiSelected.length < multi.minimum && !jointVcf) {
-      if (multi.primary) delete problems[multi.primary];
-      problems[multi.field] =
-        op === "qc/relate"
-          ? formText.selectAtLeastTwoSamplesOr
-          : multi.minimum === 1
-            ? formText.selectAtLeastOneFileOr
-            : formText.selectAtLeastTwoFiles;
-    }
-    if (
-      op === "analyze/comprehensive" &&
-      multi &&
-      source?.person &&
-      multiSelected.some((entry) => entry.person && entry.person.id !== source.person)
-    ) {
-      problems[multi.field] = formText.chooseVariantCallsFromTheSame;
-    }
-    return {
-      params: validated.params,
-      problems,
-      entered: Object.values(values).some((value) => typeof value === "boolean" || Boolean(value.trim())),
-    };
-  }
-
   $effect(() => {
     const candidate = validation;
-    if (!candidate?.entered || Object.keys(candidate.problems).length || blocked) return;
+    if (!candidate?.entered || Object.keys(candidate.problems).length || blocked || onlineOnlyNeedsConfirm) return;
     checkTimer = setTimeout(() => {
       if (!busy && !job && !controller.signal.aborted) void checkInputs(candidate, false);
     }, 400);
     return () => clearTimeout(checkTimer);
   });
 
-  async function preflight(event: SubmitEvent) {
+  function preflight(event: SubmitEvent) {
     event.preventDefault();
     if (!validation || busy || blocked) return;
-    await checkInputs(validation, true);
+    if (Object.keys(validation.problems).length) {
+      void checkInputs(validation, true);
+      return;
+    }
+    onlineNotices?.confirmOrRun(() => void tick().then(() => validation && void checkInputs(validation, true)));
   }
 
-  async function checkInputs(candidate: ReturnType<typeof prepareCheck>, manual: boolean) {
+  async function checkInputs(candidate: ReturnType<typeof prepareToolCheck>, manual: boolean) {
     cancelCheck();
     errors = candidate.problems;
     plan = undefined;
@@ -567,7 +521,7 @@
     phase = "starting";
     canReplay = false;
     try {
-      submitted((await launch(pendingParams, pending)).id, pendingParams.dry_run === true);
+      submitted((await launch(pendingParams, pending, allowOnline)).id, pendingParams.dry_run === true);
     } catch {
       await recover();
     } finally {
@@ -577,12 +531,16 @@
 
   async function run(dryRun = false) {
     if (!checked || busy || checking || blocked || job) return;
+    if (onlineOnlyNeedsConfirm) {
+      onlineNotices?.confirmOrRun(() => void run(dryRun));
+      return;
+    }
     const id = newJobId();
     const params = dryRun ? { ...checked, dry_run: true } : checked;
     phase = "starting";
     message = "";
     try {
-      submitted((await launch(params, id)).id, params.dry_run === true);
+      submitted((await launch(params, id, allowOnline)).id, params.dry_run === true);
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         preflightError = error;
@@ -769,7 +727,7 @@
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
     {#if op === "microarray" && source?.file.coverage}
-      <p class="source-note">{messageText("next.coverage.markerCaveat")}</p>
+      <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
     {#if operation.destructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
@@ -794,7 +752,15 @@
       <section class="sheet sheet-pad sheet-rows settings" aria-label={recipe?.title ?? formText.recipeOptions}>
         {#if recipe?.title}<h3>{recipe.title}</h3>{/if}
         {#if mode && modeValue}
-          <ModeChooser {...mode} value={modeValue} change={chooseMode} disabled={inputsLocked} />
+          <ModeChooser
+            {...mode}
+            value={modeValue}
+            change={(value: string) => {
+              selectedMode = value;
+              invalidateCheck();
+            }}
+            disabled={inputsLocked}
+          />
         {/if}
         {#each essentials as field (field.name)}
           {#if field.name === "region" && regionChooser}
@@ -833,19 +799,16 @@
       </details>
     {/if}
     <div bind:this={preflightPanel} tabindex="-1">
-      {#if blocked}
-        <aside class="notice" role="status">
-          <div>
-            <strong>{formText.yDnaAnalysisIsUnavailable}</strong>
-            <p>{blocked}</p>
-          </div>
-          <a class="ui-button" data-size="small" href={maternalTool(ySource?.person, ySource?.file.id)}>
-            {formText.useMtdnaInstead}
-          </a>
-        </aside>
-      {:else if eligibility.warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
-        <p role="status">{eligibility.warning}</p>
-      {/if}
+      <ToolPreflightNotices
+        bind:this={onlineNotices}
+        {blocked}
+        warning={eligibility.warning}
+        {plan}
+        yPerson={ySource?.person}
+        yFileId={ySource?.file.id}
+        onlineFiles={onlineOnlyFiles}
+        bind:confirmedKey={confirmedOnlineKey}
+      />
       <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
     </div>
     <section class="sticky-actions actionbar" aria-label={formText.toolActions}>

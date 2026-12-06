@@ -17,13 +17,18 @@ from wgsextract_cli.core.artifact_facts import (
     assembly_of,
     header_lengths,
     header_samples,
+    index_paths,
     index_state,
     read_header,
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.builds import build_from_path
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.paths import file_generation
+from wgsextract_cli.core.paths import (
+    file_generation,
+    is_cloud_offline_path,
+    online_only_message,
+)
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
@@ -599,6 +604,22 @@ def _index_diagnostics(
         )
     )
     needed |= kind == "bcf" and name == "vep/run" and bool(values.get("region"))
+    offline_indexes = [
+        Path(candidate)
+        for candidate in index_paths(path, kind)
+        if is_cloud_offline_path(candidate)
+    ]
+    if offline_indexes:
+        return [
+            diagnostic(
+                "input_online_only",
+                field,
+                online_only_message(index),
+                severity="warning",
+                path=index,
+            )
+            for index in offline_indexes
+        ]
     try:
         index = index_state(path, kind, header, max_bytes=_MAX_INDEX_BYTES)
     except IndexProbeLimit:
@@ -733,6 +754,24 @@ def _reference_diagnostics(
                 )
             )
         return rows
+    offline_sidecars = [
+        item
+        for item in fasta_sidecars(reference)
+        if guard.allows(item) and is_cloud_offline_path(item)
+    ]
+    if offline_sidecars:
+        rows.extend(
+            diagnostic(
+                "input_online_only",
+                field,
+                online_only_message(item),
+                severity="warning",
+                path=item,
+            )
+            for item in offline_sidecars
+        )
+        if not reference_lengths:
+            return rows
     missing = [
         item.name
         for item in fasta_sidecars(reference)

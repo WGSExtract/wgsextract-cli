@@ -37,6 +37,7 @@ from wgsextract_cli.core.mygenomes.files import (
     is_index,
 )
 from wgsextract_cli.core.mygenomes.naming import aliases, id_tokens, stem, tester_name
+from wgsextract_cli.core.paths import is_cloud_offline
 
 PLAN_SCHEMA = "wgsextract.mygenomes-plan/1"
 
@@ -53,6 +54,7 @@ class Found:
     facts: dict[str, Any]
     size: int
     catalogued_in: str = ""
+    online_only: bool = False
 
     @property
     def _samples(self) -> list[str]:
@@ -82,6 +84,8 @@ class Found:
         }
         if self.archive:
             shown["archive"] = True
+        if self.online_only:
+            shown["online_only"] = True
         if self.facts:
             shown["stats"] = self.facts
         if self.catalogued_in:
@@ -145,9 +149,10 @@ def _found(path: Path, library: Path, catalogued: dict[str, str]) -> Found | Non
     if is_hidden(path) or is_index(path) or path.name in BOOKKEEPING:
         return None
     try:
-        size = path.stat().st_size
+        info = path.stat()
     except OSError:
         return None
+    online_only = is_cloud_offline(info)
     role, archive = classify(path)
     origin: Origin = "generated" if generated_origin(path, library) else "lab"
     return Found(
@@ -156,9 +161,10 @@ def _found(path: Path, library: Path, catalogued: dict[str, str]) -> Found | Non
         origin,
         archive,
         id_tokens(path.name),
-        file_facts(path, role, archive),
-        size,
+        {} if online_only else file_facts(path, role, archive),
+        info.st_size,
         catalogued.get(path_key(path), ""),
+        online_only=online_only,
     )
 
 

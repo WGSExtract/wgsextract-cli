@@ -1,0 +1,67 @@
+<script lang="ts">
+  import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
+  import { formatList } from "../locale.ts";
+  import { maternalTool } from "../sample-sex.ts";
+  import { text } from "../strings.ts";
+  import type { Estimate } from "./api.ts";
+  import { formText } from "./form-text.ts";
+  import type { OnlineOnlyTarget } from "./offline-preflight.ts";
+
+  let {
+    blocked,
+    warning,
+    plan,
+    yPerson,
+    yFileId,
+    onlineFiles,
+    confirmedKey = $bindable(""),
+  }: {
+    blocked?: string;
+    warning?: string;
+    plan?: Estimate;
+    yPerson?: string;
+    yFileId?: string;
+    onlineFiles: readonly OnlineOnlyTarget[];
+    confirmedKey?: string;
+  } = $props();
+
+  let dialog = $state<HTMLDialogElement>();
+  let pending: (() => void) | undefined;
+  const key = $derived(onlineFiles.map(({ id }) => id).join(","));
+  const needsConfirm = $derived(onlineFiles.length > 0 && confirmedKey !== key);
+  const names = $derived(formatList(onlineFiles.map(({ name }) => name)));
+
+  export function confirmOrRun(action: () => void) {
+    if (!needsConfirm) {
+      action();
+      return;
+    }
+    pending = action;
+    dialog?.showModal();
+  }
+
+  function proceed() {
+    confirmedKey = key;
+    const action = pending;
+    pending = undefined;
+    action?.();
+  }
+</script>
+
+{#if blocked}
+  <aside class="notice" role="status">
+    <div>
+      <strong>{formText.yDnaAnalysisIsUnavailable}</strong>
+      <p>{blocked}</p>
+    </div>
+    <a class="ui-button" data-size="small" href={maternalTool(yPerson, yFileId)}>
+      {formText.useMtdnaInstead}
+    </a>
+  </aside>
+{:else if warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
+  <p role="status">{warning}</p>
+{/if}
+{#if needsConfirm}<p role="status">{text.makeAvailableFirst(names)}</p>{/if}
+{#if onlineFiles.length}
+  <OnlineOnlyDialog bind:dialog name={names} confirm={proceed} />
+{/if}

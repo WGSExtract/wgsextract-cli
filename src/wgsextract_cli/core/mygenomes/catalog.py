@@ -27,7 +27,8 @@ from wgsextract_cli.core.genome_library import (
     write_genome_config,
 )
 from wgsextract_cli.core.mygenomes.files import ROLES, Origin, Role
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 Kind = Literal["genome", "microarray"]
 KINDS: tuple[Kind, ...] = ("genome", "microarray")
@@ -120,6 +121,7 @@ class Entry:
     files: list[CatalogFile] = field(default_factory=list)
     excluded: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    config_online_only: bool = False
 
     @property
     def config_path(self) -> Path:
@@ -166,13 +168,21 @@ class Entry:
         return document
 
     def save(self) -> None:
+        if self.config_online_only or is_cloud_offline_path(self.config_path):
+            raise UsageError(online_only_message(self.config_path))
         document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
         write_genome_config(self.config_path, document)
         self.raw = document
 
 
-def entry_from_raw(folder: Path, entry_id: str, raw: dict[str, Any]) -> Entry:
+def entry_from_raw(
+    folder: Path,
+    entry_id: str,
+    raw: dict[str, Any],
+    *,
+    config_online_only: bool = False,
+) -> Entry:
     """Build an ``Entry`` from an already-parsed ``genome-config.toml`` mapping."""
     found = raw.get("entry")
     table: dict[str, Any] = found if isinstance(found, dict) else {}
@@ -200,14 +210,19 @@ def entry_from_raw(folder: Path, entry_id: str, raw: dict[str, Any]) -> Entry:
         files=files,
         excluded=[str(p) for p in excluded] if isinstance(excluded, list) else [],
         raw=raw,
+        config_online_only=config_online_only,
     )
 
 
 def load_entry(folder: Path, entry_id: str) -> Entry:
     """The entry in ``folder``; a folder without a catalog yet (an older
     --genome folder) is an entry named after the folder."""
-    raw = read_genome_config(folder / GENOME_CONFIG_NAME)
-    return entry_from_raw(folder, entry_id, raw)
+    config_path = folder / GENOME_CONFIG_NAME
+    config_online_only = is_cloud_offline_path(config_path)
+    raw = {} if config_online_only else read_genome_config(config_path)
+    return entry_from_raw(
+        folder, entry_id, raw, config_online_only=config_online_only
+    )
 
 
 def _default_kind(entry_id: str) -> Kind:

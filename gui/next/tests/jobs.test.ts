@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
+import {
+  decodeEvent,
+  fraction,
+  groupJobs,
+  jobMayHaveStarted,
+  JobRequestError,
+  onlineOnlyName,
+  type Job,
+} from "../src/jobs/api.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
@@ -250,4 +258,11 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(offlineRefHref("ref/index"), "#references/genomes");
   assert.equal(offlineRefHref("vep/run"), "#references/data");
   assert.equal(offlineRefHref("microarray"), "#references/data");
+});
+
+test("#2223: onlineOnlyName extracts filename from server message and falls back cleanly", () => {
+  assert.equal(onlineOnlyName("Make cloud.bam available on this device first.", "fallback"), "cloud.bam");
+  assert.equal(onlineOnlyName("Make a.bam, a.bam.bai available on this device first.", "fallback"), "a.bam, a.bam.bai");
+  assert.equal(onlineOnlyName("Unexpected error", "fallback"), "fallback");
+  assert.equal(onlineOnlyName(undefined, "fallback"), "fallback");
 });

@@ -12,6 +12,7 @@ import { pickSavePath } from "../path-picker.js";
 import { requireLocalDesktopRequest } from "../request-guard.js";
 import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
+import { sameViewerOutput } from "../viewer-scope.js";
 import type { RequestHandlerContext } from "./context.js";
 import { openPersonPhoto, sendOpenedPersonPhoto } from "./job-server.js";
 import { checkFile, receiptFor, type FileRecord } from "./next-job-results.js";
@@ -25,7 +26,11 @@ const personPhotoPattern = /^\/api\/next\/people\/([a-f0-9]{32}|[a-f0-9]{64})\/p
 const grantLifetime = 3600;
 const cookieName = "wgse_file";
 type LibraryEntry = { id: string; name: string; location?: string; size_bytes?: number; status?: string };
-type LibrarySnapshot = { people: { removed?: boolean; files: LibraryEntry[] }[]; unassigned: LibraryEntry[] };
+type LibrarySnapshot = {
+    people: { removed?: boolean; files: LibraryEntry[] }[];
+    unassigned: LibraryEntry[];
+    unlisted?: LibraryEntry[];
+};
 
 export function isNextFilesPath(pathname: string) {
     return pathname.startsWith(prefix) || pathname === "/api/next/library" || personPhotoPattern.test(pathname);
@@ -83,7 +88,31 @@ async function libraryEntry(id: string, address: JobServerAddress, signal: Abort
         people.filter(({ removed }) => !removed).flatMap(({ files }) => files).find((file) => file.id === id);
     if (!found?.location || found.status === "being_made" ||
         createHash("sha256").update(found.location).digest("hex") !== id) return;
+    if (found.status === "online_only") {
+        throw new HttpError(409, `Make ${path.basename(found.location)} available on this device first.`);
+    }
     return { path: found.location, ...(found.size_bytes === undefined ? {} : { size_bytes: found.size_bytes }) };
+}
+
+async function isOnlineOnlyLibraryFile(resolved: string, address: JobServerAddress, signal: AbortSignal) {
+    let snapshot: LibrarySnapshot;
+    try {
+        snapshot = await readJobServerJSON<LibrarySnapshot>(address, "/v1/library?include_unlisted=1", signal);
+    } catch {
+        return false;
+    }
+    const known = [
+        ...(snapshot.people ?? []).flatMap(({ files }) => files),
+        ...(snapshot.unassigned ?? []),
+        ...(snapshot.unlisted ?? []),
+    ];
+    for (const candidate of known) {
+        if (candidate.status === "online_only" && candidate.location &&
+            await sameViewerOutput(candidate.location, resolved)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 async function jobOutput(id: string, receipt: string, context: RequestHandlerContext, address: JobServerAddress, signal: AbortSignal) {
@@ -184,11 +213,18 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
             if (checked.state === "changed") throw new HttpError(409, "The file changed. Refresh and try again.");
             if (checked.state === "denied") throw new HttpError(403, "This file is not available in the allowed folders.");
             if (checked.state !== "available") throw new HttpError(404, "This saved file is no longer available.");
+            if (!libraryId && await isOnlineOnlyLibraryFile(checked.resolved, address, signal)) {
+                throw new HttpError(409, `Make ${path.basename(checked.resolved)} available on this device first.`);
+            }
             if (save) {
                 const destination = await choose(path.basename(file.path));
                 if (!destination) return json(response, { cancelled: true });
                 ensureCurrentJobServer();
-                if ((await checkFile(file, roots)).state !== "available") throw new HttpError(409, "The saved file changed.");
+                const rechecked = await checkFile(file, roots);
+                if (rechecked.state !== "available") throw new HttpError(409, "The saved file changed.");
+                if (await isOnlineOnlyLibraryFile(rechecked.resolved, address, signal)) {
+                    throw new HttpError(409, `Make ${path.basename(rechecked.resolved)} available on this device first.`);
+                }
                 const handle = await openCheckedArtifact(checked.resolved, checked.identity);
                 const source = handle.createReadStream();
                 try {

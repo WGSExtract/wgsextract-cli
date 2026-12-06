@@ -4,6 +4,7 @@ and the one-row summary of an entry shown in the library table."""
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,7 @@ from wgsextract_cli.core.mygenomes.files import (
     is_index,
 )
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
+from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
 from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
 
@@ -83,10 +85,11 @@ class FileView:
     exists: bool
     in_folder: bool
     indexes: list[Path]
+    online_only: bool = False
 
     def to_json(self) -> dict[str, Any]:
         f = self.file
-        return {
+        shown: dict[str, Any] = {
             "path": str(f.path),
             "name": f.path.name,
             "role": f.role,
@@ -99,6 +102,9 @@ class FileView:
             "indexes": [str(p) for p in self.indexes],
             "stats": f.stats,
         }
+        if self.online_only:
+            shown["online_only"] = True
+        return shown
 
 
 def _folder_files(entry: Entry) -> Iterator[Path]:
@@ -126,28 +132,40 @@ def entry_files(entry: Entry) -> list[FileView]:
     views: dict[str, FileView] = {}
     indexes: set[str] = set()
     for f in entry.files:
-        exists = f.path.is_file()
-        if exists:
-            stat = f.path.stat()
-            f.size = stat.st_size
+        try:
+            info = f.path.stat()
+            exists = stat.S_ISREG(info.st_mode)
+        except OSError:
+            info = None
+            exists = False
+        online_only = bool(info is not None and exists and is_cloud_offline(info))
+        if exists and info is not None:
+            f.size = info.st_size
         views[path_key(f.path)] = FileView(
-            f, exists, f.path.is_relative_to(entry.folder), []
+            f,
+            exists,
+            f.path.is_relative_to(entry.folder),
+            [],
+            online_only=online_only,
         )
     for path in _folder_files(entry):
         key = path_key(path)
         if is_index(path):
             indexes.add(key)
         elif key not in views and not entry.is_excluded(path):
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            online_only = is_cloud_offline(info)
             role, archive = classify(path)
             # An entry the catalog made holds only outputs; an older --genome
             # folder may hold the lab's files too.
             origin: Origin = (
                 "generated" if entry.created or generated_origin(path) else "lab"
             )
-            made = CatalogFile(
-                path, role, origin, size=path.stat().st_size, archive=archive
-            )
-            views[key] = FileView(made, True, True, [])
+            made = CatalogFile(path, role, origin, size=info.st_size, archive=archive)
+            views[key] = FileView(made, True, True, [], online_only=online_only)
     for view in views.values():
         view.indexes = _indexes(view.file.path)
     return sorted(
@@ -209,7 +227,7 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
 
 def _fact(entry: Entry, name: str) -> str:
     workspace = SampleWorkspace(entry.folder)
-    if not workspace.path.is_file():
+    if not workspace.path.is_file() or is_cloud_offline_path(workspace.path):
         return ""
     fact = workspace.fact(name, None)
     if fact is None:

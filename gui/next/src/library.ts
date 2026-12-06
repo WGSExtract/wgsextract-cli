@@ -26,7 +26,7 @@ export interface GenomeFile {
   caller?: string;
   kit?: string;
   size_gb: number;
-  status: "ready" | "needs_fix" | "being_made";
+  status: "ready" | "needs_fix" | "being_made" | "online_only";
   job?: string;
   active_job?: string;
   location?: string;

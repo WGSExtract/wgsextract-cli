@@ -24,6 +24,7 @@ from wgsextract_cli.core.paths import (
     absolute_path,
     append_suffix,
     expand_path,
+    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 
@@ -297,11 +298,15 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
     return str(absolute_path(expand_path(reflib or default_reference_library())))
 
 
-def read_fai_lengths(fasta: PathInput) -> dict[str, int]:
+def read_fai_lengths(
+    fasta: PathInput, *, allow_online_only: bool = False
+) -> dict[str, int]:
     """Contig lengths from the FASTA's .fai index; empty if it is missing or unreadable."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
-    if not read_scope.may_follow(index):
+    if not read_scope.may_follow(index) or (
+        not allow_online_only and is_cloud_offline_path(index)
+    ):
         return lengths
     try:
         with index.open(encoding="utf-8") as fai:
@@ -338,7 +343,9 @@ def fasta_index_build(
     try:
         dictionary = (
             header_sequences(dict_path.read_text(encoding="utf-8"))
-            if read_scope.may_follow(dict_path) and dict_path.is_file()
+            if read_scope.may_follow(dict_path)
+            and not is_cloud_offline_path(dict_path)
+            and dict_path.is_file()
             else []
         )
     except (OSError, UnicodeDecodeError):
@@ -369,7 +376,7 @@ def _fasta_description(fasta: PathInput) -> str:
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path):
+    if not read_scope.may_follow(path) or is_cloud_offline_path(path):
         return ""
     opener = gzip.open if path.lower().endswith(".gz") else open
     try:

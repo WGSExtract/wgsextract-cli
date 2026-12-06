@@ -19,6 +19,7 @@ from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     VCF_SUFFIXES,
 )
+from wgsextract_cli.core.paths import is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
 Origin = Literal["lab", "generated"]
@@ -95,7 +96,7 @@ def classify(path: Path) -> tuple[Role, bool]:
     role = suffix_role(path.name)
     if role is not None:
         return role, False
-    if not _ends(path.name, _MICROARRAY_CANDIDATES):
+    if not _ends(path.name, _MICROARRAY_CANDIDATES) or is_cloud_offline_path(path):
         return "other", False
     member = _zip_member(path)
     if member is not None:
@@ -127,7 +128,7 @@ def _zip_member_stream(stream: BinaryIO, name: str) -> str | None:
 
 def _zip_member(path: Path) -> str | None:
     """The one data file a ZIP holds (an index beside it aside), else None."""
-    if not path.name.lower().endswith(".zip"):
+    if not path.name.lower().endswith(".zip") or is_cloud_offline_path(path):
         return None
     try:
         with path.open("rb") as stream:
@@ -162,6 +163,8 @@ def _prefix_from_stream(stream: BinaryIO, name: str) -> str:
 
 def _prefix(path: Path) -> str:
     """The first few kilobytes of a plain, gzipped or single-file-ZIP text file."""
+    if is_cloud_offline_path(path):
+        return ""
     try:
         with path.open("rb") as stream:
             return _prefix_from_stream(stream, path.name)
@@ -194,6 +197,8 @@ def microarray_vendor(path: Path) -> str | None:
     """The vendor of a microarray raw-data export ('' when its header doesn't
     say), or None when the file isn't one: marker rows of ID, chromosome and
     position, optionally after comment lines and a column-label row."""
+    if is_cloud_offline_path(path):
+        return None
     return _vendor_from_prefix(_prefix(path))
 
 

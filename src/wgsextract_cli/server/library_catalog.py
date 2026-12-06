@@ -10,6 +10,7 @@ from typing import Literal, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
     reference_dict_path,
@@ -133,7 +134,11 @@ def _dictionary_checksums(path: Path) -> str | None:
         return None
     try:
         info = path.lstat()
-        if stat.S_ISREG(info.st_mode) and info.st_size <= _DICT_LIMIT:
+        if (
+            stat.S_ISREG(info.st_mode)
+            and not is_cloud_offline(info)
+            and info.st_size <= _DICT_LIMIT
+        ):
             stamp = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
             return _read_checksums(path, stamp)
     except (OSError, UnicodeError):

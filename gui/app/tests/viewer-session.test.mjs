@@ -289,6 +289,67 @@ test("Next honors the volume's native case rules and denies traversal even withi
     assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackDenied" });
 });
 
+test("#2223: contextual viewer checks online-only availability for result and job-input links and supports confirm-and-retry", async (t) => {
+    const f = await fixture(t);
+    const fileId = "b".repeat(64);
+    let resolverCalls = 0;
+    const defaultRunProcess = f.context.runProcess;
+    f.context.runProcess = async (script, args, options) => {
+        resolverCalls++;
+        return defaultRunProcess(script, args, options);
+    };
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": {
+            people: [{ files: [{ id: fileId, location: f.input, status: "online_only" }] }],
+            unassigned: [],
+        },
+        "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+        "/v1/jobs/in-job": { id: "in-job", status: "succeeded", result: { inputs: [{ role: "input", path: f.input, size_bytes: 5 }] } },
+    });
+    for (const selection of [
+        { source: "library", fileId },
+        { source: "result", jobId: "res-job", outputIndex: 0 },
+        { source: "job-input", jobId: "in-job" },
+    ]) {
+        assert.deepEqual(await (await next(selection)).json(), { problem: "trackOnlineOnly" });
+    }
+    assert.equal(resolverCalls, 0);
+
+    // Retrying with confirmOnlineOnly opens the viewer and forwards --allow-online-only.
+    const seenFlags = [];
+    f.context.runProcess = async (script, args, options) => {
+        seenFlags.push(args.slice(2));
+        return defaultRunProcess(script, args, options);
+    };
+    for (const selection of [
+        { source: "result", jobId: "res-job", outputIndex: 0, confirmOnlineOnly: true },
+        { source: "job-input", jobId: "in-job", confirmOnlineOnly: true },
+    ]) {
+        const opened = await (await next(selection)).json();
+        assert.ok(opened.id && opened.files, opened.problem);
+        await fetch(`${f.base}/api/viewer/close`, nextPost({ id: opened.id }));
+    }
+    assert.deepEqual(seenFlags, [["--allow-online-only"], ["--allow-online-only"]]);
+
+    // When a result/job-input file is evicted outside the library snapshot, viewer-reference catches it too.
+    const outsideNext = await contextViewer(t, f, {
+        "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+    });
+    f.context.runProcess = async (script, args, options) => {
+        if (!args.includes("--allow-online-only")) {
+            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict" }), stderr: "" };
+        }
+        return defaultRunProcess(script, args, options);
+    };
+    assert.deepEqual(
+        await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0 })).json(),
+        { problem: "trackOnlineOnly", fileName: "hs38.dict" },
+    );
+    const confirmed = await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0, confirmOnlineOnly: true })).json();
+    assert.ok(confirmed.id && confirmed.files, confirmed.problem);
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
+});
+
 function nextPost(body) {
     return { method: "POST", headers: { "content-type": "application/json", "x-gfc-token": "viewer-test" }, body: JSON.stringify(body) };
 }

@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
 from wgsextract_cli.api._ref_genomes import RefIndexParams
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
-from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.ref_library.assets import (
+    is_fasta_path,
+    reference_dict_path,
+    reference_genomes_dir,
+)
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.variant_files import is_vcf_path
 
 from .download_jobs import bind_destination, is_download
 from .operations import (
@@ -71,16 +80,91 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
     return None
 
 
+_OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
+
+
+def online_only_input_paths(
+    op_name: str,
+    params: Params,
+    values: Mapping[str, Any],
+    guard: PathGuard | None,
+) -> tuple[Path, ...]:
+    """Return Windows online-only input files or companion sidecars for a submission."""
+    skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
+    if op_name == "vcf/annotate" and values.get("ann_vcf"):
+        skipped.add("ref")
+    if params.VCF_INPUT_OVERRIDES_INPUT:
+        if values.get("proband"):
+            skipped.update(("input", "vcf_input"))
+        elif values.get("vcf_input"):
+            skipped.add("input")
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def record(candidate: Path) -> None:
+        if candidate in seen:
+            return
+        if guard is not None and not guard.allows(candidate):
+            return
+        if is_cloud_offline_path(candidate):
+            seen.add(candidate)
+            found.append(candidate)
+
+    scope = (
+        read_scope.limited_to(guard.allows)
+        if guard is not None
+        else contextlib.nullcontext()
+    )
+    with scope:
+        for field in param_fields(type(params)):
+            if not field.spec.path or field.name in skipped:
+                continue
+            value = getattr(params, field.name)
+            paths = value if isinstance(value, tuple) else (value,)
+            for path in paths:
+                if not isinstance(path, Path):
+                    continue
+                record(path)
+                suffix = path.suffix.casefold()
+                if suffix in {".bam", ".cram", ".bcf"}:
+                    kind = suffix[1:]
+                elif is_vcf_path(path) or path.name.casefold().endswith(
+                    (".gvcf", ".gvcf.gz", ".gvcf.bgz")
+                ):
+                    kind = "vcf"
+                else:
+                    kind = None
+                if kind is not None:
+                    for idx in index_paths(path, kind):
+                        record(Path(idx))
+                elif is_fasta_path(path):
+                    for sidecar in (
+                        Path(f"{path}.fai"),
+                        Path(reference_dict_path(path)),
+                        Path(f"{path}.gzi"),
+                    ):
+                        record(sidecar)
+    return tuple(found)
+
+
 @dataclass(frozen=True)
 class Submission:
     values: dict[str, Any]
     params: Params
     outdir: str
     diagnostic: Diagnostic | None
+    online_only: tuple[Path, ...] = ()
 
-    def require_admissible(self) -> None:
+    def require_admissible(self, *, allow_online_only: bool = False) -> None:
         if (issue := self.diagnostic) and issue["severity"] == "error":
             raise RequestError(400, issue["code"], issue["message"])
+        if self.online_only and not allow_online_only:
+            names = ", ".join(path.name for path in self.online_only)
+            raise RequestError(
+                409,
+                "file_online_only",
+                f"Make {names} available on this device first.",
+            )
 
 
 def prepare_submission(
@@ -136,6 +220,7 @@ def prepare_submission(
         and isinstance(effective, RefIndexParams)
         and effective.ref is not None
         and effective.ref.is_file()
+        and not is_cloud_offline_path(effective.ref)
         and not safe_ref_index_destination(effective.ref, guard, effective.aligner)
     ):
         issue = {
@@ -150,6 +235,7 @@ def prepare_submission(
         effective,
         output_folder(op, values, default_outdir),
         issue,
+        online_only=online_only_input_paths(op.name, effective, values, guard),
     )
 
 

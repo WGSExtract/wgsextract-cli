@@ -104,8 +104,10 @@ export const start = (
   params: Params,
   id: string,
   signal?: AbortSignal,
-  origin: SubmissionOrigin = { surface: "tools" }
-) => request<{ id: string }>(opPath(op), signal, params, id, origin);
+  origin: SubmissionOrigin = { surface: "tools" },
+  allowOnlineOnly = false
+) =>
+  request<{ id: string }>(`${opPath(op)}${allowOnlineOnly ? "?allow_online_only=1" : ""}`, signal, params, id, origin);
 
 export function toolStarter(
   op: string,
@@ -116,7 +118,7 @@ export function toolStarter(
 ) {
   const selectedName = library?.find(({ id }) => id === person)?.name;
   const surface = person ? "person" : file ? "library" : "tools";
-  return (params: Params, id: string) => {
+  return (params: Params, id: string, allowOnlineOnly = false) => {
     const fields = [
       "input",
       "inputs",
@@ -138,7 +140,7 @@ export function toolStarter(
       ...matches.map(({ name }) => name),
       ...selection.flatMap(({ person }) => (person ? [person.name] : [])),
     ];
-    return start(op, params, id, undefined, { surface, people });
+    return start(op, params, id, undefined, { surface, people }, allowOnlineOnly);
   };
 }
 type BatchMemberRequest = { id: string; params: Params };

@@ -30,6 +30,7 @@ function canonicalFileKind(tag: string) {
   const upper = tag.trim().toUpperCase();
   if (upper === "RAW" || upper === "KIT") return "MICROARRAY";
   if (upper === "GVCF") return "gVCF";
+  if (upper === "UNKNOWN") return "UNKNOWN";
   if (upper === "CRAM" || upper === "BAM" || upper === "VCF" || upper === "BCF" || upper === "FASTQ") return upper;
   return tag.trim() || upper;
 }
@@ -66,6 +67,7 @@ export function summarizeFileTypes(files: readonly GenomeFile[]) {
           count
         );
       }
+      if (kind === "UNKNOWN") return `${formatNumber(count)} ${text.unknown}`;
       return `${formatNumber(count)} ${kind}`;
     })
     .join(" · ");
@@ -111,7 +113,7 @@ function coverageTier(file: GenomeFile) {
 
 function primaryCoverageFile(files: readonly GenomeFile[]) {
   const candidates = files
-    .filter((file) => file.status !== "being_made" && numericDepth(file) !== undefined)
+    .filter((file) => file.status !== "being_made" && file.status !== "online_only" && numericDepth(file) !== undefined)
     .sort((a, b) => coverageTier(a) - coverageTier(b) || (numericDepth(b) ?? 0) - (numericDepth(a) ?? 0));
   return candidates[0];
 }
@@ -204,6 +206,7 @@ function personStatus(options: {
   if (failedJob) return { tone: "failed", label: message("next.library.summary.jobAttention") };
   if (running) return { tone: "being_made", label: work?.status === "queued" ? text.queued : text.running };
   if (files.length === 0) return { tone: "neutral", label: message("next.library.summary.noFiles") };
+  if (files.every((file) => file.status === "online_only")) return { tone: "neutral", label: text.onlineOnly };
   if (files.every((file) => file.tag === "FASTQ")) return { tone: "neutral", label: text.rawReads };
   const unverified = files.some((file) => fileUnverified(file) || file.status === "being_made");
   if (unverified) return { tone: "neutral", label: text.checkBeforeUse };
@@ -224,6 +227,7 @@ function fileSearchTokens(file: GenomeFile) {
     file.ref ?? "",
     file.kit ?? "",
     file.caller ?? "",
+    file.status === "online_only" ? text.onlineOnly : "",
     sourceFolder(file),
   ];
 }

@@ -123,7 +123,7 @@ class Health(TypedDict):
     version: str
 
 
-GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "unknown"]
 
 
 class LibraryFileRequired(TypedDict):
@@ -131,7 +131,7 @@ class LibraryFileRequired(TypedDict):
     name: str
     kind: GenomeKind
     size_bytes: int
-    status: Literal["ready", "needs_fix"]
+    status: Literal["ready", "needs_fix", "online_only"]
 
 
 class LibraryReadiness(TypedDict, total=False):
@@ -313,6 +313,7 @@ class BrowseEntryRequired(TypedDict):
 
 class BrowseEntry(BrowseEntryRequired, total=False):
     file_version: LibraryVersion
+    online_only: bool
 
 
 class LibraryBrowse(TypedDict):

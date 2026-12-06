@@ -166,7 +166,9 @@ def _location(root: Path, path: Path) -> Location:
     return {"root": _id(root), "path": path.relative_to(root).as_posix()}
 
 
-def _resolve_path(path: Path, *scopes: PathGuard) -> GenomeSelection:
+def _resolve_path(
+    path: Path, *scopes: PathGuard, allow_online_only: bool = False
+) -> GenomeSelection:
     candidates = sorted(
         (
             (root, scope)
@@ -181,7 +183,13 @@ def _resolve_path(path: Path, *scopes: PathGuard) -> GenomeSelection:
         raise _not_found("file")
     root, scope = candidates[0]
     location = _location(root, path)
-    return genome_selection(scope, location["root"], location["path"], durable=True)
+    return genome_selection(
+        scope,
+        location["root"],
+        location["path"],
+        durable=True,
+        allow_online_only=allow_online_only,
+    )
 
 
 def _selection_file(file_id: str, chosen: GenomeSelection) -> LibraryFile:
@@ -189,7 +197,7 @@ def _selection_file(file_id: str, chosen: GenomeSelection) -> LibraryFile:
         id=file_id,
         name=chosen.path.name,
         kind=chosen.kind,
-        status="ready",
+        status="online_only" if chosen.online_only else "ready",
         size_bytes=chosen.info.st_size,
     )
 
@@ -377,6 +385,12 @@ class LibraryRegistry:
             if include_unlisted:
                 file["location"] = str(path)
             listed = file["id"] not in hidden
+            if file["status"] == "online_only":
+                if include_unlisted and listed:
+                    file["generation"] = hashlib.sha256(
+                        _encoded([file["id"], stamp])
+                    ).hexdigest()
+                continue
             if not listed and file["kind"] in {"VCF", "gVCF"}:
                 continue
             variant = add_readiness(
@@ -413,7 +427,9 @@ class LibraryRegistry:
             alignments = {
                 identity: file
                 for identity, file in identities.items()
-                if file["kind"] in {"BAM", "CRAM"} and file["id"] not in hidden
+                if file["kind"] in {"BAM", "CRAM"}
+                and file["id"] not in hidden
+                and file["status"] != "online_only"
             }
             for identity, summary in coverage(alignments.keys()).items():
                 file = alignments[identity]
@@ -436,6 +452,8 @@ class LibraryRegistry:
                 *library["unassigned"],
                 *(file for person in library["people"] for file in person["files"]),
             ):
+                if file["status"] == "online_only":
+                    continue
                 path = resolved.locations[file["id"]]
                 if selection := _assignment_selection(
                     path, resolved.stamps[file["id"]], browse_guard, roots
@@ -489,10 +507,15 @@ class LibraryRegistry:
         for stored_id, assignment in registry.assignments.items():
             try:
                 chosen = (
-                    _resolve_path(Path(absolute), durable_browse)
+                    _resolve_path(
+                        Path(absolute), durable_browse, allow_online_only=True
+                    )
                     if (absolute := assignment.get("location")) is not None
                     else genome_selection(
-                        browse_guard, assignment["root"], assignment["path"]
+                        browse_guard,
+                        assignment["root"],
+                        assignment["path"],
+                        allow_online_only=True,
                     )
                 )
                 file_id = _id(chosen.path)
@@ -502,9 +525,10 @@ class LibraryRegistry:
                 ):
                     continue
                 aliases.setdefault(file_id, set()).add(stored_id)
-                if chosen.fingerprint != assignment.get("fingerprint") or (
-                    file_id != stored_id and file_id in assigned
-                ):
+                if (
+                    not chosen.online_only
+                    and chosen.fingerprint != assignment.get("fingerprint")
+                ) or (file_id != stored_id and file_id in assigned):
                     continue
                 stamp = file_stamp(chosen.info)
                 previous = files.get(file_id)
@@ -519,7 +543,7 @@ class LibraryRegistry:
                 stamps[file_id] = stamp
                 locations[file_id] = chosen.path
                 assigned.add(file_id)
-                if absolute is None:
+                if absolute is None and not chosen.online_only:
                     migrated[file_id] = {
                         "person": person_id,
                         "name": assignment["name"],
@@ -536,7 +560,12 @@ class LibraryRegistry:
             if file_id in files:
                 continue
             try:
-                chosen = _resolve_path(Path(entry["location"]), guard, durable_browse)
+                chosen = _resolve_path(
+                    Path(entry["location"]),
+                    guard,
+                    durable_browse,
+                    allow_online_only=True,
+                )
                 if _id(chosen.path) != file_id:
                     continue
                 files[file_id] = (_selection_file(file_id, chosen), None)
