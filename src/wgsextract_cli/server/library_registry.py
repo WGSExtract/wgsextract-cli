@@ -11,7 +11,6 @@ from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
-from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
@@ -26,21 +25,21 @@ from .library_metadata import (
     RemovedPrimaryRecord,
     apply_job_origins,
     apply_primary_marks,
-    clear_synced_person_override,
+    commit_origin_updates,
+    commit_person_edit,
+    commit_primary_update,
+    commit_visibility_batch,
     delete_verified_outputs,
+    discover_source_overlays,
     effective_origin,
+    explicit_catalog_origin,
     mutate_origins,
     mutate_primary,
     mutate_visibility_batch,
     read_mygenomes_overlay,
-    refresh_mygenomes_overlays,
     removable_outputs_plan,
     removable_outputs_version,
-    sync_mygenomes_origins,
-    sync_mygenomes_person,
-    sync_mygenomes_primary,
-    sync_mygenomes_remove_files,
-    sync_mygenomes_restore_files,
+    sync_deleted_output_catalogs,
 )
 from .library_readiness import add_readiness
 from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
@@ -130,6 +129,10 @@ class ResolvedScan:
     truncated: bool
     person_folders: dict[str, Path] = field(default_factory=dict)
     overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
+    source_overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
+
+    def all_overlays(self) -> tuple[MyGenomesOverlay, ...]:
+        return (*self.overlays.values(), *self.source_overlays.values())
 
 
 def _encoded(value: object) -> bytes:
@@ -415,19 +418,16 @@ class LibraryRegistry:
         for person in library["people"]:
             summarize_person_sex(person)
         exact_copies = relate_library(identities, results(identities.keys()))
+        all_overlays = resolved.all_overlays()
         for person in library["people"]:
-            overlay = resolved.overlays.get(person["id"])
             for file in person["files"]:
                 if (
                     file.get("job")
                     and file["id"] not in registry.origins
-                    and not (
-                        overlay
-                        and overlay.origin_by_path.get(
-                            path_key(resolved.locations[file["id"]])
-                        )
-                        == "lab"
+                    and explicit_catalog_origin(
+                        resolved.locations[file["id"]], all_overlays
                     )
+                    != "lab"
                 ):
                     file["origin"] = "generated"
         for group in (
@@ -523,6 +523,9 @@ class LibraryRegistry:
         for pid, folder in person_folders.items():
             if overlay := read_mygenomes_overlay(folder, guard):
                 overlays[pid] = overlay
+        source_overlays = discover_source_overlays(
+            locations.values(), person_folders.values(), guard, browse_guard
+        )
         resolved = ResolvedScan(
             names,
             files,
@@ -533,6 +536,7 @@ class LibraryRegistry:
             scanned.truncated,
             person_folders=person_folders,
             overlays=overlays,
+            source_overlays=source_overlays,
         )
         for file_id, assignment in migrated.items():
             self._set_assignment(registry, resolved, file_id, assignment)
@@ -549,13 +553,14 @@ class LibraryRegistry:
         people: dict[str, LibraryPerson] = {}
         unassigned: list[LibraryFile] = []
         unlisted: list[LibraryFile] = []
+        all_overlays = scanned.all_overlays()
         for file, person_id in scanned.files.values():
             overlay = scanned.overlays.get(person_id) if person_id is not None else None
             file["origin"] = effective_origin(
                 file["id"],
                 scanned.locations[file["id"]],
                 registry.origins,
-                overlay,
+                all_overlays,
             )
             file.pop("primary", None)
             hidden = registry.is_hidden(file["id"])
@@ -633,21 +638,14 @@ class LibraryRegistry:
             if person_id not in registry.people and len(registry.people) >= MAX_RECORDS:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
-            if "name" in changes or "first_tested" in changes:
-                synced = sync_mygenomes_person(
-                    scanned.person_folders.get(person_id),
-                    guard,
-                    name=changes.get("name"),
-                    first_tested=changes.get("first_tested"),
-                )
-                refresh_mygenomes_overlays(scanned, [person_id], guard)
-                if (
-                    synced
-                    and "first_tested" in changes
-                    and person_id in scanned.overlays
-                ):
-                    clear_synced_person_override(registry, person_id, "first_tested")
-            self._write(registry)
+            commit_person_edit(
+                person_id,
+                changes,
+                scanned,
+                registry,
+                guard,
+                lambda: self._write(registry),
+            )
             return {"version": self._combine(scanned, registry)["version"]}
 
     def removable_outputs(
@@ -676,7 +674,8 @@ class LibraryRegistry:
                 "version": removable_outputs_version(
                     library["version"], person_id, sidecar_stamps
                 ),
-                "destructive_allowed": guard.allow_destructive,
+                "destructive_allowed": guard.allow_destructive
+                and not scanned.truncated,
                 "files": items,
             }
 
@@ -696,6 +695,12 @@ class LibraryRegistry:
             registry = self._read()
             scanned = self._inventory(registry, guard, browse_guard)
             if delete_outputs:
+                if scanned.truncated:
+                    raise RequestError(
+                        409,
+                        "library_truncated",
+                        "Cannot delete generated outputs while the library scan is truncated.",
+                    )
                 library = self._combine(scanned, registry)
                 person = next(
                     (item for item in library["people"] if item["id"] == person_id),
@@ -748,10 +753,8 @@ class LibraryRegistry:
                     guard,
                     expected_sidecars=sidecar_stamps,
                 )
-                folder = scanned.person_folders.get(person_id)
                 paths = [scanned.locations[fid] for fid in delete_file_ids]
-                sync_mygenomes_remove_files(folder, guard, paths, best_effort=True)
-                refresh_mygenomes_overlays(scanned, [person_id], guard)
+                sync_deleted_output_catalogs(person_id, paths, scanned, guard)
                 for fid in delete_file_ids:
                     scanned.files.pop(fid, None)
                     scanned.stamps.pop(fid, None)
@@ -791,13 +794,14 @@ class LibraryRegistry:
                 MAX_RECORDS,
                 mate_file_id=mate_file_id,
             )
-            synced = sync_mygenomes_primary(
-                scanned.person_folders.get(person_id), guard, update
+            commit_primary_update(
+                person_id,
+                update,
+                scanned,
+                registry,
+                guard,
+                lambda: self._write(registry),
             )
-            refresh_mygenomes_overlays(scanned, [person_id], guard)
-            if synced and person_id in scanned.overlays:
-                clear_synced_person_override(registry, person_id, "primary")
-            self._write(registry)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_file_origins(
@@ -815,21 +819,15 @@ class LibraryRegistry:
             by_person = mutate_origins(
                 file_ids, origin, library, scanned, registry, MAX_RECORDS
             )
-            for pid, updates in by_person.items():
-                sync_mygenomes_origins(scanned.person_folders.get(pid), guard, updates)
-            refresh_mygenomes_overlays(scanned, by_person.keys(), guard)
-            for fid in file_ids:
-                owner_id = scanned.files.get(fid, (None, None))[1]
-                overlay = (
-                    scanned.overlays.get(owner_id) if owner_id is not None else None
-                )
-                if (
-                    overlay is not None
-                    and overlay.origin_by_path.get(path_key(scanned.locations[fid]))
-                    == origin
-                ):
-                    registry.origins.pop(fid, None)
-            self._write(registry)
+            commit_origin_updates(
+                file_ids,
+                origin,
+                by_person,
+                scanned,
+                registry,
+                guard,
+                lambda: self._write(registry),
+            )
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_visibility(
@@ -859,26 +857,15 @@ class LibraryRegistry:
             unlisted_by_person, restored_by_person = mutate_visibility_batch(
                 file_ids, listed, library, scanned, registry, MAX_RECORDS, guard
             )
-            if not listed:
-                for pid, paths in unlisted_by_person.items():
-                    sync_mygenomes_remove_files(
-                        scanned.person_folders.get(pid), guard, paths
-                    )
-                refresh_mygenomes_overlays(scanned, unlisted_by_person.keys(), guard)
-                self._write(registry)
-            else:
-                synced_pids = [
-                    pid
-                    for pid, restores in restored_by_person.items()
-                    if sync_mygenomes_restore_files(
-                        scanned.person_folders.get(pid), guard, restores
-                    )
-                ]
-                refresh_mygenomes_overlays(scanned, restored_by_person.keys(), guard)
-                for pid in synced_pids:
-                    if pid in scanned.overlays:
-                        clear_synced_person_override(registry, pid, "primary")
-                self._write(registry)
+            commit_visibility_batch(
+                listed,
+                unlisted_by_person,
+                restored_by_person,
+                scanned,
+                registry,
+                guard,
+                lambda: self._write(registry),
+            )
             return {"version": self._combine(scanned, registry)["version"]}
 
     def register(
@@ -969,6 +956,18 @@ class LibraryRegistry:
             scanned.files[file_id] = (file, person_id)
             scanned.stamps[file_id] = stamp
             scanned.locations[file_id] = selection.path
+            scanned.source_overlays.update(
+                discover_source_overlays(
+                    [selection.path],
+                    [
+                        *scanned.person_folders.values(),
+                        *(ov.folder for ov in scanned.source_overlays.values()),
+                    ],
+                    guard,
+                    browse_guard,
+                    include_mygenomes=False,
+                )
+            )
             revision = uuid4().hex
             registry.revision = revision
             receipt = LibraryRegistration(

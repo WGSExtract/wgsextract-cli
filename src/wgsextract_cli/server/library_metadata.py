@@ -11,6 +11,7 @@ from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.plan import primary_slot
 
+from .library_catalog_tx import PreparedCatalogSave, commit_catalog_transaction
 from .library_lineage import LibraryIdentity, LibraryResult
 from .library_mygenomes import (
     _FASTQ_PRIMARY_SLOTS,
@@ -22,7 +23,15 @@ from .library_mygenomes import (
     _load_mygenomes_entry,
     _save_mygenomes_entry,
     capture_mygenomes_removal,
+    discover_source_overlays,
     effective_origin,
+    explicit_catalog_origin,
+    prepare_mygenomes_origins,
+    prepare_mygenomes_person,
+    prepare_mygenomes_primary,
+    prepare_mygenomes_remove_files,
+    prepare_mygenomes_restore_files,
+    read_existing_mygenomes_overlay,
     read_mygenomes_overlay,
     sync_mygenomes_origins,
     sync_mygenomes_person,
@@ -45,7 +54,7 @@ from .operations import PathGuard, RequestError
 from .transport import GenomeKind, Library, LibraryFile, LibraryPerson
 
 if TYPE_CHECKING:
-    from .library_registry import Registry, ResolvedScan, Visibility
+    from .library_registry import PersonEdit, Registry, ResolvedScan, Visibility
 
 _KIND_TO_ROLE: dict[str, str] = {
     "BAM": "alignment",
@@ -77,18 +86,36 @@ def file_primary_slot(kind: GenomeKind, path: Path) -> str | None:
 
 
 def refresh_mygenomes_overlays(
-    scanned: ResolvedScan, person_ids: Iterable[str], guard: PathGuard
+    scanned: ResolvedScan,
+    person_ids: Iterable[str],
+    guard: PathGuard,
+    *,
+    folders: Iterable[Path] = (),
 ) -> None:
     """Reload affected overlays after TOML sync, retaining checked file stamps."""
-    for pid in set(person_ids):
-        folder = scanned.person_folders.get(pid)
-        if folder is None:
+    folder_list = list(folders)
+    target_keys = {path_key(folder) for folder in folder_list}
+    pids = set(person_ids)
+    for pid, folder in scanned.person_folders.items():
+        if path_key(folder) in target_keys:
+            pids.add(pid)
+    for pid in pids:
+        person_folder = scanned.person_folders.get(pid)
+        if person_folder is None:
             continue
-        overlay = read_mygenomes_overlay(folder, guard)
+        overlay = read_mygenomes_overlay(person_folder, guard)
         if overlay is None:
             scanned.overlays.pop(pid, None)
         else:
             scanned.overlays[pid] = overlay
+    for folder in folder_list:
+        key = path_key(folder)
+        if key in scanned.source_overlays:
+            overlay = read_existing_mygenomes_overlay(folder, guard)
+            if overlay is None:
+                scanned.source_overlays.pop(key, None)
+            else:
+                scanned.source_overlays[key] = overlay
 
 
 def clear_synced_person_override(
@@ -149,14 +176,13 @@ def apply_job_origins(
             identities[ident] = file
     if not identities:
         return
-    overlay = scanned.overlays.get(person["id"])
+    all_overlays = scanned.all_overlays()
     for result in results(identities.keys()):
         matched = identities.get(result.output)
         if matched is None or matched["id"] in registry.origins:
             continue
         if (
-            overlay
-            and overlay.origin_by_path.get(path_key(scanned.locations[matched["id"]]))
+            explicit_catalog_origin(scanned.locations[matched["id"]], all_overlays)
             == "lab"
         ):
             continue
@@ -488,8 +514,233 @@ def mutate_visibility_batch(
     return unlisted_by_person, restored_by_person
 
 
+def _catalog_folders_for_path(
+    path: Path,
+    owner_id: str | None,
+    scanned: ResolvedScan,
+) -> list[Path]:
+    key = path_key(path)
+    by_key: dict[str, Path] = {}
+    if (
+        owner_id is not None
+        and (folder := scanned.person_folders.get(owner_id))
+        and path.is_relative_to(folder)
+    ):
+        by_key[path_key(folder)] = folder
+    for overlay in scanned.all_overlays():
+        if key in overlay.origin_by_path or path.is_relative_to(overlay.folder):
+            by_key[path_key(overlay.folder)] = overlay.folder
+    return list(by_key.values())
+
+
+def prepare_origin_updates(
+    file_ids: list[str],
+    origin: Origin,
+    scanned: ResolvedScan,
+    guard: PathGuard,
+) -> tuple[list[PreparedCatalogSave], list[Path]]:
+    """Prepare transactional MyGenomes origin updates across owner and source catalogs."""
+    owner_by_fid: dict[str, str | None] = {
+        fid: scanned.files[fid][1] for fid in file_ids if fid in scanned.files
+    }
+    by_folder: dict[str, tuple[Path, dict[str, tuple[Path, Origin]]]] = {}
+    for fid in file_ids:
+        path = scanned.locations[fid]
+        for folder in _catalog_folders_for_path(path, owner_by_fid.get(fid), scanned):
+            bucket = by_folder.setdefault(path_key(folder), (folder, {}))[1]
+            bucket[path_key(path)] = (path, origin)
+    prepared: list[PreparedCatalogSave] = []
+    affected_folders: list[Path] = []
+    for folder, updates_map in by_folder.values():
+        affected_folders.append(folder)
+        if item := prepare_mygenomes_origins(folder, guard, list(updates_map.values())):
+            prepared.append(item)
+    return prepared, affected_folders
+
+
+def prepare_visibility_removals(
+    unlisted_by_person: dict[str, list[Path]],
+    scanned: ResolvedScan,
+    guard: PathGuard,
+) -> list[PreparedCatalogSave]:
+    """Prepare transactional MyGenomes removals grouped by canonical folder."""
+    by_folder: dict[str, tuple[Path, dict[str, Path]]] = {}
+    for pid, paths in unlisted_by_person.items():
+        if folder := scanned.person_folders.get(pid):
+            bucket = by_folder.setdefault(path_key(folder), (folder, {}))[1]
+            for path in paths:
+                bucket[path_key(path)] = path
+    prepared: list[PreparedCatalogSave] = []
+    for folder, paths_map in by_folder.values():
+        if item := prepare_mygenomes_remove_files(
+            folder, guard, list(paths_map.values())
+        ):
+            prepared.append(item)
+    return prepared
+
+
+def prepare_visibility_restores(
+    restored_by_person: dict[str, list[tuple[Path, RemovedCatalogRecord | None]]],
+    scanned: ResolvedScan,
+    guard: PathGuard,
+) -> tuple[list[PreparedCatalogSave], list[str]]:
+    """Prepare transactional MyGenomes restores grouped by canonical folder."""
+    by_folder: dict[
+        str, tuple[Path, list[str], list[tuple[Path, RemovedCatalogRecord | None]]]
+    ] = {}
+    for pid, restores in restored_by_person.items():
+        if folder := scanned.person_folders.get(pid):
+            entry = by_folder.setdefault(path_key(folder), (folder, [], []))
+            entry[1].append(pid)
+            entry[2].extend(restores)
+    prepared: list[PreparedCatalogSave] = []
+    synced_pids: list[str] = []
+    for folder, pids, restores in by_folder.values():
+        item, synced = prepare_mygenomes_restore_files(folder, guard, restores)
+        if item is not None:
+            prepared.append(item)
+        if synced:
+            synced_pids.extend(pids)
+    return prepared, synced_pids
+
+
+def commit_person_edit(
+    person_id: str,
+    changes: PersonEdit,
+    scanned: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    """Commit person metadata edits across ``genome-config.toml`` and ``library.json``."""
+    prepared = (
+        prepare_mygenomes_person(
+            scanned.person_folders.get(person_id),
+            guard,
+            name=changes.get("name"),
+            first_tested=changes.get("first_tested"),
+        )
+        if ("name" in changes or "first_tested" in changes)
+        else None
+    )
+
+    def _commit() -> None:
+        if prepared is not None:
+            refresh_mygenomes_overlays(scanned, [person_id], guard)
+            if "first_tested" in changes and person_id in scanned.overlays:
+                clear_synced_person_override(registry, person_id, "first_tested")
+        write_registry()
+
+    commit_catalog_transaction([prepared] if prepared is not None else [], _commit)
+
+
+def commit_primary_update(
+    person_id: str,
+    update: PrimaryUpdate,
+    scanned: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    """Commit primary-file changes across ``genome-config.toml`` and ``library.json``."""
+    prepared = prepare_mygenomes_primary(
+        scanned.person_folders.get(person_id), guard, update
+    )
+
+    def _commit() -> None:
+        if prepared is not None:
+            refresh_mygenomes_overlays(scanned, [person_id], guard)
+            if person_id in scanned.overlays:
+                clear_synced_person_override(registry, person_id, "primary")
+        write_registry()
+
+    commit_catalog_transaction([prepared] if prepared is not None else [], _commit)
+
+
+def commit_origin_updates(
+    file_ids: list[str],
+    origin: Origin,
+    by_person: dict[str, list[tuple[Path, Origin]]],
+    scanned: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    """Commit origin toggles across all affected catalogs and ``library.json``."""
+    prepared, affected_folders = prepare_origin_updates(
+        file_ids, origin, scanned, guard
+    )
+
+    def _commit() -> None:
+        refresh_mygenomes_overlays(
+            scanned, by_person.keys(), guard, folders=affected_folders
+        )
+        all_overlays = scanned.all_overlays()
+        for fid in file_ids:
+            if explicit_catalog_origin(scanned.locations[fid], all_overlays) == origin:
+                registry.origins.pop(fid, None)
+        write_registry()
+
+    commit_catalog_transaction(prepared, _commit)
+
+
+def commit_visibility_batch(
+    listed: bool,
+    unlisted_by_person: dict[str, list[Path]],
+    restored_by_person: dict[str, list[tuple[Path, RemovedCatalogRecord | None]]],
+    scanned: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    """Commit batch unlist/restore across all affected catalogs and ``library.json``."""
+    if not listed:
+        prepared = prepare_visibility_removals(unlisted_by_person, scanned, guard)
+
+        def _commit_unlist() -> None:
+            refresh_mygenomes_overlays(scanned, unlisted_by_person.keys(), guard)
+            write_registry()
+
+        commit_catalog_transaction(prepared, _commit_unlist)
+        return
+    prepared, synced_pids = prepare_visibility_restores(
+        restored_by_person, scanned, guard
+    )
+
+    def _commit_restore() -> None:
+        refresh_mygenomes_overlays(scanned, restored_by_person.keys(), guard)
+        for pid in synced_pids:
+            if pid in scanned.overlays:
+                clear_synced_person_override(registry, pid, "primary")
+        write_registry()
+
+    commit_catalog_transaction(prepared, _commit_restore)
+
+
+def sync_deleted_output_catalogs(
+    person_id: str,
+    paths: list[Path],
+    scanned: ResolvedScan,
+    guard: PathGuard,
+) -> None:
+    """Best-effort sync of deleted output paths across owner and source catalogs."""
+    by_folder: dict[str, tuple[Path, dict[str, Path]]] = {}
+    for path in paths:
+        for folder in _catalog_folders_for_path(path, person_id, scanned):
+            bucket = by_folder.setdefault(path_key(folder), (folder, {}))[1]
+            bucket[path_key(path)] = path
+    affected_folders: list[Path] = []
+    for folder, paths_map in by_folder.values():
+        affected_folders.append(folder)
+        sync_mygenomes_remove_files(
+            folder, guard, list(paths_map.values()), best_effort=True
+        )
+    refresh_mygenomes_overlays(scanned, [person_id], guard, folders=affected_folders)
+
+
 __all__ = [
     "MyGenomesOverlay",
+    "PreparedCatalogSave",
     "PrimaryUpdate",
     "RemovedCatalogRecord",
     "RemovedPrimaryRecord",
@@ -501,17 +752,34 @@ __all__ = [
     "apply_primary_marks",
     "capture_mygenomes_removal",
     "clear_synced_person_override",
+    "commit_catalog_transaction",
+    "commit_origin_updates",
+    "commit_person_edit",
+    "commit_primary_update",
+    "commit_visibility_batch",
     "delete_verified_outputs",
+    "discover_source_overlays",
     "effective_origin",
+    "explicit_catalog_origin",
     "file_primary_slot",
     "mutate_origins",
     "mutate_primary",
     "mutate_visibility_batch",
+    "prepare_mygenomes_origins",
+    "prepare_mygenomes_person",
+    "prepare_mygenomes_primary",
+    "prepare_mygenomes_remove_files",
+    "prepare_mygenomes_restore_files",
+    "prepare_origin_updates",
+    "prepare_visibility_removals",
+    "prepare_visibility_restores",
+    "read_existing_mygenomes_overlay",
     "read_mygenomes_overlay",
     "refresh_mygenomes_overlays",
     "removable_outputs_list",
     "removable_outputs_plan",
     "removable_outputs_version",
+    "sync_deleted_output_catalogs",
     "sync_mygenomes_origins",
     "sync_mygenomes_person",
     "sync_mygenomes_primary",

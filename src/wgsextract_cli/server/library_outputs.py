@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -199,27 +200,70 @@ def _protected_index_keys(retained_paths: Iterable[Path]) -> set[str]:
     return protected
 
 
+def _has_other_disk_owner(
+    candidate: VerifiedFile,
+    deleting_keys: Collection[str],
+) -> bool:
+    """Return True if a retained sibling on disk could validly own ``candidate``.
+
+    Fails closed (returns True) if the parent directory cannot be inspected so a
+    lab file omitted by a truncated scan can never lose its index sidecar.
+    """
+    candidate_key = path_key(candidate.path)
+    stem_prefix = candidate.path.stem.lower()
+    try:
+        with _directory(candidate.root, candidate.parts[:-1]) as parent:
+            if sys.platform != "win32" and isinstance(parent, int):
+                names = os.listdir(parent)
+            else:
+                assert isinstance(parent, Path)
+                names = os.listdir(parent)
+            for name in names:
+                if not name.lower().startswith(stem_prefix):
+                    continue
+                sibling = candidate.path.parent / name
+                sibling_key = path_key(sibling)
+                if sibling_key == candidate_key or sibling_key in deleting_keys:
+                    continue
+                if candidate_key not in {
+                    path_key(item) for item in _format_index_candidates(sibling)
+                }:
+                    continue
+                try:
+                    info = _entry_info(parent, name)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    return True
+                if not stat.S_ISDIR(info.st_mode):
+                    return True
+    except (OSError, RequestError):
+        return True
+    return False
+
+
 def verified_indexes(
     path: Path,
     guard: PathGuard,
     *,
     protected_keys: Collection[str] = (),
+    deleting_keys: Collection[str] | None = None,
 ) -> list[VerifiedFile]:
     """Return format-valid index sidecars beside ``path`` verified in-root and non-symlink."""
+    effective_deleting = (
+        {path_key(path)} if deleting_keys is None else set(deleting_keys)
+    )
     verified: list[VerifiedFile] = []
     for candidate in _format_index_candidates(path):
         if path_key(candidate) in protected_keys:
             continue
-        if (
-            candidate == path.with_suffix(".csi")
-            and path.suffix.lower() != ".bcf"
-            and path.with_suffix(".bcf").is_file()
-        ):
-            continue
         try:
-            verified.append(verify_regular_file_in_root(candidate, guard))
+            checked = verify_regular_file_in_root(candidate, guard)
         except RequestError:
             continue
+        if _has_other_disk_owner(checked, effective_deleting):
+            continue
+        verified.append(checked)
     verified.sort(key=lambda item: str(item.path))
     return verified
 
@@ -237,6 +281,7 @@ def removable_outputs_plan(
         path for fid, path in locations.items() if fid not in gen_ids
     ]
     protected = _protected_index_keys(all_retained)
+    deleting_keys = {path_key(locations[fid]) for fid in gen_ids if fid in locations}
     items: list[LibraryRemovableFile] = []
     sidecar_stamps: dict[str, list[SidecarStamp]] = {}
     for file in files:
@@ -249,7 +294,9 @@ def removable_outputs_plan(
             verified = verify_regular_file_in_root(path, guard)
         except RequestError:
             continue
-        sidecars = verified_indexes(path, guard, protected_keys=protected)
+        sidecars = verified_indexes(
+            path, guard, protected_keys=protected, deleting_keys=deleting_keys
+        )
         sidecar_stamps[file["id"]] = [
             (str(item.path), file_stamp(item.info)) for item in sidecars
         ]
@@ -321,6 +368,9 @@ def delete_verified_outputs(
         path for fid, path in locations.items() if fid not in delete_id_set
     ]
     protected = _protected_index_keys(all_retained)
+    deleting_keys = {
+        path_key(locations[fid]) for fid in delete_id_set if fid in locations
+    }
     plan: dict[str, tuple[VerifiedFile, tuple[int, ...]]] = {}
     for file_id in file_ids:
         file = person_files.get(file_id)
@@ -357,7 +407,9 @@ def delete_verified_outputs(
                 )
         else:
             plan[main_key] = (verified, expected)
-        sidecars = verified_indexes(path, guard, protected_keys=protected)
+        sidecars = verified_indexes(
+            path, guard, protected_keys=protected, deleting_keys=deleting_keys
+        )
         if expected_sidecars is not None:
             actual_stamps = [
                 (str(item.path), file_stamp(item.info)) for item in sidecars
