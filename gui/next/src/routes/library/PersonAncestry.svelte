@@ -1,6 +1,7 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
   import { ancestryRows, lineageOptions, percent, reportedTree, supportsLineage } from "../../guided/ancestry.ts";
+  import { ancestryColour } from "../../guided/ancestry-colours.ts";
   import AncestryBar from "../../guided/AncestryBar.svelte";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -134,12 +135,10 @@
   </div>
   <div class="sheet empty">
     {#if proportions && rows.length}
-      <div class="proportions">
-        <AncestryBar rows={rows.filter(({ share }) => share > 0)} />
-      </div>
+      <AncestryBar {rows} />
       <ul class="shares" aria-label={message("next.ui.routes.personAncestry.largest-reported-components")}>
-        {#each rows.filter(({ share }) => share > 0).slice(0, 4) as row (row.label)}
-          <li>{row.label} <strong>{percent.format(row.share)}</strong></li>
+        {#each rows.filter(({ share }) => share > 0).slice(0, 4) as row (row.key)}
+          <li style:--swatch={ancestryColour(row.key)}>{row.label} <strong>{percent.format(row.share)}</strong></li>
         {/each}
       </ul>
       <small>
@@ -234,15 +233,6 @@
   .shares li {
     text-transform: capitalize;
   }
-  .proportions :global(.ancestry-chart) {
-    --c-primary: var(--v2-s1);
-    --c-info: var(--v2-s2);
-    --c-accent: var(--v2-s3);
-    --c-warn: var(--v2-s4);
-  }
-  .proportions :global(.ancestry-chart span) {
-    height: 18px;
-  }
   .shares li::before {
     content: "";
     display: inline-block;
@@ -251,15 +241,8 @@
     height: 9px;
     margin-inline-end: 6px;
     border-radius: 2px;
-    background: var(--v2-s1);
-  }
-  .shares li:nth-child(2)::before {
-    background: var(--v2-s2);
-  }
-  .shares li:nth-child(3)::before {
-    background: var(--v2-s3);
-  }
-  .shares li:nth-child(4)::before {
-    background: var(--v2-s4);
+    background-color: var(--swatch);
+    outline: 1px solid var(--c-text-3);
+    outline-offset: -1px;
   }
 </style>

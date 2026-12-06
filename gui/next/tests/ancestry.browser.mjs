@@ -7,13 +7,129 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
-async function capture(page, name) {
+async function capture(page, name, directory = output) {
   for (const theme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: theme });
     await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
-    await page.screenshot({ path: `${output}/${name}-${theme}.png`, animations: "disabled" });
+    await page.screenshot({ path: `${directory}/${name}-${theme}.png`, animations: "disabled" });
   }
 }
+
+test(
+  "European ancestry keeps its swatch when another person's largest region differs",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1160 }, colorScheme: "light" });
+    page.setDefaultTimeout(10_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const profiles = [
+      { name: "Alex", k7: [0.468, 0.372, 0.135, 0.023], k12: [0.462, 0.377, 0.097, 0.04, 0.018, 0.004] },
+      { name: "Riley", k7: [0.275, 0.45, 0.271, 0.002], k12: [0.271, 0.452, 0.181, 0.091, 0.002, 0.001] },
+    ].map(({ name, k7, k12 }) => {
+      const id = name.toLowerCase();
+      const file = {
+        id: "reads",
+        location: `/data/${id}.cram`,
+        name: `${id}.cram`,
+        kind: "CRAM",
+        size_bytes: 300,
+        status: "ready",
+      };
+      const keys = [
+        "ancestry_k7_european",
+        "ancestry_k7_middle_eastern",
+        "ancestry_k7_central_and_south_asian",
+        "ancestry_k7_indigenous_american",
+        "ancestry_k12_northern_european",
+        "ancestry_k12_middle_eastern_and_mediterranean",
+        "ancestry_k12_central_asian_and_iranian_plateau",
+        "ancestry_k12_south_asian",
+        "ancestry_k12_indigenous_american_north_and_central",
+        "ancestry_k12_indigenous_american_amazonian",
+      ];
+      const metrics = Object.fromEntries(
+        [...k7, ...k12].flatMap((share, index) => {
+          const key = keys[index];
+          return [
+            [key, share],
+            [`${key}_lower`, Math.max(0, share - 0.02)],
+            [`${key}_upper`, share + 0.02],
+          ];
+        })
+      );
+      const summary = { id: `${id}-ancestry`, op: "qc/ancestry", status: "succeeded" };
+      return {
+        person: { id, name, files: [file] },
+        file,
+        summary,
+        result: { metrics: { ...metrics, synthetic_preview: true } },
+      };
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people: profiles.map(({ person }) => person), unassigned: [] } })
+    );
+    await page.route("**/v1/jobs?source=*", (route) => {
+      const source = new URL(route.request().url()).searchParams.get("source");
+      return route.fulfill({
+        json: { jobs: profiles.filter(({ file }) => file.location === source).map(({ summary }) => summary) },
+      });
+    });
+    for (const { summary, result } of profiles) {
+      await page.route(`**/v1/jobs/${summary.id}`, (route) => route.fulfill({ json: { ...summary, result } }));
+    }
+
+    const directory = fileURLToPath(new URL("../../../out/ancestry-colours/", import.meta.url));
+    await mkdir(directory, { recursive: true });
+    const colourOf = (locator, pseudo = null) =>
+      locator.evaluate(
+        (element, pseudo) => element.ownerDocument.defaultView.getComputedStyle(element, pseudo).backgroundColor,
+        pseudo
+      );
+    const european = [];
+    for (const { person, file } of profiles) {
+      await page.goto(`${url}/next/#ancestry/${person.id}/${file.id}`);
+      await page.getByRole("heading", { name: `Ancestry and lineage for ${person.name}` }).waitFor();
+      await page.getByText("Continental", { exact: true }).click();
+      const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "european", exact: true }) });
+      const first = page.getByRole("rowheader").first();
+      const dominant = person.id === "alex" ? "european" : "middle eastern";
+      assert.equal((await first.textContent()).trim(), dominant);
+      const swatch = await colourOf(row.locator(".ancestry-swatch"));
+      assert.equal(await colourOf(row.locator(".interval-share")), swatch);
+      const segments = page.locator(".ancestry-chart > span");
+      assert.equal(await colourOf(segments.nth(person.id === "alex" ? 0 : 1)), swatch);
+      european.push(swatch);
+      await capture(page, `${person.id}-k7`, directory);
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+      await page.getByText("Regional", { exact: true }).click();
+      const northernEuropean = page.getByRole("rowheader", { name: "northern european", exact: true });
+      assert.equal(await colourOf(northernEuropean.locator(".ancestry-swatch")), swatch);
+      await capture(page, `${person.id}-k12`, directory);
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+
+      await page.goto(`${url}/next/#person/${person.id}`);
+      const summary = page.getByRole("region", { name: "Ancestry and lineage results" });
+      const legend = summary.getByRole("list", { name: "Largest reported components" });
+      const librarySegments = summary.locator(".ancestry-chart > span");
+      const leadingRegions = person.id === "alex" ? ["european", "middle eastern"] : ["middle eastern", "european"];
+      for (const [index, region] of leadingRegions.entries()) {
+        const entry = legend.getByRole("listitem").filter({ hasText: new RegExp(`^${region}\\b`, "i") });
+        const legendColour = await colourOf(entry, "::before");
+        assert.equal(await colourOf(librarySegments.nth(index)), legendColour, `${person.name}: ${region}`);
+        if (region === "european") assert.equal(legendColour, swatch);
+      }
+      await capture(page, `${person.id}-library`, directory);
+      await page.emulateMedia({ colorScheme: "light" });
+    }
+    assert.equal(european[0], european[1]);
+  }
+);
 
 test("guided ancestry estimates a kit without claiming a haplogroup", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-speed", "3600", "--mock-guided"]);

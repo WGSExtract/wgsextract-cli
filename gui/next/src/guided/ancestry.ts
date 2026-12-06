@@ -69,6 +69,7 @@ export function ancestryRows(metrics: Record<string, unknown>, level: 7 | 12) {
         upper = metrics[`${key}_upper`];
       return [
         {
+          key,
           label: key.slice(prefix.length).replaceAll("_", " "),
           share: value,
           interval: proportion(lower) && proportion(upper) && lower <= upper ? [lower, upper] : [],
@@ -78,10 +79,9 @@ export function ancestryRows(metrics: Record<string, unknown>, level: 7 | 12) {
     .sort((a, b) => b.share - a.share);
 }
 
-export function reportedPopulations(details: Record<string, unknown> | undefined, level: 7 | 12, component: string) {
+export function reportedPopulations(details: Record<string, unknown> | undefined, key: string) {
   const populations = details?.reference_populations;
   if (!populations || typeof populations !== "object") return [];
-  const key = `ancestry_k${level}_${component.replaceAll(" ", "_")}`;
   const names = (populations as Record<string, unknown>)[key];
   return Array.isArray(names)
     ? names.filter((name): name is string => typeof name === "string" && Boolean(name.trim()))
@@ -95,5 +95,4 @@ function proportion(value: unknown): value is number {
 export const percent = {
   format: (fraction: number) => formatNumber(fraction, { style: "percent", maximumFractionDigits: 1 }),
 };
-export const ancestryColour = (index: number) => `var(--v2-s${(index % 7) + 1})`;
 import { formatNumber } from "../locale.ts";
