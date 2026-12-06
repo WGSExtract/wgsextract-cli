@@ -98,6 +98,9 @@ from ._person_photo_common import (
     sniff_open_fd as _sniff_open_fd,
 )
 from ._person_photo_common import (
+    verify_uploaded_photo_active as _verify_uploaded_photo_active,
+)
+from ._person_photo_common import (
     write_fd_all as _write_fd_all,
 )
 
@@ -263,6 +266,37 @@ if sys.platform != "win32":
         finally:
             os.close(fd)
 
+    def _detect_in_pinned_dir_posix(
+        dir_fd: int,
+        folder: Path,
+        person_keys: tuple[str, ...],
+        allowed: Callable[[Path], bool] | None,
+    ) -> DetectedPhoto | None:
+        candidates: list[tuple[tuple[int, int], int, str, str]] = []
+        for name in _list_dir_fd(dir_fd):
+            rank = _eligible_photo_rank(name, person_keys)
+            if rank is None:
+                continue
+            try:
+                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if not _is_regular_photo_stat(info):
+                continue
+            if allowed is not None and not allowed(folder / name):
+                continue
+            mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
+            candidates.append((rank, mtime_key, name.casefold(), name))
+        candidates.sort()
+        for rank, _, _, name in candidates:
+            sniffed = _sniff_regular_file_posix(dir_fd, name)
+            if sniffed is not None:
+                media_type, info = sniffed
+                return _detected_photo(
+                    folder, name, media_type, info, removable=rank[0] == 0
+                )
+        return None
+
     def _detect_person_photo_posix(
         folder: Path,
         person_keys: tuple[str, ...],
@@ -270,32 +304,9 @@ if sys.platform != "win32":
     ) -> DetectedPhoto | None:
         try:
             with _open_pinned_dir(folder, allowed) as (dir_fd, _real_folder):
-                candidates: list[tuple[tuple[int, int], int, str, str]] = []
-                for name in _list_dir_fd(dir_fd):
-                    rank = _eligible_photo_rank(name, person_keys)
-                    if rank is None:
-                        continue
-                    try:
-                        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if not _is_regular_photo_stat(info):
-                        continue
-                    if allowed is not None and not allowed(folder / name):
-                        continue
-                    mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
-                    candidates.append((rank, mtime_key, name.casefold(), name))
-                candidates.sort()
-                for rank, _, _, name in candidates:
-                    sniffed = _sniff_regular_file_posix(dir_fd, name)
-                    if sniffed is not None:
-                        media_type, info = sniffed
-                        return _detected_photo(
-                            folder, name, media_type, info, removable=rank[0] == 0
-                        )
+                return _detect_in_pinned_dir_posix(dir_fd, folder, person_keys, allowed)
         except (OSError, PermissionError):
             return None
-        return None
 
     @contextmanager
     def _open_person_photo_posix(
@@ -338,7 +349,7 @@ if sys.platform != "win32":
 
     def _cleanup_uploads_posix(
         dir_fd: int, target_name: str, target_stat: os.stat_result
-    ) -> None:
+    ) -> OSError | None:
         try:
             names = _list_dir_fd(dir_fd)
         except OSError as exc:
@@ -346,7 +357,8 @@ if sys.platform != "win32":
                 "Could not list previous person photos during cleanup: %s",
                 exc.strerror or exc,
             )
-            return
+            return exc
+        cleanup_error: OSError | None = None
         for name in names:
             if name == target_name or not is_upload_photo_name(name):
                 continue
@@ -362,6 +374,9 @@ if sys.platform != "win32":
                     name,
                     exc.strerror or exc,
                 )
+                if cleanup_error is None:
+                    cleanup_error = exc
+        return cleanup_error
 
     def _write_person_photo_posix(
         folder: Path,
@@ -403,10 +418,16 @@ if sys.platform != "win32":
                 raise
 
             target_stat = os.stat(target_name, dir_fd=dir_fd, follow_symlinks=False)
-            _cleanup_uploads_posix(dir_fd, target_name, target_stat)
-            return _detected_photo(
+            saved = _detected_photo(
                 folder, target_name, media_type, target_stat, removable=True
             )
+            cleanup_error = _cleanup_uploads_posix(dir_fd, target_name, target_stat)
+            _verify_uploaded_photo_active(
+                cleanup_error,
+                saved,
+                lambda: _detect_in_pinned_dir_posix(dir_fd, folder, (), allowed),
+            )
+            return saved
 
     def _remove_person_photo_posix(
         folder: Path,
@@ -436,22 +457,24 @@ def _try_cleanup_windows_candidate(
     name: str,
     target_stat: os.stat_result,
     allowed: Callable[[Path], bool] | None,
-) -> None:
+) -> OSError | None:
     try:
         info = candidate.lstat()
         if not _should_unlink_upload(info, target_stat):
-            return
+            return None
         if allowed is not None and not allowed(candidate):
-            return
+            return None
         candidate.unlink()
     except FileNotFoundError:
-        return
+        return None
     except OSError as exc:
         _LOGGER.warning(
             "Could not remove previous person photo %r after upload: %s",
             name,
             exc.strerror or exc,
         )
+        return exc
+    return None
 
 
 def _cleanup_uploads_windows(
@@ -461,7 +484,7 @@ def _cleanup_uploads_windows(
     target_name: str,
     target_stat: os.stat_result,
     allowed: Callable[[Path], bool] | None,
-) -> None:
+) -> OSError | None:
     try:
         with os.scandir(real_folder) as listing:
             names = [entry.name for entry in listing]
@@ -470,22 +493,26 @@ def _cleanup_uploads_windows(
             "Could not list previous person photos during cleanup: %s",
             exc.strerror or exc,
         )
-        return
+        return exc
+    cleanup_error: OSError | None = None
     for name in names:
         if name == target_name or not is_upload_photo_name(name):
             continue
         try:
             _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
-            _try_cleanup_windows_candidate(
+            err = _try_cleanup_windows_candidate(
                 real_folder / name, name, target_stat, allowed
             )
+            if err is not None and cleanup_error is None:
+                cleanup_error = err
             _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
         except (OSError, PermissionError) as exc:
             _LOGGER.warning(
                 "Stopped person photo cleanup because folder changed: %s",
                 exc.strerror or exc,
             )
-            return
+            return cleanup_error or exc
+    return cleanup_error
 
 
 def _check_windows_write_target(
@@ -564,10 +591,20 @@ def _write_person_photo_windows(
     target_stat = target.lstat()
     if is_linked(target_stat) or not stat.S_ISREG(target_stat.st_mode):
         raise PermissionError("Person photo changed during upload.")
-    _cleanup_uploads_windows(
+    saved = _detected_photo(
+        folder, target_name, media_type, target_stat, removable=True
+    )
+    cleanup_error = _cleanup_uploads_windows(
         folder, real_folder, expected_stat, target_name, target_stat, allowed
     )
-    return _detected_photo(folder, target_name, media_type, target_stat, removable=True)
+    _verify_uploaded_photo_active(
+        cleanup_error,
+        saved,
+        lambda: _detect_in_pinned_dir_windows(
+            folder, real_folder, expected_stat, (), allowed, revalidate=True
+        ),
+    )
+    return saved
 
 
 def _remove_person_photo_windows(
@@ -645,34 +682,36 @@ def _sniff_regular_file_windows(
         os.close(fd)
 
 
-def _detect_person_photo_windows(
+def _detect_in_pinned_dir_windows(
     folder: Path,
+    real_folder: Path,
+    expected_stat: os.stat_result,
     person_keys: tuple[str, ...],
     allowed: Callable[[Path], bool] | None,
+    *,
+    revalidate: bool = False,
 ) -> DetectedPhoto | None:
-    try:
-        real_folder, expected_stat = _validate_windows_dir(folder, allowed)
-        candidates: list[tuple[tuple[int, int], int, str, str]] = []
-        with os.scandir(real_folder) as listing:
-            for entry in listing:
-                name = entry.name
-                rank = _eligible_photo_rank(name, person_keys)
-                if rank is None:
-                    continue
-                try:
-                    info = (real_folder / name).lstat()
-                except OSError:
-                    continue
-                if not _is_regular_photo_stat(info):
-                    continue
-                if allowed is not None and (
-                    not allowed(folder / name) or not allowed(real_folder / name)
-                ):
-                    continue
-                mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
-                candidates.append((rank, mtime_key, name.casefold(), name))
-    except (OSError, PermissionError):
-        return None
+    if revalidate:
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+    candidates: list[tuple[tuple[int, int], int, str, str]] = []
+    with os.scandir(real_folder) as listing:
+        for entry in listing:
+            name = entry.name
+            rank = _eligible_photo_rank(name, person_keys)
+            if rank is None:
+                continue
+            try:
+                info = (real_folder / name).lstat()
+            except OSError:
+                continue
+            if not _is_regular_photo_stat(info):
+                continue
+            if allowed is not None and (
+                not allowed(folder / name) or not allowed(real_folder / name)
+            ):
+                continue
+            mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
+            candidates.append((rank, mtime_key, name.casefold(), name))
 
     candidates.sort()
     for rank, _, _, name in candidates:
@@ -685,6 +724,20 @@ def _detect_person_photo_windows(
                 folder, name, media_type, info, removable=rank[0] == 0
             )
     return None
+
+
+def _detect_person_photo_windows(
+    folder: Path,
+    person_keys: tuple[str, ...],
+    allowed: Callable[[Path], bool] | None,
+) -> DetectedPhoto | None:
+    try:
+        real_folder, expected_stat = _validate_windows_dir(folder, allowed)
+        return _detect_in_pinned_dir_windows(
+            folder, real_folder, expected_stat, person_keys, allowed
+        )
+    except (OSError, PermissionError):
+        return None
 
 
 @contextmanager

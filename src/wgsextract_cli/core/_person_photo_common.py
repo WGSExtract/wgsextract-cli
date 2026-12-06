@@ -291,6 +291,43 @@ def matches_detected_photo(info: os.stat_result, detected: DetectedPhoto) -> boo
     )
 
 
+CLEANUP_SHADOW_MESSAGE = (
+    "An older photo file could not be removed, so the uploaded photo is not active."
+)
+
+
+def is_same_detected_photo(
+    detected: DetectedPhoto | None, saved: DetectedPhoto
+) -> bool:
+    return (
+        detected is not None
+        and detected.rel_path.casefold() == saved.rel_path.casefold()
+        and detected.media_type == saved.media_type
+        and detected.dev == saved.dev
+        and detected.ino == saved.ino
+        and detected.size_bytes == saved.size_bytes
+        and detected.mtime_ns == saved.mtime_ns
+        and detected.etag == saved.etag
+    )
+
+
+def verify_uploaded_photo_active(
+    cleanup_error: OSError | None,
+    saved: DetectedPhoto,
+    redetect: Callable[[], DetectedPhoto | None],
+) -> None:
+    if cleanup_error is None:
+        return
+    try:
+        detected = redetect()
+    except OSError:
+        detected = None
+    if not is_same_detected_photo(detected, saved):
+        if isinstance(cleanup_error, PermissionError):
+            raise PermissionError(CLEANUP_SHADOW_MESSAGE) from cleanup_error
+        raise OSError(CLEANUP_SHADOW_MESSAGE) from cleanup_error
+
+
 def sniff_open_fd(fd: int) -> tuple[AvatarMediaType, os.stat_result] | None:
     try:
         info = os.fstat(fd)
