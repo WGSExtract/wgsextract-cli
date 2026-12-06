@@ -210,3 +210,18 @@ test("#2110: shared outcome headlines report measured values and leave absent re
   assert.equal(headline("info/calculate-coverage", { ard_mapped: 0.0083 }), "<0.1× mean depth");
   assert.equal(headline("lineage/y-haplogroup", {}), undefined);
 });
+
+test("#2223: batch analyses skip online-only files with a make-available-first reason", () => {
+  const people = [
+    person("Cloud only", file("cloud.bam", { status: "online_only" })),
+    person(
+      "Mixed",
+      file("cloud.bam", { status: "online_only" }),
+      file("local.bam", { status: "ready", readiness: { index: "present" } })
+    ),
+  ];
+  const rows = new Map(analysisPeople(analysis("info/coverage-sample"), people).map((row) => [row.person.name, row]));
+  assert.equal(rows.get("Cloud only")?.source, undefined);
+  assert.equal(rows.get("Cloud only")?.reason, "Make cloud.bam available on this device first.");
+  assert.equal(rows.get("Mixed")?.source?.name, "local.bam");
+});

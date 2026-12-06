@@ -106,6 +106,9 @@ export const accessText = {
       get trackMissing() {
         return message("next.access.viewer.problems.trackMissing");
       },
+      get trackOnlineOnly() {
+        return message("next.access.viewer.problems.trackOnlineOnly");
+      },
       get trackChanged() {
         return message("next.access.viewer.problems.trackChanged");
       },

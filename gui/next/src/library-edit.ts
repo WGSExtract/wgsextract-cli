@@ -10,6 +10,7 @@ export interface BrowseEntry extends Location {
   name: string;
   kind: string;
   file_version?: string;
+  online_only?: boolean;
 }
 
 export function sameBrowseFile(left: BrowseEntry, right: BrowseEntry): boolean {

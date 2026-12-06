@@ -122,7 +122,9 @@
     )
   );
   const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
-  const coverageFiles = $derived(files.filter((file) => isAlignment(file) && file.status !== "being_made"));
+  const coverageFiles = $derived(
+    files.filter((file) => isAlignment(file) && file.status !== "being_made" && file.status !== "online_only")
+  );
   let coverageSelection = $state<{ person: string; file: string }>();
   let coverageHeading = $state<HTMLHeadingElement>();
   const usableCoverageFiles = $derived(coverageFiles.filter((file) => !fileIssue(file)));

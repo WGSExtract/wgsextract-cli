@@ -16,6 +16,7 @@ from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
+from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
@@ -161,7 +162,8 @@ def inspect_submission(
             if not isinstance(path, Path) or not guard.allows(path):
                 continue
             try:
-                mode = path.stat().st_mode
+                info = path.stat()
+                mode = info.st_mode
             except OSError:
                 code = (
                     "reference_missing"
@@ -178,6 +180,17 @@ def inspect_submission(
                         repair=repair_hint("ref/library-list", path)
                         if code == "reference_missing"
                         else None,
+                    )
+                )
+                continue
+            if is_cloud_offline(info):
+                diagnostics.append(
+                    diagnostic(
+                        "input_online_only",
+                        field.name,
+                        online_only_message(path),
+                        severity="warning",
+                        path=path,
                     )
                 )
                 continue

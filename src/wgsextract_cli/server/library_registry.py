@@ -303,6 +303,12 @@ class LibraryRegistry:
             if include_unlisted:
                 file["location"] = str(path)
             listed = file["id"] not in hidden
+            if file["status"] == "online_only":
+                if include_unlisted and listed:
+                    file["generation"] = hashlib.sha256(
+                        _encoded([file["id"], stamp])
+                    ).hexdigest()
+                continue
             if not listed and file["kind"] in {"VCF", "gVCF"}:
                 continue
             variant = add_readiness(
@@ -339,7 +345,9 @@ class LibraryRegistry:
             alignments = {
                 identity: file
                 for identity, file in identities.items()
-                if file["kind"] in {"BAM", "CRAM"} and file["id"] not in hidden
+                if file["kind"] in {"BAM", "CRAM"}
+                and file["id"] not in hidden
+                and file["status"] != "online_only"
             }
             for identity, summary in coverage(alignments.keys()).items():
                 file = alignments[identity]
@@ -362,6 +370,8 @@ class LibraryRegistry:
                 *library["unassigned"],
                 *(file for person in library["people"] for file in person["files"]),
             ):
+                if file["status"] == "online_only":
+                    continue
                 path = resolved.locations[file["id"]]
                 if selection := _assignment_selection(
                     path, resolved.stamps[file["id"]], browse_guard, roots

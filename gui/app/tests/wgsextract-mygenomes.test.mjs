@@ -250,3 +250,21 @@ test("a CLI error reaches the page instead of an empty table", () => {
     assert.throws(() => entries({ error: { message: "No library here." } }), /No library here\./);
     assert.throws(() => proposals({}), /mygenomes scan printed no details/);
 });
+
+test("online-only files show the Online only tag and keep unknown .txt/.zip kinds blank", () => {
+    const shown = files(result({
+        id: "CLOUD",
+        kind: "genome",
+        file_list: [
+            { path: "/cloud/sample.bam", role: "alignment", origin: "lab", size: 1000, exists: true, online_only: true },
+            { path: "/cloud/mystery.txt", role: "other", origin: "lab", size: 50, exists: true, online_only: true },
+        ],
+    }));
+    assert.deepEqual(
+        shown.rows.map((row) => [row.title, row.values.kind, row.tags.map((t) => t.id)]),
+        [
+            ["sample.bam", "BAM", ["lab", "online_only"]],
+            ["mystery.txt", "", ["lab", "online_only"]],
+        ],
+    );
+});
