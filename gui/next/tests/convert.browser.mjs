@@ -55,7 +55,7 @@ test(
         },
       });
     });
-    await page.goto(`${url}/next/#convert`);
+    await page.goto(`${url}/next/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const formats = page.getByRole("group", { name: "Convert to" });
@@ -123,7 +123,7 @@ test(
     const person = library.people.find((person) =>
       person.files.find((file) => file.tag === "BAM" && file.status === "ready")
     );
-    await page.goto(`${url}/next/#person/${encodeURIComponent(person.id)}`);
+    await page.goto(`${url}/next/people/${encodeURIComponent(person.id)}`);
     await page.getByRole("link", { name: "Convert", exact: true }).click();
     await page.getByRole("heading", { name: `Convert ${person.name}’s BAM` }).waitFor();
     await page
@@ -201,11 +201,11 @@ test(
     await source.fill("/data/fixture.bam");
     await page.getByRole("radio", { name: /Subset reads/ }).check();
     await viewJob.waitFor();
-    assert.equal(await viewJob.getAttribute("href"), `#jobs/${job.id}`);
+    assert.equal(await viewJob.getAttribute("href"), `/next/jobs/${job.id.slice(0, 8)}`);
     assert.equal(await run.isDisabled(), true);
     await viewJob.click();
     await page.getByRole("heading", { name: "Random read subset", exact: true }).waitFor();
-    assert.ok(page.url().endsWith(`#jobs/${job.id}`));
+    assert.ok(page.url().endsWith(`/next/jobs/${job.id.slice(0, 8)}`));
     await page.goBack();
     await page.getByRole("heading", { name: "Convert genome files" }).waitFor();
     await source.fill("/data/fixture.bam");
@@ -267,22 +267,25 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     })
   );
 
-  await page.goto(`${url}/next/#convert/alice/reads`);
+  await page.goto(`${url}/next/convert/alice/reads`);
   await page.reload();
   await page.getByText("More options", { exact: true }).click();
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
   const saved = page.getByRole("link", { name: "View saved result" });
   await saved.waitFor();
-  assert.equal(await saved.getAttribute("href"), `#jobs/${summary.id}`);
+  assert.equal(await saved.getAttribute("href"), `/next/jobs/${summary.id}`);
   assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
 
-  await page.goto(`${url}/next/#person/alice`);
+  await page.goto(`${url}/next/people/alice`);
   const row = page.getByRole("row").filter({ hasText: "Unaligned BAM conversion" });
   await row.waitFor();
-  assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${summary.id}`);
+  assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `/next/jobs/${summary.id}`);
   const sortedRow = page.getByRole("row").filter({ hasText: "Sorted BAM conversion" });
   await sortedRow.waitFor();
-  assert.equal(await sortedRow.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${sorted.id}`);
+  assert.equal(
+    await sortedRow.getByRole("link", { name: "View result" }).getAttribute("href"),
+    `/next/jobs/${sorted.id}`
+  );
 });
 
 test(
@@ -291,7 +294,7 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await openPage(t);
-    await page.goto(`${url}/next/#convert/not-in-library`);
+    await page.goto(`${url}/next/convert/not-in-library`);
     await page.getByText("This person isn’t available in the library.").waitFor();
     assert.equal(await page.getByLabel("From").count(), 0);
     await page.getByRole("link", { name: "Use a different file" }).click();
@@ -343,7 +346,7 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
       },
     })
   );
-  await page.goto(`${url}/next/#convert`);
+  await page.goto(`${url}/next/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.cram");
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByRole("link", { name: "View job" }).waitFor();
@@ -522,7 +525,7 @@ async function conversionFollowUps(t, options = {}) {
   await page.route(`${url}/v1/jobs/*/log?tail=50`, (route) =>
     route.fulfill({ contentType: "text/plain", body: `Moved original to ${recovery}` })
   );
-  await page.goto(`${url}/next/#convert`);
+  await page.goto(`${url}/next/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill(source);
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByText(/^Running · /).waitFor();

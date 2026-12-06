@@ -15,6 +15,7 @@
   import JobProgress from "./routes/library/JobProgress.svelte";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import { assignHref, fileIssue, listedFileGroups, personHref } from "./routes/library/model.ts";
+  import { navigate } from "./router.ts";
   import {
     fileIsRunning,
     filterLibraryFileGroups,
@@ -143,7 +144,7 @@
     const target = event.target;
     if (target instanceof Element && target.closest("a, button, input, select, summary, details, label")) return;
     if (window.getSelection()?.toString()) return;
-    location.hash = personHref(id);
+    navigate(personHref(id));
   }
 
   function clearFilters() {
@@ -279,7 +280,7 @@
                   <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
                   <div class="person-meta">
                     <div class="person-title">
-                      <a class="person-link" href={personHref(person.id)}>{person.name}</a>
+                      <a class="person-link" href={personHref(person)}>{person.name}</a>
                       {#if person.relationship}<small class="person-role">{person.relationship}</small>{/if}
                     </div>
                     {@render lineageBadges(person)}
@@ -362,7 +363,7 @@
                 <div class="person">
                   <!-- TODO(#2212): replace initials span with Avatar component once #2212 merges -->
                   <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
-                  <a href={personHref(person.id)}>{person.name}</a>
+                  <a href={personHref(person)}>{person.name}</a>
                   {#if person.relationship}<small>{person.relationship}</small>{/if}
                   {@render lineageBadges(person)}
                   <div class="person-action">
@@ -399,7 +400,7 @@
             <small>{text.unassignedHelp}</small>
           </div>
           {#if unlist && firstAssignable}
-            <a class="ui-button" data-size="small" href={assignHref(firstAssignable.id)}>
+            <a class="ui-button" data-size="small" href={assignHref(firstAssignable)}>
               <User size={14} aria-hidden="true" />{text.choosePerson}
             </a>
           {:else if visibleUnassigned.some(fileIssue)}

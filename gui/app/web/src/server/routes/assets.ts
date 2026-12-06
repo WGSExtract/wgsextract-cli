@@ -42,14 +42,20 @@ export function assetRoutes(context: RequestHandlerContext) {
     };
 
     return async (url: URL, response: ServerResponse, headOnly: boolean) => {
-        if (nextIndex && context.manifest?.id === "wgs-extract" && url.pathname === "/next/" && (await fileInfo(nextIndex))?.isFile()) {
-            await serveIndex(nextIndex, indexToken(context), response, headOnly);
-            return true;
-        }
-        const nextAsset = /^\/next\/assets\/([A-Za-z0-9._-]+\.(?:js|css|svg))$/.exec(url.pathname)?.[1];
-        if (nextRoot && context.manifest?.id === "wgs-extract" && nextAsset) {
+        if (nextRoot && context.manifest?.id === "wgs-extract" && url.pathname.startsWith("/next/assets/")) {
+            const nextAsset = /^\/next\/assets\/([A-Za-z0-9._-]+\.(?:js|css|svg))$/.exec(url.pathname)?.[1];
+            if (!nextAsset) return false;
             const file = path.join(nextRoot, "assets", nextAsset);
             await staticFile(file, file.endsWith(".js") ? "text/javascript; charset=utf-8" : contentType(file), response, headOnly);
+            return true;
+        }
+        if (
+            nextIndex &&
+            context.manifest?.id === "wgs-extract" &&
+            (url.pathname === "/next" || url.pathname.startsWith("/next/")) &&
+            (await fileInfo(nextIndex))?.isFile()
+        ) {
+            await serveIndex(nextIndex, indexToken(context), response, headOnly);
             return true;
         }
         const staticRoute = staticRoutes[url.pathname];

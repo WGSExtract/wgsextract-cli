@@ -35,7 +35,7 @@
     savedOnly && proportions
       ? jobHref(proportions.job.id)
       : sources.length
-        ? guidedFileHref("ancestry", person.id, (proportions?.file ?? sources[0]).id)
+        ? guidedFileHref("ancestry", person, proportions?.file ?? sources[0])
         : undefined
   );
 </script>
@@ -43,11 +43,7 @@
 <section class="summary" aria-label={message("next.ui.routes.personAncestry.ancestry-and-lineage-results")}>
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.lineage")}</h2>
-    {#if lineageSource}<a
-        class="ui-button"
-        data-size="small"
-        href={guidedFileHref("ancestry", person.id, lineageSource.id)}
-      >
+    {#if lineageSource}<a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person, lineageSource)}>
         {message("next.ui.routes.personAncestry.lineage-details")}
       </a>{/if}
   </div>
@@ -94,7 +90,7 @@
                 {message("next.ui.routes.personAncestry.from")}
                 <a
                   href={sources.includes(entry.file)
-                    ? guidedFileHref("ancestry", person.id, entry.file.id)
+                    ? guidedFileHref("ancestry", person, entry.file)
                     : jobHref(entry.job.id)}
                 >
                   {entry.file.name}
@@ -114,11 +110,7 @@
           {#if line.key === "y" && yBlocked}
             <dd>
               {#if !historic}{yBlocked}
-              {/if}{#if lineageSource}<a
-                  class="ui-button"
-                  data-size="small"
-                  href={maternalTool(person.id, lineageSource.id)}
-                >
+              {/if}{#if lineageSource}<a class="ui-button" data-size="small" href={maternalTool(person, lineageSource)}>
                   {message("next.ui.routes.personAncestry.use-mtdna-instead")}
                 </a>{/if}
             </dd>

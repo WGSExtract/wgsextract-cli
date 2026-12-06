@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Search, X } from "@lucide/svelte";
-  import { SvelteURLSearchParams } from "svelte/reactivity";
   import type { GenomeFile, Person } from "../library.ts";
+  import { navigate } from "../router.ts";
   import { catalog } from "../tools/catalog.ts";
   import { compatibleFile } from "../tools/context.ts";
   import { accessText } from "../routes/access/text.ts";
   import { text } from "../strings.ts";
-  import { personHref } from "../routes/library/model.ts";
+  import { personHref, toolHrefFor } from "../routes/library/model.ts";
 
   let { people, unassigned, canAdd }: { people: Person[]; unassigned: GenomeFile[]; canAdd: boolean } = $props();
   let dialog: HTMLDialogElement;
@@ -17,20 +17,20 @@
       key: `person:${person.id}`,
       name: person.name,
       detail: person.relationship,
-      href: personHref(person.id),
+      href: personHref(person),
     })),
     ...[
-      [text.library, "#library"],
-      [text.jobs, "#jobs"],
-      [text.allTools, "#tools"],
-      [accessText.viewer.title, "#viewer"],
-      [text.referenceGenomes, "#references/genomes"],
-      [text.references, "#references/data"],
-      [text.programTools, "#tools/programs"],
-      [text.learn, "#learn"],
-      [accessText.phone.title, "#phone"],
-      [text.settings, "#settings"],
-      ...(canAdd ? [[text.add, "#add"]] : []),
+      [text.library, "/next/"],
+      [text.jobs, "/next/jobs"],
+      [text.allTools, "/next/tools"],
+      [accessText.viewer.title, "/next/viewer"],
+      [text.referenceGenomes, "/next/references/genomes"],
+      [text.references, "/next/references/data"],
+      [text.programTools, "/next/tools/programs"],
+      [text.learn, "/next/learn"],
+      [accessText.phone.title, "/next/phone"],
+      [text.settings, "/next/settings"],
+      ...(canAdd ? [[text.add, "/next/add"]] : []),
     ].map(([name, href]) => ({ key: href, name, href, detail: undefined })),
   ]);
   const results = $derived.by(() => {
@@ -45,7 +45,7 @@
       name: label,
       detail: group,
       keywords,
-      href: `#tools/${slug}`,
+      href: `/next/tools/${slug}`,
     }));
     return [...destinations, ...files, ...tools]
       .filter(
@@ -62,13 +62,11 @@
     const inspect = catalog
       .find(({ slug }) => slug === "file-info")
       ?.ops.some((op) => compatibleFile(file, op, "input"));
-    const query = new SvelteURLSearchParams({ file: file.id });
-    if (person) query.set("person", person.id);
     return {
       key: `file:${file.id}`,
       name: file.name,
       detail: person?.name ?? text.unassigned,
-      href: inspect ? `#tools/file-info?${query}` : person ? personHref(person.id) : "#library",
+      href: inspect ? toolHrefFor("file-info", { person, file }) : person ? personHref(person) : "/next/",
     };
   }
 
@@ -122,7 +120,7 @@
       bind:value={query}
       onkeydown={(event) => {
         if (event.key === "Enter" && results[0]) {
-          location.hash = results[0].href;
+          navigate(results[0].href);
           dialog.close();
         }
         if (event.key === "ArrowDown" && results.length) {

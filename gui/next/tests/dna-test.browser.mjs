@@ -23,7 +23,7 @@ test(
       if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
     });
 
-    await page.goto(`${url}/next/#dna-test`);
+    await page.goto(`${url}/next/dna-test`);
     const run = page.getByRole("button", { name: "Make the files" });
     assert.equal(await run.isDisabled(), true);
     const customPath = page.getByRole("textbox", { name: "Made from" });
@@ -52,7 +52,7 @@ test(
     });
     await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
     await page.reload();
-    await page.goto(`${url}/next/#dna-test/${person.id}`);
+    await page.goto(`${url}/next/dna-test/${person.id}`);
     await page.getByRole("heading", { name: `DNA-test files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
     const source = page.getByRole("region", { name: "Source file" });
@@ -92,16 +92,16 @@ test(
     assert.equal(response.request().postDataJSON().download, false);
     const job = await response.json();
     const jobLink = page.getByRole("link", { name: /View (job|result)/ });
-    assert.equal(await jobLink.getAttribute("href"), `#jobs/${job.id}`);
+    assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
     await page.getByRole("banner").getByRole("link", { name: person.name, exact: true }).click();
     await page.getByRole("heading", { name: person.name, exact: true }).waitFor();
     const exportLink = page.getByRole("main").getByRole("link", { name: /^(DNA-test files|Make another export)$/ });
     assert.equal(await exportLink.count(), 1, await page.locator("main").innerText());
     await exportLink.click();
-    assert.equal(await jobLink.getAttribute("href"), `#jobs/${job.id}`);
+    assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
     await source.getByText("second-source.vcf.bgz", { exact: true }).waitFor();
     await preview.getByText("23andMe · v5 · CombinedKit v5").waitFor();
-    await page.goto(`${url}/next/#dna-test/not-in-library`);
+    await page.goto(`${url}/next/dna-test/not-in-library`);
     await page.getByText("This person isn’t available in the library.").waitFor();
     assert.equal(await customPath.count(), 0);
     assert.deepEqual(outbound, []);
@@ -124,7 +124,7 @@ test(
       await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"failed"}\n\n' });
     });
 
-    await page.goto(`${url}/next/#dna-test`);
+    await page.goto(`${url}/next/dna-test`);
     const input = page.getByRole("textbox", { name: "Made from" });
     await input.fill("/data/manual.vcf.bgz");
     await page.getByRole("button", { name: "Make the files" }).click();
@@ -160,7 +160,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/#dna-test`);
+    await page.goto(`${url}/next/dna-test`);
     await page.getByRole("textbox", { name: "Made from" }).fill(input);
     const action = page.getByRole("region", { name: "Output preview" });
     const repair = page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" });
@@ -179,7 +179,7 @@ test(
     const after = await run.boundingBox();
     assert.ok(before.y + before.height <= 620 && Math.abs(before.y - after.y) <= 1);
     await repair.press("Enter");
-    await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex/);
+    await page.waitForURL(/\/next\/tools\/sort-index\?op=bam%2Findex/);
     assert.equal(page.url().includes(input), false);
   }
 );
@@ -204,7 +204,7 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
     route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
   );
   await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
-  await page.goto(`${url}/next/#dna-test`);
+  await page.goto(`${url}/next/dna-test`);
   await page.getByRole("textbox", { name: "Made from" }).fill("/data/example.vcf");
   await page.getByRole("button", { name: "Make the files" }).click();
   await page.getByRole("button", { name: "Find submitted job" }).click();
@@ -212,6 +212,6 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
   const link = page.getByRole("link", { name: "View job" });
   await link.waitFor();
   assert.ok(attempts[0].id);
-  assert.equal(await link.getAttribute("href"), `#jobs/${attempts[0].id}`);
+  assert.equal(await link.getAttribute("href"), `/next/jobs/${attempts[0].id.slice(0, 8)}`);
   assert.deepEqual(attempts, [attempts[0], attempts[0]]);
 });

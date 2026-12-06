@@ -31,7 +31,7 @@ try {
     new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort()
   );
   const shot = (name) => page.screenshot({ path: join(out, `${name}.png`), animations: "disabled" });
-  const go = (hash) => page.goto(new URL(hash, url).href);
+  const go = (route) => page.goto(new URL(route.replace(/^\/+/, ""), url).href);
 
   async function request(path, data) {
     const result = await page.evaluate(
@@ -51,13 +51,13 @@ try {
     return result.body;
   }
 
-  await go("#library");
+  await go("");
   const offline = page.getByRole("button", { name: "Stay offline" });
   await Promise.race([offline.waitFor(), page.getByRole("heading", { name: "Library", exact: true }).waitFor()]);
   if (await offline.isVisible()) {
     await offline.click();
     await offline.waitFor({ state: "hidden" });
-    await go("#library");
+    await go("");
   }
   const fileRow = page.getByRole("row").filter({ hasText: "reginald-mcdonald.GRCh38.30x.cram" });
   await fileRow.waitFor();
@@ -67,7 +67,7 @@ try {
   assert.ok(source?.location);
   const params = { input: source.location, ref: resolve(values.ref) };
   const caveat = page.getByText("Average depth does not guarantee usable calls at the selected markers.");
-  await go("#dna-test");
+  await go("dna-test");
   await caveat.waitFor();
 
   async function coverageJob(operation, options) {
@@ -76,7 +76,7 @@ try {
     while (Date.now() < deadline) {
       const job = await request(`/api/next/jobs/${id}`);
       if (job.status === "succeeded") {
-        await go(`#jobs/${id}`);
+        await go(`jobs/${id}`);
         return;
       }
       assert.ok(["queued", "running"].includes(job.status), JSON.stringify(job.error));
@@ -99,7 +99,7 @@ try {
   await result.getByRole("table", { name: "Depth bands" }).getByRole("cell", { name: "99.17%" }).waitFor();
   await shot("exact-job-result");
 
-  await go(`#person/${person.id}`);
+  await go(`people/${person.id}`);
   await page.getByRole("heading", { name: "Reginald", exact: true }).waitFor();
   const coverage = page.getByRole("region", { name: "Coverage", exact: true });
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
@@ -113,11 +113,11 @@ try {
   assert.equal(await table.getByRole("rowheader", { name: "chrM", exact: true }).count(), 0);
   await shot("person-table");
 
-  await go("#library");
+  await go("");
   await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor();
   await shot("library-measured");
 
-  await go(`#dna-test/${person.id}`);
+  await go(`dna-test/${person.id}`);
   await caveat.waitFor();
   await shot("dna-test-measured");
   console.log(`Installed coverage checks passed in ${values.browser}.`);

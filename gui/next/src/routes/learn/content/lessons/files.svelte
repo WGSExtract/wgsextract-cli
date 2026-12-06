@@ -126,23 +126,23 @@
 <section class="v2-section" id="fastq" tabindex="-1">
   <SectionHeading anchor="fastq" title={message("next.ui.routes.files.fastq-unplaced-reads-straight-from-the")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/fastq">{message("next.ui.routes.files.fastq")}</a>
+    <a class="v2-term" href="/next/learn/glossary/fastq">{message("next.ui.routes.files.fastq")}</a>
     {message("next.ui.routes.files.fasta-with-quality-scores-holds-raw")}
   </p>
 </section>
 <section class="v2-section" id="alignment" tabindex="-1">
   <SectionHeading anchor="alignment" title={message("next.ui.routes.files.alignment-placing-every-read-on-a")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/align">{message("next.ui.routes.files.alignment")}</a>
+    <a class="v2-term" href="/next/learn/glossary/align">{message("next.ui.routes.files.alignment")}</a>
     {message("next.ui.routes.files.maps-reads-onto-a-reference-genome")}
   </p>
 </section>
 <section class="v2-section" id="bam" tabindex="-1">
   <SectionHeading anchor="bam" title={message("next.ui.routes.files.bam-cram-aligned-reads-ready-to")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/bam">{message("next.ui.routes.files.bam")}</a>
+    <a class="v2-term" href="/next/learn/glossary/bam">{message("next.ui.routes.files.bam")}</a>
     {message("next.ui.routes.files.binary-alignment-map-stores-every-read")}
-    <a class="v2-term" href="#learn/glossary/cram">{message("next.ui.routes.files.cram")}</a>
+    <a class="v2-term" href="/next/learn/glossary/cram">{message("next.ui.routes.files.cram")}</a>
     {message("next.ui.routes.files.compressed-reference-oriented-alignment-map-shrinks")}
   </p>
   <p>
@@ -155,29 +155,34 @@
     title={message("next.ui.routes.files.variant-calling-inferring-genotypes-from-stacked")}
   />
   <p>
-    <a class="v2-term" href="#learn/glossary/calling">{message("next.ui.routes.files.variant-callers")}</a>
+    <a class="v2-term" href="/next/learn/glossary/calling">{message("next.ui.routes.files.variant-callers")}</a>
     {message("next.ui.routes.files.bcftools-genome-analysis-toolkit-gatk-deepvariant")}
   </p>
 </section>
 <section class="v2-section" id="vcf" tabindex="-1">
   <SectionHeading anchor="vcf" title={message("next.ui.routes.files.vcf-gvcf-compact-variant-tables")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/vcf">VCF</a>
-    {message("next.ui.routes.files.variant-call-format-drops-the-reads")}<a class="v2-term" href="#learn/glossary/gvcf">
+    <a class="v2-term" href="/next/learn/glossary/vcf">VCF</a>
+    {message("next.ui.routes.files.variant-call-format-drops-the-reads")}<a
+      class="v2-term"
+      href="/next/learn/glossary/gvcf"
+    >
       {message("next.ui.routes.files.gvcf")}
     </a>{message("next.ui.routes.files.adds-confidence-blocks-across-non-variant")}
   </p>
   <p>
     <strong>{message("next.ui.routes.files.treat-any-position-missing-from-a")}</strong>
     {message("next.ui.routes.files.that-site-may-match-the-reference")}
-    <a class="v2-link" href="#learn/variants/missing">{message("next.ui.routes.files.see-helen-s-example-in-the")}</a>.
+    <a class="v2-link" href="/next/learn/variants/missing">
+      {message("next.ui.routes.files.see-helen-s-example-in-the")}
+    </a>.
   </p>
 </section>
 <section class="v2-section" id="indexes" tabindex="-1">
   <SectionHeading anchor="indexes" title={message("next.ui.routes.files.sidecar-index-files")} />
   <p>
     {message("next.ui.routes.files.an")}
-    <a class="v2-term" href="#learn/glossary/index">{message("next.ui.routes.files.index")}</a>
+    <a class="v2-term" href="/next/learn/glossary/index">{message("next.ui.routes.files.index")}</a>
     (<code>.bai</code>/<code>.csi</code>
     {message("next.ui.routes.files.for-bam")}
     <code>.crai</code>
@@ -192,7 +197,7 @@
     <li>{message("next.ui.routes.files.your-bam-cram-or-fastq-if")}</li>
     <li>
       {message("next.ui.routes.files.the-exact")}
-      <a class="v2-term" href="#learn/glossary/fasta">{message("next.ui.routes.files.fasta")}</a>
+      <a class="v2-term" href="/next/learn/glossary/fasta">{message("next.ui.routes.files.fasta")}</a>
       {message("next.ui.routes.files.fast-all-bundle-name-and-checksum")}
     </li>
     <li>{message("next.ui.routes.files.your-vcf-or-gvcf-its-index")}</li>
@@ -205,9 +210,9 @@
   <SectionHeading anchor="kits" title={message("next.ui.routes.files.exporting-consumer-dna-test-files")} />
   <p>
     {message("next.ui.routes.files.a-consumer")}
-    <a class="v2-term" href="#learn/glossary/kit">{message("next.ui.routes.files.dna-test-file")}</a>
+    <a class="v2-term" href="/next/learn/glossary/kit">{message("next.ui.routes.files.dna-test-file")}</a>
     {message("next.ui.routes.files.mb-lists-genotypes-at-fixed-chip")}
-    <a class="v2-link" href="#learn/privacy/sharing">{message("next.ui.routes.files.privacy-sharing")}</a>{message(
+    <a class="v2-link" href="/next/learn/privacy/sharing">{message("next.ui.routes.files.privacy-sharing")}</a>{message(
       "next.ui.routes.files.since-upload-rules-vary-by-service"
     )}
   </p>
@@ -216,11 +221,11 @@
   <SectionHeading anchor="computing" title={message("next.ui.routes.files.hardware-and-software-dependencies")} />
   <p>
     {message("next.ui.routes.files.heavy-runs-lean-on")}
-    <a class="v2-term" href="#learn/glossary/cpu">{message("next.ui.routes.files.cpu")}</a>
+    <a class="v2-term" href="/next/learn/glossary/cpu">{message("next.ui.routes.files.cpu")}</a>
     {message("next.ui.routes.files.central-processing-unit-threads-fast-disk")}
-    <a class="v2-term" href="#learn/glossary/ram">{message("next.ui.routes.files.ram")}</a>
+    <a class="v2-term" href="/next/learn/glossary/ram">{message("next.ui.routes.files.ram")}</a>
     {message("next.ui.routes.files.random-access-memory-a")}
-    <a class="v2-term" href="#learn/glossary/gpu">{message("next.ui.routes.files.gpu")}</a>
+    <a class="v2-term" href="/next/learn/glossary/gpu">{message("next.ui.routes.files.gpu")}</a>
     {message("next.ui.routes.files.graphics-processing-unit-helps-only-tools")}
     <code>--no-prefer-native-gpu</code>
     {message("next.ui.routes.files.or")} <code>prefer_native_gpu = false</code>
@@ -232,30 +237,30 @@
     {message("next.ui.routes.files.wgs-extract-checks-for-tools-before")}
     <a class="v2-link" href="/classic/">{message("next.ui.routes.files.open-classic")}</a>
     {message("next.ui.routes.files.to-see-what-s-installed-and")}
-    <a class="v2-term" href="#learn/glossary/pixi">{message("next.ui.routes.files.pixi-environments")}</a>.
+    <a class="v2-term" href="/next/learn/glossary/pixi">{message("next.ui.routes.files.pixi-environments")}</a>.
   </p>
 </section>
 <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
   <SectionHeading anchor="try-it" title={message("next.ui.routes.files.try-it")} />
   <p>
-    <a class="v2-link" href="#add">{message("next.ui.routes.files.add-files")}</a>
+    <a class="v2-link" href="/next/add">{message("next.ui.routes.files.add-files")}</a>
     {message("next.ui.routes.files.from-your-lab-or-choose-an")}
-    <a class="v2-link" href="#convert">{message("next.ui.routes.files.convert")}</a>
+    <a class="v2-link" href="/next/convert">{message("next.ui.routes.files.convert")}</a>
     {message("next.ui.routes.files.to-compare-bam-and")}
     <TermLink term="cram" />{message("next.ui.routes.files.open")}
-    <a class="v2-link" href="#tools/call-variants">{message("next.ui.routes.files.variant-calling")}</a>
+    <a class="v2-link" href="/next/tools/call-variants">{message("next.ui.routes.files.variant-calling")}</a>
     {message("next.ui.routes.files.to-inspect-caller-inputs")}
   </p>
   <h2>{message("next.ui.routes.files.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="#learn/glossary/fastq">{message("next.ui.routes.files.fastq")}</a><a
+    <a class="v2-link" href="/next/learn/glossary/fastq">{message("next.ui.routes.files.fastq")}</a><a
       class="v2-link"
-      href="#learn/glossary/bam"
+      href="/next/learn/glossary/bam"
     >
       {message("next.ui.routes.files.bam")}
-    </a><a class="v2-link" href="#learn/glossary/cram">
+    </a><a class="v2-link" href="/next/learn/glossary/cram">
       {message("next.ui.routes.files.cram")}
-    </a><a class="v2-link" href="#learn/glossary/vcf">VCF</a><a class="v2-link" href="#learn/glossary/index">
+    </a><a class="v2-link" href="/next/learn/glossary/vcf">VCF</a><a class="v2-link" href="/next/learn/glossary/index">
       {message("next.ui.routes.files.index-2")}
     </a>
   </div>

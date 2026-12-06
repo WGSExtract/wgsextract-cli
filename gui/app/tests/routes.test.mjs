@@ -3258,3 +3258,107 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
   assert.equal(oldDynamicActions.size, 0);
   assert.equal(replacementDynamicActions.size, 0, "stale datasource completion must not populate replacement bundle dynamicActions");
 });
+
+test("#2190: Next UI serves index.html for any /next/* deep path while keeping /next/assets/* strict", async (t) => {
+  const { baseURL, port, tempRoot } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    hostnames: ["phone.local"],
+  });
+  await mkdir(path.join(tempRoot, "next", "assets"), { recursive: true });
+  await writeFile(
+    path.join(tempRoot, "next", "index.html"),
+    '<!doctype html><head><meta name="gfc-api-token" content=""></head><body>next-app</body>\n',
+  );
+  await writeFile(path.join(tempRoot, "next", "assets", "app.js"), "console.log('ok');\n");
+
+  for (const deepPath of [
+    "/next",
+    "/next/",
+    "/next/people/minoo-bassari-8dsaf2",
+    "/next/ancestry/minoo-bassari-8dsaf2/minoo-cram-4k9p2a",
+    "/next/jobs/550e8400",
+    "/next/tools/diploid-consensus?op=vcf%2Fcall",
+    "/next/references/genomes",
+    "/next/settings/network",
+  ]) {
+    const res = await fetch(`${baseURL}${deepPath}`);
+    assert.equal(res.status, 200, `expected 200 for ${deepPath}`);
+    const html = await res.text();
+    assert.match(html, /next-app/);
+    assert.match(html, new RegExp(`content="${apiToken}"`));
+  }
+
+  // Phone / remote-host deep link also serves index.html via the allowed hostname.
+  const remoteRes = await new Promise((resolve, reject) => {
+    const req = httpRequest(
+      { host: "127.0.0.1", port, path: "/next/people/minoo-bassari-8dsaf2", headers: { host: `phone.local:${port}` } },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(remoteRes.status, 200);
+  assert.match(remoteRes.body, /next-app/);
+
+  const assetRes = await fetch(`${baseURL}/next/assets/app.js`);
+  assert.equal(assetRes.status, 200);
+  assert.match(await assetRes.text(), /console\.log/);
+
+  const missingAsset = await fetch(`${baseURL}/next/assets/missing.js`);
+  assert.equal(missingAsset.status, 404);
+
+  const traversalAsset = await fetch(`${baseURL}/next/assets/../index.html`);
+  assert.equal(traversalAsset.status, 200);
+  assert.match(await traversalAsset.text(), /next-app/);
+});
+
+test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and appears in /api/next/settings", async (t) => {
+  const manifest = {
+    ...testManifest(),
+    id: "wgs-extract",
+    pages: [
+      {
+        id: "settings",
+        title: "Settings",
+        sections: [
+          {
+            id: "config",
+            controls: [
+              {
+                id: "wgs_settings",
+                kind: "configEditor",
+                label: "Settings",
+                configFile: { path: "{{bundleWorkspace}}/config.toml" },
+                settings: [{ id: "keep_awake", key: "keep_awake", label: "Keep awake", value: false }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest });
+  await writeFile(path.join(tempRoot, "config.toml"), "keep_awake = false\n");
+
+  const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  assert.equal(initial.useNamesInLinks, true);
+
+  const badSave = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { useNamesInLinks: "yes" } },
+  });
+  assert.equal(badSave.status, 400);
+
+  const saved = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { useNamesInLinks: false } },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).useNamesInLinks, false);
+
+  const after = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  assert.equal(after.useNamesInLinks, false);
+});
+

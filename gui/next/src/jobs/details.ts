@@ -101,21 +101,23 @@ export function stageLabel(stage: string) {
 
 export function toolHref(op: string) {
   const tool = toolFor(op);
-  return tool ? `#tools/${tool.slug}?op=${encodeURIComponent(op)}` : undefined;
+  return tool ? `/next/tools/${tool.slug}?op=${encodeURIComponent(op)}` : undefined;
 }
 
 export function recoveryLink(code?: string, repair?: string) {
-  if (code === "path_not_allowed") return { href: "#settings", label: message("next.jobs.failure.allowedFolders") };
+  if (code === "path_not_allowed")
+    return { href: "/next/settings", label: message("next.jobs.failure.allowedFolders") };
   if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {
-    return { href: "#library", label: message("next.jobs.failure.openLibrary") };
+    return { href: "/next/", label: message("next.jobs.failure.openLibrary") };
   }
   if (code === "reference_missing" || code === "reference_mismatch") {
-    return { href: "#references/genomes", label: message("next.settings.reviewReferences") };
+    return { href: "/next/references/genomes", label: message("next.settings.reviewReferences") };
   }
   if (code === "vep_cache_missing") {
-    return { href: "#references/data", label: message("next.settings.reviewReferences") };
+    return { href: "/next/references/data", label: message("next.settings.reviewReferences") };
   }
-  if (code === "missing_dependency") return { href: "#tools/programs", label: message("next.settings.reviewTools") };
+  if (code === "missing_dependency")
+    return { href: "/next/tools/programs", label: message("next.settings.reviewTools") };
   const href = repair && toolHref(repair);
   if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
     return { href, label: message("next.jobs.failure.indexRepair") };

@@ -22,13 +22,14 @@ export type BundleState = {
     dismissedJobIDs: string[];
     iconSet: "emoji" | "platform";
     colorTheme: "light" | "dark" | "system";
+    useNamesInLinks: boolean;
     webUIFont: "sfPro" | "system";
     uiMode: UIMode;
 };
 
 /** A partial state update; appearance values are normalized and setup runs are stored as given. */
 export type BundleStateUpdate = {
-    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
+    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "useNamesInLinks" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
 } & {
     finishedJob?: JobSummary;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
@@ -37,6 +38,7 @@ export type BundleStateUpdate = {
     setupRun?: SetupRun | LooseRecord | null;
     iconSet?: unknown;
     colorTheme?: unknown;
+    useNamesInLinks?: unknown;
     webUIFont?: unknown;
     uiMode?: unknown;
 };
@@ -46,6 +48,9 @@ export function normalizeIconSet(value: unknown): BundleState["iconSet"] {
 }
 export function normalizeColorTheme(value: unknown): BundleState["colorTheme"] {
     return value === "light" || value === "dark" ? value : "system";
+}
+export function normalizeUseNamesInLinks(value: unknown): boolean {
+    return value !== false;
 }
 export function normalizeWebUIFont(value: unknown): BundleState["webUIFont"] {
     return value === "sfPro" ? "sfPro" : "system";
@@ -69,6 +74,7 @@ export function emptyBundleState(): BundleState {
         dismissedJobIDs: [],
         iconSet: "platform",
         colorTheme: "system",
+        useNamesInLinks: true,
         webUIFont: "system",
         uiMode: "basic",
     };
@@ -211,6 +217,7 @@ async function loadBundleStateFile(statePath: string, bundleRoot: string): Promi
         dismissedJobIDs: normalizeDismissedJobs(state.dismissedJobIDs),
         iconSet: normalizeIconSet(state.iconSet),
         colorTheme: normalizeColorTheme(state.colorTheme),
+        useNamesInLinks: normalizeUseNamesInLinks(state.useNamesInLinks),
         webUIFont: normalizeWebUIFont(state.webUIFont),
         uiMode: normalizeUIMode(state.uiMode),
     };
@@ -289,6 +296,9 @@ export async function saveBundleState(
                     colorTheme: Object.hasOwn(partialState, "colorTheme")
                         ? normalizeColorTheme(partialState.colorTheme)
                         : current.colorTheme,
+                    useNamesInLinks: Object.hasOwn(partialState, "useNamesInLinks")
+                        ? normalizeUseNamesInLinks(partialState.useNamesInLinks)
+                        : current.useNamesInLinks,
                     webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
                     uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
                 };

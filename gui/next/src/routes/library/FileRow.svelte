@@ -178,7 +178,7 @@
         />
       {/if}
       {#if !remote() && person && ancestry && !issue && !pending}
-        <a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person.id, file.id)}>
+        <a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person, file)}>
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
       {/if}
@@ -208,7 +208,7 @@
         />
       {/if}
       {#if assigned && unlist}
-        <a class="ui-button" data-size="small" href={assignHref(assigned.id)}>
+        <a class="ui-button" data-size="small" href={assignHref(assigned)}>
           <User size={15} aria-hidden="true" />{text.choosePerson}
         </a>
       {/if}

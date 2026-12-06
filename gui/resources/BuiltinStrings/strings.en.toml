@@ -3645,6 +3645,8 @@
 "next.settings.toolsUnchecked" = "Tools haven’t been checked yet."
 "next.settings.updateDestination" = "Contact GitHub Releases to check for a new app version."
 "next.settings.updateInSetup" = "Update in Setup"
+"next.settings.useNamesInLinks" = "Use names in links"
+"next.settings.useNamesInLinksHelp" = "Include people and file names in local page URLs. Turn off when sharing screens or links so browser history and logs only record short IDs."
 "next.settings.workspace" = "Users workspace"
 "next.settings.workspaceHelp" = "Settings, My Genomes, reference libraries and temporary work. Moving the workspace moves the folders inside it."
 "next.shell.aboutAppVersion" = "App version"

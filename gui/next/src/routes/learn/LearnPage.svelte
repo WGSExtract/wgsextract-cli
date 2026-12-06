@@ -14,6 +14,7 @@
   import { lessons } from "./content/lessons.ts";
   import { exampleDisclosures, learnHref, lessonPage, type ExampleDisclosures } from "./routes.ts";
   import { learnHistory, type ReadingPosition } from "./history.ts";
+  import { currentPath, isInternalNextHref } from "../../router.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
@@ -50,18 +51,18 @@
   $effect.pre(() => {
     const viewport = scroller();
     const id = targetFor(page, anchor);
-    const hash = location.hash;
+    const path = currentPath();
     const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = learnHistory();
     const visit =
-      knownVisit?.hash === hash
+      knownVisit?.path === path
         ? knownVisit
         : {
-            hash,
+            path,
             id: crypto.getRandomValues(new Uint32Array(2)).join("-"),
             openExamples: previousPage === page ? untrack(() => openExamples) : [],
           };
     const restoring = restoreScroll;
-    const position = restoring && savedPosition?.hash === hash ? savedPosition : undefined;
+    const position = restoring && savedPosition?.path === path ? savedPosition : undefined;
     // Keep the link and search for future traversals, but use the departure offset only once.
     if (visit !== knownVisit || (savedPosition && (!position || position.top !== undefined))) {
       history.replaceState(
@@ -81,7 +82,7 @@
     const rememberScroll = (event?: Event) => {
       const { learnVisit: currentVisit } = learnHistory();
       // On popstate the URL has changed, but native scroll restoration has not run yet.
-      if (currentVisit?.id === visit.id || (event?.type === "popstate" && currentVisit?.hash === location.hash)) {
+      if (currentVisit?.id === visit.id || (event?.type === "popstate" && currentVisit?.path === currentPath())) {
         scrollPositions.set(visit.id, viewport.scrollTop);
       }
     };
@@ -138,7 +139,7 @@
     glossaryQuery = query;
     const state = learnHistory();
     const position = state.learnPosition;
-    if (position?.hash === location.hash && position.glossaryQuery !== query) {
+    if (position?.path === currentPath() && position.glossaryQuery !== query) {
       history.replaceState({ ...state, learnPosition: { ...position, glossaryQuery: query } }, "");
     }
   }
@@ -146,7 +147,7 @@
   function rememberExample(id: string, open: boolean) {
     const state = learnHistory();
     const visit = state.learnVisit;
-    if (visit?.hash !== location.hash || open === openExamples.includes(id)) return;
+    if (visit?.path !== currentPath() || open === openExamples.includes(id)) return;
     openExamples = open ? [...openExamples, id] : openExamples.filter((entry) => entry !== id);
     history.replaceState({ ...state, learnVisit: { ...visit, openExamples } }, "");
   }
@@ -156,9 +157,10 @@
       return;
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     const href = link?.getAttribute("href");
-    if (!link || !href?.startsWith("#")) return;
+    if (!link || !href || !isInternalNextHref(href)) return;
     const fromShell = link === backLink();
-    if (href === location.hash) {
+    const here = currentPath();
+    if (href === here) {
       event.preventDefault();
       focusTarget(targetFor(page, anchor));
     } else if (fromShell || root.contains(link)) {
@@ -166,7 +168,7 @@
       const top = scroller().scrollTop;
       const entryId = link.closest("article[id]")?.id;
       const position: ReadingPosition = {
-        hash: location.hash,
+        path: here,
         href,
         entryId,
         linkIndex: linksTo(href, entryId).indexOf(link),
@@ -182,7 +184,7 @@
   }
 </script>
 
-<svelte:document onclick={handleLink} />
+<svelte:document onclickcapture={handleLink} />
 
 <div class="learn" bind:this={root}>
   {#if page === "index" || page === "glossary"}
@@ -193,7 +195,7 @@
       bind:query={() => glossaryQuery, updateGlossaryQuery}
     />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
-      <a class="v2-link" href="#library" rel="prev">
+      <a class="v2-link" href="/next/" rel="prev">
         <ChevronLeft size={14} aria-hidden="true" />{message("next.ui.routes.learnPage.back-to-your-library")}
       </a>
       <a class="v2-link" href={learnHref("dna")} rel="next">

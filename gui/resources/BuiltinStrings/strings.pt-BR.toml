@@ -3645,6 +3645,8 @@
 "next.settings.toolsUnchecked" = "As ferramentas ainda não foram verificadas."  # i18n-source-hash:4b5ddf46
 "next.settings.updateDestination" = "Contate o GitHub Releases para verificar se há uma nova versão do aplicativo."  # i18n-source-hash:523ba19c
 "next.settings.updateInSetup" = "Atualizar na Configuração"  # i18n-source-hash:16821735
+"next.settings.useNamesInLinks" = "Usar nomes nos links"  # i18n-source-hash:9cda37e0
+"next.settings.useNamesInLinksHelp" = "Incluir nomes de pessoas e arquivos nos URLs locais. Desative ao compartilhar telas ou links para que o histórico do navegador e os registros guardem apenas IDs curtos."  # i18n-source-hash:c939f4cd
 "next.settings.workspace" = "Espaço de trabalho dos usuários"  # i18n-source-hash:ebc347b6
 "next.settings.workspaceHelp" = "Configurações, Meus Genomas, bibliotecas de referência e trabalho temporário. Movendo a área de trabalho move as pastas dentro dela."  # i18n-source-hash:22f8fb22
 "next.shell.aboutAppVersion" = "Versão do aplicativo"  # i18n-source-hash:0e25be38

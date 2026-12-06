@@ -15,7 +15,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   };
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
-  await page.goto(`${url}/next/#tools/merge-fastq`);
+  await page.goto(`${url}/next/tools/merge-fastq`);
   await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
   await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
@@ -110,14 +110,14 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   });
 
   for (const slug of ["deepvariant", "gatk", "clair3"]) {
-    await page.goto(`${url}/next/#tools/${slug}`);
+    await page.goto(`${url}/next/tools/${slug}`);
     await page.getByRole("link", { name: "Run several callers" }).click();
-    await page.waitForURL(new RegExp(`#tools/${slug}\\?.*callers=several$`));
+    await page.waitForURL(new RegExp(`/next/tools/${slug}\\?.*callers=several$`));
     await page.getByRole("table", { name: "Run several callers" }).waitFor();
     await page.getByRole("link", { name: "Back to single-recipe options" }).click();
     await page.getByRole("link", { name: "Run several callers" }).waitFor();
   }
-  await page.goto(`${url}/next/#tools/call-variants?person=fixture&file=alignment`);
+  await page.goto(`${url}/next/tools/call-variants/fixture/alignment`);
   await page.getByRole("link", { name: "Run several callers" }).click();
   const matrix = page.getByRole("region", { name: "Run several callers" });
   assert.equal(await matrix.getByRole("textbox", { name: "Alignment (BAM or CRAM)" }).inputValue(), reads);
@@ -129,7 +129,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await matrix.getByRole("button", { name: "Check callers" }).click();
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
-  assert.match(await setup.getAttribute("href"), /^#tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
+  assert.match(await setup.getAttribute("href"), /^\/next\/tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor();
   await matrix.getByText("This alignment is not from Nanopore.").waitFor();
   const review = matrix.getByRole("button", { name: "Review batch" });
@@ -152,7 +152,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     const outcome = page.getByRole("listitem").filter({ hasText: label });
     assert.equal(
       await outcome.getByRole("link", { name: "View result" }).getAttribute("href"),
-      `#jobs/${receipts[index].id}`
+      `/next/jobs/${receipts[index].id.slice(0, 8)}`
     );
   }
   assert.equal(submissions, 1);
@@ -234,13 +234,13 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
     })
   );
-  await page.goto(`${url}/next/#tools`);
+  await page.goto(`${url}/next/tools`);
   const nav = page.getByRole("navigation", { name: "Tool catalog" });
   const actions = page.getByRole("region", { name: "Tool actions" });
   for (const [slug, , name, option] of cases) {
     const tool = nav.getByRole("link", { name, exact: true });
     await tool.click();
-    await page.waitForURL(`**/#tools/${slug}`);
+    await page.waitForURL(`**/next/tools/${slug}`);
     await page.getByText(option).first().waitFor();
     await actions.getByRole("button", { name: "Check inputs" }).waitFor();
     if (slug === "liftover-raw") {
@@ -361,7 +361,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: ["Compare relatedness"], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/#tools/relatedness?person=child&file=cram`);
+    await page.goto(`${url}/next/tools/relatedness/child/cram`);
     const checkbox = (name) => page.getByRole("checkbox", { name, exact: true });
     await page.getByText("1 file selected", { exact: true }).waitFor();
     assert.ok(await checkbox("Child").isChecked());
@@ -433,7 +433,7 @@ test(
 );
 
 const coverage = "info/coverage-sample";
-const coverageUrl = "#tools/coverage-sample?person=example&file=reads";
+const coverageUrl = "/next/tools/coverage-sample/example/reads";
 const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
 async function coverageFixture(page) {
   await page.route("**/v1/library", (route) =>
@@ -521,7 +521,7 @@ test(
         json: { ...ready, memory_bytes: params.input.endsWith("/reads.bam") ? 524288 : 1048576 },
       });
     });
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const input = page.getByRole("textbox", { name: "Input file" });
     try {
@@ -555,7 +555,7 @@ test(
     assert.equal(estimateCalls.length, 3);
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
-    await page.goto(`${url}/next/#tools/y-str?person=example&file=reads`);
+    await page.goto(`${url}/next/tools/y-str/example/reads`);
     await strip.getByText(/No Y chromosome detected/).waitFor();
     await page.clock.runFor(450);
     assert.equal(estimateCalls.length, 3);
@@ -619,13 +619,13 @@ test(
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/v1/ops/")) submissions.push(request.url());
     });
-    await page.goto(`${url}/next/#tools/coverage-sample`);
+    await page.goto(`${url}/next/tools/coverage-sample`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const field = page.getByRole("textbox", { name: /input/i });
     await field.fill(input);
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByRole("link", { name: "Open index repair" }).click();
-    await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex&repair=/);
+    await page.waitForURL(/\/next\/tools\/sort-index\?op=bam%2Findex&repair=/);
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
     assert.doesNotMatch(page.url(), /reads\.bam/);
@@ -706,7 +706,7 @@ test(
       return route.fulfill({ json: job });
     });
 
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     const button = (name) => strip.getByRole("button", { name, exact: true });

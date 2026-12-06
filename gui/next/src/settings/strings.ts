@@ -572,6 +572,12 @@ export const settingsText = {
   get about() {
     return message("next.settings.about");
   },
+  get useNamesInLinks() {
+    return message("next.settings.useNamesInLinks");
+  },
+  get useNamesInLinksHelp() {
+    return message("next.settings.useNamesInLinksHelp");
+  },
   get computerName() {
     return message("next.settings.computerName");
   },

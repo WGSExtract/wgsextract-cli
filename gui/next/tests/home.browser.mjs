@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
-import { URLSearchParams, fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser as openBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
@@ -15,7 +15,7 @@ const suggestionsOutput = fileURLToPath(new URL("../../../out/w1b/", import.meta
 const reviewOutput = fileURLToPath(new URL("../../../out/w1c/", import.meta.url));
 const personId = "a".repeat(32);
 const fileId = "b".repeat(64);
-const personPage = `/next/#person/${personId}`;
+const personPage = `/next/people/${personId}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
 test(
@@ -58,12 +58,12 @@ test(
     };
     const routes = [
       ["library", "Library"],
-      [`person/${personId}`, "Ada Lovelace"],
+      [`people/${personId}`, "Ada Lovelace"],
       ["add", "Add files"],
       ["jobs", "Jobs"],
       [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
       ["tools", "All tools"],
-      [`tools/coverage?person=${personId}&file=${fileId}`, "All tools"],
+      [`tools/coverage/${personId}/${fileId}`, "All tools"],
       [`ancestry/${personId}`, /^Ancestry and lineage/],
       [`dna-test/${personId}`, /^DNA-test files/],
       [`convert/${personId}`, /^Convert/],
@@ -124,7 +124,7 @@ test(
           route.fulfill({ response: await page.request.get(route.request().url()) })
         );
 
-        await page.goto(`${url}/next/#library`);
+        await page.goto(`${url}/next/`);
         const menu = page.getByRole("button", { name: "Menu", exact: true, includeHidden: true });
         await assertTapTarget(menu);
         assert.equal(await menu.getAttribute("aria-expanded"), "false");
@@ -146,7 +146,7 @@ test(
 
         await menu.tap();
         await drawer.getByRole("link", { name: /^Jobs/ }).tap();
-        await page.waitForURL(/#jobs$/);
+        await page.waitForURL(/\/next\/jobs$/);
         await drawer.waitFor({ state: "hidden" });
 
         const search = page.getByRole("button", { name: "Search", exact: true });
@@ -160,10 +160,10 @@ test(
 
         const main = page.getByRole("main");
         for (const [hash, title, level = 1] of routes) {
-          await page.goto(`${url}/next/#${hash}`);
+          await page.goto(`${url}/next/${hash}`);
           await main.getByRole("heading", { level, name: title }).waitFor();
           if (hash === "library") await assertTapTarget(main.getByRole("link", { name: "Add files", exact: true }));
-          if (hash.startsWith("person/")) {
+          if (hash.startsWith("people/")) {
             await main.getByText("Mitochondrial DNA (MT)", { exact: true }).waitFor();
             const files = main.getByRole("heading", { name: "Files", exact: true });
             const tasks = main.getByRole("heading", { name: "Do with this genome", exact: true });
@@ -177,7 +177,7 @@ test(
             await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
             await page.keyboard.press("Escape");
           }
-          if (hash.startsWith("tools/coverage?")) {
+          if (hash.startsWith("tools/coverage/")) {
             await main.getByRole("heading", { name: "Before you run" }).waitFor();
             await main
               .getByRole("region", { name: "Source" })
@@ -326,10 +326,10 @@ test(
     await page.getByText("27.1× mean depth", { exact: true }).first().waitFor();
     const links = await page
       .getByRole("link", { name: "View result", exact: true })
-      .evaluateAll((anchors) => anchors.map((a) => a.hash));
+      .evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
     assert.deepEqual(
       links,
-      jobs.map(({ id }) => `#jobs/${id}`)
+      jobs.map(({ id }) => `/next/jobs/${id.slice(0, 8)}`)
     );
     assert.equal(jobs.length, 3);
     // contract: operations with fixed filenames must never overwrite another person's batch output.
@@ -661,7 +661,7 @@ for (const reload of [false, true])
       await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
       for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Queued`, { exact: true }).waitFor();
       if (reload) {
-        await page.goto(`${url}/next/#jobs`);
+        await page.goto(`${url}/next/jobs`);
         await page.reload();
         await page.getByRole("button", { name: "Cancel", exact: true }).nth(2).waitFor();
       } else {
@@ -871,7 +871,7 @@ test(
       jobs.push({ id, op: "vcf/bgzf", status: "queued", created: "2026-01-01", kind: "job", output_count: 0 });
       return route.fulfill({ status: 202, json: { id } });
     });
-    await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${url}/next/people/ada`, { waitUntil: "domcontentloaded" });
     await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
     const review = page.getByRole("dialog", { name: "Review fix" });
     await review.getByRole("button", { name: "Review compressed copy…" }).click();
@@ -883,7 +883,10 @@ test(
     assert.equal(jobs.length, 0);
     await confirmation.getByRole("button", { name: "Queue copy and index" }).click();
     await review.getByText("Copy and index queued.").waitFor();
-    assert.equal(await review.getByRole("link", { name: "View job" }).getAttribute("href"), `#jobs/${jobs[0].id}`);
+    assert.equal(
+      await review.getByRole("link", { name: "View job" }).getAttribute("href"),
+      `/next/jobs/${jobs[0].id.slice(0, 8)}`
+    );
   }
 );
 
@@ -1178,7 +1181,7 @@ test(
     });
 
     // Individual Review fix dialog offers "Sort and index…" and confirms before queueing.
-    await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${url}/next/people/ada`, { waitUntil: "domcontentloaded" });
     await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
     const review = page.getByRole("dialog", { name: "Review fix" });
     await review.getByRole("button", { name: "Sort and index…" }).click();
@@ -1226,13 +1229,13 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/#tools/realign`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${url}/next/tools/realign`, { waitUntil: "domcontentloaded" });
     await page.getByText("Aligner and resources", { exact: true }).click();
     const folder = page.getByRole("textbox", { name: "Output folder" });
     await folder.fill("/fixtures/output");
     await page.getByText("Realigned BAM or CRAM · /fixtures/output", { exact: true }).waitFor();
 
-    await page.goto(`${url}/next/#tools/realign?receipt=fixture-middot`);
+    await page.goto(`${url}/next/tools/realign?receipt=fixture-middot`);
     const receipt = page.getByRole("region", { name: "Job receipt" });
     await receipt.getByRole("status").getByText("Failed", { exact: true }).waitFor();
     await receipt.getByText("Output folder unavailable", { exact: true }).waitFor();
@@ -1353,7 +1356,7 @@ test(
         }),
       { times: 1 }
     );
-    await page.goto(`${url}/next/#tools`);
+    await page.goto(`${url}/next/tools`);
     const catalog = page.getByRole("navigation", { name: "Tool catalog" });
     await catalog.getByRole("link", { name: "Sort & index" }).waitFor();
     await page.getByLabel("Find a tool").fill("bwa");
@@ -1398,7 +1401,7 @@ test(
     await page.getByRole("heading", { name: "Realign genome", exact: true }).waitFor();
     assert.equal(submissions.length, 1);
     assert.match(submissions[0], /^[a-f0-9-]{36}$/);
-    assert.ok(page.url().endsWith(`/next/#jobs/${submissions[0]}`));
+    assert.ok(page.url().endsWith(`/next/jobs/${submissions[0].slice(0, 8)}`));
     const duplicate = await fetch(`${url}/v1/ops/realign`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-wgse-job-id": submissions[0] },
@@ -1444,7 +1447,7 @@ test(
           },
         })
       );
-      await page.goto(`${url}/next/#tools/${slug}`);
+      await page.goto(`${url}/next/tools/${slug}`);
       await page.getByRole("button", { name: `Browse for ${label}`, exact: true }).click();
       const picker = page.getByRole("dialog");
       assert.equal(await picker.getByRole("button", { name: "Installed references" }).count(), 0);
@@ -1508,7 +1511,7 @@ test(
           },
         })
       );
-      await page.goto(`${url}/next/#tools/${slug}`);
+      await page.goto(`${url}/next/tools/${slug}`);
       const picker = page.getByRole("dialog");
       await page
         .getByRole("button", { name: `${field === "ref" ? "Choose" : "Browse for"} ${label}`, exact: true })
@@ -1583,7 +1586,7 @@ test(
       const ready = Boolean(params.input) !== Boolean(params.vcf_input);
       return route.fulfill({ json: { ready, diagnostics: [], steps: [], uncertainty: [] } });
     });
-    await page.goto(`${url}/next/#tools/impute`);
+    await page.goto(`${url}/next/tools/impute`);
     const readsInput = page.getByRole("textbox", { name: "Aligned reads" });
     const vcfInput = page.getByRole("textbox", { name: "Genotype VCF" });
     await readsInput.fill("/fixture/manual.bam");
@@ -1626,7 +1629,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
       },
     })
   );
-  await page.goto(`${url}/next/#tools/y-haplogroup`);
+  await page.goto(`${url}/next/tools/y-haplogroup`);
   const named = page.getByRole("textbox", { name: "Reference tree" });
   const tree = page.getByRole("textbox", { name: "Tree file" });
   const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
@@ -1673,7 +1676,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/#tools/coverage`);
+    await page.goto(`${url}/next/tools/coverage`);
     await page.getByText(/Choose the format of the depth bands or target table/).waitFor();
     assert.equal(await page.getByText("File format for saved coverage summaries.").count(), 0);
     await page.getByText("More options", { exact: true }).click();
@@ -1722,7 +1725,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/#tools/region`);
+    await page.goto(`${url}/next/tools/region`);
     const radio = (name) => page.getByRole("radio", { name, exact: true });
     const input = (name) => page.getByRole("textbox", { name, exact: true });
     await input("Input file").fill("/fixture/reads.bam");
@@ -1774,7 +1777,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/#tools/annotation-chain`);
+    await page.goto(`${url}/next/tools/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
     await page.getByText("BED panel", { exact: true }).click();
     const bed = page.getByRole("textbox", { name: "BED panel", exact: true });
@@ -1840,7 +1843,7 @@ test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2
       },
     })
   );
-  await page.goto(`${url}/next/#tools/vep`);
+  await page.goto(`${url}/next/tools/vep`);
   await page.getByRole("combobox", { name: "Library file" }).selectOption("chm13");
   const readiness = page.getByRole("region", { name: "Local reference data" });
   await readiness.getByText("116_T2T-CHM13v2.0", { exact: true }).waitFor();
@@ -1876,7 +1879,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/#tools/deepvariant`);
+    await page.goto(`${url}/next/tools/deepvariant`);
     await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
     await page.getByText(/Preflight checks passed/).waitFor();
     assert.equal(await button("Start DeepVariant").isEnabled(), true);
@@ -1890,7 +1893,7 @@ test(
     await page.getByText("Type it", { exact: true }).click();
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
 
-    await page.goto(`${url}/next/#tools/region`);
+    await page.goto(`${url}/next/tools/region`);
     await page.getByText("A gene", { exact: true }).click();
     assert.equal(await page.getByRole("radio", { name: "Whole genome" }).count(), 0);
     await button("Check inputs").click();
@@ -1934,7 +1937,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/#tools/annotation-chain`);
+    await page.goto(`${url}/next/tools/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
     await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
     await button("Move REVEL earlier").click();
@@ -2003,7 +2006,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/#tools/trio`);
+    await page.goto(`${url}/next/tools/trio`);
     await page.getByRole("combobox", { name: "Child", exact: true }).selectOption("joint");
     await page.getByRole("button", { name: "Use child’s VCF for all three" }).click();
     assert.equal(await page.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "joint");
@@ -2559,7 +2562,7 @@ test("#2091: Add gives a later FASTQ mate the person from the first mate’s rec
   const { discovery } = await realFixture(t, { paired: true });
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
   const page = await (await openBrowser(t)).newPage();
-  await page.goto(`${url}/next/#add`);
+  await page.goto(`${url}/next/add`);
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Choose files").click();
   await button("Fixture folder").click();
@@ -2663,23 +2666,26 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(await page.getByText("Needs aligning").count(), 0);
   const coverage = page.getByRole("link", { name: "Estimate coverage" });
   const changeSource = page.getByRole("button", { name: "Change", exact: true });
-  assert.equal(await coverage.getAttribute("href"), `#tools/coverage-sample?person=${personId}&file=${fileId}`);
+  assert.match(
+    await coverage.getAttribute("href"),
+    /^\/next\/tools\/coverage-sample\/example-sample-[0-9a-z]{6}\/fixture-cram-[0-9a-z]{6}$/
+  );
   await coverage.click();
   await changeSource.click();
   const input = page.getByRole("textbox", { name: "Input file", exact: true });
   assert.equal(await input.inputValue(), fixtureLocation);
-  await page.goto(`${url}/next/#tools/coverage-sample?person=${personId}&file=${foreignId}`);
+  await page.goto(`${url}/next/tools/coverage-sample/${personId}/${foreignId}`);
   await page.getByText("The linked file is not available for this operation.").waitFor();
   assert.equal(await input.inputValue(), "");
   await page.goto(`${url}${personPage}`);
   await page.getByRole("link", { name: "Align reads" }).click();
   await changeSource.click();
   assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
-  await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
+  await page.goto(`${url}/next/ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Y-STR markers/ }).click();
   await changeSource.click();
   assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
-  await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
+  await page.goto(`${url}/next/ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Relatedness/ }).click();
   const sample = page.getByRole("checkbox", { name: "Example Sample" });
   const other = page.getByRole("checkbox", { name: "Another person" });
@@ -2688,13 +2694,15 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(await other.isChecked(), false);
   const changeFile = page.getByRole("combobox", { name: "Change file for Example Sample" });
   await changeFile.selectOption(callsId);
-  assert.deepEqual(new URLSearchParams(new URL(page.url()).hash.split("?")[1]).getAll("source"), [callsId]);
-  await page.goto(`${url}/next/#tools/relatedness?person=${personId}&file=${foreignId}`);
+  const sourceParams = new URL(page.url()).searchParams.getAll("source");
+  assert.equal(sourceParams.length, 1);
+  assert.match(sourceParams[0], /^calls-vcf-gz-[0-9a-z]{6}$/);
+  await page.goto(`${url}/next/tools/relatedness/${personId}/${foreignId}`);
   await page.getByText("A linked file is not available for this operation. Review the selection.").waitFor();
   await page.getByText("0 files selected", { exact: true }).waitFor();
   assert.equal(await other.isChecked(), false);
 
-  await page.goto(`${url}/next/#tools/relatedness?person=${personId}&file=${fileId}`);
+  await page.goto(`${url}/next/tools/relatedness/${personId}/${fileId}`);
   const releaseLibrary = Promise.withResolvers();
   await page.unroute("**/v1/library");
   await page.route("**/v1/library", async (route) => {
@@ -2782,14 +2790,14 @@ test("#1992: library exposes readiness and person pages show only known results"
     .waitFor();
   assert.equal(await page.getByRole("listitem").getByText("calls.vcf.gz", { exact: true }).count(), 0);
   const result = page.getByRole("link", { name: "View result" });
-  assert.equal(await result.getAttribute("href"), "#jobs/export-fixture");
+  assert.equal(await result.getAttribute("href"), "/next/jobs/export-fixture");
   assert.equal(
     await page.getByRole("link", { name: "DNA-test files ready" }).getAttribute("href"),
-    "#jobs/export-fixture"
+    "/next/jobs/export-fixture"
   );
   assert.equal(
     await coverage.getByRole("link", { name: "reference" }).getAttribute("href"),
-    "#learn/glossary/reference"
+    "/next/learn/glossary/reference"
   );
   const cram = sourceCard.getByRole("link", { name: "CRAM", exact: true });
   await cram.focus();
@@ -2801,7 +2809,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   );
   await cram.click();
   await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
-  assert.equal(new URL(page.url()).hash, "#learn/glossary/cram");
+  assert.equal(new URL(page.url()).pathname, "/next/learn/glossary/cram");
   await page.goBack();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
 });
@@ -2872,7 +2880,7 @@ async function openLibraryPerson(t, { people, unassigned = [], jobs }, id) {
   const page = await (await openBrowser(t)).newPage();
   await page.route("**/v1/library", (route) => route.fulfill({ json: { people, unassigned } }));
   await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs } }));
-  await page.goto(`${url}/next/#person/${id}`);
+  await page.goto(`${url}/next/people/${id}`);
   return page;
 }
 
@@ -2932,7 +2940,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/#library`);
+    await page.goto(`${url}/next/`);
     const adaSummary = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) });
     await adaSummary.getByText("2 CRAM · 1 BAM · 2 VCF · 1 gVCF · 2 FASTQ · 1 microarray", { exact: true }).waitFor();
     await adaSummary.getByText("GRCh38 · GRCh37", { exact: true }).waitFor();
@@ -2944,10 +2952,10 @@ test(
       .waitFor();
 
     for (const [hash, role] of [
-      ["person/ada", "listitem"],
+      ["people/ada", "listitem"],
       ["library", "row"],
     ]) {
-      await page.goto(`${url}/next/#${hash}`);
+      await page.goto(`${url}/next/${hash}`);
       if (hash === "library") await page.getByText("All files", { exact: true }).click();
       const fileRow = (name) =>
         page
@@ -2996,7 +3004,7 @@ test(
       if (role === "listitem") {
         const kit = fileRow("genotyping.txt").getByRole("link", { name: "Estimate proportions", exact: true });
         await kit.focus();
-        assert.equal(await kit.getAttribute("href"), "#ancestry/ada/kit");
+        assert.match(await kit.getAttribute("href"), /^\/next\/ancestry\/ada-[0-9a-z]{6}\/genotyping-txt-[0-9a-z]{6}$/);
         assert.equal(
           await kit.evaluate(
             (element) => element.ownerDocument.defaultView.getComputedStyle(element).textDecorationLine
@@ -3114,7 +3122,10 @@ test("#2091: a reads-only person page links to an alignment saved elsewhere", { 
   );
   await page.getByRole("listitem").getByText("reads.fastq.gz", { exact: true }).waitFor();
   const alignment = page.getByRole("row").filter({ hasText: "aligned.cram" });
-  assert.equal(await alignment.getByRole("link", { name: "View result" }).getAttribute("href"), "#jobs/align-reads");
+  assert.equal(
+    await alignment.getByRole("link", { name: "View result" }).getAttribute("href"),
+    "/next/jobs/align-reads"
+  );
 });
 
 test(
@@ -3178,20 +3189,23 @@ test(
     await page.getByText("Suggested for new analyses", { exact: true }).waitFor();
     await page.getByText("Why make a new alignment?", { exact: true }).press("Enter");
     await page.getByText(/The original remains in the Library/).waitFor();
-    assert.equal(
+    assert.match(
       await page.getByRole("link", { name: "Estimate coverage" }).getAttribute("href"),
-      "#tools/coverage-sample?person=alice&file=aligned"
+      /^\/next\/tools\/coverage-sample\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
     );
-    assert.equal(
+    assert.match(
       await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).getAttribute("href"),
-      "#ancestry/alice/aligned"
+      /^\/next\/ancestry\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
     );
     const coverage = page.getByRole("region", { name: "Coverage", exact: true });
     const file = coverage.getByLabel("Sequencing file");
     const action = coverage.getByRole("link", { name: "Detailed coverage" });
     await coverage.getByText("Run Detailed coverage to see depth by chromosome for this file.").waitFor();
     assert.equal(await file.inputValue(), "aligned");
-    assert.equal(await action.getAttribute("href"), "#tools/coverage?person=alice&file=aligned");
+    assert.match(
+      await action.getAttribute("href"),
+      /^\/next\/tools\/coverage\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
+    );
 
     await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter");
     assert.equal(await file.inputValue(), "original");
@@ -3214,10 +3228,13 @@ test(
     };
     await page.setViewportSize({ width: 1440, height: 900 });
     await assertFactsFit();
-    assert.equal(await action.getAttribute("href"), "#tools/coverage?person=alice&file=original");
+    assert.match(
+      await action.getAttribute("href"),
+      /^\/next\/tools\/coverage\/alice-[0-9a-z]{6}\/original-bam-[0-9a-z]{6}$/
+    );
     assert.equal(
       await coverage.getByRole("link", { name: "View saved result" }).getAttribute("href"),
-      "#jobs/original-coverage"
+      "/next/jobs/original-coverage"
     );
     const height = async (label) =>
       (await coverage.getByRole("img", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
@@ -3385,7 +3402,7 @@ test("#2061: Review fix shows a size only when the reference needs a download", 
     if (status !== "installed") {
       assert.equal(
         await dialog.getByRole("link", { name: "Reference data" }).getAttribute("href"),
-        "#references/genomes?genome=hs38"
+        "/next/references/genomes?genome=hs38"
       );
     }
   }
@@ -3597,7 +3614,7 @@ test(
     await page.reload({ waitUntil: "domcontentloaded" });
     const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
     await work.waitFor();
-    assert.equal(await work.getAttribute("href"), "#jobs/known-job");
+    assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
     await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     await page.getByText("A new alignment is being made").waitFor();
     await page.getByText(/original\.bam remains in the Library/).waitFor();
@@ -3674,18 +3691,18 @@ test(
     await search.fill(fixture.name);
     await search.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await page.waitForURL(/#tools\/file-info\?/);
+    await page.waitForURL(/\/next\/tools\/file-info\//);
     await palette.waitFor({ state: "hidden" });
     await page.keyboard.press("Control+k");
     await search.fill("DeepVariant");
     await palette.getByRole("link", { name: /DeepVariant.*Call variants/i }).click();
-    await page.waitForURL(/#tools\/deepvariant$/);
+    await page.waitForURL(/\/next\/tools\/deepvariant$/);
     assert.deepEqual(outbound, []);
     assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);
     assert.equal((await fetch(`${url}/v1/library`, { method: "POST" })).status, 404);
 
     await page.route("**/v1/library", (route) => route.fulfill({ status: 404 }));
-    await page.goto(`${url}/next/#library`);
+    await page.goto(`${url}/next/`);
     await page.reload();
     await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
@@ -3828,7 +3845,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/#library`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const library = page.getByRole("table", { name: "Library", exact: true });
     await library.getByRole("link", { name: "Ada Lovelace", exact: true }).waitFor();
 
@@ -4052,7 +4069,7 @@ test(
         },
       })
     );
-    await page.goto(`${url}/next/#library`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const library = page.getByRole("table", { name: "Library", exact: true });
     const gordonRow = library
       .getByRole("row")

@@ -1,0 +1,329 @@
+import { createSubscriber } from "svelte/reactivity";
+import { fileSlug, personSlug, rememberShortJobId } from "./slugs.ts";
+
+export const BASE_PATH = "/next";
+export const LINK_NAMES_STORAGE_KEY = "wgse-next-link-names";
+
+let namesInLinks = true;
+let activeRoute = "library";
+const personNames = new Map<string, string>();
+const fileNames = new Map<string, string>();
+
+let notifyLinks: (() => void) | undefined;
+const trackLinks = createSubscriber((update) => {
+  notifyLinks = update;
+  return () => {
+    notifyLinks = undefined;
+  };
+});
+
+let notifyRoute: (() => void) | undefined;
+const trackRoute = createSubscriber((update) => {
+  notifyRoute = update;
+  return () => {
+    notifyRoute = undefined;
+  };
+});
+
+type RouteListener = (info: { route: string; fromPopState: boolean; state: unknown }) => void;
+const routeListeners = new Set<RouteListener>();
+
+export function useNamesInLinks(): boolean {
+  trackLinks();
+  return namesInLinks;
+}
+
+export function setUseNamesInLinks(next: boolean): void {
+  if (namesInLinks === next) return;
+  namesInLinks = next;
+  notifyLinks?.();
+}
+
+export function readLinkNamesPreference(): boolean {
+  try {
+    return localStorage.getItem(LINK_NAMES_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function writeLinkNamesPreference(next: boolean): void {
+  try {
+    localStorage.setItem(LINK_NAMES_STORAGE_KEY, next ? "true" : "false");
+  } catch {
+    /* In-memory only. */
+  }
+}
+
+export function syncRouteEntities(
+  people: readonly { id: string; name: string; files: readonly { id: string; name: string }[] }[],
+  unassigned: readonly { id: string; name: string }[]
+): void {
+  let changed = false;
+  const seenPeople = new Set<string>();
+  const seenFiles = new Set<string>();
+  for (const person of people) {
+    seenPeople.add(person.id);
+    if (personNames.get(person.id) !== person.name) {
+      personNames.set(person.id, person.name);
+      changed = true;
+    }
+    for (const file of person.files) {
+      seenFiles.add(file.id);
+      if (fileNames.get(file.id) !== file.name) {
+        fileNames.set(file.id, file.name);
+        changed = true;
+      }
+    }
+  }
+  for (const file of unassigned) {
+    seenFiles.add(file.id);
+    if (fileNames.get(file.id) !== file.name) {
+      fileNames.set(file.id, file.name);
+      changed = true;
+    }
+  }
+  for (const id of [...personNames.keys()]) {
+    if (!seenPeople.has(id)) {
+      personNames.delete(id);
+      changed = true;
+    }
+  }
+  for (const id of [...fileNames.keys()]) {
+    if (!seenFiles.has(id)) {
+      fileNames.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) notifyLinks?.();
+}
+
+export function personLinkSlug(person: { id: string; name?: string } | string): string {
+  trackLinks();
+  const id = typeof person === "string" ? person : person.id;
+  const name = typeof person === "string" ? personNames.get(id) : (person.name ?? personNames.get(id));
+  return personSlug({ id, name }, namesInLinks);
+}
+
+export function fileLinkSlug(file: { id: string; name?: string } | string): string {
+  trackLinks();
+  const id = typeof file === "string" ? file : file.id;
+  const name = typeof file === "string" ? fileNames.get(id) : (file.name ?? fileNames.get(id));
+  return fileSlug({ id, name }, namesInLinks);
+}
+
+export function jobLinkSlug(id: string): string {
+  return rememberShortJobId(id);
+}
+
+/** Builds a canonical `/next/...` path URL from a route string or path and optional query parameters. */
+export function routeHref(target: string, query?: URLSearchParams | string): string {
+  let clean = target.trim();
+  const qIndex = clean.indexOf("?");
+  let existingQuery = "";
+  if (qIndex >= 0) {
+    existingQuery = clean.slice(qIndex + 1);
+    clean = clean.slice(0, qIndex);
+  }
+  if (clean === BASE_PATH || clean === `${BASE_PATH}/`) clean = "";
+  else if (clean.startsWith(`${BASE_PATH}/`)) clean = clean.slice(BASE_PATH.length + 1);
+  clean = clean.replace(/^\/+|\/+$/g, "");
+  const queryText =
+    query instanceof URLSearchParams
+      ? query.toString()
+      : typeof query === "string"
+        ? query.replace(/^\?/, "")
+        : existingQuery;
+  const base = !clean || clean === "library" ? `${BASE_PATH}/` : `${BASE_PATH}/${clean}`;
+  return queryText ? `${base}?${queryText}` : base;
+}
+
+/** Converts a browser pathname + search under `/next` to the internal route string (e.g. `people/minoo-8dsaf2`). */
+export function routeFromLocation(pathname: string, search = ""): string {
+  let clean = pathname;
+  if (clean === BASE_PATH || clean === `${BASE_PATH}/`) clean = "";
+  else if (clean.startsWith(`${BASE_PATH}/`)) clean = clean.slice(BASE_PATH.length + 1);
+  clean = clean.replace(/^\/+|\/+$/g, "");
+  const route = !clean || clean === "library" ? "library" : clean;
+  const query = search.startsWith("?") ? search : search ? `?${search}` : "";
+  return query ? `${route}${query}` : route;
+}
+
+export function currentPath(): string {
+  return `${location.pathname}${location.search}`;
+}
+
+export function currentRoute(): string {
+  trackRoute();
+  if (typeof location !== "undefined" && !routeListeners.size) {
+    return routeFromLocation(location.pathname, location.search);
+  }
+  return activeRoute;
+}
+
+export function isInternalNextHref(href: string): boolean {
+  if (!href) return false;
+  try {
+    const base = typeof location !== "undefined" ? location.href : "http://127.0.0.1/next/";
+    const url = new URL(href, base);
+    if (typeof location !== "undefined" && url.origin !== location.origin) return false;
+    if (url.pathname === BASE_PATH) return true;
+    return url.pathname.startsWith(`${BASE_PATH}/`) && !url.pathname.startsWith(`${BASE_PATH}/assets/`);
+  } catch {
+    return false;
+  }
+}
+
+export interface ParsedRoute {
+  path: string;
+  query: URLSearchParams;
+  isLibrary: boolean;
+  personSlug?: string;
+  addPersonSlug?: string;
+  assignFileSlug?: string;
+  isAdding: boolean;
+  ancestry?: { personSlug?: string; fileSlug?: string };
+  convert?: { personSlug?: string; fileSlug?: string };
+  dnaTest?: { personSlug?: string };
+  jobSlug?: string;
+  statesRoute: boolean;
+  jobsRoute: boolean;
+  access: "viewer" | "phone" | null;
+  settings: boolean;
+  toolSlug?: string;
+  toolPersonSlug?: string;
+  toolFileSlug?: string;
+  tools: boolean;
+}
+
+/** Parses an internal route string (without `/next/` prefix) into structured route matches. */
+export function parseRoute(route: string): ParsedRoute {
+  const qIndex = route.indexOf("?");
+  const path = qIndex >= 0 ? route.slice(0, qIndex) : route;
+  const query = new URLSearchParams(qIndex >= 0 ? route.slice(qIndex + 1) : "");
+  const segments = path ? path.split("/") : [];
+  const [head, second, third, fourth] = segments;
+
+  const isLibrary = path === "" || path === "library";
+  const personSlug = head === "people" && segments.length === 2 && second ? second : undefined;
+  const isAdding =
+    head === "add" && (segments.length === 1 || segments.length === 2 || (segments.length === 3 && second === "file"));
+  const addPersonSlug = head === "add" && segments.length === 2 && second && second !== "file" ? second : undefined;
+  const assignFileSlug = head === "add" && segments.length === 3 && second === "file" && third ? third : undefined;
+  const ancestry = head === "ancestry" && segments.length <= 3 ? { personSlug: second, fileSlug: third } : undefined;
+  const convert = head === "convert" && segments.length <= 3 ? { personSlug: second, fileSlug: third } : undefined;
+  const dnaTest = head === "dna-test" && segments.length <= 2 ? { personSlug: second } : undefined;
+  const jobSlug =
+    head === "jobs" && segments.length === 2 && second && /^[A-Za-z0-9-]+$/.test(second) ? second : undefined;
+  const statesRoute = path === "states";
+  const jobsRoute = path === "jobs" || jobSlug !== undefined || statesRoute;
+  const access = path === "viewer" || path === "phone" ? path : null;
+  const settings = path === "setup" || path === "settings" || path === "settings/network";
+  const isToolPrograms = path === "tools/programs";
+  const tools =
+    path === "tools" || (head === "tools" && !isToolPrograms && segments.length >= 2 && segments.length <= 4);
+  const toolSlug = tools && second ? second : undefined;
+  const toolPersonSlug = tools && third ? third : undefined;
+  const toolFileSlug = tools && fourth ? fourth : undefined;
+
+  return {
+    path,
+    query,
+    isLibrary,
+    personSlug,
+    addPersonSlug,
+    assignFileSlug,
+    isAdding,
+    ancestry,
+    convert,
+    dnaTest,
+    jobSlug,
+    statesRoute,
+    jobsRoute,
+    access,
+    settings,
+    toolSlug,
+    toolPersonSlug,
+    toolFileSlug,
+    tools,
+  };
+}
+
+function emitRouteChange(fromPopState: boolean, state: unknown): void {
+  const next = routeFromLocation(location.pathname, location.search);
+  activeRoute = next;
+  notifyRoute?.();
+  for (const listener of routeListeners) listener({ route: next, fromPopState, state });
+}
+
+export function onRouteChange(listener: RouteListener): () => void {
+  routeListeners.add(listener);
+  return () => {
+    routeListeners.delete(listener);
+  };
+}
+
+/** Navigates within `/next` via the History API without a full page reload. */
+export function navigate(target: string, options?: { replace?: boolean; state?: unknown }): void {
+  const href = routeHref(target);
+  const same = href === currentPath();
+  if (options?.replace) {
+    history.replaceState(options.state ?? null, "", href);
+  } else if (!same) {
+    history.pushState(options?.state ?? null, "", href);
+  } else {
+    return;
+  }
+  emitRouteChange(false, history.state);
+}
+
+/** Updates the browser address bar with replaceState without triggering a full route transition. */
+export function replaceUrl(target: string, state: unknown = history.state): void {
+  const href = routeHref(target);
+  if (href === currentPath()) return;
+  history.replaceState(state, "", href);
+}
+
+/** Installs History API listeners (popstate + same-origin `/next/*` anchor click interception). */
+export function installRouter(listener: RouteListener): () => void {
+  activeRoute = routeFromLocation(location.pathname, location.search);
+  const unsubscribe = onRouteChange(listener);
+  const handlePopState = (event: PopStateEvent) => {
+    emitRouteChange(true, event.state);
+  };
+  const handleClick = (event: MouseEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (!link) return;
+    if (link.hasAttribute("download") || link.getAttribute("target")) return;
+    const rel = link.getAttribute("rel")?.toLowerCase().split(/\s+/) ?? [];
+    if (rel.includes("external")) return;
+    const rawHref = link.getAttribute("href");
+    if (!rawHref || rawHref.startsWith("#")) return;
+    const url = new URL(rawHref, location.href);
+    if (url.origin !== location.origin) return;
+    if (
+      url.pathname !== BASE_PATH &&
+      (!url.pathname.startsWith(`${BASE_PATH}/`) || url.pathname.startsWith(`${BASE_PATH}/assets/`))
+    )
+      return;
+    event.preventDefault();
+    const dest = `${url.pathname}${url.search}`;
+    if (dest !== currentPath()) navigate(dest);
+  };
+  window.addEventListener("popstate", handlePopState);
+  document.addEventListener("click", handleClick);
+  return () => {
+    unsubscribe();
+    window.removeEventListener("popstate", handlePopState);
+    document.removeEventListener("click", handleClick);
+  };
+}

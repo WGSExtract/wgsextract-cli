@@ -50,6 +50,7 @@ export type DesktopSettings = {
   remote?: boolean;
   ui: "classic" | "next";
   colorTheme?: Theme;
+  useNamesInLinks?: boolean;
   dismissedJobIDs?: string[];
   network: Network;
 };

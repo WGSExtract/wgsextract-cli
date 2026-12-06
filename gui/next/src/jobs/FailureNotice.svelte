@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import { message } from "../locale.ts";
+  import { currentRoute } from "../router.ts";
   import { desktopToken } from "../settings/api.ts";
   import { dependencyTarget } from "../settings/dependency-route.ts";
   import type { Diagnostic } from "../tools/api.ts";
@@ -33,7 +34,7 @@
   const repair = $derived(diagnostic && repairTarget(diagnostic, op));
   const dependency = $derived(
     diagnostic?.code && diagnostic.message && desktopToken()
-      ? dependencyTarget({ ...diagnostic, code: diagnostic.code, message: diagnostic.message }, location.hash.slice(1))
+      ? dependencyTarget({ ...diagnostic, code: diagnostic.code, message: diagnostic.message }, currentRoute())
       : undefined
   );
   const link = $derived(

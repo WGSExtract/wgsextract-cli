@@ -764,7 +764,7 @@
             {formText.youCanAssignThemToA}
           </span>
         </div>
-        <a class="ui-button" data-size="small" href="#library">{formText.openLibrary}</a>
+        <a class="ui-button" data-size="small" href="/next/">{formText.openLibrary}</a>
       </div>
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
@@ -839,7 +839,7 @@
             <strong>{formText.yDnaAnalysisIsUnavailable}</strong>
             <p>{blocked}</p>
           </div>
-          <a class="ui-button" data-size="small" href={maternalTool(ySource?.person, ySource?.file.id)}>
+          <a class="ui-button" data-size="small" href={maternalTool(ySource?.person, ySource?.file)}>
             {formText.useMtdnaInstead}
           </a>
         </aside>

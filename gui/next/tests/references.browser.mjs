@@ -82,11 +82,11 @@ test("Datasets opens offline and still requires download consent", { timeout: 45
       },
     });
   });
-  await page.goto(`${url}/next/#references/data`);
+  await page.goto(`${url}/next/references/data`);
   const browse = page.getByRole("link", { name: "Browse datasets" });
   await browse.click();
   await page.getByRole("link", { name: "Back to reference data" }).click();
-  await page.waitForURL(/#references\/data$/);
+  await page.waitForURL(/\/next\/references\/data$/);
   await browse.click();
   assert.equal(offered, false);
   const testGenome = page.getByRole("region", { name: "Small test genome" });
@@ -156,7 +156,7 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
     removed = true;
     return route.fulfill({ json: { job: { id: "remove-fixture" } } });
   });
-  await page.goto(`${url}/next/#references/data`);
+  await page.goto(`${url}/next/references/data`);
   const data = page.getByRole("table", { name: "Reference data" });
   await data.getByText(/Update available: 1\.0/).waitFor();
   await data.getByText("Needs index", { exact: true }).waitFor();
@@ -210,17 +210,17 @@ test("reference checks work on an unindexed FASTA and keep the chosen aligner", 
     requests.push([action, aligner]);
     return route.fulfill({ json: { job: { id: action } } });
   });
-  await page.goto(`${url}/next/#references/genomes`);
+  await page.goto(`${url}/next/references/genomes`);
   await page.getByText("/fixtures/genomes", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Verify custom.fa" }).click();
   const result = page.getByRole("link", { name: "View job result" });
   await result.waitFor();
-  assert.equal(await result.getAttribute("href"), "#jobs/verify");
+  assert.equal(await result.getAttribute("href"), "/next/jobs/verify");
   await page.getByRole("combobox", { name: "Aligner for custom.fa" }).selectOption("bwa-mem2");
   await page.getByRole("button", { name: "Build indexes for custom.fa" }).click();
   await page.getByRole("button", { name: "Count N bases in custom.fa" }).click();
   await result.waitFor();
-  assert.equal(await result.getAttribute("href"), "#jobs/count-ns");
+  assert.equal(await result.getAttribute("href"), "/next/jobs/count-ns");
   assert.deepEqual(requests, [
     ["verify", undefined],
     ["index", "bwa-mem2"],
@@ -405,7 +405,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
       },
     });
   });
-  await page.goto(`${url}/next/#references/genomes?genome=GRCh38-`);
+  await page.goto(`${url}/next/references/genomes?genome=GRCh38-`);
   const review = page.getByRole("button", { name: "Download… for GRCh38 primary assembly" });
   const dialog = page.getByRole("dialog", { name: "Download GRCh38 primary assembly?" });
   const allow = dialog.getByRole("button", { name: "Allow and download" });
@@ -513,7 +513,7 @@ test(
       state = "ready";
       return route.fulfill({ json: { ok: true } });
     });
-    await page.goto(`${url}/next/#references/genomes`);
+    await page.goto(`${url}/next/references/genomes`);
     const create = page.getByRole("button", { name: "Create reference folders" });
     await page.getByText("Reference folders aren’t set up yet.").waitFor();
     assert.equal(await page.getByText(/reconnect it/).count(), 0);
@@ -645,7 +645,7 @@ test(
       row.status = "installed";
       await route.fulfill({ status: 202, json: child });
     });
-    await page.goto(`${url}/next/#references/genomes`);
+    await page.goto(`${url}/next/references/genomes`);
     await page.getByRole("button", { name: "Resume… for tiny" }).click();
     const dialog = page.getByRole("dialog", { name: "Resume this public download?" });
     await dialog.getByText(library, { exact: true }).waitFor();
@@ -654,7 +654,8 @@ test(
     await sent.promise;
     try {
       await page.evaluate(() => {
-        globalThis.location.hash = "jobs";
+        globalThis.history.pushState(null, "", "/next/jobs");
+        globalThis.dispatchEvent(new globalThis.PopStateEvent("popstate"));
       });
       const needs = page.getByRole("region", { name: "Needs you" });
       const original = needs.getByRole("article").filter({ hasText: "Original reference interruption" });
@@ -755,7 +756,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/#references/genomes`);
+    await page.goto(`${url}/next/references/genomes`);
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
     await nav.getByRole("link", { name: "Reference genomes", exact: true }).waitFor();
     await nav.getByRole("link", { name: "Reference data", exact: true }).waitFor();
@@ -779,7 +780,7 @@ test(
 
     await nav.getByRole("link", { name: "Reference data", exact: true }).click();
     await page.getByRole("heading", { name: "Reference data", exact: true }).waitFor();
-    assert.equal(new URL(page.url()).hash, "#references/data");
+    assert.equal(new URL(page.url()).pathname, "/next/references/data");
     assert.equal(
       await nav.getByRole("link", { name: "Reference data", exact: true }).getAttribute("aria-current"),
       "page"
@@ -796,7 +797,7 @@ test(
 
     await nav.getByRole("link", { name: "Tools", exact: true }).click();
     await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
-    assert.equal(new URL(page.url()).hash, "#tools/programs");
+    assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
     assert.equal(await nav.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
     await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor();
     await assertMainFits(page);
@@ -807,7 +808,7 @@ test(
       ["references/data", "Reference data"],
       ["tools/programs", "Tools"],
     ]) {
-      await page.goto(`${url}/next/#${hash}`);
+      await page.goto(`${url}/next/${hash}`);
       await page.getByRole("heading", { name: title, exact: true }).waitFor();
       await page.locator(".inventory-table tbody tr").first().waitFor();
       await assertMainFits(page);
