@@ -1,7 +1,6 @@
 import type { GenomeFile, Person } from "./library.ts";
 import { accessText } from "./routes/access/text.ts";
 import { personHref } from "./routes/library/model.ts";
-import { settingsText } from "./settings/strings.ts";
 import { text } from "./strings.ts";
 import { catalog, toolGroup } from "./tools/catalog.ts";
 import { compatibleFile } from "./tools/context.ts";
@@ -19,9 +18,10 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
     [text.library, "#library", "my genomes"],
     [text.jobs, "#jobs"],
     [text.allTools, "#tools", "tools"],
-    [text.references, "#references", "reference genomes reference data"],
-    [settingsText.analysisTools, "#settings/tools", "tools optional dependencies install"],
     [accessText.viewer.title, "#viewer"],
+    [text.referenceGenomes, "#references/genomes", "reference genomes"],
+    [text.references, "#references/data", "reference data"],
+    [text.programTools, "#tools/programs", "tools optional dependencies install"],
     [text.learn, "#learn", "workflow guide"],
     [accessText.phone.title, "#phone"],
     [text.settings, "#settings"],

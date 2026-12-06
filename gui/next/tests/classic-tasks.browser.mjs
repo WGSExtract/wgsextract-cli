@@ -83,6 +83,14 @@ function mockInventory(t2tState) {
     listing: {
       genomes: [
         {
+          code: "hs38",
+          file: "hs38.fa.gz",
+          build: "GRCh38",
+          description: "GRCh38 primary assembly",
+          status: "missing",
+          size_bytes: 900_000_000,
+        },
+        {
           code: "T2Tv20",
           file: "chm13v2.0.fa.gz",
           build: "T2T CHM13",
@@ -352,14 +360,16 @@ test(
     await searchBox.fill("Pet FastQ");
     await searchDialog.getByRole("link", { name: /Dog or cat genome/ }).waitFor();
     await searchBox.fill("Reference Genomes");
-    await searchDialog.getByRole("link", { name: /Reference data/ }).waitFor();
+    const refGenomesLink = searchDialog.getByRole("link", { name: /Reference genomes/ });
+    await refGenomesLink.waitFor();
+    assert.equal(await refGenomesLink.getAttribute("href"), "#references/genomes");
     await searchBox.fill("yFull");
     await searchDialog.getByRole("link", { name: /YFull upload/ }).click();
     await page.waitForURL(/#tools\/yfull$/);
 
     // 3. YFull preset when T2T is NOT installed:
     //    - t2t toggle is ON, y_scope hidden
-    //    - ReferenceReadiness says T2T is not installed and links #references?genome=T2Tv20
+    //    - ReferenceReadiness says T2T is not installed and links #references/genomes?genome=T2Tv20
     //    - Preflight sends t2t: true + network: "off" and blocks Start with T2Tv20 download repair
     //    - External link makes zero network calls until clicked, then calls /api/docs/open with yfull.com/faq/
     await page.goto(`${url}/next/#tools/yfull?person=person-bam&file=file-cram`);
@@ -375,10 +385,8 @@ test(
 
     const readiness = main.getByRole("region", { name: "Local reference data" });
     await readiness.getByText(/Not installed.*T2T CHM13 v2\.0/).waitFor();
-    assert.equal(
-      await readiness.getByRole("link", { name: "Review & download", exact: true }).getAttribute("href"),
-      "#references?genome=T2Tv20"
-    );
+    const reviewDownloadLink = readiness.getByRole("link", { name: "Review & download", exact: true });
+    assert.equal(await reviewDownloadLink.getAttribute("href"), "#references/genomes?genome=T2Tv20");
 
     // Wait for auto-preflight to complete with t2t: true.
     const startButton = main
@@ -388,7 +396,7 @@ test(
       .getByRole("region", { name: "Tool actions" })
       .getByRole("link", { name: "Review reference download", exact: true });
     await downloadRepair.waitFor();
-    assert.equal(await downloadRepair.getAttribute("href"), "#references?genome=T2Tv20");
+    assert.equal(await downloadRepair.getAttribute("href"), "#references/genomes?genome=T2Tv20");
     assert.equal(await startButton.isDisabled(), true);
     const lastEstimate = estimateBodies.at(-1);
     assert.equal(lastEstimate?.op, "extract/y-mt-extract");
@@ -399,6 +407,19 @@ test(
     assert.deepEqual(openedUrls, []);
     await main.getByRole("button", { name: "YFull upload instructions", exact: true }).click();
     assert.deepEqual(openedUrls, ["https://www.yfull.com/faq/"]);
+
+    // Following the T2T download link lands on Reference genomes and focuses/highlights the T2Tv20 row.
+    await reviewDownloadLink.click();
+    await page.waitForURL(/#references\/genomes\?genome=T2Tv20$/);
+    const genomesTable = main.getByRole("table", { name: "Reference genomes" });
+    const requestedRow = genomesTable.locator("tr[data-requested]");
+    await requestedRow.waitFor();
+    assert.equal(await requestedRow.count(), 1);
+    await requestedRow.getByText("T2T-CHM13 v2.0", { exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches("tr[data-requested]") ?? false);
+
+    await page.goto(`${url}/next/#tools/yfull?person=person-bam&file=file-cram`);
+    await t2tSwitch.waitFor();
 
     // Toggling off T2T exposes y_scope and stops sending t2t: true.
     await t2tSwitch.uncheck();
@@ -414,7 +435,7 @@ test(
     assert.equal(await readiness.getByText(/ready for realignment/).count(), 0);
     assert.equal(
       await readiness.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
-      "#references?genome=T2Tv20"
+      "#references/genomes?genome=T2Tv20"
     );
     await main.getByRole("region", { name: "Tool actions" }).getByText("Blocked", { exact: true }).waitFor();
     assert.equal(await startButton.isDisabled(), true);
