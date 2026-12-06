@@ -211,7 +211,7 @@
   </aside>
 {/if}
 
-<div class="person-body" class:with-tasks={files.length > 0 && !readsOnly}>
+<div class="person-body" class:with-tasks={!remote() && files.length > 0 && !readsOnly}>
   <div class="person-content">
     {#if installed && savedSources.length}
       <PersonAncestry

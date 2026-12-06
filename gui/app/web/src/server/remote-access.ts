@@ -388,8 +388,12 @@ export class RemoteAccessStore {
 
     async listSessions(currentPasswordFingerprint: string): Promise<RemoteSessionSummary[]> {
         await this.ensureLoaded();
-        if (this.prune(currentPasswordFingerprint)) await this.persist();
+        const currentMs = this.now();
         return [...this.sessions.values()]
+            .filter((session) => (
+                !this.isSessionExpired(session, currentMs)
+                && session.passwordFingerprint === currentPasswordFingerprint
+            ))
             .sort((left, right) => right.lastSeenAt.localeCompare(left.lastSeenAt))
             .map(toSummary);
     }

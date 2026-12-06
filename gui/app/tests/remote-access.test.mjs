@@ -1594,3 +1594,212 @@ test("#2260: remote-access config holds workspace-use lease and rejects stale bu
     assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
 });
 
+test("#2260: disable stops remote listener even when revokeAll persistence fails", async (t) => {
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+    const env = await setupServer(t, { remoteListener });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const enableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "disable-fail-password" },
+    });
+    assert.equal(enableRes.status, 200);
+    const remotePort = enableRes.json().remotePort;
+    assert.equal(enableRes.json().remoteListening, true);
+
+    const loginRes = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "disable-fail-password" },
+    });
+    assert.equal(loginRes.status, 200);
+    const sse = await openRemoteStream(
+        env.baseURL,
+        env.remoteHost,
+        "/api/next/jobs/qc1/events",
+        cookiePair(loginRes.headers["set-cookie"]),
+    );
+    t.after(() => sse.close());
+
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let failOnce = true;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (failOnce) {
+            failOnce = false;
+            throw new Error("simulated session-revocation persist failure");
+        }
+        return origRevokeAll();
+    };
+
+    const disableRes = await env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    assert.equal(disableRes.status, 500);
+
+    // Config is disabled, active stream is closed, and the all-interfaces listener is already stopped.
+    const tomlAfter = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlAfter.remote_access.enabled, false);
+    await waitClosed(sse, "SSE stream during disable with failed revokeAll");
+    const statusAfter = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusAfter.enabled, false);
+    assert.equal(statusAfter.remoteListening, false);
+    await assert.rejects(() => rawRequest(`http://127.0.0.1:${remotePort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+});
+
+test("#2260: enable and change_password roll back listener state alongside config when a later step fails", async (t) => {
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+    const env = await setupServer(t, { remoteListener });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const origSync = remoteListener.sync.bind(remoteListener);
+    const syncCalls = [];
+    let lastStartedPort;
+    remoteListener.sync = async (opts) => {
+        syncCalls.push(opts);
+        const status = await origSync(opts);
+        if (opts.enabled && status.port) lastStartedPort = status.port;
+        return status;
+    };
+
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let failRevokeCount = 1;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (failRevokeCount > 0) {
+            failRevokeCount -= 1;
+            throw new Error("simulated revokeAll failure");
+        }
+        return origRevokeAll();
+    };
+
+    // Case 1: initial enable fails in revokeAll after listener started -> rolls back config AND stops listener.
+    const failedInitial = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "initial-rollback-pw" },
+    });
+    assert.equal(failedInitial.status, 500);
+    assert.ok(lastStartedPort > 0, "Listener should have started before revokeAll failed");
+    assert.deepEqual(syncCalls.map((c) => c.enabled), [true, false]);
+    const tomlInitial = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlInitial.remote_access.enabled, false);
+    assert.equal(tomlInitial.remote_access.password_hash, undefined);
+    const statusInitial = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusInitial.enabled, false);
+    assert.equal(statusInitial.remoteListening, false);
+    await assert.rejects(() => rawRequest(`http://127.0.0.1:${lastStartedPort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // Case 2: enable succeeds with allowed_hosts, then change_password & re-enable fail in revokeAll
+    // -> rolls back config AND restores previous enabled listener configuration.
+    await writeFile(env.configFile, '[server]\nallowed_hosts = ["kept.example"]\n');
+    const enabledRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "working-password-1" },
+    });
+    assert.equal(enabledRes.status, 200);
+    const activePort = enabledRes.json().remotePort;
+    const previousHash = parseToml(await readFile(env.configFile, "utf8")).remote_access.password_hash;
+
+    for (const action of ["change_password", "enable"]) {
+        syncCalls.length = 0;
+        failRevokeCount = 1;
+        const failedUpdate = await env.desktop("/api/remote-access/config", {
+            body: { action, password: `failed-${action}-password` },
+        });
+        assert.equal(failedUpdate.status, 500);
+        assert.deepEqual(
+            syncCalls.map((c) => ({ enabled: c.enabled, extraAllowedHosts: c.extraAllowedHosts })),
+            [
+                { enabled: true, extraAllowedHosts: ["kept.example"] },
+                { enabled: true, extraAllowedHosts: ["kept.example"] },
+            ],
+        );
+        const tomlRestored = parseToml(await readFile(env.configFile, "utf8"));
+        assert.equal(tomlRestored.remote_access.enabled, true);
+        assert.equal(tomlRestored.remote_access.password_hash, previousHash);
+        const statusRestored = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+        assert.equal(statusRestored.remoteListening, true);
+        assert.equal(statusRestored.remotePort, activePort);
+        assert.equal(
+            (await env.remote("/api/remote-access/login", { method: "POST", body: { password: "working-password-1" } })).status,
+            200,
+        );
+        assert.equal(
+            (await env.remote("/api/remote-access/login", { method: "POST", body: { password: `failed-${action}-password` } })).status,
+            401,
+        );
+    }
+});
+
+test("#2260: stale status session listing filters non-destructively without pruning new-password sessions or streams", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "old-status-password" } });
+
+    const origListSessions = env.remoteAccessStore.listSessions.bind(env.remoteAccessStore);
+    let pauseFirstList = true;
+    let listStartedResolve;
+    let releaseListResolve;
+    const listStarted = new Promise((resolve) => { listStartedResolve = resolve; });
+    const releaseList = new Promise((resolve) => { releaseListResolve = resolve; });
+    env.remoteAccessStore.listSessions = async (fingerprint) => {
+        if (pauseFirstList) {
+            pauseFirstList = false;
+            listStartedResolve();
+            await releaseList;
+        }
+        return origListSessions(fingerprint);
+    };
+
+    // Status request captures old-status-password's fingerprint in routes.ts before pausing in listSessions.
+    const staleStatusPromise = env.desktop("/api/remote-access/status", { method: "GET" });
+    await listStarted;
+
+    // Rotate password, sign in with the new password, and open an active SSE stream.
+    assert.equal(
+        (await env.desktop("/api/remote-access/config", {
+            body: { action: "change_password", password: "new-status-password" },
+        })).status,
+        200,
+    );
+    const newLogin = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "new-status-password" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone) Safari/604.1" },
+    });
+    assert.equal(newLogin.status, 200);
+    const newSessionId = newLogin.json().session.id;
+    const newCookie = cookiePair(newLogin.headers["set-cookie"]);
+    const sse = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", newCookie);
+    t.after(() => sse.close());
+
+    // Resume the stale status listing with the old fingerprint: it must return [] without deleting the new session or stream.
+    releaseListResolve();
+    const staleStatusRes = await staleStatusPromise;
+    assert.equal(staleStatusRes.status, 200);
+    assert.deepEqual(staleStatusRes.json().sessions, []);
+
+    env.pushJobEvent(42, "survived-stale-status");
+    await sse.waitForMatch(/survived-stale-status/);
+    assert.equal(sse.isClosed(), false);
+    assert.equal((await env.remote("/api/next/library", { cookie: newCookie })).status, 200);
+
+    const freshStatus = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.deepEqual(freshStatus.sessions.map((s) => s.id), [newSessionId]);
+    const persisted = JSON.parse(await readFile(path.join(env.tempRoot, "remote-sessions.json"), "utf8"));
+    assert.deepEqual(persisted.map((s) => s.id), [newSessionId]);
+});
+

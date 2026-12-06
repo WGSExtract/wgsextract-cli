@@ -249,45 +249,46 @@ export function remoteAccessPostRoutes(
                     const current = await readRemoteAccessConfig(filePath);
                     await check(await realPathAllowingMissing(filePath));
                     await writeRemoteAccessConfig(filePath, { enabled: false }, check);
-                    await store.revokeAll();
+                    store.destroyActiveResponses();
                     const listener = await syncListener(context, false, current);
+                    await store.revokeAll();
                     return { enabled: false, hasPassword: false, sessions: [], ...listenerFields(listener) };
                 }), request);
             }
             const password = validateRemotePassword(body.password);
             return withCurrentWorkspace(context, () => withRemoteAccessTransition(async () => {
                 const { filePath, check } = await captureRemoteConfigTarget(context, request);
-                if (action === "enable") {
-                    const passwordHash = await hashPassword(password);
-                    await check(await realPathAllowingMissing(filePath));
-                    const previous = await readRemoteAccessConfig(filePath);
-                    await writeRemoteAccessConfig(filePath, { enabled: true, passwordHash }, check);
-                    try {
-                        const listener = await syncListener(context, true, previous);
-                        await store.revokeAll();
-                        return { enabled: true, hasPassword: true, sessions: [], ...listenerFields(listener) };
-                    } catch (error) {
-                        // Roll back config.toml so we never report remote access enabled if the listener could not bind.
-                        await writeRemoteAccessConfig(
-                            filePath,
-                            previous.enabled && previous.passwordHash
-                                ? { enabled: true, passwordHash: previous.passwordHash }
-                                : { enabled: false },
-                            check,
-                        ).catch(() => undefined);
-                        throw error;
+                if (action === "change_password") {
+                    const current = await readRemoteAccessConfig(filePath);
+                    if (!current.enabled) {
+                        throw new HttpError(409, "Remote access is currently turned off.", "remote_access_disabled");
                     }
-                }
-                const current = await readRemoteAccessConfig(filePath);
-                if (!current.enabled) {
-                    throw new HttpError(409, "Remote access is currently turned off.", "remote_access_disabled");
                 }
                 const passwordHash = await hashPassword(password);
                 await check(await realPathAllowingMissing(filePath));
+                const previous = await readRemoteAccessConfig(filePath);
+                if (action === "change_password" && !previous.enabled) {
+                    throw new HttpError(409, "Remote access is currently turned off.", "remote_access_disabled");
+                }
                 await writeRemoteAccessConfig(filePath, { enabled: true, passwordHash }, check);
-                await store.revokeAll();
-                const listener = await syncListener(context, true, current);
-                return { enabled: true, hasPassword: true, sessions: [], ...listenerFields(listener) };
+                try {
+                    const listener = await syncListener(context, true, previous);
+                    await store.revokeAll();
+                    return { enabled: true, hasPassword: true, sessions: [], ...listenerFields(listener) };
+                } catch (error) {
+                    // Roll back config.toml and listener state so a failed bind or session revocation
+                    // never leaves remote access partially enabled or listening.
+                    const previousEnabled = Boolean(previous.enabled && previous.passwordHash);
+                    await writeRemoteAccessConfig(
+                        filePath,
+                        previousEnabled && previous.passwordHash
+                            ? { enabled: true, passwordHash: previous.passwordHash }
+                            : { enabled: false },
+                        check,
+                    ).catch(() => undefined);
+                    await syncListener(context, previousEnabled, previous).catch(() => undefined);
+                    throw error;
+                }
             }), request);
         }),
         "/api/remote-access/sessions/revoke": jsonRoute(context, async (body, request) => {

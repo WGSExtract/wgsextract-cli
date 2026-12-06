@@ -162,11 +162,28 @@ test(
     assert.equal(await drawer.getByRole("button", { name: "Switch to classic" }).count(), 0);
     await drawer.getByRole("button", { name: "Close" }).click();
 
-    // Open Alice's person page: files visible, no task runner sidebar.
+    // Open Alice's person page: files visible, no task runner sidebar, and single-column layout on wide viewports.
     await page.getByRole("link", { name: /Alice/ }).first().click();
     await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
     await page.getByText("alice.vcf.gz").waitFor();
     await assertMainFits(page);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const wideLayout = await page.locator(".person-body").evaluate((el) => {
+      const content = el.querySelector(".person-content");
+      return {
+        hasWithTasks: el.classList.contains("with-tasks"),
+        columns: globalThis.getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length,
+        bodyWidth: el.getBoundingClientRect().width,
+        contentWidth: content ? content.getBoundingClientRect().width : 0,
+      };
+    });
+    assert.equal(wideLayout.hasWithTasks, false, "Remote person page must not reserve the task sidebar column");
+    assert.equal(wideLayout.columns, 1, "Remote person page must stay single-column at >=950px container widths");
+    assert.ok(
+      Math.abs(wideLayout.bodyWidth - wideLayout.contentWidth) < 2,
+      `Expected single-column content width (${wideLayout.contentWidth}) to match body (${wideLayout.bodyWidth})`
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
 
     // Failed sign-out stays signed in and shows a retryable error; retrying signs out cleanly.
     await page.getByRole("button", { name: "Menu" }).click();
