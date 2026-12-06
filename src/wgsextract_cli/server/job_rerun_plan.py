@@ -23,7 +23,11 @@ from .operations import (
     find,
     params_from_json,
 )
-from .reference_resources import resource_download_files, resource_transfer_size
+from .reference_resources import (
+    resource_download_files,
+    resource_extra_folders,
+    resource_transfer_size,
+)
 from .transport import DownloadRerun, OfflineRerun
 
 
@@ -61,7 +65,16 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             guard.check_path("download destination", destination)
             for suffix in (".partial", ".partial.source", ".partial.segments"):
                 guard.check_path("download staging", Path(f"{destination}{suffix}"))
+        extra_folders = [folder.resolve() for folder in resource_extra_folders(params)]
+        for folder in extra_folders:
+            guard.check_path("download destination", folder)
         destinations = [path.resolve() for _, path in files]
+        folders = sorted(
+            {
+                *(str(path.parent) for path in destinations),
+                *(str(folder) for folder in extra_folders),
+            }
+        )
         sources = [[source, *_mirror_sources(source)] for source, _ in files]
         origins = {_origin(source) for group in sources for source in group}
         github = any(
@@ -100,6 +113,7 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             selection,
             sources,
             [str(path) for path in destinations],
+            folders,
             sorted(origins),
             size,
         ]
@@ -109,7 +123,7 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
         plan=hashlib.sha256(signature.encode()).hexdigest(),
         origins=sorted(origins),
         files=sorted({path.name for _, path in files}),
-        folders=sorted({str(path.parent) for path in destinations}),
+        folders=folders,
         download_bytes=size,
     )
 
