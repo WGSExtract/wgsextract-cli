@@ -17,6 +17,7 @@ from wgsextract_cli.core.genome_library import (
     format_genome_config,
 )
 from wgsextract_cli.core.mygenomes.catalog import Entry, entry_from_raw, path_key
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 
 from .library import _linked, file_stamp
@@ -48,6 +49,7 @@ class LoadedCatalog:
     entry: Entry | None = None
     stamp: tuple[int, ...] | None = None
     unreadable: bool = False
+    online_only: bool = False
 
 
 def _mygenomes_root(scope: PathGuard) -> Path | None:
@@ -129,11 +131,11 @@ def _load_catalog(
                 return LoadedCatalog(entry=entry_from_raw(folder, entry_id, {}))
             except OSError:
                 return LoadedCatalog(unreadable=True)
-            if (
-                _linked(info)
-                or not stat.S_ISREG(info.st_mode)
-                or info.st_size > _MAX_CONFIG_BYTES
-            ):
+            if _linked(info) or not stat.S_ISREG(info.st_mode):
+                return LoadedCatalog(unreadable=True)
+            if is_cloud_offline(info):
+                return LoadedCatalog(unreadable=True, online_only=True)
+            if info.st_size > _MAX_CONFIG_BYTES:
                 return LoadedCatalog(unreadable=True)
             stamp = file_stamp(info)
             with _open_file(
@@ -209,6 +211,12 @@ def _verify_writable_config(
             403,
             "path_not_allowed",
             "Refusing to overwrite a symbolic link or non-regular genome-config.toml.",
+        )
+    if is_cloud_offline(info):
+        raise RequestError(
+            409,
+            "online_only",
+            f"{GENOME_CONFIG_NAME} is online-only; make it available offline before updating it.",
         )
     return info
 

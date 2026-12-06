@@ -536,3 +536,112 @@ def test_entry_from_raw_handles_malformed_shapes(tmp_path: Path) -> None:
     )
     assert parsed_list.files == []
     assert parsed_list.excluded == []
+
+
+def test_online_only_catalog_refuses_remove_and_preserves_lab_file(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When genome-config.toml is online-only, listing still works without opening
+    it, but generated-output eligibility and entry removal fail closed so a local
+    lab-marked file whose name looks generated is never deleted."""
+    from tests.test_online_only_files import (
+        _CLOUD_REPARSE_TAG,
+        _forbid_reads,
+        _patch_cloud_stats,
+    )
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.plan import (
+        add_files,
+        catalog_file,
+        entry_generated_outputs,
+        remove_entry,
+    )
+    from wgsextract_cli.core.paths import FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    alice = create_entry("Alice", "genome", library)
+    lab_vcf = _vcf(alice.folder / "sample_VarQC.vcf.gz", "ALICE")
+    add_files(alice, [catalog_file(lab_vcf, library)])
+    rec = alice.find(lab_vcf)
+    assert rec is not None
+    rec.origin = "lab"
+    alice.save()
+
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            alice.config_path.stat().st_ino: (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            )
+        },
+    )
+    attempts = _forbid_reads(monkeypatch, {alice.config_path})
+
+    # Metadata-only listing still works without hydrating genome-config.toml.
+    listed = _mg(library, "list")
+    assert [row["id"] for row in listed["entries"]] == ["Alice"]
+
+    loaded = load_entry(alice.folder, alice.id)
+    assert loaded.config_online_only is True
+
+    with pytest.raises(WGSExtractError, match="online-only"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="online-only"):
+        remove_entry(loaded, delete_outputs=False)
+    with pytest.raises(WGSExtractError, match="online-only"):
+        remove_entry(loaded, delete_outputs=True)
+
+    code, result = _cli(
+        "--json",
+        "mygenomes",
+        "remove",
+        "Alice",
+        "--delete-outputs",
+        "--mygenomes-library",
+        str(library),
+    )
+    assert code != 0
+    assert "online-only" in json.dumps(result)
+    assert lab_vcf.exists()
+    assert alice.folder.is_dir()
+    assert attempts == []
+
+
+def test_unreadable_catalog_refuses_generated_outputs_and_remove(
+    library: Path,
+) -> None:
+    """A corrupt or schema-invalid genome-config.toml fails closed before
+    generated-output checks or removal."""
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.plan import (
+        add_files,
+        catalog_file,
+        entry_generated_outputs,
+        remove_entry,
+    )
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    alice = create_entry("Alice", "genome", library)
+    lab_vcf = _vcf(alice.folder / "sample_VarQC.vcf.gz", "ALICE")
+    add_files(alice, [catalog_file(lab_vcf, library)])
+    rec = alice.find(lab_vcf)
+    assert rec is not None
+    rec.origin = "lab"
+    alice.save()
+
+    loaded = load_entry(alice.folder, alice.id)
+
+    alice.config_path.write_text("files = true\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="unreadable"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="unreadable"):
+        remove_entry(loaded, delete_outputs=True)
+    assert lab_vcf.exists()
+
+    alice.config_path.write_text("[entry\nbroken = true\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="Failed to read"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="Failed to read"):
+        remove_entry(loaded, delete_outputs=True)
+    assert lab_vcf.exists()

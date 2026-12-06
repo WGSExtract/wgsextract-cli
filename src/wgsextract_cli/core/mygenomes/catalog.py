@@ -168,12 +168,53 @@ class Entry:
         return document
 
     def save(self) -> None:
-        if self.config_online_only or is_cloud_offline_path(self.config_path):
+        if (
+            self.config_online_only
+            or is_cloud_offline_path(self.config_path, follow_symlinks=False)
+            or is_cloud_offline_path(self.config_path)
+        ):
             raise UsageError(online_only_message(self.config_path))
         document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
         write_genome_config(self.config_path, document)
         self.raw = document
+
+    def require_readable_catalog(self, action: str) -> None:
+        """Fail closed before destructive or output-eligibility checks when
+        the entry's catalog is online-only or unreadable."""
+        if (
+            self.config_online_only
+            or is_cloud_offline_path(self.config_path, follow_symlinks=False)
+            or is_cloud_offline_path(self.config_path)
+        ):
+            raise WGSExtractError(
+                f"This person's {GENOME_CONFIG_NAME} is online-only; "
+                f"make it available offline before {action}."
+            )
+        if not self.config_path.exists() and not self.config_path.is_symlink():
+            return
+        raw = read_genome_config(self.config_path)
+        raw_entry = raw.get("entry")
+        raw_files = raw.get("files")
+        if (
+            (raw_entry is not None and not isinstance(raw_entry, dict))
+            or (
+                raw_files is not None
+                and (
+                    not isinstance(raw_files, list)
+                    or any(not isinstance(item, dict) for item in raw_files)
+                )
+            )
+            or (
+                isinstance(raw_entry, dict)
+                and raw_entry.get("excluded") is not None
+                and not isinstance(raw_entry.get("excluded"), list)
+            )
+        ):
+            raise WGSExtractError(
+                f"This person's {GENOME_CONFIG_NAME} is unreadable; "
+                f"fix it before {action}."
+            )
 
 
 def entry_from_raw(
@@ -218,7 +259,9 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
     """The entry in ``folder``; a folder without a catalog yet (an older
     --genome folder) is an entry named after the folder."""
     config_path = folder / GENOME_CONFIG_NAME
-    config_online_only = is_cloud_offline_path(config_path)
+    config_online_only = is_cloud_offline_path(
+        config_path, follow_symlinks=False
+    ) or is_cloud_offline_path(config_path)
     raw = {} if config_online_only else read_genome_config(config_path)
     return entry_from_raw(folder, entry_id, raw, config_online_only=config_online_only)
 

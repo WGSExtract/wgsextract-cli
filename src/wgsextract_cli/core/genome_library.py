@@ -167,7 +167,7 @@ def _load_or_create_genome_config(
 
 
 def read_genome_config(config_path: Path) -> dict[str, Any]:
-    if not config_path.exists():
+    if not config_path.exists() and not config_path.is_symlink():
         return {}
     try:
         return read_toml(config_path)

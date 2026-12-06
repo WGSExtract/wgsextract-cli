@@ -61,6 +61,7 @@ class ResolvedScan:
     overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
     source_overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
     provenance_incomplete: bool = False
+    provenance_online_only: bool = False
 
     def all_overlays(self) -> tuple[MyGenomesOverlay, ...]:
         return (*self.overlays.values(), *self.source_overlays.values())
@@ -245,10 +246,13 @@ def resolve_scan(
     }
     overlays: dict[str, MyGenomesOverlay] = {}
     person_catalog_unreadable = False
+    person_catalog_online_only = False
     for pid, folder in person_folders.items():
         res = read_mygenomes_overlay_status(folder, guard)
         if res.unreadable:
             person_catalog_unreadable = True
+            if res.online_only:
+                person_catalog_online_only = True
         elif res.overlay is not None:
             overlays[pid] = res.overlay
     source_discovery = discover_source_overlays(
@@ -267,6 +271,9 @@ def resolve_scan(
         source_overlays=source_discovery.overlays,
         provenance_incomplete=(
             person_catalog_unreadable or source_discovery.incomplete
+        ),
+        provenance_online_only=(
+            person_catalog_online_only or source_discovery.online_only
         ),
     )
     for file_id, assignment in migrated.items():

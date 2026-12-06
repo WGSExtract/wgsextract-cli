@@ -390,6 +390,7 @@ class LibraryRegistry:
         return destructive_removal_blocker(
             truncated=scanned.truncated,
             provenance_incomplete=scanned.provenance_incomplete,
+            provenance_online_only=scanned.provenance_online_only,
         )
 
     def removable_outputs(
@@ -692,6 +693,9 @@ class LibraryRegistry:
             scanned.source_overlays.update(extra_overlays.overlays)
             scanned.provenance_incomplete = (
                 scanned.provenance_incomplete or extra_overlays.incomplete
+            )
+            scanned.provenance_online_only = (
+                scanned.provenance_online_only or extra_overlays.online_only
             )
             revision = uuid4().hex
             registry.revision = revision

@@ -116,6 +116,8 @@ def refresh_mygenomes_overlays(
         if res.unreadable:
             scanned.overlays.pop(pid, None)
             scanned.provenance_incomplete = True
+            if res.online_only:
+                scanned.provenance_online_only = True
         elif res.overlay is None:
             scanned.overlays.pop(pid, None)
         else:
@@ -127,6 +129,8 @@ def refresh_mygenomes_overlays(
             if res.unreadable:
                 scanned.source_overlays.pop(key, None)
                 scanned.provenance_incomplete = True
+                if res.online_only:
+                    scanned.provenance_online_only = True
             elif res.overlay is None:
                 scanned.source_overlays.pop(key, None)
             else:

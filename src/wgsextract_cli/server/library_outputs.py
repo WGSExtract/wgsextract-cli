@@ -38,6 +38,7 @@ def destructive_removal_blocker(
     *,
     truncated: bool,
     provenance_incomplete: bool,
+    provenance_online_only: bool = False,
 ) -> RequestError | None:
     """Return a fail-closed error when destructive removal is unsafe."""
     if truncated:
@@ -45,6 +46,12 @@ def destructive_removal_blocker(
             409,
             "library_truncated",
             "Cannot delete generated outputs while the library scan is truncated.",
+        )
+    if provenance_online_only:
+        return RequestError(
+            409,
+            "provenance_incomplete",
+            "Cannot delete generated outputs while a MyGenomes genome-config.toml is online-only; make it available offline first.",
         )
     if provenance_incomplete:
         return RequestError(

@@ -252,6 +252,7 @@ def entry_generated_outputs(target: Entry) -> list[Path]:
     """Existing generated files stored inside ``target.folder`` (never lab files)."""
     from wgsextract_cli.core.mygenomes.library import entry_files
 
+    target.require_readable_catalog("checking generated outputs")
     return [
         v.file.path
         for v in entry_files(target)
@@ -265,6 +266,9 @@ def remove_entry(target: Entry, *, delete_outputs: bool) -> list[str]:
     whose folder still holds outputs is kept otherwise."""
     from wgsextract_cli.core.mygenomes.library import entry_files
 
+    target.require_readable_catalog(
+        "deleting outputs" if delete_outputs else "removing this entry"
+    )
     inside = [v.file for v in entry_files(target) if v.in_folder]
     lab = [f.path.name for f in inside if f.origin == "lab"]
     if lab:

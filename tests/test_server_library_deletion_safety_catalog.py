@@ -446,3 +446,151 @@ def test_2255_catalog_under_legacy_folder_is_discovered_and_protects_external_la
         )
         assert (status, refused["error"]["code"]) == (403, "lab_file_protected")
         assert ext_vcf.exists()
+
+
+def test_2269_online_only_catalog_blocks_deletion_without_opening_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An online-only genome-config.toml must never be opened during snapshot or
+    discovery, and must fail closed so destructive_allowed is false."""
+    import builtins
+    import os
+
+    from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+    from wgsextract_cli.core.paths import FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    alice = create_entry("Alice", "genome", mg_root)
+    alice_lab_vcf = _make_file(alice.folder / "sample_VarQC.vcf.gz", b"alice-lab-varqc")
+    add_files(alice, [catalog_file(alice_lab_vcf, mg_root)])
+    alice_rec = alice.find(alice_lab_vcf)
+    assert alice_rec is not None
+    alice_rec.origin = "lab"
+    alice.save()
+
+    bob = create_entry("Bob", "genome", mg_root)
+    bob_gen_vcf = _make_file(bob.folder / "wgse" / "bob_out.vcf.gz", b"bob-gen-vcf")
+    add_files(bob, [catalog_file(bob_gen_vcf, mg_root)])
+    bob.save()
+
+    alice_cfg_stat = alice.config_path.stat()
+    alice_cfg_id = (alice_cfg_stat.st_dev, alice_cfg_stat.st_ino)
+    real_os_stat = os.stat
+    real_open = builtins.open
+    real_os_open = os.open
+    real_read_bytes = Path.read_bytes
+    attempts: list[str] = []
+
+    def _matches_alice_cfg(target: Any, *, dir_fd: int | None = None) -> bool:
+        if not isinstance(target, (str, os.PathLike)):
+            return False
+        try:
+            info = (
+                real_os_stat(target, dir_fd=dir_fd, follow_symlinks=False)
+                if dir_fd is not None
+                else real_os_stat(target, follow_symlinks=False)
+            )
+        except OSError:
+            return False
+        return (info.st_dev, info.st_ino) == alice_cfg_id
+
+    def guarded_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        if _matches_alice_cfg(file):
+            attempts.append(f"open:{file}")
+            raise AssertionError(f"Unexpected open() on online-only config: {file}")
+        return real_open(file, *args, **kwargs)
+
+    def guarded_os_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if _matches_alice_cfg(path, dir_fd=kwargs.get("dir_fd")):
+            attempts.append(f"os.open:{path}")
+            raise AssertionError(f"Unexpected os.open() on online-only config: {path}")
+        return real_os_open(path, flags, *args, **kwargs)
+
+    def guarded_read_bytes(self: Path) -> bytes:
+        if _matches_alice_cfg(self):
+            attempts.append(f"read_bytes:{self}")
+            raise AssertionError(
+                f"Unexpected read_bytes() on online-only config: {self}"
+            )
+        return real_read_bytes(self)
+
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            alice_cfg_stat.st_ino: (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            )
+        },
+    )
+    monkeypatch.setattr(builtins, "open", guarded_open)
+    monkeypatch.setattr(os, "open", guarded_os_open)
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {guarded_os_open})
+    monkeypatch.setattr(Path, "read_bytes", guarded_read_bytes)
+
+    with _serve(
+        tmp_path / "state",
+        [mg_root],
+        browse_roots=[mg_root],
+        allow_destructive=True,
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        people = _people_by_name(inv)
+        alice_person = people["Alice"]
+        bob_person = people["Bob"]
+        alice_vcf = _by_name(alice_person)["sample_VarQC.vcf.gz"]
+        bob_vcf = _by_name(bob_person)["bob_out.vcf.gz"]
+
+        # Alice's own online-only catalog blocks deletion without reading it.
+        status, alice_preview = client.request(
+            "GET", f"/library/people/{alice_person['id']}/removable-outputs"
+        )
+        assert status == 200
+        assert alice_preview["destructive_allowed"] is False
+
+        status, alice_denied = client.request(
+            "POST",
+            f"/library/people/{alice_person['id']}/remove",
+            {
+                "version": alice_preview["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [alice_vcf["id"]],
+            },
+        )
+        assert (status, alice_denied["error"]["code"]) == (
+            409,
+            "provenance_incomplete",
+        )
+        assert "online-only" in alice_denied["error"]["message"]
+        assert alice_lab_vcf.exists()
+
+        # Bob's deletion is also blocked because MyGenomes catalog discovery
+        # encountered Alice's online-only genome-config.toml.
+        status, bob_preview = client.request(
+            "GET", f"/library/people/{bob_person['id']}/removable-outputs"
+        )
+        assert status == 200
+        assert bob_preview["destructive_allowed"] is False
+
+        status, bob_denied = client.request(
+            "POST",
+            f"/library/people/{bob_person['id']}/remove",
+            {
+                "version": bob_preview["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [bob_vcf["id"]],
+            },
+        )
+        assert (status, bob_denied["error"]["code"]) == (
+            409,
+            "provenance_incomplete",
+        )
+        assert "online-only" in bob_denied["error"]["message"]
+        assert bob_gen_vcf.exists()
+
+    assert attempts == []

@@ -93,6 +93,7 @@ class OverlayReadResult:
 
     overlay: MyGenomesOverlay | None = None
     unreadable: bool = False
+    online_only: bool = False
 
 
 def _fastq_mate_slot(slot: str) -> str | None:
@@ -171,7 +172,7 @@ def _read_overlay_result(
 ) -> OverlayReadResult:
     loaded = _load_catalog(folder, guard, allow_create=allow_create)
     if loaded.unreadable:
-        return OverlayReadResult(unreadable=True)
+        return OverlayReadResult(unreadable=True, online_only=loaded.online_only)
     if loaded.entry is None:
         return OverlayReadResult()
     overlay = _overlay_from_entry(loaded.entry)
@@ -214,6 +215,7 @@ class SourceOverlayDiscovery:
 
     overlays: dict[str, MyGenomesOverlay]
     incomplete: bool = False
+    online_only: bool = False
 
 
 _MAX_SOURCE_SCAN_DIRS = 500
@@ -257,13 +259,15 @@ def _scan_mygenomes_overlays(
     scope: PathGuard,
     checked: set[str],
     discovered: dict[str, MyGenomesOverlay],
-) -> bool:
+) -> tuple[bool, bool]:
     """Find existing ``genome-config.toml`` catalogs under ``mg_root`` without following symlinks.
 
-    Returns ``True`` if directory, depth, or readability limits prevented a complete scan.
+    Returns ``(incomplete, online_only)`` indicating whether limits or unreadable
+    catalogs prevented a complete scan, and whether any skipped catalog was online-only.
     """
     visited = 0
     incomplete = False
+    online_only = False
     stack: list[tuple[Path, int, bool]] = [(mg_root, 0, False)]
     while stack and visited < _MAX_SOURCE_SCAN_DIRS:
         folder, depth, in_legacy = stack.pop()
@@ -293,6 +297,8 @@ def _scan_mygenomes_overlays(
             result = read_existing_mygenomes_overlay_status(child, scope)
             if result.unreadable:
                 incomplete = True
+                if result.online_only:
+                    online_only = True
                 found_entry = True
             elif result.overlay is not None:
                 if key not in checked:
@@ -307,7 +313,7 @@ def _scan_mygenomes_overlays(
                     incomplete = True
     if stack and any(_has_visible_subdir(folder) for folder, _, _ in stack):
         incomplete = True
-    return incomplete
+    return incomplete, online_only
 
 
 def discover_source_overlays(
@@ -323,6 +329,7 @@ def discover_source_overlays(
     checked: set[str] = {path_key(folder) for folder in existing_folders}
     discovered: dict[str, MyGenomesOverlay] = {}
     incomplete = False
+    online_only = False
     for path in locations:
         for scope in scopes:
             if not scope.allows(path):
@@ -335,6 +342,8 @@ def discover_source_overlays(
                     result = read_existing_mygenomes_overlay_status(current, scope)
                     if result.unreadable:
                         incomplete = True
+                        if result.online_only:
+                            online_only = True
                     elif result.overlay is not None:
                         discovered[key] = result.overlay
                 current = current.parent
@@ -348,9 +357,16 @@ def discover_source_overlays(
             if root_key in seen_roots:
                 continue
             seen_roots.add(root_key)
-            if _scan_mygenomes_overlays(mg_root, scope, checked, discovered):
+            scan_incomplete, scan_online_only = _scan_mygenomes_overlays(
+                mg_root, scope, checked, discovered
+            )
+            if scan_incomplete:
                 incomplete = True
-    return SourceOverlayDiscovery(overlays=discovered, incomplete=incomplete)
+            if scan_online_only:
+                online_only = True
+    return SourceOverlayDiscovery(
+        overlays=discovered, incomplete=incomplete, online_only=online_only
+    )
 
 
 def _overlay_tuple(
@@ -808,6 +824,12 @@ def prepare_mygenomes_restore_files(
     """
     loaded = _load_catalog(folder, guard)
     if loaded.unreadable:
+        if loaded.online_only:
+            raise RequestError(
+                409,
+                "conflict",
+                f"Could not restore files because {GENOME_CONFIG_NAME} in {folder} is online-only; make it available offline first.",
+            )
         raise RequestError(
             409,
             "conflict",
