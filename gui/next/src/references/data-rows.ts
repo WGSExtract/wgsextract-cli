@@ -1,4 +1,6 @@
+import { matchesKeywordQuery, sortTableRows, type SortColumn, type TableSort } from "../components/table-sort.ts";
 import { active, type Job } from "../jobs/api.ts";
+import { jobsText as j, statusLabel } from "../jobs/text.ts";
 import type { AnnotationResourceID, Inventory, ResourceID, ResourceState, VepInventory } from "./api.ts";
 import { datasetMetadata } from "./data-metadata.ts";
 import { resourceText } from "./resource-text.ts";
@@ -7,6 +9,7 @@ import { referenceSize, referenceText as t } from "./strings.ts";
 export type DataFilter = "all" | "installed" | "not-installed" | "viewer";
 export type DataRowState = "downloading" | "installed" | "unindexed" | "update" | "missing";
 export type AnnotationActionMode = "multi" | "build-select" | "release-select" | "single";
+export type DataSortColumn = "name" | "build" | "size" | "state";
 
 export type DataBuildState = {
   buildKey: string;
@@ -21,6 +24,7 @@ type RowMeta = {
   version: string;
   diskBytes?: number;
   estimatedSize: string;
+  estimatedBytes?: number;
   note?: string;
 };
 
@@ -173,6 +177,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       ...meta,
       version,
       estimatedSize: downloadBytes && downloadBytes > 0 ? referenceSize(downloadBytes) : meta.estimatedSize,
+      estimatedBytes: downloadBytes && downloadBytes > 0 ? downloadBytes : meta.estimatedBytes,
     });
   }
 
@@ -341,19 +346,60 @@ export function isInstalledData(row: DataRow): boolean {
   return row.state === "installed" || row.state === "unindexed" || row.state === "update";
 }
 
+export function dataStateLabel(row: DataRow): string {
+  if (row.activeJob) {
+    return row.activeJob.cancel_requested ? j.stopping : statusLabel[row.activeJob.status];
+  }
+  if (row.kind === "bootstrap") {
+    return row.state === "update"
+      ? t.updateAvailable
+      : row.state === "installed"
+        ? t.status.installed
+        : t.status.missing;
+  }
+  if (row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")) {
+    const firstState = row.builds[0]?.state;
+    if (firstState && row.builds.every((item) => item.state === firstState)) return t.status[firstState];
+    return row.builds.map((item) => `${item.buildLabel} · ${t.status[item.state]}`).join(" ");
+  }
+  return t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"];
+}
+
+const dataSortColumns: readonly SortColumn<DataRow, DataSortColumn>[] = [
+  { id: "name", label: "name", value: (row) => row.name },
+  {
+    id: "build",
+    label: "build",
+    value: (row) => (row.build && row.build !== "—" ? row.build : null),
+    tieBreak: (row) => row.name,
+  },
+  {
+    id: "size",
+    label: "size",
+    value: (row) => (row.diskBytes && row.diskBytes > 0 ? row.diskBytes : (row.estimatedBytes ?? null)),
+    tieBreak: (row) => row.name,
+  },
+  { id: "state", label: "state", value: dataStateLabel, tieBreak: (row) => row.name },
+];
+
+export function sortDataRows(
+  rows: readonly DataRow[],
+  sort: TableSort<DataSortColumn> | null,
+  locale?: string
+): DataRow[] {
+  return sortTableRows(rows, dataSortColumns, sort, locale);
+}
+
 export function filterDataRows(rows: readonly DataRow[], filter: DataFilter, query: string): DataRow[] {
-  const term = query.trim().toLocaleLowerCase();
   return rows.filter((row) => {
     if (filter === "installed" && !isInstalledData(row) && row.state !== "downloading") return false;
     if (filter === "not-installed" && (isInstalledData(row) || row.state === "downloading")) return false;
     if (filter === "viewer" && !row.viewer) return false;
-    if (!term) return true;
     const versions = row.kind === "vep" ? row.cache.versions.join(" ") : "";
     const detail = row.kind === "bootstrap" ? row.detail : "";
-    const haystack = [row.name, row.purpose, row.source, row.license, row.version, row.build, versions, detail]
-      .filter(Boolean)
-      .join(" ")
-      .toLocaleLowerCase();
-    return haystack.includes(term);
+    return matchesKeywordQuery(
+      [row.name, row.purpose, row.source, row.license, row.version, row.build, dataStateLabel(row), versions, detail],
+      query
+    );
   });
 }

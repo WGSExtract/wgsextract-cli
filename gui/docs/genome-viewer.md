@@ -13,8 +13,9 @@ you opened it from. If a file moved, an index is missing, or no reference
 matches, follow the repair option and try again. A contextual launch does not
 offer remote viewing or send the file anywhere.
 
-Use **Choose files manually** on the Next viewer page for the file picker,
-additional panels and coverage, or the separate remote-view workflow.
+Use **Choose files manually** on the Next viewer page for the file picker and
+additional panels and coverage, or expand **View files on a remote server**
+directly on the **Genome viewer** page for the separate remote-view workflow.
 
 ## Open a local file
 
@@ -225,9 +226,11 @@ the viewer closes the selections. Files are not remembered between visits.
 
 ## View files on a remote server
 
-This connection is available in Classic. New UI's viewer only uses local
-Library and job grants or files explicitly chosen on this computer. It does
-not import remote credentials or send file paths or byte ranges to a server.
+This optional connection is available on the local desktop **Genome viewer**
+page in both New UI (`#viewer`) and Classic, and is also linked from
+**Settings → Network** in New UI. It is hidden when viewing the app remotely,
+and contextual launches from a person’s page or saved job result still use only
+local files and never offer remote viewing.
 
 The desktop can read selected files from a running WGS Extract HTTP/JSON server.
 Other app operations still use the bundled local job server. Configure the
