@@ -3,7 +3,8 @@
   import Segmented from "./components/Segmented.svelte";
   import Status from "./components/Status.svelte";
   import YHaplogroup from "./components/YHaplogroup.svelte";
-  import type { Job, Progress } from "./jobs/api.ts";
+  import { fraction, type Job, type Progress } from "./jobs/api.ts";
+  import { activeInputPaths } from "./jobs/rail.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { message } from "./locale.ts";
   import type { OpenViewer } from "./routes/access/viewer.ts";
@@ -15,6 +16,7 @@
     fileIsRunning,
     filterLibraryFiles,
     filterPersonSummaries,
+    resolveJobProgress,
     summarizePerson,
     type LibraryFilter,
     type LibraryView,
@@ -30,6 +32,8 @@
     progress,
     jobs,
     liveWork,
+    attentionWork,
+    activePaths,
     jobProgress,
     review,
     unlist,
@@ -43,6 +47,8 @@
     progress: Record<string, JobUpdate>;
     jobs: ReadonlyMap<string, Job>;
     liveWork: ReadonlyMap<string, Job>;
+    attentionWork?: ReadonlyMap<string, Job>;
+    activePaths?: ReadonlySet<string>;
     jobProgress: (job: Job) => Progress | undefined;
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
@@ -58,24 +64,38 @@
 
   const hasPersonFiles = $derived(people.some((person) => person.files.length > 0));
   const activeView = $derived<LibraryView>(hasPersonFiles ? view : "people");
+  const runningPaths = $derived(activePaths ?? activeInputPaths(jobs.values()));
   const summaries = $derived(
-    people.map((person) => summarizePerson(person, { jobs, liveWork, jobProgress, progress, quickFix }))
+    people.map((person) =>
+      summarizePerson(person, {
+        jobs,
+        liveWork,
+        attentionWork,
+        activePaths: runningPaths,
+        jobProgress,
+        progress,
+        quickFix,
+      })
+    )
   );
   const attentionCount = $derived(
     summaries.filter((row) => row.needsAttention).length + (unassigned.some(fileIssue) ? 1 : 0)
   );
   const runningCount = $derived(
-    summaries.filter((row) => row.running).length + (unassigned.some((file) => fileIsRunning(file, jobs)) ? 1 : 0)
+    summaries.filter((row) => row.running).length +
+      (unassigned.some((file) => fileIsRunning(file, jobs, runningPaths)) ? 1 : 0)
   );
   const visiblePeople = $derived(filterPersonSummaries(summaries, filter, query));
-  const visibleUnassigned = $derived(filterLibraryFiles(unassigned, filter, query, jobs, text.unassigned));
+  const visibleUnassigned = $derived(
+    filterLibraryFiles(unassigned, filter, query, jobs, text.unassigned, runningPaths)
+  );
   const visibleFileGroups = $derived.by(() => {
     if (activeView !== "files") return [];
     return summaries.flatMap((summary) => {
       const ownerText = [summary.person.name, summary.person.relationship, summary.person.note]
         .filter(Boolean)
         .join(" ");
-      const matching = filterLibraryFiles(summary.person.files, filter, query, jobs, ownerText);
+      const matching = filterLibraryFiles(summary.person.files, filter, query, jobs, ownerText, runningPaths);
       const keepEmptyPerson = !query.trim() && filter === "all" && summary.person.files.length === 0;
       if (!matching.length && !keepEmptyPerson) return [];
       return [{ summary, files: matching }];
@@ -144,6 +164,7 @@
   {#each listedFileGroups(files) as { group, copy } (group.files[0].id)}
     {@const pending = copy?.status === "being_made" ? copy : group.files[0]}
     {@const job = pending.job ? jobs.get(pending.job) : undefined}
+    {@const liveProgress = job ? resolveJobProgress(job, jobProgress, progress) : undefined}
     <tr class="genome-row">
       <td>
         <FileRow
@@ -151,7 +172,7 @@
           {copy}
           {person}
           {job}
-          fraction={job ? (progress[job.id]?.fraction ?? jobProgress(job)?.fraction) : undefined}
+          fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
           assign={!person && !group.files.some(({ id }) => id === firstAssignable?.id)}
           {openViewer}
           {review}
@@ -261,15 +282,18 @@
               </td>
               <td class="person-state-cell" data-actions>
                 <div class="person-state-stack">
-                  {#if row.work && row.running}
+                  {#if row.work}
                     <JobProgress job={row.work} person={person.name} />
                   {/if}
-                  {#if row.failedJob && row.work}
+                  {#if row.attentionJob}
                     <div class="person-failed-job">
-                      <Status tone="failed">{row.statusLabel}</Status>
-                      <JobProgress job={row.work} person={person.name} />
+                      <Status tone="failed">{message("next.library.summary.jobAttention")}</Status>
+                      <JobProgress job={row.attentionJob} person={person.name} />
                     </div>
-                  {:else if row.fixes.length > 0 || (!row.running && (person.files.length > 0 || !unlist))}
+                  {/if}
+                  {#if row.fixes.length > 0}
+                    <Status tone="needs_fix">{row.statusLabel}</Status>
+                  {:else if !row.work && !row.attentionJob && (row.running || person.files.length > 0 || !unlist)}
                     <Status tone={row.statusTone}>{row.statusLabel}</Status>
                   {/if}
                   <div class="person-row-actions">
@@ -277,7 +301,7 @@
                       {person}
                       {inventory}
                       {jobs}
-                      work={row.work}
+                      work={row.work ?? row.attentionJob}
                       {review}
                       {quickFix}
                       canEdit={!!unlist}
@@ -310,11 +334,14 @@
                   {#if person.relationship}<small>{person.relationship}</small>{/if}
                   {@render lineageBadges(person)}
                   <div class="person-action">
+                    {#if summary.work && summary.attentionJob}
+                      <JobProgress job={summary.attentionJob} person={person.name} />
+                    {/if}
                     <PersonAction
                       {person}
                       {inventory}
                       {jobs}
-                      work={summary.work}
+                      work={summary.work ?? summary.attentionJob}
                       {review}
                       {quickFix}
                       canEdit={!!unlist}
@@ -358,12 +385,13 @@
           {#each listedFileGroups(visibleUnassigned) as { group, copy } (group.files[0].id)}
             {@const pending = copy?.status === "being_made" ? copy : group.files[0]}
             {@const job = pending.job ? jobs.get(pending.job) : undefined}
+            {@const liveProgress = job ? resolveJobProgress(job, jobProgress, progress) : undefined}
             <li>
               <FileRow
                 {group}
                 {copy}
                 {job}
-                fraction={job ? (progress[job.id]?.fraction ?? jobProgress(job)?.fraction) : undefined}
+                fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
                 assign={!group.files.some(({ id }) => id === firstAssignable?.id)}
                 {openViewer}
                 {review}

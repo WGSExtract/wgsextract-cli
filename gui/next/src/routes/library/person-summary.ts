@@ -1,8 +1,20 @@
+import { validDepth } from "../../coverage/model.ts";
 import { active, type Job, type Progress } from "../../jobs/api.ts";
+import { activeInputPaths } from "../../jobs/rail.ts";
+import { pathKey } from "../../jobs/subjects.ts";
 import type { GenomeFile, JobUpdate, Person } from "../../library.ts";
 import { formatNumber, message, plural } from "../../locale.ts";
 import { text } from "../../strings.ts";
-import { buildName, copyIds, coverageDepth, fileIssue, isAlignment, isVariant, sourceFolder } from "./model.ts";
+import {
+  buildName,
+  copyIds,
+  coverageDepth,
+  fileIssue,
+  fileUnverified,
+  isAlignment,
+  isVariant,
+  sourceFolder,
+} from "./model.ts";
 import type { QuickFix } from "./repair-plan.ts";
 
 export type LibraryFilter = "all" | "attention" | "running";
@@ -69,17 +81,13 @@ export function summarizeBuilds(files: readonly GenomeFile[]) {
 }
 
 function numericDepth(file: GenomeFile) {
-  if (typeof file.coverage?.mean_depth === "number" && Number.isFinite(file.coverage.mean_depth)) {
-    return file.coverage.mean_depth;
-  }
-  if (typeof file.depth === "number" && Number.isFinite(file.depth) && file.depth > 0) {
-    return file.depth;
-  }
+  if (validDepth(file.coverage?.mean_depth)) return file.coverage.mean_depth;
+  if (validDepth(file.depth) && (isAlignment(file) || file.depth > 0)) return file.depth;
   return undefined;
 }
 
 function coverageTier(file: GenomeFile) {
-  const measured = typeof file.coverage?.mean_depth === "number" && Number.isFinite(file.coverage.mean_depth);
+  const measured = validDepth(file.coverage?.mean_depth);
   const alignment = isAlignment(file);
   const usable = !fileIssue(file);
   if (alignment && usable && measured) return 0;
@@ -102,6 +110,7 @@ export interface PersonSummary {
   builds: string[];
   coverage?: string;
   work?: Job;
+  attentionJob?: Job;
   running: boolean;
   failedJob: boolean;
   fixes: GenomeFile[];
@@ -115,27 +124,40 @@ export interface PersonSummary {
 export interface PersonSummaryContext {
   jobs: ReadonlyMap<string, Job>;
   liveWork: ReadonlyMap<string, Job>;
+  attentionWork?: ReadonlyMap<string, Job>;
+  activePaths?: ReadonlySet<string>;
   jobProgress: (job: Job) => Progress | undefined;
   progress: Record<string, JobUpdate>;
   quickFix?: QuickFix;
 }
 
+function hasProgressFields(update: JobUpdate | undefined): update is Progress {
+  return Boolean(update && Object.values(update).some((value) => value !== undefined));
+}
+
+export function resolveJobProgress(
+  job: Job,
+  jobProgress: (job: Job) => Progress | undefined,
+  progress: Record<string, JobUpdate>
+): Progress | undefined {
+  const sse = progress[job.id];
+  return hasProgressFields(sse) ? sse : jobProgress(job);
+}
+
 function resolveWork(person: Person, { jobs, liveWork, jobProgress, progress }: PersonSummaryContext): Job | undefined {
+  const fromRail = liveWork.get(person.id);
   const pendingFile = person.files.find((file) => file.status === "being_made" && file.job);
   const pendingJob = pendingFile?.job ? jobs.get(pendingFile.job) : undefined;
-  const base = liveWork.get(person.id) ?? (pendingJob && active(pendingJob) ? pendingJob : undefined);
+  const base = fromRail && active(fromRail) ? fromRail : pendingJob && active(pendingJob) ? pendingJob : undefined;
   if (!base) return undefined;
-  const baseProgress = jobProgress(base);
-  const sse = progress[base.id];
-  const mergedProgress =
-    sse?.fraction !== undefined || sse?.stage !== undefined
-      ? {
-          ...baseProgress,
-          ...(sse.stage !== undefined ? { stage: sse.stage } : {}),
-          ...(sse.fraction !== undefined ? { fraction: sse.fraction } : {}),
-        }
-      : baseProgress;
-  return mergedProgress ? { ...base, progress: mergedProgress } : base;
+  const liveProgress = resolveJobProgress(base, jobProgress, progress);
+  return liveProgress ? { ...base, progress: liveProgress } : base;
+}
+
+function resolveAttentionJob(person: Person, { liveWork, attentionWork }: PersonSummaryContext): Job | undefined {
+  if (attentionWork) return attentionWork.get(person.id);
+  const fallback = liveWork.get(person.id);
+  return fallback && (fallback.status === "failed" || fallback.status === "interrupted") ? fallback : undefined;
 }
 
 function personStatus(options: {
@@ -159,12 +181,7 @@ function personStatus(options: {
   if (running) return { tone: "being_made", label: work?.status === "queued" ? text.queued : text.running };
   if (files.length === 0) return { tone: "neutral", label: message("next.library.summary.noFiles") };
   if (files.every((file) => file.tag === "FASTQ")) return { tone: "neutral", label: text.rawReads };
-  const unverified = files.some(
-    (file) =>
-      (isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
-      Boolean(file.readiness?.variant_check_pending) ||
-      file.status === "being_made"
-  );
+  const unverified = files.some((file) => fileUnverified(file) || file.status === "being_made");
   if (unverified) return { tone: "neutral", label: text.checkBeforeUse };
   return { tone: "ready", label: text.ready };
 }
@@ -174,8 +191,10 @@ export function summarizePerson(person: Person, context: PersonSummaryContext): 
   const builds = summarizeBuilds(person.files);
   const coverage = summarizeCoverage(person.files);
   const work = resolveWork(person, context);
-  const running = Boolean((work && active(work)) || person.files.some((file) => fileIsRunning(file, context.jobs)));
-  const failedJob = work?.status === "failed" || work?.status === "interrupted";
+  const attentionJob = resolveAttentionJob(person, context);
+  const runningPaths = context.activePaths ?? activeInputPaths(context.jobs.values());
+  const running = Boolean(work || person.files.some((file) => fileIsRunning(file, context.jobs, runningPaths)));
+  const failedJob = Boolean(attentionJob);
   const fixes = person.files.filter(fileIssue);
   const quickFixCount = context.quickFix && !context.quickFix.busy ? context.quickFix.count(person.id) : 0;
   const needsAttention = failedJob || fixes.length > 0;
@@ -212,6 +231,7 @@ export function summarizePerson(person: Person, context: PersonSummaryContext): 
     builds,
     coverage,
     work,
+    attentionJob,
     running,
     failedJob,
     fixes,
@@ -236,10 +256,17 @@ export function filterPersonSummaries(rows: readonly PersonSummary[], filter: Li
   });
 }
 
-export function fileIsRunning(file: GenomeFile, jobs: ReadonlyMap<string, Job>) {
-  const jobId = file.active_job ?? (file.status === "being_made" ? file.job : undefined);
-  const job = jobId ? jobs.get(jobId) : undefined;
-  return Boolean(job && active(job));
+export function fileIsRunning(
+  file: GenomeFile,
+  jobs: ReadonlyMap<string, Job>,
+  runningPaths: ReadonlySet<string> = activeInputPaths(jobs.values())
+) {
+  for (const jobId of [file.active_job, file.status === "being_made" ? file.job : undefined]) {
+    const job = jobId ? jobs.get(jobId) : undefined;
+    if (job && active(job)) return true;
+  }
+  const filePath = file.path ?? file.location;
+  return Boolean(filePath && runningPaths.has(pathKey(filePath)));
 }
 
 export function filterLibraryFiles(
@@ -247,11 +274,13 @@ export function filterLibraryFiles(
   filter: LibraryFilter,
   query: string,
   jobs: ReadonlyMap<string, Job>,
-  ownerText = ""
+  ownerText = "",
+  runningPaths?: ReadonlySet<string>
 ) {
+  const paths = filter === "running" ? (runningPaths ?? activeInputPaths(jobs.values())) : undefined;
   return files.filter((file) => {
     if (filter === "attention" && !fileIssue(file)) return false;
-    if (filter === "running" && !fileIsRunning(file, jobs)) return false;
+    if (filter === "running" && !fileIsRunning(file, jobs, paths)) return false;
     const haystack = [
       ownerText,
       file.name,

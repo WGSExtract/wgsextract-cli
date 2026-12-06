@@ -61,6 +61,10 @@
 }
 .genome-sheet .person-action {
   margin-inline-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
 }
 .library-people-table thead th {
   padding: var(--sp-2) var(--sp-3);
@@ -162,8 +166,10 @@
   justify-content: flex-start;
   gap: var(--sp-1) var(--sp-3);
 }
-.person-state-stack :global(.job-mini) {
+.person-state-cell .person-state-stack a.job-mini {
   min-width: 0;
+}
+.person-state-cell .person-state-stack > a.job-mini {
   flex: 1 1 11rem;
 }
 .person-failed-job {

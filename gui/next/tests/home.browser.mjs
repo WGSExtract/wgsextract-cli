@@ -3850,6 +3850,11 @@ test(
       .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) });
     await gordonRow.getByRole("progressbar", { name: "Job progress" }).waitFor();
     await gordonRow.getByText("29.4×", { exact: true }).waitFor();
+    const gordonJobStyle = await gordonRow.locator("a.job-mini").evaluate((element) => {
+      const style = globalThis.getComputedStyle(element);
+      return { minWidth: style.minWidth, flexGrow: style.flexGrow };
+    });
+    assert.deepEqual(gordonJobStyle, { minWidth: "0px", flexGrow: "1" });
 
     const helenRow = library
       .getByRole("row")
@@ -3926,5 +3931,167 @@ test(
     await adaRow.getByText("34.2×", { exact: true }).click();
     await page.getByRole("heading", { name: "Ada Lovelace", exact: true }).waitFor();
     await page.getByRole("listitem").getByText("ada_wgs.cram", { exact: true }).waitFor();
+  }
+);
+
+test(
+  "#2189: Library keeps running+attention badges, atomic step progress, and running file inputs in All files",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+      const realFetch = globalThis.fetch.bind(globalThis);
+      globalThis.fetch = (input, init) => {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (target.endsWith("/v1/jobs/job-gordon-realign/events")) {
+          const encoder = new globalThis.TextEncoder();
+          const body = new globalThis.ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  'id: 1\nevent: progress\ndata: {"stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
+                )
+              );
+              init?.signal?.addEventListener("abort", () => {
+                try {
+                  controller.close();
+                } catch {
+                  // Already closed.
+                }
+              });
+            },
+          });
+          return Promise.resolve(
+            new globalThis.Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
+          );
+        }
+        return realFetch(input, init);
+      };
+    });
+    const makeFile = (id, name, kind, extra = {}) => ({
+      id,
+      name,
+      kind,
+      location: `/fixture/${name}`,
+      size_bytes: 1_000_000_000,
+      status: "ready",
+      readiness: { coordinate_sorted: true, index: "present" },
+      ...extra,
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          version: "fixture-2189-edge",
+          people: [
+            {
+              id: "gordon",
+              name: "Gordon McDonald",
+              files: [
+                makeFile("gordon-bam", "gordon.bam", "BAM", { build: "GRCh37", depth: 0 }),
+                makeFile("gordon-realign", "gordon_hs38.cram", "CRAM", {
+                  build: "GRCh38",
+                  status: "being_made",
+                  job: "job-gordon-realign",
+                }),
+              ],
+            },
+            {
+              id: "ada",
+              name: "Ada Lovelace",
+              files: [makeFile("ada-bam", "ada.bam", "BAM", { build: "GRCh38", depth: 30 })],
+            },
+          ],
+          unassigned: [makeFile("u-bam", "incoming.bam", "BAM", { build: "GRCh38" })],
+          unlisted: [],
+        },
+      })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/api/next/jobs?detail=1*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "job-gordon-realign",
+              op: "realign",
+              status: "running",
+              created: "2026-12-06T09:00:00Z",
+              started: "2026-12-06T09:01:00Z",
+              inputs: { paths: ["/fixture/gordon.bam"] },
+              progress: { stage: "align", fraction: 0.5, fraction_scope: "job", eta_s: 600 },
+            },
+            {
+              id: "job-gordon-failed",
+              op: "vcf/snp",
+              status: "failed",
+              created: "2026-12-06T08:00:00Z",
+              started: "2026-12-06T08:01:00Z",
+              finished: "2026-12-06T08:02:00Z",
+              inputs: { paths: ["/fixture/gordon.bam"] },
+            },
+            {
+              id: "job-ada-cov",
+              op: "info/coverage-sample",
+              status: "running",
+              created: "2026-12-06T09:02:00Z",
+              started: "2026-12-06T09:02:10Z",
+              inputs: { paths: ["/fixture/ada.bam"] },
+            },
+            {
+              id: "job-unassigned-idx",
+              op: "bam/index",
+              status: "running",
+              created: "2026-12-06T09:03:00Z",
+              started: "2026-12-06T09:03:10Z",
+              inputs: { paths: ["/fixture/incoming.bam"] },
+            },
+          ],
+        },
+      })
+    );
+    await page.goto(`${url}/next/#library`, { waitUntil: "domcontentloaded" });
+    const library = page.getByRole("table", { name: "Library", exact: true });
+    const gordonRow = library
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) });
+    await gordonRow.waitFor();
+
+    // Depth 0 on an alignment renders as 0×, not unknown.
+    await gordonRow.getByText("0×", { exact: true }).waitFor();
+
+    // Gordon keeps both the running progress link and the failed-job attention badge/link.
+    await gordonRow.getByText("Job needs attention", { exact: true }).waitFor();
+    await gordonRow.getByRole("link", { name: /Realign Gordon McDonald/ }).waitFor();
+    await gordonRow.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+
+    // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
+    const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
+    await page.waitForFunction(
+      () => !document.querySelector('table progress[aria-label="Job progress"]')?.hasAttribute("value")
+    );
+    assert.equal(await progressBar.getAttribute("value"), null);
+    const gordonText = await gordonRow.textContent();
+    assert.doesNotMatch(gordonText ?? "", /90%/);
+    assert.doesNotMatch(gordonText ?? "", /10 min left/);
+
+    // Gordon appears in both Needs attention and Running filters.
+    const statusSelect = page.getByLabel("Show", { exact: true });
+    await statusSelect.selectOption("attention");
+    assert.equal(await library.locator("tbody tr").count(), 1);
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
+
+    // Running filter in All files keeps ready inputs (coverage) and unassigned running inputs.
+    await statusSelect.selectOption("running");
+    assert.equal(await library.locator("tbody tr").count(), 2);
+    await page.getByText("All files", { exact: true }).click();
+    await library.locator("bdi.filename", { hasText: "ada.bam" }).waitFor();
+    await library.locator("bdi.filename", { hasText: "gordon.bam" }).waitFor();
+    await page
+      .getByRole("region", { name: "Not assigned", exact: true })
+      .locator("bdi.filename", { hasText: "incoming.bam" })
+      .waitFor();
   }
 );

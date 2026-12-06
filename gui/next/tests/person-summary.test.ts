@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Job } from "../src/jobs/api.ts";
-import type { GenomeFile, Person } from "../src/library.ts";
+import { activeWork } from "../src/jobs/rail.ts";
+import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
 import {
+  fileIsRunning,
   filterLibraryFiles,
   filterPersonSummaries,
   summarizeBuilds,
@@ -80,6 +82,13 @@ test("summarizeCoverage prefers usable measured alignments and skips files being
     }),
   ];
   assert.equal(summarizeCoverage(files), "≈ 31.4×");
+  assert.equal(summarizeCoverage([makeFile({ id: "zero-bam", name: "empty.bam", tag: "BAM", depth: 0 })]), "0×");
+  assert.equal(
+    summarizeCoverage([
+      makeFile({ id: "zero-cram", name: "empty.cram", tag: "CRAM", depth: 0, depth_estimated: true }),
+    ]),
+    "≈ 0×"
+  );
   assert.equal(summarizeCoverage([makeFile({ id: "v", name: "calls.vcf", tag: "VCF", depth: 0 })]), undefined);
 });
 
@@ -169,5 +178,184 @@ test("summarizePerson tracks running progress, attention badges, quick fixes and
   assert.deepEqual(
     filterLibraryFiles(gordon.files, "running", "realigned", context.jobs).map(({ id }) => id),
     ["f3"]
+  );
+});
+
+test("SSE progress replaces the job snapshot atomically without mixing scope or stale ETA", () => {
+  const runningJob = makeJob({
+    id: "j-realign",
+    op: "realign",
+    status: "running",
+    progress: { stage: "align", fraction: 0.5, fraction_scope: "job", eta_s: 600 },
+  });
+  const gordon: Person = {
+    id: "gordon",
+    name: "Gordon",
+    files: [makeFile({ id: "f1", name: "gordon.bam", tag: "BAM", path: "/fixture/gordon.bam" })],
+  };
+  const stepUpdate = readProgress(JSON.stringify({ stage: "sort", fraction: 0.9, fraction_scope: "step" }));
+  const summary = summarizePerson(gordon, {
+    jobs: new Map([[runningJob.id, runningJob]]),
+    liveWork: new Map([["gordon", runningJob]]),
+    jobProgress: (job) => job.progress,
+    progress: { "j-realign": stepUpdate },
+  });
+  assert.deepEqual(summary.work?.progress, { stage: "sort", fraction: 0.9, fraction_scope: "step" });
+  assert.equal(summary.work?.progress?.eta_s, undefined);
+
+  // Empty disconnect sentinel falls back to the job store snapshot cleanly.
+  const afterDisconnect = summarizePerson(gordon, {
+    jobs: new Map([[runningJob.id, runningJob]]),
+    liveWork: new Map([["gordon", runningJob]]),
+    jobProgress: (job) => job.progress,
+    progress: { "j-realign": {} },
+  });
+  assert.deepEqual(afterDisconnect.work?.progress, {
+    stage: "align",
+    fraction: 0.5,
+    fraction_scope: "job",
+    eta_s: 600,
+  });
+});
+
+test("a person with both a running job and an unresolved failed job keeps attention and respects dismissal/retry", () => {
+  const gordon: Person = {
+    id: "gordon",
+    name: "Gordon",
+    files: [
+      makeFile({
+        id: "f1",
+        name: "gordon.bam",
+        tag: "BAM",
+        path: "/fixture/gordon.bam",
+        readiness: { coordinate_sorted: true },
+      }),
+    ],
+  };
+  const runningJob = makeJob({
+    id: "j-run",
+    op: "info/coverage-sample",
+    status: "running",
+    created: "2026-01-01T02:00:00Z",
+    inputs: { paths: ["/fixture/gordon.bam"] },
+  });
+  const failedJob = makeJob({
+    id: "j-fail",
+    op: "vcf/snp",
+    status: "failed",
+    created: "2026-01-01T01:00:00Z",
+    inputs: { paths: ["/fixture/gordon.bam"] },
+  });
+
+  const allJobs = [runningJob, failedJob];
+  const rail = activeWork(allJobs, [gordon], gordon.files);
+  const summary = summarizePerson(gordon, {
+    jobs: new Map(allJobs.map((job) => [job.id, job])),
+    liveWork: rail.activeByPerson,
+    attentionWork: rail.attentionByPerson,
+    activePaths: rail.activePaths,
+    jobProgress: (job) => job.progress,
+    progress: {},
+  });
+  assert.equal(summary.running, true);
+  assert.equal(summary.work?.id, "j-run");
+  assert.equal(summary.failedJob, true);
+  assert.equal(summary.attentionJob?.id, "j-fail");
+  assert.equal(summary.needsAttention, true);
+  assert.deepEqual(
+    filterPersonSummaries([summary], "attention", "").map(({ person }) => person.id),
+    ["gordon"]
+  );
+  assert.deepEqual(
+    filterPersonSummaries([summary], "running", "").map(({ person }) => person.id),
+    ["gordon"]
+  );
+
+  // Dismissing the failed job clears attention while keeping running progress.
+  const dismissedRail = activeWork(allJobs, [gordon], gordon.files, new Set(["j-fail"]));
+  const afterDismiss = summarizePerson(gordon, {
+    jobs: new Map(allJobs.map((job) => [job.id, job])),
+    liveWork: dismissedRail.activeByPerson,
+    attentionWork: dismissedRail.attentionByPerson,
+    activePaths: dismissedRail.activePaths,
+    jobProgress: (job) => job.progress,
+    progress: {},
+  });
+  assert.equal(afterDismiss.running, true);
+  assert.equal(afterDismiss.failedJob, false);
+  assert.equal(afterDismiss.attentionJob, undefined);
+  assert.equal(afterDismiss.needsAttention, false);
+
+  // Retrying the failed job also clears attention.
+  const retryJob = makeJob({
+    id: "j-retry",
+    op: "vcf/snp",
+    status: "queued",
+    created: "2026-01-01T03:00:00Z",
+    rerun_of: "j-fail",
+    inputs: { paths: ["/fixture/gordon.bam"] },
+  });
+  const retriedJobs = [...allJobs, retryJob];
+  const retriedRail = activeWork(retriedJobs, [gordon], gordon.files);
+  const afterRetry = summarizePerson(gordon, {
+    jobs: new Map(retriedJobs.map((job) => [job.id, job])),
+    liveWork: retriedRail.activeByPerson,
+    attentionWork: retriedRail.attentionByPerson,
+    activePaths: retriedRail.activePaths,
+    jobProgress: (job) => job.progress,
+    progress: {},
+  });
+  assert.equal(afterRetry.running, true);
+  assert.equal(afterRetry.failedJob, false);
+  assert.equal(afterRetry.attentionJob, undefined);
+  assert.equal(afterRetry.needsAttention, false);
+});
+
+test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassigned inputs by path", () => {
+  const coverageJob = makeJob({
+    id: "j-cov",
+    op: "info/coverage-sample",
+    status: "running",
+    inputs: { paths: ["/fixture/gordon.bam"] },
+  });
+  const indexUnassignedJob = makeJob({
+    id: "j-idx",
+    op: "bam/index",
+    status: "queued",
+    inputs: { paths: ["C:\\Data\\incoming.bam"] },
+  });
+  const finishedJob = makeJob({
+    id: "j-done",
+    op: "info/coverage-sample",
+    status: "succeeded",
+    inputs: { paths: ["/fixture/idle.cram"] },
+  });
+  const probeJob = makeJob({
+    id: "j-probe",
+    op: "deps/list",
+    status: "running",
+    inputs: { paths: ["/fixture/idle.cram"] },
+  });
+  const jobs = new Map([coverageJob, indexUnassignedJob, finishedJob, probeJob].map((job) => [job.id, job]));
+
+  const gordonBam = makeFile({ id: "f-bam", name: "gordon.bam", tag: "BAM", path: "/fixture/gordon.bam" });
+  const idleCram = makeFile({ id: "f-idle", name: "idle.cram", tag: "CRAM", path: "/fixture/idle.cram" });
+  const unassignedBam = makeFile({
+    id: "u-bam",
+    name: "incoming.bam",
+    tag: "BAM",
+    location: "c:/data/incoming.bam",
+  });
+
+  assert.equal(fileIsRunning(gordonBam, jobs), true);
+  assert.equal(fileIsRunning(idleCram, jobs), false);
+  assert.equal(fileIsRunning(unassignedBam, jobs), true);
+  assert.deepEqual(
+    filterLibraryFiles([gordonBam, idleCram], "running", "", jobs).map(({ id }) => id),
+    ["f-bam"]
+  );
+  assert.deepEqual(
+    filterLibraryFiles([unassignedBam, idleCram], "running", "", jobs, "Not assigned").map(({ id }) => id),
+    ["u-bam"]
   );
 });
