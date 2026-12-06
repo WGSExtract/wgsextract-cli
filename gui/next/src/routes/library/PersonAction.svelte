@@ -15,6 +15,7 @@
     work,
     canEdit,
     review,
+    showWork = true,
     showDna = true,
     quickFix,
   }: {
@@ -24,6 +25,7 @@
     work?: Job;
     canEdit: boolean;
     review: (files: GenomeFile[]) => void;
+    showWork?: boolean;
     showDna?: boolean;
     quickFix?: QuickFix;
   } = $props();
@@ -35,7 +37,7 @@
   );
 </script>
 
-{#if work}
+{#if showWork && work}
   <JobProgress job={work} person={person.name} />
 {/if}
 {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
