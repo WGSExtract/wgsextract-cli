@@ -358,3 +358,30 @@ test("#2198: mergeProposalDrafts matches by stable file identity when collision-
   assert.equal(merged[1].dismissed, false);
   assert.equal(merged[1].selected, true);
 });
+
+test("#2198: an explicit New person choice survives a refresh even when the proposal matched an existing person", () => {
+  const result: ScanResult = {
+    root: "root-1",
+    path: "",
+    folder_name: "family",
+    file_count: 1,
+    truncated: false,
+    proposals: [
+      {
+        key: "bob",
+        kind: "genome",
+        name: "Bob",
+        folder: "family/Bob",
+        existing_person_id: "p-bob",
+        files: [makeFile({ path: "Bob/b.vcf", name: "b.vcf", kind: "VCF" })],
+      },
+    ],
+  };
+  const drafts = buildProposalDrafts(result, existingPeople);
+  assert.equal(drafts[0].personId, "p-bob");
+  drafts[0].personId = "";
+  drafts[0].name = "Bobby";
+  const merged = mergeProposalDrafts(drafts, result, existingPeople);
+  assert.equal(merged[0].personId, "");
+  assert.equal(merged[0].name, "Bobby");
+});

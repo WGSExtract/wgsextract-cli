@@ -265,11 +265,13 @@ function mergeProposalDraft(
     proposal.existing_person_id && personIds.has(proposal.existing_person_id) ? proposal.existing_person_id : "";
   const prevPersonId = prev?.personId && personIds.has(prev.personId) ? prev.personId : "";
   const userChangedPerson = prev !== undefined && prev.personId !== (prev.proposal.existing_person_id ?? "");
+  // An explicit "New person" choice (empty id) must survive refreshes.
+  const changedPersonId = prev?.personId === "" ? "" : prevPersonId || matchedId;
   const draft: ProposalDraft = {
     proposal,
     selected: false,
     dismissed: prev?.dismissed ?? false,
-    personId: userChangedPerson ? prevPersonId || matchedId : matchedId || prevPersonId,
+    personId: userChangedPerson ? changedPersonId : matchedId || prevPersonId,
     name: prev ? prev.name : proposal.name,
     importedKeys: prev ? prev.importedKeys.filter((key) => fileKeys.has(key)) : [],
   };
