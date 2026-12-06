@@ -1,14 +1,33 @@
 import { getContext, setContext } from "svelte";
 import { isTauriRuntime } from "../../app/web/src/client/platform.ts";
-import type { Network } from "./settings/api.ts";
+import type { DesktopSettings, Network } from "./settings/api.ts";
 
 export const desktopWebview = () => isTauriRuntime();
 
 const locationKey = Symbol("desktop location");
-type DesktopLocation = { remote: () => boolean; installed: boolean; network?: () => Network | undefined };
+type DesktopLocation = {
+  remote: () => boolean;
+  installed: boolean;
+  network?: () => Network | undefined;
+  patchSettings?: (patch: Partial<DesktopSettings>) => void;
+  hasJobs?: () => boolean;
+};
 
-export function setDesktopLocation(location: DesktopLocation) {
-  setContext(locationKey, location);
+type DesktopLocationInput = {
+  installed: boolean;
+  settings: () => DesktopSettings | undefined;
+  patchSettings?: (patch: Partial<DesktopSettings>) => void;
+  jobs?: { readonly hasActive: boolean };
+};
+
+export function setDesktopLocation({ installed, settings, patchSettings, jobs }: DesktopLocationInput) {
+  setContext<DesktopLocation>(locationKey, {
+    installed,
+    remote: () => settings()?.remote === true,
+    network: () => settings()?.network,
+    patchSettings,
+    hasJobs: jobs ? () => jobs.hasActive : undefined,
+  });
 }
 
 export function desktopLocation() {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { LooseRecord } from "../../../../shared/types.js";
 import { HttpError } from "../errors.js";
-import { startJob, type JobServerAddress } from "../job-server-client.js";
+import { startJob, type JobServerAddress, type StartJobResult } from "../job-server-client.js";
 
 const resources = new Set(["gene-map", "dbsnp", "cytobands", "microarray-targets", "aadr", "ybrowse", "test-genome", "vep"]);
 const vepChoices = new Set(["species", "assembly", "vep_version", "engine"]);
@@ -16,6 +16,8 @@ export async function referenceResourceAction(
     server: JobServerAddress,
     body: LooseRecord,
     query: (op: string, params: LooseRecord) => Promise<LooseRecord>,
+    submit: (op: string, params: LooseRecord) => Promise<StartJobResult> = (op, params) =>
+        startJob(server, server.clientJobIDs ? randomUUID() : null, op, params),
 ) {
     const { resource, action, expected, confirmed, options } = body;
     const choices = object(options);
@@ -68,7 +70,7 @@ export async function referenceResourceAction(
     }
     if (expected !== location) throw new HttpError(409, "The configured location changed. Refresh and try again.");
     if (action === "remove" && resource !== "vep") params.delete = true;
-    const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, operation, { ...params, network: "off" });
+    const started = await submit(operation, { ...params, network: "off" });
     if (started.kind === "blocked") throw new HttpError(409, started.reason);
     if (started.kind !== "accepted") throw new HttpError(503, started.reason);
     return { job: { id: started.job.id } };
