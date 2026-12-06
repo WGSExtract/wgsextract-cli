@@ -1,0 +1,31 @@
+import { desktop, type DesktopSettings } from "./api.ts";
+import { settingsText as t } from "./strings.ts";
+
+export type AllowedRootsPatch = Pick<DesktopSettings, "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired">;
+
+export type AllowedRootsTarget = Pick<DesktopSettings, "path" | "target" | "allowedRoots" | "workspaceRevision">;
+
+export function updateAllowedRoots(
+  target: AllowedRootsTarget,
+  change: { action: "add" | "remove"; folder: string } | { action: "apply" },
+  signal?: AbortSignal
+): Promise<AllowedRootsPatch> {
+  return desktop<AllowedRootsPatch>(
+    "next/settings/allowed-roots",
+    {
+      ...change,
+      path: target.path,
+      target: target.target,
+      ...(change.action === "apply" ? {} : { expected: target.allowedRoots }),
+    },
+    signal,
+    target.workspaceRevision
+  );
+}
+
+export function allowedRootsError(cause: unknown): string {
+  const code = cause instanceof Error ? cause.message : "";
+  if (code === "invalidAllowedRoot") return t.invalidRoot;
+  if (code === "allowedRootsChanged") return t.rootsChanged;
+  return t.rootError;
+}

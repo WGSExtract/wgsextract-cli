@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
-  import { desktop, pickFolder, type DesktopSettings } from "./api.ts";
+  import { allowedRootsError, updateAllowedRoots } from "./allowed-roots.ts";
+  import { pickFolder, type DesktopSettings } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   let {
     settings,
@@ -13,11 +14,15 @@
   } = $props();
   let pending = $state<{ action: "add" | "remove"; folder: string }>();
   let busy = $state(false);
+  let applied = $state(false);
+  let stillBusy = $state(false);
   let error = $state("");
 
   async function pick() {
     busy = true;
     error = "";
+    applied = false;
+    stillBusy = false;
     try {
       const folder = await pickFolder(t.addRoot, settings.workspace);
       if (folder) pending = { action: "add", folder };
@@ -32,25 +37,33 @@
     if (!pending || busy || disabled) return;
     busy = true;
     error = "";
+    applied = false;
+    stillBusy = false;
     try {
-      changed(
-        await desktop<Pick<DesktopSettings, "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired">>(
-          "next/settings/allowed-roots",
-          {
-            ...pending,
-            path: settings.path,
-            target: settings.target,
-            expected: settings.allowedRoots,
-          },
-          undefined,
-          settings.workspaceRevision
-        )
-      );
+      const updated = await updateAllowedRoots(settings, pending);
+      changed(updated);
       pending = undefined;
+      applied = !updated.rootsRestartRequired;
     } catch (cause) {
-      const code = cause instanceof Error ? cause.message : "";
-      error =
-        code === "invalidAllowedRoot" ? t.invalidRoot : code === "allowedRootsChanged" ? t.rootsChanged : t.rootError;
+      error = allowedRootsError(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function applyPending() {
+    if (busy || disabled) return;
+    busy = true;
+    error = "";
+    applied = false;
+    stillBusy = false;
+    try {
+      const updated = await updateAllowedRoots(settings, { action: "apply" });
+      changed(updated);
+      applied = !updated.rootsRestartRequired;
+      stillBusy = Boolean(updated.rootsRestartRequired);
+    } catch (cause) {
+      error = allowedRootsError(cause);
     } finally {
       busy = false;
     }
@@ -76,6 +89,8 @@
                 aria-label={t.removeRootLabel(label)}
                 onclick={() => {
                   error = "";
+                  applied = false;
+                  stillBusy = false;
                   pending = { action: "remove", folder };
                 }}
               >
@@ -118,7 +133,16 @@
         </div>
       </div>
     {/if}
-    {#if settings.rootsRestartRequired}<p role="status">{t.restartRoots}</p>{/if}
+    {#if settings.rootsRestartRequired}
+      <p role="status">{stillBusy ? t.applyRootsBusy : t.restartRoots}</p>
+      {#if !settings.remote}
+        <button type="button" class="utility-button" disabled={busy || disabled || !!pending} onclick={applyPending}>
+          {t.applyRootsNow}
+        </button>
+      {/if}
+    {:else if applied}
+      <p role="status">{t.rootsApplied}</p>
+    {/if}
     {#if error}<p role="alert">{error}</p>{/if}
   </div>
 </div>

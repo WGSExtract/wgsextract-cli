@@ -1,0 +1,270 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const workspace = "/fixture/workspace";
+const config = `${workspace}/config.toml`;
+
+function settingsPayload(overrides = {}) {
+  return {
+    workspace,
+    bundleWorkspace: "/fixture/app",
+    path: config,
+    target: config,
+    workspaceRevision: "rev-2197",
+    allowedRoots: [],
+    allowedRootLabels: [],
+    rootsRestartRequired: false,
+    values: { keep_awake: false },
+    ui: "next",
+    remote: false,
+    network: { mode: "off", consent: "accepted", allowUpdateChecks: false },
+    ...overrides,
+  };
+}
+
+async function desktopPage(t, settings) {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route("**/api/manifest*", (route) => route.fulfill({ json: { localizationCode: "en" } }));
+  await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: settings() }));
+  return { page, url };
+}
+
+test(
+  "#2197: AddFilePicker allows a new folder inline and reloads immediately when idle",
+  { timeout: 45_000 },
+  async (t) => {
+    const newFolder = "/fixture/new-genomes";
+    let roots = [];
+    const rootCalls = [];
+    const { page, url } = await desktopPage(t, () =>
+      settingsPayload({ allowedRoots: roots, allowedRootLabels: roots })
+    );
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({ json: { people: [], unassigned: [], unlisted: [], version: "v1", truncated: false } })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/v1/browse*", (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get("root") === "new-root") {
+        return route.fulfill({
+          json: {
+            entries: [{ root: "new-root", path: "sample.bam", name: "sample.bam", kind: "BAM", file_version: "f1" }],
+            truncated: false,
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          entries: roots.includes(newFolder)
+            ? [{ root: "new-root", path: "", name: "new-genomes", kind: "directory" }]
+            : [],
+          truncated: false,
+        },
+      });
+    });
+    await page.route("**/api/path/pick", (route) => {
+      assert.equal(route.request().postDataJSON().kind, "directory");
+      return route.fulfill({ json: { cancelled: false, path: newFolder } });
+    });
+    await page.route("**/api/next/settings/allowed-roots", (route) => {
+      const body = route.request().postDataJSON();
+      assert.equal(route.request().headers()["x-wgse-workspace-revision"], "rev-2197");
+      rootCalls.push(body);
+      roots = [body.folder];
+      return route.fulfill({
+        json: { allowedRoots: roots, allowedRootLabels: roots, rootsRestartRequired: false },
+      });
+    });
+
+    await page.goto(`${url}/next/#add`);
+    await page.getByRole("button", { name: "Choose files" }).click();
+    await page.getByRole("button", { name: "Allow another folder…" }).click();
+    const confirm = page.getByRole("group", { name: "Allow access to this folder?" });
+    await confirm.getByText(newFolder, { exact: true }).waitFor();
+    await confirm.getByRole("button", { name: "Allow folder", exact: true }).click();
+    await page.getByRole("button", { name: "new-genomes", exact: true }).click();
+    await page.getByRole("button", { name: /sample\.bam/ }).waitFor();
+    assert.deepEqual(rootCalls, [{ action: "add", folder: newFolder, path: config, target: config, expected: [] }]);
+  }
+);
+
+test("#2197: AddFilePicker shows a defer-until-idle notice when a job is active", { timeout: 45_000 }, async (t) => {
+  const newFolder = "/fixture/busy-genomes";
+  let browseCount = 0;
+  const { page, url } = await desktopPage(t, () => settingsPayload());
+  await page.route("**/v1/library*", (route) =>
+    route.fulfill({ json: { people: [], unassigned: [], unlisted: [], version: "v1", truncated: false } })
+  );
+  await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+  await page.route("**/v1/browse*", (route) => {
+    browseCount += 1;
+    return route.fulfill({ json: { entries: [], truncated: false } });
+  });
+  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: newFolder } }));
+  await page.route("**/api/next/settings/allowed-roots", (route) =>
+    route.fulfill({
+      json: { allowedRoots: [newFolder], allowedRootLabels: [newFolder], rootsRestartRequired: true },
+    })
+  );
+
+  await page.goto(`${url}/next/#add`);
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await page.getByRole("button", { name: "Allow another folder…" }).click();
+  await page.getByRole("button", { name: "Allow folder", exact: true }).click();
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Folder saved. It will appear here once running jobs finish" })
+    .waitFor();
+  assert.equal(browseCount, 1);
+});
+
+test("#2197: PathPicker allows a new folder inline without leaving the tool form", { timeout: 45_000 }, async (t) => {
+  const extraFolder = "/fixture/extra-samples";
+  let roots = ["/fixture/existing"];
+  let pickCancelled = true;
+  const { page, url } = await desktopPage(t, () => settingsPayload({ allowedRoots: roots, allowedRootLabels: roots }));
+  await page.route("**/v1/library*", (route) =>
+    route.fulfill({ json: { people: [], unassigned: [], unlisted: [], version: "v1", truncated: false } })
+  );
+  await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+  await page.route("**/v1/system", (route) => route.fulfill({ json: {} }));
+  await page.route("**/v1/ops", (route) =>
+    route.fulfill({ json: { ops: [{ op: "analyze/batch-gen", kind: "job" }] } })
+  );
+  await page.route("**/v1/ops/analyze/batch-gen", (route) =>
+    route.fulfill({
+      json: {
+        op: "analyze/batch-gen",
+        params: {
+          properties: {
+            directory: {
+              type: "string",
+              format: "path",
+              "x-ui-label": "Sample folder",
+              "x-ui-path-kind": "directory",
+            },
+          },
+          required: ["directory"],
+        },
+      },
+    })
+  );
+  await page.route("**/v1/browse?*", (route) => {
+    const root = new URL(route.request().url()).searchParams.get("root");
+    if (root === "extra") {
+      return route.fulfill({ json: { folder: extraFolder, entries: [], truncated: false } });
+    }
+    const entries = [
+      { root: "existing", path: "", name: "existing", kind: "directory", absolute: "/fixture/existing" },
+      ...(roots.includes(extraFolder)
+        ? [{ root: "extra", path: "", name: "extra-samples", kind: "directory", absolute: extraFolder }]
+        : []),
+    ];
+    return route.fulfill({ json: { entries, truncated: false } });
+  });
+  await page.route("**/api/path/pick", (route) =>
+    route.fulfill({ json: pickCancelled ? { cancelled: true } : { cancelled: false, path: extraFolder } })
+  );
+  await page.route("**/api/next/settings/allowed-roots", (route) => {
+    const body = route.request().postDataJSON();
+    roots = [...roots, body.folder];
+    return route.fulfill({
+      json: { allowedRoots: roots, allowedRootLabels: roots, rootsRestartRequired: false },
+    });
+  });
+
+  await page.goto(`${url}/next/#tools/batch-file`);
+  await page.getByRole("button", { name: "Browse for Sample folder", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "existing", exact: true }).waitFor();
+
+  // Cancelled native picker leaves no alert or confirmation.
+  const cancelledPick = page.waitForResponse((response) => response.url().endsWith("/api/path/pick"));
+  await dialog.getByRole("button", { name: "Allow another folder…" }).click();
+  await cancelledPick;
+  assert.equal(await dialog.getByRole("alert").count(), 0);
+  assert.equal(await dialog.getByRole("group", { name: "Allow access to this folder?" }).count(), 0);
+
+  // Confirming a picked folder reloads the picker immediately so it can be selected in place.
+  pickCancelled = false;
+  await dialog.getByRole("button", { name: "Allow another folder…" }).click();
+  const confirm = dialog.getByRole("group", { name: "Allow access to this folder?" });
+  await confirm.getByText(extraFolder, { exact: true }).waitFor();
+  await confirm.getByRole("button", { name: "Allow folder", exact: true }).click();
+  await dialog.getByRole("button", { name: "extra-samples", exact: true }).click();
+  await dialog.getByRole("button", { name: "Use this folder", exact: true }).click();
+  assert.equal(await page.getByRole("textbox", { name: "Sample folder", exact: true }).inputValue(), extraFolder);
+});
+
+test(
+  "#2197: Settings AllowedRoots updates live when idle and offers Apply now when deferred",
+  { timeout: 45_000 },
+  async (t) => {
+    const firstFolder = "/fixture/live-folder";
+    const secondFolder = "/fixture/deferred-folder";
+    let roots = [];
+    let jobRunning = false;
+    let picked = firstFolder;
+    const { page, url } = await desktopPage(t, () =>
+      settingsPayload({ allowedRoots: roots, allowedRootLabels: roots })
+    );
+    await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: picked } }));
+    await page.route("**/api/next/settings/allowed-roots", (route) => {
+      const body = route.request().postDataJSON();
+      if (body.action === "add") roots = [...roots, body.folder];
+      return route.fulfill({
+        json: { allowedRoots: roots, allowedRootLabels: roots, rootsRestartRequired: jobRunning },
+      });
+    });
+
+    await page.goto(`${url}/next/#settings`);
+    await page.getByRole("button", { name: "Add a folder…" }).click();
+    await page.getByRole("button", { name: "Allow folder", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Apply now" }).count(), 0);
+
+    // Now simulate an active job: adding defers and offers Apply now.
+    jobRunning = true;
+    picked = secondFolder;
+    await page.getByRole("button", { name: "Add a folder…" }).click();
+    await page.getByRole("button", { name: "Allow folder", exact: true }).click();
+    await page
+      .getByRole("status")
+      .filter({ hasText: "Folder changes are saved and will apply once running jobs finish" })
+      .waitFor();
+    const apply = page.getByRole("button", { name: "Apply now", exact: true });
+    await apply.click();
+    await page.getByRole("status").filter({ hasText: "A job is still running." }).waitFor();
+
+    // Once idle, Apply now succeeds and clears the deferred prompt.
+    jobRunning = false;
+    await apply.click();
+    await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).waitFor();
+    assert.equal(await apply.count(), 0);
+  }
+);
+
+test("#2197: remote sessions do not expose folder-permission controls", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await desktopPage(t, () =>
+    settingsPayload({
+      remote: true,
+      allowedRoots: ["/fixture/existing"],
+      allowedRootLabels: ["/fixture/existing"],
+      rootsRestartRequired: true,
+    })
+  );
+  await page.goto(`${url}/next/#settings`);
+  await page.getByText("/fixture/existing", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Add a folder…" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Remove" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Apply now" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Allow another folder…" }).count(), 0);
+});
