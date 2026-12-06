@@ -5,6 +5,7 @@ import { activeWork } from "../src/jobs/rail.ts";
 import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
 import {
   fileIsRunning,
+  filterLibraryFileGroups,
   filterLibraryFiles,
   filterPersonSummaries,
   summarizeBuilds,
@@ -357,5 +358,170 @@ test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassi
   assert.deepEqual(
     filterLibraryFiles([unassignedBam, idleCram], "running", "", jobs, "Not assigned").map(({ id }) => id),
     ["u-bam"]
+  );
+});
+
+test("filterLibraryFileGroups keeps attention and running job groups eligible in All files while applying search", () => {
+  const alex: Person = {
+    id: "alex",
+    name: "Alex Moreno",
+    files: [
+      makeFile({
+        id: "alex-bam",
+        name: "alex.bam",
+        tag: "BAM",
+        build: "GRCh38",
+        path: "/fixture/alex.bam",
+        readiness: { coordinate_sorted: true },
+      }),
+      makeFile({
+        id: "alex-vcf",
+        name: "alex_idle.vcf.gz",
+        tag: "VCF",
+        build: "GRCh37",
+        path: "/fixture/alex_idle.vcf.gz",
+      }),
+    ],
+  };
+  const ada: Person = {
+    id: "ada",
+    name: "Ada Lovelace",
+    files: [
+      makeFile({
+        id: "ada-bam",
+        name: "ada.bam",
+        tag: "BAM",
+        build: "GRCh38",
+        path: "/fixture/ada.bam",
+        readiness: { coordinate_sorted: true },
+      }),
+    ],
+  };
+  const sam: Person = {
+    id: "sam",
+    name: "Sam Chen",
+    files: [
+      makeFile({
+        id: "sam-bam",
+        name: "sam.bam",
+        tag: "BAM",
+        build: "GRCh38",
+        path: "/fixture/sam.bam",
+        readiness: { coordinate_sorted: true },
+      }),
+    ],
+  };
+
+  const failedJob = makeJob({
+    id: "j-alex-fail",
+    op: "vcf/snp",
+    status: "failed",
+    inputs: { paths: ["/fixture/alex.bam"] },
+  });
+  const runningByPath = makeJob({
+    id: "j-ada-cov",
+    op: "info/coverage-sample",
+    status: "running",
+    inputs: { paths: ["/fixture/ada.bam"] },
+  });
+  const runningByPerson = makeJob({
+    id: "j-sam-person",
+    op: "align",
+    status: "queued",
+  });
+
+  const allJobs = [failedJob, runningByPath, runningByPerson];
+  const jobs = new Map(allJobs.map((job) => [job.id, job]));
+  const people = [alex, ada, sam];
+  const inventory = people.flatMap((person) => person.files);
+  const rail = activeWork(allJobs, people, inventory);
+
+  const summarize = (dismissed?: ReadonlySet<string>) => {
+    const activeRail = dismissed ? activeWork(allJobs, people, inventory, dismissed) : rail;
+    const personWork = new Map(activeRail.activeByPerson);
+    personWork.set("sam", runningByPerson);
+    return people.map((person) =>
+      summarizePerson(person, {
+        jobs,
+        liveWork: personWork,
+        attentionWork: activeRail.attentionByPerson,
+        activePaths: activeRail.activePaths,
+        jobProgress: (job) => job.progress,
+        progress: {},
+      })
+    );
+  };
+
+  const summaries = summarize();
+
+  // Needs attention keeps Alex (ready files, unresolved failed job) and exposes the attentionJob.
+  const attentionAll = filterLibraryFileGroups(summaries, "attention", "", jobs, rail.activePaths);
+  assert.deepEqual(
+    attentionAll.map(({ summary, files }) => ({
+      id: summary.person.id,
+      job: summary.attentionJob?.id,
+      files: files.map(({ id }) => id),
+    })),
+    [{ id: "alex", job: "j-alex-fail", files: [] }]
+  );
+
+  // Search query still filters attention groups by person, input file, or job op, and rejects mismatches.
+  assert.deepEqual(
+    filterLibraryFileGroups(summaries, "attention", "alex", jobs, rail.activePaths).map(
+      ({ summary }) => summary.person.id
+    ),
+    ["alex"]
+  );
+  assert.deepEqual(
+    filterLibraryFileGroups(summaries, "attention", "vcf/snp", jobs, rail.activePaths).map(
+      ({ summary }) => summary.person.id
+    ),
+    ["alex"]
+  );
+  assert.deepEqual(
+    filterLibraryFileGroups(summaries, "attention", "ada", jobs, rail.activePaths).map(
+      ({ summary }) => summary.person.id
+    ),
+    []
+  );
+  assert.deepEqual(
+    filterLibraryFileGroups(summaries, "attention", "alex_idle", jobs, rail.activePaths).map(
+      ({ summary }) => summary.person.id
+    ),
+    []
+  );
+
+  // Dismissing the failed job removes Alex from Needs attention in All files.
+  assert.deepEqual(
+    filterLibraryFileGroups(summarize(new Set(["j-alex-fail"])), "attention", "", jobs, rail.activePaths),
+    []
+  );
+
+  // Running keeps both Ada (active by input path, with her running file row) and Sam (active by person, with no file match).
+  const runningAll = filterLibraryFileGroups(summaries, "running", "", jobs, rail.activePaths);
+  assert.deepEqual(
+    runningAll.map(({ summary, files }) => ({
+      id: summary.person.id,
+      job: summary.work?.id,
+      files: files.map(({ id }) => id),
+    })),
+    [
+      { id: "ada", job: "j-ada-cov", files: ["ada-bam"] },
+      { id: "sam", job: "j-sam-person", files: [] },
+    ]
+  );
+
+  // Running search matches person-scoped active jobs and excludes non-matching people.
+  assert.deepEqual(
+    filterLibraryFileGroups(summaries, "running", "sam", jobs, rail.activePaths).map(
+      ({ summary }) => summary.person.id
+    ),
+    ["sam"]
+  );
+  assert.deepEqual(
+    filterLibraryFileGroups(summaries, "running", "alex", jobs, rail.activePaths).map(
+      ({ summary }) => summary.person.id
+    ),
+    []
   );
 });

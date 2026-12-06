@@ -4083,7 +4083,19 @@ test(
     assert.equal(await library.locator("tbody tr").count(), 1);
     await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
 
+    // Needs attention in All files keeps Gordon's group and failed-job link, and still applies search.
+    await page.getByText("All files", { exact: true }).click();
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
+    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    const filterInput = page.getByRole("searchbox", { name: "Filter people or files", exact: true });
+    await filterInput.fill("Ada");
+    await page.getByText("No people or files match this filter.", { exact: true }).waitFor();
+    await filterInput.fill("Gordon");
+    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await filterInput.fill("");
+
     // Running filter in All files keeps ready inputs (coverage) and unassigned running inputs.
+    await page.getByText("People", { exact: true }).click();
     await statusSelect.selectOption("running");
     assert.equal(await library.locator("tbody tr").count(), 2);
     await page.getByText("All files", { exact: true }).click();

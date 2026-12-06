@@ -14,6 +14,7 @@
   import { assignHref, fileIssue, listedFileGroups, personHref } from "./routes/library/model.ts";
   import {
     fileIsRunning,
+    filterLibraryFileGroups,
     filterLibraryFiles,
     filterPersonSummaries,
     resolveJobProgress,
@@ -89,18 +90,9 @@
   const visibleUnassigned = $derived(
     filterLibraryFiles(unassigned, filter, query, jobs, text.unassigned, runningPaths)
   );
-  const visibleFileGroups = $derived.by(() => {
-    if (activeView !== "files") return [];
-    return summaries.flatMap((summary) => {
-      const ownerText = [summary.person.name, summary.person.relationship, summary.person.note]
-        .filter(Boolean)
-        .join(" ");
-      const matching = filterLibraryFiles(summary.person.files, filter, query, jobs, ownerText, runningPaths);
-      const keepEmptyPerson = !query.trim() && filter === "all" && summary.person.files.length === 0;
-      if (!matching.length && !keepEmptyPerson) return [];
-      return [{ summary, files: matching }];
-    });
-  });
+  const visibleFileGroups = $derived(
+    activeView === "files" ? filterLibraryFileGroups(summaries, filter, query, jobs, runningPaths) : []
+  );
   const firstAssignable = $derived(visibleUnassigned.find((file) => file.selection));
   const filtering = $derived(filter !== "all" || query.trim().length > 0);
   const hasVisibleResults = $derived(

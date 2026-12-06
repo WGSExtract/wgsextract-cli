@@ -1,5 +1,6 @@
 import { validDepth } from "../../coverage/model.ts";
 import { active, type Job, type Progress } from "../../jobs/api.ts";
+import { jobTitle } from "../../jobs/details.ts";
 import { activeInputPaths } from "../../jobs/rail.ts";
 import { pathKey } from "../../jobs/subjects.ts";
 import type { GenomeFile, JobUpdate, Person } from "../../library.ts";
@@ -186,6 +187,36 @@ function personStatus(options: {
   return { tone: "ready", label: text.ready };
 }
 
+function ownerSearchText(person: Person) {
+  return [person.name, person.relationship, person.note].filter(Boolean).join(" ");
+}
+
+function fileSearchTokens(file: GenomeFile) {
+  return [
+    file.name,
+    file.tag,
+    canonicalFileKind(file.tag) === "MICROARRAY" ? "microarray kit" : "",
+    buildName(file.build) ?? "",
+    file.build ?? "",
+    file.ref ?? "",
+    file.kit ?? "",
+    file.caller ?? "",
+    sourceFolder(file),
+  ];
+}
+
+function jobSearchTokens(person: Person, job: Job) {
+  const inputPaths = job.inputs?.paths ?? [];
+  const inputKeys = new Set(inputPaths.map(pathKey));
+  const inputFiles = inputKeys.size
+    ? person.files.filter((file) => {
+        const filePath = file.path ?? file.location;
+        return Boolean(filePath && inputKeys.has(pathKey(filePath)));
+      })
+    : [];
+  return [jobTitle(job, person.name), ...inputPaths, ...inputFiles.flatMap(fileSearchTokens)];
+}
+
 export function summarizePerson(person: Person, context: PersonSummaryContext): PersonSummary {
   const fileSummary = summarizeFileTypes(person.files);
   const builds = summarizeBuilds(person.files);
@@ -214,15 +245,10 @@ export function summarizePerson(person: Person, context: PersonSummaryContext): 
     ...builds,
     coverage,
     statusLabel,
-    ...person.files.flatMap((file) => [
-      file.name,
-      file.tag,
-      file.build ?? "",
-      file.ref ?? "",
-      file.kit ?? "",
-      file.caller ?? "",
-      sourceFolder(file),
-    ]),
+    failedJob ? message("next.library.summary.jobAttention") : "",
+    ...(work ? jobSearchTokens(person, work) : []),
+    ...(attentionJob ? jobSearchTokens(person, attentionJob) : []),
+    ...person.files.flatMap(fileSearchTokens),
   ];
 
   return {
@@ -281,21 +307,42 @@ export function filterLibraryFiles(
   return files.filter((file) => {
     if (filter === "attention" && !fileIssue(file)) return false;
     if (filter === "running" && !fileIsRunning(file, jobs, paths)) return false;
-    const haystack = [
-      ownerText,
-      file.name,
-      file.tag,
-      canonicalFileKind(file.tag) === "MICROARRAY" ? "microarray kit" : "",
-      buildName(file.build) ?? "",
-      file.build ?? "",
-      file.ref ?? "",
-      file.kit ?? "",
-      file.caller ?? "",
-      sourceFolder(file),
-    ]
+    const haystack = [ownerText, ...fileSearchTokens(file)].filter(Boolean).join(" ").toLocaleLowerCase();
+    return matchesQuery(haystack, query);
+  });
+}
+
+export interface LibraryFileGroup {
+  summary: PersonSummary;
+  files: GenomeFile[];
+}
+
+export function filterLibraryFileGroups(
+  summaries: readonly PersonSummary[],
+  filter: LibraryFilter,
+  query: string,
+  jobs: ReadonlyMap<string, Job>,
+  runningPaths?: ReadonlySet<string>
+): LibraryFileGroup[] {
+  const paths = filter === "running" ? (runningPaths ?? activeInputPaths(jobs.values())) : undefined;
+  return summaries.flatMap((summary) => {
+    const ownerText = ownerSearchText(summary.person);
+    const matching = filterLibraryFiles(summary.person.files, filter, query, jobs, ownerText, paths);
+    if (matching.length) return [{ summary, files: matching }];
+    const keepEmptyPerson = !query.trim() && filter === "all" && summary.person.files.length === 0;
+    if (keepEmptyPerson) return [{ summary, files: [] }];
+    const groupJob = filter === "attention" ? summary.attentionJob : filter === "running" ? summary.work : undefined;
+    if (!groupJob) return [];
+    const jobStatus =
+      filter === "attention"
+        ? message("next.library.summary.jobAttention")
+        : groupJob.status === "queued"
+          ? text.queued
+          : text.running;
+    const haystack = [ownerText, jobStatus, ...jobSearchTokens(summary.person, groupJob)]
       .filter(Boolean)
       .join(" ")
       .toLocaleLowerCase();
-    return matchesQuery(haystack, query);
+    return matchesQuery(haystack, query) ? [{ summary, files: [] }] : [];
   });
 }
