@@ -399,6 +399,10 @@ class JobHistoryUsage(TypedDict):
     max_bytes: int
 
 
+class JobHistoryRemoved(TypedDict):
+    removed: list[str]
+
+
 class WorkingCopyView(TypedDict):
     id: str
     source: str
