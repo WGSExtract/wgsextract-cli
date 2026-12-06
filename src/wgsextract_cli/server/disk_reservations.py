@@ -27,6 +27,7 @@ VolumeKey = tuple[str, str | int]
 _INLINE_OUTPUT = frozenset({"reads/index", "bam/to-bam", "bam/to-cram", "vcf/bgzf"})
 _LONG_READ_PLATFORMS = frozenset({"hifi", "pacbio", "clr", "ont", "nanopore"})
 _ALIGNMENT_PLANS = frozenset({"align", "realign"})
+_ALIGNMENT_OPS = frozenset({"reads/align", "reads/realign"})
 
 
 @dataclass(frozen=True)
@@ -316,7 +317,7 @@ def estimate_job_disk(
         return estimate
     destinations = {folder for folder in write_folders if folder}
     unknown_reference = False
-    if op.name in _ALIGNMENT_PLANS:
+    if op.name in _ALIGNMENT_OPS:
         if reference := _explicit_reference(params):
             destinations.add(str(Path(reference).parent))
         else:

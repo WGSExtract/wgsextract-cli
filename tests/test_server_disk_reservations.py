@@ -226,3 +226,29 @@ def test_1997_interrupted_job_recovery_does_not_restore_reservations(
         assert interrupted["status"] == "interrupted"
         _, disk = http.request("GET", "/disks")
         assert disk["disks"][0]["reserved_bytes"] == 0
+
+
+@pytest.mark.parametrize("op_name", ["reads/align", "reads/realign"])
+def test_2181_alignment_fallback_reserves_reference_folder(
+    op_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import disk_reservations
+    from wgsextract_cli.server.operations import find
+
+    def no_individual_plan(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(disk_reservations, "_individual_plans", no_individual_plan)
+    monkeypatch.setattr(disk_reservations, "configured_temp_directory", lambda: None)
+    ref = tmp_path / "ref" / "hs38.fa"
+    ref.parent.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    with_ref = disk_reservations.estimate_job_disk(
+        find(op_name), {"ref": str(ref)}, str(out), [str(out)]
+    )
+    without_ref = disk_reservations.estimate_job_disk(
+        find(op_name), {}, str(out), [str(out)]
+    )
+    assert with_ref.unknown_device is False
+    assert without_ref.unknown_device is True
