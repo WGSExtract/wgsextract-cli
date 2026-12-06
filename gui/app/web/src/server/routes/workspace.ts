@@ -10,7 +10,7 @@ import { withWorkspaceMove, withWorkspaceUse } from "../workspace-activity.js";
 import type { WorkspaceMoveTarget } from "../workspace-move.js";
 import { LinkedMoveFolderError } from "../workspace-move-guard.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
-import { jsonRoute, readBody } from "./json.js";
+import { assertCurrentBundleGeneration, jsonRoute, readBody } from "./json.js";
 
 export async function assertCurrentWorkspace(context: RequestHandlerContext, request?: IncomingMessage) {
     await assertCurrentUsersWorkspace(context.manifest, context.bundleRoot);
@@ -59,6 +59,7 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
                 response,
                 (emit, signal) => withWorkspaceMove(async () => {
                     await assertCurrentWorkspace(context, request);
+                    assertCurrentBundleGeneration(context, request);
                     const remainingSource = await context.moveWorkspace(target, emit, signal);
                     context.workspaceMoveRevision = await workspaceMoveRevision(context.manifest);
                     await emit({ type: "complete", ...(remainingSource ? { remainingSource } : {}) });

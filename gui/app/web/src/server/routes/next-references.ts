@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { LooseRecord } from "../../../../shared/types.js";
 import { HttpError } from "../errors.js";
-import { followJob, getJob, startJob, type JobServerAddress } from "../job-server-client.js";
+import { withJobSubmission } from "../job-admission-gate.js";
+import type { JobServer } from "../job-server.js";
+import { followJob, getJob, startJob } from "../job-server-client.js";
 import { createReferenceFolders, referenceFolders } from "../reference-folders.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
@@ -12,18 +14,24 @@ import { referenceResourceAction } from "./reference-resource-action.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes {
-    async function address() {
+    function requireJobServer() {
         if (context.manifest.id !== "wgs-extract") throw new HttpError(404, "Not found");
-        const server = await context.jobServer?.address();
+        const server = context.jobServer;
         if (!server) throw new HttpError(503, "CLI runtime is unavailable");
         return server;
     }
+    async function address(server = requireJobServer()) {
+        const active = await server.address();
+        if (!active) throw new HttpError(503, "CLI runtime is unavailable");
+        return active;
+    }
     return {
         "/api/next/references": jsonRoute(context, async () => {
-            const server = await address();
-            const status = await referenceJob(server, "ref/status", { inventory_only: true });
+            const jobServer = requireJobServer();
+            const server = await address(jobServer);
+            const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
             const library = referenceLibrary(status);
-            const listing = await referenceJob(server, "ref/library-list", library.available ? { ref: library.path } : { catalog_only: true });
+            const listing = await referenceJob(jobServer, "ref/library-list", library.available ? { ref: library.path } : { catalog_only: true });
             return { status, listing, removalAllowed: library.available && server.referenceRemoval === true,
                 resourceRemovalAllowed: server.destructiveAllowed === true,
                 downloadsAvailable: server.guardedPublicDownload === true, folders: await referenceFolders(context, status) };
@@ -33,18 +41,19 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
                 if (body.confirmed !== true || !Array.isArray(body.expected) || Object.keys(body).length !== 2) {
                     throw new HttpError(400, "Confirm creating the configured reference folders.");
                 }
-                const server = await address();
-                const status = await referenceJob(server, "ref/status", { inventory_only: true });
+                const jobServer = requireJobServer();
+                const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
                 await createReferenceFolders(context, status, body.expected);
                 return { ok: true };
             });
             await withCurrentWorkspace(context, () => route(request, response), request);
         },
         "/api/next/references/examples": jsonRoute(context, async () => {
-            const server = await address();
+            const jobServer = requireJobServer();
+            const server = await address(jobServer);
             const [examples, status] = await Promise.all([
-                referenceJob(server, "example-genome/list"),
-                referenceJob(server, "ref/status", { inventory_only: true }),
+                referenceJob(jobServer, "example-genome/list"),
+                referenceJob(jobServer, "ref/status", { inventory_only: true }),
             ]);
             return { ...examples, testGenome: status.testGenome, downloadsAvailable: server.guardedPublicDownload === true,
                 resourceRemovalAllowed: server.destructiveAllowed === true };
@@ -54,23 +63,36 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
                 if (["ancestry", "resource", "example-tag", "example-all"].some((kind) => body.kind === kind) || body.options) {
                     assertLocalResultRequest(request, "These downloads are only available on this computer.");
                 }
-                const server = await address();
-                if (body.kind !== "ancestry") return reviewReferenceDownload(server, body);
-                const status = await referenceJob(server, "ref/status", { inventory_only: true });
-                const ancestry = status.ancestry;
-                if (!ancestry || typeof ancestry !== "object" || !("file" in ancestry) ||
-                    typeof ancestry.file !== "string" || !("installed" in ancestry) || typeof ancestry.installed !== "boolean") {
-                    throw new HttpError(409, "The CLI did not report the ancestry reference.");
+                const jobServer = requireJobServer();
+                let ancestryInfo: { file: string; installed: boolean } | undefined;
+                if (body.kind === "ancestry") {
+                    const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
+                    const ancestry = status.ancestry;
+                    if (!ancestry || typeof ancestry !== "object" || !("file" in ancestry) ||
+                        typeof ancestry.file !== "string" || !("installed" in ancestry) || typeof ancestry.installed !== "boolean") {
+                        throw new HttpError(409, "The CLI did not report the ancestry reference.");
+                    }
+                    ancestryInfo = { file: ancestry.file, installed: ancestry.installed };
                 }
-                return reviewReferenceDownload(server, body, { file: ancestry.file, installed: ancestry.installed });
+                const run = async () => reviewReferenceDownload(await address(jobServer), body, ancestryInfo);
+                return typeof body.approval === "string" ? withJobSubmission(jobServer, run) : run();
             });
             await withCurrentWorkspace(context, () => route(request, response), request);
         },
         "/api/next/references/resource": async (request, response) => {
             assertLocalResultRequest(request, "Reference operations are only available on this computer.");
             const route = jsonRoute(context, async (body) => {
-                const server = await address();
-                return referenceResourceAction(server, body, (op, parameters) => referenceJob(server, op, parameters));
+                const jobServer = requireJobServer();
+                const server = await address(jobServer);
+                return referenceResourceAction(
+                    server,
+                    body,
+                    (op, parameters) => referenceJob(jobServer, op, parameters),
+                    (op, parameters) => withJobSubmission(jobServer, async () => {
+                        const current = await address(jobServer);
+                        return startJob(current, current.clientJobIDs ? randomUUID() : null, op, parameters);
+                    }),
+                );
             });
             await withCurrentWorkspace(context, () => route(request, response), request);
         },
@@ -81,17 +103,21 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
                 Object.keys(body).some((key) => !["action", "file", "aligner"].includes(key))) {
                 throw new HttpError(400, "Select a local reference to check.");
             }
-            const server = await address();
-            const { genomes, referenceGenomeLibrary } = await referenceJob(server, "ref/status", { inventory_only: true });
+            const jobServer = requireJobServer();
+            const { genomes, referenceGenomeLibrary } = await referenceJob(jobServer, "ref/status", { inventory_only: true });
             if (!Array.isArray(genomes) || !referenceGenomeLibrary || typeof referenceGenomeLibrary !== "object" ||
                 !("path" in referenceGenomeLibrary) || typeof referenceGenomeLibrary.path !== "string" ||
                 !("available" in referenceGenomeLibrary) || referenceGenomeLibrary.available !== true ||
                 file !== path.basename(file) || !genomes.some((entry) => entry?.name === file && entry.indexing !== true)) {
                 throw new HttpError(409, "The reference is unavailable or already being indexed.");
             }
-            const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, `ref/${action}`, {
-                ref: path.join(referenceGenomeLibrary.path, file), network: "off",
-                ...(aligner ? { aligner } : {}),
+            const refPath = path.join(referenceGenomeLibrary.path, file);
+            const started = await withJobSubmission(jobServer, async () => {
+                const server = await address(jobServer);
+                return startJob(server, server.clientJobIDs ? randomUUID() : null, `ref/${action}`, {
+                    ref: refPath, network: "off",
+                    ...(aligner ? { aligner } : {}),
+                });
             });
             if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference check.");
             return { job: { id: started.job.id } };
@@ -101,12 +127,13 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
                 typeof body.library !== "string" || typeof body.expected !== "string" || !/^[a-f0-9]{64}$/.test(body.expected)) {
                 throw new HttpError(400, "Confirm which catalog reference to remove.");
             }
-            const server = await address();
+            const jobServer = requireJobServer();
+            const server = await address(jobServer);
             if (!server.referenceRemoval) throw new HttpError(403, "Reference removal is off on this server.");
-            const status = await referenceJob(server, "ref/status", { inventory_only: true });
+            const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
             const library = referenceLibrary(status);
             if (!library.available || body.library !== library.path) throw new HttpError(409, "The active reference library is unavailable or has changed.");
-            return referenceJob(server, "ref/library-delete", { genome: body.genome, ref: library.path, expected: body.expected });
+            return referenceJob(jobServer, "ref/library-delete", { genome: body.genome, ref: library.path, expected: body.expected });
         }),
     };
 }
@@ -122,8 +149,13 @@ function referenceLibrary(status: LooseRecord) {
     return { path: library.path, available: library.exists && available };
 }
 
-async function referenceJob(server: JobServerAddress, operation: string, parameters: LooseRecord = {}): Promise<LooseRecord> {
-    const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, operation, { ...parameters, network: "off" });
+async function referenceJob(jobServer: JobServer, operation: string, parameters: LooseRecord = {}): Promise<LooseRecord> {
+    const { server, started } = await withJobSubmission(jobServer, async () => {
+        const server = await jobServer.address();
+        if (!server) throw new HttpError(503, "CLI runtime is unavailable");
+        const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, operation, { ...parameters, network: "off" });
+        return { server, started };
+    });
     if (started.kind === "blocked") throw new HttpError(409, started.reason);
     if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference operation.");
     const signal = AbortSignal.timeout(45_000);

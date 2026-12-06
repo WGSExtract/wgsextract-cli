@@ -8,6 +8,7 @@ import { createGenePrerequisitesController, type GenePageInputs, type GenePagePr
 import { openGenomeViewer } from "./genome-viewer-launcher.js";
 import { renderGeneDocument, type GeneText } from "./gene-page-view.js";
 import { createModalFocusBinder } from "./modal-focus.js";
+import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert } from "./operations-state.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { state } from "./state.js";
 import { renderCheckingNotice, renderPrerequisitesModal } from "./view/prerequisites.js";
@@ -17,10 +18,16 @@ type GenePageResult =
     | GenePageProblem;
 
 let pane: HTMLElement | undefined;
+let closeOpenGenePage: ((restoreFocus?: boolean) => void) | undefined;
+
+export function closeGenePage() {
+    closeOpenGenePage?.(false);
+}
 
 /** The gene page covers #app like the viewer; its data comes from `wgsextract info gene` on this computer. */
 export function openGenePage(opener: HTMLElement) {
-    if (pane) return;
+    const bundle = captureBundleToken();
+    if (pane || !isBundleTokenCurrent(bundle)) return;
     const app = document.querySelector<HTMLElement>("#app");
     if (!app) return;
     const strings = state.labels.geneStrings ?? {};
@@ -90,7 +97,11 @@ export function openGenePage(opener: HTMLElement) {
         const controller = new AbortController();
         request = controller;
         try {
-            return await api<GenePageResult>("/api/gene/open", { body, signal: controller.signal });
+            return await api<GenePageResult>("/api/gene/open", {
+                bundleGeneration: bundle.bundleGeneration,
+                body,
+                signal: controller.signal,
+            });
         } catch {
             if (!controller.signal.aborted) problem({ problem: "unavailable" });
             return undefined;
@@ -114,6 +125,7 @@ export function openGenePage(opener: HTMLElement) {
         render();
     };
     const prerequisites = createGenePrerequisitesController({
+        bundle,
         onChecking: (checking) => {
             checkingPrerequisites = checking;
             renderPrerequisites();
@@ -158,6 +170,20 @@ export function openGenePage(opener: HTMLElement) {
         render();
         container.querySelector<HTMLElement>(target.matches("[data-gene-filter]") ? "[data-gene-filter]" : "[data-gene-transcript]")?.focus();
     });
+    const closePage = (restoreFocus = true) => {
+        prerequisites.dispose();
+        request?.abort();
+        container.remove();
+        pane = undefined;
+        closeOpenGenePage = undefined;
+        app.style.display = "";
+        setAppOverlayInert(false);
+        app.removeAttribute("aria-hidden");
+        if (restoreFocus) {
+            (app.querySelector<HTMLElement>("[data-gene-page-open]") ?? opener).focus();
+        }
+    };
+    closeOpenGenePage = closePage;
     container.addEventListener("click", (event) => {
         const target = event.target instanceof Element ? event.target.closest<HTMLElement>("button") : null;
         if (!target) return;
@@ -168,14 +194,7 @@ export function openGenePage(opener: HTMLElement) {
         } else if (target.matches("[data-prerequisites-install]")) {
             void prerequisites.install();
         } else if (target.matches("[data-gene-close]")) {
-            prerequisites.dispose();
-            request?.abort();
-            container.remove();
-            pane = undefined;
-            app.style.display = "";
-            app.inert = false;
-            app.removeAttribute("aria-hidden");
-            (app.querySelector<HTMLElement>("[data-gene-page-open]") ?? opener).focus();
+            closePage(true);
         } else if (target.dataset.genePick) {
             const name = target.dataset.genePick;
             const input = form.elements.namedItem(name) as HTMLInputElement | null;
@@ -202,13 +221,16 @@ export function openGenePage(opener: HTMLElement) {
                 note.innerHTML = `${escapeHTML(text("exported", { rows: result.exportRows ?? 0, file: result.exportPath }))} <button type="button" class="secondary-button" data-gene-reveal="${escapeAttribute(result.exportPath)}">${escapeHTML(text("reveal"))}</button>`;
             });
         } else if (target.dataset.geneReveal) {
-            void api("/api/result/open", { body: { path: target.dataset.geneReveal, reveal: true } }).catch(() => problem({ problem: "unavailable" }));
+            void api("/api/result/open", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: { path: target.dataset.geneReveal, reveal: true },
+            }).catch(() => problem({ problem: "unavailable" }));
         }
     });
     document.body.append(container);
     pane = container;
     app.style.display = "none";
-    app.inert = true;
+    setAppOverlayInert(true);
     app.setAttribute("aria-hidden", "true");
     required<HTMLInputElement>(container, "#gene-gene").focus();
 }

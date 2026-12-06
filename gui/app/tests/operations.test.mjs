@@ -137,6 +137,1557 @@ test("#1975 collapsing during an Expand all save leaves the section collapsed af
   assert.deepEqual(persisted, { "bam/formats": false, "bam/output": true });
 });
 
+test("#2187: overlapping state saves commit in order without blocking section toggles", async (t) => {
+  resetState();
+  const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  const committed = [];
+  const persisted = { sectionExpansion: {} };
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    assert.equal(url, "/api/state/save");
+    const payload = JSON.parse(body);
+    assert.equal(payload.bundleGeneration, 0);
+    if (payload.state.fieldValues?.sample === "first") {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    if (payload.state.sectionExpansion) {
+      Object.assign(persisted.sectionExpansion, payload.state.sectionExpansion);
+    } else {
+      Object.assign(persisted, payload.state);
+      committed.push(payload.state.fieldValues?.sample);
+    }
+    return Response.json(persisted);
+  });
+
+  state.activePageID = "settings";
+  state.fieldValues = { sample: "first" };
+  const older = persistBundleState();
+  await firstSave.promise;
+
+  state.activePageID = "home";
+  state.fieldValues = { sample: "second" };
+  const newer = persistBundleState();
+
+  // Section expansion saves must not be blocked behind a held field save.
+  await persistSectionExpansion({ "bam/formats": false });
+  assert.deepEqual(persisted.sectionExpansion, { "bam/formats": false });
+
+  releaseFirstSave.resolve();
+  await Promise.all([older, newer]);
+  assert.deepEqual(committed, ["first", "second"]);
+  assert.deepEqual(persisted.fieldValues, { sample: "second" });
+  assert.equal(persisted.selectedPageID, "home");
+});
+
+test("#2187: pre-switch queued save lands in bundle A while held post-commit saves drop without deadlocking or patching bundle B", async (t) => {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.uiMode = "advanced";
+  state.activePageID = "settings";
+  state.fieldValues = { sample: "old-1" };
+
+  const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  const secondSaveDone = Promise.withResolvers();
+  const sectionSaveStarted = Promise.withResolvers();
+  const releaseSectionSave = Promise.withResolvers();
+  const loadStarted = Promise.withResolvers();
+  const releaseLoad = Promise.withResolvers();
+  let serverBundle = "/bundle-a";
+  let serverGeneration = 0;
+  const savedByBundle = { "/bundle-a": {}, "/bundle-b": {} };
+  const acceptedGenerations = [];
+  let staleRejections = 0;
+
+  let bootstrapSave;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      loadStarted.resolve();
+      await releaseLoad.promise;
+      serverBundle = body.path;
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+    }
+    assert.equal(url, "/api/state/save");
+    if (body.state.fieldValues?.sample === "old-1") {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    if (body.state.sectionExpansion?.["settings/options"] === true) {
+      sectionSaveStarted.resolve();
+      await releaseSectionSave.promise;
+    }
+    // Enforce server-side bundle generation check before applying patch to the current serverBundle.
+    if (body.bundleGeneration !== serverGeneration) {
+      staleRejections += 1;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    acceptedGenerations.push(body.bundleGeneration);
+    Object.assign(savedByBundle[serverBundle], body.state);
+    if (body.state.fieldValues?.sample === "old-2") {
+      secondSaveDone.resolve();
+    }
+    return Response.json(savedByBundle[serverBundle]);
+  });
+
+  const heldSave = persistBundleState();
+  const heldSectionSave = persistSectionExpansion({ "settings/options": true });
+  await Promise.all([firstSave.promise, sectionSaveStarted.promise]);
+  state.activePageID = "home";
+  state.fieldValues = { sample: "old-2" };
+  const queuedOldSave = persistBundleState();
+
+  const loadPromise = loadBundleFromPicker(async () => {
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.uiMode = "basic";
+    state.activePageID = "overview";
+    state.fieldValues = { sample: "new-default" };
+    // A save triggered before bootstrap finishes is still suppressed as part of the transition.
+    bootstrapSave = persistBundleState();
+  });
+
+  // While /api/bundle/load is still preparing bundle B, finishing old-1 lets queued old-2 land in bundle A.
+  await loadStarted.promise;
+  releaseFirstSave.resolve();
+  await Promise.all([heldSave, queuedOldSave, secondSaveDone.promise]);
+
+  // Now commit the switch to bundle B while heldSectionSave is still in flight across commit.
+  releaseLoad.resolve();
+  await loadPromise;
+
+  // Saves on the replacement bundle proceed immediately even while the old bundle's section save is still held.
+  state.fieldValues = { sample: "new-edited" };
+  await persistBundleState();
+
+  // Releasing the old bundle's held request after the switch must not throw or patch the new bundle.
+  releaseSectionSave.resolve();
+  await Promise.all([heldSectionSave, bootstrapSave]);
+
+  assert.equal(staleRejections, 1);
+  assert.deepEqual(acceptedGenerations, [0, 0, 1]);
+  assert.deepEqual(savedByBundle["/bundle-a"].fieldValues, { sample: "old-2" });
+  assert.equal(savedByBundle["/bundle-a"].selectedPageID, "home");
+  assert.deepEqual(savedByBundle["/bundle-b"].fieldValues, { sample: "new-edited" });
+  assert.equal(savedByBundle["/bundle-b"].selectedPageID, "overview");
+  assert.equal(savedByBundle["/bundle-b"].uiMode, "basic");
+  assert.equal(savedByBundle["/bundle-b"].sectionExpansion, undefined);
+  assert.equal(state.bundleStateStale, false, "local switch commit 412 does not mark external stale banner");
+});
+
+for (const releaseTiming of ["after-load-fails", "during-load"]) {
+  test(`#2187: failed bundle load preserves held and queued edits (${releaseTiming})`, async (t) => {
+    resetState();
+    state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+    state.bundleRootPath = "/bundle-a";
+    state.sourceRootPath = "/bundle-a";
+    state.bundleGeneration = 0;
+    state.activePageID = "home";
+    state.fieldValues = { sample: "old-1" };
+
+    const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+    const firstSave = Promise.withResolvers();
+    const releaseFirstSave = Promise.withResolvers();
+    const loadStarted = Promise.withResolvers();
+    const releaseLoad = Promise.withResolvers();
+    const committedSamples = [];
+    const saved = { sectionExpansion: {} };
+    let transitionSection;
+    let loadInFlight = false;
+    let sentDuringLoad = false;
+
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (url === "/api/path/pick") {
+        return Response.json({ path: "/broken-bundle" });
+      }
+      if (url === "/api/bundle/load") {
+        loadInFlight = true;
+        transitionSection = persistSectionExpansion({ "settings/options": true });
+        loadStarted.resolve();
+        await releaseLoad.promise;
+        loadInFlight = false;
+        return Response.json({ error: "Invalid bundle manifest." }, { status: 400 });
+      }
+      assert.equal(url, "/api/state/save");
+      assert.equal(body.bundleGeneration, 0);
+      if (body.state.fieldValues?.sample === "old-1") {
+        firstSave.resolve();
+        await releaseFirstSave.promise;
+      } else if (loadInFlight) {
+        sentDuringLoad = true;
+      }
+      if (body.state.sectionExpansion) {
+        Object.assign(saved.sectionExpansion, body.state.sectionExpansion);
+      } else {
+        Object.assign(saved, body.state);
+        committedSamples.push(body.state.fieldValues?.sample);
+      }
+      return Response.json(saved);
+    });
+
+    const heldSave = persistBundleState();
+    await firstSave.promise;
+    state.fieldValues = { sample: "old-2" };
+    const queuedSave = persistBundleState();
+
+    const loadAttempt = loadBundleFromPicker(async () => {
+      throw new Error("bootstrap must not run after a failed bundle load");
+    });
+    await loadStarted.promise;
+
+    if (releaseTiming === "during-load") {
+      releaseFirstSave.resolve();
+      await heldSave;
+      await queuedSave;
+      assert.equal(sentDuringLoad, true, "queued pre-switch saves continue sending to bundle A while /api/bundle/load prepares");
+      releaseLoad.resolve();
+      await loadAttempt;
+    } else {
+      releaseLoad.resolve();
+      await loadAttempt;
+      releaseFirstSave.resolve();
+    }
+
+    await Promise.all([heldSave, queuedSave, transitionSection]);
+    assert.deepEqual(committedSamples, ["old-1", "old-2"]);
+    assert.deepEqual(saved.fieldValues, { sample: "old-2" });
+    assert.deepEqual(saved.sectionExpansion, { "settings/options": true });
+    assert.equal(state.bundleGeneration, 0);
+    assert.equal(state.bundleRootPath, "/bundle-a");
+  });
+}
+
+test("#2187: non-stale state save errors still reject without poisoning later saves", async (t) => {
+  resetState();
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return Response.json({ error: "Disk full" }, { status: 500 });
+    }
+    return Response.json({});
+  });
+
+  state.fieldValues = { sample: "fails" };
+  await assert.rejects(() => persistBundleState(), /Disk full/);
+  state.fieldValues = { sample: "recovers" };
+  await persistBundleState();
+  assert.equal(attempts, 2);
+});
+
+test("#2187: failed manifest reload after bundle load keeps old generation so stale client state cannot overwrite the new bundle", async (t) => {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.uiMode = "advanced";
+  state.activePageID = "settings";
+  state.fieldValues = { sample: "from-a" };
+
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  let serverBundle = "/bundle-a";
+  let serverGeneration = 0;
+  const savedByBundle = { "/bundle-a": {}, "/bundle-b": {} };
+  const sentGenerations = [];
+  let staleRejections = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      serverBundle = body.path;
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+    }
+    assert.equal(url, "/api/state/save");
+    sentGenerations.push(body.bundleGeneration);
+    if (body.bundleGeneration !== serverGeneration) {
+      staleRejections += 1;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    Object.assign(savedByBundle[serverBundle], body.state);
+    return Response.json(savedByBundle[serverBundle]);
+  });
+
+  // Simulate bootstrap() catching a /api/manifest failure and leaving A's fields/root intact.
+  await loadBundleFromPicker(async () => {
+    // bootstrap() handles /api/manifest failure internally without throwing or advancing state.bundleGeneration.
+  });
+
+  assert.equal(state.bundleGeneration, 0, "generation advances only when bootstrap() loads the replacement manifest");
+  assert.equal(state.bundleRootPath, "/bundle-a");
+  assert.deepEqual(state.fieldValues, { sample: "from-a" });
+
+  // Once saves resume after the failed bootstrap, A's fields still send generation 0 and cannot overwrite B.
+  await persistBundleState();
+  assert.deepEqual(sentGenerations, [0]);
+  assert.equal(staleRejections, 1);
+  assert.deepEqual(savedByBundle["/bundle-b"], {});
+  assert.equal(state.bundleStateStale, true, "unexpected 412 with no local switch flags the stale bundle notice");
+});
+
+for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "commit"]) {
+  test(`#2187: 412 rejections during setupContextChanging replay in queue order on failure and discard on commit (${outcome})`, async (t) => {
+    resetState();
+    state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+    state.bundleRootPath = "/bundle-a";
+    state.sourceRootPath = "/bundle-a";
+    state.bundleGeneration = 0;
+    state.activePageID = "home";
+    state.fieldValues = { sample: "first" };
+
+    const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+    const firstFieldStarted = Promise.withResolvers();
+    const releaseFirstField = Promise.withResolvers();
+    const firstSectionStarted = Promise.withResolvers();
+    const releaseFirstSection = Promise.withResolvers();
+    const loadStarted = Promise.withResolvers();
+    const releaseLoad = Promise.withResolvers();
+    let setupContextChanging = false;
+    let serverBundle = "/bundle-a";
+    let serverGeneration = 0;
+    let fieldAttempts = 0;
+    let sectionAttempts = 0;
+    const committedFields = [];
+    const committedSections = [];
+    const savedByBundle = {
+      "/bundle-a": { sectionExpansion: {} },
+      "/bundle-b": { sectionExpansion: {} },
+    };
+
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (url === "/api/path/pick") {
+        return Response.json({ path: "/bundle-b" });
+      }
+      if (url === "/api/bundle/load") {
+        setupContextChanging = true;
+        loadStarted.resolve();
+        await releaseLoad.promise;
+        if (outcome === "commit") {
+          serverBundle = body.path;
+          serverGeneration += 1;
+          setupContextChanging = false;
+          return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+        }
+        setupContextChanging = false;
+        return Response.json({ error: "Process termination failed." }, { status: 500 });
+      }
+      assert.equal(url, "/api/state/save");
+      if (body.state.fieldValues?.sample === "first" && fieldAttempts === 0) {
+        fieldAttempts += 1;
+        firstFieldStarted.resolve();
+        await releaseFirstField.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (body.state.sectionExpansion?.["bam/formats"] === false && sectionAttempts === 0) {
+        sectionAttempts += 1;
+        firstSectionStarted.resolve();
+        await releaseFirstSection.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (setupContextChanging || body.bundleGeneration !== serverGeneration) {
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (body.state.sectionExpansion) {
+        committedSections.push({ ...body.state.sectionExpansion });
+        Object.assign(savedByBundle[serverBundle].sectionExpansion, body.state.sectionExpansion);
+      } else {
+        committedFields.push(body.state.fieldValues?.sample);
+        Object.assign(savedByBundle[serverBundle], body.state);
+      }
+      return Response.json(savedByBundle[serverBundle]);
+    });
+
+    const firstField = persistBundleState();
+    const firstSection = persistSectionExpansion({ "bam/formats": false });
+    await Promise.all([firstFieldStarted.promise, firstSectionStarted.promise]);
+
+    state.fieldValues = { sample: "second" };
+    const secondField = persistBundleState();
+    // Different section key so the queued patch alone cannot restore the rejected one.
+    const secondSection = persistSectionExpansion({ "bam/output": true });
+
+    const loadAttempt = loadBundleFromPicker(async () => {
+      state.bundleRootPath = "/bundle-b";
+      state.sourceRootPath = "/bundle-b";
+      state.bundleGeneration = serverGeneration;
+      state.fieldValues = { sample: "bundle-b-default" };
+    });
+    await loadStarted.promise;
+
+    if (outcome === "fail-before-412-arrives") {
+      // Simulate /api/bundle/load failing slightly before the 412 responses arrive on the client.
+      releaseLoad.resolve();
+      await loadAttempt;
+      releaseFirstField.resolve();
+      releaseFirstSection.resolve();
+    } else {
+      // 412 responses arrive while /api/bundle/load is still in flight.
+      releaseFirstField.resolve();
+      releaseFirstSection.resolve();
+      await new Promise(setImmediate);
+      releaseLoad.resolve();
+      await loadAttempt;
+    }
+
+    await Promise.all([firstField, secondField, firstSection, secondSection]);
+
+    if (outcome === "commit") {
+      assert.deepEqual(committedFields, []);
+      assert.deepEqual(committedSections, []);
+      assert.deepEqual(savedByBundle["/bundle-b"], { sectionExpansion: {} });
+      assert.equal(state.bundleGeneration, 1);
+      assert.equal(state.bundleRootPath, "/bundle-b");
+    } else {
+      assert.deepEqual(committedFields, ["first", "second"]);
+      assert.deepEqual(committedSections, [{ "bam/formats": false }, { "bam/output": true }]);
+      assert.deepEqual(savedByBundle["/bundle-a"].fieldValues, { sample: "second" });
+      assert.deepEqual(savedByBundle["/bundle-a"].sectionExpansion, { "bam/formats": false, "bam/output": true });
+      assert.equal(state.bundleGeneration, 0);
+      assert.equal(state.bundleRootPath, "/bundle-a");
+    }
+  });
+}
+
+test("#2187: config-bound edits straddling a bundle switch do not overwrite the replacement bundle", async (t) => {
+  resetState();
+  const makeManifest = () => ({
+    pages: [
+      {
+        id: "settings",
+        sections: [
+          {
+            controls: [
+              {
+                id: "settings",
+                kind: "configEditor",
+                label: "Settings",
+                configFile: { path: "config.toml" },
+                settings: [
+                  { id: "ref", key: "ref_path", kind: "path", field: "ref_path", value: "" },
+                  { id: "out", key: "out_dir", kind: "path", field: "out_dir", value: "" },
+                  { id: "flags", key: "flags", kind: "text", field: "flags", value: "" },
+                ],
+              },
+              { id: "ref_path", kind: "path", label: "Reference" },
+              { id: "out_dir", kind: "path", label: "Output" },
+              {
+                id: "flags",
+                kind: "checkboxGroup",
+                label: "Flags",
+                options: [{ id: "fast" }, { id: "strict" }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.manifest = makeManifest();
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.configValues = { "settings.ref": "/a/ref-0", "settings.out": "/a/out-0", "settings.flags": "" };
+  state.fieldValues = { ref_path: "/a/ref-0", out_dir: "/a/out-0" };
+
+  const { checkedOptionsChanged, loadConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const heldConfigSaves = [];
+  const heldConfigLoad = Promise.withResolvers();
+  const configLoadStarted = Promise.withResolvers();
+  const stateSaves = [];
+  let serverGeneration = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    if (url === "/api/config/save") {
+      if (body.path === "/bundle-a/config.toml") {
+        const deferred = Promise.withResolvers();
+        heldConfigSaves.push(deferred);
+        await deferred.promise;
+        return Response.json({ path: "/bundle-a/config.toml", keyCount: 1 });
+      }
+      return Response.json({ path: body.path, keyCount: 1 });
+    }
+    if (url === "/api/config/load") {
+      configLoadStarted.resolve();
+      await heldConfigLoad.promise;
+      return Response.json({ path: "/bundle-a/config.toml", values: { ref_path: "/a/loaded-ref" }, warnings: [] });
+    }
+    assert.equal(url, "/api/state/save");
+    stateSaves.push(body);
+    return Response.json({});
+  });
+
+  const settingsControl = state.manifest.pages[0].sections[0].controls[0];
+  const refControl = state.manifest.pages[0].sections[0].controls[1];
+  const outSetting = settingsControl.settings[1];
+  const flagsControl = state.manifest.pages[0].sections[0].controls[3];
+
+  // Start config-bound field edit, direct config setting edit, checkbox group edit, and config load on Bundle A.
+  // All three edits target `settings`, so the first save holds the per-target queue while the other two wait behind it.
+  const staleFieldEdit = fieldValueChanged("/a/ref-edited", refControl);
+  const staleSettingEdit = configSettingChanged("/a/out-edited", outSetting, settingsControl);
+  const staleCheckboxEdit = checkedOptionsChanged(new Set(["fast"]), flagsControl);
+  const staleConfigLoad = loadConfig(settingsControl);
+  await waitUntil(() => heldConfigSaves.length === 1);
+  await configLoadStarted.promise;
+
+  // Switch to Bundle B, which shares the same config control ID ("settings") and field IDs.
+  await loadBundleFromPicker(async () => {
+    state.manifest = makeManifest();
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.configFilePaths = { settings: "/bundle-b/config.toml" };
+    state.configValues = { "settings.ref": "/b/ref", "settings.out": "/b/out", "settings.flags": "" };
+    state.fieldValues = { ref_path: "/b/ref", out_dir: "/b/out" };
+  });
+
+  // Bundle B's checkbox edit must not block behind Bundle A's held saveConfig() in the checkbox queue.
+  const bFlagsControl = state.manifest.pages[0].sections[0].controls[3];
+  await checkedOptionsChanged(new Set(["strict"]), bFlagsControl);
+  assert.equal(stateSaves.length, 1);
+  assert.equal(stateSaves[0].bundleGeneration, 1);
+  assert.equal(stateSaves[0].state.configFilePaths.settings, "/bundle-b/config.toml");
+
+  // Release all of Bundle A's late /api/config/save and /api/config/load responses after Bundle B bootstrapped.
+  for (const deferred of heldConfigSaves) {
+    deferred.resolve();
+  }
+  heldConfigLoad.resolve();
+  await Promise.all([staleFieldEdit, staleSettingEdit, staleCheckboxEdit, staleConfigLoad]);
+
+  assert.equal(heldConfigSaves.length, 1, "queued stale Bundle A saves must discard without sending after commit");
+  assert.equal(state.configFilePaths.settings, "/bundle-b/config.toml");
+  assert.equal(state.configValues["settings.ref"], "/b/ref");
+  assert.equal(state.configValues["settings.out"], "/b/out");
+  assert.equal(state.fieldValues.ref_path, "/b/ref");
+  assert.equal(state.fieldValues.out_dir, "/b/out");
+  assert.equal(stateSaves.length, 1, "stale Bundle A continuations must not enqueue /api/state/save for Bundle B");
+});
+
+test("#2187: stale path picker, multi-field selection, setup, section expansion, and job deletion continuations are discarded after bundle switch", async (t) => {
+  resetState();
+  const makeManifest = () => ({
+    setup: { steps: [{ id: "install", kind: "setupScript", label: "Install", value: "scripts/install.sh" }] },
+    pages: [
+      {
+        id: "home",
+        sections: [
+          {
+            controls: [
+              {
+                id: "settings",
+                kind: "configEditor",
+                label: "Settings",
+                configFile: { path: "config.toml" },
+                settings: [{ id: "ref", key: "ref_path", kind: "path", field: "ref_path", value: "" }],
+              },
+              { id: "ref_path", kind: "path", label: "Reference" },
+              { id: "sample", kind: "text", label: "Sample" },
+            ],
+          },
+        ],
+      },
+      { id: "target", sections: [] },
+    ],
+  });
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" };
+  state.manifest = makeManifest();
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.activePageID = "home";
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.fieldValues = { ref_path: "/a/ref", sample: "a-initial" };
+  state.savedJobHistory = [{ id: "job-a", kind: "success", title: "Old job" }];
+  state.checkedJobs = new Set(["saved:job-a"]);
+
+  const { captureBundleToken, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const { chooseLocalPath } = await import("../dist/web/src/client/path-picker.js");
+  const { deleteCheckedJobs } = await import("../dist/web/src/client/jobs-list.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const stalePickerStarted = Promise.withResolvers();
+  const releaseStalePicker = Promise.withResolvers();
+  const staleSelectionConfigStarted = Promise.withResolvers();
+  const releaseStaleSelectionConfig = Promise.withResolvers();
+  const staleSetupSettingsStarted = Promise.withResolvers();
+  const releaseStaleSetupSettings = Promise.withResolvers();
+  let serverGeneration = 0;
+  let setupStreamCalled = false;
+  const stateSaves = [];
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      if (body.kind === "bundle") {
+        return Response.json({ path: "/bundle-b" });
+      }
+      stalePickerStarted.resolve();
+      await releaseStalePicker.promise;
+      return Response.json({ path: "/bundle-a/stale-pick.bam" });
+    }
+    if (url === "/api/bundle/load") {
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    if (url === "/api/config/save") {
+      if (body.path === "/bundle-a/config.toml") {
+        staleSelectionConfigStarted.resolve();
+        await releaseStaleSelectionConfig.promise;
+      }
+      return Response.json({ path: body.path, keyCount: 1 });
+    }
+    if (url === "/api/network-settings") {
+      staleSetupSettingsStarted.resolve();
+      await releaseStaleSetupSettings.promise;
+      return setupNetworkSettings();
+    }
+    if (url === "/api/setup/stream") {
+      setupStreamCalled = true;
+      return Response.json({ error: "unexpected setup stream" }, { status: 500 });
+    }
+    assert.equal(url, "/api/state/save");
+    stateSaves.push(body);
+    return Response.json({});
+  });
+
+  const tokenA = captureBundleToken();
+
+  // Start async work on Bundle A across path picker, multi-field selection (+ queued second selection), and setup.
+  const stalePick = chooseLocalPath({ id: "bam_path", kind: "path", label: "BAM" }, "");
+  const staleSelection1 = runSetFieldsAction({ setFields: { ref_path: "/a/ref-1", sample: "a-1" }, openPage: "target" }, {});
+  const staleSelection2 = runSetFieldsAction({ setFields: { sample: "a-2" }, openPage: "target" }, {});
+  const staleSetup = runSetup();
+  await Promise.all([stalePickerStarted.promise, staleSelectionConfigStarted.promise, staleSetupSettingsStarted.promise]);
+
+  // Switch to Bundle B.
+  await loadBundleFromPicker(async () => {
+    state.manifest = makeManifest();
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.activePageID = "home";
+    state.configFilePaths = { settings: "/bundle-b/config.toml" };
+    state.fieldValues = { ref_path: "/b/ref", sample: "b-initial" };
+    state.sectionExpansion = { "home/sec": false };
+    state.savedJobHistory = [{ id: "job-b", kind: "success", title: "New job" }];
+  });
+
+  // Bundle B's own selection update must run immediately without stalling behind Bundle A's held selection save.
+  await runSetFieldsAction({ setFields: { sample: "b-updated" } }, {});
+  assert.equal(state.fieldValues.sample, "b-updated");
+  assert.equal(stateSaves.length, 2);
+  assert.ok(stateSaves.every((save) => save.bundleGeneration === 1));
+
+  // Late Bundle A section expansion and job deletion using the pre-switch token must be discarded cleanly.
+  await persistSectionExpansion({ "home/sec": true }, tokenA);
+  await deleteCheckedJobs(tokenA);
+  assert.deepEqual(state.sectionExpansion, { "home/sec": false });
+  assert.deepEqual(state.savedJobHistory.map((job) => job.id), ["job-b"]);
+
+  // Release all of Bundle A's in-flight responses and verify Bundle B stays untouched.
+  releaseStalePicker.resolve();
+  releaseStaleSelectionConfig.resolve();
+  releaseStaleSetupSettings.resolve();
+  const picked = await stalePick;
+  await Promise.all([staleSelection1, staleSelection2, staleSetup]);
+
+  assert.equal(picked, null, "stale path picker result must be discarded after bundle switch");
+  assert.equal(setupStreamCalled, false, "stale setup continuation must not start /api/setup/stream on Bundle B");
+  assert.equal(state.setupRun, null);
+  assert.equal(state.activePageID, "home");
+  assert.equal(state.fieldValues.ref_path, "/b/ref");
+  assert.equal(state.fieldValues.sample, "b-updated");
+  assert.equal(state.configFilePaths.settings, "/bundle-b/config.toml");
+  assert.equal(stateSaves.length, 2, "no stale /api/state/save may be enqueued after switching to Bundle B");
+});
+
+test("#2187: bundle switching phase gates config edits, actions, path picks, setup, and jobs until replacement manifest installs", async (t) => {
+  resetState();
+  const makeManifest = (name) => ({
+    displayName: name,
+    setup: {
+      initialInstallSizeGB: 2,
+      steps: [{ id: "install", kind: "setupScript", label: "Install", value: "scripts/install.sh" }],
+    },
+    pages: [
+      {
+        id: "main",
+        sections: [
+          {
+            id: "run",
+            actions: [
+              { id: "run", title: "Run", command: { executable: "tool", arguments: ["{{sample}}"] } },
+              { id: "confirm_run", title: "Delete", confirm: { title: "Sure?" }, command: { executable: "rm", arguments: [] } },
+              { id: "select_sample", title: "Select", setFields: { sample: "from-a-action" } },
+            ],
+            controls: [
+              {
+                id: "settings",
+                kind: "configEditor",
+                label: "Settings",
+                configFile: { path: "config.toml" },
+                settings: [{ id: "ref", key: "ref_path", kind: "path", field: "ref_path", value: "" }],
+              },
+              { id: "ref_path", kind: "path", label: "Reference" },
+              { id: "sample", kind: "text", label: "Sample" },
+              { id: "flags", kind: "checkboxGroup", label: "Flags", options: [{ id: "fast" }] },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  // Mount a minimal `#app` mock to verify accessible busy/inert state and cleared action invocations.
+  const appAttrs = new Map();
+  const appEl = {
+    inert: false,
+    dataset: { state: "ready" },
+    setAttribute(name, value) { appAttrs.set(name, String(value)); },
+    getAttribute(name) { return appAttrs.get(name) ?? null; },
+    removeAttribute(name) { appAttrs.delete(name); },
+  };
+  const previousQuerySelector = globalThis.document.querySelector;
+  globalThis.document.querySelector = (selector) => (selector === "#app" ? appEl : null);
+  t.after(() => { globalThis.document.querySelector = previousQuerySelector; });
+
+  const { actionInvocationFor, setActionInvocations } = await import("../dist/web/src/client/action-invocations.js");
+  const { api } = await import("../dist/web/src/client/api.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  const { checkedOptionsChanged, loadConfig, saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { streamCommand } = await import("../dist/web/src/client/operations-actions.js");
+  const { ensureStorageSummary } = await import("../dist/web/src/client/operations-data.js");
+  const { deleteCheckedJobs } = await import("../dist/web/src/client/jobs-list.js");
+  const {
+    captureBundleToken,
+    clearBundleSwitchingUI,
+    completeBundleInstall,
+    isBundleSwitching,
+    isBundleTokenCurrent,
+    persistBundleState,
+    persistSectionExpansion,
+  } = await import("../dist/web/src/client/operations-state.js");
+  const { chooseLocalPath } = await import("../dist/web/src/client/path-picker.js");
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" };
+  state.manifest = makeManifest("Bundle A");
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.configValues = { "settings.ref": "/a/ref" };
+  state.fieldValues = { ref_path: "/a/ref", sample: "a-sample" };
+  state.sectionExpansion = { "main/run": false };
+  state.savedJobHistory = [{ id: "job-a", kind: "success", title: "Old job" }];
+  state.checkedJobs = new Set(["saved:job-a"]);
+  const actionRef = { pageID: "main", sectionID: "run", actionID: "run" };
+  const runActionSpec = state.manifest.pages[0].sections[0].actions[0];
+  const confirmActionSpec = state.manifest.pages[0].sections[0].actions[1];
+  const setFieldsActionSpec = state.manifest.pages[0].sections[0].actions[2];
+  setActionInvocations(appEl, new Map([["0", { action: runActionSpec, reference: actionRef, context: {} }]]));
+
+  const manifestStarted = Promise.withResolvers();
+  const releaseManifest = Promise.withResolvers();
+  const requests = [];
+  let serverGeneration = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    requests.push({ url, body, headers: init?.headers ?? {} });
+    if (url === "/api/path/pick" && body.kind === "bundle") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    if (url === "/api/manifest") {
+      manifestStarted.resolve();
+      await releaseManifest.promise;
+      return Response.json({
+        manifest: makeManifest("Bundle B"),
+        bundleRootPath: "/bundle-b",
+        sourceRootPath: "/bundle-b",
+        bundleGeneration: serverGeneration,
+      });
+    }
+    if (url === "/api/datasource") {
+      return Response.json({ rows: [{ id: "from-b" }] });
+    }
+    if (url === "/api/config/save") {
+      return Response.json({ path: body.path, keyCount: 1 });
+    }
+    if (url === "/api/run/stream") {
+      const stream = setupStreamResponse();
+      stream.write({ type: "start", command: "tool b-sample" });
+      stream.write({ type: "complete", result: { exitCode: 0, command: "tool b-sample" } });
+      stream.close();
+      return stream.response;
+    }
+    return Response.json({});
+  });
+
+  const switchPromise = loadBundleFromPicker(async () => {
+    // Mirrors app.ts bootstrap(): fetches replacement /api/manifest before installing B's state.
+    const bundle = await api("/api/manifest", { bundleGeneration: null });
+    state.manifest = bundle.manifest;
+    state.bundleRootPath = bundle.bundleRootPath;
+    state.sourceRootPath = bundle.sourceRootPath;
+    state.bundleGeneration = bundle.bundleGeneration;
+    state.configFilePaths = { settings: "/bundle-b/config.toml" };
+    state.configValues = { "settings.ref": "/b/ref" };
+    state.fieldValues = { ref_path: "/b/ref", sample: "b-sample" };
+    completeBundleInstall();
+    // Mirrors render(): kicks off B's own initialization read, then clears switching busy/inert state.
+    ensureDataSource("control:lib", { pageID: "main", sectionID: "run", controlID: "lib" }, { fieldValues: {} });
+    clearBundleSwitchingUI();
+    return true;
+  });
+
+  await manifestStarted.promise;
+
+  // We are now in the exact switching window: commit() ran, server is serving B, /api/manifest has not returned yet.
+  assert.equal(isBundleSwitching(), true);
+  assert.equal(appEl.inert, true);
+  assert.equal(appEl.getAttribute("aria-busy"), "true");
+  assert.equal(appEl.dataset.bundleSwitching, "true");
+  assert.equal(appEl.dataset.state, "switching");
+  assert.equal(actionInvocationFor(appEl, "0"), undefined, "old rendered action invocations must be cleared on commit");
+
+  // A token captured during switching must fail isBundleTokenCurrent() even though state still holds A's root/generation.
+  const switchingToken = captureBundleToken();
+  assert.equal(switchingToken.bundleGeneration, 0);
+  assert.equal(switchingToken.bundleRootPath, "/bundle-a");
+  assert.equal(isBundleTokenCurrent(switchingToken), false);
+
+  const requestsBeforeWindow = requests.length;
+  assert.deepEqual(requests.map((r) => r.url), ["/api/path/pick", "/api/bundle/load", "/api/manifest"]);
+  assert.equal(requests[0].headers["x-wgse-bundle-generation"], undefined, "bundle picker omits generation header");
+  assert.equal(requests[1].headers["x-wgse-bundle-generation"], undefined, "bundle load omits generation header");
+  assert.equal(requests[2].headers["x-wgse-bundle-generation"], undefined, "replacement /api/manifest omits generation header");
+
+  const settingsControl = state.manifest.pages[0].sections[0].controls[0];
+  const refControl = state.manifest.pages[0].sections[0].controls[1];
+  const flagsControl = state.manifest.pages[0].sections[0].controls[3];
+  const contextA = { fieldValues: { sample: "a-sample" }, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" };
+
+  // Attempt config edits, actions, path pick, setup, workspace open, job delete, saves, and background reads during switching.
+  await fieldValueChanged("/a/leaked-ref", refControl);
+  await configSettingChanged("/a/leaked-setting", settingsControl.settings[0], settingsControl);
+  assert.equal(await saveConfig(settingsControl), false);
+  await loadConfig(settingsControl);
+  await checkedOptionsChanged(new Set(["fast"]), flagsControl);
+  await runAction(runActionSpec, contextA, actionRef);
+  await runAction(confirmActionSpec, contextA, { ...actionRef, actionID: "confirm_run" });
+  await runAction(setFieldsActionSpec, contextA, { ...actionRef, actionID: "select_sample" });
+  assert.equal(await streamCommand(runActionSpec, contextA, "/api/run/stream", { action: actionRef, context: contextA }), null);
+  assert.equal(await chooseLocalPath({ id: "bam_path", kind: "path" }, ""), null);
+  await runSetup();
+  await openBundleWorkspace();
+  await deleteCheckedJobs();
+  await persistBundleState();
+  await persistSectionExpansion({ "main/run": true });
+  ensureDataSource("control:a", { pageID: "main", sectionID: "run", controlID: "a" }, contextA);
+  ensureActionPrecheck("precheck:a", actionRef, contextA);
+  ensureStorageSummary("storage:a");
+  ensureSetupPreflight();
+
+  assert.equal(requests.length, requestsBeforeWindow, "every bundle-bound operation attempted in the switching window must be refused and not sent");
+  assert.equal(state.fieldValues.ref_path, "/a/ref");
+  assert.equal(state.fieldValues.sample, "a-sample");
+  assert.equal(state.configValues["settings.ref"], "/a/ref");
+  assert.equal(state.pendingConfirmation, null);
+  assert.deepEqual(state.sectionExpansion, { "main/run": false });
+
+  // Finish loading Bundle B's replacement manifest.
+  releaseManifest.resolve();
+  await switchPromise;
+  await waitUntil(() => state.dataSourcePayloads.has("control:lib"));
+
+  assert.equal(isBundleSwitching(), false);
+  assert.equal(isBundleTokenCurrent(switchingToken), false, "tokens captured during switching remain permanently non-current");
+  assert.equal(appEl.inert, false);
+  assert.equal(appEl.getAttribute("aria-busy"), null);
+  assert.equal(appEl.dataset.bundleSwitching, undefined);
+  assert.equal(appEl.dataset.state, "ready");
+
+  const initDatasourceReq = requests.find((r) => r.url === "/api/datasource");
+  assert.ok(initDatasourceReq, "Bundle B initialization read runs once manifest is installed");
+  assert.equal(initDatasourceReq.headers["x-wgse-bundle-generation"], "1");
+
+  // Bundle B's own config edit and action succeed with generation 1.
+  const bRefControl = state.manifest.pages[0].sections[0].controls[1];
+  const bActionSpec = state.manifest.pages[0].sections[0].actions[0];
+  await fieldValueChanged("/b/edited-ref", bRefControl);
+  await runAction(bActionSpec, { fieldValues: { sample: "b-sample" }, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-b" }, actionRef);
+
+  const configSaveReq = requests.find((r) => r.url === "/api/config/save");
+  const actionStreamReq = requests.find((r) => r.url === "/api/run/stream");
+  assert.ok(configSaveReq);
+  assert.equal(configSaveReq.headers["x-wgse-bundle-generation"], "1");
+  assert.deepEqual(configSaveReq.body.values, { ref_path: "/b/edited-ref" });
+  assert.ok(actionStreamReq);
+  assert.equal(actionStreamReq.headers["x-wgse-bundle-generation"], "1");
+});
+
+test("#2187: failed manifest load after commit keeps bundle context invalidated while allowing recovery via Load Bundle", async (t) => {
+  resetState();
+  const appAttrs = new Map();
+  const appEl = {
+    inert: false,
+    dataset: { state: "ready" },
+    setAttribute(name, value) { appAttrs.set(name, String(value)); },
+    getAttribute(name) { return appAttrs.get(name) ?? null; },
+    removeAttribute(name) { appAttrs.delete(name); },
+  };
+  const previousQuerySelector = globalThis.document.querySelector;
+  globalThis.document.querySelector = (selector) => (selector === "#app" ? appEl : null);
+  t.after(() => { globalThis.document.querySelector = previousQuerySelector; });
+
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  const { captureBundleToken, completeBundleInstall, isBundleSwitching, isBundleTokenCurrent } = await import("../dist/web/src/client/operations-state.js");
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.manifest = {
+    pages: [{ id: "main", sections: [{ id: "run", controls: [{ id: "sample", kind: "text" }] }] }],
+  };
+
+  let pickCount = 0;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    requests.push({ url, body, headers: init?.headers ?? {} });
+    if (url === "/api/path/pick") {
+      pickCount += 1;
+      return Response.json({ path: pickCount === 1 ? "/bundle-b" : "/bundle-c" });
+    }
+    if (url === "/api/bundle/load") {
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: pickCount });
+    }
+    return Response.json({});
+  });
+
+  // First load commits on server but bootstrap() reports manifest failure (returns false).
+  await loadBundleFromPicker(async () => false);
+
+  assert.equal(isBundleSwitching(), false);
+  assert.equal(appEl.inert, false, "error screen must remain accessible after failed manifest load");
+  assert.equal(isBundleTokenCurrent(captureBundleToken()), false, "bundle context remains invalidated until a replacement manifest installs");
+
+  const countAfterFailure = requests.length;
+  await fieldValueChanged("stale-after-error", { id: "sample", kind: "text" });
+  await runAction(
+    { id: "run", title: "Run", command: { executable: "tool", arguments: [] } },
+    { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" },
+    { pageID: "main", sectionID: "run", actionID: "run" },
+  );
+  assert.equal(requests.length, countAfterFailure, "stale operations stay refused after a failed manifest load");
+
+  // User recovers by loading Bundle C via Load Bundle.
+  await loadBundleFromPicker(async () => {
+    state.bundleRootPath = "/bundle-c";
+    state.sourceRootPath = "/bundle-c";
+    state.bundleGeneration = 2;
+    completeBundleInstall();
+    return true;
+  });
+  assert.equal(isBundleTokenCurrent(captureBundleToken()), true, "recovery bundle load restores a valid bundle context");
+});
+
+test("#2187: external generation change flags stale bundle notice and maps bundleStateStale across all 4 locales", async (t) => {
+  resetState();
+  state.bundleRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.fieldValues = { sample: "tab-a" };
+
+  const { persistBundleState, completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  const { setRender } = await import("../dist/web/src/client/rerender.js");
+  const { errorMessage } = await import("../dist/web/src/client/model.js");
+  const { localizationLabels, parseTomlStrings } = await import("../dist/shared/localization.js");
+
+  let renders = 0;
+  setRender(() => { renders += 1; });
+  t.after(() => setRender(() => {}));
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "/api/state/save");
+    return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+  });
+
+  await persistBundleState();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(state.bundleStateStale, true);
+  assert.equal(renders, 1);
+
+  // Subsequent 412s do not spam redundant re-renders.
+  await persistBundleState();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(renders, 1);
+
+  // Verify bundleStateStale is localized in all 4 shipped locales.
+  for (const locale of ["en", "de", "fr", "pt-BR"]) {
+    const raw = await readFile(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8");
+    const labels = localizationLabels(parseTomlStrings(raw));
+    state.labels = labels;
+    const translated = errorMessage("bundleStateStale");
+    assert.notEqual(translated, "bundleStateStale", `${locale} must translate bundleStateStale`);
+    assert.ok(translated.length > 10, `${locale} bundleStateStale must be a user-facing message`);
+  }
+
+  completeBundleInstall();
+  assert.equal(state.bundleStateStale, false);
+});
+
+test("#2187: switching UI updates outside status region and preserves pre-existing overlay inert on pre-commit failure", async (t) => {
+  resetState();
+  const appAttrs = new Map();
+  const appEl = {
+    inert: true,
+    dataset: { state: "ready" },
+    setAttribute(name, value) { appAttrs.set(name, String(value)); },
+    getAttribute(name) { return appAttrs.get(name) ?? null; },
+    removeAttribute(name) { appAttrs.delete(name); },
+  };
+  const statusEl = { textContent: "" };
+  const previousQuerySelector = globalThis.document.querySelector;
+  globalThis.document.querySelector = (selector) => {
+    if (selector === "#app") return appEl;
+    if (selector === "#bundle-switch-status") return statusEl;
+    return null;
+  };
+  t.after(() => { globalThis.document.querySelector = previousQuerySelector; });
+
+  const { beginBundleSwitch } = await import("../dist/web/src/client/operations-state.js");
+
+  // Pre-commit failure while an overlay already holds #app inert: inert must stay true after finish().
+  const failedGuard = beginBundleSwitch();
+  assert.equal(appEl.inert, true);
+  assert.equal(appEl.dataset.bundleSwitching, "true");
+  assert.match(statusEl.textContent, /Loading bundle/);
+  failedGuard.finish(false);
+  assert.equal(appEl.inert, true, "pre-existing overlay inert must be restored on pre-commit failure");
+  assert.equal(appEl.dataset.bundleSwitching, undefined);
+  assert.equal(statusEl.textContent, "");
+
+  // Post-commit switch closes old-bundle overlays, so finish(true) clears inert even if an overlay was open before.
+  const committedGuard = beginBundleSwitch();
+  assert.match(statusEl.textContent, /Loading bundle/);
+  committedGuard.commit();
+  committedGuard.finish(true);
+  assert.equal(appEl.inert, false, "post-commit finish must not restore a closed overlay's inert");
+  assert.equal(statusEl.textContent, "");
+});
+
+test("#2187: apiStream sends x-wgse-bundle-generation from captured token, not live state", async (t) => {
+  resetState();
+  state.bundleGeneration = 0;
+
+  const { apiStream } = await import("../dist/web/src/client/api.js");
+  const { captureBundleToken } = await import("../dist/web/src/client/operations-state.js");
+
+  const captured = captureBundleToken();
+  // Advance live state before issuing the request; captured token still pins generation 0.
+  state.bundleGeneration = 3;
+
+  const seenHeaders = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    seenHeaders.push(init?.headers ?? {});
+    const encoder = new TextEncoder();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`${JSON.stringify({ type: "complete", result: { exitCode: 0 } })}\n`));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "application/x-ndjson" } });
+  });
+
+  await apiStream("/api/run/stream", { action: {} }, () => {}, {
+    label: "Test stream",
+    bundleGeneration: captured.bundleGeneration,
+  });
+  await apiStream("/api/run/stream", { action: {} }, () => {}, {
+    label: "Exempt stream",
+  });
+
+  assert.equal(seenHeaders[0]["x-wgse-bundle-generation"], "0");
+  assert.equal(seenHeaders[1]["x-wgse-bundle-generation"], undefined);
+});
+
+function setupBundleAConfigSaveState(refValue = "/a/ref-edited", extraControls = []) {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.labels = {
+    ...state.labels,
+    configSavedFormat: "Saved %{count} settings to %{path}",
+    configSaveErrorFormat: "Could not save %{label}: %{error}",
+  };
+  const refSetting = { id: "ref", key: "ref_path", kind: "path", value: "" };
+  const settingsControl = {
+    id: "settings",
+    kind: "configEditor",
+    label: "Settings",
+    configFile: { path: "config.toml" },
+    settings: [refSetting],
+  };
+  state.manifest = { pages: [{ id: "settings", sections: [{ controls: [settingsControl, ...extraControls] }] }] };
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.configValues = { "settings.ref": refValue };
+  return { refSetting, settingsControl };
+}
+
+for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "commit"]) {
+  test(`#2237: saveConfig replays captured values/path/token on 412 when bundle replacement fails and discards on commit (${outcome})`, async (t) => {
+    const { refSetting, settingsControl } = setupBundleAConfigSaveState();
+
+    const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
+    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+    const firstConfigStarted = Promise.withResolvers();
+    const releaseFirstConfig = Promise.withResolvers();
+    const loadStarted = Promise.withResolvers();
+    const releaseLoad = Promise.withResolvers();
+    let setupContextChanging = false;
+    let serverGeneration = 0;
+    let configSaveAttempts = 0;
+    const seenConfigSaves = [];
+    const committedByBundle = { "/bundle-a": null, "/bundle-b": null };
+    let serverBundle = "/bundle-a";
+
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      const generationHeader = init?.headers?.["x-wgse-bundle-generation"];
+      if (url === "/api/path/pick") {
+        return Response.json({ path: "/bundle-b" });
+      }
+      if (url === "/api/bundle/load") {
+        setupContextChanging = true;
+        loadStarted.resolve();
+        await releaseLoad.promise;
+        if (outcome === "commit") {
+          serverBundle = body.path;
+          serverGeneration += 1;
+          setupContextChanging = false;
+          return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+        }
+        setupContextChanging = false;
+        return Response.json({ error: "Bundle load failed." }, { status: 500 });
+      }
+      assert.equal(url, "/api/config/save");
+      seenConfigSaves.push({ path: body.path, values: body.values, generationHeader });
+      configSaveAttempts += 1;
+      if (configSaveAttempts === 1) {
+        firstConfigStarted.resolve();
+        await releaseFirstConfig.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (setupContextChanging || Number(generationHeader) !== serverGeneration) {
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      committedByBundle[serverBundle] = { path: body.path, values: { ...body.values } };
+      return Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
+    });
+
+    const savePromise = saveConfig(settingsControl, true, [refSetting]);
+    await firstConfigStarted.promise;
+
+    const loadAttempt = loadBundleFromPicker(async () => {
+      state.bundleRootPath = "/bundle-b";
+      state.sourceRootPath = "/bundle-b";
+      state.bundleGeneration = serverGeneration;
+      state.configFilePaths = { settings: "/bundle-b/config.toml" };
+      state.configValues = { "settings.ref": "/b/ref-default" };
+    });
+    await loadStarted.promise;
+
+    // Mutate live state before replay to prove the replay uses the originally captured values and path.
+    if (outcome !== "commit") {
+      state.configValues["settings.ref"] = "/a/later-unsaved-edit";
+      state.configFilePaths.settings = "/bundle-a/other.toml";
+    }
+
+    if (outcome === "fail-before-412-arrives") {
+      releaseLoad.resolve();
+      await loadAttempt;
+      releaseFirstConfig.resolve();
+    } else {
+      releaseFirstConfig.resolve();
+      await new Promise(setImmediate);
+      releaseLoad.resolve();
+      await loadAttempt;
+    }
+
+    const saved = await savePromise;
+    assert.equal(state.bundleStateStale, false, "local bundle switch 412 must not show external stale banner");
+    if (outcome === "commit") {
+      assert.equal(saved, false);
+      assert.equal(seenConfigSaves.length, 1);
+      assert.equal(committedByBundle["/bundle-a"], null);
+      assert.equal(committedByBundle["/bundle-b"], null);
+      assert.equal(state.bundleGeneration, 1);
+      assert.equal(state.bundleRootPath, "/bundle-b");
+      assert.equal(state.configFilePaths.settings, "/bundle-b/config.toml");
+      assert.equal(state.terminalEntries.some((entry) => entry.kind === "error" && /Could not save/.test(entry.title)), false);
+    } else {
+      assert.equal(saved, true);
+      assert.equal(seenConfigSaves.length, 2);
+      assert.deepEqual(seenConfigSaves[1], {
+        path: "/bundle-a/config.toml",
+        values: { ref_path: "/a/ref-edited" },
+        generationHeader: "0",
+      });
+      assert.deepEqual(committedByBundle["/bundle-a"], {
+        path: "/bundle-a/config.toml",
+        values: { ref_path: "/a/ref-edited" },
+      });
+      assert.equal(state.configFilePaths.settings, "/bundle-a/config.toml");
+      assert.match(state.terminalEntries[0]?.body ?? "", /Saved 1 settings to \/bundle-a\/config\.toml/);
+      assert.equal(state.terminalEntries.some((entry) => entry.kind === "error" && /Could not save/.test(entry.title)), false);
+    }
+  });
+}
+
+test("#2237: delayed 412 replay of an older saveConfig cannot overwrite a newer save for the same config target", async (t) => {
+  const otherSetting = { id: "out", key: "out_dir", kind: "path", value: "" };
+  const otherControl = {
+    id: "other_settings",
+    kind: "configEditor",
+    label: "Other Settings",
+    configFile: { path: "other.toml" },
+    settings: [otherSetting],
+  };
+  const { refSetting, settingsControl } = setupBundleAConfigSaveState("/a/ref-older", [otherControl]);
+  state.configFilePaths.other_settings = "/bundle-a/other.toml";
+  state.configValues["other_settings.out"] = "/a/other-1";
+
+  const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const firstSaveStarted = Promise.withResolvers();
+  const releaseOlder412 = Promise.withResolvers();
+  const seenConfigSaves = [];
+  let settingsAttempts = 0;
+  let committedSettings = null;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      return Response.json({ error: "Bundle load failed." }, { status: 500 });
+    }
+    assert.equal(url, "/api/config/save");
+    seenConfigSaves.push({ controlID: body.controlID, path: body.path, values: { ...body.values } });
+    if (body.controlID === "settings") {
+      settingsAttempts += 1;
+      if (settingsAttempts === 1) {
+        firstSaveStarted.resolve();
+        await releaseOlder412.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      committedSettings = { path: body.path, values: { ...body.values } };
+    }
+    return Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
+  });
+
+  // 1) Start the older save and wait until its request is in flight.
+  const olderSave = saveConfig(settingsControl, false, [refSetting]);
+  await firstSaveStarted.promise;
+
+  // 2) Fail a bundle switch while the older save's 412 is still delayed in flight.
+  await loadBundleFromPicker(async () => {});
+
+  // 3) Enqueue a newer save for the same config target before the older 412 arrives, then mutate live state
+  //    to prove the newer save captured its values before enqueueing.
+  state.configValues["settings.ref"] = "/a/ref-newer";
+  const newerSave = saveConfig(settingsControl, false, [refSetting]);
+  state.configValues["settings.ref"] = "/a/ref-unsaved";
+
+  // An unrelated config target in the same bundle should still save without waiting behind `settings`.
+  assert.equal(await saveConfig(otherControl, false, [otherSetting]), true);
+
+  // Give the event loop a turn: an unserialized newer save would have completed before the older 412 arrived.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(
+    seenConfigSaves.filter((save) => save.controlID === "settings").length,
+    1,
+    "newer save for the same config target must wait behind the older save and its 412 replay",
+  );
+
+  // 4) Release the older save's delayed 412 and verify the newer edit wins on disk.
+  releaseOlder412.resolve();
+  assert.deepEqual(await Promise.all([olderSave, newerSave]), [true, true]);
+
+  const settingsSaves = seenConfigSaves.filter((save) => save.controlID === "settings");
+  assert.deepEqual(settingsSaves, [
+    { controlID: "settings", path: "/bundle-a/config.toml", values: { ref_path: "/a/ref-older" } },
+    { controlID: "settings", path: "/bundle-a/config.toml", values: { ref_path: "/a/ref-older" } },
+    { controlID: "settings", path: "/bundle-a/config.toml", values: { ref_path: "/a/ref-newer" } },
+  ]);
+  assert.deepEqual(committedSettings, {
+    path: "/bundle-a/config.toml",
+    values: { ref_path: "/a/ref-newer" },
+  });
+});
+
+test("#2237: saveConfig discards ok result silently if a bundle switch commits before saveConfig resumes", async (t) => {
+  const { refSetting, settingsControl } = setupBundleAConfigSaveState();
+
+  const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const configSaveStarted = Promise.withResolvers();
+  const releaseConfigSave = Promise.withResolvers();
+  const bundleLoadStarted = Promise.withResolvers();
+  const releaseBundleLoad = Promise.withResolvers();
+  const releaseBootstrap = Promise.withResolvers();
+  let serverGeneration = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      bundleLoadStarted.resolve();
+      await releaseBundleLoad.promise;
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    assert.equal(url, "/api/config/save");
+    configSaveStarted.resolve();
+    await releaseConfigSave.promise;
+    return Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
+  });
+
+  const savePromise = saveConfig(settingsControl, true, [refSetting]);
+  await configSaveStarted.promise;
+
+  const loadPromise = loadBundleFromPicker(async () => {
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.configFilePaths = {};
+    await releaseBootstrap.promise;
+  });
+  await bundleLoadStarted.promise;
+
+  // Resolve `/api/config/save` just before `/api/bundle/load` in the same turn so `withBundleSwitchReplay`
+  // checks the token before `switchGuard.commit()` runs, while `saveConfig` resumes after commit + reset.
+  releaseConfigSave.resolve();
+  releaseBundleLoad.resolve();
+
+  const saved = await savePromise;
+  assert.equal(saved, false);
+  assert.equal(
+    state.configFilePaths.settings,
+    undefined,
+    "stale saveConfig must not write old bundle config path into reset state",
+  );
+  assert.equal(
+    state.terminalEntries.some((entry) => /Saved 1 settings/.test(entry.title) || /Saved 1 settings/.test(entry.body ?? "")),
+    false,
+    "stale saveConfig must not append an outdated success message after switch commit",
+  );
+
+  releaseBootstrap.resolve();
+  await loadPromise;
+  assert.equal(state.configFilePaths.settings, undefined);
+  assert.equal(
+    state.terminalEntries.some((entry) => /Saved 1 settings/.test(entry.title) || /Saved 1 settings/.test(entry.body ?? "")),
+    false,
+  );
+});
+
+test("#2237: unexpected stale-generation 412 on precheck, config load, config save, action requests, and readStream flags the reload banner", async (t) => {
+  const { loadConfig, saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  const { checkExistingOutput } = await import("../dist/web/src/client/operations-already-run.js");
+  const { setRender } = await import("../dist/web/src/client/rerender.js");
+
+  const refSetting = { id: "ref", key: "ref_path", kind: "path", value: "" };
+  const settingsControl = {
+    id: "settings",
+    kind: "configEditor",
+    label: "Settings",
+    configFile: { path: "config.toml" },
+    settings: [refSetting],
+  };
+  const actionSpec = { id: "run", title: "Run tool", command: { executable: "tool", arguments: [] } };
+  const actionRef = { pageID: "main", sectionID: "run", actionID: "run" };
+  const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" };
+
+  const scenarios = [
+    {
+      name: "/api/precheck",
+      expectedUrl: "/api/precheck",
+      run: async () => {
+        ensureActionPrecheck("precheck:stale", actionRef, context);
+        await waitUntil(() => !state.loadingActionPrechecks.has("precheck:stale"));
+      },
+    },
+    {
+      name: "/api/config/load",
+      expectedUrl: "/api/config/load",
+      run: () => loadConfig(settingsControl),
+    },
+    {
+      name: "/api/config/save",
+      expectedUrl: "/api/config/save",
+      run: async () => {
+        await assert.rejects(() => saveConfig(settingsControl, false, [refSetting]), /bundleStateStale/);
+      },
+    },
+    {
+      name: "action request (/api/existing-output)",
+      expectedUrl: "/api/existing-output",
+      run: () => checkExistingOutput(context, actionRef),
+    },
+    {
+      name: "readStream (/api/run/stream)",
+      expectedUrl: "/api/run/stream",
+      run: () => runAction(actionSpec, context, actionRef, { skipExistingCheck: true, prerequisitesChecked: true }),
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    resetState();
+    completeBundleInstall();
+    state.bundleRootPath = "/bundle-a";
+    state.bundleGeneration = 0;
+    state.configFilePaths = { settings: "/bundle-a/config.toml" };
+    state.configValues = { "settings.ref": "/a/ref" };
+    state.labels = {
+      ...state.labels,
+      configLoadErrorFormat: "Could not load %{label}: %{error}",
+      configSaveErrorFormat: "Could not save %{label}: %{error}",
+    };
+
+    let renders = 0;
+    setRender(() => { renders += 1; });
+
+    let hits = 0;
+    const mockFetch = t.mock.method(globalThis, "fetch", async (url) => {
+      assert.equal(url, scenario.expectedUrl, `${scenario.name} should hit ${scenario.expectedUrl}`);
+      hits += 1;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    });
+
+    try {
+      await scenario.run();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(hits, 1, `${scenario.name} should make one request without looping`);
+      assert.equal(state.bundleStateStale, true, `${scenario.name} unexpected 412 must set state.bundleStateStale`);
+      assert.ok(renders >= 1, `${scenario.name} unexpected 412 must schedule a render for the reload banner`);
+    } finally {
+      mockFetch.mock.restore();
+      setRender(() => {});
+    }
+  }
+});
+
+test("#2237: 412 during a local bundle switch or non-412 errors on precheck/config load/readStream do not flag state.bundleStateStale", async (t) => {
+  resetState();
+  const { loadConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { beginBundleSwitch, completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  const settingsControl = {
+    id: "settings",
+    kind: "configEditor",
+    label: "Settings",
+    configFile: { path: "config.toml" },
+    settings: [{ id: "ref", key: "ref_path", kind: "path", value: "" }],
+  };
+  const actionSpec = { id: "run", title: "Run tool", command: { executable: "tool", arguments: [] } };
+  const actionRef = { pageID: "main", sectionID: "run", actionID: "run" };
+  const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" };
+
+  completeBundleInstall();
+  state.bundleRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+
+  // 1) 412 arriving after a local switch fails must not show the external reload banner.
+  const precheckStarted = Promise.withResolvers();
+  const releasePrecheck = Promise.withResolvers();
+  const streamStarted = Promise.withResolvers();
+  const releaseStream = Promise.withResolvers();
+  const mockFetch = t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "/api/precheck") {
+      precheckStarted.resolve();
+      await releasePrecheck.promise;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    if (url === "/api/run/stream") {
+      streamStarted.resolve();
+      await releaseStream.promise;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    return Response.json({ error: "Server error" }, { status: 500 });
+  });
+
+  ensureActionPrecheck("precheck:switch", actionRef, context);
+  const streamRun = runAction(actionSpec, context, actionRef, { skipExistingCheck: true, prerequisitesChecked: true });
+  await Promise.all([precheckStarted.promise, streamStarted.promise]);
+
+  const guard = beginBundleSwitch();
+  guard.finish(false);
+
+  releasePrecheck.resolve();
+  releaseStream.resolve();
+  await waitUntil(() => !state.loadingActionPrechecks.has("precheck:switch"));
+  await streamRun;
+  assert.equal(state.bundleStateStale, false, "412 caused by a local failed switch must not flag stale banner");
+
+  // 2) Ordinary HTTP 500 errors must not flag state.bundleStateStale.
+  await loadConfig(settingsControl);
+  assert.equal(state.bundleStateStale, false, "non-412 error must not flag stale banner");
+  mockFetch.mock.restore();
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };

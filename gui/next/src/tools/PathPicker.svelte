@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { Folder, FolderOpen, File, ArrowLeft } from "@lucide/svelte";
   import type { Location } from "../library-edit.ts";
+  import AllowFolderShortcut from "../settings/AllowFolderShortcut.svelte";
   import { ApiError, browsePicker, type PickerEntry } from "./api.ts";
   import { installedReferences } from "./installed-references.ts";
 
@@ -36,6 +37,7 @@
   let pending = $state(false);
   let error = $state("");
   let name = $state("");
+  let openCount = $state(0);
   const browseKinds = ["BAM", "CRAM", "VCF", "GVCF", "FASTQ", "RAW"];
   const browseFiles = $derived(
     !reference && (mode === "file" || mode === "file-or-folder")
@@ -105,6 +107,7 @@
   }
 
   function open() {
+    openCount += 1;
     trail = [];
     name = "";
     dialog.showModal();
@@ -256,6 +259,11 @@
         </button>
       </div>
     {/if}
+  {/if}
+  {#if panel === "browse"}
+    {#key openCount}
+      <AllowFolderShortcut disabled={pending} onAllowed={() => load([])} />
+    {/key}
   {/if}
 </dialog>
 
