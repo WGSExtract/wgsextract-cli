@@ -1,28 +1,21 @@
 """Bounded local FASTA metadata for preflight; never follow header URIs."""
 
-import os
 from itertools import islice
-from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.core.builds import (
-    build_from_chr1_length,
-    build_from_path,
-    canonical_build,
-)
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
-from wgsextract_cli.core.constants import REF_GENOME_FILENAMES, REFERENCE_MODELS
 from wgsextract_cli.core.ref_library.assets import (
-    header_sequences,
     is_fasta_path,
-    read_fai_lengths,
-    reference_dict_path,
     reference_genomes_dir,
     resolve_reference_library,
-    select_reference_fasta,
-    sequence_signature,
 )
-from wgsextract_cli.core.ref_library.resolver import library_roots
+from wgsextract_cli.core.ref_library.bounded import (
+    MAX_INDEX_BYTES,
+    BoundedCramReference,
+    read_bounded_fai,
+    read_bounded_metadata,
+    resolve_bounded_cram_source,
+)
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from .operations import PathGuard
@@ -30,7 +23,7 @@ from .preflight_analysis_data import Asset
 from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
 from .transport import Diagnostic
 
-_MAX_REFERENCE_METADATA = 8 << 20
+_MAX_REFERENCE_METADATA = MAX_INDEX_BYTES
 
 
 def reference_incompatible(
@@ -110,53 +103,10 @@ def local_reference(
 
 def read_bounded_fai_lengths(reference: Path, guard: PathGuard) -> dict[str, int]:
     """Read a FASTA's .fai contig lengths only when allowed and within 8 MiB."""
-    fai = Path(f"{reference}.fai")
-    return read_fai_lengths(reference) if _inspectable(fai, guard) else {}
-
-
-def _default_library_fasta(
-    genome_dirs: list[Path],
-    candidates: list[Path],
-    specified: Path | None,
-    guard: PathGuard,
-) -> Path | None:
-    """Mirror ``ReferenceLibrary._default_fasta()`` within bounded preflight rules."""
-    for folder in genome_dirs:
-        for file_name in REF_GENOME_FILENAMES.values():
-            potential = folder / file_name
-            if guard.allows(potential) and potential.is_file():
-                return potential
-    chosen = select_reference_fasta(
-        [str(candidate) for candidate in candidates],
-        str(specified) if specified is not None else None,
+    _, lengths = read_bounded_fai(
+        reference, allowed=guard.allows, max_bytes=_MAX_REFERENCE_METADATA
     )
-    return Path(chosen) if chosen else None
-
-
-def _reresolve_for_known_signature(
-    selected: Path,
-    known: dict[str, int],
-    dictionary: list[dict[str, str]],
-    lengths: dict[str, int],
-    genome_dirs: list[Path],
-    guard: PathGuard,
-) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
-    """Mirror ``ReferenceLibrary._reresolve_fasta_for_build()`` for known signatures."""
-    model = REFERENCE_MODELS.get(sequence_signature(lengths))
-    target = canonical_build(model[0]) if model else None
-    if not target:
-        return selected, known, dictionary
-    path_build = build_from_chr1_length(known) or build_from_path(selected.name)
-    if not path_build or path_build == target:
-        return selected, known, dictionary
-    for folder in genome_dirs:
-        for key, file_name in REF_GENOME_FILENAMES.items():
-            if build_from_path(f"{key} {file_name}") != target:
-                continue
-            potential = folder / file_name
-            if guard.allows(potential) and potential.is_file():
-                return potential, *_reference_metadata(potential, guard)
-    return None, {}, []
+    return lengths
 
 
 def cram_source_reference(
@@ -164,103 +114,32 @@ def cram_source_reference(
     lengths: dict[str, int],
     sequences: list[dict[str, str]],
     guard: PathGuard,
-) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
+) -> BoundedCramReference:
     """Bounded, execution-equivalent CRAM source FASTA lookup for ``base_args()``.
 
     Accepts a library FASTA whose contig dictionary is a superset of the CRAM's
     ``@SQ`` dictionary (e.g. a Y/MT-only CRAM decoded by a full GRCh38 FASTA)
     when ``base_args()`` -> ``ReferenceLibrary`` selects that FASTA and every
-    input contig matches in length and M5.
+    input contig matches in length and M5. Stops with ``uninspectable_index``
+    if an earlier candidate index exceeds the 8 MiB inspection bound or cannot
+    be read.
     """
-    expanded = Path(os.path.expanduser(fspath(specified))) if specified else None
-    if expanded is not None:
-        if not guard.allows(expanded):
-            return None, {}, []
-        if expanded.is_file():
-            return expanded, *_reference_metadata(expanded, guard)
-    if not lengths:
-        return None, {}, []
-    roots = library_roots(expanded)
-    if roots.fasta:
-        fasta = Path(roots.fasta)
-        if not guard.allows(fasta) or not fasta.is_file():
-            return None, {}, []
-        return fasta, *_reference_metadata(fasta, guard)
-    if not roots.root:
-        return None, {}, []
-    library = Path(roots.root)
-    genome_dirs = [
-        folder
-        for folder in dict.fromkeys((library, Path(reference_genomes_dir(library))))
-        if guard.allows(folder) and folder.is_dir()
-    ]
-    if not genome_dirs:
-        return None, {}, []
-
-    target_signature = sequence_signature(lengths)
-    candidates: list[Path] = []
-    signature_selected: Path | None = None
-    for folder in genome_dirs:
-        try:
-            entries = sorted(islice(folder.iterdir(), 256))
-        except OSError:
-            continue
-        for candidate in entries:
-            if (
-                not is_fasta_path(candidate)
-                or not guard.allows(candidate)
-                or not candidate.is_file()
-            ):
-                continue
-            candidates.append(candidate)
-            fai_lengths = read_bounded_fai_lengths(candidate, guard)
-            if fai_lengths and sequence_signature(fai_lengths) == target_signature:
-                signature_selected = candidate
-                break
-        if signature_selected is not None:
-            break
-
-    if signature_selected is not None:
-        known, dictionary = _reference_metadata(signature_selected, guard)
-        if not known or reference_incompatible(
-            sequences, lengths, known, dictionary, allow_subset=False
-        ):
-            return None, {}, []
-        return signature_selected, known, dictionary
-
-    selected = _default_library_fasta(genome_dirs, candidates, expanded, guard)
-    if selected is None:
-        return None, {}, []
-    known, dictionary = _reference_metadata(selected, guard)
-    selected, known, dictionary = _reresolve_for_known_signature(
-        selected, known, dictionary, lengths, genome_dirs, guard
+    return resolve_bounded_cram_source(
+        specified,
+        lengths,
+        sequences,
+        allowed=guard.allows,
+        max_bytes=_MAX_REFERENCE_METADATA,
     )
-    if selected is None or not known:
-        return None, {}, []
-    if reference_incompatible(
-        sequences, lengths, known, dictionary, allow_subset=False
-    ):
-        return None, {}, []
-    return selected, known, dictionary
 
 
 def _reference_metadata(
     reference: Path, guard: PathGuard
 ) -> tuple[dict[str, int], list[dict[str, str]]]:
-    dictionary = Path(reference_dict_path(reference))
-    sequences = []
-    if _inspectable(dictionary, guard):
-        try:
-            with dictionary.open(encoding="utf-8") as stream:
-                sequences = header_sequences(stream.read(_MAX_REFERENCE_METADATA))
-        except (OSError, UnicodeError):
-            pass
-    lengths = read_bounded_fai_lengths(reference, guard)
-    return lengths or {
-        row["SN"]: int(row["LN"])
-        for row in sequences
-        if "SN" in row and row.get("LN", "").isdigit()
-    }, sequences
+    lengths, sequences, _ = read_bounded_metadata(
+        reference, allowed=guard.allows, max_bytes=_MAX_REFERENCE_METADATA
+    )
+    return lengths, sequences
 
 
 def t2t_diagnostics(
@@ -332,14 +211,3 @@ def t2t_diagnostics(
             issue["repair"] = index_repair
         return [issue]
     return []
-
-
-def _inspectable(path: Path, guard: PathGuard) -> bool:
-    try:
-        return (
-            guard.allows(path)
-            and path.is_file()
-            and path.stat().st_size <= _MAX_REFERENCE_METADATA
-        )
-    except OSError:
-        return False

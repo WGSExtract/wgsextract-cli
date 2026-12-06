@@ -263,12 +263,18 @@ def yfull_diagnostics(
             selection = select_contigs(header, "associated", mt=True, source=str(path))
 
     source_ref: Path | None = None
+    uninspectable_index: Path | None = None
     if kind == "cram" and lengths:
-        source_ref, ref_lengths, _ = cram_source_reference(
+        probe = cram_source_reference(
             specified,
             lengths,
             header_sequences(header),
             guard,
+        )
+        source_ref, ref_lengths, uninspectable_index = (
+            probe.fasta,
+            probe.lengths,
+            probe.uninspectable_index,
         )
         # Execution's y_selection.check_reference() raises when a CRAM's
         # associated Y contig cannot be confirmed in the local FASTA's .fai/.dict.
@@ -295,11 +301,17 @@ def yfull_diagnostics(
     if kind == "cram" and source_ref is None:
         # Bounded preflight cannot confirm self-contained CRAM decoding without
         # scanning slices, so a missing source FASTA must block launch.
+        message = (
+            f"Reference index {uninspectable_index.name} is too large or "
+            f"unreadable to inspect to decode {path.name}."
+            if uninspectable_index is not None
+            else f"No matching local FASTA was confirmed to decode {path.name}."
+        )
         _escalate_or_append(
             existing,
             rows,
             code="reference_unconfirmed",
-            message=f"No matching local FASTA was confirmed to decode {path.name}.",
+            message=message,
             path=path,
         )
 

@@ -715,13 +715,20 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt-haplogroup" and alignment
     reference_subset = required and not alignment
+    uninspectable_index: Path | None = None
     if name == "extract/y-mt-extract" and kind == "cram":
-        reference, reference_lengths, dictionary = cram_source_reference(
+        probe = cram_source_reference(
             specified,
             lengths,
             sequences,
             guard,
         )
+        reference, reference_lengths, dictionary = (
+            probe.fasta,
+            probe.lengths,
+            probe.dictionary,
+        )
+        uninspectable_index = probe.uninspectable_index
     else:
         reference, reference_lengths, dictionary = local_reference(
             specified,
@@ -738,11 +745,15 @@ def _reference_diagnostics(
             or name in _CALLERS | {"bam/to-cram", "microarray"}
             or (alignment and name == "vep/run")
         ):
-            message = (
-                "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
-                if kind == "cram"
-                else "No matching local FASTA was confirmed."
-            )
+            if uninspectable_index is not None:
+                message = (
+                    f"Reference index {uninspectable_index.name} is too large or "
+                    "unreadable to inspect; no matching local FASTA was confirmed."
+                )
+            elif kind == "cram":
+                message = "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
+            else:
+                message = "No matching local FASTA was confirmed."
             root = (
                 specified
                 if specified and specified.is_dir()
@@ -764,7 +775,9 @@ def _reference_diagnostics(
                     message,
                     path=path,
                     repair=repair or repair_hint("ref/library-list", path),
-                    severity="error" if required else "warning",
+                    severity="error"
+                    if (required or uninspectable_index is not None)
+                    else "warning",
                 )
             )
         return rows

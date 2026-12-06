@@ -14,7 +14,6 @@ import sys
 import threading
 import time
 from collections.abc import Sequence
-from os import fspath
 from pathlib import Path
 from typing import IO, Literal, NamedTuple
 
@@ -38,18 +37,15 @@ from wgsextract_cli.core.artifact_facts import (
     index_state,
     read_header,
 )
-from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.process_registry import managed_process, run_captured
-from wgsextract_cli.core.ref_library.assets import (
-    header_sequences,
-    read_fai_lengths,
-    reference_dict_path,
+from wgsextract_cli.core.ref_library.assets import header_sequences
+from wgsextract_cli.core.ref_library.bounded import (
+    MAX_INDEX_BYTES,
+    resolve_bounded_cram_source,
 )
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
-from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.tool_commands import _tool_command_parts
-from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 
 YFullMapper = Literal["bwa", "minimap2"]
@@ -57,7 +53,7 @@ _KNOWN_PLATFORMS = frozenset({"ont", "pacbio", "ultima", "illumina", "dnbseq"})
 _SAMPLE_LIMIT = UNPAIRED_SAMPLE_LIMIT
 _SAMPLE_MAX_BYTES = 16 << 20
 _SAMPLE_TIMEOUT_S = 5.0
-_MAX_INDEX_BYTES = 8 << 20
+_MAX_INDEX_BYTES = MAX_INDEX_BYTES
 _PAIRED_PRIMARY_EXPR = "(flag & 0xc0) == 0x40 || (flag & 0xc0) == 0x80"
 
 
@@ -534,77 +530,19 @@ def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
     return mappers[0] if mappers else None
 
 
-def _inspectable_index(path: Path) -> bool:
-    try:
-        return (
-            read_scope.may_follow(path)
-            and path.is_file()
-            and path.stat().st_size <= _MAX_INDEX_BYTES
-        )
-    except OSError:
-        return False
-
-
 def _cram_source_reference(
-    path: Path,
     header: str,
     lengths: dict[str, int],
     ref: PathInput | None,
 ) -> Path | None:
-    """Resolve a CRAM's local source FASTA like ``base_args()``, honoring read_scope."""
-    ref_arg = os.path.expanduser(fspath(ref)) if ref else None
-    if ref_arg:
-        explicit = Path(ref_arg)
-        if not read_scope.may_follow(explicit):
-            return None
-        if explicit.is_file():
-            return explicit
-    if not lengths:
-        return None
-    try:
-        lib = ReferenceLibrary(
-            ref_arg,
-            calculate_bam_md5(path, header=header),
-            skip_full_search=True,
-            verify_download=False,
-        )
-    except (OSError, RuntimeError, ValueError):
-        return None
-    if not lib.fasta:
-        return None
-    candidate = Path(lib.fasta)
-    if not read_scope.may_follow(candidate) or not candidate.is_file():
-        return None
-    fai = Path(f"{candidate}.fai")
-    dict_path = Path(reference_dict_path(candidate))
-    dictionary: list[dict[str, str]] = []
-    if _inspectable_index(dict_path):
-        try:
-            with dict_path.open(encoding="utf-8") as stream:
-                dictionary = header_sequences(stream.read(_MAX_INDEX_BYTES))
-        except (OSError, UnicodeError):
-            pass
-    ref_lengths = read_fai_lengths(candidate) if _inspectable_index(fai) else {}
-    if not ref_lengths:
-        ref_lengths = {
-            row["SN"]: int(row["LN"])
-            for row in dictionary
-            if "SN" in row and row.get("LN", "").isdigit()
-        }
-    if not ref_lengths:
-        return None
-    sequences = header_sequences(header)
-    if sequences:
-        try:
-            if alignment_reference_problems(
-                sequences, ref_lengths, dictionary, allow_reference_subset=False
-            ):
-                return None
-        except (KeyError, ValueError):
-            return None
-    elif any(ref_lengths.get(name) != ln for name, ln in lengths.items()):
-        return None
-    return candidate
+    """Resolve a CRAM's local source FASTA like ``base_args()`` within bounded limits."""
+    return resolve_bounded_cram_source(
+        ref,
+        lengths,
+        header_sequences(header),
+        allowed=read_scope.may_follow,
+        max_bytes=_MAX_INDEX_BYTES,
+    ).fasta
 
 
 def yfull_realign_mappers(
@@ -628,7 +566,7 @@ def yfull_realign_mappers(
             header, "associated", mt=True, source=str(path)
         ).contigs
     source_ref = (
-        _cram_source_reference(path, header, lengths, ref) if kind == "cram" else None
+        _cram_source_reference(header, lengths, ref) if kind == "cram" else None
     )
     can_sample = False
     if contigs and (kind != "cram" or source_ref is not None):

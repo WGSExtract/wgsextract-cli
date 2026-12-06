@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import builtins
 import gzip
 import os
 import random
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -40,6 +44,34 @@ def _write_bgzf_fasta(plain: Path, dest_gz: Path) -> Path:
     run_command(["samtools", "faidx", str(dest_gz)])
     run_command(["samtools", "dict", str(dest_gz), "-o", reference_dict_path(dest_gz)])
     return dest_gz
+
+
+@contextmanager
+def _forbid_open(monkeypatch: pytest.MonkeyPatch, forbidden: Path) -> Iterator[None]:
+    """Fail if Python opens ``forbidden`` via ``Path.open`` or ``open``."""
+    target = os.path.normcase(os.path.abspath(forbidden))
+    real_path_open = Path.open
+    real_builtin_open = builtins.open
+
+    def _check(candidate: Any) -> None:
+        if (
+            isinstance(candidate, (str, os.PathLike))
+            and os.path.normcase(os.path.abspath(candidate)) == target
+        ):
+            raise AssertionError(f"oversized index was opened: {candidate}")
+
+    def guarded_path_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        _check(self)
+        return real_path_open(self, *args, **kwargs)
+
+    def guarded_builtin_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        _check(file)
+        return real_builtin_open(file, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "open", guarded_path_open)
+        scoped.setattr(builtins, "open", guarded_builtin_open)
+        yield
 
 
 def _bind_default_library(ref_lib: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -768,28 +800,31 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
         Path(reference_dict_path(hs38_gz)).unlink()
         os.truncate(Path(f"{hs38_gz}.fai"), _METADATA_LIMIT + 1)
 
-        # deps ready (yfull_realign) also honors the 8 MiB guard and does not decode unconfirmed CRAMs.
+        # deps ready (yfull_realign) and preflight both honor the 8 MiB guard without opening the .fai.
+        hs38_fai = Path(f"{hs38_gz}.fai")
         monkeypatch.setitem(config.settings, "reference_library", str(ref_lib))
-        assert yfull_realign.yfull_realign_mappers(cram, ref=ref_lib) == ("bwa",)
-
-        status, cram_report = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "extract/y-mt-extract",
-                "params": {
-                    "input": str(cram),
-                    "ref": str(ref_lib),
-                    "outdir": str(tmp_path),
-                    "t2t": True,
+        with _forbid_open(monkeypatch, hs38_fai):
+            assert yfull_realign.yfull_realign_mappers(cram, ref=ref_lib) == ("bwa",)
+            status, cram_report = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "extract/y-mt-extract",
+                    "params": {
+                        "input": str(cram),
+                        "ref": str(ref_lib),
+                        "outdir": str(tmp_path),
+                        "t2t": True,
+                    },
                 },
-            },
-        )
+            )
         assert status == 200 and not cram_report["ready"], cram_report
         assert any(
-            d["code"] == "reference_unconfirmed" and d["severity"] == "error"
+            d["code"] == "reference_unconfirmed"
+            and d["severity"] == "error"
+            and hs38_fai.name in d["message"]
             for d in cram_report["diagnostics"]
-        )
+        ), cram_report
 
 
 @needs_tools("bwa", "samtools", "bgzip")
@@ -954,6 +989,50 @@ def test_2228_yfull_cram_first_signature_match_m5_mismatch_blocks_without_skippi
                 d["code"] == "reference_unconfirmed" and d["severity"] == "error"
                 for d in blocked["diagnostics"]
             ), (route, blocked)
+
+        # Padding the first candidate's .fai past 8 MiB must NOT treat it as a non-match
+        # and let hs38.fa.gz win: execution still selects a_wrong_m5.fa.gz unbounded.
+        wrong_fai = Path(f"{wrong_gz}.fai")
+        os.truncate(wrong_fai, _METADATA_LIMIT + 1)
+        assert base_args(
+            str(cram),
+            ref=lib,
+            outdir=tmp_path / "out_first_oversized",
+            threads=1,
+            memory=None,
+        ).ref == str(wrong_gz)
+
+        with _forbid_open(monkeypatch, wrong_fai):
+            assert yfull_realign.yfull_realign_mappers(cram, ref=lib) == ("bwa",)
+            for route, t2t_flag in (
+                ("/estimate", True),
+                ("/estimate?check_dependencies=1", True),
+                ("/estimate", False),
+            ):
+                status, oversized = client.request(
+                    "POST",
+                    route,
+                    {
+                        "op": "extract/y-mt-extract",
+                        "params": {
+                            "input": str(cram),
+                            "ref": str(lib),
+                            "outdir": str(work),
+                            "t2t": t2t_flag,
+                        },
+                    },
+                )
+                assert status == 200 and not oversized["ready"], (
+                    route,
+                    t2t_flag,
+                    oversized,
+                )
+                assert any(
+                    d["code"] == "reference_unconfirmed"
+                    and d["severity"] == "error"
+                    and wrong_fai.name in d["message"]
+                    for d in oversized["diagnostics"]
+                ), (route, t2t_flag, oversized)
 
         # Removing the mismatching first candidate lets both execution and preflight select hs38.fa.gz.
         for sidecar in genomes.glob("a_wrong_m5.*"):

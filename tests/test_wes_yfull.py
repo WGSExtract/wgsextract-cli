@@ -2,9 +2,13 @@
 coverage and telling an exome from low-coverage WGS; and the T2T Y+MT BAM
 yFull asks for (``extract y-mt-extract --t2t``)."""
 
+import builtins
 import csv
+import os
 import random
+from argparse import Namespace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -326,3 +330,80 @@ def test_an_exome_is_reported_as_wes_not_low_coverage():
     with collecting(collected):
         _record_info(shallow, "lowpass.bam")
     assert [w.code for w in collected.warnings] == ["low_coverage"]
+
+
+@needs_tools("samtools", "bgzip")
+def test_2228_yfull_deps_ready_never_opens_oversized_candidate_fai(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``deps ready`` checks the 8 MiB .fai bound before opening candidate indexes."""
+    from wgsextract_cli.commands._readiness_tools import command_tools
+    from wgsextract_cli.core import yfull_realign
+    from wgsextract_cli.core.ref_library.assets import reference_dict_path
+
+    lib = tmp_path / "lib"
+    genomes = lib / "genomes"
+    genomes.mkdir(parents=True)
+
+    seqs = {"chr1": "A" * 500, "chrY": "C" * 500, "chrM": "G" * 500}
+    huge_fa = write_fasta(genomes / "a_huge.fa", seqs)
+    run_command(["samtools", "faidx", str(huge_fa)])
+    huge_fai = Path(f"{huge_fa}.fai")
+    os.truncate(huge_fai, (8 << 20) + 1)
+
+    good_fa = write_fasta(genomes / "hs38.fa", seqs)
+    run_command(["samtools", "faidx", str(good_fa)])
+    run_command(["samtools", "dict", str(good_fa), "-o", reference_dict_path(good_fa)])
+
+    cram_dir = tmp_path / "work"
+    cram_dir.mkdir()
+    pb_bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:500",
+            "@SQ\tSN:chrY\tLN:500",
+            "@SQ\tSN:chrM\tLN:500",
+            "@RG\tID:pb1\tSM:s1\tPL:PACBIO",
+            f"m64001_1/1/ccs\t99\tchrY\t10\t60\t50M\t=\t100\t140\t{'C' * 50}\t{'I' * 50}\tRG:Z:pb1",
+            f"m64001_1/1/ccs\t147\tchrY\t100\t60\t50M\t=\t10\t-140\t{'C' * 50}\t{'I' * 50}\tRG:Z:pb1",
+        ],
+        tmp_path / "pb_pe.bam",
+    )
+    cram = cram_dir / "pb_pe.cram"
+    run_command(["samtools", "view", "-C", "-T", str(good_fa), "-o", str(cram), pb_bam])
+    run_command(["samtools", "index", str(cram)])
+
+    target = os.path.normcase(os.path.abspath(huge_fai))
+    real_path_open = Path.open
+    real_builtin_open = builtins.open
+
+    def _guard(candidate: Any) -> None:
+        if (
+            isinstance(candidate, (str, os.PathLike))
+            and os.path.normcase(os.path.abspath(candidate)) == target
+        ):
+            raise AssertionError(f"oversized index was opened: {candidate}")
+
+    def guarded_path_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        _guard(self)
+        return real_path_open(self, *args, **kwargs)
+
+    def guarded_builtin_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        _guard(file)
+        return real_builtin_open(file, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "open", guarded_path_open)
+        scoped.setattr(builtins, "open", guarded_builtin_open)
+        # Oversized earlier .fai is never opened and blocks skipping to hs38.fa,
+        # so the PacBio CRAM is not decoded (remains minimap2).
+        assert yfull_realign.yfull_realign_mappers(cram, ref=lib) == ("minimap2",)
+        tools = command_tools(
+            Namespace(_command="extract y-mt-extract", input=cram, ref=lib, t2t=True)
+        )
+        assert "minimap2" in tools and "bwa" not in tools
+
+    # Removing the oversized candidate lets deps ready resolve hs38.fa and decode paired reads -> bwa.
+    for path in genomes.glob("a_huge.*"):
+        path.unlink()
+    assert yfull_realign.yfull_realign_mappers(cram, ref=lib) == ("bwa",)
