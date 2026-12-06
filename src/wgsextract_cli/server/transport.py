@@ -234,6 +234,8 @@ class LibraryFile(LibraryFileRequired, total=False):
     job: str
     active_job: str
     compressed_copy_id: str
+    origin: Literal["lab", "generated"]
+    primary: bool
 
 
 class LibraryPersonRequired(TypedDict):
@@ -245,6 +247,7 @@ class LibraryPersonRequired(TypedDict):
 class LibraryPerson(LibraryPersonRequired, total=False):
     note: str
     relationship: str
+    first_tested: str
     folder: str
     location: str
     sex_evidence: LibrarySex
@@ -334,14 +337,54 @@ class LibraryPersonUpdateRequired(LibraryRevision):
 
 class LibraryPersonUpdate(LibraryPersonUpdateRequired, total=False):
     relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+    first_tested: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
 class LibraryConfirmation(LibraryRevision):
     confirmed: Literal[True]
 
 
+class LibraryPersonRemove(LibraryConfirmation, total=False):
+    delete_outputs: bool
+    delete_file_ids: Annotated[
+        list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)
+    ]
+
+
+class LibraryPersonRemoved(LibraryRevision, total=False):
+    deleted: list[str]
+
+
+class LibraryRemovableFile(TypedDict):
+    id: LibraryVersion
+    name: str
+    path: str
+    size_bytes: int
+    indexes: list[str]
+
+
+class LibraryRemovableOutputs(TypedDict):
+    version: LibraryVersion
+    destructive_allowed: bool
+    files: list[LibraryRemovableFile]
+
+
+class LibraryPrimaryUpdate(LibraryRevision):
+    file_id: LibraryVersion
+
+
+class LibraryFileOriginUpdate(LibraryRevision):
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
+    origin: Literal["lab", "generated"]
+
+
 class LibraryVisibility(LibraryConfirmation):
     listed: bool
+
+
+class LibraryBatchVisibility(LibraryConfirmation):
+    listed: bool
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
 
 
 class Index(TypedDict):

@@ -22,6 +22,21 @@ _PERSON = f"{MUTATION_PREFIX}people"
 _FILE = f"{MUTATION_PREFIX}files"
 _PERSON_ID = "[a-f0-9]{32}(?:[a-f0-9]{32})?"
 _FILE_ID = "[a-f0-9]{64}"
+_MAX_BATCH_FILES = 500
+
+
+def _validate_file_ids(value: object) -> list[str]:
+    if (
+        not isinstance(value, list)
+        or not 1 <= len(value) <= _MAX_BATCH_FILES
+        or any(
+            not isinstance(item, str) or not re.fullmatch(_FILE_ID, item)
+            for item in value
+        )
+        or len(set(value)) != len(value)
+    ):
+        raise RequestError(400, "usage", "Expected a unique list of library file IDs.")
+    return value
 
 
 def _library(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -141,7 +156,11 @@ def _edit_person(
     from .library_registry import PersonEdit
 
     version, data = _edit_fields(
-        http, query, "name", "note", optional=frozenset({"relationship"})
+        http,
+        query,
+        "name",
+        "note",
+        optional=frozenset({"relationship", "first_tested"}),
     )
     name, note = data["name"], data["note"]
     if (
@@ -168,6 +187,17 @@ def _edit_person(
                 400, "usage", "Enter a short, single-line relationship (optional)."
             )
         changes["relationship"] = relationship.strip()
+    if "first_tested" in data:
+        first_tested = data["first_tested"]
+        if (
+            not isinstance(first_tested, str)
+            or len(first_tested) > 60
+            or (first_tested and not first_tested.isprintable())
+        ):
+            raise RequestError(
+                400, "usage", "Enter a short, single-line first-tested date (optional)."
+            )
+        changes["first_tested"] = first_tested.strip()
     server = http.server
     result = server.library_registry.edit_person(
         match["id"],
@@ -179,13 +209,74 @@ def _edit_person(
     http._send_json(200, result)
 
 
+def _removable_outputs(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    server = http.server
+    if not server.loopback:
+        raise RequestError(
+            403, "library_read_only", "Library edits require a local server."
+        )
+    if not server.token:
+        raise RequestError(401, "unauthorized", "Library edits require a server token.")
+    if query:
+        raise RequestError(
+            400, "usage", "Removable outputs preview does not accept query parameters."
+        )
+    result = server.library_registry.removable_outputs(
+        match["id"],
+        server.guard,
+        server.browse_guard,
+        results=server.manager.history.library_results,
+    )
+    http._send_json(200, result)
+
+
 def _remove_person(
     http: Handler, match: re.Match[str], query: dict[str, list[str]]
 ) -> None:
-    version, _ = _edit_fields(http, query, "confirmed", confirm=True)
+    version, data = _edit_fields(
+        http,
+        query,
+        "confirmed",
+        confirm=True,
+        optional=frozenset({"delete_outputs", "delete_file_ids"}),
+    )
+    delete_outputs = data.get("delete_outputs", False)
+    if not isinstance(delete_outputs, bool):
+        raise RequestError(400, "usage", "delete_outputs must be true or false.")
+    delete_file_ids: list[str] | None = None
+    if delete_outputs:
+        if "delete_file_ids" not in data:
+            raise RequestError(400, "usage", "List the generated output IDs to delete.")
+        delete_file_ids = _validate_file_ids(data["delete_file_ids"])
+    elif "delete_file_ids" in data:
+        raise RequestError(
+            400, "usage", "delete_file_ids requires delete_outputs to be true."
+        )
     server = http.server
-    result = server.library_registry.edit_person(
-        match["id"], version, {"removed": True}, server.guard, server.browse_guard
+    result = server.library_registry.remove_person(
+        match["id"],
+        version,
+        server.guard,
+        server.browse_guard,
+        delete_outputs=delete_outputs,
+        delete_file_ids=delete_file_ids,
+        results=server.manager.history.library_results,
+    )
+    http._send_json(200, result)
+
+
+def _set_primary(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, data = _edit_fields(http, query, "file_id")
+    file_id = data["file_id"]
+    if not isinstance(file_id, str) or not re.fullmatch(_FILE_ID, file_id):
+        raise RequestError(400, "usage", "Expected a library file ID.")
+    server = http.server
+    result = server.library_registry.set_primary(
+        match["id"], file_id, version, server.guard, server.browse_guard
     )
     http._send_json(200, result)
 
@@ -203,6 +294,37 @@ def _visibility(
     http._send_json(200, result)
 
 
+def _batch_visibility(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, data = _edit_fields(
+        http, query, "confirmed", "listed", "file_ids", confirm=True
+    )
+    if not isinstance(listed := data["listed"], bool):
+        raise RequestError(400, "usage", "Choose whether to list the files.")
+    file_ids = _validate_file_ids(data["file_ids"])
+    server = http.server
+    result = server.library_registry.set_visibility_batch(
+        file_ids, version, listed, server.guard, server.browse_guard
+    )
+    http._send_json(200, result)
+
+
+def _set_file_origin(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    version, data = _edit_fields(http, query, "file_ids", "origin")
+    origin = data["origin"]
+    if origin not in ("lab", "generated"):
+        raise RequestError(400, "usage", "Choose lab or generated for file origin.")
+    file_ids = _validate_file_ids(data["file_ids"])
+    server = http.server
+    result = server.library_registry.set_file_origins(
+        file_ids, origin, version, server.guard, server.browse_guard
+    )
+    http._send_json(200, result)
+
+
 LIBRARY_ROUTES = (
     ("GET", LIBRARY_PATH, _library),
     ("GET", "/v1/disks", _disks),
@@ -211,8 +333,16 @@ LIBRARY_ROUTES = (
     ("POST", SUGGEST_PATH, _suggest),
     ("DELETE", SUGGEST_PATH, _cancel_suggest),
     ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})", _edit_person),
+    (
+        "GET",
+        rf"{_PERSON}/(?P<id>{_PERSON_ID})/removable-outputs",
+        _removable_outputs,
+    ),
     ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})/remove", _remove_person),
+    ("POST", rf"{_PERSON}/(?P<id>{_PERSON_ID})/primary", _set_primary),
     ("POST", rf"{_FILE}/(?P<id>{_FILE_ID})/visibility", _visibility),
+    ("POST", f"{_FILE}/visibility", _batch_visibility),
+    ("POST", f"{_FILE}/origin", _set_file_origin),
 )
 
 
@@ -250,34 +380,38 @@ def library_paths(
     json_errors = errors(400, 401, 403, 404, 409, 411, 413, 415, 503)
 
     def edit(
-        operation: str, summary: str, payload: str, pattern: str
+        operation: str,
+        summary: str,
+        payload: str,
+        pattern: str | None = None,
+        result_schema: str = "LibraryRevision",
     ) -> dict[str, Any]:
-        return {
-            "post": {
-                "operationId": operation,
-                "summary": summary,
-                "parameters": [
-                    {
-                        "name": "id",
-                        "in": "path",
-                        "required": True,
-                        "schema": {"type": "string", "pattern": f"^{pattern}$"},
+        entry: dict[str, Any] = {
+            "operationId": operation,
+            "summary": summary,
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": f"#/components/schemas/{payload}"}
                     }
-                ],
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": {"$ref": f"#/components/schemas/{payload}"}
-                        }
-                    },
                 },
-                "responses": {
-                    "200": response("The resulting library version", "LibraryRevision"),
-                    **errors(400, 401, 403, 404, 409, 411, 413, 415),
-                },
-            }
+            },
+            "responses": {
+                "200": response("The resulting library version", result_schema),
+                **errors(400, 401, 403, 404, 409, 411, 413, 415),
+            },
         }
+        if pattern is not None:
+            entry["parameters"] = [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "string", "pattern": f"^{pattern}$"},
+                }
+            ]
+        return {"post": entry}
 
     return {
         LIBRARY_PATH: {
@@ -370,14 +504,42 @@ def library_paths(
         },
         f"{_PERSON}/{{id}}": edit(
             "edit_library_person",
-            "Rename a person and save their note",
+            "Rename a person and save their metadata",
             "LibraryPersonUpdate",
             _PERSON_ID,
         ),
+        f"{_PERSON}/{{id}}/removable-outputs": {
+            "get": {
+                "operationId": "preview_removable_person_outputs",
+                "summary": "List verified generated outputs that would be deleted with a person",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": True,
+                        "schema": {"type": "string", "pattern": f"^{_PERSON_ID}$"},
+                    }
+                ],
+                "responses": {
+                    "200": response(
+                        "Verified generated outputs for this person",
+                        "LibraryRemovableOutputs",
+                    ),
+                    **errors(400, 401, 403, 404),
+                },
+            }
+        },
         f"{_PERSON}/{{id}}/remove": edit(
             "remove_library_person",
-            "Remove a person and unassign their files without deleting them",
-            "LibraryConfirmation",
+            "Remove a person and optionally delete confirmed generated outputs",
+            "LibraryPersonRemove",
+            _PERSON_ID,
+            "LibraryPersonRemoved",
+        ),
+        f"{_PERSON}/{{id}}/primary": edit(
+            "set_library_person_primary",
+            "Set a person's default alignment, VCF, or FASTQ file",
+            "LibraryPrimaryUpdate",
             _PERSON_ID,
         ),
         f"{_FILE}/{{id}}/visibility": edit(
@@ -385,5 +547,15 @@ def library_paths(
             "Unlist or restore a file without changing it",
             "LibraryVisibility",
             _FILE_ID,
+        ),
+        f"{_FILE}/visibility": edit(
+            "set_library_files_visibility",
+            "Unlist or restore multiple files without changing them",
+            "LibraryBatchVisibility",
+        ),
+        f"{_FILE}/origin": edit(
+            "set_library_files_origin",
+            "Mark library files as lab originals or generated outputs",
+            "LibraryFileOriginUpdate",
         ),
     }

@@ -15,6 +15,8 @@
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
   import FileActions from "./FileActions.svelte";
+  import FileOriginBadges from "./FileOriginBadges.svelte";
+  import type { LibraryManage } from "./metadata-text.ts";
   import {
     assignHref,
     buildReference,
@@ -43,6 +45,8 @@
     openViewer,
     review,
     unlist,
+    manage,
+    onManageError,
   }: {
     group: { name: string; files: GenomeFile[] };
     copy?: GenomeFile;
@@ -57,6 +61,8 @@
     openViewer?: OpenViewer;
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
+    manage?: LibraryManage;
+    onManageError?: (message: string) => void;
   } = $props();
 
   const file = $derived(group.files[0]);
@@ -133,6 +139,7 @@
       <span class="tag">
         {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
       </span>
+      <FileOriginBadges {file} />
       <bdi class="filename">{group.name}</bdi>
     </div>
     {#if folder}<small class="file-folder"><bdi>{folder}</bdi></small>{/if}
@@ -213,7 +220,7 @@
         </a>
       {/if}
       {#if unlist}
-        <FileActions files={related} label={group.name} {review} {unlist} />
+        <FileActions files={related} label={group.name} {person} {manage} {onManageError} {review} {unlist} />
       {/if}
     </div>
   </div>

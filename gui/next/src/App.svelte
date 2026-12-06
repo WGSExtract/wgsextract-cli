@@ -912,6 +912,7 @@
               {installed}
               {historyRevision}
               {quickFix}
+              libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
               openViewer={installed && !remote ? openViewer : undefined}
             />
           {:else}

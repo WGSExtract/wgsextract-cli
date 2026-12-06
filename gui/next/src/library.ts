@@ -50,6 +50,8 @@ export interface GenomeFile {
   sources_complete?: boolean;
   person_sources_complete?: boolean;
   result_ids?: string[];
+  origin?: "lab" | "generated";
+  primary?: boolean;
 }
 
 export interface Person {
@@ -57,6 +59,7 @@ export interface Person {
   name: string;
   note?: string;
   relationship?: string;
+  first_tested?: string;
   folder?: string;
   location?: string;
   removed?: boolean;

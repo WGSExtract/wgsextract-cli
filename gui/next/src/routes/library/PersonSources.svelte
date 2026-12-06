@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
   import { Info } from "@lucide/svelte";
   import { fraction, type Job } from "../../jobs/api.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -7,6 +8,8 @@
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
   import FileRow from "./FileRow.svelte";
+  import PersonFilesToolbar from "./PersonFilesToolbar.svelte";
+  import { metaText, type LibraryManage } from "./metadata-text.ts";
   import { fileIssue, isAlignment, isVariant, listedFileGroups } from "./model.ts";
 
   let {
@@ -19,6 +22,7 @@
     jobs,
     work,
     showCoverage,
+    manage,
   }: {
     person: Person;
     files: GenomeFile[];
@@ -29,7 +33,30 @@
     jobs: ReadonlyMap<string, Job>;
     work?: Job;
     showCoverage: (id: string) => void;
+    manage?: LibraryManage;
   } = $props();
+  const selectedIds = new SvelteSet<string>();
+  let actionError = $state("");
+  const groups = $derived(listedFileGroups(files));
+  const selectableFiles = $derived(files.filter((file) => file.status !== "being_made"));
+  $effect(() => {
+    const valid = new Set(selectableFiles.map((file) => file.id));
+    for (const id of [...selectedIds]) {
+      if (!valid.has(id)) selectedIds.delete(id);
+    }
+  });
+  function toggleGroup(groupFiles: GenomeFile[]) {
+    const ids = groupFiles.filter((item) => item.status !== "being_made").map((item) => item.id);
+    const allIn = ids.length > 0 && ids.every((id) => selectedIds.has(id));
+    for (const id of ids) {
+      if (allIn) selectedIds.delete(id);
+      else selectedIds.add(id);
+    }
+  }
+  function toggleAll() {
+    if (selectableFiles.every((file) => selectedIds.has(file.id))) selectedIds.clear();
+    else for (const file of selectableFiles) selectedIds.add(file.id);
+  }
   const callsOnly = $derived(files.some(isVariant) && !files.some(isAlignment));
   const mixed = $derived(files.some((file) => file.tag === "RAW") && files.some(isAlignment));
   const alignmentInUse = $derived(
@@ -42,26 +69,53 @@
   );
 </script>
 
-<ul class="sheet sheet-rows source-files">
-  {#each listedFileGroups(files) as { group, copy } (group.files[0].id)}
+{#if manage && selectableFiles.length}
+  <PersonFilesToolbar
+    files={selectableFiles}
+    {selectedIds}
+    {manage}
+    onToggleAll={toggleAll}
+    onClear={() => selectedIds.clear()}
+  />
+{/if}
+{#if actionError}<p class="library-edit-error" role="alert">{actionError}</p>{/if}
+<ul class="sheet sheet-rows source-files" class:with-toolbar={Boolean(manage && selectableFiles.length)}>
+  {#each groups as { group, copy } (group.files[0].id)}
     {@const file = group.files[0]}
     {@const pending = copy?.status === "being_made" ? copy : file}
     {@const job = pending.job ? jobs.get(pending.job) : undefined}
-    <li>
-      <FileRow
-        {group}
-        {copy}
-        {person}
-        preferred={preferred?.id === file.id}
-        ancestry={file.tag === "RAW" || (mixed && isAlignment(file))}
-        helper={file.tag === "FASTQ" ? readsNote : undefined}
-        {job}
-        fraction={fraction(work?.id === job?.id ? work?.progress : job?.progress)}
-        {showCoverage}
-        {openViewer}
-        {review}
-        {unlist}
-      />
+    {@const selectable = group.files.filter((item) => item.status !== "being_made")}
+    <li class:source-row-selectable={Boolean(manage && selectable.length)}>
+      {#if manage && selectable.length}
+        <label class="source-row-check">
+          <input
+            type="checkbox"
+            aria-label={metaText.selectFile(group.name)}
+            checked={selectable.every((item) => selectedIds.has(item.id))}
+            onchange={() => toggleGroup(selectable)}
+          />
+        </label>
+      {/if}
+      <div class="source-row-main">
+        <FileRow
+          {group}
+          {copy}
+          {person}
+          preferred={preferred?.id === file.id}
+          ancestry={file.tag === "RAW" || (mixed && isAlignment(file))}
+          helper={file.tag === "FASTQ" ? readsNote : undefined}
+          {job}
+          fraction={fraction(work?.id === job?.id ? work?.progress : job?.progress)}
+          {showCoverage}
+          {openViewer}
+          {review}
+          {unlist}
+          {manage}
+          onManageError={(msg: string) => {
+            actionError = msg;
+          }}
+        />
+      </div>
     </li>
   {/each}
 </ul>
@@ -95,6 +149,24 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  .source-files.with-toolbar {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  .source-row-selectable {
+    display: flex;
+    align-items: stretch;
+  }
+  .source-row-check {
+    display: flex;
+    align-items: flex-start;
+    padding: calc(var(--sp-3) + 2px) 0 var(--sp-3) var(--sp-4);
+    cursor: pointer;
+  }
+  .source-row-main {
+    flex: 1;
+    min-inline-size: 0;
   }
   .calls-note {
     align-items: flex-start;

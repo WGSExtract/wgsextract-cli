@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { changeVisibility, LibraryError, removePerson, savePerson, type LibraryAction } from "./library-edit.ts";
+  import { changeVisibility, removePerson, savePerson, type LibraryAction } from "./library-edit.ts";
+  import PersonRemoveConfirm from "./routes/library/PersonRemoveConfirm.svelte";
+  import { metaText, removeOutputsErrorMessage, type RemoveOutputsState } from "./routes/library/metadata-text.ts";
   import { text } from "./strings.ts";
 
   let {
@@ -22,10 +24,20 @@
   let name = $state("");
   let note = $state("");
   let relationship = $state("");
+  let firstTested = $state("");
   let removing = $state(false);
+  let removeOutputs = $state<RemoveOutputsState>({
+    deleteOutputs: false,
+    confirmedDelete: false,
+    fileIds: [],
+    loading: false,
+  });
   let saving = $state(false);
   let stale = $state(false);
   let error = $state("");
+  const removeBlocked = $derived(
+    removing && removeOutputs.deleteOutputs && (!removeOutputs.confirmedDelete || !removeOutputs.fileIds.length)
+  );
   const title = $derived(
     action.kind === "person"
       ? removing
@@ -41,6 +53,7 @@
       name = action.person.name;
       note = action.person.note ?? "";
       relationship = action.person.relationship ?? "";
+      firstTested = action.person.first_tested ?? "";
     }
     dialog.showModal();
     return () => scope.abort();
@@ -60,7 +73,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || stale || (action.kind === "person" && !removing && !name.trim())) return;
+    if (saving || stale || removeBlocked || (action.kind === "person" && !removing && !name.trim())) return;
     saving = true;
     error = "";
     try {
@@ -71,18 +84,37 @@
           undo: action.listed ? undefined : { fileId: action.file.id, version: result.version },
         });
       } else if (removing) {
-        await removePerson(action.person.id, version, scope.signal);
+        const result = await removePerson(
+          action.person.id,
+          removeOutputs.deleteOutputs ? (removeOutputs.version ?? version) : version,
+          scope.signal,
+          removeOutputs.deleteOutputs ? { deleteOutputs: true, deleteFileIds: removeOutputs.fileIds } : undefined
+        );
         dialog.close();
-        saved(text.personRemoved, { removed: true });
+        saved(
+          removeOutputs.deleteOutputs
+            ? metaText.personRemovedWithOutputs(result.deleted?.length ?? removeOutputs.fileIds.length)
+            : text.personRemoved,
+          { removed: true }
+        );
       } else {
-        await savePerson(action.person.id, name.trim(), note.trim(), relationship.trim(), version, scope.signal);
+        await savePerson(
+          action.person.id,
+          name.trim(),
+          note.trim(),
+          relationship.trim(),
+          version,
+          scope.signal,
+          firstTested.trim()
+        );
         dialog.close();
         saved(text.personSaved);
       }
     } catch (reason) {
       if (scope.signal.aborted) return;
-      stale = reason instanceof LibraryError && reason.code === "library_changed";
-      error = stale ? text.libraryChanged : text.libraryEditFailed;
+      const mapped = removeOutputsErrorMessage(reason);
+      stale = mapped.stale;
+      error = mapped.message;
     } finally {
       saving = false;
     }
@@ -105,11 +137,25 @@
     <div class="library-dialog-body">
       {#if action.kind === "person"}
         {#if removing}
-          <p>{text.removePersonHelp(action.person.name)}</p>
+          <PersonRemoveConfirm
+            person={action.person}
+            disabled={saving || stale}
+            onState={(next: RemoveOutputsState) => {
+              removeOutputs = next;
+            }}
+          />
         {:else}
           <label>{text.name}<input bind:value={name} maxlength="120" required disabled={saving || stale} /></label>
           <label>
             {text.relationship}<input bind:value={relationship} maxlength="60" disabled={saving || stale} />
+          </label>
+          <label>
+            {metaText.firstTested}<input
+              bind:value={firstTested}
+              maxlength="60"
+              placeholder={metaText.firstTestedPlaceholder}
+              disabled={saving || stale}
+            />
           </label>
           <label>{text.note}<input bind:value={note} maxlength="500" disabled={saving || stale} /></label>
           <p>{text.personEditHelp}</p>
@@ -144,7 +190,7 @@
           class="primary"
           class:danger-action={removing || (action.kind === "file" && !action.listed)}
           type="submit"
-          disabled={saving || (action.kind === "person" && !removing && !name.trim())}
+          disabled={saving || removeBlocked || (action.kind === "person" && !removing && !name.trim())}
         >
           {saving
             ? text.saving
@@ -153,7 +199,9 @@
                 ? text.restoreFile
                 : text.unlistFile
               : removing
-                ? text.removePerson
+                ? removeOutputs.deleteOutputs
+                  ? metaText.removeAndDeleteOutputs
+                  : text.removePerson
                 : text.done}
         </button>
       {/if}
