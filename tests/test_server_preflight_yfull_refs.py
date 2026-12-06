@@ -747,7 +747,7 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
     wrong_fai = Path(f"{wrong_fasta}.fai")
 
     guard = PathGuard([tmp_path])
-    assert read_bounded_fai_lengths(wrong_fasta, guard) == {"chr1": 500}
+    assert read_bounded_fai_lengths(wrong_fasta, guard) == ("ok", {"chr1": 500})
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
         # Within 8 MiB: clashing .fai is inspected and blocks with reference_mismatch.
@@ -769,23 +769,32 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
             d["code"] == "reference_mismatch" for d in small_report["diagnostics"]
         )
 
-        # Above 8 MiB: .fai is skipped by the metadata guard instead of scanning to EOF.
+        # Above 8 MiB: .fai is not opened and blocks with reference_metadata_unavailable
+        # instead of silently reporting no clash.
         os.truncate(wrong_fai, _METADATA_LIMIT + 1)
-        assert read_bounded_fai_lengths(wrong_fasta, guard) == {}
-        status, huge_report = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "extract/y-mt-extract",
-                "params": {
-                    "input": bam,
-                    "ref": str(wrong_fasta),
-                    "outdir": str(tmp_path),
-                    "t2t": True,
+        assert read_bounded_fai_lengths(wrong_fasta, guard) == ("uninspectable", {})
+        with _forbid_open(monkeypatch, wrong_fai):
+            status, huge_report = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "extract/y-mt-extract",
+                    "params": {
+                        "input": bam,
+                        "ref": str(wrong_fasta),
+                        "outdir": str(tmp_path),
+                        "t2t": True,
+                    },
                 },
-            },
-        )
-        assert status == 200 and huge_report["ready"], huge_report
+            )
+        assert status == 200 and not huge_report["ready"], huge_report
+        validate(huge_report, "Estimate")
+        assert any(
+            d["code"] == "reference_metadata_unavailable"
+            and d["severity"] == "error"
+            and wrong_fai.name in d["message"]
+            for d in huge_report["diagnostics"]
+        ), huge_report
         assert not any(
             d["code"] == "reference_mismatch" for d in huge_report["diagnostics"]
         )

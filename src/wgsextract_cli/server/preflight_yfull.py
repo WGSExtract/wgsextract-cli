@@ -47,7 +47,19 @@ def _bam_explicit_ref_clash(
         or not specified.is_file()
     ):
         return None
-    ref_lengths = read_bounded_fai_lengths(specified, guard)
+    status, ref_lengths = read_bounded_fai_lengths(specified, guard)
+    if status == "uninspectable":
+        fai_name = f"{specified.name}.fai"
+        return {
+            "code": "reference_metadata_unavailable",
+            "field": "ref",
+            "severity": "error",
+            "message": (
+                f"Reference index {fai_name} is too large or unreadable "
+                f"to inspect against {path.name}."
+            ),
+            "path": str(specified),
+        }
     clash = next(
         (n for n, ln in lengths.items() if n in ref_lengths and ref_lengths[n] != ln),
         None,

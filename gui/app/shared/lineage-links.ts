@@ -38,9 +38,28 @@ function hasControlChar(value: string): boolean {
     return false;
 }
 
+function hasLoneSurrogate(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code >= 0xd800 && code <= 0xdbff) {
+            const next = value.charCodeAt(index + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                index += 1;
+            } else {
+                return true;
+            }
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Return the trimmed haplogroup name, or undefined if empty, unknown, or unsafe. */
 export function normalizeHaplogroup(value: unknown): string | undefined {
-    if (typeof value !== "string" || hasControlChar(value)) return undefined;
+    if (typeof value !== "string" || hasControlChar(value) || hasLoneSurrogate(value)) {
+        return undefined;
+    }
     const trimmed = value.trim();
     if (!trimmed || trimmed.length > MAX_HAPLOGROUP_LENGTH) {
         return undefined;

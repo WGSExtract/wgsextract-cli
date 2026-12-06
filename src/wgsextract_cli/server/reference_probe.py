@@ -12,6 +12,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.bounded import (
     MAX_INDEX_BYTES,
     BoundedCramReference,
+    IndexStatus,
     read_bounded_fai,
     read_bounded_metadata,
     resolve_bounded_cram_source,
@@ -101,12 +102,13 @@ def local_reference(
     return None, {}, []
 
 
-def read_bounded_fai_lengths(reference: Path, guard: PathGuard) -> dict[str, int]:
+def read_bounded_fai_lengths(
+    reference: Path, guard: PathGuard
+) -> tuple[IndexStatus, dict[str, int]]:
     """Read a FASTA's .fai contig lengths only when allowed and within 8 MiB."""
-    _, lengths = read_bounded_fai(
+    return read_bounded_fai(
         reference, allowed=guard.allows, max_bytes=_MAX_REFERENCE_METADATA
     )
-    return lengths
 
 
 def cram_source_reference(

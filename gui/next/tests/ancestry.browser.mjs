@@ -598,7 +598,14 @@ test(
     });
     page.on("request", (request) => {
       const target = request.url();
-      if (target.includes("yfull.com") || target.includes("hras.yseq.net")) unexpectedExternal.push(target);
+      try {
+        const { hostname } = new URL(target);
+        if (hostname === "www.yfull.com" || hostname === "yfull.com" || hostname === "hras.yseq.net") {
+          unexpectedExternal.push(target);
+        }
+      } catch {
+        // Ignore unparseable request URLs.
+      }
     });
     await page.route("**/api/docs/open", async (route) => {
       const payload = route.request().postDataJSON();

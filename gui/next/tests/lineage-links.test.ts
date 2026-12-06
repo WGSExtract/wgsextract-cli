@@ -102,6 +102,11 @@ test("#2171: returns no links for empty, unknown, unsafe, or non-lineage results
     "?",
     "J-ZS241\n",
     "J-ZS241\x00",
+    "R-\ud800",
+    "R-\ud800a",
+    "R-\udc00",
+    "\udc00\ud800",
+    "\ud800\ud800\udc00",
     "A".repeat(129),
   ];
   for (const value of missingValues) {
@@ -110,6 +115,14 @@ test("#2171: returns no links for empty, unknown, unsafe, or non-lineage results
     assert.deepEqual(lineageExternalLinks("mt", value), []);
     assert.deepEqual(resultLineageLinks("lineage/y-haplogroup", { haplogroup: value }), []);
   }
+  assert.equal(
+    resultLinkHaplogroup("lineage/y-haplogroup", { haplogroup: "R1b1", haplogroup_marker: "R-\ud800" }),
+    "R1b1"
+  );
+  assert.deepEqual(lineageExternalLinks("y", "R-\ud83d\ude00"), [
+    { id: "yfull", href: "https://www.yfull.com/tree/R-%F0%9F%98%80/" },
+    { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R-%F0%9F%98%80" },
+  ]);
   assert.deepEqual(resultLineageLinks("lineage/y-haplogroup", undefined), []);
   assert.deepEqual(resultLineageLinks("qc/ancestry", { haplogroup: "J-ZS241" }), []);
 });
