@@ -267,3 +267,50 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
         with pytest.raises(WGSExtractError, match="outside the allowed folders"):
             reference_processing.normalize_bootstrap_layout(str(library))
     assert secret.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_2194_extract_archive_rejects_symlinked_partial_files(tmp_path: Path) -> None:
+    import io
+    import tarfile
+
+    import pytest
+
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    library = tmp_path / "library"
+    staged = library / "staged"
+    outside = tmp_path / "outside"
+    staged.mkdir(parents=True)
+    outside.mkdir(parents=True)
+    secret = outside / "secret.txt"
+    secret.write_bytes(b"original-secret")
+
+    # reference/ points to an in-library staging dir containing a symlinked .partial outside scope.
+    (library / "reference").symlink_to(staged, target_is_directory=True)
+    partial_link = staged / "chm13v2-grch38.chain.partial"
+    partial_link.symlink_to(secret)
+
+    archive = library / "bootstrap.tar.gz"
+    payload = b"chain-contents\n"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo("reference/chm13v2-grch38.chain")
+        info.size = len(payload)
+        tar.addfile(info, io.BytesIO(payload))
+
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="Unsafe extraction partial path"):
+            reference_processing.extract_archive_keep_existing(
+                str(archive), str(library)
+            )
+    assert secret.read_bytes() == b"original-secret"
+    assert partial_link.is_symlink()
+
+    # In-library symlinked .partial is also rejected without overwriting its target.
+    partial_link.unlink()
+    local_target = library / "local.txt"
+    local_target.write_bytes(b"local-original")
+    partial_link.symlink_to(local_target)
+    with pytest.raises(WGSExtractError, match="Unsafe extraction partial path"):
+        reference_processing.extract_archive_keep_existing(str(archive), str(library))
+    assert local_target.read_bytes() == b"local-original"

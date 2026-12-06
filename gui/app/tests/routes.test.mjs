@@ -1203,7 +1203,9 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
       const params = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       assert.equal(params.network, "off");
       if (operation === "ref/status" && params.verify_resource) {
-        verified.push({ resource: params.verify_resource, build: params.resource_build });
+        const entry = { resource: params.verify_resource, build: params.resource_build };
+        if (params.resource_release !== undefined) entry.release = params.resource_release;
+        verified.push(entry);
         const id = `verify-${++verifySeq}`;
         return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
       }
@@ -1253,7 +1255,16 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
   assert.equal(caddRemove.status, 200);
   assert.equal((await caddRemove.json()).job.id, "cadd");
 
-  // gnomAD removal requires and forwards an explicit release.
+  // gnomAD verify and removal both require and forward an explicit release.
+  assert.equal((await manage({ resource: "gnomad", action: "verify", expected: library, options: { build: "hg38" } })).status, 400);
+  assert.equal((await manage({ resource: "gnomad", action: "verify", expected: library, options: { build: "hg19", release: "4.1" } })).status, 400);
+  assert.equal((await manage({ resource: "gnomad", action: "verify", expected: library, options: { build: "hg38", release: "9.9" } })).status, 400);
+  const gnomad211Verify = await manage({ resource: "gnomad", action: "verify", expected: library, options: { build: "hg38", release: "2.1.1" } });
+  assert.equal(gnomad211Verify.status, 200);
+  assert.equal((await gnomad211Verify.json()).job.id, "verify-3");
+  const gnomad41Verify = await manage({ resource: "gnomad", action: "verify", expected: library, options: { build: "hg38", release: "4.1" } });
+  assert.equal(gnomad41Verify.status, 200);
+  assert.equal((await gnomad41Verify.json()).job.id, "verify-4");
   assert.equal((await manage({ resource: "gnomad", action: "remove", expected: library, confirmed: true })).status, 400);
   assert.equal((await manage({ resource: "gnomad", action: "remove", expected: library, confirmed: true, options: { release: "9.9" } })).status, 400);
   const gnomad41Remove = await manage({ resource: "gnomad", action: "remove", expected: library, confirmed: true, options: { release: "4.1" } });
@@ -1266,7 +1277,7 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
   // Multi-build and shared resources verify (as async job) and remove cleanly.
   const clinvarVerify = await manage({ resource: "clinvar", action: "verify", expected: library, options: { build: "hg38" } });
   assert.equal(clinvarVerify.status, 200);
-  assert.equal((await clinvarVerify.json()).job.id, "verify-3");
+  assert.equal((await clinvarVerify.json()).job.id, "verify-5");
   const ancestryRemove = await manage({ resource: "ancestry", action: "remove", expected: library, confirmed: true });
   assert.equal(ancestryRemove.status, 200);
   assert.equal((await ancestryRemove.json()).job.id, "ancestry");
@@ -1275,6 +1286,8 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
   assert.deepEqual(verified, [
     { resource: "bootstrap", build: "hg38" },
     { resource: "cadd", build: "hg38" },
+    { resource: "gnomad", build: "hg38", release: "2.1.1" },
+    { resource: "gnomad", build: "hg38", release: "4.1" },
     { resource: "clinvar", build: "hg38" },
   ]);
   assert.deepEqual(startedJobs, [

@@ -83,6 +83,7 @@ def run_status(params: RefStatusParams, values: bool = False) -> None:
             _resolve_reference_library(params.ref),
             params.verify_resource,
             params.resource_build,
+            release=params.resource_release,
         )
         current_result().set_details(resource)
         human_output(f"Verified {params.verify_resource}.")

@@ -616,3 +616,96 @@ def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
     created["ploidy_hg38.txt"].unlink()
     with pytest.raises(api.CommandFailed, match="ploidy_hg38.txt"):
         _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+
+
+@needs_htslib
+def test_2194_verify_gnomad_selects_requested_release(tmp_path: Path) -> None:
+    import pytest
+
+    from wgsextract_cli.core.utils import run_command
+
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+
+    # Install both gnomAD v4.1 (.tsv.gz) and v2.1.1 (.vcf.bgz) for hg38, plus v2.1.1 (.vcf.gz) for hg19.
+    tsv_raw = tmp_path / "gnomad_hg38.tsv"
+    tsv_raw.write_text(
+        "#CHROM\tPOS\tREF\tALT\tAF\nchr1\t10\tA\tG\t0.1\n", encoding="utf-8"
+    )
+    v41_table = downloads / "gnomad_hg38.tsv.gz"
+    with v41_table.open("wb") as out:
+        run_command(["bgzip", "-c", str(tsv_raw)], stdout=out)
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(v41_table)])
+
+    vcf_body = (
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n"
+    )
+    hg38_vcf_src = tmp_path / "gnomad_hg38.vcf"
+    hg38_vcf_src.write_text(vcf_body, encoding="utf-8")
+    v211_hg38 = downloads / "gnomad_hg38.vcf.bgz"
+    with v211_hg38.open("wb") as out:
+        run_command(["bgzip", "-c", str(hg38_vcf_src)], stdout=out)
+    run_command(["tabix", "-p", "vcf", str(v211_hg38)])
+
+    hg19_vcf_src = downloads / "gnomad_hg19.vcf"
+    hg19_vcf_src.write_text(vcf_body, encoding="utf-8")
+    bgzip_index(hg19_vcf_src)
+
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="4.1",
+        )["release"]
+        == "4.1"
+    )
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="2.1.1",
+        )["release"]
+        == "2.1.1"
+    )
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg19",
+            resource_release="2.1.1",
+        )["status"]
+        == "verified"
+    )
+
+    # Corrupt v2.1.1 GRCh38 while keeping v4.1 valid: verifying 2.1.1 must fail, 4.1 still passes.
+    v211_hg38.write_bytes(v211_hg38.read_bytes()[:-28])
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="4.1",
+        )["status"]
+        == "verified"
+    )
+    with pytest.raises(api.CommandFailed, match="truncated"):
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="2.1.1",
+        )
+
+    # v4.1 is GRCh38-only.
+    with pytest.raises(api.CommandFailed, match="GRCh38"):
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg19",
+            resource_release="4.1",
+        )

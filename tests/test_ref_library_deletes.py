@@ -400,6 +400,12 @@ def test_2194_gnomad_delete_scopes_to_selected_release(tmp_path: Path) -> None:
         downloads / "gnomad_hg19.vcf.bgz",
         downloads / "gnomad_hg19.vcf.bgz.tbi",
         downloads / "gnomad_hg19.vcf.bgz.partial",
+        downloads / "gnomad_hg38.vcf.gz",
+        downloads / "gnomad_hg38.vcf.gz.tbi",
+        downloads / "gnomad_hg19.vcf.gz",
+        downloads / "gnomad_hg19.vcf.gz.tbi",
+        downloads / "gnomad_hg19.vcf.gz.partial",
+        downloads / "gnomad_hg19.vcf.gz.download.json",
     ]
     v41_files = [
         downloads / "gnomad_hg38.tsv.gz",

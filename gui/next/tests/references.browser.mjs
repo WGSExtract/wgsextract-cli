@@ -940,11 +940,26 @@ test(
     assert.equal(downloadCalls.length, 2);
     assert.equal(downloadCalls[1].approval, "approve-bootstrap");
 
-    // gnomAD release selector passes release=4.1 for install/update and scopes Remove to the selected release.
+    // gnomAD release selector forwards the selected release for Verify, install/update and Remove.
     const gnomadRow = table.getByRole("row", { name: /gnomAD allele frequencies/ });
     const gnomadSelect = gnomadRow.getByRole("combobox", { name: "Release for gnomAD allele frequencies" });
     await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).waitFor();
+    await gnomadRow.getByRole("button", { name: "Verify gnomAD allele frequencies · v2.1.1 · GRCh38" }).click();
+    await gnomadRow.locator('a[href="#jobs/verify-gnomad"]').waitFor();
+    assert.deepEqual(resourceCalls.at(-1), {
+      resource: "gnomad",
+      expected: library,
+      options: { build: "hg38", release: "2.1.1" },
+      action: "verify",
+    });
     await gnomadSelect.selectOption("4.1");
+    await gnomadRow.getByRole("button", { name: "Verify gnomAD allele frequencies · v4.1 · GRCh38" }).click();
+    assert.deepEqual(resourceCalls.at(-1), {
+      resource: "gnomad",
+      expected: library,
+      options: { build: "hg38", release: "4.1" },
+      action: "verify",
+    });
     await gnomadRow.getByRole("button", { name: "Update gnomAD allele frequencies · v4.1…" }).click();
     const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" });
     assert.match(await gnomadDialog.innerText(), /900 GB/);

@@ -178,8 +178,9 @@ def gnomad_release_paths(reflib: str, release: str) -> list[Path]:
     from wgsextract_cli.core.annotation_resources import annotation_source_key
     from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE
 
+    patterns: tuple[str, ...]
     if release == "2.1.1":
-        patterns = ("gnomad_*.vcf.bgz",)
+        patterns = ("gnomad_*.vcf.bgz", "gnomad_*.vcf.gz")
     elif release == "4.1":
         patterns = (GNOMAD_AF_TABLE,)
     else:

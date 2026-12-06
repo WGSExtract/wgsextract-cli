@@ -38,7 +38,7 @@ from wgsextract_cli.core.ref_library.download_manifest import (
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.results import manifest_path_for
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 BUILDS = ("hg19", "hg38")
 _ANNOTATION_EXTENSIONS: dict[str, tuple[str, ...]] = {
@@ -51,6 +51,10 @@ _ANNOTATION_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "spliceai": (".vcf.gz", ".vcf.bgz"),
     "alphamissense": (".tsv.gz",),
     "pharmgkb": (".tsv.gz", ".vcf.gz"),
+}
+_GNOMAD_RELEASE_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    "2.1.1": (".vcf.bgz", ".vcf.gz"),
+    "4.1": (".tsv.gz",),
 }
 _PER_BUILD_ANNOTATIONS = frozenset({"cadd", "gerp", "phylop"})
 
@@ -80,10 +84,20 @@ def _with_index_bytes(path: Path | None) -> int:
 
 
 def _annotation_file(
-    library: str, key: str, build: str, *, stem: str | None = None
+    library: str,
+    key: str,
+    build: str,
+    *,
+    stem: str | None = None,
+    release: str | None = None,
 ) -> Path | None:
     prefix = stem or key
-    extensions = _ANNOTATION_EXTENSIONS[key]
+    if key == "gnomad" and release is not None:
+        extensions = _GNOMAD_RELEASE_EXTENSIONS.get(release)
+        if extensions is None:
+            raise UsageError(f"Unsupported gnomAD release: {release!r}.")
+    else:
+        extensions = _ANNOTATION_EXTENSIONS[key]
     candidates = [
         *(
             str(Path(directory, f"{prefix}_{build}{extension}"))
@@ -383,27 +397,38 @@ def _verify_bootstrap(library: str) -> None:
     _verify_bootstrap_manifest(root)
 
 
-def _verify_annotation(library: str, kind: str, build: str) -> None:
+def _verify_annotation(
+    library: str, kind: str, build: str, *, release: str | None = None
+) -> None:
     if kind == "pharmgkb" and build != "hg38":
         raise WGSExtractError("PharmGKB is available for GRCh38 (hg38) only.")
-    target = _annotation_file(library, kind, build)
+    if kind == "gnomad" and release == "4.1" and build != "hg38":
+        raise WGSExtractError("gnomAD v4.1 is available for GRCh38 (hg38) only.")
+    target = _annotation_file(library, kind, build, release=release)
+    label = f"{kind} v{release} ({build})" if release else f"{kind} ({build})"
     if not _file(target) or target is None:
         raise WGSExtractError(
-            f"{kind} ({build}) is missing or outside the library's allowed folders."
+            f"{label} is missing or outside the library's allowed folders."
         )
     if target.name.endswith(".bw"):
         verify_if_recorded(target)
         verify_library_bigwig(str(target), kind)
         open_bigwig(str(target)).close()
         return
-    _verify_tabix(target, f"{kind} ({build})")
+    _verify_tabix(target, label)
     if kind == "cadd":
         indel = _annotation_file(library, kind, build, stem="cadd_indel")
         if _file(indel) and indel is not None:
             _verify_tabix(indel, f"cadd indel ({build})")
 
 
-def verify_resource(library: str, kind: str, build: str) -> dict[str, str]:
+def verify_resource(
+    library: str, kind: str, build: str, *, release: str | None = None
+) -> dict[str, str]:
+    if release is not None and kind != "gnomad":
+        raise UsageError(
+            f"--resource-release is only supported for gnomad, not {kind!r}."
+        )
     if kind == "aadr":
         path = aadr_2m_path(library)
         if not _file(path):
@@ -432,7 +457,7 @@ def verify_resource(library: str, kind: str, build: str) -> dict[str, str]:
         else:
             ybrowse.installed_snapshot(Path(library))
     elif kind in _ANNOTATION_EXTENSIONS:
-        _verify_annotation(library, kind, build)
+        _verify_annotation(library, kind, build, release=release)
     else:
         if managed_inventory(library)[build][kind] != "installed":
             raise WGSExtractError(f"{kind} ({build}) is missing or incomplete.")
@@ -454,4 +479,7 @@ def verify_resource(library: str, kind: str, build: str) -> dict[str, str]:
             if not target:
                 raise WGSExtractError(f"{kind} ({build}) is missing.")
             _verify_tabix(target, f"{kind} ({build})")
-    return {"resource": kind, "build": build, "status": "verified"}
+    result = {"resource": kind, "build": build, "status": "verified"}
+    if release is not None:
+        result["release"] = release
+    return result

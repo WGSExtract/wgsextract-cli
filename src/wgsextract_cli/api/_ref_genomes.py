@@ -335,6 +335,11 @@ class RefStatusParams(Params):
         help="Build to verify with --verify-resource (default: hg38).",
         choices=("hg19", "hg38"),
     )
+    resource_release: str | None = param(
+        None,
+        help="gnomAD release to verify with --verify-resource gnomad (2.1.1 or 4.1).",
+        choices=("2.1.1", "4.1"),
+    )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         if self.ref is None:

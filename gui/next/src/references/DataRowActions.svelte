@@ -47,15 +47,19 @@
   const removeLabel = $derived(message("next.references.removeAction"));
 </script>
 
-{#snippet multiVerify(resourceId: ResourceID, name: string, builds: DataBuildState[])}
+{#snippet multiVerify(resourceId: ResourceID, name: string, builds: DataBuildState[], release?: "2.1.1" | "4.1")}
   {#each builds as item (item.buildKey)}
     {#if item.state !== "missing"}
       <ResourceAction
         action="verify"
         copy={r}
-        label={`${name} · ${item.buildLabel}`}
-        buttonLabel={`${verifyLabel} ${item.buildLabel}`}
-        selection={{ resource: resourceId, expected: library, options: { build: item.buildKey } }}
+        label={release ? `${name} · v${release} · ${item.buildLabel}` : `${name} · ${item.buildLabel}`}
+        buttonLabel={release ? `${verifyLabel} v${release} ${item.buildLabel}` : `${verifyLabel} ${item.buildLabel}`}
+        selection={{
+          resource: resourceId,
+          expected: library,
+          options: release ? { build: item.buildKey, release } : { build: item.buildKey },
+        }}
         {changed}
       />
     {/if}
@@ -271,7 +275,9 @@
       >
         {present ? r.updateAction : installLabel}
       </button>
-      {@render multiVerify(resourceId, row.name, row.builds)}
+      {@const verifyBuilds =
+        selectedRelease === "4.1" ? row.builds.filter((item) => item.buildKey === "hg38") : row.builds}
+      {@render multiVerify(resourceId, row.name, verifyBuilds, selectedRelease)}
       {#if canRemove && present}
         <ResourceAction
           action="remove"

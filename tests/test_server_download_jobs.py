@@ -1154,3 +1154,37 @@ def test_2194_gnomad_v4_refuses_symlinked_legacy_ref_outside_scope(
         )
         assert status == 200, plan
         assert str(in_scope_ref.resolve()) in plan["folders"]
+
+    # A symlinked per-contig .partial inside the parts folder pointing outside
+    # allowed roots is refused at both /ops and /downloads admission and runtime.
+    from wgsextract_cli.core.gnomad_af import gnomad_v4_parts_dir
+
+    parts_dir = gnomad_v4_parts_dir(library)
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    secret = outside / "secret.txt"
+    secret.write_bytes(b"untouched")
+    (parts_dir / "chr1.tsv.gz.partial").symlink_to(secret)
+    with _serve(allowed, [allowed], network="full") as client:
+        for path, body in (
+            (
+                "/downloads",
+                {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+            ),
+            (
+                "/ops/ref/gnomad",
+                {
+                    "ref": str(library),
+                    "release": "4.1",
+                    "download": True,
+                    "network": "full",
+                },
+            ),
+        ):
+            status, error = client.request("POST", path, body)
+            assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(
+            WGSExtractError, match="symbolic link|outside the allowed folders"
+        ):
+            build_gnomad_af(str(library), download=True)
+    assert secret.read_bytes() == b"untouched"

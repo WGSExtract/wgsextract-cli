@@ -24,6 +24,12 @@ function validChoices(resource: string, action: string, choices: LooseRecord): b
         return keys.length === 1 && keys[0] === "release" &&
             typeof choices.release === "string" && gnomadReleases.has(choices.release);
     }
+    if (resource === "gnomad" && action === "verify") {
+        if (keys.some((key) => key !== "build" && key !== "release")) return false;
+        if (choices.build !== undefined && (typeof choices.build !== "string" || !builds.has(choices.build))) return false;
+        if (typeof choices.release !== "string" || !gnomadReleases.has(choices.release)) return false;
+        return choices.release !== "4.1" || choices.build !== "hg19";
+    }
     if (keys.some((key) => key !== "build")) return false;
     if (choices.build !== undefined && (typeof choices.build !== "string" || !builds.has(choices.build))) return false;
     return !perBuildResources.has(resource) || choices.build !== undefined;
@@ -80,7 +86,12 @@ export async function referenceResourceAction(
         params = { ref: root };
         if (action === "verify" && resource !== "cytobands") {
             operation = "ref/status";
-            params = { ...params, verify_resource: resource, resource_build: choices.build ?? "hg38" };
+            params = {
+                ...params,
+                verify_resource: resource,
+                resource_build: choices.build ?? "hg38",
+                ...(resource === "gnomad" ? { resource_release: choices.release } : {}),
+            };
         } else {
             if (perBuildResources.has(resource)) params.build = choices.build;
             if (resource === "gnomad") params.release = choices.release;

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import logging
 import os
@@ -604,12 +605,37 @@ def extract_archive_keep_existing(archive_path: str, dest_dir: str) -> None:
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             partial = target.with_name(target.name + ".partial")
-            try:
-                with source, open(partial, "wb") as out:
-                    shutil.copyfileobj(source, out, 1024 * 1024)
-                partial.replace(target)
-            finally:
-                partial.unlink(missing_ok=True)
+            with source:
+                if (
+                    partial.is_symlink()
+                    or not partial.resolve().is_relative_to(dest_root)
+                    or not read_scope.may_follow(partial)
+                    or not read_scope.may_follow(partial.resolve())
+                ):
+                    raise WGSExtractError(
+                        f"Unsafe extraction partial path: {member.name}"
+                    )
+                flags = (
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | os.O_TRUNC
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_BINARY", 0)
+                )
+                try:
+                    fd = os.open(partial, flags, 0o666)
+                except OSError as exc:
+                    if exc.errno == errno.ELOOP:
+                        raise WGSExtractError(
+                            f"Unsafe extraction partial path: {member.name}"
+                        ) from exc
+                    raise
+                try:
+                    with os.fdopen(fd, "wb") as out:
+                        shutil.copyfileobj(source, out, 1024 * 1024)
+                    partial.replace(target)
+                finally:
+                    partial.unlink(missing_ok=True)
 
 
 _LEGACY_BOOTSTRAP_SENTINELS = LEGACY_BOOTSTRAP_SENTINELS
