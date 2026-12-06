@@ -1090,6 +1090,112 @@
       "votes": {}
     }
   },
+  "ftdna_results": {
+    "DYS607": {
+      "offset": 0,
+      "men": 14
+    },
+    "DYS531": {
+      "offset": 0,
+      "men": 14
+    },
+    "DYS578": {
+      "offset": 0,
+      "men": 14
+    },
+    "DYF395S1": {
+      "offset": 2,
+      "men": 13
+    },
+    "DYS590": {
+      "offset": 0,
+      "men": 15
+    },
+    "DYS537": {
+      "offset": 0,
+      "men": 15
+    },
+    "DYS472": {
+      "offset": 0,
+      "men": 15
+    },
+    "DYF406S1": {
+      "offset": 1,
+      "men": 14
+    },
+    "DYS511": {
+      "offset": 0,
+      "men": 15
+    },
+    "DYS617": {
+      "offset": 0,
+      "men": 8
+    },
+    "DYS487": {
+      "offset": 0,
+      "men": 11
+    },
+    "DYS572": {
+      "offset": 0,
+      "men": 12
+    },
+    "DYS492": {
+      "offset": 0,
+      "men": 13
+    },
+    "DYS485": {
+      "offset": -1,
+      "men": 12
+    },
+    "DYS714": {
+      "offset": 0,
+      "men": 2
+    },
+    "DYS589": {
+      "offset": -1,
+      "men": 11
+    },
+    "DYS494": {
+      "offset": 0,
+      "men": 14
+    },
+    "DYS636": {
+      "offset": 1,
+      "men": 13
+    },
+    "DYS638": {
+      "offset": 0,
+      "men": 14
+    },
+    "DYS712": {
+      "offset": 0,
+      "men": 13
+    },
+    "DYS650": {
+      "offset": 1,
+      "men": 8
+    },
+    "DYS561": {
+      "offset": 4,
+      "men": 14
+    },
+    "DYS552": {
+      "offset": 0,
+      "men": 14
+    },
+    "DYS726": {
+      "offset": 0,
+      "men": 15
+    },
+    "DYS497": {
+      "offset": 0,
+      "men": 13
+    },
+    "DYS510": {
+      "offset": 0,
+      "men": 15
+    }
+  },
   "references": {
     "hg38": {
       "fasta": "hg38-Y.fa",

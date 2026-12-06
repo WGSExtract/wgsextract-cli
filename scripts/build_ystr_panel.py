@@ -22,7 +22,9 @@ For each marker the script
 4. sets the reference allele (GRCh38's count in FamilyTreeDNA's convention)
    from NIST's reference allele, carried from NIST's GenBank BAC to GRCh38 by
    the difference in tract length, plus FamilyTreeDNA's documented offset; or,
-   for markers NIST doesn't list, the repeat units in the core.
+   for markers NIST doesn't list, the repeat units in the core;
+5. adjusts markers NIST doesn't list by the offset measured against
+   FamilyTreeDNA's own results (FTDNA_CHECKED_TABLE).
 """
 
 from __future__ import annotations
@@ -160,7 +162,7 @@ DYS534	55	Y-67		4	single	DYS534	0
 DYS450	56	Y-67		5	single	DYS450.1	0
 DYS444	57	Y-67		4	single	DYS444	0
 DYS481	58	Y-67	PPY23,YfilerPlus	3	single	DYS481	0
-DYS520	59	Y-67		4	single	DYS520	0
+DYS520	59	Y-67		4	single	DYS520	-1
 DYS446	60	Y-67		5	single	DYS446	0
 DYS617	61	Y-67		3	single	DYS617	0
 DYS568	62	Y-67		4	single	DYS568	0
@@ -210,7 +212,7 @@ DYS587	105	Y-111		5	single	DYS587	0
 DYS643	106	Y-111	PPY23	5	single	DYS643	0
 DYS497	107	Y-111		3	single	DYS497	0
 DYS510	108	Y-111		4	sum	DYS510.1;DYS510.2;DYS510.3	0
-DYS434	109	Y-111		4	single	DYS434	0
+DYS434	109	Y-111		4	single	DYS434	-1
 DYS461	110	Y-111		4	single	DYS461	0
 DYS435	111	Y-111		4	single	DYS435	0
 DYS518			YfilerPlus	4	sum	DYS518.1;DYS518.2	0
@@ -225,6 +227,61 @@ CALIBRATED = {
     "DYS448": (19, "1000 Genomes PowerPlex Y23 typings (NIST lists 22 for AC025227)"),
     "DYS481": (22, "1000 Genomes PowerPlex Y23 typings"),
 }
+
+# Markers without a NIST allele, checked against FamilyTreeDNA's own Y-STR
+# results with scripts/verify_ystr_convention.py: 29 BAM/CRAMs (Big Y and 30x
+# WGS on GRCh37, GRCh38 and hs38) from 15 men with FTDNA Y-111 results. The
+# offset (FTDNA minus the value this script otherwise sets; for a multicopy
+# marker, each copy's core count) was the same in every called sample and
+# was seen with at least two different FTDNA alleles, unless it is 0. A
+# changed panel value means the offset no longer applies: the build fails.
+FTDNA_CHECKED_TABLE = """
+DYS607	15	0	14	3
+DYS531	11	0	14	1
+DYS578	9	0	14	2
+DYF395S1	13	2	13	5
+DYS590	8	0	15	1
+DYS537	10	0	15	3
+DYS472	8	0	15	1
+DYF406S1	9	1	14	3
+DYS511	9	0	15	3
+DYS617	12	0	8	2
+DYS487	13	0	11	2
+DYS572	10	0	12	2
+DYS492	12	0	13	1
+DYS485	16	-1	12	2
+DYS714	27	0	2	1
+DYS589	13	-1	11	2
+DYS494	10	0	14	1
+DYS636	11	1	13	2
+DYS638	11	0	14	2
+DYS712	22	0	13	5
+DYS650	17	1	8	3
+DYS561	11	4	14	2
+DYS552	24	0	14	2
+DYS726	12	0	15	2
+DYS497	14	0	13	2
+DYS510	17	0	15	2
+"""
+
+
+@dataclass(frozen=True)
+class FtdnaCheck:
+    panel_value: int
+    offset: int
+    men: int
+    alleles: int
+
+    @property
+    def source(self) -> str:
+        return f"FamilyTreeDNA results ({self.men} men)"
+
+
+def ftdna_checked() -> dict[str, FtdnaCheck]:
+    """FTDNA_CHECKED_TABLE by marker (a multicopy marker by its group)."""
+    rows = (line.split("\t") for line in FTDNA_CHECKED_TABLE.strip().splitlines())
+    return {name: FtdnaCheck(*map(int, values)) for name, *values in rows}
+
 
 # NIST's names where they differ from the panel's.
 NIST_NAMES = {
@@ -551,6 +608,8 @@ def main() -> None:
     markers, loci = [], []
     emitted: set[str] = set()
     calibration: dict[str, dict[str, object]] = {}
+    checks = ftdna_checked()
+    ftdna_results: dict[str, dict[str, int]] = {}
     for spec in parse_spec():
         name, period = spec["marker"], int(spec["period"])
         core_names = [c for c in spec["cores"].split(";") if c]
@@ -631,6 +690,23 @@ def main() -> None:
             ref_value += int(spec["ftdna_offset"])
         if spec["kind"] == "multicopy" and tracts:
             ref_source = "repeat units in each copy's core"
+        check = checks.get(group)
+        copy_offset = 0
+        if check and tracts:
+            if spec["kind"] == "multicopy":
+                measured = {int(c.copies or 0) for _p, c, _s, _e in tracts}
+                copy_offset = check.offset
+            else:
+                measured = {int(ref_value or 0)}
+                ref_value = int(ref_value or 0) + check.offset
+            if measured != {check.panel_value}:
+                raise SystemExit(
+                    f"{name}: panel value {sorted(measured)} is not the "
+                    f"{check.panel_value} that FTDNA_CHECKED_TABLE was measured "
+                    "against; check it again with scripts/verify_ystr_convention.py"
+                )
+            ref_source = check.source
+            ftdna_results[group] = {"offset": check.offset, "men": check.men}
 
         for part, core, s, e in tracts if group not in emitted else ():
             ref_len = e - s
@@ -671,7 +747,7 @@ def main() -> None:
                         )
                     copy_value = ""
                     if spec["kind"] == "multicopy" and core.copies is not None:
-                        copy_value = str(int(core.copies))
+                        copy_value = str(int(core.copies) + copy_offset)
                     loci.append(
                         {
                             "group": group,
@@ -739,6 +815,7 @@ def main() -> None:
         },
         "genbank_bacs": dict(sorted(bacs.items())),
         "reference_value_votes": calibration,
+        "ftdna_results": ftdna_results,
         "references": {
             build: {
                 "fasta": Path(path).name,

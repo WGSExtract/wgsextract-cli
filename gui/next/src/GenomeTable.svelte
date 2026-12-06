@@ -1,12 +1,15 @@
 <script lang="ts">
   import { ChevronRight, User, Wrench } from "@lucide/svelte";
   import Segmented from "./components/Segmented.svelte";
+  import SortableHeader from "./components/SortableHeader.svelte";
   import Status from "./components/Status.svelte";
+  import TableControls from "./components/TableControls.svelte";
+  import { nextTableSort, type SortOption, type TableSort } from "./components/table-sort.ts";
   import YHaplogroup from "./components/YHaplogroup.svelte";
   import { fraction, type Job, type Progress } from "./jobs/api.ts";
   import { activeInputPaths } from "./jobs/rail.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
-  import { message } from "./locale.ts";
+  import { activeLocale, message } from "./locale.ts";
   import type { OpenViewer } from "./routes/access/viewer.ts";
   import FileRow from "./routes/library/FileRow.svelte";
   import JobProgress from "./routes/library/JobProgress.svelte";
@@ -18,9 +21,11 @@
     filterLibraryFiles,
     filterPersonSummaries,
     resolveJobProgress,
+    sortPersonSummaries,
     summarizePerson,
     type LibraryFilter,
     type LibraryView,
+    type PersonSortColumn,
   } from "./routes/library/person-summary.ts";
   import type { QuickFix } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
@@ -62,6 +67,7 @@
   let filter = $state<LibraryFilter>("all");
   let query = $state("");
   let view = $state<LibraryView>("people");
+  let sort = $state<TableSort<PersonSortColumn> | null>(null);
 
   const hasPersonFiles = $derived(people.some((person) => person.files.length > 0));
   const activeView = $derived<LibraryView>(hasPersonFiles ? view : "people");
@@ -87,6 +93,7 @@
       (unassigned.some((file) => fileIsRunning(file, jobs, runningPaths)) ? 1 : 0)
   );
   const visiblePeople = $derived(filterPersonSummaries(summaries, filter, query));
+  const sortedPeople = $derived(sortPersonSummaries(visiblePeople, sort, activeLocale()));
   const visibleUnassigned = $derived(
     filterLibraryFiles(unassigned, filter, query, jobs, text.unassigned, runningPaths)
   );
@@ -96,8 +103,27 @@
   const firstAssignable = $derived(visibleUnassigned.find((file) => file.selection));
   const filtering = $derived(filter !== "all" || query.trim().length > 0);
   const hasVisibleResults = $derived(
-    (activeView === "people" ? visiblePeople.length > 0 : visibleFileGroups.length > 0) || visibleUnassigned.length > 0
+    (activeView === "people" ? sortedPeople.length > 0 : visibleFileGroups.length > 0) || visibleUnassigned.length > 0
   );
+  const rowCount = (files: GenomeFile[]) => listedFileGroups(files).length;
+  const totalCount = $derived(
+    (activeView === "people"
+      ? summaries.length
+      : summaries.reduce((sum, row) => sum + Math.max(rowCount(row.person.files), 1), 0)) + rowCount(unassigned)
+  );
+  const shownCount = $derived(
+    (activeView === "people"
+      ? sortedPeople.length
+      : visibleFileGroups.reduce((sum, group) => sum + Math.max(rowCount(group.files), 1), 0)) +
+      rowCount(visibleUnassigned)
+  );
+  const sortColumns = $derived<ReadonlyArray<SortOption<PersonSortColumn>>>([
+    { id: "person", label: message("next.library.summary.person") },
+    { id: "files", label: text.filesHeading },
+    { id: "build", label: text.build },
+    { id: "coverage", label: message("next.library.summary.coverage") },
+    { id: "state", label: text.state },
+  ]);
   const viewOptions = $derived<ReadonlyArray<{ value: LibraryView; label: string }>>([
     { value: "people", label: text.people },
     { value: "files", label: message("next.library.summary.allFiles") },
@@ -127,6 +153,14 @@
 
   function chooseView(choice: LibraryView) {
     view = choice;
+  }
+
+  function toggleSort(column: PersonSortColumn) {
+    sort = nextTableSort(sort, column);
+  }
+
+  function setSort(next: TableSort<PersonSortColumn> | null) {
+    sort = next;
   }
 </script>
 
@@ -176,8 +210,20 @@
 {/snippet}
 
 {#if people.length || unassigned.length}
-  <div class="inventory-toolbar library-toolbar">
-    <div class="inventory-controls">
+  <TableControls
+    toolbarClass="library-toolbar"
+    bind:query
+    searchLabel={message("next.library.summary.search")}
+    sort={activeView === "people" ? sort : null}
+    sortColumns={activeView === "people" ? sortColumns : []}
+    onSortChange={activeView === "people" ? setSort : undefined}
+    total={totalCount}
+    shown={shownCount}
+    {filtering}
+    noMatchesMessage={message("next.library.summary.noMatches")}
+    onClearFilters={clearFilters}
+  >
+    {#snippet filters()}
       <div class="inventory-filter">
         <label for={filterId}>{message("next.library.summary.filterStatus")}</label>
         <select id={filterId} bind:value={filter}>
@@ -190,47 +236,41 @@
           </option>
         </select>
       </div>
-      <input
-        type="search"
-        class="inventory-search"
-        bind:value={query}
-        placeholder={message("next.library.summary.search")}
-        aria-label={message("next.library.summary.search")}
-      />
-    </div>
-    {#if hasPersonFiles}
-      <Segmented
-        label={message("next.library.summary.view")}
-        options={viewOptions}
-        value={activeView}
-        change={chooseView}
-      />
-    {/if}
-  </div>
+    {/snippet}
+    {#snippet trailing()}
+      {#if hasPersonFiles}
+        <Segmented
+          label={message("next.library.summary.view")}
+          options={viewOptions}
+          value={activeView}
+          change={chooseView}
+        />
+      {/if}
+    {/snippet}
+  </TableControls>
 {/if}
 
-{#if !hasVisibleResults && filtering}
-  <div class="sheet sheet-pad library-filter-empty" role="status">
-    <p>{message("next.library.summary.noMatches")}</p>
-    <button type="button" class="ui-button" data-size="small" onclick={clearFilters}>
-      {message("next.library.summary.clearFilters")}
-    </button>
-  </div>
-{:else}
-  {#if activeView === "people" && visiblePeople.length}
+{#if hasVisibleResults || !filtering}
+  {#if activeView === "people" && sortedPeople.length}
     <div class="sheet genome-sheet library-people-sheet">
       <table class="data-table library-people-table" aria-label={text.library}>
         <thead>
           <tr>
-            <th scope="col">{message("next.library.summary.person")}</th>
-            <th scope="col">{text.filesHeading}</th>
-            <th scope="col">{text.build}</th>
-            <th scope="col" class="num">{message("next.library.summary.coverage")}</th>
-            <th scope="col">{text.state}</th>
+            <SortableHeader column="person" label={message("next.library.summary.person")} {sort} onSort={toggleSort} />
+            <SortableHeader column="files" label={text.filesHeading} {sort} onSort={toggleSort} />
+            <SortableHeader column="build" label={text.build} {sort} onSort={toggleSort} />
+            <SortableHeader
+              column="coverage"
+              label={message("next.library.summary.coverage")}
+              align="end"
+              {sort}
+              onSort={toggleSort}
+            />
+            <SortableHeader column="state" label={text.state} {sort} onSort={toggleSort} />
           </tr>
         </thead>
         <tbody>
-          {#each visiblePeople as row (row.person.id)}
+          {#each sortedPeople as row (row.person.id)}
             {@const person = row.person}
             <tr class="person-summary-row" onclick={(event) => openPersonRow(event, person.id)}>
               <th scope="row" class="person-cell">

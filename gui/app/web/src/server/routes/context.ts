@@ -53,6 +53,7 @@ export interface RequestHandlerContext {
     sourceBundleRoot: string;
     setupContextChanging?: boolean;
     setupRevision?: number;
+    bundleGeneration?: number;
     webRoot: string;
     workspaceMoveRevision?: string;
 }

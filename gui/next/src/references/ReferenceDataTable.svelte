@@ -1,13 +1,16 @@
 <script lang="ts">
+  import SortableHeader from "../components/SortableHeader.svelte";
   import Status from "../components/Status.svelte";
+  import TableControls from "../components/TableControls.svelte";
+  import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
   import type { Job } from "../jobs/api.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j } from "../jobs/text.ts";
-  import { message } from "../locale.ts";
+  import { activeLocale, message } from "../locale.ts";
   import { settingsText } from "../settings/strings.ts";
   import { text } from "../strings.ts";
   import type { DownloadSelection, Inventory } from "./api.ts";
-  import { filterDataRows, type DataFilter, type DataRow } from "./data-rows.ts";
+  import { filterDataRows, sortDataRows, type DataFilter, type DataRow, type DataSortColumn } from "./data-rows.ts";
   import ResourceAction from "./ResourceAction.svelte";
   import { resourceText } from "./resource-text.ts";
   import RowTransferProgress from "./RowTransferProgress.svelte";
@@ -36,17 +39,49 @@
 
   let filter = $state<DataFilter>("all");
   let query = $state("");
+  let sort = $state<TableSort<DataSortColumn> | null>(null);
 
   const r = $derived(resourceText());
   const library = $derived(inventory.status.referenceLibrary.path);
   const canRemove = $derived(inventory.resourceRemovalAllowed === true);
   const canDownload = $derived(inventory.downloadsAvailable === true);
-  const visible = $derived(filterDataRows(rows, filter, query));
+  const filtered = $derived(filterDataRows(rows, filter, query));
+  const visible = $derived(sortDataRows(filtered, sort, activeLocale()));
+  const filtering = $derived(filter !== "all" || query.trim().length > 0);
+  const sortColumns = $derived<ReadonlyArray<SortOption<DataSortColumn>>>([
+    { id: "name", label: t.name },
+    { id: "build", label: t.build },
+    { id: "state", label: t.state },
+  ]);
+
+  function toggleSort(column: DataSortColumn) {
+    sort = nextTableSort(sort, column);
+  }
+
+  function setSort(next: TableSort<DataSortColumn> | null) {
+    sort = next;
+  }
+
+  function clearFilters() {
+    filter = "all";
+    query = "";
+  }
 </script>
 
 <section class="table-section" aria-label={text.references}>
-  <div class="inventory-toolbar">
-    <div class="inventory-controls">
+  <TableControls
+    bind:query
+    searchLabel={t.searchData}
+    {sort}
+    {sortColumns}
+    onSortChange={setSort}
+    total={rows.length}
+    shown={visible.length}
+    {filtering}
+    noMatchesMessage={t.noMatches}
+    onClearFilters={clearFilters}
+  >
+    {#snippet filters()}
       <label class="inventory-filter">
         <span>{t.filterStatus}</span>
         <select bind:value={filter}>
@@ -56,15 +91,8 @@
           <option value="viewer">{t.filterViewer}</option>
         </select>
       </label>
-      <input
-        type="search"
-        class="inventory-search"
-        bind:value={query}
-        placeholder={t.searchData}
-        aria-label={t.searchData}
-      />
-    </div>
-  </div>
+    {/snippet}
+  </TableControls>
 
   {#if visible.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
@@ -72,9 +100,9 @@
       <table class="data-table inventory-table" aria-label={text.references}>
         <thead>
           <tr>
-            <th scope="col">{t.name}</th>
-            <th scope="col">{t.build}</th>
-            <th scope="col">{t.state}</th>
+            <SortableHeader column="name" label={t.name} {sort} onSort={toggleSort} />
+            <SortableHeader column="build" label={t.build} {sort} onSort={toggleSort} />
+            <SortableHeader column="state" label={t.state} {sort} onSort={toggleSort} />
             <th scope="col">{t.action}</th>
           </tr>
         </thead>
@@ -280,7 +308,7 @@
         </tbody>
       </table>
     </div>
-  {:else}
+  {:else if !rows.length}
     <p role="status">{t.noMatches}</p>
   {/if}
 

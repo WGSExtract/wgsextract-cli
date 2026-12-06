@@ -30,16 +30,6 @@
 .library-toolbar {
   margin-block-end: var(--sp-3);
 }
-.library-filter-empty {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2) var(--sp-4);
-}
-.library-filter-empty p {
-  margin: 0;
-}
 .genome-sheet table {
   table-layout: fixed;
 }

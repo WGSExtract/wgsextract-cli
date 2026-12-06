@@ -78,9 +78,18 @@ async function handleStepStream(request: IncomingMessage, response: ServerRespon
             async (emit, signal) => {
                 const summary = await runner(bundle.manifest, bundleRoot, runProcess, wrapEmitWithEventLog(emit), bundle.labels ?? {}, signal);
                 if (setup && body.persistResult === true && !signal.aborted) {
-                    assertSetupRevision();
+                    const assertPersistCurrent = (stage: "admit" | "commit" = "admit") => {
+                        if (
+                            (stage === "admit" && context.setupContextChanging) ||
+                            body.setupRevision !== (context.setupRevision ?? 0) ||
+                            bundleRoot !== context.bundleRoot
+                        ) {
+                            throw new HttpError(409, "setupBundleChanged");
+                        }
+                    };
+                    assertPersistCurrent("admit");
                     const results = summary.results.map(({ id, label, status, exitCode, durationMs }) => ({ id, label, status, exitCode, durationMs }));
-                    await saveBundleState({ setupRun: { status: summary.status, results, completedAt: new Date().toISOString() } }, bundleRoot);
+                    await saveBundleState({ setupRun: { status: summary.status, results, completedAt: new Date().toISOString() } }, bundleRoot, assertPersistCurrent);
                 }
             },
             (error) => ({ type: "complete", result: { status: "failed", results: [], error } }),
