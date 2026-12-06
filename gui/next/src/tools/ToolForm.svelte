@@ -84,7 +84,7 @@
   let checkRequest: AbortController | undefined;
   let pending = $state("");
   let pendingParams = $state<Params>();
-  let confirmParams = $state<Params>();
+  let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
   let canReplay = $state(false);
   let job = $state("");
   let dryRunJob = $state("");
@@ -376,7 +376,7 @@
   function invalidateCheck() {
     cancelCheck();
     checked = undefined;
-    confirmParams = undefined;
+    confirmPending = undefined;
     plan = undefined;
     message = "";
     preflightError = undefined;
@@ -540,10 +540,10 @@
   async function run(dryRun = false, confirmed = false) {
     if (!checked || busy || checking || blocked || job) return;
     if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
-      confirmParams = { ...checked };
+      confirmPending = { params: { ...checked }, removalTargets: plan?.removal_targets };
       return;
     }
-    confirmParams = undefined;
+    confirmPending = undefined;
     const id = newJobId();
     const params = dryRun ? { ...checked, dry_run: true } : checked;
     phase = "starting";
@@ -887,10 +887,10 @@
   </form>
   <DestructiveConfirmDialog
     {operation}
-    params={confirmParams}
+    pending={confirmPending}
     action={recipe?.action}
     {busy}
-    cancel={() => (confirmParams = undefined)}
+    cancel={() => (confirmPending = undefined)}
     confirm={() => void run(false, true)}
   />
 {/if}

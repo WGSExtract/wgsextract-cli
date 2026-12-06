@@ -5,6 +5,22 @@ from pathlib import Path
 
 from .paths import append_suffix
 
+_INDEX_SUFFIXES = (".tbi", ".csi")
+
+
+def variant_index_candidates(vcf: Path) -> tuple[Path, ...]:
+    """Every index name HTSlib looks for next to ``vcf``."""
+    return tuple(
+        dict.fromkeys(
+            index
+            for index in (
+                *(append_suffix(vcf, ext) for ext in _INDEX_SUFFIXES),
+                *(vcf.with_suffix(ext) for ext in _INDEX_SUFFIXES),
+            )
+            if index != vcf
+        )
+    )
+
 
 def _same_index_path(first: Path, second: Path) -> bool:
     try:

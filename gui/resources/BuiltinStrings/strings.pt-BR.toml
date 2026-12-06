@@ -3498,7 +3498,7 @@
 "next.settings.addRoot" = "Adicionar uma pasta..."  # i18n-source-hash:cb3c631a
 "next.settings.additionalFolders" = "Pastas de bibliotecas e logs"  # i18n-source-hash:6350555f
 "next.settings.allowRemovals" = "Permitir remoções confirmadas"  # i18n-source-hash:215fff2e
-"next.settings.allowRemovalsHelp" = "Desativado por padrão. Habilita a remoção confirmada de índices de alinhamento e VCF, substituições de sexo e plataforma da amostra, genomas de referência instalados, dados de referência, caches do VEP e o genoma de teste. Cada remoção continua exigindo confirmação explícita. Aplica-se após reiniciar o WGS Extract."  # i18n-source-hash:10ddb558
+"next.settings.allowRemovalsHelp" = "Desativado por padrão. Habilita todas as operações de remoção na API local do servidor CLI — incluindo índices de alinhamento e VCF, substituições de sexo e plataforma da amostra, genomas de referência instalados, dados de referência, caches do VEP, o genoma de teste e outros comandos de remoção da API. Cada remoção no aplicativo continua exigindo confirmação explícita. Aplica-se após reiniciar o WGS Extract."  # i18n-source-hash:363663ab
 "next.settings.allowRemovalsRemote" = "Alterável apenas neste computador. Sessões remotas e em celular não podem alterar permissões de remoção."  # i18n-source-hash:68dafda2
 "next.settings.allowRoot" = "Permitir o acesso a esta pasta?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Permitir pasta"  # i18n-source-hash:65788ca6

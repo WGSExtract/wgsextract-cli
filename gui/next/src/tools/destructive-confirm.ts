@@ -28,16 +28,6 @@ export function needsDestructiveConfirmation(
   return !dryRun && operation?.destructive === true;
 }
 
-function fileName(path: string): string {
-  const parts = path.split(/[/\\]/);
-  return parts.at(-1) || path;
-}
-
-function replaceLastExtension(name: string, ext: string): string {
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? `${name.slice(0, dot)}${ext}` : `${name}${ext}`;
-}
-
 function stringParam(value: Params[string] | undefined): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -61,36 +51,6 @@ function pathTargetLabel(key: string, schema: FieldSchema | undefined): string {
     return message("next.tools.confirm.selectedFile");
   }
   return fieldLabel(key, schema);
-}
-
-/**
- * Candidate index filenames removed by `bam/unindex`, matching
- * `run_unindex` + `alignment_sidecars` in Python.
- */
-export function alignmentIndexFiles(path: string): string[] {
-  const name = fileName(path);
-  const lower = name.toLowerCase();
-  const sidecarSuffixes = lower.endsWith(".bam")
-    ? [".bai", ".csi"]
-    : lower.endsWith(".cram")
-      ? [".crai"]
-      : [".bai", ".crai", ".csi"];
-  const candidates = [
-    ...sidecarSuffixes.flatMap((ext) => [name + ext, replaceLastExtension(name, ext)]),
-    ...[".bai", ".crai", ".csi"].map((ext) => name + ext),
-  ];
-  return [...new Set(candidates.filter((candidate) => candidate !== name))];
-}
-
-/**
- * Candidate index filenames removed by `vcf/unindex`, matching
- * `_index_files` in `commands/vcf/index_files.py`.
- */
-export function variantIndexFiles(path: string): string[] {
-  const name = fileName(path);
-  const suffixes = [".tbi", ".csi"];
-  const candidates = [...suffixes.map((ext) => name + ext), ...suffixes.map((ext) => replaceLastExtension(name, ext))];
-  return [...new Set(candidates.filter((candidate) => candidate !== name))];
 }
 
 function genericTargetsAndItems(operation: Description, params: Params, fallbackItem: string) {
@@ -120,11 +80,17 @@ function genericTargetsAndItems(operation: Description, params: Params, fallback
   return { targets, items: items.length ? items : [fallbackItem] };
 }
 
-export function buildDestructivePlan(operation: Description, params: Params, action?: string): DestructiveRemovalPlan {
+export function buildDestructivePlan(
+  operation: Description,
+  params: Params,
+  action?: string,
+  removalTargets?: readonly string[]
+): DestructiveRemovalPlan {
   const confirmLabel = action || message("next.tools.confirm.confirmAction");
   const title = message("next.tools.confirm.title", { action: confirmLabel });
   const cancelLabel = message("next.tools.confirm.cancel");
   const itemsLabel = message("next.tools.confirm.willRemove");
+  const serverItems = removalTargets?.filter((item) => item.trim().length > 0);
 
   if (operation.op === "bam/unindex") {
     const input = stringParam(params.input);
@@ -133,7 +99,7 @@ export function buildDestructivePlan(operation: Description, params: Params, act
       lead: message("next.tools.confirm.alignmentIndexesLead"),
       targets: input ? [{ label: message("next.tools.confirm.selectedFile"), value: input }] : [],
       itemsLabel,
-      items: input ? alignmentIndexFiles(input) : [".bai", ".crai", ".csi"],
+      items: serverItems?.length ? [...serverItems] : [".bai", ".crai", ".csi"],
       codeItems: true,
       note: message("next.tools.confirm.alignmentIndexesNote"),
       cancelLabel,
@@ -148,7 +114,7 @@ export function buildDestructivePlan(operation: Description, params: Params, act
       lead: message("next.tools.confirm.variantIndexesLead"),
       targets: input ? [{ label: message("next.tools.confirm.selectedFile"), value: input }] : [],
       itemsLabel,
-      items: input ? variantIndexFiles(input) : [".tbi", ".csi"],
+      items: serverItems?.length ? [...serverItems] : [".tbi", ".csi"],
       codeItems: true,
       note: message("next.tools.confirm.variantIndexesNote"),
       cancelLabel,
@@ -187,8 +153,8 @@ export function buildDestructivePlan(operation: Description, params: Params, act
     lead: message("next.tools.confirm.genericLead"),
     targets,
     itemsLabel,
-    items,
-    codeItems: false,
+    items: serverItems?.length ? [...serverItems] : items,
+    codeItems: Boolean(serverItems?.length),
     note: message("next.tools.confirm.genericNote"),
     cancelLabel,
     confirmLabel,

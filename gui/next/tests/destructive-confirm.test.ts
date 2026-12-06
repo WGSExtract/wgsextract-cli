@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setLocale } from "../src/locale.ts";
+import { canRerun } from "../src/jobs/recovery.ts";
+import { message, setLocale } from "../src/locale.ts";
 import type { Description } from "../src/tools/api.ts";
-import {
-  alignmentIndexFiles,
-  buildDestructivePlan,
-  needsDestructiveConfirmation,
-  variantIndexFiles,
-} from "../src/tools/destructive-confirm.ts";
+import { buildDestructivePlan, needsDestructiveConfirmation } from "../src/tools/destructive-confirm.ts";
 
 function op(name: string, properties: Description["params"]["properties"], destructive = true): Description {
   return {
@@ -28,46 +24,66 @@ test("#2195: destructive confirmation is driven by the op-level schema flag, not
   assert.equal(needsDestructiveConfirmation(op("bam/unindex", {}, true), true), false);
 });
 
-test("#2195: alignmentIndexFiles and variantIndexFiles match server unindex candidates", () => {
-  assert.deepEqual(alignmentIndexFiles("/data/sample.bam"), [
-    "sample.bam.bai",
-    "sample.bai",
-    "sample.bam.csi",
-    "sample.csi",
-    "sample.bam.crai",
-  ]);
-  assert.deepEqual(alignmentIndexFiles("C:\\genomes\\sample.cram"), [
-    "sample.cram.crai",
-    "sample.crai",
-    "sample.cram.bai",
-    "sample.cram.csi",
-  ]);
-  assert.deepEqual(variantIndexFiles("/data/calls.vcf.gz"), [
-    "calls.vcf.gz.tbi",
-    "calls.vcf.gz.csi",
-    "calls.vcf.tbi",
-    "calls.vcf.csi",
-  ]);
-  assert.deepEqual(variantIndexFiles("/data/calls.bcf"), ["calls.bcf.tbi", "calls.bcf.csi", "calls.tbi", "calls.csi"]);
+test("#2195: canRerun blocks destructive operations and server-flagged destructive jobs", () => {
+  for (const destructiveOp of [
+    "bam/unindex",
+    "vcf/unindex",
+    "sample/unset",
+    "bam/remove-source",
+    "ref/library-delete",
+    "vep/delete",
+    "mygenomes/remove",
+  ]) {
+    assert.equal(canRerun({ op: destructiveOp }), false);
+  }
+  assert.equal(canRerun({ op: "ref/gene-map", destructive: true }), false);
+  assert.equal(canRerun({ op: "ref/gene-map" }), true);
+  assert.equal(canRerun({ op: "bam/index" }), true);
 });
 
-test("#2195: buildDestructivePlan lists exact removals for bam/unindex, vcf/unindex, sample/unset, and generic ops", () => {
+test("#2195: buildDestructivePlan uses server-derived removal_targets instead of inferring from extensions", () => {
   setLocale("en");
 
-  const bamPlan = buildDestructivePlan(
+  // CRAM content named sample.bam: server detects CRAM and returns sample.crai, not sample.bai/sample.csi.
+  const cramAsBamPlan = buildDestructivePlan(
+    op("bam/unindex", { input: { type: "string", format: "path" } }),
+    { input: "/fixture/sample.bam" },
+    "Remove alignment index",
+    ["sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"]
+  );
+  assert.equal(cramAsBamPlan.title, "Confirm: Remove alignment index");
+  assert.deepEqual(cramAsBamPlan.targets, [{ label: "Selected file", value: "/fixture/sample.bam" }]);
+  assert.deepEqual(cramAsBamPlan.items, ["sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"]);
+  assert.equal(cramAsBamPlan.codeItems, true);
+
+  // BAM content named other.cram: server detects BAM and returns other.bai/other.csi, not other.crai.
+  const bamAsCramPlan = buildDestructivePlan(
+    op("bam/unindex", { input: { type: "string", format: "path" } }),
+    { input: "/fixture/other.cram" },
+    "Remove alignment index",
+    ["other.cram.csi", "other.csi", "other.cram.bai", "other.bai", "other.cram.crai"]
+  );
+  assert.deepEqual(bamAsCramPlan.items, [
+    "other.cram.csi",
+    "other.csi",
+    "other.cram.bai",
+    "other.bai",
+    "other.cram.crai",
+  ]);
+
+  // Without server targets, does not fabricate extension-inferred short filenames.
+  const fallbackBam = buildDestructivePlan(
     op("bam/unindex", { input: { type: "string", format: "path" } }),
     { input: "/fixture/sample.bam" },
     "Remove alignment index"
   );
-  assert.equal(bamPlan.title, "Confirm: Remove alignment index");
-  assert.deepEqual(bamPlan.targets, [{ label: "Selected file", value: "/fixture/sample.bam" }]);
-  assert.deepEqual(bamPlan.items, ["sample.bam.bai", "sample.bai", "sample.bam.csi", "sample.csi", "sample.bam.crai"]);
-  assert.equal(bamPlan.codeItems, true);
+  assert.deepEqual(fallbackBam.items, [".bai", ".crai", ".csi"]);
 
   const vcfPlan = buildDestructivePlan(
     op("vcf/unindex", { vcf_input: { type: "string", format: "path" } }),
     { vcf_input: "/fixture/calls.vcf.gz" },
-    "Remove variant index"
+    "Remove variant index",
+    ["calls.vcf.gz.tbi", "calls.vcf.gz.csi", "calls.vcf.tbi", "calls.vcf.csi"]
   );
   assert.deepEqual(vcfPlan.targets, [{ label: "Selected file", value: "/fixture/calls.vcf.gz" }]);
   assert.deepEqual(vcfPlan.items, ["calls.vcf.gz.tbi", "calls.vcf.gz.csi", "calls.vcf.tbi", "calls.vcf.csi"]);
@@ -115,21 +131,22 @@ test("#2195: buildDestructivePlan lists exact removals for bam/unindex, vcf/unin
   assert.deepEqual(genericPlan.items, ["Assembly: GRCh38", "Delete files"]);
 });
 
-test("#2195: destructive confirmation copy is localized in all four locales", () => {
+test("#2195: destructive confirmation and allow-removals API help copy are localized in all four locales", () => {
   const bamOp = op("bam/unindex", { input: { type: "string", format: "path" } });
   const expected = [
-    ["en", "Selected file", "Cancel"],
-    ["de", "Ausgewählte Datei", "Abbrechen"],
-    ["fr", "Fichier sélectionné", "Annuler"],
-    ["pt-BR", "Arquivo selecionado", "Cancelar"],
+    ["en", "Selected file", "Cancel", /API/],
+    ["de", "Ausgewählte Datei", "Abbrechen", /API/],
+    ["fr", "Fichier sélectionné", "Annuler", /API/],
+    ["pt-BR", "Arquivo selecionado", "Cancelar", /API/],
   ] as const;
   try {
-    for (const [locale, fileLabel, cancelLabel] of expected) {
+    for (const [locale, fileLabel, cancelLabel, apiPattern] of expected) {
       setLocale(locale);
       const plan = buildDestructivePlan(bamOp, { input: "/fixture/sample.bam" }, "Remove");
       assert.equal(plan.targets[0]?.label, fileLabel);
       assert.equal(plan.cancelLabel, cancelLabel);
       assert.doesNotMatch(plan.title, /%\{/);
+      assert.match(message("next.settings.allowRemovalsHelp"), apiPattern);
     }
   } finally {
     setLocale("en");

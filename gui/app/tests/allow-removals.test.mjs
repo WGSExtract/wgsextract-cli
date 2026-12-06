@@ -290,3 +290,78 @@ setInterval(() => {}, 60_000);
   assert.equal(disabledAgain.destructiveAllowed, false);
   assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
 });
+
+test("#2195: remote/phone sessions cannot remove catalog reference genomes even when allow_removals is enabled", async (t) => {
+  const cliToken = "cli-ref-remove-token";
+  const expected = "a".repeat(64);
+  const library = "/allowed/references";
+  const deleted = [];
+  const details = new Map([
+    ["ref/status", {
+      referenceLibrary: { path: library, exists: true },
+      referenceGenomeLibrary: { path: `${library}/genomes`, available: true },
+      genomes: [],
+    }],
+    ["ref/library-list", { genomes: [{ code: "hs38", removal_token: expected }] }],
+    ["ref/library-delete", { bytes_freed: 42 }],
+  ]);
+  const cli = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "POST" && url.pathname.startsWith("/v1/ops/")) {
+      const op = url.pathname.slice("/v1/ops/".length);
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        if (op === "ref/library-delete") deleted.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        const id = op.split("/").at(-1);
+        res.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
+      });
+      return;
+    }
+    if (url.pathname.endsWith("/events")) {
+      res.writeHead(200, { "content-type": "text/event-stream" }).end('data: {"status":"succeeded"}\n\n');
+      return;
+    }
+    const id = url.pathname.split("/").at(-1);
+    const result = details.get(id === "library-delete" ? "ref/library-delete" : `ref/${id}`);
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({ id, status: "succeeded", result: { details: result } }),
+    );
+  }).listen(0, "127.0.0.1");
+  await once(cli, "listening");
+  t.after(() => {
+    cli.closeAllConnections();
+    return new Promise((resolve) => cli.close(resolve));
+  });
+
+  const activeAddress = {
+    url: `http://127.0.0.1:${cli.address().port}/v1`,
+    token: cliToken,
+    referenceRemoval: true,
+    destructiveAllowed: true,
+  };
+  const app = await startSettingsServer(t, { activeAddress, hostnames: ["phone.test"] });
+  const remoteHost = `phone.test:${app.port}`;
+  const payload = { confirmed: true, genome: "hs38", library, expected };
+
+  // Phone/remote session sees removalAllowed/resourceRemovalAllowed as false and gets 403 on remove.
+  const remoteList = await app.post("/api/next/references", {}, remoteHost);
+  assert.equal(remoteList.status, 200);
+  assert.equal(remoteList.json.removalAllowed, false);
+  assert.equal(remoteList.json.resourceRemovalAllowed, false);
+
+  const remoteRemove = await app.post("/api/next/references/remove", payload, remoteHost);
+  assert.equal(remoteRemove.status, 403);
+  assert.equal(deleted.length, 0);
+
+  // Local desktop session still sees removalAllowed: true and succeeds.
+  const localList = await app.post("/api/next/references", {});
+  assert.equal(localList.status, 200);
+  assert.equal(localList.json.removalAllowed, true);
+  assert.equal(localList.json.resourceRemovalAllowed, true);
+
+  const localRemove = await app.post("/api/next/references/remove", payload);
+  assert.equal(localRemove.status, 200);
+  assert.equal(localRemove.json.bytes_freed, 42);
+  assert.equal(deleted.length, 1);
+});

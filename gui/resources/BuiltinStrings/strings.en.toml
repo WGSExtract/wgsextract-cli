@@ -3498,7 +3498,7 @@
 "next.settings.addRoot" = "Add a folder…"
 "next.settings.additionalFolders" = "Library and log folders"
 "next.settings.allowRemovals" = "Allow confirmed removals"
-"next.settings.allowRemovalsHelp" = "Off by default. Enables confirmed removal of alignment and VCF indexes, sample sex and platform overrides, installed reference genomes, reference data, VEP caches, and the test genome. Every removal still asks for explicit confirmation. Applies after restarting WGS Extract."
+"next.settings.allowRemovalsHelp" = "Off by default. Enables all removal operations on the local CLI server API — including alignment and VCF indexes, sample sex and platform overrides, installed reference genomes, reference data, VEP caches, the test genome, and other API removal commands. Every removal in the app still asks for explicit confirmation. Applies after restarting WGS Extract."
 "next.settings.allowRemovalsRemote" = "Only changeable on this computer. Remote and phone sessions cannot change removal permissions."
 "next.settings.allowRoot" = "Allow access to this folder?"
 "next.settings.allowRootAction" = "Allow folder"

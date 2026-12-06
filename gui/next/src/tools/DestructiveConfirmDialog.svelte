@@ -6,14 +6,14 @@
 
   let {
     operation,
-    params,
+    pending,
     action,
     busy,
     cancel,
     confirm,
   }: {
     operation: Description;
-    params: Params | undefined;
+    pending: { params: Params; removalTargets?: readonly string[] } | undefined;
     action?: string;
     busy: boolean;
     cancel: () => void;
@@ -25,7 +25,9 @@
   const bodyId = `${id}-body`;
   let dialog = $state<HTMLDialogElement>();
   let cancelButton = $state<HTMLButtonElement>();
-  const plan = $derived(params ? buildDestructivePlan(operation, params, action) : undefined);
+  const plan = $derived(
+    pending ? buildDestructivePlan(operation, pending.params, action, pending.removalTargets) : undefined
+  );
 
   $effect(() => {
     if (!dialog) return;
@@ -48,7 +50,7 @@
     cancel();
   }}
   onclose={() => {
-    if (params) cancel();
+    if (pending) cancel();
   }}
   aria-labelledby={titleId}
   aria-describedby={bodyId}

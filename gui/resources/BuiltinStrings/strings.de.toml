@@ -3498,7 +3498,7 @@
 "next.settings.addRoot" = "Fügen Sie einen Ordner hinzu..."  # i18n-source-hash:cb3c631a
 "next.settings.additionalFolders" = "Bibliotheks- und Protokollordner"  # i18n-source-hash:6350555f
 "next.settings.allowRemovals" = "Bestätigte Entfernungen zulassen"  # i18n-source-hash:215fff2e
-"next.settings.allowRemovalsHelp" = "Standardmäßig deaktiviert. Ermöglicht das bestätigte Entfernen von Alignment- und VCF-Indizes, Überschreibungen für Probengeschlecht und -plattform, installierten Referenzgenomen, Referenzdaten, VEP-Caches und dem Testgenom. Jede Entfernung erfordert weiterhin eine ausdrückliche Bestätigung. Gilt nach einem Neustart von WGS Extract."  # i18n-source-hash:10ddb558
+"next.settings.allowRemovalsHelp" = "Standardmäßig deaktiviert. Aktiviert alle Entfernungsoperationen der lokalen CLI-Server-API – einschließlich Alignment- und VCF-Indizes, Überschreibungen für Probengeschlecht und -plattform, installierter Referenzgenome, Referenzdaten, VEP-Caches, des Testgenoms sowie weiterer API-Entfernungsbefehle. Jede Entfernung in der App erfordert weiterhin eine ausdrückliche Bestätigung. Gilt nach einem Neustart von WGS Extract."  # i18n-source-hash:363663ab
 "next.settings.allowRemovalsRemote" = "Nur auf diesem Computer änderbar. Remote- und Smartphone-Sitzungen können Entfernungsberechtigungen nicht ändern."  # i18n-source-hash:68dafda2
 "next.settings.allowRoot" = "Erlauben Sie den Zugriff auf diesen Ordner?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Ordner zulassen"  # i18n-source-hash:65788ca6

@@ -878,6 +878,8 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
         memory_bytes: null,
         download_bytes: null,
         uncertainty: [],
+        // Server detects CRAM content inside sample.bam and returns the exact unindex targets.
+        removal_targets: ["sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"],
       },
     })
   );
@@ -905,17 +907,17 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   await dialog.waitFor();
   assert.equal(submissions.length, 0);
   const dialogText = await dialog.innerText();
-  for (const expected of [
-    samplePath,
-    "sample.bam.bai",
-    "sample.bai",
-    "sample.bam.csi",
-    "sample.csi",
-    "sample.bam.crai",
-  ]) {
+  for (const expected of [samplePath, "sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"]) {
     assert.ok(
       dialogText.includes(expected),
       `Expected confirmation dialog to include "${expected}", got: ${dialogText}`
+    );
+  }
+  for (const unexpected of ["sample.bai", "sample.csi"]) {
+    assert.equal(
+      dialogText.includes(unexpected),
+      false,
+      `Confirmation dialog must not fabricate "${unexpected}" from the .bam extension: ${dialogText}`
     );
   }
   const cancelButton = dialog.getByRole("button", { name: "Cancel", exact: true });

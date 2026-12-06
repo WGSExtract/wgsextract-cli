@@ -3498,7 +3498,7 @@
 "next.settings.addRoot" = "Ajouter un dossier..."  # i18n-source-hash:cb3c631a
 "next.settings.additionalFolders" = "Dossiers des bibliothèques et des journaux"  # i18n-source-hash:6350555f
 "next.settings.allowRemovals" = "Autoriser les suppressions confirmées"  # i18n-source-hash:215fff2e
-"next.settings.allowRemovalsHelp" = "Désactivé par défaut. Active la suppression confirmée des index d’alignement et VCF, des remplacements de sexe et de plateforme d’échantillon, des génomes de référence installés, des données de référence, des caches VEP et du génome de test. Chaque suppression demande toujours une confirmation explicite. S’applique après le redémarrage de WGS Extract."  # i18n-source-hash:10ddb558
+"next.settings.allowRemovalsHelp" = "Désactivé par défaut. Active toutes les opérations de suppression sur l’API locale du serveur CLI — y compris les index d’alignement et VCF, les remplacements de sexe et de plateforme d’échantillon, les génomes de référence installés, les données de référence, les caches VEP, le génome de test et d’autres commandes de suppression de l’API. Chaque suppression dans l’application demande toujours une confirmation explicite. S’applique après le redémarrage de WGS Extract."  # i18n-source-hash:363663ab
 "next.settings.allowRemovalsRemote" = "Modifiable uniquement sur cet ordinateur. Les sessions distantes et sur téléphone ne peuvent pas modifier les autorisations de suppression."  # i18n-source-hash:68dafda2
 "next.settings.allowRoot" = "Permettre l'accès à ce dossier ?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Autoriser le dossier"  # i18n-source-hash:65788ca6
