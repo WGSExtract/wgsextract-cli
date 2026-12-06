@@ -1290,6 +1290,7 @@ running ones and removes the job records, as on stdio.
 | `server.max_connections` | | 32 |
 | `server.header_timeout_seconds` | | 10 seconds, headers and keep-alive idle only |
 | `server.allow_reference_removal` | | `false`; opt in to catalog reference removal on loopback HTTP |
+| `server.allow_removals` | `--allow-destructive` (passed by the desktop app) | `false`; desktop-app opt-in to start its loopback CLI server with `--allow-destructive` (not read by `wgsextract serve` directly) |
 | `server.allowed_hosts` | | none; required for non-loopback |
 | `server.allowed_origins` | | none; exact app-origin CORS for viewer files |
 | `server.viewer_files` | | false |
@@ -1307,12 +1308,12 @@ Workers use the same config.toml as the server (`--config`). A request
 parameter that is left out takes its setting, as on the CLI.
 
 In the Next desktop app, Settings writes additional folders to
-`server_allowed_paths` and the analysis job limit to `server_max_jobs` in
-the users workspace's `config.toml`. Restart the desktop app to apply these
-changes to an existing listener; until then, it keeps its previous
-permissions and limit. Removing an additional folder does not revoke access
-provided by a built-in root or a different allowed parent, and never deletes
-the folder or its files.
+`server_allowed_paths`, the analysis job limit to `server_max_jobs`, and the
+local-only removal opt-in to `server.allow_removals` in the users workspace's
+`config.toml`. Restart the desktop app to apply these changes to an existing
+listener; until then, it keeps its previous permissions and limit. Removing an
+additional folder does not revoke access provided by a built-in root or a
+different allowed parent, and never deletes the folder or its files.
 
 A program that starts the server itself, such as a desktop app, passes
 `--ready-json`. Once the server listens, it prints

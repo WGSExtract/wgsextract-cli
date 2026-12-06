@@ -1,10 +1,81 @@
-import { message as uiText } from "../locale.ts";
+import { formatList, message as uiText } from "../locale.ts";
 import type { Description } from "./api.ts";
 import { formText } from "./form-text.ts";
 import { isVariantInput, type PickedSource, type SourceRule } from "./multi-sources.ts";
 import { forceOffline, nonLocalFields } from "./offline-preflight.ts";
-import { normalizeRecipeParams, recipeErrors, regionErrors, trioErrors, type RegionMode } from "./recipes.ts";
-import { collectParams, type Draft, type Params } from "./schema.ts";
+import {
+  normalizeRecipeParams,
+  recipeErrors,
+  regionErrors,
+  trioErrors,
+  type PresentedField,
+  type RegionMode,
+} from "./recipes.ts";
+import { collectParams, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+
+export interface DraftUpdateContext {
+  op: string;
+  name: string;
+  value: Draft;
+  drafts: Record<string, Draft>;
+  errors: Record<string, string>;
+  sourceRoles?: Readonly<Record<string, unknown>>;
+  operation?: Description;
+  modeOptions?: readonly { value: string }[];
+  rows: readonly PresentedField[];
+}
+
+export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefined {
+  const { op, name, value, drafts, errors } = ctx;
+  let notice: string | undefined;
+  if (ctx.sourceRoles && Object.hasOwn(ctx.sourceRoles, name) && drafts[name] !== value) {
+    const sampleField = `${name}_sample`;
+    drafts[sampleField] = "";
+    delete errors[sampleField];
+  }
+  if (
+    op === "vcf/chain-annotate" &&
+    name === "annotations" &&
+    typeof value === "string" &&
+    !value.split(",").includes("gtex") &&
+    drafts.pairs
+  ) {
+    drafts.pairs = "";
+    delete errors.pairs;
+  }
+  if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
+    drafts.r2 = "";
+    delete errors.r2;
+    notice = formText.readWasClearedWhenYouChanged;
+  }
+  if (
+    ctx.operation &&
+    !ctx.modeOptions?.some((option) => option.value === name) &&
+    (value === true || (typeof value === "string" && value.trim()))
+  ) {
+    const incompatible = incompatibleInputs(ctx.operation.params, name);
+    if (incompatible.length) {
+      const cleared = incompatible.flatMap((fieldName) => {
+        const field = ctx.rows.find((row) => row.name === fieldName);
+        return field && drafts[fieldName] ? [field] : [];
+      });
+      for (const field of cleared) {
+        drafts[field.name] = "";
+        delete errors[field.name];
+      }
+      if (cleared.length) {
+        const label = ctx.rows.find((field) => field.name === name)?.label ?? name;
+        notice = uiText("next.tools.form.cleared", {
+          fields: formatList(cleared.map((field) => field.label)),
+          label,
+        });
+      }
+    }
+  }
+  drafts[name] = value;
+  delete errors[name];
+  return notice;
+}
 
 export interface ToolValidationContext {
   op: string;

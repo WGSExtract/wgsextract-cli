@@ -6,6 +6,7 @@ import { withJobSubmission } from "../job-admission-gate.js";
 import type { JobServer } from "../job-server.js";
 import { followJob, getJob, startJob } from "../job-server-client.js";
 import { createReferenceFolders, referenceFolders } from "../reference-folders.js";
+import { isLocalDesktopRequest } from "../request-guard.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
 import { assertLocalResultRequest } from "./next-job-results.js";
@@ -26,16 +27,20 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
         return active;
     }
     return {
-        "/api/next/references": jsonRoute(context, async () => {
-            const jobServer = requireJobServer();
-            const server = await address(jobServer);
-            const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
-            const library = referenceLibrary(status);
-            const listing = await referenceJob(jobServer, "ref/library-list", library.available ? { ref: library.path } : { catalog_only: true });
-            return { status, listing, removalAllowed: library.available && server.referenceRemoval === true,
-                resourceRemovalAllowed: server.destructiveAllowed === true,
-                downloadsAvailable: server.guardedPublicDownload === true, folders: await referenceFolders(context, status) };
-        }),
+        "/api/next/references": async (request, response) => {
+            const local = isLocalDesktopRequest(request);
+            const route = jsonRoute(context, async () => {
+                const jobServer = requireJobServer();
+                const server = await address(jobServer);
+                const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
+                const library = referenceLibrary(status);
+                const listing = await referenceJob(jobServer, "ref/library-list", library.available ? { ref: library.path } : { catalog_only: true });
+                return { status, listing, removalAllowed: local && library.available && server.referenceRemoval === true,
+                    resourceRemovalAllowed: local && server.destructiveAllowed === true,
+                    downloadsAvailable: server.guardedPublicDownload === true, folders: await referenceFolders(context, status) };
+            });
+            await route(request, response);
+        },
         "/api/next/references/folders/create": async (request, response) => {
             const route = jsonRoute(context, async (body) => {
                 if (body.confirmed !== true || !Array.isArray(body.expected) || Object.keys(body).length !== 2) {
@@ -48,16 +53,20 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
             });
             await withCurrentWorkspace(context, () => route(request, response), request);
         },
-        "/api/next/references/examples": jsonRoute(context, async () => {
-            const jobServer = requireJobServer();
-            const server = await address(jobServer);
-            const [examples, status] = await Promise.all([
-                referenceJob(jobServer, "example-genome/list"),
-                referenceJob(jobServer, "ref/status", { inventory_only: true }),
-            ]);
-            return { ...examples, testGenome: status.testGenome, downloadsAvailable: server.guardedPublicDownload === true,
-                resourceRemovalAllowed: server.destructiveAllowed === true };
-        }),
+        "/api/next/references/examples": async (request, response) => {
+            const local = isLocalDesktopRequest(request);
+            const route = jsonRoute(context, async () => {
+                const jobServer = requireJobServer();
+                const server = await address(jobServer);
+                const [examples, status] = await Promise.all([
+                    referenceJob(jobServer, "example-genome/list"),
+                    referenceJob(jobServer, "ref/status", { inventory_only: true }),
+                ]);
+                return { ...examples, testGenome: status.testGenome, downloadsAvailable: server.guardedPublicDownload === true,
+                    resourceRemovalAllowed: local && server.destructiveAllowed === true };
+            });
+            await route(request, response);
+        },
         "/api/next/references/download": async (request, response) => {
             const route = jsonRoute(context, async (body) => {
                 if (["ancestry", "resource", "example-tag", "example-all"].some((kind) => body.kind === kind) || body.options) {
@@ -122,19 +131,23 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
             if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference check.");
             return { job: { id: started.job.id } };
         }),
-        "/api/next/references/remove": jsonRoute(context, async (body) => {
-            if (body.confirmed !== true || typeof body.genome !== "string" || !body.genome ||
-                typeof body.library !== "string" || typeof body.expected !== "string" || !/^[a-f0-9]{64}$/.test(body.expected)) {
-                throw new HttpError(400, "Confirm which catalog reference to remove.");
-            }
-            const jobServer = requireJobServer();
-            const server = await address(jobServer);
-            if (!server.referenceRemoval) throw new HttpError(403, "Reference removal is off on this server.");
-            const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
-            const library = referenceLibrary(status);
-            if (!library.available || body.library !== library.path) throw new HttpError(409, "The active reference library is unavailable or has changed.");
-            return referenceJob(jobServer, "ref/library-delete", { genome: body.genome, ref: library.path, expected: body.expected });
-        }),
+        "/api/next/references/remove": async (request, response) => {
+            assertLocalResultRequest(request, "Reference removal is only available on this computer.");
+            const route = jsonRoute(context, async (body) => {
+                if (body.confirmed !== true || typeof body.genome !== "string" || !body.genome ||
+                    typeof body.library !== "string" || typeof body.expected !== "string" || !/^[a-f0-9]{64}$/.test(body.expected)) {
+                    throw new HttpError(400, "Confirm which catalog reference to remove.");
+                }
+                const jobServer = requireJobServer();
+                const server = await address(jobServer);
+                if (!server.referenceRemoval) throw new HttpError(403, "Reference removal is off on this server.");
+                const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
+                const library = referenceLibrary(status);
+                if (!library.available || body.library !== library.path) throw new HttpError(409, "The active reference library is unavailable or has changed.");
+                return referenceJob(jobServer, "ref/library-delete", { genome: body.genome, ref: library.path, expected: body.expected });
+            });
+            await route(request, response);
+        },
     };
 }
 
