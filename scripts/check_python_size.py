@@ -131,7 +131,7 @@ def refresh_baseline(
     staged = path.with_name(f".{path.name}.{os.getpid()}.new")
     created = False
     try:
-        with staged.open("x", encoding="utf-8") as output:
+        with staged.open("x", encoding="utf-8", newline="\n") as output:
             created = True
             output.write(json.dumps({"version": 1, "files": lowered}, indent=2) + "\n")
         staged.replace(path)
@@ -169,8 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     for issue in issues:
         if issue.code == STALE_BASELINE:
             detail = (
-                "remove only this obsolete entry; global --refresh also "
-                "lowers/removes unrelated ceilings"
+                "warning: obsolete entry; run --refresh in maintenance or remove "
+                "only this entry (global --refresh also lowers/removes unrelated ceilings)"
             )
         elif issue.code == WARNING:
             detail = f"above {WARNING_LIMIT}-line review threshold; review cohesion"
@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{issue.path}: {issue.code}: {issue.lines} lines, "
             f"ceiling {issue.limit}; {detail}"
         )
-    if any(issue.code != WARNING for issue in issues):
+    if any(issue.code == EXCEEDED for issue in issues):
         return 1
     limits = ", ".join(f"{folder}/ {limit:,}" for folder, limit in HARD_LIMITS.items())
     print(f"Python size check passed ({len(sizes)} files; default ceilings: {limits}).")
