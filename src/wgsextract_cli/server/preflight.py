@@ -15,8 +15,10 @@ from typing import Any
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core.alignment.memory import total_memory
+from wgsextract_cli.core.alignment.publication import alignment_unindex_candidates
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
 from .download_jobs import is_download
@@ -283,6 +285,8 @@ def estimate(
         ],
     }
     if result["ready"]:
+        if targets := _removal_targets(name, checked):
+            result["removal_targets"] = targets
         try:
             plan_resources(
                 result,
@@ -323,6 +327,16 @@ def estimate(
         ):
             result["unknown"].append(dimension)
     return result
+
+
+def _removal_targets(name: str, checked: dict[str, list[Path]]) -> list[str]:
+    if name == "reads/unindex" and (sources := checked.get("input")):
+        return [path.name for path in alignment_unindex_candidates(sources[0])]
+    if name == "vcf/unindex" and (
+        sources := checked.get("vcf_input") or checked.get("input")
+    ):
+        return [path.name for path in variant_index_candidates(sources[0])]
+    return []
 
 
 def _diagnostic(code: str, field: str, message: str) -> Diagnostic:

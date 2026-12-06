@@ -89,7 +89,7 @@ class DiskEstimate(TypedDict):
     components: dict[str, int]
 
 
-class Estimate(TypedDict):
+class EstimateRequired(TypedDict):
     ready: bool
     params: dict[str, object]
     working_copy_mode: str
@@ -116,6 +116,10 @@ class Estimate(TypedDict):
             "wall_time_class",
         ]
     ]
+
+
+class Estimate(EstimateRequired, total=False):
+    removal_targets: list[str]
 
 
 class Health(TypedDict):
@@ -545,6 +549,7 @@ class JobDetail(JobDetailRequired, total=False):
     origin: JobOrigin
     failure: FailureAdvice
     review_download: Literal[True]
+    destructive: Literal[True]
     analysis_key: str
 
 
@@ -578,6 +583,7 @@ class Job(JobRequired, total=False):
     origin: JobOrigin
     failure: FailureAdvice
     review_download: Literal[True]
+    destructive: Literal[True]
 
 
 class VariantPageRequired(TypedDict):

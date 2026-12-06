@@ -510,3 +510,18 @@ def test_a_command_option_clashing_with_a_global_option_is_rejected(monkeypatch)
 
     with pytest.raises(RuntimeError, match="'wgsextract clash'.*--threads"):
         parser.build_parser()
+
+
+def test_2195_server_allow_removals_setting_defaults_false_and_validates_bool(caplog):
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    _config("")
+    assert config.typed_settings().server.allow_removals is False
+
+    caplog.clear()
+    _config("[server]\nallow_removals = true\n")
+    assert config.typed_settings().server.allow_removals is True
+    assert not any("Unknown setting" in r.message for r in caplog.records)
+
+    with pytest.raises(WGSExtractError, match="server.allow_removals"):
+        _config('[server]\nallow_removals = "yes"\n')

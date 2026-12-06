@@ -1951,6 +1951,97 @@ test(
   }
 );
 
+test(
+  "#2195: Start over is hidden for destructive jobs in both JobCard and JobResult",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const failedUnindex = {
+      id: "failed-unindex",
+      op: "reads/unindex",
+      kind: "job",
+      status: "failed",
+      destructive: true,
+      created: "2026-12-06T01:00:00Z",
+      finished: "2026-12-06T01:01:00Z",
+      error: { message: "Could not remove index" },
+    };
+    const failedRefDelete = {
+      id: "failed-ref-delete",
+      op: "ref/gene-map",
+      kind: "job",
+      status: "failed",
+      destructive: true,
+      created: "2026-12-06T01:02:00Z",
+      finished: "2026-12-06T01:03:00Z",
+      error: { message: "Could not remove gene map" },
+    };
+    const failedIndex = {
+      id: "failed-index",
+      op: "reads/index",
+      kind: "job",
+      status: "failed",
+      created: "2026-12-06T01:04:00Z",
+      finished: "2026-12-06T01:05:00Z",
+      error: { message: "Indexing failed" },
+    };
+    const finishedUnset = {
+      id: "done-unset",
+      op: "sample/unset",
+      kind: "job",
+      status: "succeeded",
+      destructive: true,
+      created: "2026-12-06T01:06:00Z",
+      finished: "2026-12-06T01:07:00Z",
+      result: { metrics: {} },
+    };
+    const allJobs = [failedUnindex, failedRefDelete, failedIndex, finishedUnset];
+    const byId = new Map(allJobs.map((job) => [job.id, job]));
+
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { consent: "deferred" } } })
+    );
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people: [], unassigned: [] } })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: allJobs } }));
+    await page.route(/\/api\/next\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const job = byId.get(id);
+      return job ? route.fulfill({ json: job }) : route.fulfill({ status: 404, json: { error: "missing" } });
+    });
+    await page.route("**/api/next/jobs/*/log", (route) => route.fulfill({ body: "" }));
+    await page.route("**/api/next/jobs/*/outputs", (route) => route.fulfill({ json: { files: [] } }));
+    await page.route("**/api/next/jobs/*/provenance", (route) => route.fulfill({ json: { version: "1.0" } }));
+
+    await page.goto(`${url}/next/#jobs`);
+    const attention = page.getByRole("region", { name: "Needs you" });
+    await attention.waitFor();
+    const unindexCard = attention.locator("article.job-card").filter({ hasText: "Could not remove index" });
+    await unindexCard.waitFor();
+    assert.equal(await unindexCard.getByRole("button", { name: "Run again offline", exact: true }).count(), 0);
+
+    const refDeleteCard = attention.locator("article.job-card").filter({ hasText: "Could not remove gene map" });
+    await refDeleteCard.waitFor();
+    assert.equal(await refDeleteCard.getByRole("button", { name: "Run again offline", exact: true }).count(), 0);
+
+    const indexCard = attention.locator("article.job-card").filter({ hasText: "Indexing failed" });
+    await indexCard.waitFor();
+    assert.equal(await indexCard.getByRole("button", { name: "Run again offline", exact: true }).count(), 1);
+
+    // JobResult also hides "Run again offline" for destructive jobs while keeping it for non-destructive jobs.
+    await page.goto(`${url}/next/#jobs/done-unset`);
+    await page.getByRole("link", { name: "Set up a new run" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Run again offline", exact: true }).count(), 0);
+
+    await page.goto(`${url}/next/#jobs/failed-index`);
+    await page.getByRole("button", { name: "Run again offline", exact: true }).waitFor();
+  }
+);
+
 async function verifyJobsWorkflow(page, url, mutations) {
   const downloads = page.getByRole("region", { name: "Downloads", exact: true });
   await downloads.getByText("512 bytes of 1 kB transferred", { exact: false }).waitFor();
