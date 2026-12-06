@@ -17,12 +17,15 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.server.library import _id, file_stamp
 from wgsextract_cli.server.library_outputs import (
     delete_verified_outputs,
+    removable_outputs_plan,
     unlink_verified_file,
     verify_regular_file_in_root,
 )
 from wgsextract_cli.server.operations import PathGuard, RequestError
+from wgsextract_cli.server.transport import LibraryFile
 
 
 def _make_file(path: Path, data: bytes = b"synthetic") -> Path:
@@ -767,3 +770,70 @@ def test_2199_catalog_save_failure_errors_and_never_acks_unapplied_lab_origin(
                 },
             )
             assert (status, err["error"]["code"]) == (500, "catalog_save_failed")
+
+
+def test_2255_sidecar_owner_lookup_reused_once_per_directory_in_plan_and_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Grace" / "wgse"
+    unscanned_lab_vcf = _make_file(folder / "s00.vcf", b"unscanned-lab-vcf")
+    shared_csi = _make_file(folder / "s00.vcf.csi", b"shared-csi")
+
+    files: list[LibraryFile] = []
+    locations: dict[str, Path] = {}
+    stamps: dict[str, tuple[int, ...]] = {}
+    for idx in range(12):
+        vcf_gz = _make_file(folder / f"s{idx:02d}.vcf.gz", f"gen-{idx}".encode())
+        _make_file(folder / f"s{idx:02d}.vcf.gz.tbi", f"tbi-{idx}".encode())
+        if idx > 0:
+            _make_file(folder / f"s{idx:02d}.vcf.csi", f"csi-{idx}".encode())
+        fid = _id(vcf_gz)
+        files.append(
+            LibraryFile(
+                id=fid,
+                name=vcf_gz.name,
+                kind="VCF",
+                size_bytes=vcf_gz.stat().st_size,
+                status="ready",
+                origin="generated",
+            )
+        )
+        locations[fid] = vcf_gz
+        stamps[fid] = file_stamp(vcf_gz.lstat())
+
+    guard = PathGuard([root], allow_destructive=True)
+    real_listdir = os.listdir
+    listdir_calls = 0
+
+    def _counting_listdir(path: Any = ".") -> list[str]:
+        nonlocal listdir_calls
+        listdir_calls += 1
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "listdir", _counting_listdir)
+
+    items, sidecar_stamps = removable_outputs_plan(files, locations, guard)
+    assert listdir_calls == 1
+    by_name = {item["name"]: item for item in items}
+    assert [Path(p).name for p in by_name["s00.vcf.gz"]["indexes"]] == [
+        "s00.vcf.gz.tbi"
+    ]
+    assert sorted(Path(p).name for p in by_name["s01.vcf.gz"]["indexes"]) == [
+        "s01.vcf.csi",
+        "s01.vcf.gz.tbi",
+    ]
+
+    listdir_calls = 0
+    deleted = delete_verified_outputs(
+        [item["id"] for item in files],
+        {item["id"]: item for item in files},
+        locations,
+        stamps,
+        guard,
+        expected_sidecars=sidecar_stamps,
+    )
+    assert listdir_calls == 1
+    assert unscanned_lab_vcf.exists()
+    assert shared_csi.exists()
+    assert len(deleted) == 12 + 12 + 11  # 12 vcf.gz + 12 .tbi + 11 unshared .csi

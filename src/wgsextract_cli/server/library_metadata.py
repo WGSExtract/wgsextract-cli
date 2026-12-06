@@ -11,19 +11,35 @@ from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.plan import primary_slot
 
+from .library_browse import canonical_library_scope
+from .library_catalog_io import PreparedCatalogSave, save_catalog
 from .library_lineage import LibraryIdentity, LibraryResult
 from .library_mygenomes import (
     _FASTQ_PRIMARY_SLOTS,
     MyGenomesOverlay,
+    OverlayReadResult,
     PrimaryUpdate,
     RemovedCatalogRecord,
+    SourceOverlayDiscovery,
     _are_fastq_mates,
     _fastq_mate_slot,
     _load_mygenomes_entry,
     _save_mygenomes_entry,
     capture_mygenomes_removal,
+    discover_source_overlays,
     effective_origin,
+    explicit_catalog_origin,
+    is_protected_catalog_file,
+    prepare_mygenomes_origins,
+    prepare_mygenomes_person,
+    prepare_mygenomes_primary,
+    prepare_mygenomes_remove_files,
+    prepare_mygenomes_restore_files,
+    prepare_mygenomes_unlist,
+    read_existing_mygenomes_overlay,
+    read_existing_mygenomes_overlay_status,
     read_mygenomes_overlay,
+    read_mygenomes_overlay_status,
     sync_mygenomes_origins,
     sync_mygenomes_person,
     sync_mygenomes_primary,
@@ -33,7 +49,9 @@ from .library_mygenomes import (
 from .library_outputs import (
     SidecarStamp,
     VerifiedFile,
+    _dir_inside_scope,
     delete_verified_outputs,
+    destructive_removal_blocker,
     removable_outputs_list,
     removable_outputs_plan,
     removable_outputs_version,
@@ -45,7 +63,7 @@ from .operations import PathGuard, RequestError
 from .transport import GenomeKind, Library, LibraryFile, LibraryPerson
 
 if TYPE_CHECKING:
-    from .library_registry import Registry, ResolvedScan, Visibility
+    from .library_registry import PersonEdit, Registry, ResolvedScan, Visibility
 
 _KIND_TO_ROLE: dict[str, str] = {
     "BAM": "alignment",
@@ -77,18 +95,42 @@ def file_primary_slot(kind: GenomeKind, path: Path) -> str | None:
 
 
 def refresh_mygenomes_overlays(
-    scanned: ResolvedScan, person_ids: Iterable[str], guard: PathGuard
+    scanned: ResolvedScan,
+    person_ids: Iterable[str],
+    guard: PathGuard,
+    *,
+    folders: Iterable[Path] = (),
 ) -> None:
     """Reload affected overlays after TOML sync, retaining checked file stamps."""
-    for pid in set(person_ids):
-        folder = scanned.person_folders.get(pid)
-        if folder is None:
+    folder_list = list(folders)
+    target_keys = {path_key(folder) for folder in folder_list}
+    pids = set(person_ids)
+    for pid, folder in scanned.person_folders.items():
+        if path_key(folder) in target_keys:
+            pids.add(pid)
+    for pid in pids:
+        person_folder = scanned.person_folders.get(pid)
+        if person_folder is None:
             continue
-        overlay = read_mygenomes_overlay(folder, guard)
-        if overlay is None:
+        res = read_mygenomes_overlay_status(person_folder, guard)
+        if res.unreadable:
+            scanned.overlays.pop(pid, None)
+            scanned.provenance_incomplete = True
+        elif res.overlay is None:
             scanned.overlays.pop(pid, None)
         else:
-            scanned.overlays[pid] = overlay
+            scanned.overlays[pid] = res.overlay
+    for folder in folder_list:
+        key = path_key(folder)
+        if key in scanned.source_overlays:
+            res = read_existing_mygenomes_overlay_status(folder, guard)
+            if res.unreadable:
+                scanned.source_overlays.pop(key, None)
+                scanned.provenance_incomplete = True
+            elif res.overlay is None:
+                scanned.source_overlays.pop(key, None)
+            else:
+                scanned.source_overlays[key] = res.overlay
 
 
 def clear_synced_person_override(
@@ -149,16 +191,12 @@ def apply_job_origins(
             identities[ident] = file
     if not identities:
         return
-    overlay = scanned.overlays.get(person["id"])
+    all_overlays = scanned.all_overlays()
     for result in results(identities.keys()):
         matched = identities.get(result.output)
         if matched is None or matched["id"] in registry.origins:
             continue
-        if (
-            overlay
-            and overlay.origin_by_path.get(path_key(scanned.locations[matched["id"]]))
-            == "lab"
-        ):
+        if is_protected_catalog_file(scanned.locations[matched["id"]], all_overlays):
             continue
         matched["origin"] = "generated"
 
@@ -246,35 +284,72 @@ def mutate_primary(
         primary["fastq_r2"] = ""
         clear_fastq_r2 = True
     person_edit["primary"] = primary
-    return PrimaryUpdate(path=path, mate_path=mate_path, clear_fastq_r2=clear_fastq_r2)
+    return PrimaryUpdate(
+        path=path,
+        mate_path=mate_path,
+        clear_fastq_r2=clear_fastq_r2,
+        file_id=file_id,
+        mate_file_id=mate_file_id,
+    )
 
 
-def mutate_origins(
-    file_ids: list[str],
-    origin: Origin,
-    library: Library,
+def _person_label(
+    person_id: str | None,
+    person_names: dict[str, str],
     scanned: ResolvedScan,
     registry: Registry,
-    max_records: int,
-) -> dict[str, list[tuple[Path, Origin]]]:
-    """Validate and store lab/generated origin toggles; return per-person sync map."""
-    owners: dict[str, str | None] = {
-        file["id"]: scanned.files[file["id"]][1] for file in library["unassigned"]
-    }
-    for person in library["people"]:
-        for file in person["files"]:
-            owners[file["id"]] = person["id"]
-    if any(fid not in owners for fid in file_ids):
-        raise RequestError(404, "not_found", "This file is no longer available.")
-    new_keys = sum(fid not in registry.origins for fid in file_ids)
-    if len(registry.origins) + new_keys > max_records:
-        raise RequestError(409, "conflict", "This library has reached its edit limit.")
-    by_person: dict[str, list[tuple[Path, Origin]]] = {}
+) -> str:
+    if person_id is None:
+        return "Unassigned"
+    if name := person_names.get(person_id):
+        return name
+    if edit := registry.people.get(person_id):
+        if edit_name := edit.get("name"):
+            return edit_name
+    return scanned.names.get(person_id, person_id)
+
+
+def _group_file_ids_by_person(
+    file_ids: list[str],
+    owners: dict[str, str | None],
+    person_names: dict[str, str],
+    scanned: ResolvedScan,
+    registry: Registry,
+) -> list[tuple[str | None, str, list[str]]]:
+    groups: list[tuple[str | None, str, list[str]]] = []
+    index_by_owner: dict[str | None, int] = {}
     for fid in file_ids:
-        registry.origins[fid] = origin
-        if (pid := owners[fid]) is not None:
-            by_person.setdefault(pid, []).append((scanned.locations[fid], origin))
-    return by_person
+        pid = owners[fid]
+        idx = index_by_owner.get(pid)
+        if idx is None:
+            index_by_owner[pid] = len(groups)
+            label = _person_label(pid, person_names, scanned, registry)
+            groups.append((pid, label, [fid]))
+        else:
+            groups[idx][2].append(fid)
+    return groups
+
+
+def _batch_failure_error(
+    error: Exception,
+    applied: list[str],
+    unapplied: list[str],
+    *,
+    multi_person: bool,
+) -> RequestError:
+    status = error.status if isinstance(error, RequestError) else 500
+    code = error.code if isinstance(error, RequestError) else "registry_save_failed"
+    if not multi_person:
+        if isinstance(error, RequestError):
+            return error
+        return RequestError(status, code, f"Could not save library state: {error}")
+    applied_str = ", ".join(applied) if applied else "none"
+    unapplied_str = ", ".join(unapplied)
+    return RequestError(
+        status,
+        code,
+        f"{error} Applied: {applied_str}. Not applied: {unapplied_str}.",
+    )
 
 
 def _is_active_registry_file(
@@ -363,96 +438,279 @@ def _restore_registry_primary_slots(
         registry.people.pop(p_pid, None)
 
 
-def mutate_visibility_batch(
+def _catalog_folders_for_path(
+    path: Path,
+    owner_id: str | None,
+    scanned: ResolvedScan,
+) -> list[Path]:
+    key = path_key(path)
+    by_key: dict[str, Path] = {}
+    if (
+        owner_id is not None
+        and (folder := scanned.person_folders.get(owner_id))
+        and path.is_relative_to(folder)
+    ):
+        by_key[path_key(folder)] = folder
+    for overlay in scanned.all_overlays():
+        if key in overlay.origin_by_path or path.is_relative_to(overlay.folder):
+            by_key[path_key(overlay.folder)] = overlay.folder
+    return list(by_key.values())
+
+
+def prepare_origin_updates(
     file_ids: list[str],
-    listed: bool,
+    origin: Origin,
+    scanned: ResolvedScan,
+    guard: PathGuard,
+) -> tuple[list[PreparedCatalogSave], list[Path]]:
+    """Prepare MyGenomes origin updates across owner and source catalogs."""
+    owner_by_fid: dict[str, str | None] = {
+        fid: scanned.files[fid][1] for fid in file_ids if fid in scanned.files
+    }
+    overlay_keys = {path_key(ov.folder) for ov in scanned.all_overlays()}
+    by_folder: dict[str, tuple[Path, dict[str, tuple[Path, Origin]]]] = {}
+    for fid in file_ids:
+        path = scanned.locations[fid]
+        for folder in _catalog_folders_for_path(path, owner_by_fid.get(fid), scanned):
+            bucket = by_folder.setdefault(path_key(folder), (folder, {}))[1]
+            bucket[path_key(path)] = (path, origin)
+    scope = canonical_library_scope(guard)
+    prepared: list[PreparedCatalogSave] = []
+    affected_folders: list[Path] = []
+    for folder_key, (folder, updates_map) in by_folder.items():
+        affected_folders.append(folder)
+        if item := prepare_mygenomes_origins(folder, guard, list(updates_map.values())):
+            prepared.append(item)
+        elif folder_key in overlay_keys:
+            if not _dir_inside_scope(folder, scope):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Cannot change file origin because source catalog {folder} "
+                    "is outside allowed writable folders.",
+                )
+            raise RequestError(
+                409,
+                "conflict",
+                f"Cannot update authoritative genome-config.toml in {folder}.",
+            )
+    return prepared, affected_folders
+
+
+def commit_person_edit(
+    person_id: str,
+    changes: PersonEdit,
+    scanned: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    """Commit person metadata edits across ``genome-config.toml`` and ``library.json``."""
+    prepared = (
+        prepare_mygenomes_person(
+            scanned.person_folders.get(person_id),
+            guard,
+            name=changes.get("name"),
+            first_tested=changes.get("first_tested"),
+        )
+        if ("name" in changes or "first_tested" in changes)
+        else None
+    )
+    if prepared is not None:
+        save_catalog(prepared)
+        refresh_mygenomes_overlays(scanned, [person_id], guard)
+        if "first_tested" in changes and person_id in scanned.overlays:
+            clear_synced_person_override(registry, person_id, "first_tested")
+    write_registry()
+
+
+def commit_primary_update(
+    person_id: str,
+    update: PrimaryUpdate,
+    scanned: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    """Commit primary-file changes across ``genome-config.toml`` and ``library.json``."""
+    all_overlays = scanned.all_overlays()
+    origins: dict[str, Origin] = {}
+    targets: list[tuple[str | None, Path]] = [(update.file_id, update.path)]
+    if update.mate_path is not None:
+        targets.append((update.mate_file_id, update.mate_path))
+    id_by_path: dict[str, str] | None = None
+    for fid, path in targets:
+        key = path_key(path)
+        if fid is None:
+            if id_by_path is None:
+                id_by_path = {
+                    path_key(loc): item_id for item_id, loc in scanned.locations.items()
+                }
+            fid = id_by_path.get(key, "")
+        origins[key] = effective_origin(fid, path, registry.origins, all_overlays)
+    prepared = prepare_mygenomes_primary(
+        scanned.person_folders.get(person_id),
+        guard,
+        update,
+        origins=origins,
+    )
+    if prepared is not None:
+        save_catalog(prepared)
+        refresh_mygenomes_overlays(scanned, [person_id], guard)
+        if person_id in scanned.overlays:
+            clear_synced_person_override(registry, person_id, "primary")
+    write_registry()
+
+
+def apply_origin_batch(
+    file_ids: list[str],
+    origin: Origin,
     library: Library,
     scanned: ResolvedScan,
     registry: Registry,
     max_records: int,
     guard: PathGuard,
-) -> tuple[
-    dict[str, list[Path]],
-    dict[str, list[tuple[Path, RemovedCatalogRecord | None]]],
-]:
-    """Validate and apply batch visibility changes.
-
-    Returns ``(unlisted_by_person, restored_by_person)`` for MyGenomes TOML sync.
-    """
-    valid: dict[str, str | None]
-    if listed:
-        valid = {file["id"]: None for file in library["unlisted"]}
-    else:
-        valid = {file["id"]: None for file in library["unassigned"]}
-        for person in library["people"]:
-            for file in person["files"]:
-                valid[file["id"]] = person["id"]
-    if any(fid not in valid for fid in file_ids):
+    write_registry: Callable[[], None],
+) -> None:
+    """Validate and apply lab/generated origin toggles one person at a time."""
+    owners: dict[str, str | None] = {
+        file["id"]: scanned.files[file["id"]][1] for file in library["unassigned"]
+    }
+    person_names: dict[str, str] = {}
+    for person in library["people"]:
+        person_names[person["id"]] = person["name"]
+        for file in person["files"]:
+            owners[file["id"]] = person["id"]
+    if any(fid not in owners for fid in file_ids):
         raise RequestError(404, "not_found", "This file is no longer available.")
-    if not listed:
-        new_keys = sum(fid not in registry.visibility for fid in file_ids)
-        if len(registry.visibility) + new_keys > max_records:
-            raise RequestError(
-                409, "conflict", "This library has reached its edit limit."
-            )
-    unlisted_by_person: dict[str, list[Path]] = {}
-    restored_by_person: dict[str, list[tuple[Path, RemovedCatalogRecord | None]]] = {}
-    if not listed:
-        per_person_fids: dict[str, list[str]] = {}
-        for fid in file_ids:
-            if (pid := valid[fid]) is not None:
-                per_person_fids.setdefault(pid, []).append(fid)
-        captured: dict[str, RemovedCatalogRecord] = {}
-        pre_reg_primary: dict[str, dict[str, str]] = {}
-        for pid, fids in per_person_fids.items():
-            captured.update(
-                capture_mygenomes_removal(
-                    scanned.person_folders.get(pid),
-                    guard,
-                    pid,
-                    [scanned.locations[fid] for fid in fids],
+    new_keys = sum(fid not in registry.origins for fid in file_ids)
+    if len(registry.origins) + new_keys > max_records:
+        raise RequestError(409, "conflict", "This library has reached its edit limit.")
+
+    scope = canonical_library_scope(guard)
+    overlay_keys = {path_key(ov.folder) for ov in scanned.all_overlays()}
+    for fid in file_ids:
+        path = scanned.locations[fid]
+        for folder in _catalog_folders_for_path(path, owners[fid], scanned):
+            if path_key(folder) in overlay_keys and not _dir_inside_scope(
+                folder, scope
+            ):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Cannot change file origin because source catalog {folder} "
+                    "is outside allowed writable folders.",
                 )
+
+    groups = _group_file_ids_by_person(
+        file_ids, owners, person_names, scanned, registry
+    )
+    multi_person = len(groups) > 1
+    applied: list[str] = []
+    for index, (pid, label, group_fids) in enumerate(groups):
+        try:
+            prepared, affected_folders = prepare_origin_updates(
+                group_fids, origin, scanned, guard
             )
-            edit: Any = registry.people.get(pid)
-            if edit and "primary" in edit:
-                pre_reg_primary[pid] = dict(edit["primary"])
-        for fid in file_ids:
-            record = captured.get(path_key(scanned.locations[fid]))
-            held_slots: list[str] = []
-            held_mate: dict[str, str] = {}
-            pid = valid[fid]
-            if pid is not None:
-                unlisted_by_person.setdefault(pid, []).append(scanned.locations[fid])
-                if pre_primary := pre_reg_primary.get(pid):
-                    held_slots = [
-                        slot for slot, target in pre_primary.items() if target == fid
-                    ]
-                    for slot in held_slots:
-                        mate_slot = _fastq_mate_slot(slot)
-                        if mate_slot is not None and (
-                            mate_fid := pre_primary.get(mate_slot)
-                        ):
-                            held_mate[mate_slot] = mate_fid
-            vis_entry: Visibility = {
-                "location": str(scanned.locations[fid]),
-                "hidden": True,
+            for item in prepared:
+                save_catalog(item)
+            refresh_mygenomes_overlays(
+                scanned,
+                [pid] if pid is not None else (),
+                guard,
+                folders=affected_folders,
+            )
+            all_overlays = scanned.all_overlays()
+            for fid in group_fids:
+                if (
+                    explicit_catalog_origin(scanned.locations[fid], all_overlays)
+                    == origin
+                ):
+                    registry.origins.pop(fid, None)
+                else:
+                    registry.origins[fid] = origin
+            write_registry()
+        except (OSError, RequestError) as error:
+            unapplied = [item_label for _, item_label, _ in groups[index:]]
+            raise _batch_failure_error(
+                error, applied, unapplied, multi_person=multi_person
+            ) from error
+        applied.append(label)
+
+
+def _apply_person_unlist(
+    pid: str | None,
+    group_fids: list[str],
+    scanned: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    folder = scanned.person_folders.get(pid) if pid is not None else None
+    paths = [scanned.locations[fid] for fid in group_fids]
+    captured, prepared = (
+        prepare_mygenomes_unlist(folder, guard, pid, paths)
+        if pid is not None
+        else ({}, None)
+    )
+    temp_lab_guards: list[str] = []
+    if prepared is not None and folder is not None:
+        all_overlays = scanned.all_overlays()
+        for fid in group_fids:
+            path = scanned.locations[fid]
+            captured_cat = captured.get(path_key(path), {}).get("catalog")
+            captured_lab = (
+                isinstance(captured_cat, dict) and captured_cat.get("origin") == "lab"
+            )
+            if (
+                not path.is_relative_to(folder)
+                and (
+                    explicit_catalog_origin(path, all_overlays) == "lab" or captured_lab
+                )
+                and registry.origins.get(fid) != "lab"
+            ):
+                registry.origins[fid] = "lab"
+                temp_lab_guards.append(fid)
+        if temp_lab_guards:
+            write_registry()
+    if prepared is not None:
+        save_catalog(prepared)
+        if pid is not None:
+            refresh_mygenomes_overlays(scanned, [pid], guard)
+    pre_primary: dict[str, str] = {}
+    if pid is not None:
+        edit: Any = registry.people.get(pid)
+        if edit and "primary" in edit:
+            pre_primary = dict(edit["primary"])
+    for fid in group_fids:
+        record = captured.get(path_key(scanned.locations[fid]))
+        held_slots: list[str] = []
+        held_mate: dict[str, str] = {}
+        if pid is not None and pre_primary:
+            held_slots = [slot for slot, target in pre_primary.items() if target == fid]
+            for slot in held_slots:
+                mate_slot = _fastq_mate_slot(slot)
+                if mate_slot is not None and (mate_fid := pre_primary.get(mate_slot)):
+                    held_mate[mate_slot] = mate_fid
+        vis_entry: Visibility = {
+            "location": str(scanned.locations[fid]),
+            "hidden": True,
+        }
+        if record is not None:
+            vis_entry["mygenomes"] = record
+        if held_slots and pid is not None:
+            primary_record: RemovedPrimaryRecord = {
+                "person_id": pid,
+                "slots": held_slots,
             }
-            if record is not None:
-                vis_entry["mygenomes"] = record
-            if held_slots and pid is not None:
-                primary_record: RemovedPrimaryRecord = {
-                    "person_id": pid,
-                    "slots": held_slots,
-                }
-                if held_mate:
-                    primary_record["mate"] = held_mate
-                vis_entry["primary"] = primary_record
-            registry.visibility[fid] = vis_entry
-        for pid, fids in per_person_fids.items():
-            edit = registry.people.get(pid)
-            if not edit or "primary" not in edit:
-                continue
-            unlisted_set = set(fids)
+            if held_mate:
+                primary_record["mate"] = held_mate
+            vis_entry["primary"] = primary_record
+        registry.visibility[fid] = vis_entry
+    if pid is not None:
+        edit = registry.people.get(pid)
+        if edit and "primary" in edit:
+            unlisted_set = set(group_fids)
             updated = dict(edit["primary"])
             r1_unlisted = updated.get("fastq_r1") in unlisted_set
             for slot, target in list(updated.items()):
@@ -461,23 +719,39 @@ def mutate_visibility_batch(
             if r1_unlisted:
                 updated.pop("fastq_r2", None)
             edit["primary"] = updated
-        return unlisted_by_person, restored_by_person
+    for fid in temp_lab_guards:
+        registry.origins.pop(fid, None)
+    write_registry()
 
-    restoring = set(file_ids)
-    for fid in file_ids:
+
+def _apply_person_restore(
+    pid: str | None,
+    group_fids: list[str],
+    scanned: ResolvedScan,
+    registry: Registry,
+    max_records: int,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    folder = scanned.person_folders.get(pid) if pid is not None else None
+    restores = [
+        (scanned.locations[fid], registry.visibility[fid].get("mygenomes"))
+        for fid in group_fids
+    ]
+    synced = False
+    if pid is not None:
+        prepared, synced = prepare_mygenomes_restore_files(folder, guard, restores)
+        if prepared is not None:
+            save_catalog(prepared)
+        if prepared is not None or synced:
+            refresh_mygenomes_overlays(scanned, [pid], guard)
+    restoring = set(group_fids)
+    for fid in group_fids:
         saved_entry = registry.visibility[fid]
-        saved_record: RemovedCatalogRecord | None = saved_entry.get("mygenomes")
         saved_primary: RemovedPrimaryRecord | None = saved_entry.get("primary")
         if saved_primary is not None:
             _restore_registry_primary_slots(
                 fid, saved_primary, scanned, registry, max_records, restoring
-            )
-        pid = saved_record.get("person_id") if saved_record else None
-        if pid is None and fid in scanned.files:
-            pid = scanned.files[fid][1]
-        if pid is not None:
-            restored_by_person.setdefault(pid, []).append(
-                (scanned.locations[fid], saved_record)
             )
         if fid in scanned.visibility_only:
             saved_entry["hidden"] = False
@@ -485,33 +759,158 @@ def mutate_visibility_batch(
             saved_entry.pop("primary", None)
         else:
             del registry.visibility[fid]
-    return unlisted_by_person, restored_by_person
+    if synced and pid is not None and pid in scanned.overlays:
+        clear_synced_person_override(registry, pid, "primary")
+    write_registry()
+
+
+def apply_visibility_batch(
+    file_ids: list[str],
+    listed: bool,
+    library: Library,
+    scanned: ResolvedScan,
+    registry: Registry,
+    max_records: int,
+    guard: PathGuard,
+    write_registry: Callable[[], None],
+) -> None:
+    """Validate and apply batch unlist/restore one person at a time."""
+    person_names: dict[str, str] = {
+        person["id"]: person["name"] for person in library["people"]
+    }
+    if not listed:
+        valid: dict[str, str | None] = {
+            file["id"]: None for file in library["unassigned"]
+        }
+        for person in library["people"]:
+            for file in person["files"]:
+                valid[file["id"]] = person["id"]
+        if any(fid not in valid for fid in file_ids):
+            raise RequestError(404, "not_found", "This file is no longer available.")
+        new_keys = sum(fid not in registry.visibility for fid in file_ids)
+        if len(registry.visibility) + new_keys > max_records:
+            raise RequestError(
+                409, "conflict", "This library has reached its edit limit."
+            )
+        groups = _group_file_ids_by_person(
+            file_ids, valid, person_names, scanned, registry
+        )
+        multi_person = len(groups) > 1
+        applied: list[str] = []
+        for index, (pid, label, group_fids) in enumerate(groups):
+            try:
+                _apply_person_unlist(
+                    pid, group_fids, scanned, registry, guard, write_registry
+                )
+            except (OSError, RequestError) as error:
+                unapplied = [item_label for _, item_label, _ in groups[index:]]
+                raise _batch_failure_error(
+                    error, applied, unapplied, multi_person=multi_person
+                ) from error
+            applied.append(label)
+        return
+
+    unlisted_ids = {file["id"] for file in library["unlisted"]}
+    if any(fid not in unlisted_ids for fid in file_ids):
+        raise RequestError(404, "not_found", "This file is no longer available.")
+    restore_owners: dict[str, str | None] = {}
+    for fid in file_ids:
+        saved_entry = registry.visibility[fid]
+        saved_record: RemovedCatalogRecord | None = saved_entry.get("mygenomes")
+        pid = saved_record.get("person_id") if saved_record else None
+        if pid is None and fid in scanned.files:
+            pid = scanned.files[fid][1]
+        restore_owners[fid] = pid
+    groups = _group_file_ids_by_person(
+        file_ids, restore_owners, person_names, scanned, registry
+    )
+    multi_person = len(groups) > 1
+    applied = []
+    for index, (pid, label, group_fids) in enumerate(groups):
+        try:
+            _apply_person_restore(
+                pid,
+                group_fids,
+                scanned,
+                registry,
+                max_records,
+                guard,
+                write_registry,
+            )
+        except (OSError, RequestError) as error:
+            unapplied = [item_label for _, item_label, _ in groups[index:]]
+            raise _batch_failure_error(
+                error, applied, unapplied, multi_person=multi_person
+            ) from error
+        applied.append(label)
+
+
+def sync_deleted_output_catalogs(
+    person_id: str,
+    paths: list[Path],
+    scanned: ResolvedScan,
+    guard: PathGuard,
+) -> None:
+    """Best-effort sync of deleted output paths across owner and source catalogs."""
+    by_folder: dict[str, tuple[Path, dict[str, Path]]] = {}
+    for path in paths:
+        for folder in _catalog_folders_for_path(path, person_id, scanned):
+            bucket = by_folder.setdefault(path_key(folder), (folder, {}))[1]
+            bucket[path_key(path)] = path
+    affected_folders: list[Path] = []
+    for folder, paths_map in by_folder.values():
+        affected_folders.append(folder)
+        sync_mygenomes_remove_files(
+            folder, guard, list(paths_map.values()), best_effort=True
+        )
+    refresh_mygenomes_overlays(scanned, [person_id], guard, folders=affected_folders)
 
 
 __all__ = [
     "MyGenomesOverlay",
+    "OverlayReadResult",
+    "PreparedCatalogSave",
     "PrimaryUpdate",
     "RemovedCatalogRecord",
     "RemovedPrimaryRecord",
     "SidecarStamp",
+    "SourceOverlayDiscovery",
     "VerifiedFile",
     "_load_mygenomes_entry",
     "_save_mygenomes_entry",
     "apply_job_origins",
+    "apply_origin_batch",
     "apply_primary_marks",
+    "apply_visibility_batch",
     "capture_mygenomes_removal",
     "clear_synced_person_override",
+    "commit_person_edit",
+    "commit_primary_update",
     "delete_verified_outputs",
+    "destructive_removal_blocker",
+    "discover_source_overlays",
     "effective_origin",
+    "explicit_catalog_origin",
     "file_primary_slot",
-    "mutate_origins",
+    "is_protected_catalog_file",
     "mutate_primary",
-    "mutate_visibility_batch",
+    "prepare_mygenomes_origins",
+    "prepare_mygenomes_person",
+    "prepare_mygenomes_primary",
+    "prepare_mygenomes_remove_files",
+    "prepare_mygenomes_restore_files",
+    "prepare_mygenomes_unlist",
+    "prepare_origin_updates",
+    "read_existing_mygenomes_overlay",
+    "read_existing_mygenomes_overlay_status",
     "read_mygenomes_overlay",
+    "read_mygenomes_overlay_status",
     "refresh_mygenomes_overlays",
     "removable_outputs_list",
     "removable_outputs_plan",
     "removable_outputs_version",
+    "save_catalog",
+    "sync_deleted_output_catalogs",
     "sync_mygenomes_origins",
     "sync_mygenomes_person",
     "sync_mygenomes_primary",

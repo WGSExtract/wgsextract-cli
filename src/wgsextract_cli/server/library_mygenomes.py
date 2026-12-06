@@ -2,31 +2,30 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
-import stat
-import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, TypedDict
-from uuid import uuid4
 
-from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_KEYS,
     GENOME_CONFIG_NAME,
     fastq_pairs,
-    format_genome_config,
 )
 from wgsextract_cli.core.mygenomes.catalog import (
+    SINGLETS_FOLDER,
     CatalogFile,
     Entry,
-    entry_from_raw,
     path_key,
 )
-from wgsextract_cli.core.mygenomes.files import Origin, generated_origin
+from wgsextract_cli.core.mygenomes.files import (
+    MAIN_ROLES,
+    Origin,
+    classify,
+    generated_origin,
+)
 from wgsextract_cli.core.mygenomes.plan import (
     add_files,
     catalog_file,
@@ -39,22 +38,17 @@ from wgsextract_cli.core.mygenomes.plan import (
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
-from .library import _linked
-from .library_browse import (
-    _directory,
-    _entry_info,
-    _open_file,
-    canonical_library_scope,
+from .library_browse import canonical_library_scope
+from .library_catalog_io import (
+    PreparedCatalogSave,
+    _can_create_mygenomes_config,
+    _load_catalog,
+    _mygenomes_root,
+    prepare_catalog_save,
+    save_catalog,
 )
-from .library_outputs import _dir_inside_scope, _locate_dir_in_scope
 from .operations import PathGuard, RequestError
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
-
-_MAX_CONFIG_BYTES = 1 << 20
 _FASTQ_PRIMARY_SLOTS = frozenset({"fastq_r1", "fastq_r2"})
 
 
@@ -77,6 +71,8 @@ class PrimaryUpdate:
     path: Path
     mate_path: Path | None = None
     clear_fastq_r2: bool = False
+    file_id: str | None = None
+    mate_file_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +84,15 @@ class MyGenomesOverlay:
     created: bool
     primary_by_path: dict[str, str]
     origin_by_path: dict[str, Origin]
+    excluded_keys: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class OverlayReadResult:
+    """Result of reading an overlay, distinguishing missing vs unreadable catalogs."""
+
+    overlay: MyGenomesOverlay | None = None
+    unreadable: bool = False
 
 
 def _fastq_mate_slot(slot: str) -> str | None:
@@ -105,216 +110,38 @@ def _are_fastq_mates(r1: Path, r2: Path) -> bool:
         return False
 
 
-def _mygenomes_root(scope: PathGuard) -> Path | None:
-    try:
-        raw = mygenomes_library()
-    except (OSError, ValueError):
-        return None
-    if not raw:
-        return None
-    try:
-        candidate = Path(raw).expanduser().absolute()
-    except (OSError, RuntimeError, ValueError):
-        return None
-    if not candidate.is_dir() or not _dir_inside_scope(candidate, scope):
-        return None
-    return candidate
-
-
-def _has_marked_mygenomes_ancestor(
-    folder: Path, mg_root: Path, scope: PathGuard
-) -> bool:
-    rel_parts = folder.relative_to(mg_root).parts
-    for depth in range(1, len(rel_parts)):
-        ancestor = mg_root.joinpath(*rel_parts[:depth])
-        located = _locate_dir_in_scope(ancestor, scope)
-        if located is None:
-            return True
-        anc_root, anc_parts = located
-        try:
-            with _directory(anc_root, anc_parts) as parent:
-                for marker in (GENOME_CONFIG_NAME, WORKSPACE_FILE):
-                    try:
-                        _entry_info(parent, marker)
-                        return True
-                    except FileNotFoundError:
-                        continue
-        except (OSError, RequestError):
-            return True
-    return False
-
-
-def _can_create_mygenomes_config(
-    folder: Path, mg_root: Path | None, scope: PathGuard
-) -> bool:
-    if mg_root is None or folder == mg_root or not folder.is_relative_to(mg_root):
-        return False
-    return not _has_marked_mygenomes_ancestor(folder, mg_root, scope)
-
-
-def _verify_writable_config(
-    parent: int | Path, *, allow_missing: bool
-) -> os.stat_result | None:
-    try:
-        info = _entry_info(parent, GENOME_CONFIG_NAME)
-    except FileNotFoundError:
-        if not allow_missing:
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                "Refusing to create genome-config.toml outside MyGenomes.",
-            ) from None
-        return None
-    if _linked(info) or not stat.S_ISREG(info.st_mode):
-        raise RequestError(
-            403,
-            "path_not_allowed",
-            "Refusing to overwrite a symbolic link or non-regular genome-config.toml.",
-        )
-    return info
-
-
-def _load_mygenomes_entry(folder: Path | None, guard: PathGuard) -> Entry | None:
+def _load_mygenomes_entry(
+    folder: Path | None, guard: PathGuard, *, allow_create: bool = True
+) -> Entry | None:
     """Load an existing MyGenomes entry for ``folder`` via a pinned no-follow handle."""
-    if folder is None:
-        return None
+    return _load_catalog(folder, guard, allow_create=allow_create).entry
+
+
+def _prepare_entry_save(
+    mg_entry: Entry,
+    guard: PathGuard,
+    *,
+    expected_stamp: tuple[int, ...] | None = None,
+    check_stamp: bool = True,
+) -> PreparedCatalogSave:
     scope = canonical_library_scope(guard)
-    located = _locate_dir_in_scope(folder, scope)
-    if located is None:
-        return None
-    root, folder_parts = located
     mg_root = _mygenomes_root(scope)
-    in_mg_library = (
-        mg_root is not None and folder != mg_root and folder.is_relative_to(mg_root)
+    allow_missing = _can_create_mygenomes_config(mg_entry.folder, mg_root, scope)
+    return prepare_catalog_save(
+        mg_entry,
+        guard,
+        allow_missing=allow_missing,
+        expected_stamp=expected_stamp,
+        check_stamp=check_stamp,
     )
-    entry_id = (
-        folder.relative_to(mg_root).as_posix()
-        if in_mg_library and mg_root is not None
-        else folder.name
-    )
-    try:
-        with _directory(root, folder_parts) as parent:
-            try:
-                info = _entry_info(parent, GENOME_CONFIG_NAME)
-            except FileNotFoundError:
-                if not _can_create_mygenomes_config(folder, mg_root, scope):
-                    return None
-                return entry_from_raw(folder, entry_id, {})
-            if (
-                _linked(info)
-                or not stat.S_ISREG(info.st_mode)
-                or info.st_size > _MAX_CONFIG_BYTES
-            ):
-                return None
-            with _open_file(
-                parent, root, (*folder_parts, GENOME_CONFIG_NAME), info
-            ) as stream:
-                raw_bytes = stream.read(_MAX_CONFIG_BYTES + 1)
-            if len(raw_bytes) > _MAX_CONFIG_BYTES:
-                return None
-    except (OSError, RequestError):
-        return None
-    try:
-        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    raw_entry = parsed.get("entry")
-    if raw_entry is not None and not isinstance(raw_entry, dict):
-        return None
-    raw_files = parsed.get("files")
-    if raw_files is not None and (
-        not isinstance(raw_files, list)
-        or any(not isinstance(item, dict) for item in raw_files)
-    ):
-        return None
-    if isinstance(raw_entry, dict):
-        raw_excluded = raw_entry.get("excluded")
-        if raw_excluded is not None and not isinstance(raw_excluded, list):
-            return None
-    try:
-        mg_entry = entry_from_raw(folder, entry_id, parsed)
-        _ = [path_key(path) for path in mg_entry.primary.values()]
-        _ = [path_key(item.path) for item in mg_entry.files]
-    except (RuntimeError, ValueError):
-        return None
-    return mg_entry
 
 
 def _save_mygenomes_entry(mg_entry: Entry, guard: PathGuard) -> None:
     """Atomically write ``genome-config.toml`` through a pinned no-follow handle."""
-    scope = canonical_library_scope(guard)
-    located = _locate_dir_in_scope(mg_entry.folder, scope)
-    if located is None:
-        raise RequestError(
-            403,
-            "path_not_allowed",
-            "Refusing to write genome-config.toml outside allowed folders.",
-        )
-    root, folder_parts = located
-    mg_root = _mygenomes_root(scope)
-    allow_missing = _can_create_mygenomes_config(mg_entry.folder, mg_root, scope)
-    document = mg_entry.to_document()
-    payload = format_genome_config(document).encode("utf-8")
-    tmp_name = f".{GENOME_CONFIG_NAME}.{uuid4().hex}.tmp"
-    with _directory(root, folder_parts) as parent:
-        try:
-            existing = _verify_writable_config(parent, allow_missing=allow_missing)
-            mode = (
-                stat.S_IMODE(existing.st_mode) & 0o777
-                if existing is not None
-                else 0o600
-            )
-            if sys.platform != "win32" and isinstance(parent, int):
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                fd = os.open(tmp_name, flags, 0o600, dir_fd=parent)
-                try:
-                    with os.fdopen(fd, "wb") as stream:
-                        stream.write(payload)
-                        stream.flush()
-                        os.fchmod(stream.fileno(), mode)
-                        os.fsync(stream.fileno())
-                    _verify_writable_config(parent, allow_missing=allow_missing)
-                    os.replace(
-                        tmp_name,
-                        GENOME_CONFIG_NAME,
-                        src_dir_fd=parent,
-                        dst_dir_fd=parent,
-                    )
-                except BaseException:
-                    with contextlib.suppress(OSError):
-                        os.unlink(tmp_name, dir_fd=parent)
-                    raise
-            else:
-                assert isinstance(parent, Path)
-                tmp_path = parent / tmp_name
-                fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                try:
-                    with os.fdopen(fd, "wb") as stream:
-                        stream.write(payload)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    _verify_writable_config(parent, allow_missing=allow_missing)
-                    os.replace(tmp_path, parent / GENOME_CONFIG_NAME)
-                except BaseException:
-                    with contextlib.suppress(OSError):
-                        tmp_path.unlink()
-                    raise
-        except OSError as error:
-            raise RequestError(
-                500,
-                "catalog_save_failed",
-                f"Could not save {GENOME_CONFIG_NAME}: {error}",
-            ) from error
-    mg_entry.raw = document
+    save_catalog(_prepare_entry_save(mg_entry, guard, check_stamp=False))
 
 
-def read_mygenomes_overlay(
-    folder: Path | None, guard: PathGuard
-) -> MyGenomesOverlay | None:
-    """Read ``genome-config.toml`` metadata for a scanned person folder."""
-    mg_entry = _load_mygenomes_entry(folder, guard)
+def _overlay_from_entry(mg_entry: Entry | None) -> MyGenomesOverlay | None:
     if mg_entry is None:
         return None
     try:
@@ -324,6 +151,9 @@ def read_mygenomes_overlay(
         origin_by_path: dict[str, Origin] = {
             path_key(f.path): f.origin for f in mg_entry.files
         }
+        excluded_keys = frozenset(
+            path_key(mg_entry.folder / rel) for rel in mg_entry.excluded
+        )
     except (RuntimeError, ValueError):
         return None
     return MyGenomesOverlay(
@@ -332,26 +162,267 @@ def read_mygenomes_overlay(
         created=bool(mg_entry.created),
         primary_by_path=primary_by_path,
         origin_by_path=origin_by_path,
+        excluded_keys=excluded_keys,
     )
+
+
+def _read_overlay_result(
+    folder: Path | None, guard: PathGuard, *, allow_create: bool
+) -> OverlayReadResult:
+    loaded = _load_catalog(folder, guard, allow_create=allow_create)
+    if loaded.unreadable:
+        return OverlayReadResult(unreadable=True)
+    if loaded.entry is None:
+        return OverlayReadResult()
+    overlay = _overlay_from_entry(loaded.entry)
+    if overlay is None:
+        return OverlayReadResult(unreadable=True)
+    return OverlayReadResult(overlay=overlay)
+
+
+def read_mygenomes_overlay_status(
+    folder: Path | None, guard: PathGuard
+) -> OverlayReadResult:
+    """Read ``genome-config.toml`` metadata for a person folder, reporting unreadable catalogs."""
+    return _read_overlay_result(folder, guard, allow_create=True)
+
+
+def read_existing_mygenomes_overlay_status(
+    folder: Path | None, guard: PathGuard
+) -> OverlayReadResult:
+    """Read an existing ``genome-config.toml`` without synthesizing blank entries, reporting unreadable catalogs."""
+    return _read_overlay_result(folder, guard, allow_create=False)
+
+
+def read_mygenomes_overlay(
+    folder: Path | None, guard: PathGuard
+) -> MyGenomesOverlay | None:
+    """Read ``genome-config.toml`` metadata for a scanned person folder."""
+    return read_mygenomes_overlay_status(folder, guard).overlay
+
+
+def read_existing_mygenomes_overlay(
+    folder: Path | None, guard: PathGuard
+) -> MyGenomesOverlay | None:
+    """Read an existing ``genome-config.toml`` without synthesizing blank legacy entries."""
+    return read_existing_mygenomes_overlay_status(folder, guard).overlay
+
+
+@dataclass(frozen=True)
+class SourceOverlayDiscovery:
+    """Discovered source catalogs and whether provenance discovery hit a cap."""
+
+    overlays: dict[str, MyGenomesOverlay]
+    incomplete: bool = False
+
+
+_MAX_SOURCE_SCAN_DIRS = 500
+_MAX_MYGENOMES_DEPTH = 3
+
+
+def _has_visible_subdir(folder: Path) -> bool:
+    try:
+        with os.scandir(folder) as entries:
+            return any(
+                not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+                for entry in entries
+            )
+    except OSError:
+        return True
+
+
+def _is_legacy_entry_folder(folder: Path) -> bool:
+    """Whether ``folder`` is a MyGenomes leaf entry (workspace or legacy data folder)."""
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name == WORKSPACE_FILE and entry.is_file(
+                    follow_symlinks=False
+                ):
+                    return True
+                if (
+                    folder.name != SINGLETS_FOLDER
+                    and not entry.name.startswith(".")
+                    and entry.is_file(follow_symlinks=False)
+                    and classify(Path(entry.path))[0] in MAIN_ROLES
+                ):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _scan_mygenomes_overlays(
+    mg_root: Path,
+    scope: PathGuard,
+    checked: set[str],
+    discovered: dict[str, MyGenomesOverlay],
+) -> bool:
+    """Find existing ``genome-config.toml`` catalogs under ``mg_root`` without following symlinks.
+
+    Returns ``True`` if directory, depth, or readability limits prevented a complete scan.
+    """
+    visited = 0
+    incomplete = False
+    stack: list[tuple[Path, int, bool]] = [(mg_root, 0, False)]
+    while stack and visited < _MAX_SOURCE_SCAN_DIRS:
+        folder, depth, in_legacy = stack.pop()
+        try:
+            with os.scandir(folder) as entries:
+                children = sorted(
+                    (
+                        Path(entry.path)
+                        for entry in entries
+                        if not entry.name.startswith(".")
+                        and entry.is_dir(follow_symlinks=False)
+                    ),
+                    reverse=True,
+                )
+        except OSError:
+            incomplete = True
+            continue
+        for child in children:
+            if visited >= _MAX_SOURCE_SCAN_DIRS:
+                incomplete = True
+                break
+            visited += 1
+            if not scope.allows(child):
+                continue
+            key = path_key(child)
+            found_entry = False
+            result = read_existing_mygenomes_overlay_status(child, scope)
+            if result.unreadable:
+                incomplete = True
+                found_entry = True
+            elif result.overlay is not None:
+                if key not in checked:
+                    discovered[key] = result.overlay
+                found_entry = True
+            checked.add(key)
+            if not found_entry:
+                child_in_legacy = in_legacy or _is_legacy_entry_folder(child)
+                if depth + 1 < _MAX_MYGENOMES_DEPTH:
+                    stack.append((child, depth + 1, child_in_legacy))
+                elif not child_in_legacy and _has_visible_subdir(child):
+                    incomplete = True
+    if stack and any(_has_visible_subdir(folder) for folder, _, _ in stack):
+        incomplete = True
+    return incomplete
+
+
+def discover_source_overlays(
+    locations: Iterable[Path],
+    existing_folders: Collection[Path],
+    guard: PathGuard,
+    browse_guard: PathGuard,
+    *,
+    include_mygenomes: bool = True,
+) -> SourceOverlayDiscovery:
+    """Discover existing ``genome-config.toml`` overlays along ancestors and MyGenomes entries."""
+    scopes = (canonical_library_scope(guard), canonical_library_scope(browse_guard))
+    checked: set[str] = {path_key(folder) for folder in existing_folders}
+    discovered: dict[str, MyGenomesOverlay] = {}
+    incomplete = False
+    for path in locations:
+        for scope in scopes:
+            if not scope.allows(path):
+                continue
+            current = path.parent
+            while current != current.parent and scope.allows(current):
+                key = path_key(current)
+                if key not in checked:
+                    checked.add(key)
+                    result = read_existing_mygenomes_overlay_status(current, scope)
+                    if result.unreadable:
+                        incomplete = True
+                    elif result.overlay is not None:
+                        discovered[key] = result.overlay
+                current = current.parent
+    if include_mygenomes:
+        seen_roots: set[str] = set()
+        for scope in scopes:
+            mg_root = _mygenomes_root(scope)
+            if mg_root is None:
+                continue
+            root_key = path_key(mg_root)
+            if root_key in seen_roots:
+                continue
+            seen_roots.add(root_key)
+            if _scan_mygenomes_overlays(mg_root, scope, checked, discovered):
+                incomplete = True
+    return SourceOverlayDiscovery(overlays=discovered, incomplete=incomplete)
+
+
+def _overlay_tuple(
+    overlays: MyGenomesOverlay | Iterable[MyGenomesOverlay] | None,
+) -> tuple[MyGenomesOverlay, ...]:
+    if overlays is None:
+        return ()
+    if isinstance(overlays, MyGenomesOverlay):
+        return (overlays,)
+    return tuple(overlays)
+
+
+def explicit_catalog_origin(
+    path: Path,
+    overlays: MyGenomesOverlay | Iterable[MyGenomesOverlay] | None,
+) -> Origin | None:
+    """Resolve an explicit ``[[files]]`` origin across all catalogs, failing closed to ``lab``."""
+    key = path_key(path)
+    found_generated = False
+    for overlay in _overlay_tuple(overlays):
+        origin = overlay.origin_by_path.get(key)
+        if origin == "lab":
+            return "lab"
+        if origin == "generated":
+            found_generated = True
+    return "generated" if found_generated else None
+
+
+def _enclosing_overlay(
+    path: Path,
+    overlays: tuple[MyGenomesOverlay, ...],
+) -> MyGenomesOverlay | None:
+    enclosing = [ov for ov in overlays if path.is_relative_to(ov.folder)]
+    if not enclosing:
+        return None
+    return max(enclosing, key=lambda ov: len(ov.folder.parts))
+
+
+def is_protected_catalog_file(
+    path: Path,
+    overlays: MyGenomesOverlay | Iterable[MyGenomesOverlay] | None,
+) -> bool:
+    """Return True if any catalog marks ``path`` as ``lab`` or excludes it without an explicit origin."""
+    all_overlays = _overlay_tuple(overlays)
+    explicit = explicit_catalog_origin(path, all_overlays)
+    if explicit == "lab":
+        return True
+    if explicit is not None:
+        return False
+    key = path_key(path)
+    return any(key in ov.excluded_keys for ov in all_overlays)
 
 
 def effective_origin(
     file_id: str,
     path: Path,
     registry_origins: Mapping[str, Origin],
-    overlay: MyGenomesOverlay | None,
+    overlays: MyGenomesOverlay | Iterable[MyGenomesOverlay] | None,
     *,
     from_job: bool = False,
 ) -> Origin:
-    """Determine whether a file is ``lab`` or ``generated``."""
-    if overlay is not None:
-        key = path_key(path)
-        if key in overlay.origin_by_path:
-            return overlay.origin_by_path[key]
+    """Determine whether a file is ``lab`` or ``generated`` independent of assigned person."""
+    all_overlays = _overlay_tuple(overlays)
+    if (explicit := explicit_catalog_origin(path, all_overlays)) is not None:
+        return explicit
     if file_id in registry_origins:
         return registry_origins[file_id]
-    if overlay is not None and path.is_relative_to(overlay.folder):
-        return "generated" if (overlay.created or generated_origin(path)) else "lab"
+    key = path_key(path)
+    if any(key in ov.excluded_keys for ov in all_overlays):
+        return "lab"
+    if (enclosing := _enclosing_overlay(path, all_overlays)) is not None:
+        return "generated" if (enclosing.created or generated_origin(path)) else "lab"
     if from_job or generated_origin(path):
         return "generated"
     return "lab"
@@ -467,6 +538,24 @@ def _raise_catalog_sync_error(action: str, error: Exception) -> NoReturn:
     ) from error
 
 
+def prepare_mygenomes_person(
+    folder: Path | None,
+    guard: PathGuard,
+    *,
+    name: str | None = None,
+    first_tested: str | None = None,
+) -> PreparedCatalogSave | None:
+    """Prepare a person name/first_tested update for ``genome-config.toml``."""
+    loaded = _load_catalog(folder, guard)
+    if loaded.entry is None:
+        return None
+    try:
+        set_entry_metadata(loaded.entry, name=name, first_tested=first_tested)
+        return _prepare_entry_save(loaded.entry, guard, expected_stamp=loaded.stamp)
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
+        _raise_catalog_sync_error("saving person metadata", error)
+
+
 def sync_mygenomes_person(
     folder: Path | None,
     guard: PathGuard,
@@ -475,54 +564,81 @@ def sync_mygenomes_person(
     first_tested: str | None = None,
 ) -> bool:
     """Sync person name/first_tested edits into ``genome-config.toml`` when applicable."""
-    mg_entry = _load_mygenomes_entry(folder, guard)
-    if mg_entry is None:
+    prepared = prepare_mygenomes_person(
+        folder, guard, name=name, first_tested=first_tested
+    )
+    if prepared is None:
         return False
+    save_catalog(prepared)
+    return True
+
+
+def prepare_mygenomes_primary(
+    folder: Path | None,
+    guard: PathGuard,
+    update: PrimaryUpdate,
+    *,
+    origins: Mapping[str, Origin] | None = None,
+) -> PreparedCatalogSave | None:
+    """Prepare a primary/default file update for ``genome-config.toml``."""
+    loaded = _load_catalog(folder, guard)
+    if loaded.entry is None:
+        return None
+    mg_entry = loaded.entry
+    library_dir = mg_entry.folder.parent
+    paths = [update.path] + ([update.mate_path] if update.mate_path else [])
     try:
-        set_entry_metadata(mg_entry, name=name, first_tested=first_tested)
-        _save_mygenomes_entry(mg_entry, guard)
-        return True
+        for path in paths:
+            was_catalogued = mg_entry.find(path) is not None
+            resolved_origin = (
+                origins.get(path_key(path)) if origins is not None else None
+            )
+            if not was_catalogued and not path.absolute().is_relative_to(
+                mg_entry.folder
+            ):
+                added = catalog_file(path, library_dir, user=True)
+                added.origin = (
+                    resolved_origin
+                    if resolved_origin is not None
+                    else ("generated" if generated_origin(path) else "lab")
+                )
+                add_files(mg_entry, [added])
+            set_primary(mg_entry, path, library=library_dir)
+            if not was_catalogued and resolved_origin is not None:
+                if added_rec := mg_entry.find(path):
+                    added_rec.origin = resolved_origin
+        if update.clear_fastq_r2:
+            mg_entry.set_primary("fastq_r2", None)
+        return _prepare_entry_save(mg_entry, guard, expected_stamp=loaded.stamp)
     except (OSError, RequestError, UsageError, WGSExtractError) as error:
-        _raise_catalog_sync_error("saving person metadata", error)
+        _raise_catalog_sync_error("saving default file selection", error)
 
 
 def sync_mygenomes_primary(
     folder: Path | None,
     guard: PathGuard,
     update: PrimaryUpdate,
+    *,
+    origins: Mapping[str, Origin] | None = None,
 ) -> bool:
     """Sync primary/default file selection into ``genome-config.toml`` when applicable."""
-    mg_entry = _load_mygenomes_entry(folder, guard)
-    if mg_entry is None:
+    prepared = prepare_mygenomes_primary(folder, guard, update, origins=origins)
+    if prepared is None:
         return False
-    library_dir = mg_entry.folder.parent
-    paths = [update.path] + ([update.mate_path] if update.mate_path else [])
-    try:
-        for path in paths:
-            if mg_entry.find(path) is None and not path.absolute().is_relative_to(
-                mg_entry.folder
-            ):
-                added = catalog_file(path, library_dir, user=True)
-                added.origin = "generated" if generated_origin(path) else "lab"
-                add_files(mg_entry, [added])
-            set_primary(mg_entry, path, library=library_dir)
-        if update.clear_fastq_r2:
-            mg_entry.set_primary("fastq_r2", None)
-        _save_mygenomes_entry(mg_entry, guard)
-        return True
-    except (OSError, RequestError, UsageError, WGSExtractError) as error:
-        _raise_catalog_sync_error("saving default file selection", error)
+    save_catalog(prepared)
+    return True
 
 
-def sync_mygenomes_origins(
+def prepare_mygenomes_origins(
     folder: Path | None,
     guard: PathGuard,
     updates: list[tuple[Path, Origin]],
-) -> None:
-    """Sync lab/generated origin toggles into ``genome-config.toml`` when applicable."""
-    mg_entry = _load_mygenomes_entry(folder, guard)
-    if mg_entry is None:
-        return
+) -> PreparedCatalogSave | None:
+    """Prepare lab/generated origin toggles for ``genome-config.toml``."""
+    loaded = _load_catalog(folder, guard)
+    if loaded.entry is None:
+        return None
+    mg_entry = loaded.entry
     library_dir = mg_entry.folder.parent
     try:
         for path, origin in updates:
@@ -531,21 +647,27 @@ def sync_mygenomes_origins(
             ):
                 add_files(mg_entry, [catalog_file(path, library_dir, user=True)])
             set_origin(mg_entry, path, origin, library_dir)
-        _save_mygenomes_entry(mg_entry, guard)
+        return _prepare_entry_save(mg_entry, guard, expected_stamp=loaded.stamp)
     except (OSError, RequestError, UsageError, WGSExtractError) as error:
         _raise_catalog_sync_error("saving file origin", error)
 
 
-def capture_mygenomes_removal(
+def sync_mygenomes_origins(
     folder: Path | None,
     guard: PathGuard,
+    updates: list[tuple[Path, Origin]],
+) -> None:
+    """Sync lab/generated origin toggles into ``genome-config.toml`` when applicable."""
+    prepared = prepare_mygenomes_origins(folder, guard, updates)
+    if prepared is not None:
+        save_catalog(prepared)
+
+
+def _capture_removal_records(
+    mg_entry: Entry,
     person_id: str,
     paths: list[Path],
 ) -> dict[str, RemovedCatalogRecord]:
-    """Capture existing catalog/exclusion/primary state before unlisting files."""
-    mg_entry = _load_mygenomes_entry(folder, guard)
-    if mg_entry is None:
-        return {}
     pre_primary = dict(mg_entry.primary)
     captured: dict[str, RemovedCatalogRecord] = {}
     for path in paths:
@@ -574,22 +696,84 @@ def capture_mygenomes_removal(
                     break
         if "catalog" in record or "excluded_rel" in record or "primary_slots" in record:
             captured[key] = record
-    if any("primary_slots" in record for record in captured.values()):
-        remove_files(mg_entry, paths)
-        post_primary = mg_entry.primary
-        for record in captured.values():
-            slots = record.get("primary_slots")
-            if not slots:
-                continue
-            tracked: set[str] = set(slots)
-            for slot in slots:
-                if mate_slot := _fastq_mate_slot(slot):
-                    tracked.add(mate_slot)
-            record["primary_promoted"] = {
-                slot: path_key(post_primary[slot]) if slot in post_primary else ""
-                for slot in sorted(tracked)
-            }
     return captured
+
+
+def _record_primary_promotions(
+    captured: dict[str, RemovedCatalogRecord],
+    post_primary: Mapping[str, Path],
+) -> None:
+    for record in captured.values():
+        slots = record.get("primary_slots")
+        if not slots:
+            continue
+        tracked: set[str] = set(slots)
+        for slot in slots:
+            if mate_slot := _fastq_mate_slot(slot):
+                tracked.add(mate_slot)
+        record["primary_promoted"] = {
+            slot: path_key(post_primary[slot]) if slot in post_primary else ""
+            for slot in sorted(tracked)
+        }
+
+
+def prepare_mygenomes_unlist(
+    folder: Path | None,
+    guard: PathGuard,
+    person_id: str,
+    paths: list[Path],
+) -> tuple[dict[str, RemovedCatalogRecord], PreparedCatalogSave | None]:
+    """Capture removal state and prepare ``genome-config.toml`` unlisting from one load."""
+    loaded = _load_catalog(folder, guard)
+    if loaded.entry is None:
+        return {}, None
+    mg_entry = loaded.entry
+    try:
+        captured = _capture_removal_records(mg_entry, person_id, paths)
+        primary_before = {k: path_key(v) for k, v in mg_entry.primary.items()}
+        removed = remove_files(mg_entry, paths)
+        post_primary = mg_entry.primary
+        _record_primary_promotions(captured, post_primary)
+        primary_after = {k: path_key(v) for k, v in post_primary.items()}
+        if not removed and primary_after == primary_before:
+            return captured, None
+        return captured, _prepare_entry_save(
+            mg_entry, guard, expected_stamp=loaded.stamp
+        )
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
+        _raise_catalog_sync_error("unlisting files", error)
+
+
+def capture_mygenomes_removal(
+    folder: Path | None,
+    guard: PathGuard,
+    person_id: str,
+    paths: list[Path],
+) -> dict[str, RemovedCatalogRecord]:
+    """Capture existing catalog/exclusion/primary state before unlisting files."""
+    captured, _ = prepare_mygenomes_unlist(folder, guard, person_id, paths)
+    return captured
+
+
+def prepare_mygenomes_remove_files(
+    folder: Path | None,
+    guard: PathGuard,
+    paths: list[Path],
+) -> PreparedCatalogSave | None:
+    """Prepare file removals (unlisting) for ``genome-config.toml``."""
+    loaded = _load_catalog(folder, guard)
+    if loaded.entry is None:
+        return None
+    mg_entry = loaded.entry
+    try:
+        primary_before = {k: path_key(v) for k, v in mg_entry.primary.items()}
+        removed = remove_files(mg_entry, paths)
+        primary_after = {k: path_key(v) for k, v in mg_entry.primary.items()}
+        if not removed and primary_after == primary_before:
+            return None
+        return _prepare_entry_save(mg_entry, guard, expected_stamp=loaded.stamp)
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
+        _raise_catalog_sync_error("unlisting files", error)
 
 
 def sync_mygenomes_remove_files(
@@ -600,12 +784,10 @@ def sync_mygenomes_remove_files(
     best_effort: bool = False,
 ) -> None:
     """Sync file removals (unlisting) into ``genome-config.toml`` when applicable."""
-    mg_entry = _load_mygenomes_entry(folder, guard)
-    if mg_entry is None:
-        return
     try:
-        remove_files(mg_entry, paths)
-        _save_mygenomes_entry(mg_entry, guard)
+        prepared = prepare_mygenomes_remove_files(folder, guard, paths)
+        if prepared is not None:
+            save_catalog(prepared)
     except (OSError, RequestError, UsageError, WGSExtractError) as error:
         if best_effort:
             logging.warning(
@@ -615,15 +797,25 @@ def sync_mygenomes_remove_files(
         _raise_catalog_sync_error("unlisting files", error)
 
 
-def sync_mygenomes_restore_files(
+def prepare_mygenomes_restore_files(
     folder: Path | None,
     guard: PathGuard,
     restores: list[tuple[Path, RemovedCatalogRecord | None]],
-) -> bool:
-    """Reverse MyGenomes catalog/exclusion edits when files are restored."""
-    mg_entry = _load_mygenomes_entry(folder, guard)
-    if mg_entry is None:
-        return False
+) -> tuple[PreparedCatalogSave | None, bool]:
+    """Prepare MyGenomes catalog/exclusion restoration.
+
+    Returns ``(prepared_save, has_mygenomes_entry)``.
+    """
+    loaded = _load_catalog(folder, guard)
+    if loaded.unreadable:
+        raise RequestError(
+            409,
+            "conflict",
+            f"Could not restore files because {GENOME_CONFIG_NAME} in {folder} is unreadable.",
+        )
+    if loaded.entry is None:
+        return None, False
+    mg_entry = loaded.entry
     try:
         changed = False
         for path, record in restores:
@@ -651,8 +843,11 @@ def sync_mygenomes_restore_files(
                 changed = True
         if changed:
             choose_primary(mg_entry)
-            _save_mygenomes_entry(mg_entry, guard)
-        return True
+            return (
+                _prepare_entry_save(mg_entry, guard, expected_stamp=loaded.stamp),
+                True,
+            )
+        return None, True
     except (
         OSError,
         RequestError,
@@ -662,3 +857,15 @@ def sync_mygenomes_restore_files(
         WGSExtractError,
     ) as error:
         _raise_catalog_sync_error("restoring files", error)
+
+
+def sync_mygenomes_restore_files(
+    folder: Path | None,
+    guard: PathGuard,
+    restores: list[tuple[Path, RemovedCatalogRecord | None]],
+) -> bool:
+    """Reverse MyGenomes catalog/exclusion edits when files are restored."""
+    prepared, synced = prepare_mygenomes_restore_files(folder, guard, restores)
+    if prepared is not None:
+        save_catalog(prepared)
+    return synced

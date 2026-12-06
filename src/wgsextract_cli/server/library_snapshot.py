@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, TypedDict
 
-from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
@@ -21,8 +20,10 @@ from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_metadata import (
     MyGenomesOverlay,
     apply_primary_marks,
+    discover_source_overlays,
     effective_origin,
-    read_mygenomes_overlay,
+    is_protected_catalog_file,
+    read_mygenomes_overlay_status,
 )
 from .library_readiness import add_readiness
 from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
@@ -58,6 +59,11 @@ class ResolvedScan:
     truncated: bool
     person_folders: dict[str, Path] = field(default_factory=dict)
     overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
+    source_overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
+    provenance_incomplete: bool = False
+
+    def all_overlays(self) -> tuple[MyGenomesOverlay, ...]:
+        return (*self.overlays.values(), *self.source_overlays.values())
 
 
 def encoded_json(value: object) -> bytes:
@@ -238,9 +244,16 @@ def resolve_scan(
         pid: folder for pid, (folder, _root) in scanned.person_folders.items()
     }
     overlays: dict[str, MyGenomesOverlay] = {}
+    person_catalog_unreadable = False
     for pid, folder in person_folders.items():
-        if overlay := read_mygenomes_overlay(folder, guard):
-            overlays[pid] = overlay
+        res = read_mygenomes_overlay_status(folder, guard)
+        if res.unreadable:
+            person_catalog_unreadable = True
+        elif res.overlay is not None:
+            overlays[pid] = res.overlay
+    source_discovery = discover_source_overlays(
+        locations.values(), person_folders.values(), guard, browse_guard
+    )
     resolved = ResolvedScan(
         names,
         files,
@@ -251,6 +264,10 @@ def resolve_scan(
         scanned.truncated,
         person_folders=person_folders,
         overlays=overlays,
+        source_overlays=source_discovery.overlays,
+        provenance_incomplete=(
+            person_catalog_unreadable or source_discovery.incomplete
+        ),
     )
     for file_id, assignment in migrated.items():
         set_assignment(registry, resolved, file_id, assignment)
@@ -264,13 +281,14 @@ def combine_library(
     people: dict[str, LibraryPerson] = {}
     unassigned: list[LibraryFile] = []
     unlisted: list[LibraryFile] = []
+    all_overlays = scanned.all_overlays()
     for file, person_id in scanned.files.values():
         overlay = scanned.overlays.get(person_id) if person_id is not None else None
         file["origin"] = effective_origin(
             file["id"],
             scanned.locations[file["id"]],
             registry.origins,
-            overlay,
+            all_overlays,
         )
         file.pop("primary", None)
         hidden = registry.is_hidden(file["id"])
@@ -453,18 +471,14 @@ def enrich_snapshot(
     for person in library["people"]:
         summarize_person_sex(person)
     exact_copies = relate_library(identities, results(identities.keys()))
+    all_overlays = resolved.all_overlays()
     for person in library["people"]:
-        overlay = resolved.overlays.get(person["id"])
         for file in person["files"]:
             if (
                 file.get("job")
                 and file["id"] not in registry.origins
-                and not (
-                    overlay
-                    and overlay.origin_by_path.get(
-                        path_key(resolved.locations[file["id"]])
-                    )
-                    == "lab"
+                and not is_protected_catalog_file(
+                    resolved.locations[file["id"]], all_overlays
                 )
             ):
                 file["origin"] = "generated"
