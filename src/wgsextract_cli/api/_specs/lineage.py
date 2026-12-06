@@ -169,7 +169,7 @@ class YHaplogroupParams(DownloadParams):
 @dataclass(frozen=True, kw_only=True)
 class YStrParams(Params):
     """Call Y-STR repeat counts from a BAM/CRAM into ``ystr/`` (a table and a
-    FamilyTreeDNA-order CSV)."""
+    FamilyTreeDNA-order CSV), optionally comparing against a local FTDNA CSV."""
 
     COMMAND = "lineage y-str"
 
@@ -184,6 +184,13 @@ class YStrParams(Params):
         choices=PANELS,
     )
     build: str | None = _build_param()
+    compare: Path | None = param(
+        None,
+        help="Local FamilyTreeDNA Y-STR CSV export to compare calls against "
+        "(writes concordance TSV and JSON beside the usual outputs).",
+        metavar="FTDNA_CSV",
+        path="file",
+    )
     min_reads: int = param(
         2, help="Spanning reads needed to support a repeat count (default: 2)."
     )
