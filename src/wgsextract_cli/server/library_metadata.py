@@ -1,27 +1,31 @@
-"""MyGenomes metadata synchronization and symlink-safe output deletion for the library."""
+"""MyGenomes metadata synchronization and registry mutation helpers for the library."""
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import stat
+import sys
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
+from uuid import uuid4
 
 from wgsextract_cli.core.config import mygenomes_library
-from wgsextract_cli.core.folder_scope import is_network_path
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
-from wgsextract_cli.core.mygenomes.catalog import Entry, load_entry, path_key
-from wgsextract_cli.core.mygenomes.files import (
-    Origin,
-    generated_origin,
-    indexes_of,
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, format_genome_config
+from wgsextract_cli.core.mygenomes.catalog import (
+    CatalogFile,
+    Entry,
+    entry_from_raw,
+    path_key,
 )
+from wgsextract_cli.core.mygenomes.files import Origin, generated_origin
 from wgsextract_cli.core.mygenomes.plan import (
     add_files,
     catalog_file,
+    choose_primary,
     primary_slot,
     remove_files,
     set_entry_metadata,
@@ -30,17 +34,34 @@ from wgsextract_cli.core.mygenomes.plan import (
 )
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
-from .library import _linked, file_stamp
-from .library_browse import _directory, _entry_info, canonical_library_scope
-from .library_lineage import LibraryIdentity, LibraryResult
-from .operations import PathGuard, RequestError
-from .transport import (
-    GenomeKind,
-    Library,
-    LibraryFile,
-    LibraryPerson,
-    LibraryRemovableFile,
+from .library import _linked
+from .library_browse import (
+    _directory,
+    _entry_info,
+    _open_file,
+    canonical_library_scope,
 )
+from .library_lineage import LibraryIdentity, LibraryResult
+from .library_outputs import (
+    SidecarStamp,
+    VerifiedFile,
+    _dir_inside_scope,
+    _locate_dir_in_scope,
+    delete_verified_outputs,
+    removable_outputs_list,
+    removable_outputs_plan,
+    removable_outputs_version,
+    unlink_verified_file,
+    verified_indexes,
+    verify_regular_file_in_root,
+)
+from .operations import PathGuard, RequestError
+from .transport import GenomeKind, Library, LibraryFile, LibraryPerson
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 if TYPE_CHECKING:
     from .library_registry import Registry, ResolvedScan
@@ -56,6 +77,24 @@ _KIND_TO_ROLE: dict[str, str] = {
 _MAX_CONFIG_BYTES = 1 << 20
 
 
+class RemovedCatalogRecord(TypedDict, total=False):
+    """MyGenomes catalog/exclusion state captured before unlisting a file."""
+
+    person_id: str
+    catalog: dict[str, Any]
+    excluded_rel: str
+    was_excluded: bool
+
+
+@dataclass(frozen=True)
+class PrimaryUpdate:
+    """Target paths and mate-clear flag for a primary-file mutation."""
+
+    path: Path
+    mate_path: Path | None = None
+    clear_fastq_r2: bool = False
+
+
 @dataclass(frozen=True)
 class MyGenomesOverlay:
     """Read-only view of an entry's ``genome-config.toml`` metadata."""
@@ -67,140 +106,10 @@ class MyGenomesOverlay:
     origin_by_path: dict[str, Origin]
 
 
-@dataclass(frozen=True)
-class VerifiedFile:
-    """A regular, non-symlink file verified under an allowed root."""
-
-    root: Path
-    parts: tuple[str, ...]
-    path: Path
-    info: os.stat_result
-
-
 def file_primary_slot(kind: GenomeKind, path: Path) -> str | None:
     """Map a server ``LibraryFile`` kind and path to a MyGenomes primary slot."""
     role = _KIND_TO_ROLE.get(kind, "other")
     return primary_slot(role, path)
-
-
-def _find_allowed_root(
-    path: Path, scope: PathGuard
-) -> tuple[Path, tuple[str, ...]] | None:
-    if not path.is_absolute():
-        return None
-    for root in sorted(scope.roots, key=lambda item: len(item.parts), reverse=True):
-        if is_network_path(str(root)):
-            continue
-        if path.parts[: len(root.parts)] != root.parts or path == root:
-            continue
-        parts = path.parts[len(root.parts) :]
-        if any(
-            not part
-            or part in {".", ".."}
-            or "\0" in part
-            or "/" in part
-            or "\\" in part
-            for part in parts
-        ):
-            return None
-        return root, parts
-    return None
-
-
-def _dir_inside_scope(folder: Path, scope: PathGuard) -> bool:
-    if not folder.is_absolute() or not scope.allows(folder):
-        return False
-    for root in sorted(scope.roots, key=lambda item: len(item.parts), reverse=True):
-        if is_network_path(str(root)):
-            continue
-        if folder.parts[: len(root.parts)] != root.parts:
-            continue
-        parts = folder.parts[len(root.parts) :]
-        if any(not part or part in {".", ".."} or "\0" in part for part in parts):
-            return False
-        try:
-            with _directory(root, parts):
-                return True
-        except RequestError:
-            return False
-    return False
-
-
-def verify_regular_file_in_root(path: Path, guard: PathGuard) -> VerifiedFile:
-    """Verify ``path`` is a regular file inside ``guard`` with no symlinks along the path."""
-    scope = canonical_library_scope(guard)
-    located = _find_allowed_root(path, scope)
-    if located is None or not scope.allows(path):
-        raise RequestError(
-            403,
-            "path_not_allowed",
-            "Refusing to access a file outside allowed folders or through a symbolic link.",
-        )
-    root, parts = located
-    try:
-        with _directory(root, parts[:-1]) as parent:
-            info = _entry_info(parent, parts[-1])
-    except (OSError, RequestError):
-        raise RequestError(
-            403,
-            "path_not_allowed",
-            "Refusing to access a file outside allowed folders or through a symbolic link.",
-        ) from None
-    if _linked(info) or not stat.S_ISREG(info.st_mode):
-        raise RequestError(
-            403,
-            "path_not_allowed",
-            "Refusing to access a symbolic link or non-regular file.",
-        )
-    return VerifiedFile(root=root, parts=parts, path=path, info=info)
-
-
-def unlink_verified_file(
-    target: VerifiedFile,
-    guard: PathGuard,
-    *,
-    expected_stamp: tuple[int, ...] | None = None,
-) -> None:
-    """Unlink ``target`` without following symlinks and verifying its file identity."""
-    scope = canonical_library_scope(guard)
-    if not scope.allows(target.path):
-        raise RequestError(
-            403,
-            "path_not_allowed",
-            "Refusing to delete a file outside allowed folders.",
-        )
-    try:
-        with _directory(target.root, target.parts[:-1]) as parent:
-            info = _entry_info(parent, target.parts[-1])
-            if _linked(info) or not stat.S_ISREG(info.st_mode):
-                raise RequestError(
-                    403,
-                    "path_not_allowed",
-                    "Refusing to delete a symbolic link or non-regular file.",
-                )
-            stamp = file_stamp(info)
-            if expected_stamp is not None and stamp != expected_stamp:
-                raise RequestError(
-                    409,
-                    "library_changed",
-                    "The file changed before deletion. Refresh and review it again.",
-                )
-            if isinstance(parent, int):
-                os.unlink(target.parts[-1], dir_fd=parent)
-            else:
-                (parent / target.parts[-1]).unlink()
-    except RequestError:
-        raise
-    except FileNotFoundError:
-        raise RequestError(
-            409,
-            "library_changed",
-            "The file changed before deletion. Refresh and review it again.",
-        ) from None
-    except OSError as error:
-        raise RequestError(
-            500, "delete_failed", f"Could not delete {target.path.name}: {error}"
-        ) from None
 
 
 def _mygenomes_root(scope: PathGuard) -> Path | None:
@@ -216,35 +125,131 @@ def _mygenomes_root(scope: PathGuard) -> Path | None:
     return candidate
 
 
+def _verify_writable_config(parent: int | Path, *, allow_missing: bool) -> None:
+    try:
+        info = _entry_info(parent, GENOME_CONFIG_NAME)
+    except FileNotFoundError:
+        if not allow_missing:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Refusing to create genome-config.toml outside MyGenomes.",
+            ) from None
+        return
+    if _linked(info) or not stat.S_ISREG(info.st_mode):
+        raise RequestError(
+            403,
+            "path_not_allowed",
+            "Refusing to overwrite a symbolic link or non-regular genome-config.toml.",
+        )
+
+
 def _load_mygenomes_entry(folder: Path | None, guard: PathGuard) -> Entry | None:
-    """Load an existing MyGenomes entry for ``folder`` if it is safely inside ``guard``."""
+    """Load an existing MyGenomes entry for ``folder`` via a pinned no-follow handle."""
     if folder is None:
         return None
     scope = canonical_library_scope(guard)
-    if not _dir_inside_scope(folder, scope):
+    located = _locate_dir_in_scope(folder, scope)
+    if located is None:
         return None
-    config = folder / GENOME_CONFIG_NAME
+    root, folder_parts = located
     mg_root = _mygenomes_root(scope)
     in_mg_library = (
         mg_root is not None and folder != mg_root and folder.is_relative_to(mg_root)
     )
-    has_config = False
-    try:
-        verified = verify_regular_file_in_root(config, scope)
-        has_config = verified.info.st_size <= _MAX_CONFIG_BYTES
-    except RequestError:
-        has_config = False
-    if not has_config and not in_mg_library:
-        return None
     entry_id = (
         folder.relative_to(mg_root).as_posix()
         if in_mg_library and mg_root is not None
         else folder.name
     )
     try:
-        return load_entry(folder, entry_id)
-    except (OSError, ValueError, WGSExtractError):
+        with _directory(root, folder_parts) as parent:
+            try:
+                info = _entry_info(parent, GENOME_CONFIG_NAME)
+            except FileNotFoundError:
+                if not in_mg_library:
+                    return None
+                return entry_from_raw(folder, entry_id, {})
+            if (
+                _linked(info)
+                or not stat.S_ISREG(info.st_mode)
+                or info.st_size > _MAX_CONFIG_BYTES
+            ):
+                return None
+            with _open_file(
+                parent, root, (*folder_parts, GENOME_CONFIG_NAME), info
+            ) as stream:
+                raw_bytes = stream.read(_MAX_CONFIG_BYTES + 1)
+            if len(raw_bytes) > _MAX_CONFIG_BYTES:
+                return None
+    except (OSError, RequestError):
         return None
+    try:
+        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return entry_from_raw(folder, entry_id, parsed)
+
+
+def _save_mygenomes_entry(mg_entry: Entry, guard: PathGuard) -> None:
+    """Atomically write ``genome-config.toml`` through a pinned no-follow handle."""
+    scope = canonical_library_scope(guard)
+    located = _locate_dir_in_scope(mg_entry.folder, scope)
+    if located is None:
+        raise RequestError(
+            403,
+            "path_not_allowed",
+            "Refusing to write genome-config.toml outside allowed folders.",
+        )
+    root, folder_parts = located
+    mg_root = _mygenomes_root(scope)
+    in_mg_library = (
+        mg_root is not None
+        and mg_entry.folder != mg_root
+        and mg_entry.folder.is_relative_to(mg_root)
+    )
+    document = mg_entry.to_document()
+    payload = format_genome_config(document).encode("utf-8")
+    tmp_name = f".{GENOME_CONFIG_NAME}.{uuid4().hex}.tmp"
+    with _directory(root, folder_parts) as parent:
+        _verify_writable_config(parent, allow_missing=in_mg_library)
+        if sys.platform != "win32" and isinstance(parent, int):
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            fd = os.open(tmp_name, flags, 0o666, dir_fd=parent)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                _verify_writable_config(parent, allow_missing=in_mg_library)
+                os.replace(
+                    tmp_name,
+                    GENOME_CONFIG_NAME,
+                    src_dir_fd=parent,
+                    dst_dir_fd=parent,
+                )
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name, dir_fd=parent)
+                raise
+        else:
+            assert isinstance(parent, Path)
+            tmp_path = parent / tmp_name
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                _verify_writable_config(parent, allow_missing=in_mg_library)
+                os.replace(tmp_path, parent / GENOME_CONFIG_NAME)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink()
+                raise
+    mg_entry.raw = document
 
 
 def read_mygenomes_overlay(
@@ -263,6 +268,21 @@ def read_mygenomes_overlay(
         },
         origin_by_path={path_key(f.path): f.origin for f in mg_entry.files},
     )
+
+
+def refresh_mygenomes_overlays(
+    scanned: ResolvedScan, person_ids: Iterable[str], guard: PathGuard
+) -> None:
+    """Reload affected overlays after TOML sync, retaining checked file stamps."""
+    for pid in set(person_ids):
+        folder = scanned.person_folders.get(pid)
+        if folder is None:
+            continue
+        overlay = read_mygenomes_overlay(folder, guard)
+        if overlay is None:
+            scanned.overlays.pop(pid, None)
+        else:
+            scanned.overlays[pid] = overlay
 
 
 def effective_origin(
@@ -300,25 +320,35 @@ def sync_mygenomes_person(
         return
     try:
         set_entry_metadata(mg_entry, name=name, first_tested=first_tested)
-        mg_entry.save()
-    except (OSError, UsageError, WGSExtractError) as error:
+        _save_mygenomes_entry(mg_entry, guard)
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
         logging.debug(f"Could not sync MyGenomes metadata for {folder}: {error}")
 
 
-def sync_mygenomes_primary(folder: Path | None, guard: PathGuard, path: Path) -> None:
+def sync_mygenomes_primary(
+    folder: Path | None,
+    guard: PathGuard,
+    update: PrimaryUpdate,
+) -> None:
     """Sync primary/default file selection into ``genome-config.toml`` when applicable."""
     mg_entry = _load_mygenomes_entry(folder, guard)
     if mg_entry is None:
         return
     library_dir = mg_entry.folder.parent
+    paths = [update.path] + ([update.mate_path] if update.mate_path else [])
     try:
-        if mg_entry.find(path) is None and not path.absolute().is_relative_to(
-            mg_entry.folder
-        ):
-            add_files(mg_entry, [catalog_file(path, library_dir, user=True)])
-        set_primary(mg_entry, path, library=library_dir)
-        mg_entry.save()
-    except (OSError, UsageError, WGSExtractError) as error:
+        for path in paths:
+            if mg_entry.find(path) is None and not path.absolute().is_relative_to(
+                mg_entry.folder
+            ):
+                added = catalog_file(path, library_dir, user=True)
+                added.origin = "generated" if generated_origin(path) else "lab"
+                add_files(mg_entry, [added])
+            set_primary(mg_entry, path, library=library_dir)
+        if update.clear_fastq_r2:
+            mg_entry.set_primary("fastq_r2", None)
+        _save_mygenomes_entry(mg_entry, guard)
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
         logging.debug(f"Could not sync MyGenomes primary for {folder}: {error}")
 
 
@@ -339,9 +369,34 @@ def sync_mygenomes_origins(
             ):
                 add_files(mg_entry, [catalog_file(path, library_dir, user=True)])
             set_origin(mg_entry, path, origin, library_dir)
-        mg_entry.save()
-    except (OSError, UsageError, WGSExtractError) as error:
+        _save_mygenomes_entry(mg_entry, guard)
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
         logging.debug(f"Could not sync MyGenomes origins for {folder}: {error}")
+
+
+def capture_mygenomes_removal(
+    folder: Path | None,
+    guard: PathGuard,
+    person_id: str,
+    paths: list[Path],
+) -> dict[str, RemovedCatalogRecord]:
+    """Capture existing catalog/exclusion state before unlisting files."""
+    mg_entry = _load_mygenomes_entry(folder, guard)
+    if mg_entry is None:
+        return {}
+    captured: dict[str, RemovedCatalogRecord] = {}
+    for path in paths:
+        record: RemovedCatalogRecord = {"person_id": person_id}
+        existing = mg_entry.find(path)
+        if existing is not None:
+            record["catalog"] = existing.to_toml(mg_entry.folder)
+        absolute = path.absolute()
+        if absolute.is_relative_to(mg_entry.folder):
+            record["excluded_rel"] = absolute.relative_to(mg_entry.folder).as_posix()
+            record["was_excluded"] = mg_entry.is_excluded(absolute)
+        if "catalog" in record or "excluded_rel" in record:
+            captured[path_key(path)] = record
+    return captured
 
 
 def sync_mygenomes_remove_files(
@@ -353,110 +408,47 @@ def sync_mygenomes_remove_files(
         return
     try:
         remove_files(mg_entry, paths)
-        mg_entry.save()
-    except (OSError, UsageError, WGSExtractError) as error:
+        _save_mygenomes_entry(mg_entry, guard)
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
         logging.debug(f"Could not sync MyGenomes file removal for {folder}: {error}")
 
 
-def verified_indexes(path: Path, guard: PathGuard) -> list[VerifiedFile]:
-    """Return existing index sidecars beside ``path`` verified in-root and non-symlink."""
-    verified: list[VerifiedFile] = []
-    for candidate in indexes_of(path):
-        try:
-            verified.append(verify_regular_file_in_root(candidate, guard))
-        except RequestError:
-            continue
-    return verified
-
-
-def removable_outputs_list(
-    files: list[LibraryFile],
-    locations: Mapping[str, Path],
+def sync_mygenomes_restore_files(
+    folder: Path | None,
     guard: PathGuard,
-) -> list[LibraryRemovableFile]:
-    """List verified generated output files (and verified index sidecars) for preview."""
-    items: list[LibraryRemovableFile] = []
-    for file in files:
-        if file.get("origin") != "generated":
-            continue
-        path = locations.get(file["id"])
-        if path is None:
-            continue
-        try:
-            verified = verify_regular_file_in_root(path, guard)
-        except RequestError:
-            continue
-        sidecars = verified_indexes(path, guard)
-        items.append(
-            LibraryRemovableFile(
-                id=file["id"],
-                name=file["name"],
-                path=str(path),
-                size_bytes=verified.info.st_size,
-                indexes=[str(item.path) for item in sidecars],
-            )
-        )
-    return items
-
-
-def delete_verified_outputs(
-    file_ids: list[str],
-    person_files: Mapping[str, LibraryFile],
-    locations: Mapping[str, Path],
-    stamps: Mapping[str, tuple[int, ...]],
-    guard: PathGuard,
-) -> list[str]:
-    """Validate every requested generated output before deleting any file on disk.
-
-    Never deletes lab files, never follows symlinks, and never deletes outside
-    allowed roots.
-    """
-    if not guard.allow_destructive:
-        raise RequestError(
-            403,
-            "destructive",
-            "Deleting generated outputs requires enabling confirmed removals "
-            "(serve --allow-destructive).",
-        )
-    targets: list[tuple[VerifiedFile, tuple[int, ...], list[VerifiedFile]]] = []
-    for file_id in file_ids:
-        file = person_files.get(file_id)
-        if file is None:
-            raise RequestError(
-                404, "not_found", "This generated output is no longer available."
-            )
-        if file.get("origin") != "generated":
-            raise RequestError(
-                403,
-                "lab_file_protected",
-                f"Cannot delete {file['name']}: lab and original files are never deleted.",
-            )
-        path = locations.get(file_id)
-        if path is None:
-            raise RequestError(
-                404, "not_found", "This generated output is no longer available."
-            )
-        verified = verify_regular_file_in_root(path, guard)
-        expected = stamps.get(file_id)
-        if expected is None or file_stamp(verified.info) != expected:
-            raise RequestError(
-                409,
-                "library_changed",
-                "The file changed before deletion. Refresh and review it again.",
-            )
-        sidecars = verified_indexes(path, guard)
-        targets.append((verified, expected, sidecars))
-
-    deleted: list[str] = []
-    for verified, expected, sidecars in targets:
-        unlink_verified_file(verified, guard, expected_stamp=expected)
-        deleted.append(str(verified.path))
-        for sidecar in sidecars:
-            unlink_verified_file(
-                sidecar, guard, expected_stamp=file_stamp(sidecar.info)
-            )
-            deleted.append(str(sidecar.path))
-    return deleted
+    restores: list[tuple[Path, RemovedCatalogRecord | None]],
+) -> None:
+    """Reverse MyGenomes catalog/exclusion edits when files are restored."""
+    mg_entry = _load_mygenomes_entry(folder, guard)
+    if mg_entry is None:
+        return
+    try:
+        changed = False
+        for path, record in restores:
+            catalog_table = record.get("catalog") if record else None
+            if isinstance(catalog_table, dict):
+                restored = CatalogFile.from_toml(catalog_table, mg_entry.folder)
+                if restored is not None and mg_entry.find(restored.path) is None:
+                    mg_entry.files.append(restored)
+                    changed = True
+            was_excluded = bool(record.get("was_excluded")) if record else False
+            if not was_excluded:
+                target_keys = {path_key(path)}
+                if record and (rel := record.get("excluded_rel")):
+                    target_keys.add(path_key(mg_entry.folder / rel))
+                before = len(mg_entry.excluded)
+                mg_entry.excluded = [
+                    item
+                    for item in mg_entry.excluded
+                    if path_key(mg_entry.folder / item) not in target_keys
+                ]
+                if len(mg_entry.excluded) != before:
+                    changed = True
+        if changed:
+            choose_primary(mg_entry)
+            _save_mygenomes_entry(mg_entry, guard)
+    except (OSError, RequestError, UsageError, WGSExtractError) as error:
+        logging.debug(f"Could not sync MyGenomes file restore for {folder}: {error}")
 
 
 def apply_primary_marks(
@@ -477,7 +469,9 @@ def apply_primary_marks(
                 chosen[slot] = fid
     edit = registry.people.get(person_id, {})
     for slot, fid in edit.get("primary", {}).items():
-        if fid in by_id:
+        if not fid:
+            chosen.pop(slot, None)
+        elif fid in by_id:
             chosen[slot] = fid
     for fid in chosen.values():
         by_id[fid]["primary"] = True
@@ -522,8 +516,10 @@ def mutate_primary(
     scanned: ResolvedScan,
     registry: Registry,
     max_records: int,
-) -> Path:
-    """Validate and store a primary-file update on ``registry``; return target path."""
+    *,
+    mate_file_id: str | None = None,
+) -> PrimaryUpdate:
+    """Validate and store a primary-file update on ``registry``; return target paths."""
     person = next((item for item in library["people"] if item["id"] == person_id), None)
     if person is None:
         raise RequestError(404, "not_found", "This person is no longer available.")
@@ -538,13 +534,39 @@ def mutate_primary(
             "usage",
             f"{file['name']} cannot be set as a default alignment, VCF, or FASTQ.",
         )
+    mate_path: Path | None = None
+    mate_slot: str | None = None
+    if mate_file_id is not None:
+        if mate_file_id == file_id:
+            raise RequestError(
+                400, "usage", "Paired default FASTQ files must be two distinct files."
+            )
+        mate_file = next(
+            (item for item in person["files"] if item["id"] == mate_file_id), None
+        )
+        if mate_file is None:
+            raise RequestError(404, "not_found", "This file is no longer available.")
+        mate_path = scanned.locations[mate_file_id]
+        mate_slot = file_primary_slot(mate_file["kind"], mate_path)
+        if {slot, mate_slot} != {"fastq_r1", "fastq_r2"}:
+            raise RequestError(
+                400,
+                "usage",
+                "Paired default files must be read 1 and read 2 FASTQ mates.",
+            )
     if person_id not in registry.people and len(registry.people) >= max_records:
         raise RequestError(409, "conflict", "This library has reached its edit limit.")
     person_edit = registry.people.setdefault(person_id, {})
     primary = dict(person_edit.get("primary", {}))
     primary[slot] = file_id
+    clear_fastq_r2 = False
+    if mate_file_id is not None and mate_slot is not None:
+        primary[mate_slot] = mate_file_id
+    elif slot == "fastq_r1":
+        primary["fastq_r2"] = ""
+        clear_fastq_r2 = True
     person_edit["primary"] = primary
-    return path
+    return PrimaryUpdate(path=path, mate_path=mate_path, clear_fastq_r2=clear_fastq_r2)
 
 
 def mutate_origins(
@@ -580,8 +602,15 @@ def mutate_visibility_batch(
     scanned: ResolvedScan,
     registry: Registry,
     max_records: int,
-) -> dict[str, list[Path]]:
-    """Validate and apply batch visibility changes; return per-person unlisted paths."""
+    guard: PathGuard,
+) -> tuple[
+    dict[str, list[Path]],
+    dict[str, list[tuple[Path, RemovedCatalogRecord | None]]],
+]:
+    """Validate and apply batch visibility changes.
+
+    Returns ``(unlisted_by_person, restored_by_person)`` for MyGenomes TOML sync.
+    """
     valid: dict[str, str | None]
     if listed:
         valid = {file["id"]: None for file in library["unlisted"]}
@@ -598,20 +627,38 @@ def mutate_visibility_batch(
             raise RequestError(
                 409, "conflict", "This library has reached its edit limit."
             )
-    by_person: dict[str, list[Path]] = {}
-    for fid in file_ids:
-        if listed:
-            if fid in scanned.visibility_only:
-                registry.visibility[fid]["hidden"] = False
-            else:
-                del registry.visibility[fid]
-        else:
-            registry.visibility[fid] = {
-                "location": str(scanned.locations[fid]),
-                "hidden": True,
-            }
+    unlisted_by_person: dict[str, list[Path]] = {}
+    restored_by_person: dict[str, list[tuple[Path, RemovedCatalogRecord | None]]] = {}
+    if not listed:
+        per_person_fids: dict[str, list[str]] = {}
+        for fid in file_ids:
             if (pid := valid[fid]) is not None:
-                by_person.setdefault(pid, []).append(scanned.locations[fid])
+                per_person_fids.setdefault(pid, []).append(fid)
+        captured: dict[str, RemovedCatalogRecord] = {}
+        for pid, fids in per_person_fids.items():
+            captured.update(
+                capture_mygenomes_removal(
+                    scanned.person_folders.get(pid),
+                    guard,
+                    pid,
+                    [scanned.locations[fid] for fid in fids],
+                )
+            )
+        for fid in file_ids:
+            record = captured.get(path_key(scanned.locations[fid]))
+            if record is not None:
+                registry.visibility[fid] = {
+                    "location": str(scanned.locations[fid]),
+                    "hidden": True,
+                    "mygenomes": record,
+                }
+            else:
+                registry.visibility[fid] = {
+                    "location": str(scanned.locations[fid]),
+                    "hidden": True,
+                }
+            if (pid := valid[fid]) is not None:
+                unlisted_by_person.setdefault(pid, []).append(scanned.locations[fid])
                 edit: Any = registry.people.get(pid)
                 if edit and "primary" in edit:
                     edit["primary"] = {
@@ -619,4 +666,52 @@ def mutate_visibility_batch(
                         for slot, target in edit["primary"].items()
                         if target != fid
                     }
-    return by_person
+        return unlisted_by_person, restored_by_person
+
+    for fid in file_ids:
+        saved_entry = registry.visibility[fid]
+        saved_record: RemovedCatalogRecord | None = saved_entry.get("mygenomes")
+        pid = saved_record.get("person_id") if saved_record else None
+        if pid is None and fid in scanned.files:
+            pid = scanned.files[fid][1]
+        if pid is not None:
+            restored_by_person.setdefault(pid, []).append(
+                (scanned.locations[fid], saved_record)
+            )
+        if fid in scanned.visibility_only:
+            saved_entry["hidden"] = False
+            saved_entry.pop("mygenomes", None)
+        else:
+            del registry.visibility[fid]
+    return unlisted_by_person, restored_by_person
+
+
+__all__ = [
+    "MyGenomesOverlay",
+    "PrimaryUpdate",
+    "RemovedCatalogRecord",
+    "SidecarStamp",
+    "VerifiedFile",
+    "apply_job_origins",
+    "apply_primary_marks",
+    "capture_mygenomes_removal",
+    "delete_verified_outputs",
+    "effective_origin",
+    "file_primary_slot",
+    "mutate_origins",
+    "mutate_primary",
+    "mutate_visibility_batch",
+    "read_mygenomes_overlay",
+    "refresh_mygenomes_overlays",
+    "removable_outputs_list",
+    "removable_outputs_plan",
+    "removable_outputs_version",
+    "sync_mygenomes_origins",
+    "sync_mygenomes_person",
+    "sync_mygenomes_primary",
+    "sync_mygenomes_remove_files",
+    "sync_mygenomes_restore_files",
+    "unlink_verified_file",
+    "verified_indexes",
+    "verify_regular_file_in_root",
+]

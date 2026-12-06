@@ -270,13 +270,28 @@ def _remove_person(
 def _set_primary(
     http: Handler, match: re.Match[str], query: dict[str, list[str]]
 ) -> None:
-    version, data = _edit_fields(http, query, "file_id")
+    version, data = _edit_fields(
+        http, query, "file_id", optional=frozenset({"mate_file_id"})
+    )
     file_id = data["file_id"]
     if not isinstance(file_id, str) or not re.fullmatch(_FILE_ID, file_id):
         raise RequestError(400, "usage", "Expected a library file ID.")
+    mate_file_id: str | None = None
+    if "mate_file_id" in data:
+        raw_mate = data["mate_file_id"]
+        if not isinstance(raw_mate, str) or not re.fullmatch(_FILE_ID, raw_mate):
+            raise RequestError(
+                400, "usage", "Expected a library file ID for mate_file_id."
+            )
+        mate_file_id = raw_mate
     server = http.server
     result = server.library_registry.set_primary(
-        match["id"], file_id, version, server.guard, server.browse_guard
+        match["id"],
+        file_id,
+        version,
+        server.guard,
+        server.browse_guard,
+        mate_file_id=mate_file_id,
     )
     http._send_json(200, result)
 

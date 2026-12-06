@@ -202,8 +202,8 @@ def _discover_genome_files(
     return discovered
 
 
-def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
-    """Write the known path keys (or commented placeholders), keeping any other keys."""
+def format_genome_config(config: dict[str, Any]) -> str:
+    """Format the known path keys (or commented placeholders), keeping any other keys."""
     lines = [
         "# WGS Extract per-genome configuration",
         "# Paths are relative to this genome folder unless absolute.",
@@ -219,7 +219,12 @@ def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
     text = "\n".join(lines) + "\n"
     if extra:
         text += "\n" + tomli_w.dumps(extra)
-    config_path.write_text(text, encoding="utf-8", newline="\n")
+    return text
+
+
+def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
+    """Write the known path keys (or commented placeholders), keeping any other keys."""
+    config_path.write_text(format_genome_config(config), encoding="utf-8", newline="\n")
 
 
 def _set_alignment_input(

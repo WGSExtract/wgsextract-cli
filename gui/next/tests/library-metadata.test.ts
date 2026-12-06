@@ -5,9 +5,11 @@ import type { GenomeFile, Person } from "../src/library.ts";
 import { activeLocale, setLocale } from "../src/locale.ts";
 import {
   canBePrimary,
+  canSetPrimary,
   metaText,
   nextFileOrigin,
   personSummaryLine,
+  preferredAlignment,
   removeOutputsErrorMessage,
 } from "../src/routes/library/metadata-text.ts";
 
@@ -30,6 +32,31 @@ test("#2199: canBePrimary allows ready alignments, VCFs and FASTQs only", () => 
   assert.equal(canBePrimary(sampleFile({ tag: "FASTQ" })), true);
   assert.equal(canBePrimary(sampleFile({ tag: "RAW" })), false);
   assert.equal(canBePrimary(sampleFile({ tag: "CRAM", status: "being_made" })), false);
+});
+
+test("#2199: canSetPrimary offers action for paired FASTQ when either mate is not primary", () => {
+  const r1 = sampleFile({ id: "1".repeat(64), name: "a_R1.fastq.gz", tag: "FASTQ", primary: true });
+  const r2 = sampleFile({ id: "2".repeat(64), name: "a_R2.fastq.gz", tag: "FASTQ" });
+  assert.equal(canSetPrimary([r1, r2]), true);
+  assert.equal(
+    canSetPrimary([
+      { ...r1, primary: false },
+      { ...r2, primary: true },
+    ]),
+    true
+  );
+  assert.equal(canSetPrimary([r1, { ...r2, primary: true }]), false);
+  assert.equal(canSetPrimary([r1, { ...r2, status: "being_made" }]), false);
+});
+
+test("#2199: preferredAlignment selects primary only from validated sources", () => {
+  const usableCram = sampleFile({ id: "1".repeat(64), name: "usable.cram", tag: "CRAM" });
+  const primaryCram = sampleFile({ id: "2".repeat(64), name: "primary.cram", tag: "CRAM", primary: true });
+  const realigned = sampleFile({ id: "3".repeat(64), name: "realigned.cram", tag: "CRAM" });
+  // When a broken primary BAM is excluded from validated sources, preferredAlignment falls back cleanly.
+  assert.equal(preferredAlignment([usableCram, realigned], [realigned]), realigned);
+  assert.equal(preferredAlignment([usableCram], []), undefined);
+  assert.equal(preferredAlignment([usableCram, primaryCram], [realigned]), primaryCram);
 });
 
 test("#2199: nextFileOrigin toggles between lab and generated", () => {

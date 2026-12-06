@@ -369,8 +369,12 @@ class LibraryRemovableOutputs(TypedDict):
     files: list[LibraryRemovableFile]
 
 
-class LibraryPrimaryUpdate(LibraryRevision):
+class LibraryPrimaryUpdateRequired(LibraryRevision):
     file_id: LibraryVersion
+
+
+class LibraryPrimaryUpdate(LibraryPrimaryUpdateRequired, total=False):
+    mate_file_id: LibraryVersion
 
 
 class LibraryFileOriginUpdate(LibraryRevision):

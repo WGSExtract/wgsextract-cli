@@ -2,7 +2,7 @@
   import { setFilesOrigin, setPrimaryFile, type FileOrigin } from "../../library-edit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import {
-    canBePrimary,
+    canSetPrimary,
     metaText,
     nextFileOrigin,
     removeOutputsErrorMessage,
@@ -25,7 +25,8 @@
 
   let busy = $state(false);
   const lead = $derived(files[0]);
-  const primaryEligible = $derived(Boolean(lead && canBePrimary(lead) && !lead.primary));
+  const mate = $derived(files.length === 2 ? files[1] : undefined);
+  const primaryEligible = $derived(canSetPrimary(files));
   const targetOrigin = $derived<FileOrigin>(nextFileOrigin(lead?.origin));
 
   async function choosePrimary() {
@@ -33,7 +34,7 @@
     busy = true;
     onDone();
     try {
-      await setPrimaryFile(person.id, lead.id, manage.version, AbortSignal.timeout(15_000));
+      await setPrimaryFile(person.id, lead.id, manage.version, AbortSignal.timeout(15_000), mate?.id);
       await manage.edited(metaText.primarySaved);
     } catch (reason) {
       const { stale, message } = removeOutputsErrorMessage(reason);

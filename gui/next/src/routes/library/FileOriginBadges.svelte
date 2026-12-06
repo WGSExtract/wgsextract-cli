@@ -2,10 +2,10 @@
   import type { GenomeFile } from "../../library.ts";
   import { metaText } from "./metadata-text.ts";
 
-  let { file }: { file: GenomeFile } = $props();
+  let { file, primary = Boolean(file.primary) }: { file: GenomeFile; primary?: boolean } = $props();
 </script>
 
-{#if file.primary}
+{#if primary}
   <span class="tag tag-primary">{metaText.primaryBadge}</span>
 {/if}
 {#if file.origin === "generated"}

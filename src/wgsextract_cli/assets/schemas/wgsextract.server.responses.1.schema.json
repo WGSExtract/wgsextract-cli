@@ -1298,6 +1298,10 @@
         "file_id": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "mate_file_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [

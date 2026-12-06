@@ -12,10 +12,13 @@ import pytest
 
 from tests.server_helpers import _serve
 from tests.test_server_library import _inventory
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+from wgsextract_cli.core.mygenomes.library import entry_files
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.server.library_metadata import (
+    _save_mygenomes_entry,
     delete_verified_outputs,
     unlink_verified_file,
     verify_regular_file_in_root,
@@ -510,3 +513,463 @@ def test_2199_symlink_escape_refused_for_files_dirs_sidecars_and_toctou(
         assert [Path(p).name for p in done["deleted"]] == ["real_out.vcf.gz"]
         assert not real_out.exists()
         assert secret_tbi.exists() and secret_file.exists() and outside_file.exists()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX symlink creation does not require elevation"
+)
+def test_2199_unsafe_genome_config_symlink_not_loaded_or_overwritten_in_mygenomes_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    outside = tmp_path / "outside"
+    mallory = mg_root / "Mallory"
+    dangling_dir = mg_root / "Dangling"
+    legacy_dir = mg_root / "Legacy"
+    outside.mkdir(parents=True)
+    _make_file(mallory / "m.bam", b"mallory-bam")
+    _make_file(dangling_dir / "d.bam", b"dangling-bam")
+    _make_file(legacy_dir / "l.bam", b"legacy-bam")
+
+    secret_toml = outside / "secret.toml"
+    original_secret = '[entry]\nname = "Secret"\nfirst_tested = "1999"\n'
+    secret_toml.write_text(original_secret, encoding="utf-8")
+    os.symlink(secret_toml, mallory / GENOME_CONFIG_NAME)
+
+    missing_outside = outside / "must_not_create.toml"
+    os.symlink(missing_outside, dangling_dir / GENOME_CONFIG_NAME)
+
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    guard = PathGuard([mg_root])
+    fake_entry = load_entry(legacy_dir, "Mallory")
+    fake_entry.folder = mallory
+    with pytest.raises(RequestError) as save_err:
+        _save_mygenomes_entry(fake_entry, guard)
+    assert (save_err.value.status, save_err.value.code) == (403, "path_not_allowed")
+    assert secret_toml.read_text(encoding="utf-8") == original_secret
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        by_name = {person["name"]: person for person in inv["people"]}
+        # Symlinked outside config must NEVER be loaded as an overlay.
+        assert "first_tested" not in by_name["Mallory"]
+        assert "first_tested" not in by_name["Dangling"]
+
+        # Editing metadata on symlinked entries must NOT overwrite or create outside targets.
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{by_name['Mallory']['id']}",
+            {
+                "version": inv["version"],
+                "name": "Mallory Updated",
+                "note": "",
+                "first_tested": "2024",
+            },
+        )
+        assert status == 200
+        assert secret_toml.read_text(encoding="utf-8") == original_secret
+        assert (mallory / GENOME_CONFIG_NAME).is_symlink()
+
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{by_name['Dangling']['id']}",
+            {
+                "version": rev["version"],
+                "name": "Dangling Updated",
+                "note": "",
+                "first_tested": "2024",
+            },
+        )
+        assert status == 200
+        assert not missing_outside.exists()
+        assert (dangling_dir / GENOME_CONFIG_NAME).is_symlink()
+
+        # A genuinely missing config in a legacy MyGenomes folder DOES write a regular file.
+        status, _ = client.request(
+            "POST",
+            f"/library/people/{by_name['Legacy']['id']}",
+            {
+                "version": rev["version"],
+                "name": "Legacy Updated",
+                "note": "",
+                "first_tested": "2023",
+            },
+        )
+        assert status == 200
+        legacy_cfg = legacy_dir / GENOME_CONFIG_NAME
+        assert legacy_cfg.is_file() and not legacy_cfg.is_symlink()
+        assert load_entry(legacy_dir, "Legacy").first_tested == "2023"
+
+
+def test_2199_destructive_sidecar_discovery_format_valid_and_protects_lab_indexes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "genomes"
+    eve = root / "Eve"
+    # Lab BAM with short .bai index beside generated CRAM + .cram.crai.
+    lab_bam = _make_file(eve / "sample.bam", b"lab-bam")
+    lab_bai = _make_file(eve / "sample.bai", b"lab-bai")
+    gen_cram = _make_file(eve / "sample.cram", b"gen-cram")
+    gen_crai = _make_file(eve / "sample.cram.crai", b"gen-crai")
+    # Lab VCF with .vcf.csi beside generated .vcf.gz + .vcf.gz.tbi.
+    lab_vcf = _make_file(eve / "calls.vcf", b"lab-vcf")
+    lab_csi = _make_file(eve / "calls.vcf.csi", b"lab-csi")
+    gen_vcf_gz = _make_file(eve / "calls.vcf.gz", b"gen-vcf-gz")
+    gen_tbi = _make_file(eve / "calls.vcf.gz.tbi", b"gen-tbi")
+
+    with _serve(
+        tmp_path, [root], browse_roots=[root], allow_destructive=True
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        files = _by_name(person)
+        status, _ = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": inv["version"],
+                "file_ids": [files["sample.cram"]["id"], files["calls.vcf.gz"]["id"]],
+                "origin": "generated",
+            },
+        )
+        assert status == 200
+
+        status, preview = client.request(
+            "GET", f"/library/people/{person['id']}/removable-outputs"
+        )
+        assert status == 200
+        by_name = {item["name"]: item for item in preview["files"]}
+        assert [Path(p).name for p in by_name["sample.cram"]["indexes"]] == [
+            "sample.cram.crai"
+        ]
+        assert [Path(p).name for p in by_name["calls.vcf.gz"]["indexes"]] == [
+            "calls.vcf.gz.tbi"
+        ]
+
+        status, done = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {
+                "version": preview["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [
+                    by_name["sample.cram"]["id"],
+                    by_name["calls.vcf.gz"]["id"],
+                ],
+            },
+        )
+        assert status == 200
+        assert {Path(p).name for p in done["deleted"]} == {
+            "sample.cram",
+            "sample.cram.crai",
+            "calls.vcf.gz",
+            "calls.vcf.gz.tbi",
+        }
+        assert not gen_cram.exists() and not gen_crai.exists()
+        assert not gen_vcf_gz.exists() and not gen_tbi.exists()
+        assert lab_bam.exists() and lab_bai.exists()
+        assert lab_vcf.exists() and lab_csi.exists()
+
+
+def test_2199_sidecar_created_or_modified_after_preview_rejected_before_unlink(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "genomes"
+    frank = root / "Frank"
+    _make_file(frank / "frank.bam", b"lab-bam")
+    gen_vcf = _make_file(frank / "wgse" / "frank_out.vcf.gz", b"gen-vcf")
+    sidecar = frank / "wgse" / "frank_out.vcf.gz.tbi"
+
+    with _serve(
+        tmp_path, [root], browse_roots=[root], allow_destructive=True
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        status, preview = client.request(
+            "GET", f"/library/people/{person['id']}/removable-outputs"
+        )
+        assert status == 200
+        gen_id = preview["files"][0]["id"]
+        assert preview["files"][0]["indexes"] == []
+
+        # Skipping preview by sending library["version"] must be rejected.
+        status, skipped = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {
+                "version": inv["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [gen_id],
+            },
+        )
+        assert (status, skipped["error"]["code"]) == (409, "library_changed")
+        assert gen_vcf.exists()
+
+        # Creating a sidecar after preview invalidates the preview token before unlinking anything.
+        _make_file(sidecar, b"new-index-v1")
+        status, created_err = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {
+                "version": preview["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [gen_id],
+            },
+        )
+        assert (status, created_err["error"]["code"]) == (409, "library_changed")
+        assert gen_vcf.exists() and sidecar.exists()
+
+        # Fresh preview includes the sidecar; replacing the sidecar before confirm is rejected.
+        status, preview2 = client.request(
+            "GET", f"/library/people/{person['id']}/removable-outputs"
+        )
+        assert status == 200
+        assert [Path(p).name for p in preview2["files"][0]["indexes"]] == [
+            "frank_out.vcf.gz.tbi"
+        ]
+        sidecar.write_bytes(b"replaced-index-v2-longer")
+        status, changed_err = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {
+                "version": preview2["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [gen_id],
+            },
+        )
+        assert (status, changed_err["error"]["code"]) == (409, "library_changed")
+        assert gen_vcf.exists() and sidecar.exists()
+
+        # Re-previewing after the change succeeds cleanly.
+        status, preview3 = client.request(
+            "GET", f"/library/people/{person['id']}/removable-outputs"
+        )
+        assert status == 200
+        status, done = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {
+                "version": preview3["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [gen_id],
+            },
+        )
+        assert status == 200
+        assert not gen_vcf.exists() and not sidecar.exists()
+
+
+def test_2199_shared_sidecar_deduplicated_on_deletion(tmp_path: Path) -> None:
+    root = tmp_path / "genomes"
+    grace = root / "Grace"
+    lab_bam = _make_file(grace / "grace.bam", b"lab-bam")
+    gen_vcf = _make_file(grace / "wgse" / "x.vcf", b"plain-vcf")
+    gen_vcf_gz = _make_file(grace / "wgse" / "x.vcf.gz", b"gz-vcf")
+    shared_csi = _make_file(grace / "wgse" / "x.vcf.csi", b"shared-csi")
+
+    with _serve(
+        tmp_path, [root], browse_roots=[root], allow_destructive=True
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        status, preview = client.request(
+            "GET", f"/library/people/{person['id']}/removable-outputs"
+        )
+        assert status == 200
+        ids = [item["id"] for item in preview["files"]]
+        assert {item["name"] for item in preview["files"]} == {"x.vcf", "x.vcf.gz"}
+
+        status, done = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {
+                "version": preview["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": ids,
+            },
+        )
+        assert status == 200
+        assert sorted(Path(p).name for p in done["deleted"]) == [
+            "x.vcf",
+            "x.vcf.csi",
+            "x.vcf.gz",
+        ]
+        assert (
+            not gen_vcf.exists() and not gen_vcf_gz.exists() and not shared_csi.exists()
+        )
+        assert lab_bam.exists()
+        after = _inventory(client, including_unlisted=True)
+        assert after["people"] == []
+
+
+def test_2199_legacy_mygenomes_set_primary_preserves_lab_origin_and_paired_fastq(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    legacy = mg_root / "Henry"
+    lab_bam = _make_file(legacy / "henry.bam", b"legacy-lab-bam")
+    a_r1 = _make_file(legacy / "pairA_R1.fastq.gz", b"a-r1")
+    a_r2 = _make_file(legacy / "pairA_R2.fastq.gz", b"a-r2")
+    b_r1 = _make_file(legacy / "pairB_R1.fastq.gz", b"b-r1")
+    b_r2 = _make_file(legacy / "pairB_R2.fastq.gz", b"b-r2")
+    single_fq = _make_file(legacy / "single.fastq.gz", b"single-fq")
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        files = _by_name(person)
+
+        # Setting default on an uncatalogued legacy BAM preserves its implicit lab origin.
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {"version": inv["version"], "file_id": files["henry.bam"]["id"]},
+        )
+        assert status == 200
+        inv = _inventory(client, including_unlisted=True)
+        assert inv["version"] == rev["version"]
+        assert _by_name(inv["people"][0])["henry.bam"]["origin"] == "lab"
+        reloaded = load_entry(legacy, "Henry")
+        bam_entry = reloaded.find(lab_bam)
+        assert bam_entry is not None and bam_entry.origin == "lab"
+
+        # Setting paired FASTQ A updates both R1 and R2 atomically.
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {
+                "version": inv["version"],
+                "file_id": files["pairA_R1.fastq.gz"]["id"],
+                "mate_file_id": files["pairA_R2.fastq.gz"]["id"],
+            },
+        )
+        assert status == 200
+        reloaded = load_entry(legacy, "Henry")
+        assert reloaded.primary["fastq_r1"].resolve() == a_r1.resolve()
+        assert reloaded.primary["fastq_r2"].resolve() == a_r2.resolve()
+
+        # Switching to pair B replaces BOTH mates (never leaves pair A's R2).
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {
+                "version": rev["version"],
+                "file_id": files["pairB_R1.fastq.gz"]["id"],
+                "mate_file_id": files["pairB_R2.fastq.gz"]["id"],
+            },
+        )
+        assert status == 200
+        reloaded = load_entry(legacy, "Henry")
+        assert reloaded.primary["fastq_r1"].resolve() == b_r1.resolve()
+        assert reloaded.primary["fastq_r2"].resolve() == b_r2.resolve()
+        inv = _inventory(client, including_unlisted=True)
+        assert inv["version"] == rev["version"]
+        cur = _by_name(inv["people"][0])
+        assert cur["pairB_R1.fastq.gz"].get("primary") is True
+        assert cur["pairB_R2.fastq.gz"].get("primary") is True
+        assert cur["pairA_R1.fastq.gz"].get("primary") is None
+        assert cur["pairA_R2.fastq.gz"].get("primary") is None
+
+        # Switching to single-ended FASTQ clears old fastq_r2 in both registry and TOML.
+        status, rev = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {"version": inv["version"], "file_id": files["single.fastq.gz"]["id"]},
+        )
+        assert status == 200
+        reloaded = load_entry(legacy, "Henry")
+        assert reloaded.primary["fastq_r1"].resolve() == single_fq.resolve()
+        assert "fastq_r2" not in reloaded.primary
+        inv = _inventory(client, including_unlisted=True)
+        assert inv["version"] == rev["version"]
+        cur = _by_name(inv["people"][0])
+        assert cur["single.fastq.gz"].get("primary") is True
+        assert cur["pairB_R2.fastq.gz"].get("primary") is None
+
+        # Reject invalid mate_file_id pairings (e.g. two R1 files).
+        status, _ = client.request(
+            "POST",
+            f"/library/people/{person['id']}/primary",
+            {
+                "version": inv["version"],
+                "file_id": files["pairA_R1.fastq.gz"]["id"],
+                "mate_file_id": files["pairB_R1.fastq.gz"]["id"],
+            },
+        )
+        assert status == 400
+
+
+def test_2199_unlist_primary_undo_and_restore_preserves_mygenomes_catalog_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+
+    entry = create_entry("Irene", "genome", mg_root)
+    lab_a = _make_file(entry.folder / "irene_a.bam", b"lab-alignment-a-larger")
+    lab_b = _make_file(entry.folder / "irene_b.bam", b"lab-alignment-b")
+    add_files(entry, [catalog_file(lab_a, mg_root), catalog_file(lab_b, mg_root)])
+    for item in entry.files:
+        item.origin = "lab"
+    entry.set_primary("alignment", lab_a)
+    entry.save()
+
+    with _serve(tmp_path, [mg_root], browse_roots=[mg_root]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [person] = inv["people"]
+        files = _by_name(person)
+        assert files["irene_a.bam"].get("primary") is True
+        assert files["irene_a.bam"]["origin"] == "lab"
+
+        # Unlisting primary A promotes B to primary in TOML; receipt version must reflect B's new mark
+        # so immediate Undo succeeds without 409 library_changed.
+        status, unlist_rev = client.request(
+            "POST",
+            f"/library/files/{files['irene_a.bam']['id']}/visibility",
+            {"version": inv["version"], "confirmed": True, "listed": False},
+        )
+        assert status == 200
+        after_unlist = _inventory(client, including_unlisted=True)
+        assert unlist_rev["version"] == after_unlist["version"]
+        assert _by_name(after_unlist["people"][0])["irene_b.bam"].get("primary") is True
+
+        # Verify CLI entry_files no longer lists irene_a.bam while unlisted.
+        unlisted_views = {
+            v.file.path.name: v for v in entry_files(load_entry(entry.folder, entry.id))
+        }
+        assert "irene_a.bam" not in unlisted_views
+
+        # Immediate Undo using unlist_rev["version"] succeeds and reverses TOML edits + lab origin.
+        status, restore_rev = client.request(
+            "POST",
+            f"/library/files/{files['irene_a.bam']['id']}/visibility",
+            {"version": unlist_rev["version"], "confirmed": True, "listed": True},
+        )
+        assert status == 200
+        after_restore = _inventory(client, including_unlisted=True)
+        assert restore_rev["version"] == after_restore["version"]
+        restored_files = _by_name(after_restore["people"][0])
+        assert restored_files["irene_a.bam"]["origin"] == "lab"
+
+        reloaded = load_entry(entry.folder, entry.id)
+        assert not reloaded.is_excluded(lab_a)
+        restored_record = reloaded.find(lab_a)
+        assert restored_record is not None and restored_record.origin == "lab"
+        cli_views = {v.file.path.name: v for v in entry_files(reloaded)}
+        assert "irene_a.bam" in cli_views
+        assert cli_views["irene_a.bam"].file.origin == "lab"
+
+        # Restored lab file must NOT appear in removable generated outputs.
+        status, preview = client.request(
+            "GET", f"/library/people/{person['id']}/removable-outputs"
+        )
+        assert status == 200
+        assert preview["files"] == []

@@ -2,6 +2,7 @@ import { LibraryError, type FileOrigin } from "../../library-edit.ts";
 import type { GenomeFile, Person } from "../../library.ts";
 import { message, plural } from "../../locale.ts";
 import { text } from "../../strings.ts";
+import { isAlignment } from "./model.ts";
 
 export interface LibraryManage {
   version: string;
@@ -21,6 +22,16 @@ const primaryKinds = new Set(["BAM", "CRAM", "VCF", "gVCF", "FASTQ"]);
 
 export function canBePrimary(file: GenomeFile): boolean {
   return file.status !== "being_made" && primaryKinds.has(file.tag);
+}
+
+export function canSetPrimary(files: GenomeFile[]): boolean {
+  return files.length > 0 && files.every(canBePrimary) && files.some((item) => !item.primary);
+}
+
+export function preferredAlignment(sources: GenomeFile[], realigned: GenomeFile[]): GenomeFile | undefined {
+  return (
+    sources.find((file) => isAlignment(file) && file.primary) ?? (realigned.length === 1 ? realigned[0] : undefined)
+  );
 }
 
 export function nextFileOrigin(origin?: FileOrigin): FileOrigin {

@@ -31,7 +31,7 @@
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
-  import { personSummaryLine, type LibraryManage } from "./metadata-text.ts";
+  import { personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -124,8 +124,7 @@
         jobs.get(file.job)?.status === "succeeded"
     )
   );
-  const primaryAlignment = $derived(files.find((file) => isAlignment(file) && file.primary));
-  const alignment = $derived(primaryAlignment ?? (alignments.length === 1 ? alignments[0] : undefined));
+  const alignment = $derived(preferredAlignment(sources, alignments));
   const coverageFiles = $derived(files.filter((file) => isAlignment(file) && file.status !== "being_made"));
   let coverageSelection = $state<{ person: string; file: string }>();
   let coverageHeading = $state<HTMLHeadingElement>();

@@ -198,6 +198,11 @@ def set_primary(target: Entry, path: Path, *, library: Path | None = None) -> st
             and not target.is_excluded(absolute)
         ):
             f = catalog_file(absolute, library)
+            # Preserve the entry's implicit origin (matches entry_files) when
+            # cataloguing a folder file solely to record its primary slot.
+            f.origin = (
+                "generated" if target.created or generated_origin(absolute) else "lab"
+            )
             target.files.append(f)
         else:
             raise UsageError(f"{path} is not a file of {target.id}; add it first.")

@@ -139,9 +139,16 @@ export function removePerson(id: string, version: string, signal: AbortSignal, o
   });
 }
 
-export function setPrimaryFile(personId: string, fileId: string, version: string, signal: AbortSignal) {
+export function setPrimaryFile(
+  personId: string,
+  fileId: string,
+  version: string,
+  signal: AbortSignal,
+  mateFileId?: string
+) {
   return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(personId)}/primary`, signal, {
     file_id: fileId,
+    ...(mateFileId ? { mate_file_id: mateFileId } : {}),
     version,
   });
 }

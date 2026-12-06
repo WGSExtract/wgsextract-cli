@@ -14,9 +14,17 @@ const cramId = "1".repeat(64);
 const bamId = "2".repeat(64);
 const vcfId = "3".repeat(64);
 const genVcfId = "4".repeat(64);
+const pairAR1Id = "5".repeat(64);
+const pairAR2Id = "6".repeat(64);
+const pairBR1Id = "7".repeat(64);
+const pairBR2Id = "8".repeat(64);
+const singleFqId = "9".repeat(64);
 const personRoute = `/next/#person/${personId}`;
 
-async function startMetadataFixture(t, { destructiveAllowed = true } = {}) {
+async function startMetadataFixture(
+  t,
+  { destructiveAllowed = true, extraFiles = [], cramPrimary = true, bamOverrides = {} } = {}
+) {
   const token = randomBytes(16).toString("hex");
   const password = randomBytes(32).toString("hex");
   let generation = 1;
@@ -38,7 +46,7 @@ async function startMetadataFixture(t, { destructiveAllowed = true } = {}) {
           status: "ready",
           location: "/data/Alice/alice.cram",
           origin: "lab",
-          primary: true,
+          ...(cramPrimary ? { primary: true } : {}),
         },
         {
           id: bamId,
@@ -48,6 +56,7 @@ async function startMetadataFixture(t, { destructiveAllowed = true } = {}) {
           status: "ready",
           location: "/data/Alice/alice_realigned.bam",
           origin: "lab",
+          ...bamOverrides,
         },
         {
           id: vcfId,
@@ -67,6 +76,7 @@ async function startMetadataFixture(t, { destructiveAllowed = true } = {}) {
           location: "/data/Alice/wgse/alice_VarQC.vcf.gz",
           origin: "generated",
         },
+        ...extraFiles,
       ],
     },
   ];
@@ -74,8 +84,11 @@ async function startMetadataFixture(t, { destructiveAllowed = true } = {}) {
   const unlisted = [];
   const requests = [];
 
-  const slotFor = (kind) =>
-    kind === "BAM" || kind === "CRAM" ? "alignment" : kind === "VCF" || kind === "gVCF" ? "vcf" : "fastq";
+  const slotFor = (file) => {
+    if (file.kind === "BAM" || file.kind === "CRAM") return "alignment";
+    if (file.kind === "VCF" || file.kind === "gVCF") return "vcf";
+    return /_R2\./i.test(file.name) ? "fastq_r2" : "fastq_r1";
+  };
 
   const fake = createServer(async (request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) {
@@ -171,11 +184,16 @@ async function startMetadataFixture(t, { destructiveAllowed = true } = {}) {
       }
       if (pathOnly === `/v1/library/people/${personId}/primary`) {
         const chosen = person.files.find((f) => f.id === data.file_id);
-        const slot = slotFor(chosen.kind);
+        const slot = slotFor(chosen);
+        const mate = data.mate_file_id ? person.files.find((f) => f.id === data.mate_file_id) : undefined;
+        const slots = new Set([slot]);
+        if (mate) slots.add(slotFor(mate));
+        else if (slot === "fastq_r1") slots.add("fastq_r2");
         for (const f of person.files) {
-          if (slotFor(f.kind) === slot) delete f.primary;
+          if (slots.has(slotFor(f))) delete f.primary;
         }
         chosen.primary = true;
+        if (mate) mate.primary = true;
         response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ version: version() }));
         return;
       }
@@ -374,5 +392,109 @@ test(
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
     await unassignedRegion.getByText("alice.cram").waitFor();
     await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor();
+  }
+);
+
+test(
+  "#2199: paired FASTQ default updates both mates atomically and broken primary BAM does not override usable CRAM in PersonTasks",
+  { timeout: 60_000 },
+  async (t) => {
+    const { discovery, requests } = await startMetadataFixture(t, {
+      cramPrimary: false,
+      bamOverrides: { primary: true, status: "needs_fix", missing_index: true },
+      extraFiles: [
+        {
+          id: pairAR1Id,
+          name: "laneA_R1.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneA_R1.fastq.gz",
+          origin: "lab",
+          primary: true,
+        },
+        {
+          id: pairAR2Id,
+          name: "laneA_R2.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneA_R2.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: pairBR1Id,
+          name: "laneB_R1.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneB_R1.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: pairBR2Id,
+          name: "laneB_R2.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneB_R2.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: singleFqId,
+          name: "single.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 250_000_000,
+          status: "ready",
+          location: "/data/Alice/single.fastq.gz",
+          origin: "lab",
+        },
+      ],
+    });
+    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+
+    await page.goto(`${url}${personRoute}`);
+    await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+
+    // PersonTasks must link to the usable CRAM, NOT the broken primary BAM missing its index.
+    const taskLinks = await page
+      .locator("aside.person-section a[href]")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("href") ?? ""));
+    assert.ok(
+      taskLinks.some((href) => href.includes(cramId)),
+      `expected usable CRAM link in ${taskLinks.join(", ")}`
+    );
+    assert.ok(
+      taskLinks.every((href) => !href.includes(bamId)),
+      `broken primary BAM must not appear in PersonTasks links: ${taskLinks.join(", ")}`
+    );
+
+    // Pair A has only R1 primary -> menu must still offer "Set as default" to fix the pair.
+    const pairARow = page.locator(".source-files > li").filter({ hasText: "laneA_R1/R2.fastq.gz" });
+    await pairARow.getByLabel("Actions for laneA_R1/R2.fastq.gz").click();
+    await pairARow.getByRole("button", { name: "Set as default" }).waitFor();
+    await pairARow.getByLabel("Actions for laneA_R1/R2.fastq.gz").click();
+
+    // Selecting Pair B sends BOTH R1 and R2 atomically.
+    const pairBRow = page.locator(".source-files > li").filter({ hasText: "laneB_R1/R2.fastq.gz" });
+    await pairBRow.getByLabel("Actions for laneB_R1/R2.fastq.gz").click();
+    await pairBRow.getByRole("button", { name: "Set as default" }).click();
+    await page.getByText("Default file updated.").waitFor();
+    await pairBRow.getByText("Default", { exact: true }).waitFor();
+    const pairBReq = requests.find((r) => r.url === `/v1/library/people/${personId}/primary`);
+    assert.equal(pairBReq?.data.file_id, pairBR1Id);
+    assert.equal(pairBReq?.data.mate_file_id, pairBR2Id);
+
+    // Selecting single-ended FASTQ sends only file_id (no mate_file_id), clearing old R2.
+    const singleRow = page.locator(".source-files > li").filter({ hasText: "single.fastq.gz" });
+    await singleRow.getByLabel("Actions for single.fastq.gz").click();
+    await singleRow.getByRole("button", { name: "Set as default" }).click();
+    await singleRow.getByText("Default", { exact: true }).waitFor();
+    assert.equal(await pairBRow.getByText("Default", { exact: true }).count(), 0);
+    const singleReq = requests.filter((r) => r.url === `/v1/library/people/${personId}/primary`).at(-1);
+    assert.equal(singleReq?.data.file_id, singleFqId);
+    assert.equal(singleReq?.data.mate_file_id, undefined);
   }
 );

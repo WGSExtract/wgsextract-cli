@@ -139,7 +139,7 @@
       <span class="tag">
         {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
       </span>
-      <FileOriginBadges {file} />
+      <FileOriginBadges {file} primary={group.files.every((item) => item.primary)} />
       <bdi class="filename">{group.name}</bdi>
     </div>
     {#if folder}<small class="file-folder"><bdi>{folder}</bdi></small>{/if}
