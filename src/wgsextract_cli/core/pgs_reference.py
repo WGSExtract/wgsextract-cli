@@ -63,6 +63,23 @@ SCORES: dict[str, str] = {
     "3472bfce02685c1de9cb34bdccc07efcb0c5560b50cbbc5f049bb952bc173204": "PGS000070",
     "e08b794c10f1ca4628c7f8de4082d8ac0182079f72f8138ef19052eaa0b4e358": "PGS000087",
 }
+CALIBRATED_IDS: frozenset[str] = frozenset(SCORES.values())
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 hex digest of a local scoring file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for data in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(data)
+    return digest.hexdigest()
+
+
+def calibrated_score_id(sha256: str, build: str) -> str | None:
+    """The calibrated PGS ID for this exact scoring-file checksum and build."""
+    return SCORES.get(sha256) if build == BUILD else None
+
+
 # The Catalog ancestry categories each score was developed in (its
 # ``ancestry_distribution``: development samples, else GWAS; ``multi`` entries
 # by their second part), pinned with the files above so a copied scoring file

@@ -29,35 +29,35 @@ from wgsextract_cli.api._specs.ref import (
     RefRegulatoryParams,
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams
-from wgsextract_cli.core.ref_library.layout import download_path
+from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
 from wgsextract_cli.core.resource_mirrors import resources
 
 from .catalog_sizes import transfer_bytes
 
 RESOURCE_INSTALLS = {
-    "gene-map": ("ref/gene-map", {}, set()),
-    "dbsnp": ("ref/dbsnp", {}, {"build"}),
-    "cytobands": ("ref/cytobands", {"download": True}, {"build"}),
-    "microarray-targets": ("ref/microarray-targets", {"download": True}, set()),
-    "aadr": ("ref/aadr", {}, set()),
-    "ybrowse": ("ref/ybrowse", {}, set()),
+    "gene-map": ("ref/gene-map", {}, {"ref"}),
+    "dbsnp": ("ref/dbsnp", {}, {"build", "ref"}),
+    "cytobands": ("ref/cytobands", {"download": True}, {"build", "ref"}),
+    "microarray-targets": ("ref/microarray-targets", {"download": True}, {"ref"}),
+    "aadr": ("ref/aadr", {}, {"ref"}),
+    "ybrowse": ("ref/ybrowse", {}, {"ref"}),
     "test-genome": ("ref/test-genome", {"install": True}, set()),
     "vep": (
         "vep/download",
         {},
         {"species", "assembly", "vep_version", "mirror", "engine", "variations"},
     ),
-    "clinvar": ("ref/clinvar", {}, set()),
-    "revel": ("ref/revel", {}, set()),
-    "alphamissense": ("ref/alphamissense", {}, set()),
-    "spliceai": ("ref/spliceai", {}, set()),
-    "phylop": ("ref/phylop", {}, {"build"}),
-    "gerp": ("ref/gerp", {}, {"build"}),
-    "cadd": ("ref/cadd", {}, {"build"}),
-    "gnomad": ("ref/gnomad", {"download": True}, {"release"}),
-    "pharmgkb": ("ref/pharmgkb", {}, set()),
-    "gtex": ("ref/gtex", {"download": True}, {"pairs"}),
-    "regulatory": ("ref/regulatory", {"download": True}, set()),
+    "clinvar": ("ref/clinvar", {}, {"ref"}),
+    "revel": ("ref/revel", {}, {"ref"}),
+    "alphamissense": ("ref/alphamissense", {}, {"ref"}),
+    "spliceai": ("ref/spliceai", {}, {"ref"}),
+    "phylop": ("ref/phylop", {}, {"build", "ref"}),
+    "gerp": ("ref/gerp", {}, {"build", "ref"}),
+    "cadd": ("ref/cadd", {}, {"build", "ref"}),
+    "gnomad": ("ref/gnomad", {"download": True}, {"release", "ref"}),
+    "pharmgkb": ("ref/pharmgkb", {}, {"ref"}),
+    "gtex": ("ref/gtex", {"download": True}, {"pairs", "ref"}),
+    "regulatory": ("ref/regulatory", {"download": True}, {"ref"}),
 }
 
 
@@ -212,10 +212,14 @@ def _annotation_resource_files(params: Params) -> list[tuple[str, Path]]:
             for build, url in GNOMAD_URLS.items()
         ]
     if isinstance(params, RefPharmgkbParams) and not params.delete:
-        from wgsextract_cli.core.pharmgkb import CLINICAL_URL, DEST_NAME, VARIANTS_URL
+        from wgsextract_cli.core.pharmgkb import (
+            CLINICAL_URL,
+            VARIANTS_URL,
+            source_manifest_keys,
+        )
 
-        dest = download_path(params.library(), DEST_NAME)
-        return [(CLINICAL_URL, dest), (VARIANTS_URL, dest)]
+        keys = source_manifest_keys(downloads_dir(params.library()))
+        return [(CLINICAL_URL, keys["clinical"]), (VARIANTS_URL, keys["variants"])]
     if isinstance(params, RefGtexParams) and params.download:
         from wgsextract_cli.core import gtex_data
         from wgsextract_cli.core.resource_releases import pinned_resource
@@ -296,6 +300,16 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
                 return None
             sizes.append(round(float(match[1]) * 10**9))
         return sum(sizes) or None
+    if isinstance(params, RefGnomadParams) and params.release == "4.1":
+        # Each contig VCF is an independent upstream transfer streamed into one
+        # derived table, not an alternative mirror of the same file.
+        total = 0
+        for source in dict.fromkeys(url for url, _ in files):
+            size = transfer_bytes([source], {})
+            if size is None:
+                return None
+            total += size
+        return total or None
     # Count candidate mirrors for the same local download only once.
     candidates: dict[Path, set[str]] = {}
     for source, target in files:

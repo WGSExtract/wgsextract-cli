@@ -17,6 +17,7 @@ from wgsextract_cli.core import (
     pgs,
     pgs_plink,
     pgs_reference,
+    read_scope,
     variant_confidence,
 )
 from wgsextract_cli.core import reference_evidence as evidence
@@ -127,15 +128,71 @@ def run_pgs(params: ScorePgsParams) -> None:
         )
 
 
-def _scoring_files(params: ScorePgsParams, outdir: Path) -> list[pgs.ScoringFile]:
+def selected_pgs_ids(params: ScorePgsParams, *, strict: bool = True) -> tuple[str, ...]:
+    """Resolve Catalog PGS IDs from ``--trait``, ``--pgs-id``, or ``--pgs-ids``."""
     selected = params.pgs_id
     if params.trait:
         if params.trait not in pgs.CURATED:
-            raise UsageError(
-                f"Unknown trait {params.trait!r}. Choose: {', '.join(pgs.CURATED)}"
-            )
+            if strict:
+                raise UsageError(
+                    f"Unknown trait {params.trait!r}. Choose: {', '.join(pgs.CURATED)}"
+                )
+            return ()
         selected = pgs.CURATED[params.trait]
-    ids = params.pgs_ids or ((selected,) if selected else ())
+    return (
+        tuple(params.pgs_ids) if params.pgs_ids else ((selected,) if selected else ())
+    )
+
+
+def needs_calibration_reference(params: ScorePgsParams) -> bool:
+    """Whether ``score pgs`` will load the HGDP+1KG calibration and ancestry references.
+
+    Matches ``_calibration()``: calibration requires ``pgs_reference.BUILD`` and a
+    scoring file whose SHA-256 appears in ``pgs_reference.SCORES`` (or an
+    uninstalled Catalog score whose ID is in ``pgs_reference.CALIBRATED_IDS``).
+    """
+    if params.build != pgs_reference.BUILD:
+        return False
+    if params.scoring_file:
+        try:
+            if not (
+                read_scope.may_follow(params.scoring_file)
+                and params.scoring_file.is_file()
+            ):
+                return False
+            return (
+                pgs_reference.calibrated_score_id(
+                    pgs_reference.file_sha256(params.scoring_file), params.build
+                )
+                is not None
+            )
+        except OSError:
+            return False
+    ids = selected_pgs_ids(params, strict=False)
+    if not ids:
+        return False
+    folder = (params.outdir or params.input.parent) / "pgs_catalog"
+    for pgs_id in ids:
+        scoring_path = folder / f"{pgs_id}_{params.build}.txt.gz"
+        try:
+            if read_scope.may_follow(scoring_path) and scoring_path.is_file():
+                if (
+                    pgs_reference.calibrated_score_id(
+                        pgs_reference.file_sha256(scoring_path), params.build
+                    )
+                    is not None
+                ):
+                    return True
+                continue
+        except OSError:
+            continue
+        if pgs_id in pgs_reference.CALIBRATED_IDS:
+            return True
+    return False
+
+
+def _scoring_files(params: ScorePgsParams, outdir: Path) -> list[pgs.ScoringFile]:
+    ids = selected_pgs_ids(params, strict=True)
     if not params.scoring_file and not ids:
         raise UsageError("Choose --trait, --pgs-id, --pgs-ids or --scoring-file.")
     warn("pgs_research_only", pgs.DISCLAIMER)
@@ -386,8 +443,10 @@ def _calibration(
 ) -> tuple[_Calibration | None, str | None]:
     """The calibration of this exact scoring file, when the reference has one,
     or why the reference couldn't be loaded."""
-    pgs_id = pgs_reference.SCORES.get(scoring.provenance()["sha256"])
-    if pgs_id is None or params.build != pgs_reference.BUILD:
+    pgs_id = pgs_reference.calibrated_score_id(
+        scoring.provenance()["sha256"], params.build
+    )
+    if pgs_id is None:
         return None, None
     try:
         reference = pgs_reference.load(

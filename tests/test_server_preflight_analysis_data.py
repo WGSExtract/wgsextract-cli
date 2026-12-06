@@ -1,5 +1,6 @@
 """Operation-specific FASTA and support-data checks through HTTP preflight."""
 
+import hashlib
 import json
 import sys
 import time
@@ -7,9 +8,19 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
+import pytest
+
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
-from wgsextract_cli.core import haplogrep_trees
+from wgsextract_cli.core import (
+    aadr_resources,
+    ancestry_reference,
+    gnomad_af,
+    haplogrep_trees,
+    pgs_reference,
+    pharmgkb,
+    resource_mirrors,
+)
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.utils import run_command
@@ -438,3 +449,624 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             == 409
         )
         assert not list(library.iterdir())
+
+
+def _write_vcf(path: Path, build: str = "GRCh38") -> Path:
+    length = 248956422 if build == "GRCh38" else 249250621
+    path.write_text(
+        f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length},assembly={build}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@needs_htslib
+def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    custom = tmp_path / "custom_score.txt"
+    custom.write_text(
+        "#genome_build=GRCh38\nchr_name\tchr_position\teffect_allele\teffect_weight\n1\t2\tG\t0.1\n",
+        encoding="utf-8",
+    )
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Custom GRCh38 scoring file (not in pgs_reference.SCORES) stays runnable offline.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "score/pgs",
+                "params": {
+                    "input": str(calls),
+                    "outdir": str(outdir),
+                    "build": "GRCh38",
+                    "scoring_file": str(custom),
+                },
+            },
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        # Uncalibrated Catalog score on GRCh38 requires Catalog files only, not calibration refs.
+        uncalibrated = {
+            "input": str(calls),
+            "outdir": str(outdir),
+            "build": "GRCh38",
+            "pgs_id": "PGS000001",
+        }
+        status, body = client.request(
+            "POST", "/estimate", {"op": "score/pgs", "params": uncalibrated}
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "PGS calibration reference" not in missing["message"]
+        assert "HGDP+1KG ancestry reference" not in missing["message"]
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "score/pgs", "options": uncalibrated},
+        )
+        assert status == 200
+        assert set(plan["files"]) == {"PGS000001.json", "PGS000001_GRCh38.txt.gz"}
+
+        # Calibrated curated score on GRCh38 requires Catalog + calibration + ancestry refs.
+        calibrated = {
+            "input": str(calls),
+            "outdir": str(outdir),
+            "build": "GRCh38",
+            "trait": "height",
+        }
+        status, body = client.request(
+            "POST", "/estimate", {"op": "score/pgs", "params": calibrated}
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "PGS calibration reference" in missing["message"]
+        assert "HGDP+1KG ancestry reference" in missing["message"]
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "score/pgs", "options": calibrated},
+        )
+        assert status == 200
+        assert {
+            "PGS000297.json",
+            "PGS000297_GRCh38.txt.gz",
+            pgs_reference.NAME,
+            ancestry_reference.NAME,
+        } <= set(plan["files"])
+
+        # Custom scoring file whose SHA-256 IS in pgs_reference.SCORES requires calibration refs.
+        digest = hashlib.sha256(custom.read_bytes()).hexdigest()
+        monkeypatch.setitem(pgs_reference.SCORES, digest, "PGS000297")
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "score/pgs",
+                "params": {
+                    "input": str(calls),
+                    "outdir": str(outdir),
+                    "build": "GRCh38",
+                    "scoring_file": str(custom),
+                },
+            },
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "PGS calibration reference" in missing["message"]
+
+
+@needs_htslib
+def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_overrides(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    standalone = tmp_path / "standalone"
+    standalone.mkdir()
+    fasta = write_fasta(standalone / "hs38.fa", {"chr1": "ACGT" * 20})
+    override_revel = tmp_path / "override_revel.tsv.gz"
+    override_revel.write_bytes(b"")
+
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n"
+        f"revel_tsv_path = {json.dumps(str(override_revel))}\n",
+        encoding="utf-8",
+    )
+    reload_settings()
+    calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
+
+    # Install GERP .bigWig (runner accepts .bw and .bigWig).
+    (downloads / "gerp_hg38.bigWig").write_bytes(b"")
+    # Install hg19 ClinVar only and CADD indel table only — neither satisfies hg38 SNV checks.
+    (downloads / "clinvar_hg19.vcf.gz").write_bytes(b"")
+    (downloads / "cadd_indel_hg38.tsv.gz").write_bytes(b"")
+    # Install AlphaMissense beside the standalone FASTA (beside_fasta root).
+    (standalone / "alphamissense_hg38.tsv.gz").write_bytes(b"")
+    # Place a decoy regulatory file beside the standalone FASTA; regulatory only checks library root.
+    (standalone / "encode_screen_ccres_hg38.bed.gz").write_bytes(b"")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # GERP .bigWig satisfies vcf/gerp.
+        status, body = client.request(
+            "POST", "/estimate", {"op": "vcf/gerp", "params": {"vcf_input": str(calls)}}
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        # hg19 ClinVar does NOT satisfy hg38 vcf/clinvar.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/clinvar", "params": {"vcf_input": str(calls)}},
+        )
+        assert status == 200 and any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        # cadd_indel_hg38.tsv.gz does NOT satisfy vcf/cadd SNV prerequisite.
+        status, body = client.request(
+            "POST", "/estimate", {"op": "vcf/cadd", "params": {"vcf_input": str(calls)}}
+        )
+        assert status == 200 and any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+        (downloads / "cadd_hg38.tsv.gz").write_bytes(b"")
+        status, body = client.request(
+            "POST", "/estimate", {"op": "vcf/cadd", "params": {"vcf_input": str(calls)}}
+        )
+        assert status == 200 and not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        # AlphaMissense beside standalone FASTA is found for both single and chain runs.
+        for op, extra in (
+            ("vcf/alphamissense", {}),
+            ("vcf/chain-annotate", {"annotations": "alphamissense"}),
+        ):
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": op,
+                    "params": {"vcf_input": str(calls), "ref": str(fasta), **extra},
+                },
+            )
+            assert status == 200 and not any(
+                d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+            ), (op, body)
+
+        # Regulatory keeps its dedicated library-root lookup (ignores beside_fasta).
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/regulatory",
+                "params": {"vcf_input": str(calls), "ref": str(fasta)},
+            },
+        )
+        assert status == 200 and any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        # Chain honors config.toml annotation overrides (revel_tsv_path).
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/chain-annotate",
+                "params": {"vcf_input": str(calls), "annotations": "revel"},
+            },
+        )
+        assert status == 200 and not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+
+@needs_htslib
+def test_2224_resource_download_carries_guarded_explicit_library_destination(
+    tmp_path: Path,
+) -> None:
+    allowed = tmp_path / "allowed"
+    default_lib = allowed / "default-lib"
+    custom_lib = allowed / "custom-lib"
+    outside_lib = tmp_path / "outside-lib"
+    for folder in (default_lib, custom_lib, outside_lib):
+        folder.mkdir(parents=True)
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(default_lib))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = _write_vcf(allowed / "calls.vcf", "GRCh38")
+    worker = [
+        sys.executable,
+        "-c",
+        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
+    ]
+
+    with _serve(tmp_path, [allowed], worker_command=worker) as client:
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/clinvar",
+                "params": {"vcf_input": str(calls), "ref": str(custom_lib)},
+            },
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert missing["download"] == {
+            "kind": "resource",
+            "id": "clinvar",
+            "label": "NCBI ClinVar",
+            "options": {"ref": str(custom_lib)},
+        }
+
+        selector = {
+            "kind": "resource",
+            "id": "clinvar",
+            "options": {"ref": str(custom_lib)},
+        }
+        status, plan = client.request("POST", "/downloads", selector)
+        assert status == 200 and plan["folders"] == [str(custom_lib / "downloads")]
+
+        # Unguarded destination is refused with 403.
+        status, refused = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "clinvar", "options": {"ref": str(outside_lib)}},
+        )
+        assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+
+        # Switching destination after review invalidates the plan.
+        status, changed = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "resource",
+                "id": "clinvar",
+                "options": {"ref": str(default_lib)},
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={"X-WGSE-Job-ID": str(uuid4())},
+        )
+        assert (status, changed["error"]["code"]) == (409, "download_plan_changed")
+
+        # Approved launch targets custom_lib.
+        job_id = str(uuid4())
+        status, launched = client.request(
+            "POST",
+            "/downloads",
+            {
+                **selector,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={"X-WGSE-Job-ID": job_id},
+        )
+        assert status == 202
+        _, full = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
+        assert full["status"] == "succeeded"
+        assert full["params"]["ref"] == str(custom_lib)
+
+
+@needs_htslib
+def test_2224_aadr_prerequisites_only_gate_2m_and_check_hg38_projection_chain(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls_38 = _write_vcf(tmp_path / "calls38.vcf", "GRCh38")
+    calls_37 = _write_vcf(tmp_path / "calls37.vcf", "GRCh37")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Shipped AADR panels do not require AADR 2M metadata.
+        for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
+            for calls in (calls_37, calls_38):
+                status, body = client.request(
+                    "POST",
+                    "/estimate",
+                    {
+                        "op": "microarray",
+                        "params": {"input": str(calls), "formats": fmt},
+                    },
+                )
+                assert status == 200
+                assert not any(
+                    d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+                ), (fmt, calls.name, body)
+
+        # GRCh37 aadr_2m requires only AADR 2M metadata (no hg19ToHg38 chain).
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls_37), "formats": "aadr_2m"},
+            },
+        )
+        assert status == 200
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert missing["download"]["id"] == "aadr"
+        assert "hg19ToHg38.over.chain.gz" not in missing["message"]
+
+        # Install 2M metadata: GRCh37 is satisfied, but GRCh38 still needs hg19ToHg38 chain.
+        aadr_file = aadr_resources.aadr_2m_path(str(library))
+        aadr_file.parent.mkdir(parents=True, exist_ok=True)
+        aadr_file.write_text("rs1 1 0.0 100 A G\n", encoding="utf-8")
+
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls_37), "formats": "aadr_2m"},
+            },
+        )
+        assert status == 200 and not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls_38), "formats": "aadr_2m"},
+            },
+        )
+        assert status == 200
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "hg19ToHg38.over.chain.gz" in missing["message"]
+        assert missing["download"] == {
+            "kind": "resource",
+            "id": "aadr",
+            "label": "AADR 2M SNP metadata",
+        }
+
+        # Installing hg19ToHg38 chain satisfies GRCh38 aadr_2m completely.
+        (library / "hg19ToHg38.over.chain.gz").write_bytes(b"")
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls_38), "formats": "aadr_2m"},
+            },
+        )
+        assert status == 200 and not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+
+@needs_htslib
+def test_2224_chain_annotate_keeps_optional_tracks_warnings_and_mandatory_errors(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    (downloads / "revel_hg38.tsv.gz").write_bytes(b"")
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Installed REVEL + missing gnomAD: warning only, run stays ready without continue_on_error.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/chain-annotate",
+                "params": {"vcf_input": str(calls), "annotations": "revel,gnomad"},
+            },
+        )
+        assert status == 200 and body["ready"]
+        missing = [
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        ]
+        assert len(missing) == 1
+        assert missing[0]["severity"] == "warning"
+        assert missing[0]["download"]["id"] == "gnomad"
+
+        # Missing regulatory or GTEx remain errors unless continue_on_error is set.
+        for mandatory in ("regulatory", "gtex"):
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "vcf/chain-annotate",
+                    "params": {
+                        "vcf_input": str(calls),
+                        "annotations": f"revel,{mandatory}",
+                    },
+                },
+            )
+            assert status == 200 and not body["ready"]
+            diag = next(
+                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+            )
+            assert diag["severity"] == "error" and diag["download"]["id"] == mandatory
+
+            status, body_cont = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "vcf/chain-annotate",
+                    "params": {
+                        "vcf_input": str(calls),
+                        "annotations": f"revel,{mandatory}",
+                        "continue_on_error": True,
+                    },
+                },
+            )
+            assert status == 200 and body_cont["ready"]
+            diag_cont = next(
+                d
+                for d in body_cont["diagnostics"]
+                if d["code"] == "analysis_data_missing"
+            )
+            assert diag_cont["severity"] == "warning"
+
+
+@needs_htslib
+def test_2224_mtdna_licence_disclosure_and_config_default_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n"
+        'haplogrep_tree = "mitotree-rcrs"\n',
+        encoding="utf-8",
+    )
+    reload_settings()
+    calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Preflight honors haplogrep_tree from config.toml.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {"op": "lineage/mt-haplogroup", "params": {"input": str(calls)}},
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "mitotree-rcrs@" in missing["message"]
+
+        # Review returns audited licence/terms metadata, never just the tree display name.
+        for tree_id, expected_substring in (
+            ("phylotree-fu-rcrs", "LICENSE"),
+            ("phylotree-rcrs", "see source"),
+            ("mitotree-rcrs", "CC-BY-NC-ND-4.0"),
+        ):
+            status, plan = client.request(
+                "POST",
+                "/downloads",
+                {
+                    "kind": "analysis",
+                    "id": "lineage/mt-haplogroup",
+                    "options": {"input": str(calls), "tree": tree_id},
+                },
+            )
+            assert status == 200
+            tree_name = haplogrep_trees.MANIFEST["trees"][tree_id]["name"]
+            assert plan["licences"] != [tree_name]
+            assert expected_substring in plan["licences"][0]
+
+        # Unknown licence falls back to "licence: see source", not display name.
+        copy = {k: {**v} for k, v in haplogrep_trees.MANIFEST["trees"].items()}
+        copy["phylotree-rcrs"].pop("license", None)
+        monkeypatch.setitem(haplogrep_trees.MANIFEST, "trees", copy)
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "lineage/mt-haplogroup",
+                "options": {"input": str(calls), "tree": "phylotree-rcrs"},
+            },
+        )
+        assert status == 200 and plan["licences"] == ["licence: see source"]
+
+
+def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # gnomAD 4.1 sums all 24 contig transfers while keeping the derived table filename.
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert status == 200
+        assert plan["files"] == [gnomad_af.GNOMAD_AF_TABLE]
+        catalog = resource_mirrors.resources()
+        contig_sizes = [
+            catalog[gnomad_af.GNOMAD_V4_URL.format(contig=c)]["size"]
+            for c in gnomad_af.GNOMAD_V4_CONTIGS
+        ]
+        assert plan["download_bytes"] == sum(contig_sizes)
+        assert plan["download_bytes"] > max(contig_sizes)
+
+        # Missing any gnomAD 4.1 contig size reports unknown (None).
+        partial_catalog = dict(catalog)
+        partial_catalog.pop(gnomad_af.GNOMAD_V4_URL.format(contig="chrY"))
+        monkeypatch.setattr(
+            "wgsextract_cli.server.catalog_sizes.resources", lambda: partial_catalog
+        )
+        status, unknown_plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert status == 200 and unknown_plan["download_bytes"] is None
+
+        # PharmGKB maps each archive to its source_manifest_keys filename and sums both sizes.
+        pharm_catalog = {
+            pharmgkb.CLINICAL_URL: {"size": 1_200_000},
+            pharmgkb.VARIANTS_URL: {"size": 3_400_000},
+        }
+        monkeypatch.setattr(
+            "wgsextract_cli.server.catalog_sizes.resources", lambda: pharm_catalog
+        )
+        status, pharm_plan = client.request(
+            "POST", "/downloads", {"kind": "resource", "id": "pharmgkb"}
+        )
+        assert status == 200
+        expected_keys = pharmgkb.source_manifest_keys(library / "downloads")
+        assert set(pharm_plan["files"]) == {
+            expected_keys["clinical"].name,
+            expected_keys["variants"].name,
+        }
+        assert pharm_plan["download_bytes"] == 4_600_000

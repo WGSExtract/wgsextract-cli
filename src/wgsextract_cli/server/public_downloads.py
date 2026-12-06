@@ -1,6 +1,7 @@
 """Review and launch a catalog transfer without exposing generic network dispatch."""
 
 import re
+from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.config import scoped_config, settings
@@ -83,7 +84,7 @@ def review_or_launch(
             and op_name.startswith("ref/")
             and identifier != "test-genome"
         ):
-            selection["ref"] = configured_reference_library(settings)
+            _set_library_ref(selection, kind, guard)
         extra: dict[str, Any] = {
             "network": mode,
             "allow_large_download": not review and body["allow_large_download"],
@@ -150,6 +151,20 @@ def _selection(
     return op, {**options, field: identifier if kind == "reference" else [identifier]}
 
 
+def _set_library_ref(selection: dict[str, Any], kind: str, guard: PathGuard) -> None:
+    """Use a guarded explicit library folder for scoped resources, else config."""
+    if kind == "resource" and "ref" in selection:
+        ref_value = selection["ref"]
+        if not isinstance(ref_value, str) or not ref_value:
+            raise _usage()
+        ref_path = Path(ref_value)
+        guard.check_path("ref", ref_path)
+        if ref_path.exists() and not ref_path.is_dir():
+            raise _usage()
+        return
+    selection["ref"] = configured_reference_library(settings)
+
+
 def _usage() -> RequestError:
     return RequestError(
         400, "usage", "Select a catalog reference, public resource or example."
@@ -187,7 +202,7 @@ def openapi_path(
             "summary": "Review or start a scoped catalog, public resource, or consented analysis download",
             "description": "Review first without network access. To launch, send the same selector, "
             "the reviewed plan, your current network mode and explicit Low-mode approval. "
-            "No custom URLs or output paths. Example datasets may request replacement with force.",
+            "No custom URLs or unguarded output paths. Example datasets may request replacement with force.",
             "parameters": [
                 {
                     "name": "X-WGSE-Job-ID",

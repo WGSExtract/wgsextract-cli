@@ -26,15 +26,23 @@ from wgsextract_cli.api.vcf_specs.annotations import (
     VcfSpliceaiParams,
 )
 from wgsextract_cli.core import haplogrep_trees, read_scope
-from wgsextract_cli.core.builds import canonical_build
-from wgsextract_cli.core.microarray.targets import HG38_TO_HG19_CHAIN
+from wgsextract_cli.core.builds import build_from_path, canonical_build
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.microarray.targets import (
+    HG19_TO_HG38_CHAIN,
+    HG38_TO_HG19_CHAIN,
+)
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
-    find_annotation_resource,
+    configured_reference_library,
+    fasta_index_build,
     resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
-from wgsextract_cli.core.ref_library.resolver import library_roots
+from wgsextract_cli.core.ref_library.resolver import (
+    find_liftover_chain,
+    library_roots,
+    resolve_annotation_track,
+)
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .transport import PublicDownloadTarget
@@ -85,6 +93,7 @@ def _cached(root: Path, files: dict[str, Any]) -> bool:
 def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
     from wgsextract_cli.ydna.yleaf_native import custom_trees, data, trees
 
+    params = with_config_defaults(params)
     library = Path(resolve_reference_library())
     tree = params.tree or trees.DEFAULT_TREE
     build = canonical_build(params.build or build) or "hg38"
@@ -173,13 +182,16 @@ def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
 
 
 def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
+    from wgsextract_cli.commands.score import (
+        needs_calibration_reference,
+        selected_pgs_ids,
+    )
     from wgsextract_cli.core import ancestry_reference, pgs, pgs_reference
 
     params = with_config_defaults(params)
     missing: list[Asset] = []
     if not params.scoring_file:
-        selected = params.pgs_id or pgs.CURATED.get(params.trait or "")
-        ids = params.pgs_ids or ((selected,) if selected else ())
+        ids = selected_pgs_ids(params, strict=False)
         if ids:
             folder = (params.outdir or params.input.parent) / "pgs_catalog"
             for pgs_id in ids:
@@ -205,7 +217,7 @@ def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
                             "Polygenic score data",
                         )
                     )
-    if params.build == pgs_reference.BUILD:
+    if needs_calibration_reference(params):
         ref = str(params.ref) if params.ref else None
         pgs_lib = pgs_reference.library_for(ref)
         if not _present(pgs_reference.path(pgs_lib)):
@@ -266,31 +278,17 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
     ]
 
 
-_ANNOTATION_TRACKS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], bool]] = {
-    "clinvar": ("NCBI ClinVar", (".vcf.gz", ".vcf.bgz"), ("hg19", "hg38"), False),
-    "revel": ("REVEL", (".tsv.gz", ".vcf.gz", ".vcf.bgz"), ("hg19", "hg38"), False),
-    "alphamissense": (
-        "AlphaMissense",
-        (".tsv.gz", ".vcf.gz", ".vcf.bgz"),
-        ("hg19", "hg38"),
-        False,
-    ),
-    "spliceai": ("SpliceAI", (".vcf.gz", ".vcf.bgz"), ("hg38",), False),
-    "phylop": (
-        "UCSC phyloP 100-way",
-        (".bw", ".tsv.gz", ".vcf.gz"),
-        ("hg19", "hg38"),
-        True,
-    ),
-    "gerp": ("GERP++", (".bw",), ("hg19", "hg38"), True),
-    "cadd": ("CADD", (".tsv.gz", ".vcf.gz"), ("hg19", "hg38"), True),
-    "gnomad": ("gnomAD", (".tsv.gz", ".vcf.bgz", ".vcf.gz"), ("hg19", "hg38"), False),
-    "pharmgkb": (
-        "PharmGKB (ClinPGx)",
-        (".tsv.gz", ".vcf.gz", ".vcf.bgz"),
-        ("hg38",),
-        False,
-    ),
+# track -> (display label, supported builds, whether ref installer takes --build)
+_ANNOTATION_TRACKS: dict[str, tuple[str, tuple[str, ...], bool]] = {
+    "clinvar": ("NCBI ClinVar", ("hg19", "hg38"), False),
+    "revel": ("REVEL", ("hg19", "hg38"), False),
+    "alphamissense": ("AlphaMissense", ("hg19", "hg38"), False),
+    "spliceai": ("SpliceAI", ("hg38",), False),
+    "phylop": ("UCSC phyloP 100-way", ("hg19", "hg38"), True),
+    "gerp": ("GERP++", ("hg19", "hg38"), True),
+    "cadd": ("CADD", ("hg19", "hg38"), True),
+    "gnomad": ("gnomAD", ("hg19", "hg38"), False),
+    "pharmgkb": ("PharmGKB (ClinPGx)", ("hg38",), False),
 }
 
 _SINGLE_ANNOTATION: tuple[tuple[type[Params], str, str | None], ...] = (
@@ -304,6 +302,16 @@ _SINGLE_ANNOTATION: tuple[tuple[type[Params], str, str | None], ...] = (
     (VcfGnomadParams, "gnomad", "gnomad_file"),
     (VcfPharmgkbParams, "pharmgkb", "pharmgkb_file"),
 )
+
+
+def _resource_options(
+    root: str, extra: tuple[tuple[str, str | bool], ...] = ()
+) -> tuple[tuple[str, str | bool], ...]:
+    """Carry the tool's selected library to ``/downloads`` when it differs from config."""
+    configured = configured_reference_library(settings)
+    if Path(root).resolve() != Path(configured).resolve():
+        return (*extra, ("ref", root))
+    return extra
 
 
 def _annotation_urls(track: str, build: str) -> tuple[str, ...]:
@@ -336,6 +344,7 @@ def _annotation_urls(track: str, build: str) -> tuple[str, ...]:
 def _track_missing(
     track: str,
     root: str,
+    resource_roots: list[str],
     build: str | None,
     *,
     pairs: str | None = None,
@@ -356,6 +365,7 @@ def _track_missing(
             "resource",
             "regulatory",
             regulatory_data.LABEL,
+            _resource_options(root),
         )
     if track == "gtex":
         if resolved_build not in (None, "hg38"):
@@ -368,9 +378,7 @@ def _track_missing(
             return None
         release = pinned_resource(gtex_data.resource(pairs), gtex_data.BUILD)
         label = gtex_data.label(pairs)
-        options: tuple[tuple[str, str | bool], ...] = (
-            (("pairs", pairs),) if pairs else ()
-        )
+        options = _resource_options(root, (("pairs", pairs),) if pairs else ())
         return Asset(
             label,
             (release["upstream_url"],),
@@ -383,16 +391,13 @@ def _track_missing(
     spec = _ANNOTATION_TRACKS.get(track)
     if spec is None:
         return None
-    label, extensions, builds, per_build = spec
+    label, builds, per_build = spec
     if resolved_build is not None and resolved_build not in builds:
         return None
     target_build = resolved_build or ("hg38" if "hg38" in builds else builds[0])
-    found = find_annotation_resource(
-        root, track, resolved_build or "", list(extensions)
-    )
-    if found and _present(Path(found)):
+    if resolve_annotation_track(track, resource_roots, resolved_build, exists=_present):
         return None
-    options = (("build", target_build),) if per_build else ()
+    options = _resource_options(root, (("build", target_build),) if per_build else ())
     return Asset(
         label,
         _annotation_urls(track, target_build),
@@ -406,23 +411,31 @@ def _track_missing(
 
 def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
     ref = getattr(params, "ref", None)
-    root = str(
-        resolve_reference_library(
-            library_roots(ref if isinstance(ref, Path) else None).root
-        )
-    )
+    roots = library_roots(ref if isinstance(ref, Path) else None)
+    root = str(resolve_reference_library(roots.root))
+    resource_roots = list(dict.fromkeys(d for d in (roots.beside_fasta, root) if d))
+    effective_build = build
+    if effective_build is None and roots.fasta and _present(Path(roots.fasta)):
+        effective_build = fasta_index_build(roots.fasta) or build_from_path(roots.fasta)
     if isinstance(params, VcfRegulatoryParams):
-        asset = _track_missing("regulatory", root, build)
+        asset = _track_missing("regulatory", root, resource_roots, effective_build)
         return [asset] if asset else []
     if isinstance(params, VcfGtexParams):
-        asset = _track_missing("gtex", root, build, pairs=params.pairs)
+        asset = _track_missing(
+            "gtex", root, resource_roots, effective_build, pairs=params.pairs
+        )
         return [asset] if asset else []
     if isinstance(params, VcfChainAnnotateParams):
         found: list[Asset] = []
-        for raw in params.annotations.split(","):
-            track = raw.strip().lower()
+        for track in dict.fromkeys(
+            raw.strip().lower() for raw in params.annotations.split(",") if raw.strip()
+        ):
             asset = _track_missing(
-                track, root, build, pairs=params.pairs if track == "gtex" else None
+                track,
+                root,
+                resource_roots,
+                effective_build,
+                pairs=params.pairs if track == "gtex" else None,
             )
             if asset:
                 found.append(asset)
@@ -432,7 +445,7 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
             filled = with_config_defaults(params)
             if option and getattr(filled, option, None) is not None:
                 return []
-            asset = _track_missing(track, root, build)
+            asset = _track_missing(track, root, resource_roots, effective_build)
             return [asset] if asset else []
     return []
 
@@ -440,12 +453,13 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
 def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
     if isinstance(params, MtHaplogroupParams):
-        ref = params.ref
+        filled_mt = with_config_defaults(params)
+        ref = filled_mt.ref
         library = resolve_reference_library(
             ref if ref and read_scope.may_follow(ref) and ref.is_dir() else None
         )
         tree = haplogrep_trees.tree_location(
-            params.tree or haplogrep_trees.DEFAULT_TREE,
+            filled_mt.tree or haplogrep_trees.DEFAULT_TREE,
             library,
         )
         meta = haplogrep_trees.MANIFEST["trees"][tree.id]
@@ -488,41 +502,68 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     elif isinstance(params, MicroarrayLiftoverParams):
         return _liftover_missing(params)
     elif isinstance(params, MicroarrayParams):
-        from wgsextract_cli.core.aadr_resources import AADR_2M_URL, aadr_2m_path
-        from wgsextract_cli.core.microarray.aadr import aadr_panel
+        from wgsextract_cli.core.aadr_resources import AADR_2M_URL
+        from wgsextract_cli.core.microarray.aadr import (
+            aadr_panel,
+            find_installed_aadr_2m,
+            find_installed_aadr_chain,
+        )
 
         missing: list[Asset] = []
         roots = library_roots(params.ref)
+        root = str(resolve_reference_library(roots.root))
+        resource_roots = list(dict.fromkeys(d for d in (roots.beside_fasta, root) if d))
+        resolved_build = canonical_build(build) if build else None
         keys = [key.strip() for key in params.formats.split(",") if key.strip()]
-        if build == "hg38" and any(aadr_panel(key) is None for key in keys):
+        aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
+        legacy_requested = any(aadr_panel(key) is None for key in keys)
+        if (
+            resolved_build == "hg38"
+            and legacy_requested
+            and find_liftover_chain(resource_roots, resolved_build, exists=_present)
+            is None
+        ):
             resource = HG38_TO_HG19_CHAIN
-            if not any(
-                _present(Path(folder, sub, resource.name))
-                for folder in (roots.beside_fasta, roots.root)
-                if folder
-                for sub in ("", *DOWNLOAD_DIRS, "microarray")
-            ):
-                missing.append(
-                    Asset(
-                        resource.name,
-                        tuple(resource.urls),
-                        roots.root,
-                        "analysis",
-                        "microarray",
-                        "Microarray liftOver chains",
-                    )
+            missing.append(
+                Asset(
+                    resource.name,
+                    tuple(resource.urls),
+                    root,
+                    "analysis",
+                    "microarray",
+                    "Microarray liftOver chains",
                 )
-        if any(aadr_panel(key) is not None for key in keys):
-            aadr_file = aadr_2m_path(roots.root)
-            if not _present(aadr_file):
+            )
+        if "2m" in aadr_panels:
+            aadr_options = _resource_options(root)
+            if find_installed_aadr_2m(resource_roots, exists=_present) is None:
                 missing.append(
                     Asset(
                         "AADR 2M SNP metadata",
                         (AADR_2M_URL,),
-                        roots.root,
+                        root,
                         "resource",
                         "aadr",
                         "AADR 2M SNP metadata",
+                        aadr_options,
+                    )
+                )
+            if (
+                resolved_build == "hg38"
+                and find_installed_aadr_chain(
+                    resolved_build, resource_roots, exists=_present
+                )
+                is None
+            ):
+                missing.append(
+                    Asset(
+                        HG19_TO_HG38_CHAIN.name,
+                        tuple(HG19_TO_HG38_CHAIN.urls),
+                        root,
+                        "resource",
+                        "aadr",
+                        "AADR 2M SNP metadata",
+                        aadr_options,
                     )
                 )
         return missing

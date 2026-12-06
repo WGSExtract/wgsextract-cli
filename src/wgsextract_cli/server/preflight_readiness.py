@@ -511,9 +511,15 @@ def _analysis_data_diagnostics(
             hint = (
                 f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
             )
-            severity: Literal["error", "warning"] = (
-                "warning" if skip_missing else "error"
-            )
+            if name == "vcf/chain-annotate":
+                from wgsextract_cli.commands.vcf.chain import MANDATORY_CHAIN_TRACKS
+
+                optional_track = target["id"] not in MANDATORY_CHAIN_TRACKS
+                severity: Literal["error", "warning"] = (
+                    "warning" if (optional_track or skip_missing) else "error"
+                )
+            else:
+                severity = "error"
         else:
             if values.get("download") and not can_download:
                 hint = "The effective network policy blocks bulk downloads."

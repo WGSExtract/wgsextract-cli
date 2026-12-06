@@ -182,13 +182,16 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         return _liftover_files(params)
     if not isinstance(params, ScorePgsParams):
         return []
+    from wgsextract_cli.commands.score import (
+        needs_calibration_reference,
+        selected_pgs_ids,
+    )
     from wgsextract_cli.core import ancestry_reference, pgs, pgs_reference
 
     params = with_config_defaults(params)
     files = []
     if not params.scoring_file:
-        selected = params.pgs_id or pgs.CURATED.get(params.trait or "")
-        ids = params.pgs_ids or ((selected,) if selected else ())
+        ids = selected_pgs_ids(params, strict=False)
         if not ids:
             return []
         folder = (params.outdir or params.input.parent) / "pgs_catalog"
@@ -203,7 +206,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     ),
                 ]
             )
-    if params.build == pgs_reference.BUILD:
+    if needs_calibration_reference(params):
         ref = str(params.ref) if params.ref else None
         files.extend(
             [
@@ -266,10 +269,12 @@ def analysis_licences(params: Params) -> list[str]:
 
         return [ancestry_reference.SOURCE]
     if isinstance(params, ScorePgsParams):
-        from wgsextract_cli.core import ancestry_reference, pgs, pgs_reference
+        from wgsextract_cli.commands.score import needs_calibration_reference
+        from wgsextract_cli.core import ancestry_reference, pgs
 
-        terms = [pgs.CATALOG_DEFAULT_LICENSE]
-        if params.build == pgs_reference.BUILD:
+        params = with_config_defaults(params)
+        terms = [] if params.scoring_file else [pgs.CATALOG_DEFAULT_LICENSE]
+        if needs_calibration_reference(params):
             terms.append(ancestry_reference.SOURCE)
         return terms
     if isinstance(params, MtHaplogroupParams):
@@ -277,8 +282,9 @@ def analysis_licences(params: Params) -> list[str]:
 
         params = with_config_defaults(params)
         tree_id = params.tree or haplogrep_trees.DEFAULT_TREE
-        name = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("name")
-        return [str(name)] if name else []
+        entry = haplogrep_trees.MANIFEST["trees"].get(tree_id, {})
+        licence = entry.get("license")
+        return [str(licence)] if licence else ["licence: see source"]
     if isinstance(params, YHaplogroupParams):
         from wgsextract_cli.ydna.yleaf_native import trees
 
