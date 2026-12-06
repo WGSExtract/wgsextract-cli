@@ -1,9 +1,17 @@
 """Bounded local FASTA metadata for preflight; never follow header URIs."""
 
+import os
 from itertools import islice
+from os import fspath
 from pathlib import Path
 
+from wgsextract_cli.core.builds import (
+    build_from_chr1_length,
+    build_from_path,
+    canonical_build,
+)
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
+from wgsextract_cli.core.constants import REF_GENOME_FILENAMES, REFERENCE_MODELS
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
     is_fasta_path,
@@ -11,6 +19,8 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
     reference_genomes_dir,
     resolve_reference_library,
+    select_reference_fasta,
+    sequence_signature,
 )
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -97,10 +107,126 @@ def local_reference(
     return None, {}, []
 
 
+def read_bounded_fai_lengths(reference: Path, guard: PathGuard) -> dict[str, int]:
+    """Read a FASTA's .fai contig lengths only when allowed and within 8 MiB."""
+    fai = Path(f"{reference}.fai")
+    return read_fai_lengths(reference) if _inspectable(fai, guard) else {}
+
+
+def _default_library_fasta(
+    genome_dirs: list[Path],
+    candidates: list[Path],
+    specified: Path | None,
+    guard: PathGuard,
+) -> Path | None:
+    """Mirror ``ReferenceLibrary._default_fasta()`` within bounded preflight rules."""
+    for folder in genome_dirs:
+        for file_name in REF_GENOME_FILENAMES.values():
+            potential = folder / file_name
+            if guard.allows(potential) and potential.is_file():
+                return potential
+    chosen = select_reference_fasta(
+        [str(candidate) for candidate in candidates],
+        str(specified) if specified is not None else None,
+    )
+    return Path(chosen) if chosen else None
+
+
+def _reresolve_for_known_signature(
+    selected: Path,
+    known: dict[str, int],
+    dictionary: list[dict[str, str]],
+    lengths: dict[str, int],
+    genome_dirs: list[Path],
+    guard: PathGuard,
+) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
+    """Mirror ``ReferenceLibrary._reresolve_fasta_for_build()`` for known signatures."""
+    model = REFERENCE_MODELS.get(sequence_signature(lengths))
+    target = canonical_build(model[0]) if model else None
+    if not target:
+        return selected, known, dictionary
+    path_build = build_from_chr1_length(known) or build_from_path(selected.name)
+    if not path_build or path_build == target:
+        return selected, known, dictionary
+    for folder in genome_dirs:
+        for key, file_name in REF_GENOME_FILENAMES.items():
+            if build_from_path(f"{key} {file_name}") != target:
+                continue
+            potential = folder / file_name
+            if guard.allows(potential) and potential.is_file():
+                return potential, *_reference_metadata(potential, guard)
+    return None, {}, []
+
+
+def cram_source_reference(
+    specified: Path | None,
+    lengths: dict[str, int],
+    sequences: list[dict[str, str]],
+    guard: PathGuard,
+) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
+    """Bounded, execution-equivalent CRAM source FASTA lookup for ``base_args()``.
+
+    Accepts a library FASTA whose contig dictionary is a superset of the CRAM's
+    ``@SQ`` dictionary (e.g. a Y/MT-only CRAM decoded by a full GRCh38 FASTA)
+    when ``base_args()`` -> ``ReferenceLibrary`` selects that FASTA and every
+    input contig matches in length and M5.
+    """
+    expanded = Path(os.path.expanduser(fspath(specified))) if specified else None
+    if expanded is not None:
+        if not guard.allows(expanded):
+            return None, {}, []
+        if expanded.is_file():
+            return expanded, *_reference_metadata(expanded, guard)
+    if not lengths:
+        return None, {}, []
+    library = expanded or Path(resolve_reference_library())
+    genome_dirs = [
+        folder
+        for folder in dict.fromkeys((library, Path(reference_genomes_dir(library))))
+        if guard.allows(folder) and folder.is_dir()
+    ]
+    if not genome_dirs:
+        return None, {}, []
+
+    candidates: list[Path] = []
+    for folder in genome_dirs:
+        try:
+            entries = sorted(islice(folder.iterdir(), 256))
+        except OSError:
+            continue
+        for candidate in entries:
+            if (
+                not is_fasta_path(candidate)
+                or not guard.allows(candidate)
+                or not candidate.is_file()
+            ):
+                continue
+            candidates.append(candidate)
+            known, dictionary = _reference_metadata(candidate, guard)
+            if known == lengths and not reference_incompatible(
+                sequences, lengths, known, dictionary, allow_subset=False
+            ):
+                return candidate, known, dictionary
+
+    selected = _default_library_fasta(genome_dirs, candidates, expanded, guard)
+    if selected is None:
+        return None, {}, []
+    known, dictionary = _reference_metadata(selected, guard)
+    selected, known, dictionary = _reresolve_for_known_signature(
+        selected, known, dictionary, lengths, genome_dirs, guard
+    )
+    if selected is None or not known:
+        return None, {}, []
+    if reference_incompatible(
+        sequences, lengths, known, dictionary, allow_subset=False
+    ):
+        return None, {}, []
+    return selected, known, dictionary
+
+
 def _reference_metadata(
     reference: Path, guard: PathGuard
 ) -> tuple[dict[str, int], list[dict[str, str]]]:
-    fai = Path(f"{reference}.fai")
     dictionary = Path(reference_dict_path(reference))
     sequences = []
     if _inspectable(dictionary, guard):
@@ -109,7 +235,7 @@ def _reference_metadata(
                 sequences = header_sequences(stream.read(_MAX_REFERENCE_METADATA))
         except (OSError, UnicodeError):
             pass
-    lengths = read_fai_lengths(reference) if _inspectable(fai, guard) else {}
+    lengths = read_bounded_fai_lengths(reference, guard)
     return lengths or {
         row["SN"]: int(row["LN"])
         for row in sequences

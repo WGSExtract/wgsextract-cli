@@ -54,6 +54,7 @@ from .operations import PathGuard
 from .preflight_analysis_data import Asset, missing_analysis_data
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
+    cram_source_reference,
     local_reference,
     reference_incompatible,
 )
@@ -714,14 +715,22 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt-haplogroup" and alignment
     reference_subset = required and not alignment
-    reference, reference_lengths, dictionary = local_reference(
-        specified,
-        path,
-        lengths,
-        sequences,
-        guard,
-        allow_subset=reference_subset,
-    )
+    if name == "extract/y-mt-extract" and kind == "cram":
+        reference, reference_lengths, dictionary = cram_source_reference(
+            specified,
+            lengths,
+            sequences,
+            guard,
+        )
+    else:
+        reference, reference_lengths, dictionary = local_reference(
+            specified,
+            path,
+            lengths,
+            sequences,
+            guard,
+            allow_subset=reference_subset,
+        )
     if reference is None:
         if (
             required
