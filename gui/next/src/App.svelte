@@ -333,14 +333,14 @@
   }
 
   const openViewer: OpenViewer = (entry, opener) => {
-    if (!installed || remote || viewerEntry) return;
+    if (!installed || remote || viewerEntry) return false;
     viewerScroll = main.scrollTop;
-    viewerOpener = opener;
-    viewerEntry = entry;
+    [viewerOpener, viewerEntry] = [opener, entry];
     void tick().then(() => {
       main.scrollTop = 0;
       viewerBack?.focus({ preventScroll: true });
     });
+    return true;
   };
 
   async function returnFromViewer() {

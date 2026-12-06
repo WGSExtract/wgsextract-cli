@@ -253,17 +253,17 @@ test(
   }
 );
 
-function remoteSessionFixture() {
+function remoteSessionFixture(id = "remote-session-1") {
   return {
-    id: "remote-session-1",
+    id,
     locus: "chr20:1000-2000",
     files: {
       reference: {
         id: "remote",
         name: "hs38.fa.gz",
-        fastaURL: "/viewer-remote-data/remote-session-1/ref",
-        indexURL: "/viewer-remote-data/remote-session-1/fai",
-        compressedIndexURL: "/viewer-remote-data/remote-session-1/gzi",
+        fastaURL: `/viewer-remote-data/${id}/ref`,
+        indexURL: `/viewer-remote-data/${id}/fai`,
+        compressedIndexURL: `/viewer-remote-data/${id}/gzi`,
         headers: { "x-gfc-viewer-token": "file-only-grant" },
         wholeGenomeView: false,
       },
@@ -273,8 +273,8 @@ function remoteSessionFixture() {
           format: "cram",
           type: "alignment",
           indexed: true,
-          url: "/viewer-remote-data/remote-session-1/track",
-          indexURL: "/viewer-remote-data/remote-session-1/index",
+          url: `/viewer-remote-data/${id}/track`,
+          indexURL: `/viewer-remote-data/${id}/index`,
           headers: { "x-gfc-viewer-token": "file-only-grant" },
         },
       ],
@@ -593,6 +593,274 @@ test(
     await page.getByText("No remote server configured. Remote viewing is off.").waitFor();
     assert.equal(forgetCalls, 1);
     assert.equal(await pathInput.count(), 0);
+    assert.deepEqual(outside, []);
+  }
+);
+
+async function openRemoteFixturePage(t, { track, onOpen, onClose }) {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const outside = [];
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-host";
+  });
+  await page.route(
+    (target) => target.origin !== new URL(url).origin,
+    (route) => {
+      outside.push(route.request().url());
+      return route.abort();
+    }
+  );
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        remote: false,
+        ui: "next",
+        network: { mode: "full", consent: "accepted", allowUpdateChecks: false, detectedCost: "unconstrained" },
+      },
+    })
+  );
+  await page.route(/\/v1\/library\?/, (route) =>
+    route.fulfill({ json: { version: "fixture", people: [], unassigned: track ? [track] : [] } })
+  );
+  await page.route("**/api/manifest", (route) =>
+    route.fulfill({ json: { labels: { viewerStrings: { open: "Open local files" } } } })
+  );
+  await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "trackMissing" } }));
+  await page.route("**/viewer/context", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><body><p id="ready">iframe</p><script>
+        window.addEventListener("message", (event) => {
+          if (event.data && event.data.type === "genomeViewerLabels") {
+            document.getElementById("ready").textContent = event.data.session.id;
+          }
+        });
+        window.parent.postMessage({ type: "genomeViewerReady" }, location.origin);
+      </script></body></html>`,
+    })
+  );
+  await page.route("**/api/viewer/close", (route) => {
+    onClose(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/viewer/remote/*", (route) => {
+    const action = route.request().url().split("/").at(-1);
+    if (action === "status") {
+      return route.fulfill({ json: { id: "conn-https", destination: "https://genomes.example/v1" } });
+    }
+    if (action === "open") return onOpen(route);
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`${url}/next/#viewer`);
+  return { page, outside };
+}
+
+async function fillRemoteForm(page) {
+  await page.getByText("View files on a remote server", { exact: true }).click();
+  await page.getByText("Destination: https://genomes.example/v1", { exact: true }).waitFor();
+  await page.locator('[name="remote-path"]').fill("/srv/sample.cram");
+  await page.locator('[name="remote-index"]').fill("/srv/sample.cram.crai");
+  await page.locator('[name="remote-reference"]').fill("/srv/hs38.fa.gz");
+  await page.locator('[name="remote-locus"]').fill("chr20:1000-2000");
+  await page.locator('[name="remote-consent"]').check();
+}
+
+test(
+  "#2196: pending remote open disables competing viewer controls and revokes a rejected remote session",
+  { timeout: 45_000 },
+  async (t) => {
+    const closeCalls = [];
+    let releaseOpen;
+    let notifyOpenStarted;
+    let notifySessionClosed;
+    const openStarted = new Promise((resolve) => {
+      notifyOpenStarted = resolve;
+    });
+    const sessionClosed = new Promise((resolve) => {
+      notifySessionClosed = resolve;
+    });
+    const track = {
+      id: "d".repeat(64),
+      name: "reads.bam",
+      kind: "BAM",
+      location: "/allowed/reads.bam",
+      size_bytes: 200,
+      status: "ready",
+    };
+    const { page, outside } = await openRemoteFixturePage(t, {
+      track,
+      onOpen: async (route) => {
+        notifyOpenStarted();
+        await new Promise((resolve) => {
+          releaseOpen = resolve;
+        });
+        await route.fulfill({ json: remoteSessionFixture("remote-rejected-1") });
+      },
+      onClose: (payload) => {
+        closeCalls.push(payload);
+        if (payload?.id === "remote-rejected-1") notifySessionClosed();
+      },
+    });
+
+    await page.getByText("Choose files manually", { exact: true }).click();
+    const manualSubmit = page.locator("details.manual-files").getByRole("button", { name: "Open local files" });
+    const trackButton = page.getByRole("button", { name: "Open reads.bam in genome viewer" });
+    await manualSubmit.waitFor();
+    assert.equal(await manualSubmit.isDisabled(), false);
+    assert.equal(await trackButton.isDisabled(), false);
+
+    await fillRemoteForm(page);
+    await page.getByRole("button", { name: "Connect and view remote file", exact: true }).click();
+    await openStarted;
+    await page.getByText("Checking the remote files and opening the viewer…").waitFor();
+
+    // Competing viewer launch controls on #viewer must be disabled while remote open is pending.
+    assert.equal(await trackButton.isDisabled(), true);
+    assert.equal(await manualSubmit.isDisabled(), true);
+
+    // Defense in depth: if another viewer opens before the remote request resolves,
+    // App.svelte rejects the second open and RemoteViewer revokes the dropped remote session.
+    await trackButton.evaluate((element) => {
+      element.disabled = false;
+      element.click();
+    });
+    await page
+      .getByRole("alert")
+      .getByText(/was moved/)
+      .waitFor();
+    releaseOpen();
+    await sessionClosed;
+
+    assert.deepEqual(closeCalls, [{ id: "remote-rejected-1" }]);
+    assert.equal(await page.locator('iframe[src="/viewer/context"]').count(), 0);
+
+    await page.getByRole("button", { name: "Back to genome viewer", exact: true }).click();
+    await trackButton.waitFor();
+    assert.equal(await trackButton.isDisabled(), false);
+    assert.equal(await manualSubmit.isDisabled(), false);
+    assert.deepEqual(outside, []);
+  }
+);
+
+test(
+  "#2196: persisted pageshow after pagehide resets remote viewer state, clears consent and ignores stale callbacks",
+  { timeout: 45_000 },
+  async (t) => {
+    const closeCalls = [];
+    const openCalls = [];
+    let staleRequestID = "";
+    let notifyOwnerClosed;
+    let notifyStaleClosed;
+    const ownerClosed = new Promise((resolve) => {
+      notifyOwnerClosed = resolve;
+    });
+    const staleClosed = new Promise((resolve) => {
+      notifyStaleClosed = resolve;
+    });
+    const track = {
+      id: "e".repeat(64),
+      name: "reads.bam",
+      kind: "BAM",
+      location: "/allowed/reads.bam",
+      size_bytes: 200,
+      status: "ready",
+    };
+    const { page, outside } = await openRemoteFixturePage(t, {
+      track,
+      onOpen: (route) => {
+        openCalls.push(route.request().postDataJSON());
+        return route.fulfill({ json: remoteSessionFixture("remote-fresh-2") });
+      },
+      onClose: (payload) => {
+        closeCalls.push(payload);
+        if (staleRequestID && payload?.id === staleRequestID) notifyOwnerClosed();
+        if (payload?.id === "remote-stale-1") notifyStaleClosed();
+      },
+    });
+
+    const trackButton = page.getByRole("button", { name: "Open reads.bam in genome viewer" });
+    const consentBox = page.locator('[name="remote-consent"]');
+    const connectButton = page.getByRole("button", { name: "Connect and view remote file", exact: true });
+    await fillRemoteForm(page);
+
+    // Intercept the first /api/viewer/remote/open fetch in-page so we can settle it
+    // AFTER a persisted pagehide -> pageshow cycle to prove stale callbacks are ignored and revoked.
+    await page.evaluate((staleSession) => {
+      const originalFetch = globalThis.fetch.bind(globalThis);
+      let intercepted = false;
+      globalThis.__wgseStaleOpen = { started: false, requestID: "", resolve: () => {} };
+      globalThis.fetch = (input, init) => {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!intercepted && target.includes("/api/viewer/remote/open")) {
+          intercepted = true;
+          const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+          globalThis.__wgseStaleOpen.started = true;
+          globalThis.__wgseStaleOpen.requestID = body.requestID ?? "";
+          return new Promise((resolve) => {
+            globalThis.__wgseStaleOpen.resolve = () =>
+              resolve(
+                new globalThis.Response(JSON.stringify(staleSession), {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                })
+              );
+          });
+        }
+        return originalFetch(input, init);
+      };
+    }, remoteSessionFixture("remote-stale-1"));
+
+    await connectButton.click();
+    await page.waitForFunction(() => globalThis.__wgseStaleOpen?.started === true);
+    await page.getByText("Checking the remote files and opening the viewer…").waitFor();
+    assert.equal(await connectButton.isDisabled(), true);
+    assert.equal(await trackButton.isDisabled(), true);
+
+    staleRequestID = await page.evaluate(() => globalThis.__wgseStaleOpen.requestID);
+    assert.ok(staleRequestID);
+
+    // Simulate bfcache hide and restore.
+    await page.evaluate(() => {
+      globalThis.dispatchEvent(new globalThis.PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    await ownerClosed;
+    await page.evaluate(() => {
+      globalThis.dispatchEvent(new globalThis.PageTransitionEvent("pageshow", { persisted: true }));
+    });
+
+    // Persisted pageshow must re-enable controls, clear connecting/consent, and restore active lifecycle.
+    assert.equal(await connectButton.isDisabled(), false);
+    assert.equal(await trackButton.isDisabled(), false);
+    assert.equal(await consentBox.isChecked(), false);
+    assert.equal(await page.getByText("Checking the remote files and opening the viewer…").count(), 0);
+
+    // Settle the pre-pagehide request after restore: it must not open the viewer and must revoke its session.
+    await page.evaluate(() => globalThis.__wgseStaleOpen.resolve());
+    await staleClosed;
+    assert.equal(await page.locator('iframe[src="/viewer/context"]').count(), 0);
+    assert.equal(
+      closeCalls.some((call) => call?.id === staleRequestID),
+      true
+    );
+    assert.equal(
+      closeCalls.some((call) => call?.id === "remote-stale-1"),
+      true
+    );
+
+    // Fresh submission after bfcache restore must require fresh consent and then succeed.
+    await connectButton.click();
+    assert.deepEqual(openCalls, []);
+
+    await consentBox.check();
+    await connectButton.click();
+    await page
+      .frameLocator('iframe[src="/viewer/context"]')
+      .locator("#ready")
+      .filter({ hasText: "remote-fresh-2" })
+      .waitFor();
+    assert.equal(openCalls.length, 1);
     assert.deepEqual(outside, []);
   }
 );

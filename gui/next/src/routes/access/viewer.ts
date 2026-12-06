@@ -24,7 +24,7 @@ export type ViewerEntry = (
   build?: ViewerBuild;
   backLabel?: string;
 };
-export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => void;
+export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => boolean;
 export type ViewerResult = ViewerPresentation | { problem: string };
 export type ViewerLabels = {
   locale: string;

@@ -17,7 +17,7 @@
   } from "./remote-viewer.ts";
   import { viewerPost, type OpenViewer } from "./viewer.ts";
 
-  let { open }: { open: OpenViewer } = $props();
+  let { open, connecting = $bindable(false) }: { open: OpenViewer; connecting?: boolean } = $props();
   const t = accessText.viewer.remote;
   const locationInfo = desktopLocation();
   const network = $derived(locationInfo.network?.());
@@ -25,7 +25,6 @@
 
   let connection = $state<RemoteViewerStatus>({});
   let busy = $state(false);
-  let connecting = $state(false);
   let error = $state("");
   let errorNetworkBlocked = $state(false);
   let remotePath = $state("");
@@ -37,6 +36,7 @@
   let submitButton = $state<HTMLButtonElement>();
 
   let mounted = true;
+  let generation = 0;
   let pending: { id?: string; controller: AbortController } | undefined;
 
   const plaintext = $derived(isPlaintextHttpDestination(connection.destination));
@@ -55,23 +55,33 @@
     confirmed = false;
   }
 
-  async function runAction(action: (signal: AbortSignal, requestID: string) => Promise<void>, trackOwner = false) {
+  async function runAction(
+    action: (signal: AbortSignal, requestID: string, isCurrent: () => boolean) => Promise<void>,
+    options?: { trackOwner?: boolean; opening?: boolean }
+  ) {
     if (busy || !mounted) return;
+    const runGeneration = ++generation;
+    const isCurrent = () => mounted && generation === runGeneration;
     busy = true;
+    connecting = Boolean(options?.opening);
     error = "";
     errorNetworkBlocked = false;
     const controller = new AbortController();
     const requestID = crypto.randomUUID();
-    pending = { id: trackOwner ? requestID : undefined, controller };
+    pending = { id: options?.trackOwner ? requestID : undefined, controller };
     try {
-      await action(controller.signal, requestID);
+      await action(controller.signal, requestID, isCurrent);
     } catch (cause) {
-      if (!(cause instanceof DOMException && cause.name === "AbortError") && mounted) {
+      if (
+        !controller.signal.aborted &&
+        !(cause instanceof DOMException && cause.name === "AbortError") &&
+        isCurrent()
+      ) {
         error = remoteViewerProblemMessage(cause instanceof ViewerFileError ? cause.code : "remoteUnavailable");
       }
     } finally {
       if (pending?.controller === controller) pending = undefined;
-      if (mounted) {
+      if (isCurrent()) {
         busy = false;
         connecting = false;
       }
@@ -80,9 +90,9 @@
 
   function handleToggle(event: ToggleEvent & { currentTarget: HTMLDetailsElement }) {
     if (!event.currentTarget.open) return;
-    void runAction(async (signal) => {
+    void runAction(async (signal, _requestID, isCurrent) => {
       const result = await remoteViewerStatus(signal);
-      if (!mounted) return;
+      if (!isCurrent()) return;
       if ("problem" in result) {
         error = remoteViewerProblemMessage(result.problem);
         return;
@@ -92,21 +102,24 @@
   }
 
   function importConfig() {
-    void runAction(async (signal, requestID) => {
-      const result = await remoteViewerImport(requestID, t.chooseConfig, signal);
-      if (!mounted) return;
-      if ("problem" in result) {
-        error = remoteViewerProblemMessage(result.problem);
-        return;
-      }
-      applyConnection(result);
-    }, true);
+    void runAction(
+      async (signal, requestID, isCurrent) => {
+        const result = await remoteViewerImport(requestID, t.chooseConfig, signal);
+        if (!isCurrent()) return;
+        if ("problem" in result) {
+          error = remoteViewerProblemMessage(result.problem);
+          return;
+        }
+        applyConnection(result);
+      },
+      { trackOwner: true }
+    );
   }
 
   function forgetConfig() {
-    void runAction(async (signal) => {
+    void runAction(async (signal, _requestID, isCurrent) => {
       const result = await remoteViewerForget(signal);
-      if (!mounted) return;
+      if (!isCurrent()) return;
       if ("problem" in result) {
         error = remoteViewerProblemMessage(result.problem);
         return;
@@ -121,7 +134,7 @@
 
   function submitRemote(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || networkBlocked || !connection.id || !connection.destination) return;
+    if (busy || !mounted || networkBlocked || !connection.id || !connection.destination) return;
     if (!form?.reportValidity()) return;
     if (!confirmed) {
       error = t.consentRequired;
@@ -141,37 +154,60 @@
     const path = remotePath;
     const index = remoteIndex;
     const reference = remoteReference;
-    connecting = true;
-    void runAction(async (signal, requestID) => {
-      const result = await remoteViewerOpen(
-        { requestID, id: connectionId, path, index, reference, locus, confirmed: true },
-        signal
-      );
-      if (!mounted) {
-        if ("files" in result && result.id) void viewerPost("close", { id: result.id }, true).catch(() => {});
-        return;
-      }
-      if ("problem" in result) {
-        error = remoteViewerProblemMessage(result.problem);
-        errorNetworkBlocked = Boolean(result.networkBlocked);
-        return;
-      }
-      if ("cancelled" in result) return;
-      confirmed = false;
-      open({ source: "remote", name: remoteTrackName(path), destination, presentation: result }, opener);
-    }, true);
+    void runAction(
+      async (signal, requestID, isCurrent) => {
+        const result = await remoteViewerOpen(
+          { requestID, id: connectionId, path, index, reference, locus, confirmed: true },
+          signal
+        );
+        if (!isCurrent()) {
+          if ("files" in result && result.id) void viewerPost("close", { id: result.id }, !mounted).catch(() => {});
+          return;
+        }
+        if ("problem" in result) {
+          error = remoteViewerProblemMessage(result.problem);
+          errorNetworkBlocked = Boolean(result.networkBlocked);
+          return;
+        }
+        if ("cancelled" in result) return;
+        confirmed = false;
+        if (
+          !open({ source: "remote", name: remoteTrackName(path), destination, presentation: result }, opener) &&
+          result.id
+        ) {
+          void viewerPost("close", { id: result.id }).catch(() => {});
+        }
+      },
+      { trackOwner: true, opening: true }
+    );
   }
 
   onMount(() => {
     const onPageHide = () => {
       mounted = false;
+      generation += 1;
       cancelPending(true);
     };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      mounted = true;
+      generation += 1;
+      cancelPending(false);
+      busy = false;
+      connecting = false;
+      error = "";
+      errorNetworkBlocked = false;
+      confirmed = false;
+    };
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       mounted = false;
+      generation += 1;
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       cancelPending(true);
+      connecting = false;
     };
   });
 </script>

@@ -21,6 +21,8 @@
   } = $props();
   const { viewer, phone } = accessText;
   const { remote } = desktopLocation();
+  let remoteOpening = $state(false);
+  const launchDisabled = $derived(remoteOpening && !remote());
   const tracks = $derived(
     [
       ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
@@ -39,9 +41,9 @@
     </header>
     <p>{open ? viewer.data : remote() ? message("next.access.viewer.onDesktop") : viewer.demo}</p>
     {#if open}
-      <ManualViewer {open} />
+      <ManualViewer {open} disabled={launchDisabled} />
       {#if !remote()}
-        <RemoteViewer {open} />
+        <RemoteViewer {open} bind:connecting={remoteOpening} />
       {/if}
       <section aria-labelledby="viewer-tracks">
         <h2 id="viewer-tracks">{viewer.tracks}</h2>
@@ -52,6 +54,7 @@
                 <button
                   type="button"
                   class="track-choice"
+                  disabled={launchDisabled}
                   aria-label={viewer.viewFile(file.name)}
                   onclick={(event) => open?.(libraryViewerEntry(file, person), event.currentTarget)}
                 >
@@ -153,8 +156,12 @@
     align-self: center;
     flex: none;
   }
-  .track-choice:hover {
+  .track-choice:hover:not(:disabled) {
     background: var(--c-surface-2);
+  }
+  .track-choice:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .track-choice:focus-visible {
     outline-offset: -2px;
