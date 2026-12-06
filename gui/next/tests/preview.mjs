@@ -19,9 +19,12 @@ function stop(child, signal = "SIGTERM") {
   }
 }
 
-process.on("exit", () => {
+function stopLivePreviewsOnExit() {
   for (const child of live) stop(child, "SIGKILL");
-});
+}
+
+// Prepend so child dev.mjs processes are killed before vite-cache.mjs removes run dirs on exit.
+process.prependListener("exit", stopLivePreviewsOnExit);
 
 async function freePort() {
   const socket = createServer();

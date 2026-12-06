@@ -21,14 +21,18 @@ const SEED_VERSION = "v2";
 export const SEED_READY_FILE = ".ready";
 const STALE_RUN_AGE_MS = 60_000;
 const STALE_SEED_AGE_MS = 300_000;
-const STALE_UNOWNED_STAGING_AGE_MS = 24 * 60 * 60 * 1000;
+const STALE_UNOWNED_AGE_MS = 24 * 60 * 60 * 1000;
+const PUBLISH_BUSY_BUDGET_MS = 5_000;
+const PUBLISH_INITIAL_DELAY_MS = 50;
+const PUBLISH_MAX_DELAY_MS = 500;
+const MAX_BROKEN_SEED_HEALS = 3;
 
 const activeRunDirs = new Map();
 const activeStagingDirs = new Map();
 let runSeq = 0;
 let pruned = false;
 
-process.on("exit", () => {
+function cleanupActiveCachesOnExit() {
   for (const [dir, token] of activeRunDirs) {
     removeOwnedDir(dir, token);
   }
@@ -37,7 +41,9 @@ process.on("exit", () => {
     removeOwnedDir(dir, token);
   }
   activeStagingDirs.clear();
-});
+}
+
+process.on("exit", cleanupActiveCachesOnExit);
 
 function sha256(text) {
   return createHash("sha256").update(text).digest("hex");
@@ -49,6 +55,26 @@ function readOptional(filePath) {
   } catch {
     return "";
   }
+}
+
+function readPatchesStamp(patchesDir) {
+  let names;
+  try {
+    names = readdirSync(patchesDir).sort();
+  } catch {
+    return [];
+  }
+  const entries = [];
+  for (const name of names) {
+    if (!name.endsWith(".patch")) continue;
+    try {
+      const stats = statSync(path.join(patchesDir, name));
+      if (stats.isFile()) entries.push([name, stats.mtimeMs]);
+    } catch {
+      // Ignore files removed concurrently.
+    }
+  }
+  return entries;
 }
 
 export function rootCacheTag(root) {
@@ -63,6 +89,8 @@ export function cacheSeedPath(root) {
       version: SEED_VERSION,
       root: resolvedRoot,
       lockfile: readOptional(path.join(resolvedRoot, "package-lock.json")),
+      installedLockfile: readOptional(path.join(resolvedRoot, "node_modules", ".package-lock.json")),
+      patches: readPatchesStamp(path.join(resolvedRoot, "patches")),
       viteConfig: readOptional(path.join(resolvedRoot, "vite.config.js")),
       svelteConfig: readOptional(path.join(resolvedRoot, "svelte.config.js")),
     })
@@ -71,20 +99,39 @@ export function cacheSeedPath(root) {
 }
 
 export function hasSeedArtifacts(dir) {
-  return existsSync(path.join(dir, "deps", "_metadata.json")) && existsSync(path.join(dir, "_svelte_metadata.json"));
+  const metadataPath = path.join(dir, "deps", "_metadata.json");
+  if (!existsSync(metadataPath) || !existsSync(path.join(dir, "_svelte_metadata.json"))) {
+    return false;
+  }
+  let metadata;
+  try {
+    metadata = JSON.parse(readFileSync(metadataPath, "utf8"));
+  } catch {
+    return false;
+  }
+  if (!metadata || typeof metadata !== "object") return false;
+  for (const section of [metadata.optimized, metadata.discovered, metadata.chunks]) {
+    if (!section || typeof section !== "object") continue;
+    for (const entry of Object.values(section)) {
+      if (typeof entry?.file === "string" && !existsSync(path.join(dir, "deps", entry.file))) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function isSeedReady(dir) {
   return existsSync(path.join(dir, SEED_READY_FILE)) && hasSeedArtifacts(dir);
 }
 
-function isWindowsBusy(error) {
-  return process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(error?.code ?? "");
+function isWindowsBusy(error, platform = process.platform) {
+  return platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(error?.code ?? "");
 }
 
-function isPublishRaceError(error) {
+function isPublishRaceError(error, platform = process.platform) {
   const code = error?.code ?? "";
-  return code === "EEXIST" || code === "ENOTEMPTY" || isWindowsBusy(error);
+  return code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR" || isWindowsBusy(error, platform);
 }
 
 function createOwnerRecord() {
@@ -180,16 +227,73 @@ async function runWarmCache(root, stagingDir, signal) {
   }
 }
 
-async function publishStagingSeed(stagingDir, seedDir) {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (isSeedReady(seedDir)) return;
+function moveBrokenSeedAside(seedDir, { rename = renameSync, isReady = isSeedReady } = {}) {
+  if (!existsSync(seedDir) || isReady(seedDir)) return false;
+  const quarantineDir = `${seedDir}.tmp-${process.pid}-${randomBytes(6).toString("hex")}-broken`;
+  try {
+    rename(seedDir, quarantineDir);
+  } catch (error) {
+    if (error?.code === "ENOENT") return true;
+    throw error;
+  }
+  // If another process published a valid seed just before our rename, put it back.
+  if (isReady(quarantineDir)) {
     try {
-      renameSync(stagingDir, seedDir);
-      return;
+      rename(quarantineDir, seedDir);
+    } catch {
+      tryRemoveEntry(quarantineDir);
+    }
+    return false;
+  }
+  tryRemoveEntry(quarantineDir);
+  return true;
+}
+
+function publishOrHealOnce(stagingDir, seedDir, { rename, isReady, platform, canHeal }) {
+  if (isReady(seedDir)) return "done";
+  if (canHeal && existsSync(seedDir)) {
+    moveBrokenSeedAside(seedDir, { rename, isReady });
+    return isReady(seedDir) ? "done" : "healed";
+  }
+  try {
+    rename(stagingDir, seedDir);
+    return "done";
+  } catch (error) {
+    if (isPublishRaceError(error, platform) && isReady(seedDir)) return "done";
+    if (canHeal && isPublishRaceError(error, platform) && existsSync(seedDir)) return "retry-heal";
+    throw error;
+  }
+}
+
+export async function publishStagingSeed(
+  stagingDir,
+  seedDir,
+  {
+    rename = renameSync,
+    wait = sleep,
+    isReady = isSeedReady,
+    platform = process.platform,
+    budgetMs = PUBLISH_BUSY_BUDGET_MS,
+    initialDelayMs = PUBLISH_INITIAL_DELAY_MS,
+    maxDelayMs = PUBLISH_MAX_DELAY_MS,
+    signal,
+  } = {}
+) {
+  const deadline = Date.now() + budgetMs;
+  let delayMs = initialDelayMs;
+  let healAttempts = 0;
+
+  while (true) {
+    if (signal?.aborted) throw new Error("Preview cache publish aborted");
+    const canHeal = healAttempts < MAX_BROKEN_SEED_HEALS;
+    try {
+      const status = publishOrHealOnce(stagingDir, seedDir, { rename, isReady, platform, canHeal });
+      if (status === "done") return;
+      if (status === "healed") healAttempts++;
     } catch (error) {
-      if (isPublishRaceError(error) && isSeedReady(seedDir)) return;
-      if (attempt === 4 || !isWindowsBusy(error)) throw error;
-      await sleep(50);
+      if (!isWindowsBusy(error, platform) || Date.now() >= deadline) throw error;
+      await wait(Math.min(delayMs, Math.max(0, deadline - Date.now())));
+      delayMs = Math.min(delayMs * 2, maxDelayMs);
     }
   }
 }
@@ -213,7 +317,7 @@ function isProvablyDeadRunDir(dir, now, staleAgeMs) {
   if (!stats.isDirectory()) return false;
   if (now - stats.mtimeMs <= staleAgeMs) return false;
   const owner = readDirOwner(dir);
-  if (!owner) return false;
+  if (!owner) return now - stats.mtimeMs > STALE_UNOWNED_AGE_MS;
   if (!isSameHostOwner(owner)) return false;
   if (owner.pid === process.pid) return false;
   if (owner.startedAt !== null && now - owner.startedAt <= staleAgeMs) return false;
@@ -235,7 +339,7 @@ function isPrunableStagingDir(dir, now) {
     if (owner.pid === process.pid) return false;
     return !isPidAlive(owner.pid);
   }
-  return now - stats.mtimeMs > STALE_UNOWNED_STAGING_AGE_MS;
+  return now - stats.mtimeMs > STALE_UNOWNED_AGE_MS;
 }
 
 function tryRemoveEntry(fullPath) {
@@ -305,7 +409,7 @@ function removeOwnedDir(dir, expectedToken) {
   }
 }
 
-function cloneSeedToRunDir(seedDir, runDir, runOwner) {
+export function cloneSeedToRunDir(seedDir, runDir, runOwner) {
   const srcDeps = path.join(seedDir, "deps");
   const dstDeps = path.join(runDir, "deps");
   mkdirSync(dstDeps, { recursive: true });
@@ -328,63 +432,79 @@ function cloneSeedToRunDir(seedDir, runDir, runOwner) {
   }
 }
 
+async function ensureSeedReady(resolvedRoot, seedDir, signal, warmSeed) {
+  if (isSeedReady(seedDir)) return;
+  const stagingOwner = createOwnerRecord();
+  const stagingDir = `${seedDir}.tmp-${process.pid}-${stagingOwner.token.slice(0, 12)}`;
+  activeStagingDirs.set(stagingDir, stagingOwner.token);
+  try {
+    mkdirSync(stagingDir, { recursive: true });
+    // Write ownership at creation so concurrent pruners only remove provably dead staging dirs.
+    writeOwnerJsonAtomic(stagingDir, stagingOwner);
+    if (warmSeed) await warmSeed(stagingDir);
+    else await runWarmCache(resolvedRoot, stagingDir, signal);
+    if (signal?.aborted) throw new Error("Preview cache preparation aborted");
+    if (!hasSeedArtifacts(stagingDir)) {
+      throw new Error(`Warmup did not produce Vite cache artifacts in ${stagingDir}`);
+    }
+    writeFileSync(
+      path.join(stagingDir, SEED_READY_FILE),
+      JSON.stringify({ version: SEED_VERSION, pid: process.pid, readyAt: Date.now() }),
+      "utf8"
+    );
+    await publishStagingSeed(stagingDir, seedDir, { signal });
+  } finally {
+    activeStagingDirs.delete(stagingDir);
+    removeOwnedDir(stagingDir, stagingOwner.token);
+  }
+}
+
 /**
  * Prepare an isolated Vite cacheDir for a single preview server (#2156).
  * Warms an immutable content-addressed seed into a unique staging dir and publishes it via atomic rename,
  * then clones the published seed into a per-preview run dir via hardlinks (~2 ms).
  */
-export async function preparePreviewCache(root, signal, { seedDir: customSeedDir, warmSeed } = {}) {
+export async function preparePreviewCache(
+  root,
+  signal,
+  { seedDir: customSeedDir, warmSeed, cloneSeed = cloneSeedToRunDir } = {}
+) {
   if (signal?.aborted) throw new Error("Preview cache preparation aborted");
   const resolvedRoot = path.resolve(root);
-  const seedDir = customSeedDir ? path.resolve(resolvedRoot, customSeedDir) : cacheSeedPath(resolvedRoot);
-  if (!customSeedDir) pruneStaleEntries(resolvedRoot, seedDir);
-
-  if (!isSeedReady(seedDir)) {
-    const stagingOwner = createOwnerRecord();
-    const stagingDir = `${seedDir}.tmp-${process.pid}-${stagingOwner.token.slice(0, 12)}`;
-    activeStagingDirs.set(stagingDir, stagingOwner.token);
-    try {
-      mkdirSync(stagingDir, { recursive: true });
-      // Write ownership at creation so concurrent pruners only remove provably dead staging dirs.
-      writeOwnerJsonAtomic(stagingDir, stagingOwner);
-      if (warmSeed) await warmSeed(stagingDir);
-      else await runWarmCache(resolvedRoot, stagingDir, signal);
-      if (signal?.aborted) throw new Error("Preview cache preparation aborted");
-      if (!hasSeedArtifacts(stagingDir)) {
-        throw new Error(`Warmup did not produce Vite cache artifacts in ${stagingDir}`);
-      }
-      writeFileSync(
-        path.join(stagingDir, SEED_READY_FILE),
-        JSON.stringify({ version: SEED_VERSION, pid: process.pid, readyAt: Date.now() }),
-        "utf8"
-      );
-      await publishStagingSeed(stagingDir, seedDir);
-    } finally {
-      activeStagingDirs.delete(stagingDir);
-      removeOwnedDir(stagingDir, stagingOwner.token);
-    }
-  }
-
   const tag = rootCacheTag(resolvedRoot);
-  const runOwner = createOwnerRecord();
-  const runDir = path.join(
-    resolvedRoot,
-    "node_modules",
-    `.vite-test-run-${tag}-${process.pid}-${++runSeq}-${randomBytes(3).toString("hex")}`
-  );
-  activeRunDirs.set(runDir, runOwner.token);
-  try {
-    cloneSeedToRunDir(seedDir, runDir, runOwner);
-  } catch (error) {
-    activeRunDirs.delete(runDir);
-    removeOwnedDir(runDir, runOwner.token);
-    throw error;
-  }
-  return {
-    dir: runDir,
-    cleanup() {
+  let lastError = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) throw new Error("Preview cache preparation aborted");
+    const seedDir = customSeedDir ? path.resolve(resolvedRoot, customSeedDir) : cacheSeedPath(resolvedRoot);
+    if (!customSeedDir && attempt === 0) pruneStaleEntries(resolvedRoot, seedDir);
+
+    await ensureSeedReady(resolvedRoot, seedDir, signal, warmSeed);
+
+    const runOwner = createOwnerRecord();
+    const runDir = path.join(
+      resolvedRoot,
+      "node_modules",
+      `.vite-test-run-${tag}-${process.pid}-${++runSeq}-${randomBytes(3).toString("hex")}`
+    );
+    activeRunDirs.set(runDir, runOwner.token);
+    try {
+      cloneSeed(seedDir, runDir, runOwner);
+      if (!isSeedReady(seedDir) || !hasSeedArtifacts(runDir)) {
+        throw new Error(`Cloned Vite cache from ${seedDir} into ${runDir} is incomplete`);
+      }
+      return {
+        dir: runDir,
+        cleanup() {
+          activeRunDirs.delete(runDir);
+          removeOwnedDir(runDir, runOwner.token);
+        },
+      };
+    } catch (error) {
       activeRunDirs.delete(runDir);
       removeOwnedDir(runDir, runOwner.token);
-    },
-  };
+      lastError = error;
+    }
+  }
+  throw lastError;
 }

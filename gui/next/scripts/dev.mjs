@@ -97,7 +97,7 @@ if (values["warm-cache"]) {
       cacheDir: targetCacheDir,
       optimizeDeps: { holdUntilCrawlEnd: false },
       plugins: [{ name: "next-preview-api" }],
-      server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+      server: { middlewareMode: true, ws: false, watch: null },
     });
     const optimizer = vite.environments.client.depsOptimizer;
     if (optimizer) {
