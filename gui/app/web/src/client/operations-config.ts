@@ -9,6 +9,7 @@ import {
     createBundleQueue,
     isBundleTokenCurrent,
     persistBundleState,
+    withBundleSwitchReplay,
     type BundleToken,
     type PersistBundleStateOptions,
 } from "./operations-state.js";
@@ -208,19 +209,27 @@ export async function saveConfig(
     if (!isBundleTokenCurrent(bundleToken)) {
         return false;
     }
+    const path = state.configFilePaths[control.id];
+    const values = Object.fromEntries(
+        settings
+            .filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true)
+            .map((setting) => [setting.key, state.configValues[configValueKey(control, setting)] ?? setting.value ?? ""]),
+    );
     try {
-        const values = Object.fromEntries(settings.filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true).map((setting) => [setting.key, state.configValues[configValueKey(control, setting)] ?? setting.value ?? ""]));
-        const result = await api<ConfigSaveResponse>("/api/config/save", {
+        const outcome = await withBundleSwitchReplay(bundleToken, () => api<ConfigSaveResponse>("/api/config/save", {
             method: "POST",
             bundleGeneration: bundleToken.bundleGeneration,
-            body: { controlID: control.id, path: state.configFilePaths[control.id], values },
-        });
-        if (!isBundleTokenCurrent(bundleToken)) {
+            body: { controlID: control.id, path, values },
+        }));
+        if (outcome.status === "discarded") {
             return false;
         }
-        state.configFilePaths[control.id] = result.path;
+        if (outcome.status === "stale") {
+            throw outcome.error;
+        }
+        state.configFilePaths[control.id] = outcome.value.path;
         if (reportSuccess) {
-            appendTerminal("config", formatLabel(state.labels.configSavedFormat, { count: result.keyCount, path: result.path }));
+            appendTerminal("config", formatLabel(state.labels.configSavedFormat, { count: outcome.value.keyCount, path: outcome.value.path }));
         }
         return true;
     }

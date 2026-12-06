@@ -1253,6 +1253,281 @@ test("#2187: apiStream sends x-wgse-bundle-generation from captured token, not l
   assert.equal(seenHeaders[1]["x-wgse-bundle-generation"], undefined);
 });
 
+for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "commit"]) {
+  test(`#2237: saveConfig replays captured values/path/token on 412 when bundle replacement fails and discards on commit (${outcome})`, async (t) => {
+    resetState();
+    state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+    state.bundleRootPath = "/bundle-a";
+    state.sourceRootPath = "/bundle-a";
+    state.bundleGeneration = 0;
+    state.labels = {
+      ...state.labels,
+      configSavedFormat: "Saved %{count} settings to %{path}",
+      configSaveErrorFormat: "Could not save %{label}: %{error}",
+    };
+    const refSetting = { id: "ref", key: "ref_path", kind: "path", value: "" };
+    const settingsControl = {
+      id: "settings",
+      kind: "configEditor",
+      label: "Settings",
+      configFile: { path: "config.toml" },
+      settings: [refSetting],
+    };
+    state.manifest = { pages: [{ id: "settings", sections: [{ controls: [settingsControl] }] }] };
+    state.configFilePaths = { settings: "/bundle-a/config.toml" };
+    state.configValues = { "settings.ref": "/a/ref-edited" };
+
+    const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
+    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+    const firstConfigStarted = Promise.withResolvers();
+    const releaseFirstConfig = Promise.withResolvers();
+    const loadStarted = Promise.withResolvers();
+    const releaseLoad = Promise.withResolvers();
+    let setupContextChanging = false;
+    let serverGeneration = 0;
+    let configSaveAttempts = 0;
+    const seenConfigSaves = [];
+    const committedByBundle = { "/bundle-a": null, "/bundle-b": null };
+    let serverBundle = "/bundle-a";
+
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      const generationHeader = init?.headers?.["x-wgse-bundle-generation"];
+      if (url === "/api/path/pick") {
+        return Response.json({ path: "/bundle-b" });
+      }
+      if (url === "/api/bundle/load") {
+        setupContextChanging = true;
+        loadStarted.resolve();
+        await releaseLoad.promise;
+        if (outcome === "commit") {
+          serverBundle = body.path;
+          serverGeneration += 1;
+          setupContextChanging = false;
+          return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+        }
+        setupContextChanging = false;
+        return Response.json({ error: "Bundle load failed." }, { status: 500 });
+      }
+      assert.equal(url, "/api/config/save");
+      seenConfigSaves.push({ path: body.path, values: body.values, generationHeader });
+      configSaveAttempts += 1;
+      if (configSaveAttempts === 1) {
+        firstConfigStarted.resolve();
+        await releaseFirstConfig.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (setupContextChanging || Number(generationHeader) !== serverGeneration) {
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      committedByBundle[serverBundle] = { path: body.path, values: { ...body.values } };
+      return Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
+    });
+
+    const savePromise = saveConfig(settingsControl, true, [refSetting]);
+    await firstConfigStarted.promise;
+
+    const loadAttempt = loadBundleFromPicker(async () => {
+      state.bundleRootPath = "/bundle-b";
+      state.sourceRootPath = "/bundle-b";
+      state.bundleGeneration = serverGeneration;
+      state.configFilePaths = { settings: "/bundle-b/config.toml" };
+      state.configValues = { "settings.ref": "/b/ref-default" };
+    });
+    await loadStarted.promise;
+
+    // Mutate live state before replay to prove the replay uses the originally captured values and path.
+    if (outcome !== "commit") {
+      state.configValues["settings.ref"] = "/a/later-unsaved-edit";
+      state.configFilePaths.settings = "/bundle-a/other.toml";
+    }
+
+    if (outcome === "fail-before-412-arrives") {
+      releaseLoad.resolve();
+      await loadAttempt;
+      releaseFirstConfig.resolve();
+    } else {
+      releaseFirstConfig.resolve();
+      await new Promise(setImmediate);
+      releaseLoad.resolve();
+      await loadAttempt;
+    }
+
+    const saved = await savePromise;
+    assert.equal(state.bundleStateStale, false, "local bundle switch 412 must not show external stale banner");
+    if (outcome === "commit") {
+      assert.equal(saved, false);
+      assert.equal(seenConfigSaves.length, 1);
+      assert.equal(committedByBundle["/bundle-a"], null);
+      assert.equal(committedByBundle["/bundle-b"], null);
+      assert.equal(state.bundleGeneration, 1);
+      assert.equal(state.bundleRootPath, "/bundle-b");
+      assert.equal(state.configFilePaths.settings, "/bundle-b/config.toml");
+      assert.equal(state.terminalEntries.some((entry) => entry.kind === "error" && /Could not save/.test(entry.title)), false);
+    } else {
+      assert.equal(saved, true);
+      assert.equal(seenConfigSaves.length, 2);
+      assert.deepEqual(seenConfigSaves[1], {
+        path: "/bundle-a/config.toml",
+        values: { ref_path: "/a/ref-edited" },
+        generationHeader: "0",
+      });
+      assert.deepEqual(committedByBundle["/bundle-a"], {
+        path: "/bundle-a/config.toml",
+        values: { ref_path: "/a/ref-edited" },
+      });
+      assert.equal(state.configFilePaths.settings, "/bundle-a/config.toml");
+      assert.match(state.terminalEntries[0]?.body ?? "", /Saved 1 settings to \/bundle-a\/config\.toml/);
+      assert.equal(state.terminalEntries.some((entry) => entry.kind === "error" && /Could not save/.test(entry.title)), false);
+    }
+  });
+}
+
+test("#2237: unexpected stale-generation 412 on precheck, config load, config save, action requests, and readStream flags the reload banner", async (t) => {
+  const { loadConfig, saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  const { checkExistingOutput } = await import("../dist/web/src/client/operations-already-run.js");
+  const { setRender } = await import("../dist/web/src/client/rerender.js");
+
+  const refSetting = { id: "ref", key: "ref_path", kind: "path", value: "" };
+  const settingsControl = {
+    id: "settings",
+    kind: "configEditor",
+    label: "Settings",
+    configFile: { path: "config.toml" },
+    settings: [refSetting],
+  };
+  const actionSpec = { id: "run", title: "Run tool", command: { executable: "tool", arguments: [] } };
+  const actionRef = { pageID: "main", sectionID: "run", actionID: "run" };
+  const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" };
+
+  const scenarios = [
+    {
+      name: "/api/precheck",
+      expectedUrl: "/api/precheck",
+      run: async () => {
+        ensureActionPrecheck("precheck:stale", actionRef, context);
+        await waitUntil(() => !state.loadingActionPrechecks.has("precheck:stale"));
+      },
+    },
+    {
+      name: "/api/config/load",
+      expectedUrl: "/api/config/load",
+      run: () => loadConfig(settingsControl),
+    },
+    {
+      name: "/api/config/save",
+      expectedUrl: "/api/config/save",
+      run: async () => {
+        await assert.rejects(() => saveConfig(settingsControl, false, [refSetting]), /bundleStateStale/);
+      },
+    },
+    {
+      name: "action request (/api/existing-output)",
+      expectedUrl: "/api/existing-output",
+      run: () => checkExistingOutput(context, actionRef),
+    },
+    {
+      name: "readStream (/api/run/stream)",
+      expectedUrl: "/api/run/stream",
+      run: () => runAction(actionSpec, context, actionRef, { skipExistingCheck: true, prerequisitesChecked: true }),
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    resetState();
+    completeBundleInstall();
+    state.bundleRootPath = "/bundle-a";
+    state.bundleGeneration = 0;
+    state.configFilePaths = { settings: "/bundle-a/config.toml" };
+    state.configValues = { "settings.ref": "/a/ref" };
+    state.labels = {
+      ...state.labels,
+      configLoadErrorFormat: "Could not load %{label}: %{error}",
+      configSaveErrorFormat: "Could not save %{label}: %{error}",
+    };
+
+    let renders = 0;
+    setRender(() => { renders += 1; });
+
+    let hits = 0;
+    const mockFetch = t.mock.method(globalThis, "fetch", async (url) => {
+      assert.equal(url, scenario.expectedUrl, `${scenario.name} should hit ${scenario.expectedUrl}`);
+      hits += 1;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    });
+
+    try {
+      await scenario.run();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(hits, 1, `${scenario.name} should make one request without looping`);
+      assert.equal(state.bundleStateStale, true, `${scenario.name} unexpected 412 must set state.bundleStateStale`);
+      assert.ok(renders >= 1, `${scenario.name} unexpected 412 must schedule a render for the reload banner`);
+    } finally {
+      mockFetch.mock.restore();
+      setRender(() => {});
+    }
+  }
+});
+
+test("#2237: 412 during a local bundle switch or non-412 errors on precheck/config load/readStream do not flag state.bundleStateStale", async (t) => {
+  resetState();
+  const { loadConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { beginBundleSwitch, completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  const settingsControl = {
+    id: "settings",
+    kind: "configEditor",
+    label: "Settings",
+    configFile: { path: "config.toml" },
+    settings: [{ id: "ref", key: "ref_path", kind: "path", value: "" }],
+  };
+  const actionSpec = { id: "run", title: "Run tool", command: { executable: "tool", arguments: [] } };
+  const actionRef = { pageID: "main", sectionID: "run", actionID: "run" };
+  const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" };
+
+  completeBundleInstall();
+  state.bundleRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+
+  // 1) 412 arriving after a local switch fails must not show the external reload banner.
+  const precheckStarted = Promise.withResolvers();
+  const releasePrecheck = Promise.withResolvers();
+  const streamStarted = Promise.withResolvers();
+  const releaseStream = Promise.withResolvers();
+  const mockFetch = t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "/api/precheck") {
+      precheckStarted.resolve();
+      await releasePrecheck.promise;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    if (url === "/api/run/stream") {
+      streamStarted.resolve();
+      await releaseStream.promise;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    return Response.json({ error: "Server error" }, { status: 500 });
+  });
+
+  ensureActionPrecheck("precheck:switch", actionRef, context);
+  const streamRun = runAction(actionSpec, context, actionRef, { skipExistingCheck: true, prerequisitesChecked: true });
+  await Promise.all([precheckStarted.promise, streamStarted.promise]);
+
+  const guard = beginBundleSwitch();
+  guard.finish(false);
+
+  releasePrecheck.resolve();
+  releaseStream.resolve();
+  await waitUntil(() => !state.loadingActionPrechecks.has("precheck:switch"));
+  await streamRun;
+  assert.equal(state.bundleStateStale, false, "412 caused by a local failed switch must not flag stale banner");
+
+  // 2) Ordinary HTTP 500 errors must not flag state.bundleStateStale.
+  await loadConfig(settingsControl);
+  assert.equal(state.bundleStateStale, false, "non-412 error must not flag stale banner");
+  mockFetch.mock.restore();
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };
