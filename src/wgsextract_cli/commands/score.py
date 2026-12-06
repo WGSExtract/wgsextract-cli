@@ -144,12 +144,15 @@ def selected_pgs_ids(params: ScorePgsParams, *, strict: bool = True) -> tuple[st
     )
 
 
-def needs_calibration_reference(params: ScorePgsParams) -> bool:
+def needs_calibration_reference(
+    params: ScorePgsParams, *, will_refresh: bool = False
+) -> bool:
     """Whether ``score pgs`` will load the HGDP+1KG calibration and ancestry references.
 
     Matches ``_calibration()``: calibration requires ``pgs_reference.BUILD`` and a
-    scoring file whose SHA-256 appears in ``pgs_reference.SCORES`` (or an
-    uninstalled Catalog score whose ID is in ``pgs_reference.CALIBRATED_IDS``).
+    scoring file whose SHA-256 appears in ``pgs_reference.SCORES`` (or a Catalog
+    score whose ID is in ``pgs_reference.CALIBRATED_IDS`` when weights are absent
+    or will be refreshed by an approved download run).
     """
     if params.build != pgs_reference.BUILD:
         return False
@@ -173,6 +176,8 @@ def needs_calibration_reference(params: ScorePgsParams) -> bool:
         return False
     folder = (params.outdir or params.input.parent) / "pgs_catalog"
     for pgs_id in ids:
+        if will_refresh and pgs_id in pgs_reference.CALIBRATED_IDS:
+            return True
         scoring_path = folder / f"{pgs_id}_{params.build}.txt.gz"
         try:
             if read_scope.may_follow(scoring_path) and scoring_path.is_file():

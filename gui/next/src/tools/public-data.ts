@@ -1,6 +1,6 @@
-import type { JobsApi } from "../jobs/api.ts";
+import { JobRequestError, type JobsApi } from "../jobs/api.ts";
 import type { DownloadSelection } from "../references/api.ts";
-import type { Diagnostic, PublicDownloadTarget } from "./api.ts";
+import { ApiError, lookupJob, type Diagnostic, type PublicDownloadTarget } from "./api.ts";
 import type { Params } from "./schema.ts";
 
 const missingCodes = new Set(["analysis_data_missing", "public_data_missing"]);
@@ -53,6 +53,34 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+export type PendingDownloadCheck =
+  { kind: "found"; job: { id: string; status: string } } | { kind: "missing" } | { kind: "uncertain" };
+
+export function isTerminalDownloadStatus(status: string): boolean {
+  return terminalStatuses.has(status);
+}
+
+export async function checkPendingDownload(
+  id: string,
+  signal: AbortSignal,
+  api?: JobsApi
+): Promise<PendingDownloadCheck> {
+  try {
+    const job = api ? await api.get(id, signal) : await lookupJob(id, signal);
+    return job.id === id ? { kind: "found", job } : { kind: "uncertain" };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (
+      (error instanceof JobRequestError || error instanceof ApiError) &&
+      error.status === 404 &&
+      error.code === "unknown_job"
+    ) {
+      return { kind: "missing" };
+    }
+    return { kind: "uncertain" };
+  }
 }
 
 export async function waitForDownload(

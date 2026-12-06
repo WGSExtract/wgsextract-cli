@@ -23,6 +23,7 @@
     disabled = false,
     onStarted,
     onDownloaded,
+    onPendingChange,
   }: {
     plan?: Estimate;
     hardware?: Capabilities;
@@ -34,6 +35,7 @@
     disabled?: boolean;
     onStarted?: (id: string) => void;
     onDownloaded?: () => void;
+    onPendingChange?: (pending: boolean) => void;
   } = $props();
   const resources = $derived(
     plan
@@ -164,7 +166,16 @@
           />
           {#snippet downloadAction()}
             {#if target}
-              <PublicDataPrompt {target} {params} {origin} {api} {disabled} {onStarted} {onDownloaded} />
+              <PublicDataPrompt
+                {target}
+                {params}
+                {origin}
+                {api}
+                {disabled}
+                {onStarted}
+                {onDownloaded}
+                {onPendingChange}
+              />
             {/if}
           {/snippet}
         </div>

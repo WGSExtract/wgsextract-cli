@@ -9,7 +9,8 @@
   import { downloadReference, ReferenceRequestError } from "../references/api.ts";
   import { referenceText } from "../references/strings.ts";
   import type { PublicDownloadTarget } from "./api.ts";
-  import { selectionFor, waitForDownload } from "./public-data.ts";
+  import { formText } from "./form-text.ts";
+  import { checkPendingDownload, isTerminalDownloadStatus, selectionFor, waitForDownload } from "./public-data.ts";
   import type { Params } from "./schema.ts";
 
   let {
@@ -21,6 +22,7 @@
     primary = false,
     onStarted,
     onDownloaded,
+    onPendingChange,
   }: {
     target: PublicDownloadTarget;
     params?: Params;
@@ -30,14 +32,23 @@
     primary?: boolean;
     onStarted?: (id: string) => void;
     onDownloaded?: () => void;
+    onPendingChange?: (pending: boolean) => void;
   } = $props();
 
   const scope = new AbortController();
   let consent = $state<Consent>();
   let busy = $state(false);
   let downloadingId = $state("");
+  let pendingId = $state("");
   let notice = $state("");
   let noticeKind = $state<"status" | "alert">("status");
+
+  function setPending(id: string) {
+    const wasPending = Boolean(pendingId);
+    const isPending = Boolean(id);
+    pendingId = id;
+    if (wasPending !== isPending) onPendingChange?.(isPending);
+  }
 
   const isAnalysis = $derived(target.kind === "analysis");
   const buttonLabel = $derived(
@@ -50,10 +61,29 @@
 
   onDestroy(() => {
     scope.abort();
+    if (pendingId) onPendingChange?.(false);
   });
 
+  async function trackDownload(id: string) {
+    downloadingId = id;
+    if (!api) {
+      downloadingId = "";
+      onDownloaded?.();
+      return;
+    }
+    const result = await waitForDownload(api, id, scope.signal);
+    if (scope.signal.aborted) return;
+    downloadingId = "";
+    if (result === "succeeded") {
+      onDownloaded?.();
+    } else {
+      noticeKind = "alert";
+      notice = message("next.tools.downloadFailed");
+    }
+  }
+
   async function requestDownload(approval?: string) {
-    if (busy || downloadingId) return;
+    if (busy || downloadingId || pendingId) return;
     if (isAnalysis && !params) return;
     busy = true;
     notice = "";
@@ -77,6 +107,7 @@
       }
       if (outcome.kind === "uncertain") {
         consent = undefined;
+        if (approval) setPending(approval);
         noticeKind = "alert";
         notice = message("next.tools.downloadUncertain");
         return;
@@ -86,29 +117,75 @@
         onStarted?.(outcome.id);
         return;
       }
-      downloadingId = outcome.id;
-      if (!api) {
-        onDownloaded?.();
-        return;
-      }
-      const result = await waitForDownload(api, outcome.id, scope.signal);
-      if (scope.signal.aborted) return;
-      downloadingId = "";
-      if (result === "succeeded") {
-        onDownloaded?.();
-      } else {
-        noticeKind = "alert";
-        notice = message("next.tools.downloadFailed");
-      }
+      await trackDownload(outcome.id);
     } catch (error) {
       if (scope.signal.aborted) return;
-      downloadingId = "";
       consent = undefined;
+      if (downloadingId) {
+        const activeId = downloadingId;
+        downloadingId = "";
+        setPending(activeId);
+        noticeKind = "alert";
+        notice = message("next.tools.downloadUncertain");
+        return;
+      }
+      if (approval && !(error instanceof ReferenceRequestError && error.status < 500)) {
+        setPending(approval);
+        noticeKind = "alert";
+        notice = message("next.tools.downloadUncertain");
+        return;
+      }
       noticeKind = "alert";
       notice =
         error instanceof ReferenceRequestError && error.message
           ? error.message
           : message("next.tools.downloadReviewFailed");
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function recoverPending() {
+    if (busy || !pendingId) return;
+    const id = pendingId;
+    busy = true;
+    notice = "";
+    try {
+      const result = await checkPendingDownload(id, scope.signal, api);
+      if (scope.signal.aborted) return;
+      if (result.kind === "missing") {
+        setPending("");
+        return;
+      }
+      if (result.kind === "uncertain") {
+        noticeKind = "alert";
+        notice = formText.couldNotConfirmTheJobCheck;
+        return;
+      }
+      setPending("");
+      if (isAnalysis) {
+        onStarted?.(id);
+        return;
+      }
+      if (result.job.status === "succeeded") {
+        onDownloaded?.();
+        return;
+      }
+      if (isTerminalDownloadStatus(result.job.status)) {
+        noticeKind = "alert";
+        notice = message("next.tools.downloadFailed");
+        return;
+      }
+      await trackDownload(id);
+    } catch {
+      if (scope.signal.aborted) return;
+      if (downloadingId) {
+        const activeId = downloadingId;
+        downloadingId = "";
+        setPending(activeId);
+      }
+      noticeKind = "alert";
+      notice = formText.couldNotConfirmTheJobCheck;
     } finally {
       busy = false;
     }
@@ -122,6 +199,10 @@
   <a class="ui-button" data-size="small" href={jobHref(downloadingId)}>
     {message("next.ui.tools.toolRunStrip.view-job")}
   </a>
+{:else if pendingId}
+  <button type="button" class="ui-button" data-size="small" disabled={busy} onclick={() => void recoverPending()}>
+    {formText.findSubmittedJob}
+  </button>
 {:else}
   <button
     type="button"

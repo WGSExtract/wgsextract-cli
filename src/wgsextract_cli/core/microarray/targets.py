@@ -288,25 +288,12 @@ def _lift_to_hg38(
     return lifted
 
 
-def build_genome_wide_target(
+def _target_plan(
     reflib_dir: str,
-    build: str,
+    target_build: str,
     template_roots: Sequence[str | None],
     chain_roots: Sequence[str] = (),
-) -> str:
-    """Write and index microarray/All_SNPs_<build>_ref.tab.gz unless it's
-    current; return its path. Liftover chains are looked for in chain_roots,
-    then in reflib_dir, where missing chains are downloaded only for rebuilds.
-
-    Runs that start together on one library take turns (a lock file), and a run
-    that finds the target already built by another uses it. Current-version
-    targets predating resource sidecars remain usable in read-only libraries;
-    their sidecars are added opportunistically when writable."""
-    target_build = canonical_build(build)
-    if target_build not in ("hg19", "hg38"):
-        raise WGSExtractError(
-            f"Microarray targets can only be built for hg19 or hg38, not {build}."
-        )
+) -> tuple[str, list[str], bool, dict[str, str | None], dict[str, object]]:
     out = genome_wide_target_path(reflib_dir, target_build)
     roots = _resolve_templates_roots(list(template_roots))
     template_files = [
@@ -360,6 +347,31 @@ def build_genome_wide_target(
         if chain38_needed
         else None,
     }
+    return out, builds, chain38_needed, lifts, inputs
+
+
+def build_genome_wide_target(
+    reflib_dir: str,
+    build: str,
+    template_roots: Sequence[str | None],
+    chain_roots: Sequence[str] = (),
+) -> str:
+    """Write and index microarray/All_SNPs_<build>_ref.tab.gz unless it's
+    current; return its path. Liftover chains are looked for in chain_roots,
+    then in reflib_dir, where missing chains are downloaded only for rebuilds.
+
+    Runs that start together on one library take turns (a lock file), and a run
+    that finds the target already built by another uses it. Current-version
+    targets predating resource sidecars remain usable in read-only libraries;
+    their sidecars are added opportunistically when writable."""
+    target_build = canonical_build(build)
+    if target_build not in ("hg19", "hg38"):
+        raise WGSExtractError(
+            f"Microarray targets can only be built for hg19 or hg38, not {build}."
+        )
+    out, builds, chain38_needed, lifts, inputs = _target_plan(
+        reflib_dir, target_build, template_roots, chain_roots
+    )
     # Before taking the lock, so a current target in a read-only library is used.
     if _is_current(out, inputs):
         if not Path(out + ".inputs.json").exists():
@@ -453,20 +465,83 @@ def lifted_chain(
         return None
 
 
+def requested_chain_builds(format_keys: Iterable[str]) -> list[str]:
+    """Non-GRCh37 builds of requested templates whose chain ``fetch_requested_chains`` installs."""
+    return sorted(
+        {
+            fmt["build"]
+            for key in format_keys
+            if (name := resolve_format_key(key))
+            and (fmt := get_template_format(name))
+            and fmt.get("build") in _OPTIONAL_CHAINS
+        }
+    )
+
+
+def missing_target_chains(
+    reflib_dir: str,
+    build: str,
+    format_keys: Iterable[str],
+    template_roots: Sequence[str | None],
+    chain_roots: Sequence[str] = (),
+) -> list[ChainSource]:
+    """Chains that ``fetch_requested_chains`` and ``build_genome_wide_target``
+    must download for a legacy microarray run on ``build``."""
+    target_build = canonical_build(build)
+    if target_build not in ("hg19", "hg38"):
+        return []
+    needed: list[ChainSource] = []
+
+    def add_if_missing(source: ChainSource) -> None:
+        if (
+            source not in needed
+            and _installed_chain(reflib_dir, source, chain_roots) is None
+        ):
+            needed.append(source)
+
+    for template_build in requested_chain_builds(format_keys):
+        add_if_missing(_CHAINS_TO_GRCH37[template_build])
+
+    out = genome_wide_target_path(reflib_dir, target_build)
+    out_path = Path(out)
+    tbi_path = Path(out + ".tbi")
+    has_target = (
+        read_scope.may_follow(out_path)
+        and read_scope.may_follow(tbi_path)
+        and out_path.is_file()
+        and tbi_path.is_file()
+    )
+    if has_target:
+        _, builds, chain38_needed, _, inputs = _target_plan(
+            reflib_dir, target_build, template_roots, chain_roots
+        )
+        current = _is_current(out, inputs)
+    else:
+        roots = _resolve_templates_roots(list(template_roots))
+        builds = sorted(lifted_builds(template_roots))
+        chain38_needed = target_build == "hg38" and any(
+            paths for _name, _build, paths in _template_paths(roots)
+        )
+        current = False
+    if not current:
+        for template_build in builds:
+            if template_build not in _OPTIONAL_CHAINS:
+                add_if_missing(_CHAINS_TO_GRCH37[template_build])
+        if chain38_needed:
+            add_if_missing(HG19_TO_HG38_CHAIN)
+    return needed
+
+
 def fetch_requested_chains(
     reflib_dir: str, format_keys: Iterable[str], search: Sequence[str] = ()
 ) -> dict[str, str]:
     """Install the chains of requested templates whose chain a target build
     doesn't fetch itself (FTDNA's GRCh38 Y files), so their markers join it;
     returns each one's path by build."""
-    builds = {
-        fmt["build"]
-        for key in format_keys
-        if (name := resolve_format_key(key))
-        and (fmt := get_template_format(name))
-        and fmt.get("build") in _OPTIONAL_CHAINS
+    return {
+        build: chain_to_grch37(reflib_dir, build, search)
+        for build in requested_chain_builds(format_keys)
     }
-    return {build: chain_to_grch37(reflib_dir, build, search) for build in builds}
 
 
 def output_chain_key(build: str) -> str:

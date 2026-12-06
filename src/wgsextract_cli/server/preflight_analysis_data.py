@@ -31,6 +31,8 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray.targets import (
     HG19_TO_HG38_CHAIN,
     HG38_TO_HG19_CHAIN,
+    ChainSource,
+    missing_target_chains,
 )
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
@@ -43,7 +45,7 @@ from wgsextract_cli.core.ref_library.resolver import (
     library_roots,
     resolve_annotation_track,
 )
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .transport import PublicDownloadTarget
 
@@ -191,7 +193,7 @@ def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
                             "Polygenic score data",
                         )
                     )
-    if needs_calibration_reference(params):
+    if needs_calibration_reference(params, will_refresh=params.download is True):
         ref = str(params.ref) if params.ref else None
         pgs_lib = pgs_reference.library_for(ref)
         if not _present(pgs_reference.path(pgs_lib)):
@@ -498,24 +500,60 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         resolved_build = canonical_build(build) if build else None
         keys = [key.strip() for key in filled_micro.formats.split(",") if key.strip()]
         aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
-        legacy_requested = any(aadr_panel(key) is None for key in keys)
-        if (
-            resolved_build == "hg38"
-            and legacy_requested
-            and find_liftover_chain(resource_roots, resolved_build, exists=_present)
-            is None
-        ):
-            resource = HG38_TO_HG19_CHAIN
-            missing.append(
-                Asset(
-                    resource.name,
-                    tuple(resource.urls),
-                    root,
-                    "analysis",
-                    "microarray",
-                    "Microarray liftOver chains",
+        legacy_keys = [key for key in keys if aadr_panel(key) is None]
+        legacy_requested = bool(legacy_keys)
+        if legacy_requested:
+            legacy_chains: list[ChainSource] = []
+            if (
+                resolved_build == "hg38"
+                and find_liftover_chain(resource_roots, resolved_build, exists=_present)
+                is None
+            ):
+                legacy_chains.append(HG38_TO_HG19_CHAIN)
+            if not filled_micro.ref_vcf_tab and resolved_build in ("hg19", "hg38"):
+                from wgsextract_cli.commands._microarray.outputs import PACKAGED_ASSETS
+                from wgsextract_cli.core.microarray.templates import (
+                    _resolve_templates_roots,
                 )
-            )
+
+                scoped_roots = [
+                    str(d) for d in resource_roots if read_scope.may_follow(Path(d))
+                ]
+                template_roots = [*scoped_roots, str(PACKAGED_ASSETS)]
+                target_root = root
+                if roots.beside_fasta and read_scope.may_follow(
+                    Path(roots.beside_fasta)
+                ):
+                    library_path = Path(root).resolve()
+                    if any(
+                        not Path(t).resolve().is_relative_to(library_path)
+                        for t in _resolve_templates_roots(str(roots.beside_fasta))
+                    ):
+                        target_root = str(roots.beside_fasta)
+                try:
+                    target_chains = missing_target_chains(
+                        target_root,
+                        resolved_build,
+                        legacy_keys,
+                        template_roots,
+                        scoped_roots,
+                    )
+                except UsageError:
+                    target_chains = []
+                for chain in target_chains:
+                    if chain not in legacy_chains:
+                        legacy_chains.append(chain)
+            for resource in legacy_chains:
+                missing.append(
+                    Asset(
+                        resource.name,
+                        tuple(resource.urls),
+                        root,
+                        "analysis",
+                        "microarray",
+                        "Microarray liftOver chains",
+                    )
+                )
         if aadr_panels:
             aadr_options = _resource_options(root)
             if "2m" in aadr_panels and (

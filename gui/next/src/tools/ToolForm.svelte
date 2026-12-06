@@ -91,6 +91,7 @@
   let checkRequest: AbortController | undefined;
   let pending = $state("");
   let pendingParams = $state<Params>();
+  let pendingDownloads = $state(0);
   let canReplay = $state(false);
   let job = $state("");
   let dryRunJob = $state("");
@@ -136,7 +137,7 @@
         )
       : []
   );
-  const busy = $derived(phase !== "idle" || Boolean(pending));
+  const busy = $derived(phase !== "idle" || Boolean(pending) || pendingDownloads > 0);
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
     operation
@@ -252,11 +253,10 @@
     params: validation?.params,
     origin: validation && toolOrigin(person, file, library?.people, multiSelected, validation.params),
     api: jobsApi,
-    disabled: busy || checking || !!blocked,
+    disabled: phase !== "idle" || Boolean(pending) || checking || !!blocked,
     onStarted: (id: string) => submitted(id, false),
-    onDownloaded: () => {
-      if (validation && !job && !busy) void checkInputs(validation, false);
-    },
+    onDownloaded: () => void (validation && !job && phase === "idle" && !pending && checkInputs(validation, false)),
+    onPendingChange: (active: boolean) => void (pendingDownloads = Math.max(0, pendingDownloads + (active ? 1 : -1))),
   });
   async function load() {
     loadError = "";

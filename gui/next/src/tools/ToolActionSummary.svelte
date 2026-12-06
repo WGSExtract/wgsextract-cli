@@ -21,6 +21,7 @@
     disabled = false,
     onStarted,
     onDownloaded,
+    onPendingChange,
   }: {
     status: string;
     output: string;
@@ -35,6 +36,7 @@
     disabled?: boolean;
     onStarted?: (id: string) => void;
     onDownloaded?: () => void;
+    onPendingChange?: (pending: boolean) => void;
   } = $props();
   const download = $derived(downloadTarget(diagnostic));
 </script>
@@ -51,7 +53,17 @@
 
 {#snippet downloadAction()}
   {#if download}
-    <PublicDataPrompt target={download} {params} {origin} {api} {disabled} primary {onStarted} {onDownloaded} />
+    <PublicDataPrompt
+      target={download}
+      {params}
+      {origin}
+      {api}
+      {disabled}
+      primary
+      {onStarted}
+      {onDownloaded}
+      {onPendingChange}
+    />
   {/if}
 {/snippet}
 

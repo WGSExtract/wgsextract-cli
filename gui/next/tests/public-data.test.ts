@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Job, JobsApi } from "../src/jobs/api.ts";
+import { JobRequestError, type Job, type JobsApi } from "../src/jobs/api.ts";
 import { readDownloadConsent } from "../src/jobs/consent.ts";
-import { cleanAnalysisParams, downloadTarget, selectionFor, waitForDownload } from "../src/tools/public-data.ts";
+import {
+  checkPendingDownload,
+  cleanAnalysisParams,
+  downloadTarget,
+  selectionFor,
+  waitForDownload,
+} from "../src/tools/public-data.ts";
 
 test("#2202: downloadTarget accepts only missing-data diagnostics with valid targets", () => {
   assert.equal(downloadTarget(undefined), undefined);
@@ -107,4 +113,40 @@ test("#2202: waitForDownload polls until terminal status", async () => {
   const outcome = await waitForDownload(api, "dl-1", AbortSignal.timeout(5_000), 5);
   assert.equal(outcome, "succeeded");
   assert.equal(calls, 3);
+});
+
+test("#2224: checkPendingDownload distinguishes found, confirmed missing, and uncertain lookups", async () => {
+  const signal = AbortSignal.timeout(5_000);
+  const foundApi = {
+    get: (id: string) => Promise.resolve({ id, op: "score/pgs", status: "running", created: "2026-01-01" } as Job),
+  } as unknown as JobsApi;
+  assert.deepEqual(await checkPendingDownload("approval-1", signal, foundApi), {
+    kind: "found",
+    job: { id: "approval-1", op: "score/pgs", status: "running", created: "2026-01-01" },
+  });
+
+  const missingApi = {
+    get: () => Promise.reject(new JobRequestError(404, "unknown_job", undefined, "Not found")),
+  } as unknown as JobsApi;
+  assert.deepEqual(await checkPendingDownload("approval-1", signal, missingApi), { kind: "missing" });
+
+  const outageApi = {
+    get: () => Promise.reject(new JobRequestError(503, "busy", undefined, "Unavailable")),
+  } as unknown as JobsApi;
+  assert.deepEqual(await checkPendingDownload("approval-1", signal, outageApi), { kind: "uncertain" });
+
+  const proxyNotFoundApi = {
+    get: () => Promise.reject(new JobRequestError(404, undefined, undefined, "Proxy 404")),
+  } as unknown as JobsApi;
+  assert.deepEqual(await checkPendingDownload("approval-1", signal, proxyNotFoundApi), { kind: "uncertain" });
+
+  const networkApi = {
+    get: () => Promise.reject(new TypeError("Failed to fetch")),
+  } as unknown as JobsApi;
+  assert.deepEqual(await checkPendingDownload("approval-1", signal, networkApi), { kind: "uncertain" });
+
+  const mismatchedApi = {
+    get: () => Promise.resolve({ id: "other-id", op: "score/pgs", status: "running", created: "2026-01-01" } as Job),
+  } as unknown as JobsApi;
+  assert.deepEqual(await checkPendingDownload("approval-1", signal, mismatchedApi), { kind: "uncertain" });
 });

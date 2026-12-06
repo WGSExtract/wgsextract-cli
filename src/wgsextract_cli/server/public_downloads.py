@@ -8,7 +8,7 @@ from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
-from .analysis_downloads import can_review
+from .analysis_downloads import REVIEWABLE_ANALYSIS_OPS, can_review
 from .job_origin import ORIGIN_HEADER
 from .job_rerun_plan import public_download_plan
 from .jobs import JobManager
@@ -96,6 +96,12 @@ def review_or_launch(
             {**selection, **extra},
             guard,
         )
+        if kind == "analysis" and not can_review(identifier, selection):
+            raise RequestError(
+                409,
+                "job_rerun_original_tool",
+                "This operation does not support reviewed public data downloads.",
+            )
         plan = public_download_plan(submission.params, guard)
         if review:
             return 200, plan
@@ -124,7 +130,7 @@ def _selection(
             for key, value in options.items()
             if key not in _ANALYSIS_NETWORK_KEYS
         }
-        if not can_review(identifier, cleaned):
+        if identifier not in REVIEWABLE_ANALYSIS_OPS:
             raise RequestError(
                 409,
                 "job_rerun_original_tool",

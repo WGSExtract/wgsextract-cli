@@ -1,13 +1,19 @@
 """Regression tests for preflight/disclosure parity with command runners."""
 
 import json
+import sys
 from pathlib import Path
+from uuid import uuid4
 
-from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib, needs_tools, write_fasta
 from tests.server_helpers import _serve
-from wgsextract_cli.core import aadr_resources
+from wgsextract_cli.core import aadr_resources, ancestry_reference, pgs_reference
 from wgsextract_cli.core.config import get_config_path, reload_settings
-from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
+from wgsextract_cli.core.microarray.targets import (
+    HG19_TO_HG38_CHAIN,
+    HG38_TO_HG19_CHAIN,
+)
+from wgsextract_cli.server.analysis_downloads import can_review
 from wgsextract_cli.ydna.yleaf_native import data as yleaf_data
 from wgsextract_cli.ydna.yleaf_native import trees as yleaf_trees
 
@@ -167,6 +173,7 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
             )
 
 
+@needs_tools("samtools")
 def test_2224_liftover_uses_runner_destination_and_search_directories(
     tmp_path: Path,
 ) -> None:
@@ -434,3 +441,240 @@ def test_2224_aadr_shipped_panels_offer_chain_only_install_on_grch38(
             d for d in body_2m["diagnostics"] if d["code"] == "analysis_data_missing"
         )
         assert missing_2m["download"]["id"] == "aadr"
+
+
+@needs_htslib
+def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration_for_refresh(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    outdir = tmp_path / "out"
+    pgs_dir = outdir / "pgs_catalog"
+    library.mkdir()
+    pgs_dir.mkdir(parents=True)
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls38 = _write_vcf(tmp_path / "calls38.vcf", "GRCh38")
+
+    # Cached metadata and non-pinned weights for a calibrated Catalog ID (PGS000297).
+    (pgs_dir / "PGS000297.json").write_text("{}", encoding="utf-8")
+    (pgs_dir / "PGS000297_GRCh38.txt.gz").write_bytes(b"non-pinned-weights")
+
+    worker = [
+        sys.executable,
+        "-c",
+        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
+    ]
+    params = {
+        "input": str(calls38),
+        "outdir": str(outdir),
+        "build": "GRCh38",
+        "trait": "height",
+    }
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+        # Offline preflight retains checksum-only eligibility for cached non-pinned weights.
+        status, offline = client.request(
+            "POST", "/estimate", {"op": "score/pgs", "params": params}
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in offline["diagnostics"]
+        ), offline
+
+        # Review accounts for pgs.catalog_file() refreshing weights on approved runs.
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "score/pgs", "options": params},
+        )
+        assert status == 200 and plan["kind"] == "public-download"
+        assert pgs_reference.NAME in plan["files"]
+        assert ancestry_reference.NAME in plan["files"]
+        assert "https://github.com" in plan["origins"]
+        assert ancestry_reference.SOURCE in plan["licences"]
+
+        # Approved launch produces the exact same plan hash and runs cleanly.
+        job_id = str(uuid4())
+        status, launched = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "score/pgs",
+                "options": params,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={"X-WGSE-Job-ID": job_id},
+        )
+        assert status == 202 and launched["id"] == job_id
+        _, full = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
+        assert full["status"] == "succeeded"
+
+        # Custom --scoring-file is never refreshed, so non-pinned custom files stay uncalibrated.
+        custom = tmp_path / "custom.txt"
+        custom.write_text("rsID\teffect_allele\teffect_weight\nrs1\tA\t0.1\n")
+        status, custom_refused = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "score/pgs",
+                "options": {
+                    "input": str(calls38),
+                    "outdir": str(outdir),
+                    "build": "GRCh38",
+                    "scoring_file": str(custom),
+                },
+            },
+        )
+        assert (
+            status == 409
+            and custom_refused["error"]["code"] == "job_rerun_original_tool"
+        )
+
+
+def test_2224_analysis_download_rejects_non_string_tree_with_400(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
+
+    bad_trees: tuple[object, ...] = ([], {})
+    for op in ("lineage/y-haplogroup", "lineage/mt-haplogroup"):
+        for bad_tree in bad_trees:
+            assert can_review(op, {"tree": bad_tree}) is False
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        for op in ("lineage/y-haplogroup", "lineage/mt-haplogroup"):
+            for bad_tree in bad_trees:
+                status, body = client.request(
+                    "POST",
+                    "/downloads",
+                    {
+                        "kind": "analysis",
+                        "id": op,
+                        "options": {"input": str(calls), "tree": bad_tree},
+                    },
+                )
+                assert status == 400 and body["error"]["code"] == "usage", (
+                    op,
+                    bad_tree,
+                    status,
+                    body,
+                )
+
+
+@needs_htslib
+def test_2224_microarray_grch37_ftdna_v2y_and_target_chains(tmp_path: Path) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls37 = _write_vcf(tmp_path / "calls37.vcf", "GRCh37")
+    calls38 = _write_vcf(tmp_path / "calls38.vcf", "GRCh38")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # GRCh37 requesting ftdna_v2y needs hg38ToHg19.over.chain.gz for target generation.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls37), "formats": "ftdna_v2y"},
+            },
+        )
+        assert status == 200 and not body["ready"], body
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert HG38_TO_HG19_CHAIN.name in missing["message"]
+        assert missing["download"] == {
+            "kind": "analysis",
+            "id": "microarray",
+            "label": "Microarray liftOver chains",
+        }
+
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "microarray",
+                "options": {"input": str(calls37), "formats": "ftdna_v2y"},
+            },
+        )
+        assert status == 200 and HG38_TO_HG19_CHAIN.name in plan["files"]
+
+        # GRCh37 requesting default formats without FTDNA_V1_Affy needs no chain offline.
+        status, body_all = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls37), "formats": "all"},
+            },
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in body_all["diagnostics"]
+        )
+
+        # Installing hg38ToHg19 satisfies GRCh37 ftdna_v2y, while GRCh38 still needs hg19ToHg38
+        # to build All_SNPs_hg38_ref.tab.gz from templates.
+        (library / HG38_TO_HG19_CHAIN.name).write_bytes(b"chain")
+        status, body_ready = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls37), "formats": "ftdna_v2y"},
+            },
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in body_ready["diagnostics"]
+        )
+
+        status, body38 = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls38), "formats": "all"},
+            },
+        )
+        assert status == 200 and not body38["ready"]
+        missing38 = next(
+            d for d in body38["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert HG19_TO_HG38_CHAIN.name in missing38["message"]
+        assert missing38["download"] == {
+            "kind": "analysis",
+            "id": "microarray",
+            "label": "Microarray liftOver chains",
+        }
+
+        (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
+        status, body38_ready = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "microarray",
+                "params": {"input": str(calls38), "formats": "all"},
+            },
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in body38_ready["diagnostics"]
+        )

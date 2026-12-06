@@ -14,6 +14,31 @@ const vcfLibrary = {
   unassigned: [],
 };
 
+async function routePgsMissing(page, op) {
+  await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
+  await page.route("**/v1/ops/score/pgs", (route) => route.fulfill({ json: op }));
+  await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+  await page.route("**/v1/estimate*", (route) =>
+    route.fulfill({
+      json: {
+        ready: false,
+        diagnostics: [
+          {
+            code: "analysis_data_missing",
+            field: "input",
+            severity: "error",
+            message: "Missing local analysis data: PGS Catalog metadata PGS000297.",
+            download: { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
+          },
+        ],
+        steps: [],
+        uncertainty: [],
+      },
+    })
+  );
+}
+
 test(
   "#2202: annotation tool shows disclosure on missing data, decline sends nothing, accept downloads and enables Start",
   { timeout: 60_000 },
@@ -163,28 +188,7 @@ test(
     const downloadCalls = [];
     const approvedCalls = [];
 
-    await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
-    await page.route("**/v1/ops/score/pgs", (route) => route.fulfill({ json: op }));
-    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
-    await page.route("**/v1/estimate*", (route) =>
-      route.fulfill({
-        json: {
-          ready: false,
-          diagnostics: [
-            {
-              code: "analysis_data_missing",
-              field: "input",
-              severity: "error",
-              message: "Missing local analysis data: PGS Catalog metadata PGS000297.",
-              download: { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
-            },
-          ],
-          steps: [],
-          uncertainty: [],
-        },
-      })
-    );
+    await routePgsMissing(page, op);
     await page.route("**/api/next/references/download", async (route) => {
       const body = route.request().postDataJSON();
       downloadCalls.push(body);
@@ -365,5 +369,120 @@ test(
       assert.equal(launches.at(-1).id, opId);
     }
     assert.equal(launches.length, 2);
+  }
+);
+
+test(
+  "#2224: uncertain download approval retains approval UUID and blocks new submissions until recovery confirms",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = {
+      op: "score/pgs",
+      kind: "job",
+      params: {
+        properties: {
+          input: { type: "string", format: "path" },
+          build: { type: "string", enum: ["GRCh37", "GRCh38"] },
+          trait: { type: "string" },
+        },
+        required: ["input", "build"],
+      },
+    };
+    let reviewCount = 0;
+    const approvedIds = [];
+    const lookupModes = new Map([
+      ["pgs-uncertain-1", ["outage", "missing"]],
+      ["pgs-uncertain-2", ["found"]],
+    ]);
+
+    await routePgsMissing(page, op);
+    await page.route("**/api/next/references/download", async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.approval) {
+        approvedIds.push(body.approval);
+        await route.fulfill({ json: { uncertain: true } });
+        return;
+      }
+      reviewCount += 1;
+      await route.fulfill({
+        json: {
+          consent: {
+            mode: "full",
+            approval: `pgs-uncertain-${reviewCount}`,
+            origins: ["https://www.pgscatalog.org"],
+            folders: ["/allowed/pgs_catalog"],
+            files: ["PGS000297.json"],
+            downloadBytes: null,
+            licences: ["PGS obtained from the Catalog should be cited appropriately"],
+          },
+        },
+      });
+    });
+    await page.route("**/api/next/jobs/pgs-uncertain-*", async (route) => {
+      const id = route.request().url().split("/api/next/jobs/")[1].split("?")[0];
+      const queue = lookupModes.get(id) ?? [];
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      if (next === "outage") {
+        await route.fulfill({ status: 503, json: { error: { code: "busy", message: "Busy" } } });
+        return;
+      }
+      if (next === "missing") {
+        await route.fulfill({ status: 404, json: { error: { code: "unknown_job", message: "Not found" } } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          id,
+          op: "score/pgs",
+          status: "succeeded",
+          created: "2026-01-01",
+          finished: "2026-01-01",
+          result: { status: "ok", metrics: {} },
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/#tools/pgs?person=fixture&file=calls`);
+    await page.getByLabel("Trait", { exact: true }).selectOption("height");
+    await page.getByText("GRCh37", { exact: true }).click();
+
+    const actions = page.getByRole("region", { name: "Tool actions" });
+    const review = actions.getByRole("button", { name: "Review download and run…" });
+    await review.click();
+    const dialog = page.getByRole("dialog", { name: "Review download and run" });
+    await dialog.getByRole("button", { name: "Allow download and run" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    // Uncertain approval blocks new review/submissions and exposes recovery.
+    const findJob = actions.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    assert.equal(await review.count(), 0);
+    assert.equal(await actions.getByRole("button", { name: "Recheck" }).isDisabled(), true);
+
+    // Transient 503 during recovery keeps new submissions blocked.
+    await findJob.click();
+    await actions.getByRole("alert").waitFor();
+    assert.equal(await findJob.isVisible(), true);
+    assert.equal(await review.count(), 0);
+
+    // Definite 404 unknown_job unlocks review so a new attempt can proceed.
+    await findJob.click();
+    await review.waitFor();
+    assert.deepEqual(approvedIds, ["pgs-uncertain-1"]);
+
+    // Second uncertain approval: recovery finds the job by its approval UUID and attaches to it.
+    await review.click();
+    await dialog.getByRole("button", { name: "Allow download and run" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await findJob.waitFor();
+    assert.equal(await review.count(), 0);
+    await findJob.click();
+    await actions.getByRole("link", { name: "View result" }).waitFor();
+    assert.deepEqual(approvedIds, ["pgs-uncertain-1", "pgs-uncertain-2"]);
   }
 );

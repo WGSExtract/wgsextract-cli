@@ -27,6 +27,18 @@ _T2T_CHAIN_LICENCE = (
 )
 
 
+REVIEWABLE_ANALYSIS_OPS = frozenset(
+    {
+        "qc/ancestry",
+        "score/pgs",
+        "lineage/mt-haplogroup",
+        "lineage/y-haplogroup",
+        "microarray",
+        "microarray/liftover",
+    }
+)
+
+
 def can_review(op: str, values: dict[str, object]) -> bool:
     if op == "qc/ancestry":
         return True
@@ -42,13 +54,15 @@ def can_review(op: str, values: dict[str, object]) -> bool:
         from wgsextract_cli.core import haplogrep_trees
 
         tree = values.get("tree")
-        return tree is None or tree in haplogrep_trees.TREE_IDS
+        return tree is None or (
+            isinstance(tree, str) and tree in haplogrep_trees.TREE_IDS
+        )
     if op == "lineage/y-haplogroup":
         from wgsextract_cli.ydna.yleaf_native import trees
 
         tree = values.get("tree")
         return values.get("tree_file") is None and (
-            tree is None or tree in trees.MANIFEST["trees"]
+            tree is None or (isinstance(tree, str) and tree in trees.MANIFEST["trees"])
         )
     if op == "microarray":
         from wgsextract_cli.core.microarray.aadr import aadr_panel
@@ -221,7 +235,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     ),
                 ]
             )
-    if needs_calibration_reference(params):
+    if needs_calibration_reference(params, will_refresh=True):
         ref = str(params.ref) if params.ref else None
         files.extend(
             [
@@ -281,7 +295,7 @@ def analysis_licences(params: Params) -> list[str]:
 
         params = with_config_defaults(params)
         terms = [] if params.scoring_file else [pgs.CATALOG_DEFAULT_LICENSE]
-        if needs_calibration_reference(params):
+        if needs_calibration_reference(params, will_refresh=True):
             terms.append(ancestry_reference.SOURCE)
         return terms
     if isinstance(params, MtHaplogroupParams):
