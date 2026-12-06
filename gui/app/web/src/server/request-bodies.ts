@@ -49,6 +49,14 @@ export function optionalString(record: LooseRecord, key: string): string | undef
     return value;
 }
 
+export function requiredNonNegativeInteger(record: LooseRecord, key: string): number {
+    const value = record[key];
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+        throw invalid(`${key} must be a non-negative integer`);
+    }
+    return value;
+}
+
 export function parseManifestLocation(value: unknown): ManifestLocation {
     const record = requestObject(value, "location");
     const controlID = optionalString(record, "controlID");

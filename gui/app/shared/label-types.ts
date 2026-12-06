@@ -116,6 +116,7 @@ export type LabelTextKey =
     | "terminalCancelButtonTitle"
     | "setupTitle"
     | "setupBundleChanged"
+    | "bundleStateStale"
     | "setupRunButtonTitle"
     | "setupRerunButtonTitle"
     | "setupPromptBodyFormat"

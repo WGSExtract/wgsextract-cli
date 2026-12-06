@@ -13,6 +13,7 @@
 "app.alreadyRun.moreFiles" = "und %{count} weitere"  # i18n-source-hash:fdd52670
 "app.alreadyRun.question" = "Möchten Sie ihn erneut ausführen?"  # i18n-source-hash:7a7b68ff
 "app.alreadyRun.title" = "Befehl bereits ausgeführt"  # i18n-source-hash:90e8ebab
+"app.bundle.stateStale" = "Die App hat sich in einem anderen Fenster geändert — zum Fortfahren neu laden."  # i18n-source-hash:abdf3caf
 "app.colorTheme.dark" = "Dunkel"  # i18n-source-hash:ae1ef014
 "app.colorTheme.label" = "Design"  # i18n-source-hash:a797e309
 "app.colorTheme.light" = "Hell"  # i18n-source-hash:a36ef8ab
@@ -42,6 +43,7 @@
 "app.desktop.bundleLoaded" = "[Paket] %{name} geladen"  # i18n-source-hash:14d82116
 "app.desktop.cancel" = "Abbrechen"  # i18n-source-hash:77dfd213
 "app.desktop.confirmPrompt" = "Geben Sie zur Bestätigung „%{text}“ ein."  # i18n-source-hash:dbc80255
+"app.desktop.loadingBundle" = "Paket wird geladen…"  # i18n-source-hash:ef4579f2
 "app.desktop.manifestMissing" = "Das Paketmanifest wurde nicht geladen."  # i18n-source-hash:c03e86aa
 "app.desktop.menu.about" = "Über %{name}"  # i18n-source-hash:e0097255
 "app.desktop.menu.aboutNative" = "Ü&ber"  # i18n-source-hash:73d0a064

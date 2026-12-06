@@ -4,7 +4,7 @@
     "hg19": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/chromosomes/chrY.fa.gz",
     "t2t": "NC_060948.1 (T2T-CHM13v2.0 chromosome Y)"
   },
-  "description": "Public reference regions with synthetic alleles: DYS425 target tract=12 with the remaining paralogs at their reference lengths, DYS448=20, DYS449=30, DYS459=11-13, DYS589=14. No sample data.",
+  "description": "Public reference regions with synthetic alleles: DYS425 target tract=12 with the remaining paralogs at their reference lengths, DYS448=20, DYS449=30, DYS459=11-13, DYS589=13 (FamilyTreeDNA numbering). No sample data.",
   "records": [
     {
       "build": "hg38",

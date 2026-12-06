@@ -247,6 +247,7 @@ export function localizationLabels(table: StringMap = {}) {
         terminalCopiedTextLabel: table["app.terminal.copiedText.label"] ?? "Copied!",
         setupTitle: table["app.setup.status.title"] ?? "Setup",
         setupBundleChanged: table["app.setup.bundleChanged"] ?? "The active app changed. Open Setup again.",
+        bundleStateStale: table["app.bundle.stateStale"] ?? "The app changed in another window — reload to continue.",
         setupRunButtonTitle: table["app.setup.runButton.title"] ?? "Run Setup",
         setupRerunButtonTitle: table["app.setup.rerunButton.title"] ?? "Rerun Setup",
         setupPromptBodyFormat: table["app.setup.prompt.bodyFormat"] ??
