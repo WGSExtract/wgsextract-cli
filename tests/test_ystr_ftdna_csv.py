@@ -237,6 +237,153 @@ def test_semicolon_csv_normalizes_european_decimal_commas(tmp_path: Path) -> Non
     )
 
 
+@pytest.mark.parametrize(
+    ("cell", "expected"),
+    [
+        ("11 ,14", ("11", "14")),
+        ("11 , 14", ("11", "14")),
+        ("11, 14", ("11", "14")),
+        ("11,2 ,14,2", ("11.2", "14.2")),
+        ("11,2 , 14,2", ("11.2", "14.2")),
+        ("11,2, 14,2", ("11.2", "14.2")),
+    ],
+)
+def test_semicolon_csv_treats_non_digit_flanked_commas_as_copy_separators(
+    tmp_path: Path, cell: str, expected: tuple[str, str]
+) -> None:
+    path = tmp_path / "eu_spaced_comma.csv"
+    path.write_text(f"DYS393;DYS385\n13;{cell}\n", encoding="utf-8", newline="\n")
+    profile = load_ftdna_csv(path)
+    assert (profile.markers["DYS385a"], profile.markers["DYS385b"]) == expected
+    assert not profile.multicopy_mismatches
+
+
+def test_semicolon_csv_parses_decimal_commas_in_repeated_and_extra_copy_columns(
+    tmp_path: Path,
+) -> None:
+    repeated = tmp_path / "eu_repeated.csv"
+    repeated.write_text(
+        "DYS393;DYS385;DYS385\n13;11,2;14,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    rep_profile = load_ftdna_csv(repeated)
+    assert (rep_profile.markers["DYS385a"], rep_profile.markers["DYS385b"]) == (
+        "11.2",
+        "14.2",
+    )
+    assert not rep_profile.multicopy_mismatches
+
+    vertical_repeated = tmp_path / "eu_vertical_repeated.csv"
+    vertical_repeated.write_text(
+        "Marker;Value\nDYS393;13\nDYS385;11,2\nDYS385;14,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    v_rep = load_ftdna_csv(vertical_repeated)
+    assert (v_rep.markers["DYS385a"], v_rep.markers["DYS385b"]) == ("11.2", "14.2")
+    assert not v_rep.multicopy_mismatches
+
+    homozygous = tmp_path / "eu_repeated_equal.csv"
+    homozygous.write_text(
+        "DYS393;DYS385;DYS385\n13;14,2;14,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    hom_profile = load_ftdna_csv(homozygous)
+    assert (hom_profile.markers["DYS385a"], hom_profile.markers["DYS385b"]) == (
+        "14.2",
+        "14.2",
+    )
+    assert not hom_profile.multicopy_mismatches
+
+    partial_repeated = tmp_path / "eu_repeated_partial.csv"
+    partial_repeated.write_text(
+        "DYS393;DYS385;DYS385\n13;11,2;-\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(partial_repeated).multicopy_mismatches == {
+        "DYS385a": "11.2",
+        "DYS385b": "11.2",
+    }
+
+    duplicate_combined = tmp_path / "eu_dup_combined.csv"
+    duplicate_combined.write_text(
+        "DYS393;DYS385;DYS385\n13;11-14,2;11-14,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    dup_profile = load_ftdna_csv(duplicate_combined)
+    assert (dup_profile.markers["DYS385a"], dup_profile.markers["DYS385b"]) == (
+        "11",
+        "14.2",
+    )
+
+    conflict_combined = tmp_path / "eu_conflict_combined.csv"
+    conflict_combined.write_text(
+        "DYS393;DYS385;DYS385\n13;11-14,2;12-15,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="Conflicting duplicate values"):
+        load_ftdna_csv(conflict_combined)
+
+    extra_copy = tmp_path / "eu_extra_copy.csv"
+    extra_copy.write_text(
+        "DYS393;DYS385a;DYS385b;DYS385c\n13;11,2;14,2;15,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    extra_profile = load_ftdna_csv(extra_copy)
+    assert extra_profile.multicopy_mismatches == {
+        "DYS385a": "11.2-14.2-15.2",
+        "DYS385b": "11.2-14.2-15.2",
+    }
+    report = compare_calls(
+        [_call("DYS385a", "11.2"), _call("DYS385b", "14.2")],
+        extra_profile,
+    )
+    by_marker = {row.marker: row for row in report.rows}
+    assert (
+        "copy count mismatch (lab has 3 copies, panel has 2)"
+        in by_marker["DYS385a"].note
+    )
+
+    combined_plus_extra = tmp_path / "eu_combined_plus_extra.csv"
+    combined_plus_extra.write_text(
+        "DYS393;DYS385;DYS385c\n13;11,14;15,2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert load_ftdna_csv(combined_plus_extra).multicopy_mismatches == {
+        "DYS385a": "11-14-15.2",
+        "DYS385b": "11-14-15.2",
+    }
+
+
+def test_comma_csv_does_not_treat_commas_as_decimals_in_repeated_or_extra_columns(
+    tmp_path: Path,
+) -> None:
+    extra_copy = tmp_path / "comma_extra_copy.csv"
+    extra_copy.write_text(
+        'DYS393,DYS385a,DYS385b,DYS385c\n13,11,14,"15,2"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="DYS385c"):
+        load_ftdna_csv(extra_copy)
+
+    repeated = tmp_path / "comma_repeated.csv"
+    repeated.write_text(
+        'DYS393,DYS385,DYS385\n13,"11,2","14,2"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(WGSExtractError, match="Conflicting duplicate values"):
+        load_ftdna_csv(repeated)
+
+
 def test_single_copy_non_numeric_lab_allele_reports_mismatch_without_offset(
     tmp_path: Path,
 ) -> None:

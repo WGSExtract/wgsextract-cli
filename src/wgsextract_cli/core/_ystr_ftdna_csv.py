@@ -76,7 +76,7 @@ _VERTICAL_KIT_HEADERS = frozenset(
 _ALLELE_RE = re.compile(r"^(\d+)(?:\.(\d+))?$")
 _DECIMAL_COMMA_RE = re.compile(r"^(\d+),(\d+)$")
 _MULTICOPY_SPLIT_RE = re.compile(r"[\s,;/\-]+")
-_MULTICOPY_DECIMAL_COMMA_SPLIT_RE = re.compile(r"[\s;/\-]+|,(?!\d)")
+_MULTICOPY_DECIMAL_COMMA_SPLIT_RE = re.compile(r"[\s;/\-]+|(?<!\d),|,(?!\d)")
 _NORM_STRIP_RE = re.compile(r"[\s_\-/,&]+")
 
 
@@ -234,15 +234,32 @@ def _invalid_multicopy_error(
     )
 
 
+def _parse_scalar_multicopy_allele(
+    raw: str,
+    *,
+    marker: str,
+    source: Path,
+    decimal_comma: bool = False,
+) -> str:
+    normalized = normalize_allele(raw, decimal_comma=decimal_comma)
+    if parse_allele(normalized) is None:
+        text = raw.strip()
+        raise _invalid_multicopy_error(marker, text, text, source)
+    return normalized
+
+
 def _split_multicopy_alleles(
     raw: str,
     *,
     marker: str,
     source: Path,
     decimal_comma: bool = False,
+    allow_bare_comma_split: bool = True,
 ) -> list[str]:
     text = raw.strip()
-    if decimal_comma and _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.search(text):
+    if decimal_comma and (
+        not allow_bare_comma_split or _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.search(text)
+    ):
         raw_tokens = [
             part for part in _MULTICOPY_DECIMAL_COMMA_SPLIT_RE.split(text) if part
         ]
@@ -339,6 +356,8 @@ def _finalize_pairs(
         n for members in lut.family_members.values() for n in members
     }
     single_values: dict[str, str] = {}
+    family_entry_counts: dict[str, int] = defaultdict(int)
+    raw_family_cells: dict[str, list[str]] = defaultdict(list)
     family_cells: dict[str, list[list[str]]] = defaultdict(list)
     extra_copy_cells: dict[str, list[str]] = defaultdict(list)
     unrecognized: list[str] = []
@@ -356,14 +375,21 @@ def _finalize_pairs(
                 seen_unrecognized.add(key)
                 unrecognized.append(key)
             continue
+        kind, target = kind_target
+        if kind == "family":
+            family_entry_counts[target] += 1
         if _is_blank(raw_value):
             continue
-        kind, target = kind_target
         if kind == "single":
-            normalized = normalize_allele(raw_value, decimal_comma=decimal_comma)
-            if target in family_member_names and parse_allele(normalized) is None:
-                text = raw_value.strip()
-                raise _invalid_multicopy_error(target, text, text, source)
+            if target in family_member_names:
+                normalized = _parse_scalar_multicopy_allele(
+                    raw_value,
+                    marker=target,
+                    source=source,
+                    decimal_comma=decimal_comma,
+                )
+            else:
+                normalized = normalize_allele(raw_value, decimal_comma=decimal_comma)
             existing = single_values.get(target)
             if existing is not None and existing.lower() != normalized.lower():
                 raise WGSExtractError(
@@ -372,23 +398,29 @@ def _finalize_pairs(
                 )
             single_values[target] = normalized
         elif kind == "family":
-            parts = _split_multicopy_alleles(
-                raw_value,
-                marker=target,
-                source=source,
-                decimal_comma=decimal_comma,
-            )
-            if parts:
-                family_cells[target].append(parts)
+            raw_family_cells[target].append(raw_value)
         else:
-            extra_copy_cells[target].extend(
-                _split_multicopy_alleles(
+            extra_copy_cells[target].append(
+                _parse_scalar_multicopy_allele(
                     raw_value,
                     marker=header.strip() or target,
                     source=source,
                     decimal_comma=decimal_comma,
                 )
             )
+
+    for fam, raw_cells in raw_family_cells.items():
+        allow_bare_comma_split = family_entry_counts[fam] == 1
+        for raw_value in raw_cells:
+            parts = _split_multicopy_alleles(
+                raw_value,
+                marker=fam,
+                source=source,
+                decimal_comma=decimal_comma,
+                allow_bare_comma_split=allow_bare_comma_split,
+            )
+            if parts:
+                family_cells[fam].append(parts)
 
     resolved: dict[str, str] = {}
     mismatches: dict[str, str] = {}
