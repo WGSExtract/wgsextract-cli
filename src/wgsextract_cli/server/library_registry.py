@@ -23,6 +23,7 @@ from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_metadata import (
     MyGenomesOverlay,
     RemovedCatalogRecord,
+    RemovedPrimaryRecord,
     apply_job_origins,
     apply_primary_marks,
     delete_verified_outputs,
@@ -87,6 +88,7 @@ class VisibilityRequired(TypedDict):
 
 class Visibility(VisibilityRequired, total=False):
     mygenomes: RemovedCatalogRecord
+    primary: RemovedPrimaryRecord
 
 
 class RegistrationReplay(LibraryRegistration):
@@ -804,10 +806,21 @@ class LibraryRegistry:
             by_person = mutate_origins(
                 file_ids, origin, library, scanned, registry, MAX_RECORDS
             )
-            self._write(registry)
             for pid, updates in by_person.items():
                 sync_mygenomes_origins(scanned.person_folders.get(pid), guard, updates)
             refresh_mygenomes_overlays(scanned, by_person.keys(), guard)
+            for fid in file_ids:
+                owner_id = scanned.files.get(fid, (None, None))[1]
+                overlay = (
+                    scanned.overlays.get(owner_id) if owner_id is not None else None
+                )
+                if (
+                    overlay is not None
+                    and overlay.origin_by_path.get(path_key(scanned.locations[fid]))
+                    == origin
+                ):
+                    registry.origins.pop(fid, None)
+            self._write(registry)
             return {"version": self._combine(scanned, registry)["version"]}
 
     def set_visibility(

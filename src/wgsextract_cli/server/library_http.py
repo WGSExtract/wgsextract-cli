@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .http_request import read_json_body
+from .library import MAX_FILES
 from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
 from .operations import PathGuard, RequestError
 from .transport import LIBRARY_VERSION_PATTERN
@@ -22,7 +23,7 @@ _PERSON = f"{MUTATION_PREFIX}people"
 _FILE = f"{MUTATION_PREFIX}files"
 _PERSON_ID = "[a-f0-9]{32}(?:[a-f0-9]{32})?"
 _FILE_ID = "[a-f0-9]{64}"
-_MAX_BATCH_FILES = 500
+_MAX_BATCH_FILES = MAX_FILES
 
 
 def _validate_file_ids(value: object) -> list[str]:

@@ -5,6 +5,7 @@
     canSetPrimary,
     metaText,
     nextFileOrigin,
+    primaryTargets,
     removeOutputsErrorMessage,
     type LibraryManage,
   } from "./metadata-text.ts";
@@ -24,8 +25,9 @@
   } = $props();
 
   let busy = $state(false);
-  const lead = $derived(files[0]);
-  const mate = $derived(files.length === 2 ? files[1] : undefined);
+  const targets = $derived(primaryTargets(files));
+  const lead = $derived(targets[0]);
+  const mate = $derived(targets[1]);
   const primaryEligible = $derived(canSetPrimary(files));
   const targetOrigin = $derived<FileOrigin>(nextFileOrigin(lead?.origin));
 

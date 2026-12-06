@@ -10,6 +10,7 @@ import {
   nextFileOrigin,
   personSummaryLine,
   preferredAlignment,
+  primaryTargets,
   removeOutputsErrorMessage,
 } from "../src/routes/library/metadata-text.ts";
 
@@ -34,9 +35,10 @@ test("#2199: canBePrimary allows ready alignments, VCFs and FASTQs only", () => 
   assert.equal(canBePrimary(sampleFile({ tag: "CRAM", status: "being_made" })), false);
 });
 
-test("#2199: canSetPrimary offers action for paired FASTQ when either mate is not primary", () => {
+test("#2199: canSetPrimary and primaryTargets pair FASTQ mates only, never compressed VCF copies", () => {
   const r1 = sampleFile({ id: "1".repeat(64), name: "a_R1.fastq.gz", tag: "FASTQ", primary: true });
   const r2 = sampleFile({ id: "2".repeat(64), name: "a_R2.fastq.gz", tag: "FASTQ" });
+  assert.deepEqual(primaryTargets([r1, r2]), [r1, r2]);
   assert.equal(canSetPrimary([r1, r2]), true);
   assert.equal(
     canSetPrimary([
@@ -47,6 +49,13 @@ test("#2199: canSetPrimary offers action for paired FASTQ when either mate is no
   );
   assert.equal(canSetPrimary([r1, { ...r2, primary: true }]), false);
   assert.equal(canSetPrimary([r1, { ...r2, status: "being_made" }]), false);
+
+  const plainVcf = sampleFile({ id: "3".repeat(64), name: "calls.vcf", tag: "VCF" });
+  const gzVcf = sampleFile({ id: "4".repeat(64), name: "calls.vcf.gz", tag: "VCF" });
+  assert.deepEqual(primaryTargets([plainVcf, gzVcf]), [plainVcf]);
+  assert.equal(canSetPrimary([plainVcf, gzVcf]), true);
+  assert.equal(canSetPrimary([{ ...plainVcf, primary: true }, gzVcf]), false);
+  assert.equal(canSetPrimary([plainVcf, { ...gzVcf, status: "being_made" }]), true);
 });
 
 test("#2199: preferredAlignment selects primary only from validated sources", () => {

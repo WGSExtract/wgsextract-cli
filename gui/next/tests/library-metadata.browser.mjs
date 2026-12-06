@@ -19,6 +19,8 @@ const pairAR2Id = "6".repeat(64);
 const pairBR1Id = "7".repeat(64);
 const pairBR2Id = "8".repeat(64);
 const singleFqId = "9".repeat(64);
+const plainVcfId = "a".repeat(64);
+const copyVcfId = "b".repeat(64);
 const personRoute = `/next/#person/${personId}`;
 
 async function startMetadataFixture(
@@ -342,7 +344,7 @@ test(
 
     await submitBtn.click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
-    await page.getByText("Removed person and deleted 2 generated files.").waitFor();
+    await page.getByText("Removed person and deleted 1 generated file.").waitFor();
     // Lab file remains unassigned and untouched; generated file is gone.
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
     await unassignedRegion.getByText("alice.cram").waitFor();
@@ -449,6 +451,25 @@ test(
           location: "/data/Alice/single.fastq.gz",
           origin: "lab",
         },
+        {
+          id: plainVcfId,
+          name: "plain_calls.vcf",
+          kind: "VCF",
+          size_bytes: 30_000_000,
+          status: "ready",
+          location: "/data/Alice/plain_calls.vcf",
+          origin: "lab",
+          compressed_copy_id: copyVcfId,
+        },
+        {
+          id: copyVcfId,
+          name: "plain_calls.vcf.gz",
+          kind: "VCF",
+          size_bytes: 10_000_000,
+          status: "ready",
+          location: "/data/Alice/plain_calls.vcf.gz",
+          origin: "generated",
+        },
       ],
     });
     const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
@@ -496,5 +517,16 @@ test(
     const singleReq = requests.filter((r) => r.url === `/v1/library/people/${personId}/primary`).at(-1);
     assert.equal(singleReq?.data.file_id, singleFqId);
     assert.equal(singleReq?.data.mate_file_id, undefined);
+
+    // Compressed-copy VCF row sends ONLY file_id (no mate_file_id) and hides Set as default once primary.
+    const copyVcfRow = page.locator(".source-files > li").filter({ hasText: "plain_calls.vcf" });
+    await copyVcfRow.getByLabel("Actions for plain_calls.vcf").click();
+    await copyVcfRow.getByRole("button", { name: "Set as default" }).click();
+    await copyVcfRow.getByText("Default", { exact: true }).waitFor();
+    const copyVcfReq = requests.filter((r) => r.url === `/v1/library/people/${personId}/primary`).at(-1);
+    assert.equal(copyVcfReq?.data.file_id, plainVcfId);
+    assert.equal(copyVcfReq?.data.mate_file_id, undefined);
+    await copyVcfRow.getByLabel("Actions for plain_calls.vcf").click();
+    assert.equal(await copyVcfRow.getByRole("button", { name: "Set as default" }).count(), 0);
   }
 );

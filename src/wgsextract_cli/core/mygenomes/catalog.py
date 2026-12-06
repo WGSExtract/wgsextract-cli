@@ -176,11 +176,17 @@ def entry_from_raw(folder: Path, entry_id: str, raw: dict[str, Any]) -> Entry:
     """Build an ``Entry`` from an already-parsed ``genome-config.toml`` mapping."""
     found = raw.get("entry")
     table: dict[str, Any] = found if isinstance(found, dict) else {}
-    files = [
-        parsed
-        for item in raw.get("files", [])
-        if isinstance(item, dict) and (parsed := CatalogFile.from_toml(item, folder))
-    ]
+    raw_files = raw.get("files")
+    files = (
+        [
+            parsed
+            for item in raw_files
+            if isinstance(item, dict)
+            and (parsed := CatalogFile.from_toml(item, folder))
+        ]
+        if isinstance(raw_files, list)
+        else []
+    )
     kind = table.get("kind")
     excluded = table.get("excluded", [])
     return Entry(

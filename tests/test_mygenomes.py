@@ -518,3 +518,21 @@ def test_set_primary_preserves_implicit_lab_origin_in_legacy_folder(
     assert set_primary(created, out_bam, library=library) == "alignment"
     out_record = created.find(out_bam)
     assert out_record is not None and out_record.origin == "generated"
+
+
+def test_entry_from_raw_handles_malformed_shapes(tmp_path: Path) -> None:
+    """Malformed-but-valid TOML shapes (e.g. files = true) do not raise TypeError."""
+    from wgsextract_cli.core.mygenomes.catalog import entry_from_raw
+
+    folder = tmp_path / "Bad"
+    folder.mkdir()
+    parsed = entry_from_raw(folder, "Bad", {"files": True, "entry": True})
+    assert parsed.name == "Bad"
+    assert parsed.files == []
+    assert parsed.excluded == []
+
+    parsed_list = entry_from_raw(
+        folder, "Bad", {"files": [True, "bad"], "entry": {"excluded": True}}
+    )
+    assert parsed_list.files == []
+    assert parsed_list.excluded == []

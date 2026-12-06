@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import uuid4
 
 from wgsextract_cli.core.config import mygenomes_library
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, format_genome_config
+from wgsextract_cli.core.genome_library import (
+    GENOME_CONFIG_KEYS,
+    GENOME_CONFIG_NAME,
+    format_genome_config,
+)
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
@@ -32,6 +36,7 @@ from wgsextract_cli.core.mygenomes.plan import (
     set_origin,
     set_primary,
 )
+from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _linked
@@ -64,7 +69,7 @@ else:
     import tomli as tomllib
 
 if TYPE_CHECKING:
-    from .library_registry import Registry, ResolvedScan
+    from .library_registry import Registry, ResolvedScan, Visibility
 
 _KIND_TO_ROLE: dict[str, str] = {
     "BAM": "alignment",
@@ -84,6 +89,14 @@ class RemovedCatalogRecord(TypedDict, total=False):
     catalog: dict[str, Any]
     excluded_rel: str
     was_excluded: bool
+    primary_slots: list[str]
+
+
+class RemovedPrimaryRecord(TypedDict):
+    """Registry primary slots held by a file before it was unlisted."""
+
+    person_id: str
+    slots: list[str]
 
 
 @dataclass(frozen=True)
@@ -125,7 +138,40 @@ def _mygenomes_root(scope: PathGuard) -> Path | None:
     return candidate
 
 
-def _verify_writable_config(parent: int | Path, *, allow_missing: bool) -> None:
+def _has_marked_mygenomes_ancestor(
+    folder: Path, mg_root: Path, scope: PathGuard
+) -> bool:
+    rel_parts = folder.relative_to(mg_root).parts
+    for depth in range(1, len(rel_parts)):
+        ancestor = mg_root.joinpath(*rel_parts[:depth])
+        located = _locate_dir_in_scope(ancestor, scope)
+        if located is None:
+            return True
+        anc_root, anc_parts = located
+        try:
+            with _directory(anc_root, anc_parts) as parent:
+                for marker in (GENOME_CONFIG_NAME, WORKSPACE_FILE):
+                    try:
+                        _entry_info(parent, marker)
+                        return True
+                    except FileNotFoundError:
+                        continue
+        except (OSError, RequestError):
+            return True
+    return False
+
+
+def _can_create_mygenomes_config(
+    folder: Path, mg_root: Path | None, scope: PathGuard
+) -> bool:
+    if mg_root is None or folder == mg_root or not folder.is_relative_to(mg_root):
+        return False
+    return not _has_marked_mygenomes_ancestor(folder, mg_root, scope)
+
+
+def _verify_writable_config(
+    parent: int | Path, *, allow_missing: bool
+) -> os.stat_result | None:
     try:
         info = _entry_info(parent, GENOME_CONFIG_NAME)
     except FileNotFoundError:
@@ -135,13 +181,14 @@ def _verify_writable_config(parent: int | Path, *, allow_missing: bool) -> None:
                 "path_not_allowed",
                 "Refusing to create genome-config.toml outside MyGenomes.",
             ) from None
-        return
+        return None
     if _linked(info) or not stat.S_ISREG(info.st_mode):
         raise RequestError(
             403,
             "path_not_allowed",
             "Refusing to overwrite a symbolic link or non-regular genome-config.toml.",
         )
+    return info
 
 
 def _load_mygenomes_entry(folder: Path | None, guard: PathGuard) -> Entry | None:
@@ -167,7 +214,7 @@ def _load_mygenomes_entry(folder: Path | None, guard: PathGuard) -> Entry | None
             try:
                 info = _entry_info(parent, GENOME_CONFIG_NAME)
             except FileNotFoundError:
-                if not in_mg_library:
+                if not _can_create_mygenomes_config(folder, mg_root, scope):
                     return None
                 return entry_from_raw(folder, entry_id, {})
             if (
@@ -190,6 +237,19 @@ def _load_mygenomes_entry(folder: Path | None, guard: PathGuard) -> Entry | None
         return None
     if not isinstance(parsed, dict):
         return None
+    raw_entry = parsed.get("entry")
+    if raw_entry is not None and not isinstance(raw_entry, dict):
+        return None
+    raw_files = parsed.get("files")
+    if raw_files is not None and (
+        not isinstance(raw_files, list)
+        or any(not isinstance(item, dict) for item in raw_files)
+    ):
+        return None
+    if isinstance(raw_entry, dict):
+        raw_excluded = raw_entry.get("excluded")
+        if raw_excluded is not None and not isinstance(raw_excluded, list):
+            return None
     return entry_from_raw(folder, entry_id, parsed)
 
 
@@ -205,25 +265,23 @@ def _save_mygenomes_entry(mg_entry: Entry, guard: PathGuard) -> None:
         )
     root, folder_parts = located
     mg_root = _mygenomes_root(scope)
-    in_mg_library = (
-        mg_root is not None
-        and mg_entry.folder != mg_root
-        and mg_entry.folder.is_relative_to(mg_root)
-    )
+    allow_missing = _can_create_mygenomes_config(mg_entry.folder, mg_root, scope)
     document = mg_entry.to_document()
     payload = format_genome_config(document).encode("utf-8")
     tmp_name = f".{GENOME_CONFIG_NAME}.{uuid4().hex}.tmp"
     with _directory(root, folder_parts) as parent:
-        _verify_writable_config(parent, allow_missing=in_mg_library)
+        existing = _verify_writable_config(parent, allow_missing=allow_missing)
+        mode = stat.S_IMODE(existing.st_mode) & 0o777 if existing is not None else 0o600
         if sys.platform != "win32" and isinstance(parent, int):
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            fd = os.open(tmp_name, flags, 0o666, dir_fd=parent)
+            fd = os.open(tmp_name, flags, 0o600, dir_fd=parent)
             try:
                 with os.fdopen(fd, "wb") as stream:
                     stream.write(payload)
                     stream.flush()
+                    os.fchmod(stream.fileno(), mode)
                     os.fsync(stream.fileno())
-                _verify_writable_config(parent, allow_missing=in_mg_library)
+                _verify_writable_config(parent, allow_missing=allow_missing)
                 os.replace(
                     tmp_name,
                     GENOME_CONFIG_NAME,
@@ -243,7 +301,7 @@ def _save_mygenomes_entry(mg_entry: Entry, guard: PathGuard) -> None:
                     stream.write(payload)
                     stream.flush()
                     os.fsync(stream.fileno())
-                _verify_writable_config(parent, allow_missing=in_mg_library)
+                _verify_writable_config(parent, allow_missing=allow_missing)
                 os.replace(tmp_path, parent / GENOME_CONFIG_NAME)
             except BaseException:
                 with contextlib.suppress(OSError):
@@ -294,14 +352,14 @@ def effective_origin(
     from_job: bool = False,
 ) -> Origin:
     """Determine whether a file is ``lab`` or ``generated``."""
-    if file_id in registry_origins:
-        return registry_origins[file_id]
     if overlay is not None:
         key = path_key(path)
         if key in overlay.origin_by_path:
             return overlay.origin_by_path[key]
-        if path.is_relative_to(overlay.folder):
-            return "generated" if (overlay.created or generated_origin(path)) else "lab"
+    if file_id in registry_origins:
+        return registry_origins[file_id]
+    if overlay is not None and path.is_relative_to(overlay.folder):
+        return "generated" if (overlay.created or generated_origin(path)) else "lab"
     if from_job or generated_origin(path):
         return "generated"
     return "lab"
@@ -394,7 +452,14 @@ def capture_mygenomes_removal(
         if absolute.is_relative_to(mg_entry.folder):
             record["excluded_rel"] = absolute.relative_to(mg_entry.folder).as_posix()
             record["was_excluded"] = mg_entry.is_excluded(absolute)
-        if "catalog" in record or "excluded_rel" in record:
+        toml_slots = [
+            slot
+            for slot, chosen in mg_entry.primary.items()
+            if path_key(chosen) == path_key(path)
+        ]
+        if toml_slots:
+            record["primary_slots"] = toml_slots
+        if "catalog" in record or "excluded_rel" in record or "primary_slots" in record:
             captured[path_key(path)] = record
     return captured
 
@@ -444,6 +509,12 @@ def sync_mygenomes_restore_files(
                 ]
                 if len(mg_entry.excluded) != before:
                     changed = True
+            primary_slots = record.get("primary_slots") if record else None
+            if isinstance(primary_slots, list):
+                for slot in primary_slots:
+                    if isinstance(slot, str) and slot in GENOME_CONFIG_KEYS:
+                        mg_entry.set_primary(slot, path)
+                        changed = True
         if changed:
             choose_primary(mg_entry)
             _save_mygenomes_entry(mg_entry, guard)
@@ -646,31 +717,54 @@ def mutate_visibility_batch(
             )
         for fid in file_ids:
             record = captured.get(path_key(scanned.locations[fid]))
-            if record is not None:
-                registry.visibility[fid] = {
-                    "location": str(scanned.locations[fid]),
-                    "hidden": True,
-                    "mygenomes": record,
-                }
-            else:
-                registry.visibility[fid] = {
-                    "location": str(scanned.locations[fid]),
-                    "hidden": True,
-                }
-            if (pid := valid[fid]) is not None:
+            held_slots: list[str] = []
+            pid = valid[fid]
+            if pid is not None:
                 unlisted_by_person.setdefault(pid, []).append(scanned.locations[fid])
                 edit: Any = registry.people.get(pid)
                 if edit and "primary" in edit:
+                    held_slots = [
+                        slot
+                        for slot, target in edit["primary"].items()
+                        if target == fid
+                    ]
                     edit["primary"] = {
                         slot: target
                         for slot, target in edit["primary"].items()
                         if target != fid
                     }
+            vis_entry: Visibility = {
+                "location": str(scanned.locations[fid]),
+                "hidden": True,
+            }
+            if record is not None:
+                vis_entry["mygenomes"] = record
+            if held_slots and pid is not None:
+                vis_entry["primary"] = {"person_id": pid, "slots": held_slots}
+            registry.visibility[fid] = vis_entry
         return unlisted_by_person, restored_by_person
 
     for fid in file_ids:
         saved_entry = registry.visibility[fid]
         saved_record: RemovedCatalogRecord | None = saved_entry.get("mygenomes")
+        saved_primary: RemovedPrimaryRecord | None = saved_entry.get("primary")
+        if saved_primary is not None:
+            p_pid = saved_primary.get("person_id")
+            p_slots = saved_primary.get("slots")
+            if isinstance(p_pid, str) and isinstance(p_slots, list):
+                valid_slots = [
+                    slot
+                    for slot in p_slots
+                    if isinstance(slot, str) and slot in GENOME_CONFIG_KEYS
+                ]
+                if valid_slots and (
+                    p_pid in registry.people or len(registry.people) < max_records
+                ):
+                    person_edit = registry.people.setdefault(p_pid, {})
+                    primary = dict(person_edit.get("primary", {}))
+                    for slot in valid_slots:
+                        primary[slot] = fid
+                    person_edit["primary"] = primary
         pid = saved_record.get("person_id") if saved_record else None
         if pid is None and fid in scanned.files:
             pid = scanned.files[fid][1]
@@ -681,6 +775,7 @@ def mutate_visibility_batch(
         if fid in scanned.visibility_only:
             saved_entry["hidden"] = False
             saved_entry.pop("mygenomes", None)
+            saved_entry.pop("primary", None)
         else:
             del registry.visibility[fid]
     return unlisted_by_person, restored_by_person
@@ -690,6 +785,7 @@ __all__ = [
     "MyGenomesOverlay",
     "PrimaryUpdate",
     "RemovedCatalogRecord",
+    "RemovedPrimaryRecord",
     "SidecarStamp",
     "VerifiedFile",
     "apply_job_origins",

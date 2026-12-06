@@ -84,7 +84,7 @@
           undo: action.listed ? undefined : { fileId: action.file.id, version: result.version },
         });
       } else if (removing) {
-        const result = await removePerson(
+        await removePerson(
           action.person.id,
           removeOutputs.deleteOutputs ? (removeOutputs.version ?? version) : version,
           scope.signal,
@@ -93,7 +93,7 @@
         dialog.close();
         saved(
           removeOutputs.deleteOutputs
-            ? metaText.personRemovedWithOutputs(result.deleted?.length ?? removeOutputs.fileIds.length)
+            ? metaText.personRemovedWithOutputs(removeOutputs.fileIds.length)
             : text.personRemoved,
           { removed: true }
         );

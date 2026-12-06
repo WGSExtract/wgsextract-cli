@@ -24,8 +24,18 @@ export function canBePrimary(file: GenomeFile): boolean {
   return file.status !== "being_made" && primaryKinds.has(file.tag);
 }
 
+export function primaryTargets(files: GenomeFile[]): GenomeFile[] {
+  const lead = files[0];
+  if (!lead) return [];
+  if (files.length === 2 && lead.tag === "FASTQ" && files[1].tag === "FASTQ") {
+    return [lead, files[1]];
+  }
+  return [lead];
+}
+
 export function canSetPrimary(files: GenomeFile[]): boolean {
-  return files.length > 0 && files.every(canBePrimary) && files.some((item) => !item.primary);
+  const targets = primaryTargets(files);
+  return targets.length > 0 && targets.every(canBePrimary) && targets.some((item) => !item.primary);
 }
 
 export function preferredAlignment(sources: GenomeFile[], realigned: GenomeFile[]): GenomeFile | undefined {
