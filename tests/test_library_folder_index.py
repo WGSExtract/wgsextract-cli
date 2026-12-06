@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
 
 from wgsextract_cli.server import library_registry as library_registry_mod
 from wgsextract_cli.server.library import LibraryScan, scan_library
-from wgsextract_cli.server.library_folder_index import PersonFolderIndex
+from wgsextract_cli.server.library_folder_index import (
+    PersonFolderIndex,
+    folder_entry_valid,
+)
 from wgsextract_cli.server.library_registry import LibraryRegistry
 from wgsextract_cli.server.operations import PathGuard
 
@@ -174,3 +182,86 @@ def test_2191_registry_resolve_person_folder_single_flight_and_eviction(
         assert results == [(root / "Ada", "Ada")] * 3
     finally:
         reg.close()
+
+
+def _fake_stat(
+    base: os.stat_result, *, attrs: int = 0, tag: int = 0
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        st_mode=base.st_mode,
+        st_ino=base.st_ino,
+        st_dev=base.st_dev,
+        st_nlink=base.st_nlink,
+        st_uid=base.st_uid,
+        st_gid=base.st_gid,
+        st_size=base.st_size,
+        st_atime=base.st_atime,
+        st_mtime=base.st_mtime,
+        st_ctime=base.st_ctime,
+        st_atime_ns=base.st_atime_ns,
+        st_mtime_ns=base.st_mtime_ns,
+        st_ctime_ns=base.st_ctime_ns,
+        st_file_attributes=attrs,
+        st_reparse_tag=tag,
+    )
+
+
+@pytest.mark.parametrize("cloud_tag", [0x9000001A, 0x80000021])
+def test_2191_folder_index_allows_cloud_tagged_person_folder_root(
+    tmp_path: Path, cloud_tag: int
+) -> None:
+    person_root = tmp_path / "Ada"
+    person_root.mkdir()
+    (person_root / "ada.bam").write_bytes(b"fixture")
+    guard = PathGuard([person_root])
+    scanned = scan_library(guard)
+    assert len(scanned.people) == 1
+    ada_id = scanned.people[0]["id"]
+
+    real_lstat = Path.lstat
+    reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+    def patched_lstat(self: Path) -> object:
+        base = real_lstat(self)
+        if self == person_root:
+            return _fake_stat(base, attrs=reparse, tag=cloud_tag)
+        return base
+
+    index = PersonFolderIndex(ttl_seconds=30.0)
+    with patch.object(Path, "lstat", patched_lstat):
+        recorded = index.record(guard, scanned)
+        assert ada_id in recorded
+        assert folder_entry_valid(recorded[ada_id], guard) is True
+        resolved = index.resolve(ada_id, guard, scan=lambda _: scanned)
+        assert resolved == (person_root, "Ada")
+
+
+@pytest.mark.parametrize("link_tag", [0xA000000C, 0xA0000003, 0xA0000019, 0])
+def test_2191_folder_index_blocks_name_surrogate_and_zero_reparse_tags(
+    tmp_path: Path, link_tag: int
+) -> None:
+    person_root = tmp_path / "Ada"
+    person_root.mkdir()
+    (person_root / "ada.bam").write_bytes(b"fixture")
+    guard = PathGuard([person_root])
+    scanned = scan_library(guard)
+    ada_id = scanned.people[0]["id"]
+
+    # Record cleanly first so we can verify both record() and folder_entry_valid().
+    index = PersonFolderIndex(ttl_seconds=30.0)
+    clean_entries = index.record(guard, scanned)
+    assert ada_id in clean_entries
+
+    real_lstat = Path.lstat
+    reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+    def patched_lstat(self: Path) -> object:
+        base = real_lstat(self)
+        if self == person_root:
+            return _fake_stat(base, attrs=reparse, tag=link_tag)
+        return base
+
+    with patch.object(Path, "lstat", patched_lstat):
+        assert folder_entry_valid(clean_entries[ada_id], guard) is False
+        assert index.record(guard, scanned) == {}
+        assert index.resolve(ada_id, guard, scan=lambda _: scanned) is None

@@ -15,6 +15,7 @@ from pathlib import Path, PureWindowsPath
 from typing import BinaryIO
 
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.paths import is_cloud_offline
 
 from .library import _id, _kind, _linked, _visible, file_stamp
 from .operations import PathGuard, RequestError
@@ -167,6 +168,7 @@ def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
     return (
         stat.S_ISREG(after.st_mode)
         and not _linked(after)
+        and not is_cloud_offline(after)
         and os.path.samestat(before, after)
         and before.st_mtime_ns == after.st_mtime_ns
         and before.st_ctime_ns == after.st_ctime_ns
@@ -215,7 +217,7 @@ def _file_kind(
     parts: tuple[str, ...],
     info: os.stat_result,
 ) -> GenomeKind | None:
-    if not stat.S_ISREG(info.st_mode) or _linked(info):
+    if not stat.S_ISREG(info.st_mode) or _linked(info) or is_cloud_offline(info):
         return None
 
     def read_head(path: Path) -> bytes:
@@ -249,7 +251,7 @@ def opened_genome(
         raise _denied()
     with _directory(root, parts[:-1]) as directory:
         info = _entry_info(directory, parts[-1])
-        if _linked(info):
+        if _linked(info) or is_cloud_offline(info):
             raise _denied()
         kind = _file_kind(directory, root, parts, info)
         if kind is not None:
@@ -295,7 +297,7 @@ def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[Binary
     """Open a known regular resource without following links under its root."""
     with _directory(root, parts[:-1]) as directory:
         info = _entry_info(directory, parts[-1])
-        if not stat.S_ISREG(info.st_mode) or _linked(info):
+        if not stat.S_ISREG(info.st_mode) or _linked(info) or is_cloud_offline(info):
             raise _denied()
         with _open_file(directory, root, parts, info) as stream:
             yield stream
@@ -344,6 +346,8 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                             "kind": "directory",
                         }
                     )
+                    continue
+                if is_cloud_offline(info):
                     continue
                 kind = _file_kind(directory, root, child, info)
                 if kind:

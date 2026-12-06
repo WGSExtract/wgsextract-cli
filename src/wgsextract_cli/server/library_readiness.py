@@ -17,6 +17,7 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.microarray.revisions import raw_header_identity
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -188,7 +189,8 @@ def add_readiness(
     scopes = (guard, browse_scope)
     allowed = [scope for scope in scopes if scope.allows(path)]
     try:
-        if not allowed or file_stamp(path.lstat()) != stamp:
+        info = path.lstat()
+        if not allowed or is_cloud_offline(info) or file_stamp(info) != stamp:
             return None
         facts = _header_facts(path, kind, stamp)
         reference = facts.reference

@@ -14,7 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
 
-from wgsextract_cli.core.paths import stat_identity_time_ns
+from wgsextract_cli.core.paths import (
+    is_cloud_offline as is_cloud_offline,
+)
+from wgsextract_cli.core.paths import (
+    stat_identity_time_ns,
+)
 
 AvatarMediaType = Literal[
     "image/jpeg",
@@ -110,8 +115,9 @@ def is_linked(info: os.stat_result) -> bool:
     if not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         return False
     tag = getattr(info, "st_reparse_tag", 0)
-    # Fail closed on tag 0 or any name-surrogate (link) tag; allow cloud placeholders
-    # (which may trigger the user's sync client to hydrate the file on read).
+    # Fail closed on tag 0 or any name-surrogate (link) tag; allow non-surrogate
+    # cloud reparse tags on directories and already-hydrated files. Online-only
+    # cloud files are skipped before open/sniff via is_cloud_offline.
     return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
 
 
@@ -139,12 +145,16 @@ def should_unlink_upload(info: os.stat_result, target_stat: os.stat_result) -> b
     )
 
 
-def is_regular_photo_stat(info: os.stat_result) -> bool:
+def is_openable_photo_stat(info: os.stat_result) -> bool:
     return (
         not is_linked(info)
+        and not is_cloud_offline(info)
         and stat.S_ISREG(info.st_mode)
-        and 0 < info.st_size <= MAX_PHOTO_BYTES
     )
+
+
+def is_regular_photo_stat(info: os.stat_result) -> bool:
+    return is_openable_photo_stat(info) and 0 < info.st_size <= MAX_PHOTO_BYTES
 
 
 def _name_key(value: str) -> str:

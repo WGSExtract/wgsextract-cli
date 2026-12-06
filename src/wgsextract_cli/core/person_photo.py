@@ -65,7 +65,10 @@ from ._person_photo_common import (
     has_reparse_ancestor as _has_reparse_ancestor,
 )
 from ._person_photo_common import (
-    is_linked as _is_linked,
+    is_linked as is_linked,
+)
+from ._person_photo_common import (
+    is_openable_photo_stat as _is_openable_photo_stat,
 )
 from ._person_photo_common import (
     is_regular_photo_stat as _is_regular_photo_stat,
@@ -167,7 +170,7 @@ def _windows_read_flags() -> int:
 
 def _open_windows_candidate_fd(candidate: Path) -> int:
     linfo = candidate.lstat()
-    if _is_linked(linfo) or not stat.S_ISREG(linfo.st_mode):
+    if not _is_openable_photo_stat(linfo):
         raise PhotoChangedError("Person photo changed while opening.")
     try:
         return os.open(candidate, _windows_read_flags())
@@ -376,7 +379,7 @@ if sys.platform != "win32":
             except FileNotFoundError:
                 existing = None
             if existing is not None and (
-                _is_linked(existing) or not stat.S_ISREG(existing.st_mode)
+                is_linked(existing) or not stat.S_ISREG(existing.st_mode)
             ):
                 raise PermissionError(
                     "Refusing to replace a non-regular file or symlink."
@@ -418,7 +421,7 @@ if sys.platform != "win32":
                     info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
                 except FileNotFoundError:
                     continue
-                if _is_linked(info) or not stat.S_ISREG(info.st_mode):
+                if is_linked(info) or not stat.S_ISREG(info.st_mode):
                     continue
                 try:
                     os.unlink(name, dir_fd=dir_fd)
@@ -502,7 +505,7 @@ def _check_windows_write_target(
     except FileNotFoundError:
         existing = None
     if existing is not None and (
-        _is_linked(existing) or not stat.S_ISREG(existing.st_mode)
+        is_linked(existing) or not stat.S_ISREG(existing.st_mode)
     ):
         raise PermissionError("Refusing to replace a non-regular file or symlink.")
     return target, existing
@@ -559,7 +562,7 @@ def _write_person_photo_windows(
         raise
 
     target_stat = target.lstat()
-    if _is_linked(target_stat) or not stat.S_ISREG(target_stat.st_mode):
+    if is_linked(target_stat) or not stat.S_ISREG(target_stat.st_mode):
         raise PermissionError("Person photo changed during upload.")
     _cleanup_uploads_windows(
         folder, real_folder, expected_stat, target_name, target_stat, allowed
@@ -587,7 +590,7 @@ def _remove_person_photo_windows(
             info = candidate.lstat()
         except FileNotFoundError:
             continue
-        if _is_linked(info) or not stat.S_ISREG(info.st_mode):
+        if is_linked(info) or not stat.S_ISREG(info.st_mode):
             continue
         if allowed is not None and not allowed(candidate):
             continue
@@ -610,11 +613,7 @@ def _verify_windows_opened_stat(
 ) -> bool:
     _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
     post_linfo = candidate.lstat()
-    return (
-        not _is_linked(post_linfo)
-        and stat.S_ISREG(post_linfo.st_mode)
-        and os.path.samestat(info, post_linfo)
-    )
+    return _is_openable_photo_stat(post_linfo) and os.path.samestat(info, post_linfo)
 
 
 def _sniff_regular_file_windows(

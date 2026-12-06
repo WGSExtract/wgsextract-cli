@@ -17,6 +17,7 @@ from wgsextract_cli.core.artifact_facts import (
     header_samples,
     read_header,
 )
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.result_files import fingerprint
 
 from .job_record import Job
@@ -187,7 +188,8 @@ class AlignmentVerificationCache:
             info = path.lstat()
             stamp = file_stamp(info)
             if (
-                not stat.S_ISREG(info.st_mode)
+                is_cloud_offline(info)
+                or not stat.S_ISREG(info.st_mode)
                 or LibraryIdentity.from_stamp(path, stamp) != identity
             ):
                 return False

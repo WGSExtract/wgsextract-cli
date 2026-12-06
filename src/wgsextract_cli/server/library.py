@@ -13,7 +13,7 @@ from typing import Literal
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.paths import stat_identity_time_ns
+from wgsextract_cli.core.paths import is_cloud_offline, stat_identity_time_ns
 from wgsextract_cli.core.quick_sex import SexEvidence
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -122,7 +122,7 @@ def _workspace(
         info = workspace.path.lstat()
     except OSError:
         return None
-    if _linked(info) or not stat.S_ISREG(info.st_mode):
+    if _linked(info) or is_cloud_offline(info) or not stat.S_ISREG(info.st_mode):
         return None
     doc = (
         read_workspace(workspace.path, max_bytes=MAX_WORKSPACE_BYTES)
@@ -316,7 +316,11 @@ def scan_library(
                             if os.name == "nt"
                             else entry.stat(follow_symlinks=False)
                         )
-                        if _linked(info) or not stat.S_ISREG(info.st_mode):
+                        if (
+                            _linked(info)
+                            or is_cloud_offline(info)
+                            or not stat.S_ISREG(info.st_mode)
+                        ):
                             continue
                         kind = _kind(path)
                         if kind is None or (

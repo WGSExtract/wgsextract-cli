@@ -10,7 +10,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .library import LibraryScan, _linked
+from wgsextract_cli.core.person_photo import is_linked
+
+from .library import LibraryScan
 from .library_browse import canonical_library_scope
 from .operations import PathGuard
 
@@ -45,9 +47,9 @@ def folder_entry_valid(entry: PersonFolderEntry, guard: PathGuard) -> bool:
     except OSError:
         return False
     if (
-        _linked(info)
+        is_linked(info)
         or not stat.S_ISDIR(info.st_mode)
-        or _linked(real_info)
+        or is_linked(real_info)
         or not stat.S_ISDIR(real_info.st_mode)
         or not guard.allows(real_owner)
     ):
@@ -86,7 +88,7 @@ class PersonFolderIndex:
                 info = owner.lstat()
             except OSError:
                 continue
-            if _linked(info) or not stat.S_ISDIR(info.st_mode):
+            if is_linked(info) or not stat.S_ISDIR(info.st_mode):
                 continue
             entries[person_id] = PersonFolderEntry(
                 owner=owner,
