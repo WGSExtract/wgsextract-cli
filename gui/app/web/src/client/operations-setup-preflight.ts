@@ -29,6 +29,10 @@ export function setupInstallSizePrecheck() {
     return { diskSpaceGB: String(requiredGB), diskSpacePath: "{{bundleRoot}}" };
 }
 export function ensureSetupPreflight() {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return null;
+    }
     const precheck = setupInstallSizePrecheck();
     if (!precheck) {
         clearSetupPreflight();
@@ -43,11 +47,11 @@ export function ensureSetupPreflight() {
         return state.setupPreflight;
     }
     const request = new AbortController();
-    const bundle = captureBundleToken();
     backgroundPreflight = request;
     state.loadingSetupPreflight = true;
     api<PrecheckResult>("/api/precheck", {
         method: "POST",
+        bundleGeneration: bundle.bundleGeneration,
         body: { target: { kind: "setup" }, labels: precheckLabels() },
         signal: request.signal,
     })
@@ -77,6 +81,7 @@ export async function resolveSetupPreflight(signal: AbortSignal, bundleToken: Bu
     try {
         const result = await api<PrecheckResult>("/api/precheck", {
             method: "POST",
+            bundleGeneration: bundleToken.bundleGeneration,
             body: { target: { kind: "setup" }, labels: precheckLabels() },
             signal,
         });

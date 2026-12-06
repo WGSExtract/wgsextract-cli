@@ -37,8 +37,8 @@ export function setupProblem() {
 }
 
 export function confirmSetupProblemReport() {
-    if (state.pendingConfirmation || !canReportSetupProblem()) return;
     const bundle = captureBundleToken();
+    if (state.pendingConfirmation || !canReportSetupProblem() || !isBundleTokenCurrent(bundle)) return;
     state.pendingConfirmation = {
         title: desktopText("desktop.setupReport.confirmTitle"),
         message: desktopText("desktop.setupReport.confirmMessage"),
@@ -48,7 +48,7 @@ export function confirmSetupProblemReport() {
             if (!isBundleTokenCurrent(bundle)) return;
             const title = desktopText("desktop.setupReport.title");
             try {
-                await api("/api/setup/report-problem", { body: setupProblem() });
+                await api("/api/setup/report-problem", { bundleGeneration: bundle.bundleGeneration, body: setupProblem() });
             } catch (error) {
                 if (!isBundleTokenCurrent(bundle)) return;
                 state.activeTerminalID = appendTerminal("error", title, errorMessage(error));

@@ -2931,3 +2931,128 @@ test("#2187: /api/next/settings and /api/manifest reject with 409 if the bundle 
   assert.equal(manifestResponse.status, 409);
   assert.match((await manifestResponse.json()).error, /setupBundleChanged/);
 });
+
+test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle-generation header", async (t) => {
+  const { baseURL, port, calls, context, tempRoot } = await withTestServer(t, {
+    bundleGeneration: 1,
+    setupRevision: 1,
+    nativePicker: {
+      url: "http://127.0.0.1:0",
+      token: "unused",
+    },
+  });
+  const bundleB = path.join(tempRoot, "bundle-b");
+  await mkdir(bundleB, { recursive: true });
+  await writeFile(path.join(bundleB, "config.toml"), "threads = 8\n");
+  context.bundleRoot = bundleB;
+
+  const staleHeaders = { "x-wgse-bundle-generation": "0" };
+  const currentHeaders = { "x-wgse-bundle-generation": "1" };
+
+  // Bundle-bound POST routes carrying old generation 0 must be rejected with 412 before running or writing.
+  const staleChecks = [
+    ["/api/config/save", { controlID: "settings", values: { threads: "2" } }],
+    ["/api/config/load", { controlID: "settings" }],
+    ["/api/run/stream", { action: { pageID: "main", sectionID: "run", actionID: "run" }, context: { fieldValues: { sample: "from-a" } } }],
+    ["/api/datasource", { source: { pageID: "main", sectionID: "run", controlID: "library" }, context: {} }],
+    ["/api/precheck", { target: { kind: "action", pageID: "main", sectionID: "run", actionID: "run" }, context: {}, labels: {} }],
+    ["/api/prerequisites", { action: { pageID: "main", sectionID: "run", actionID: "run" }, context: {} }],
+    ["/api/existing-output", { action: { pageID: "main", sectionID: "run", actionID: "run" }, context: {} }],
+    ["/api/open-bundle-workspace", {}],
+    ["/api/storage/summary", {}],
+    ["/api/path/pick", { kind: "file", title: "Pick BAM" }],
+  ];
+  for (const [route, body] of staleChecks) {
+    const res = await apiFetch(baseURL, route, { body, headers: staleHeaders });
+    assert.equal(res.status, 412, `stale generation must be rejected on ${route}`);
+    assert.equal((await res.json()).code, "stale_bundle_generation", `stale code expected on ${route}`);
+  }
+  assert.equal(calls.runProcess.length, 0, "stale requests must not spawn any process");
+  assert.equal(await readFile(path.join(bundleB, "config.toml"), "utf8"), "threads = 8\n", "stale config save must not modify bundle B");
+
+  // Even the current generation is rejected with 412 while setupContextChanging is true.
+  context.setupContextChanging = true;
+  const duringSwitch = await apiFetch(baseURL, "/api/config/save", {
+    body: { controlID: "settings", values: { threads: "2" } },
+    headers: currentHeaders,
+  });
+  context.setupContextChanging = false;
+  assert.equal(duringSwitch.status, 412);
+  assert.equal((await duringSwitch.json()).code, "stale_bundle_generation");
+
+  // Current generation succeeds once the switch is not in progress.
+  const validSave = await apiFetch(baseURL, "/api/config/save", {
+    body: { controlID: "settings", values: { threads: "12" } },
+    headers: currentHeaders,
+  });
+  assert.equal(validSave.status, 200);
+  assert.match(await readFile(path.join(bundleB, "config.toml"), "utf8"), /threads\s*=\s*("12"|12)/);
+
+  // Unfinished HTTP body arriving after bundleGeneration advances is rejected in readBody() before writing.
+  const delayedPayload = JSON.stringify({ controlID: "settings", values: { threads: "99" } });
+  let finishDelayedBody;
+  const delayedResponse = new Promise((resolve, reject) => {
+    const req = httpRequest({
+      hostname: "127.0.0.1",
+      port,
+      path: "/api/config/save",
+      method: "POST",
+      headers: {
+        "x-gfc-token": apiToken,
+        "x-wgse-bundle-generation": "1",
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(delayedPayload),
+      },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+    });
+    req.on("error", reject);
+    req.write(delayedPayload.slice(0, 12));
+    req.flushHeaders();
+    t.after(() => req.destroy());
+    finishDelayedBody = () => req.end(delayedPayload.slice(12));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  context.bundleGeneration = 2;
+  finishDelayedBody();
+  const delayedResult = await delayedResponse;
+  assert.equal(delayedResult.status, 412);
+  assert.equal(delayedResult.body.code, "stale_bundle_generation");
+  assert.doesNotMatch(await readFile(path.join(bundleB, "config.toml"), "utf8"), /99/);
+
+  // Replacement initialization read (/api/manifest) is not blocked by an old header.
+  const manifestRes = await apiFetch(baseURL, "/api/manifest", { headers: staleHeaders });
+  assert.equal(manifestRes.status, 200);
+  assert.equal((await manifestRes.json()).bundleGeneration, 2);
+
+  // A slow /api/datasource from an old bundle must not populate the replacement bundle's dynamicActions map.
+  const dsStarted = Promise.withResolvers();
+  const releaseDs = Promise.withResolvers();
+  context.runProcess = async () => {
+    dsStarted.resolve();
+    await releaseDs.promise;
+    return {
+      exitCode: 0,
+      stdout: JSON.stringify({
+        rows: [{ id: "old-row" }],
+        rowActions: [{ id: "stale-action", title: "Stale", command: { executable: "stale", arguments: [] } }],
+      }),
+      stderr: "",
+    };
+  };
+  const oldDynamicActions = context.dynamicActions;
+  const slowDs = apiFetch(baseURL, "/api/datasource", {
+    body: { source: { pageID: "main", sectionID: "run", controlID: "library" }, context: {} },
+    headers: { "x-wgse-bundle-generation": "2" },
+  });
+  await dsStarted.promise;
+  const replacementDynamicActions = new Map();
+  context.dynamicActions = replacementDynamicActions;
+  context.bundleGeneration = 3;
+  releaseDs.resolve();
+  assert.equal((await slowDs).status, 200);
+  assert.equal(oldDynamicActions.size, 0);
+  assert.equal(replacementDynamicActions.size, 0, "stale datasource completion must not populate replacement bundle dynamicActions");
+});

@@ -1,4 +1,4 @@
-import { api, ApiResponseError } from "./api.js";
+import { api, ApiResponseError, setBundleGenerationProvider } from "./api.js";
 import { state } from "./state.js";
 
 export const STALE_BUNDLE_GENERATION_STATUS = 412;
@@ -33,7 +33,62 @@ function createSaveContext(): SaveContext {
 
 let activeSaveContext = createSaveContext();
 let activeSwitchGate: Promise<void> | null = null;
+let bundleSwitching = false;
 let suppressSaves = false;
+
+setBundleGenerationProvider(() => state.bundleGeneration);
+
+/** True from bundle switch commit until the replacement manifest is installed and rendered. */
+export function isBundleSwitching(): boolean {
+    return bundleSwitching;
+}
+
+function setBundleSwitchingUI(busy: boolean) {
+    if (typeof document === "undefined") {
+        return;
+    }
+    const app = document.querySelector<HTMLElement>("#app");
+    if (!app) {
+        return;
+    }
+    if (busy) {
+        app.inert = true;
+        app.setAttribute("aria-busy", "true");
+        app.dataset.bundleSwitching = "true";
+        app.dataset.state = "switching";
+        return;
+    }
+    if (app.dataset.bundleSwitching === "true") {
+        app.inert = false;
+        app.removeAttribute("aria-busy");
+        delete app.dataset.bundleSwitching;
+        if (app.dataset.state === "switching") {
+            app.dataset.state = "ready";
+        }
+    }
+}
+
+/** Re-applies the switching busy/inert state on `#app` (e.g. after closing old-bundle overlays). */
+export function syncBundleSwitchingUI() {
+    setBundleSwitchingUI(bundleSwitching || activeSwitchGate !== null);
+}
+
+/** Clears the switching busy/inert state on `#app` once the replacement bundle or error view is rendered. */
+export function clearBundleSwitchingUI() {
+    setBundleSwitchingUI(false);
+}
+
+/**
+ * Ends the switching phase once `bootstrap()` has installed the replacement manifest, root path, and generation
+ * into `state`, right before `render()` kicks off the replacement bundle's own initialization reads.
+ */
+export function completeBundleInstall() {
+    if (bundleSwitching || activeSaveContext.invalidated) {
+        activeSaveContext = createSaveContext();
+    }
+    bundleSwitching = false;
+    suppressSaves = false;
+}
 
 /** Captures the active bundle instance before async work so stale continuations can be discarded after a switch. */
 export function captureBundleToken(): BundleToken {
@@ -46,6 +101,7 @@ export function captureBundleToken(): BundleToken {
 
 export function isBundleTokenCurrent(token: BundleToken): boolean {
     return (
+        !bundleSwitching &&
         !token.saveContext.invalidated &&
         token.saveContext === activeSaveContext &&
         state.bundleGeneration === token.bundleGeneration &&
@@ -75,16 +131,20 @@ export function createBundleQueue() {
 export type BundleSwitchGuard = {
     /** Called once `/api/bundle/load` succeeds, before resetting client state and bootstrapping the replacement bundle. */
     commit: () => void;
-    /** Called in `finally`; rolls back a failed switch if `commit()` was not called, and re-enables saves. */
-    finish: () => void;
+    /** Called in `finally`; rolls back a failed switch if `commit()` was not called, and finalizes switching state. */
+    finish: (bootstrapSucceeded?: boolean) => void;
 };
 
 /**
- * Coordinates state and section saves across a bundle switch:
- * - While `/api/bundle/load` is in flight, queued saves pause instead of dropping so a failed load keeps pending edits.
- * - On `commit()`, the old bundle's save context is invalidated and replaced with fresh queues so queued old-bundle
- *   saves drop silently and new-bundle saves never deadlock behind a held old request.
- * - Between `commit()` and `finish()` (while bootstrapping the replacement bundle), stray saves are suppressed.
+ * Coordinates state saves and bundle-bound operations across a bundle switch:
+ * - While `/api/bundle/load` is in flight, queued saves pause instead of dropping so a failed load keeps pending edits,
+ *   and `#app` is marked inert and `aria-busy="true"` so old controls cannot be interacted with.
+ * - On `commit()`, the old bundle's save context is invalidated and replaced with an invalidated switching context
+ *   (`bundleSwitching = true`) so `waitForSectionSaves()` never deadlocks behind held old saves, queued old-bundle
+ *   saves drop silently, and any newly captured token during switching is never current.
+ * - `completeBundleInstall()` (or `finish(true)` fallback) exits the switching phase once the replacement manifest is
+ *   installed; if `bootstrap()` reports failure (`finish(false)`), the context stays invalidated so stale operations
+ *   cannot fire against the replacement server bundle.
  */
 export function beginBundleSwitch(): BundleSwitchGuard {
     let resolveGate!: () => void;
@@ -92,6 +152,7 @@ export function beginBundleSwitch(): BundleSwitchGuard {
         resolveGate = resolve;
     });
     activeSwitchGate = gate;
+    setBundleSwitchingUI(true);
     let committed = false;
     let finished = false;
     const releaseGate = () => {
@@ -108,19 +169,30 @@ export function beginBundleSwitch(): BundleSwitchGuard {
             committed = true;
             activeSaveContext.invalidated = true;
             activeSaveContext = createSaveContext();
+            activeSaveContext.invalidated = true;
+            bundleSwitching = true;
             suppressSaves = true;
+            setBundleSwitchingUI(true);
             releaseGate();
         },
-        finish() {
+        finish(bootstrapSucceeded = true) {
             if (finished) {
                 return;
             }
             finished = true;
             if (committed) {
-                suppressSaves = false;
+                if (bundleSwitching) {
+                    bundleSwitching = false;
+                    if (bootstrapSucceeded) {
+                        suppressSaves = false;
+                        activeSaveContext = createSaveContext();
+                    }
+                    clearBundleSwitchingUI();
+                }
             } else {
                 activeSaveContext.failedSwitches += 1;
                 releaseGate();
+                clearBundleSwitchingUI();
             }
         },
     };
@@ -158,6 +230,7 @@ async function sendStatePatch(bundleToken: BundleToken, patch: Record<string, un
         try {
             await api<void>("/api/state/save", {
                 method: "POST",
+                bundleGeneration,
                 body: {
                     bundleGeneration,
                     state: patch,

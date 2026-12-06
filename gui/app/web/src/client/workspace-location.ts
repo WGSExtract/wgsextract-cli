@@ -42,6 +42,7 @@ export function resetWorkspaceLocationState() {
 export function bindWorkspaceLocationControls(app: HTMLElement) {
     delegateControls<"change", HTMLInputElement>(app, "change", {
         "input[data-workspace-location-input]": (input) => {
+            if (!isBundleTokenCurrent(captureBundleToken())) return;
             state.workspaceLocationDraft = input.value.trim();
             scheduleRender();
         },
@@ -61,6 +62,7 @@ export function bindWorkspaceLocationDialog(app: HTMLElement) {
         await moveWorkspace();
     }));
     app.querySelector("[data-workspace-location-setting-only]")?.addEventListener("click", async () => {
+        if (!isBundleTokenCurrent(captureBundleToken())) return;
         const save = saveSettingOnly;
         state.workspaceMove = null;
         saveSettingOnly = null;
@@ -72,10 +74,14 @@ export function bindWorkspaceLocationDialog(app: HTMLElement) {
 
 async function chooseWorkspaceLocation() {
     const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     const location = state.workspaceLocation;
     try {
         const result = await api<PathPickResponse>("/api/path/pick", {
             method: "POST",
+            bundleGeneration: bundle.bundleGeneration,
             body: {
                 kind: "directory",
                 title: state.labels.workspaceLocationFolderLabel,
@@ -98,7 +104,7 @@ async function chooseWorkspaceLocation() {
 }
 
 function askToMoveWorkspace(folder: string | null) {
-    if (folder !== "" && !moveInProgress()) {
+    if (folder !== "" && !moveInProgress() && isBundleTokenCurrent(captureBundleToken())) {
         state.workspaceMove = { folder, running: false, percent: 0 };
         scheduleRender();
     }
@@ -130,6 +136,10 @@ function moveInProgress() {
 }
 
 async function moveWorkspace() {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     const move = state.workspaceMove;
     if (!move) {
         return;
@@ -139,7 +149,6 @@ async function moveWorkspace() {
         return;
     }
     if (move.running) return;
-    const bundle = captureBundleToken();
     move.running = true;
     scheduleRender();
     let failure: string | null = null;

@@ -51,6 +51,9 @@ export function setFieldValues(values: Record<string, string>, bundleToken: Bund
 
 /** Runs an action's `setFields`, its placeholders read from `context` (a row action's row), then opens its `openPage`. */
 export function runSetFieldsAction(action: ActionSpec, context: CommandContext, bundleToken: BundleToken = captureBundleToken()) {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return Promise.resolve();
+    }
     const values = Object.fromEntries(Object.entries(action.setFields ?? {}).map(([id, value]) => [id, interpolate(value, context).trim()]));
     return enqueueSelectionUpdate(bundleToken, async () => {
         if (action.openPage && state.manifest?.pages.some((page) => page.id === action.openPage)) {

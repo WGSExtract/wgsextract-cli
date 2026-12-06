@@ -42,6 +42,9 @@ export async function runAction(
     options: { prerequisitesChecked?: boolean; skipExistingCheck?: boolean; forceRerun?: boolean; opener?: HTMLElement | null } = {},
 ) {
     const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     const { confirm } = action;
     if (confirm) {
         const { confirm: _confirm, ...confirmedAction } = action;
@@ -86,7 +89,7 @@ export async function runAction(
                 });
             }
             if (existing.openPath) {
-                void api<void>("/api/result/open", { method: "POST", body: { path: existing.openPath, reveal: false } }).catch((error: unknown) => {
+                void api<void>("/api/result/open", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: { path: existing.openPath, reveal: false } }).catch((error: unknown) => {
                     if (!isBundleTokenCurrent(bundle)) return;
                     appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
                     scheduleRender();
@@ -140,6 +143,7 @@ export async function runAction(
         "/api/run/stream",
         { action: reference, context, ...(options.forceRerun ? { force: true } : {}) },
         noticeRun,
+        { bundleToken: bundle },
     );
 }
 
@@ -153,9 +157,12 @@ export async function streamCommand(
     endpoint: string,
     body: Record<string, unknown>,
     noticeRun: NoticeRun | null = null,
-    options: { onOutput?: (text: string) => void; signal?: AbortSignal } = {},
+    options: { onOutput?: (text: string) => void; signal?: AbortSignal; bundleToken?: BundleToken } = {},
 ): Promise<number | null> {
-    const bundle = captureBundleToken();
+    const bundle = options.bundleToken ?? captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return null;
+    }
     const command = action.command ? displayCommand(action.command, context) : "";
     const pageID = state.activePageID;
     const primaryFile = jobPrimaryFile(action, context, state.manifest);
@@ -335,7 +342,7 @@ function showResult(action: ActionSpec, document: ResultDocument | null, bundle:
     }
     const report = preferredOutput(document, action.openOutput);
     if (report) {
-        void api<void>("/api/result/open", { method: "POST", body: { path: report.path, reveal: false } }).catch((error: unknown) => {
+        void api<void>("/api/result/open", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: { path: report.path, reveal: false } }).catch((error: unknown) => {
             if (!isBundleTokenCurrent(bundle)) return;
             appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
             scheduleRender();

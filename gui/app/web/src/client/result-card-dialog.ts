@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
 import { errorMessage, formatLabel } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent, type BundleToken } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
@@ -23,14 +24,18 @@ let request = 0;
  * is static HTML: its frame is sandboxed without scripts, forms, popups or navigation.
  */
 export async function openResultCard(filePath: string, labels: Labels, options: { onRerun?: () => void } = {}) {
-    return openCard(api<ResultCard>("/api/result/card", { body: { path: filePath } }), labels, options.onRerun);
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) return;
+    return openCard(api<ResultCard>("/api/result/card", { bundleGeneration: bundle.bundleGeneration, body: { path: filePath } }), labels, bundle, options.onRerun);
 }
 
 export async function openHistoryResultCard(id: string, labels: Labels) {
-    return openCard(api<ResultCard>("/api/jobs/result-card", { body: { id } }), labels, undefined, labels.jobsHistoryCardUnavailable);
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) return;
+    return openCard(api<ResultCard>("/api/jobs/result-card", { bundleGeneration: bundle.bundleGeneration, body: { id } }), labels, bundle, undefined, labels.jobsHistoryCardUnavailable);
 }
 
-async function openCard(source: Promise<ResultCard>, labels: Labels, onRerun?: () => void, unavailable?: string) {
+async function openCard(source: Promise<ResultCard>, labels: Labels, bundle: BundleToken, onRerun?: () => void, unavailable?: string) {
     const ticket = ++request;
     let card: ResultCard;
     try {
@@ -38,13 +43,13 @@ async function openCard(source: Promise<ResultCard>, labels: Labels, onRerun?: (
     }
     catch (error) {
         // A deleted card or a refused path shows in the terminal, as Open and Show in Folder do.
-        if (ticket !== request) return;
+        if (ticket !== request || !isBundleTokenCurrent(bundle)) return;
         appendTerminal("error", state.labels.terminalProcessErrorTitle, unavailable ?? errorMessage(error));
         scheduleRender();
         return;
     }
     // A later request (a newer run's card) wins over a slower earlier one.
-    if (ticket !== request) {
+    if (ticket !== request || !isBundleTokenCurrent(bundle)) {
         return;
     }
     closeResultCard();

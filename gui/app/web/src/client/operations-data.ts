@@ -38,6 +38,10 @@ export function clearStorageSummaryCache() {
 }
 
 export function ensureStorageSummary(key: string, onSettled?: () => void) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     if (state.storageSummaryKey === key && (state.storageSummary || state.loadingStorageSummary || failedStorageSummaryKey === key)) {
         return;
     }
@@ -51,9 +55,8 @@ export function ensureStorageSummary(key: string, onSettled?: () => void) {
     state.storageSummaryKey = key;
     state.loadingStorageSummary = true;
     const generation = storageSummaryGeneration;
-    const bundle = captureBundleToken();
     const current = () => isBundleTokenCurrent(bundle) && generation === storageSummaryGeneration && state.storageSummaryKey === key;
-    api<StorageSummaryResponse>("/api/storage/summary", { method: "POST", body: {} })
+    api<StorageSummaryResponse>("/api/storage/summary", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: {} })
         .then((summary) => {
             if (current()) {
                 state.storageSummary = summary;
@@ -102,6 +105,10 @@ function invalidateDataSource(key: string) {
 }
 
 export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     // Two pages can reuse a field ID without sharing its data source or its failure.
     const previousPage = sourcePages.get(key);
     if (previousPage !== undefined && previousPage !== source.pageID) {
@@ -118,9 +125,8 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     state.loadingDataSources.add(key);
     const generation = dataSourceGeneration;
     const keyGeneration = keyGenerations.get(key) ?? 0;
-    const bundle = captureBundleToken();
     const current = () => isBundleTokenCurrent(bundle) && generation === dataSourceGeneration && keyGeneration === (keyGenerations.get(key) ?? 0);
-    api<DataSourcePayload>("/api/datasource", { method: "POST", body: { source, context } })
+    api<DataSourcePayload>("/api/datasource", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: { source, context } })
         .then((payload) => {
         if (!current()
             || Object.keys(payload.displayPaths ?? {}).some((id) => state.fieldValues[id] !== context.fieldValues?.[id])) {
@@ -188,16 +194,20 @@ function dropActionPrechecks(drop: (key: string) => boolean) {
 }
 
 export function ensureActionPrecheck(key: string, reference: ActionReference, context: CommandContext) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return null;
+    }
     if (key) visiblePrechecks?.add(key);
     if (!key || state.actionPrechecks.has(key) || state.actionPrecheckErrors.has(key) || state.loadingActionPrechecks.has(key)) {
         return state.actionPrechecks.get(key) ?? null;
     }
     const request = new AbortController();
-    const bundle = captureBundleToken();
     pendingPrechecks.set(key, request);
     state.loadingActionPrechecks.add(key);
     api<PrecheckResult>("/api/precheck", {
         method: "POST",
+        bundleGeneration: bundle.bundleGeneration,
         body: { target: { kind: "action", ...reference }, context, labels: precheckLabels() },
         signal: request.signal,
     })
@@ -216,10 +226,12 @@ export function ensureActionPrecheck(key: string, reference: ActionReference, co
     return null;
 }
 export function retryDataSource(key: string) {
+    if (!isBundleTokenCurrent(captureBundleToken())) return;
     state.dataSourceErrors.delete(key);
     scheduleRender();
 }
 export function retryActionPrecheck(key: string) {
+    if (!isBundleTokenCurrent(captureBundleToken())) return;
     state.actionPrecheckErrors.delete(key);
     scheduleRender();
 }
@@ -238,14 +250,14 @@ export function contextWithFileState(context: CommandContext): CommandContext {
     return fileStateValues ? { ...context, fileStateValues } : context;
 }
 function ensureFileState(key: string, context: CommandContext) {
-    if (!key || state.fileStateValues.has(key) || state.loadingFileStates.has(key)) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle) || !key || state.fileStateValues.has(key) || state.loadingFileStates.has(key)) {
         return;
     }
     const generation = fileStateGeneration;
-    const bundle = captureBundleToken();
     const current = () => isBundleTokenCurrent(bundle) && generation === fileStateGeneration;
     state.loadingFileStates.add(key);
-    api<FileStateResponse>("/api/file-state", { method: "POST", body: { context } })
+    api<FileStateResponse>("/api/file-state", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: { context } })
         .then((result) => {
         if (!current()) {
             return;

@@ -15,9 +15,14 @@ export function bindResultEvents(root: HTMLElement) {
     delegateControls(root, "click", {
         "[data-result-open], [data-result-reveal]": async (button) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const reveal = button.dataset.resultReveal != null;
             try {
-                await api<void>("/api/result/open", { method: "POST", body: { path: button.dataset.resultReveal ?? button.dataset.resultOpen, reveal } });
+                await api<void>("/api/result/open", {
+                    method: "POST",
+                    bundleGeneration: bundle.bundleGeneration,
+                    body: { path: button.dataset.resultReveal ?? button.dataset.resultOpen, reveal },
+                });
             }
             catch (error) {
                 if (!isBundleTokenCurrent(bundle)) return;
@@ -25,7 +30,13 @@ export function bindResultEvents(root: HTMLElement) {
                 scheduleRender();
             }
         },
-        "[data-result-card]": (button) => { void openResultCard(button.dataset.resultCard ?? "", state.labels); },
-        "[data-job-result-card]": (button) => { void openHistoryResultCard(button.dataset.jobResultCard ?? "", state.labels); },
+        "[data-result-card]": (button) => {
+            if (!isBundleTokenCurrent(captureBundleToken())) return;
+            void openResultCard(button.dataset.resultCard ?? "", state.labels);
+        },
+        "[data-job-result-card]": (button) => {
+            if (!isBundleTokenCurrent(captureBundleToken())) return;
+            void openHistoryResultCard(button.dataset.jobResultCard ?? "", state.labels);
+        },
     });
 }

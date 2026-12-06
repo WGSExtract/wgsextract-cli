@@ -5,6 +5,11 @@ import { isViewerBuild } from "../../../shared/viewer-rows.js";
 import type { RemoteViewerResult } from "./genome-viewer-remote.js";
 
 let pane: HTMLElement | undefined;
+let closeOpenViewer: ((restoreFocus?: boolean) => void) | undefined;
+
+export function closeGenomeViewer() {
+    closeOpenViewer?.(false);
+}
 
 /**
  * A sibling of #app survives command-output renders without unloading either document or its streams.
@@ -16,7 +21,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
         return;
     }
     const app = host ?? document.querySelector<HTMLElement>("#app");
-    if (!app) {
+    if (!app || app.dataset?.bundleSwitching === "true") {
         return;
     }
     const previousDisplay = app.style.display;
@@ -138,18 +143,24 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
         }
     };
     window.addEventListener("message", onMessage);
-    back.addEventListener("click", () => {
+    const closeViewer = (restoreFocus = true) => {
+        if (closed) return;
         closed = true;
         void release();
         window.removeEventListener("message", onMessage);
         window.removeEventListener("pagehide", pagehide);
         container.remove();
         pane = undefined;
+        closeOpenViewer = undefined;
         app.style.display = previousDisplay;
         app.inert = false;
         app.removeAttribute("aria-hidden");
-        (app.querySelector<HTMLElement>(focusSelector) ?? app.querySelector<HTMLElement>("[data-genome-viewer-open]"))?.focus();
-    });
+        if (restoreFocus) {
+            (app.querySelector<HTMLElement>(focusSelector) ?? app.querySelector<HTMLElement>("[data-genome-viewer-open]"))?.focus();
+        }
+    };
+    back.addEventListener("click", () => closeViewer(true));
+    closeOpenViewer = closeViewer;
     container.append(back, frame);
     document.body.append(container);
     pane = container;

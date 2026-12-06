@@ -814,6 +814,302 @@ test("#2187: stale path picker, multi-field selection, setup, section expansion,
   assert.equal(stateSaves.length, 2, "no stale /api/state/save may be enqueued after switching to Bundle B");
 });
 
+test("#2187: bundle switching phase gates config edits, actions, path picks, setup, and jobs until replacement manifest installs", async (t) => {
+  resetState();
+  const makeManifest = (name) => ({
+    displayName: name,
+    setup: {
+      initialInstallSizeGB: 2,
+      steps: [{ id: "install", kind: "setupScript", label: "Install", value: "scripts/install.sh" }],
+    },
+    pages: [
+      {
+        id: "main",
+        sections: [
+          {
+            id: "run",
+            actions: [
+              { id: "run", title: "Run", command: { executable: "tool", arguments: ["{{sample}}"] } },
+              { id: "confirm_run", title: "Delete", confirm: { title: "Sure?" }, command: { executable: "rm", arguments: [] } },
+              { id: "select_sample", title: "Select", setFields: { sample: "from-a-action" } },
+            ],
+            controls: [
+              {
+                id: "settings",
+                kind: "configEditor",
+                label: "Settings",
+                configFile: { path: "config.toml" },
+                settings: [{ id: "ref", key: "ref_path", kind: "path", field: "ref_path", value: "" }],
+              },
+              { id: "ref_path", kind: "path", label: "Reference" },
+              { id: "sample", kind: "text", label: "Sample" },
+              { id: "flags", kind: "checkboxGroup", label: "Flags", options: [{ id: "fast" }] },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  // Mount a minimal `#app` mock to verify accessible busy/inert state and cleared action invocations.
+  const appAttrs = new Map();
+  const appEl = {
+    inert: false,
+    dataset: { state: "ready" },
+    setAttribute(name, value) { appAttrs.set(name, String(value)); },
+    getAttribute(name) { return appAttrs.get(name) ?? null; },
+    removeAttribute(name) { appAttrs.delete(name); },
+  };
+  const previousQuerySelector = globalThis.document.querySelector;
+  globalThis.document.querySelector = (selector) => (selector === "#app" ? appEl : null);
+  t.after(() => { globalThis.document.querySelector = previousQuerySelector; });
+
+  const { actionInvocationFor, setActionInvocations } = await import("../dist/web/src/client/action-invocations.js");
+  const { api } = await import("../dist/web/src/client/api.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  const { checkedOptionsChanged, loadConfig, saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { streamCommand } = await import("../dist/web/src/client/operations-actions.js");
+  const { ensureStorageSummary } = await import("../dist/web/src/client/operations-data.js");
+  const { deleteCheckedJobs } = await import("../dist/web/src/client/jobs-list.js");
+  const {
+    captureBundleToken,
+    clearBundleSwitchingUI,
+    completeBundleInstall,
+    isBundleSwitching,
+    isBundleTokenCurrent,
+    persistBundleState,
+    persistSectionExpansion,
+  } = await import("../dist/web/src/client/operations-state.js");
+  const { chooseLocalPath } = await import("../dist/web/src/client/path-picker.js");
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" };
+  state.manifest = makeManifest("Bundle A");
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.configValues = { "settings.ref": "/a/ref" };
+  state.fieldValues = { ref_path: "/a/ref", sample: "a-sample" };
+  state.sectionExpansion = { "main/run": false };
+  state.savedJobHistory = [{ id: "job-a", kind: "success", title: "Old job" }];
+  state.checkedJobs = new Set(["saved:job-a"]);
+  const actionRef = { pageID: "main", sectionID: "run", actionID: "run" };
+  const runActionSpec = state.manifest.pages[0].sections[0].actions[0];
+  const confirmActionSpec = state.manifest.pages[0].sections[0].actions[1];
+  const setFieldsActionSpec = state.manifest.pages[0].sections[0].actions[2];
+  setActionInvocations(appEl, new Map([["0", { action: runActionSpec, reference: actionRef, context: {} }]]));
+
+  const manifestStarted = Promise.withResolvers();
+  const releaseManifest = Promise.withResolvers();
+  const requests = [];
+  let serverGeneration = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    requests.push({ url, body, headers: init?.headers ?? {} });
+    if (url === "/api/path/pick" && body.kind === "bundle") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    if (url === "/api/manifest") {
+      manifestStarted.resolve();
+      await releaseManifest.promise;
+      return Response.json({
+        manifest: makeManifest("Bundle B"),
+        bundleRootPath: "/bundle-b",
+        sourceRootPath: "/bundle-b",
+        bundleGeneration: serverGeneration,
+      });
+    }
+    if (url === "/api/datasource") {
+      return Response.json({ rows: [{ id: "from-b" }] });
+    }
+    if (url === "/api/config/save") {
+      return Response.json({ path: body.path, keyCount: 1 });
+    }
+    if (url === "/api/run/stream") {
+      const stream = setupStreamResponse();
+      stream.write({ type: "start", command: "tool b-sample" });
+      stream.write({ type: "complete", result: { exitCode: 0, command: "tool b-sample" } });
+      stream.close();
+      return stream.response;
+    }
+    return Response.json({});
+  });
+
+  const switchPromise = loadBundleFromPicker(async () => {
+    // Mirrors app.ts bootstrap(): fetches replacement /api/manifest before installing B's state.
+    const bundle = await api("/api/manifest", { bundleGeneration: null });
+    state.manifest = bundle.manifest;
+    state.bundleRootPath = bundle.bundleRootPath;
+    state.sourceRootPath = bundle.sourceRootPath;
+    state.bundleGeneration = bundle.bundleGeneration;
+    state.configFilePaths = { settings: "/bundle-b/config.toml" };
+    state.configValues = { "settings.ref": "/b/ref" };
+    state.fieldValues = { ref_path: "/b/ref", sample: "b-sample" };
+    completeBundleInstall();
+    // Mirrors render(): kicks off B's own initialization read, then clears switching busy/inert state.
+    ensureDataSource("control:lib", { pageID: "main", sectionID: "run", controlID: "lib" }, { fieldValues: {} });
+    clearBundleSwitchingUI();
+    return true;
+  });
+
+  await manifestStarted.promise;
+
+  // We are now in the exact switching window: commit() ran, server is serving B, /api/manifest has not returned yet.
+  assert.equal(isBundleSwitching(), true);
+  assert.equal(appEl.inert, true);
+  assert.equal(appEl.getAttribute("aria-busy"), "true");
+  assert.equal(appEl.dataset.bundleSwitching, "true");
+  assert.equal(appEl.dataset.state, "switching");
+  assert.equal(actionInvocationFor(appEl, "0"), undefined, "old rendered action invocations must be cleared on commit");
+
+  // A token captured during switching must fail isBundleTokenCurrent() even though state still holds A's root/generation.
+  const switchingToken = captureBundleToken();
+  assert.equal(switchingToken.bundleGeneration, 0);
+  assert.equal(switchingToken.bundleRootPath, "/bundle-a");
+  assert.equal(isBundleTokenCurrent(switchingToken), false);
+
+  const requestsBeforeWindow = requests.length;
+  assert.deepEqual(requests.map((r) => r.url), ["/api/path/pick", "/api/bundle/load", "/api/manifest"]);
+  assert.equal(requests[0].headers["x-wgse-bundle-generation"], undefined, "bundle picker omits generation header");
+  assert.equal(requests[1].headers["x-wgse-bundle-generation"], undefined, "bundle load omits generation header");
+  assert.equal(requests[2].headers["x-wgse-bundle-generation"], undefined, "replacement /api/manifest omits generation header");
+
+  const settingsControl = state.manifest.pages[0].sections[0].controls[0];
+  const refControl = state.manifest.pages[0].sections[0].controls[1];
+  const flagsControl = state.manifest.pages[0].sections[0].controls[3];
+  const contextA = { fieldValues: { sample: "a-sample" }, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" };
+
+  // Attempt config edits, actions, path pick, setup, workspace open, job delete, saves, and background reads during switching.
+  await fieldValueChanged("/a/leaked-ref", refControl);
+  await configSettingChanged("/a/leaked-setting", settingsControl.settings[0], settingsControl);
+  assert.equal(await saveConfig(settingsControl), false);
+  await loadConfig(settingsControl);
+  await checkedOptionsChanged(new Set(["fast"]), flagsControl);
+  await runAction(runActionSpec, contextA, actionRef);
+  await runAction(confirmActionSpec, contextA, { ...actionRef, actionID: "confirm_run" });
+  await runAction(setFieldsActionSpec, contextA, { ...actionRef, actionID: "select_sample" });
+  assert.equal(await streamCommand(runActionSpec, contextA, "/api/run/stream", { action: actionRef, context: contextA }), null);
+  assert.equal(await chooseLocalPath({ id: "bam_path", kind: "path" }, ""), null);
+  await runSetup();
+  await openBundleWorkspace();
+  await deleteCheckedJobs();
+  await persistBundleState();
+  await persistSectionExpansion({ "main/run": true });
+  ensureDataSource("control:a", { pageID: "main", sectionID: "run", controlID: "a" }, contextA);
+  ensureActionPrecheck("precheck:a", actionRef, contextA);
+  ensureStorageSummary("storage:a");
+  ensureSetupPreflight();
+
+  assert.equal(requests.length, requestsBeforeWindow, "every bundle-bound operation attempted in the switching window must be refused and not sent");
+  assert.equal(state.fieldValues.ref_path, "/a/ref");
+  assert.equal(state.fieldValues.sample, "a-sample");
+  assert.equal(state.configValues["settings.ref"], "/a/ref");
+  assert.equal(state.pendingConfirmation, null);
+  assert.deepEqual(state.sectionExpansion, { "main/run": false });
+
+  // Finish loading Bundle B's replacement manifest.
+  releaseManifest.resolve();
+  await switchPromise;
+  await waitUntil(() => state.dataSourcePayloads.has("control:lib"));
+
+  assert.equal(isBundleSwitching(), false);
+  assert.equal(isBundleTokenCurrent(switchingToken), false, "tokens captured during switching remain permanently non-current");
+  assert.equal(appEl.inert, false);
+  assert.equal(appEl.getAttribute("aria-busy"), null);
+  assert.equal(appEl.dataset.bundleSwitching, undefined);
+  assert.equal(appEl.dataset.state, "ready");
+
+  const initDatasourceReq = requests.find((r) => r.url === "/api/datasource");
+  assert.ok(initDatasourceReq, "Bundle B initialization read runs once manifest is installed");
+  assert.equal(initDatasourceReq.headers["x-wgse-bundle-generation"], "1");
+
+  // Bundle B's own config edit and action succeed with generation 1.
+  const bRefControl = state.manifest.pages[0].sections[0].controls[1];
+  const bActionSpec = state.manifest.pages[0].sections[0].actions[0];
+  await fieldValueChanged("/b/edited-ref", bRefControl);
+  await runAction(bActionSpec, { fieldValues: { sample: "b-sample" }, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-b" }, actionRef);
+
+  const configSaveReq = requests.find((r) => r.url === "/api/config/save");
+  const actionStreamReq = requests.find((r) => r.url === "/api/run/stream");
+  assert.ok(configSaveReq);
+  assert.equal(configSaveReq.headers["x-wgse-bundle-generation"], "1");
+  assert.deepEqual(configSaveReq.body.values, { ref_path: "/b/edited-ref" });
+  assert.ok(actionStreamReq);
+  assert.equal(actionStreamReq.headers["x-wgse-bundle-generation"], "1");
+});
+
+test("#2187: failed manifest load after commit keeps bundle context invalidated while allowing recovery via Load Bundle", async (t) => {
+  resetState();
+  const appAttrs = new Map();
+  const appEl = {
+    inert: false,
+    dataset: { state: "ready" },
+    setAttribute(name, value) { appAttrs.set(name, String(value)); },
+    getAttribute(name) { return appAttrs.get(name) ?? null; },
+    removeAttribute(name) { appAttrs.delete(name); },
+  };
+  const previousQuerySelector = globalThis.document.querySelector;
+  globalThis.document.querySelector = (selector) => (selector === "#app" ? appEl : null);
+  t.after(() => { globalThis.document.querySelector = previousQuerySelector; });
+
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  const { captureBundleToken, completeBundleInstall, isBundleSwitching, isBundleTokenCurrent } = await import("../dist/web/src/client/operations-state.js");
+
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.manifest = {
+    pages: [{ id: "main", sections: [{ id: "run", controls: [{ id: "sample", kind: "text" }] }] }],
+  };
+
+  let pickCount = 0;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    requests.push({ url, body, headers: init?.headers ?? {} });
+    if (url === "/api/path/pick") {
+      pickCount += 1;
+      return Response.json({ path: pickCount === 1 ? "/bundle-b" : "/bundle-c" });
+    }
+    if (url === "/api/bundle/load") {
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: pickCount });
+    }
+    return Response.json({});
+  });
+
+  // First load commits on server but bootstrap() reports manifest failure (returns false).
+  await loadBundleFromPicker(async () => false);
+
+  assert.equal(isBundleSwitching(), false);
+  assert.equal(appEl.inert, false, "error screen must remain accessible after failed manifest load");
+  assert.equal(isBundleTokenCurrent(captureBundleToken()), false, "bundle context remains invalidated until a replacement manifest installs");
+
+  const countAfterFailure = requests.length;
+  await fieldValueChanged("stale-after-error", { id: "sample", kind: "text" });
+  await runAction(
+    { id: "run", title: "Run", command: { executable: "tool", arguments: [] } },
+    { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle-a" },
+    { pageID: "main", sectionID: "run", actionID: "run" },
+  );
+  assert.equal(requests.length, countAfterFailure, "stale operations stay refused after a failed manifest load");
+
+  // User recovers by loading Bundle C via Load Bundle.
+  await loadBundleFromPicker(async () => {
+    state.bundleRootPath = "/bundle-c";
+    state.sourceRootPath = "/bundle-c";
+    state.bundleGeneration = 2;
+    completeBundleInstall();
+    return true;
+  });
+  assert.equal(isBundleTokenCurrent(captureBundleToken()), true, "recovery bundle load restores a valid bundle context");
+});
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };

@@ -8,6 +8,7 @@ import { createGenePrerequisitesController, type GenePageInputs, type GenePagePr
 import { openGenomeViewer } from "./genome-viewer-launcher.js";
 import { renderGeneDocument, type GeneText } from "./gene-page-view.js";
 import { createModalFocusBinder } from "./modal-focus.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { state } from "./state.js";
 import { renderCheckingNotice, renderPrerequisitesModal } from "./view/prerequisites.js";
@@ -17,10 +18,15 @@ type GenePageResult =
     | GenePageProblem;
 
 let pane: HTMLElement | undefined;
+let closeOpenGenePage: ((restoreFocus?: boolean) => void) | undefined;
+
+export function closeGenePage() {
+    closeOpenGenePage?.(false);
+}
 
 /** The gene page covers #app like the viewer; its data comes from `wgsextract info gene` on this computer. */
 export function openGenePage(opener: HTMLElement) {
-    if (pane) return;
+    if (pane || !isBundleTokenCurrent(captureBundleToken())) return;
     const app = document.querySelector<HTMLElement>("#app");
     if (!app) return;
     const strings = state.labels.geneStrings ?? {};
@@ -158,6 +164,20 @@ export function openGenePage(opener: HTMLElement) {
         render();
         container.querySelector<HTMLElement>(target.matches("[data-gene-filter]") ? "[data-gene-filter]" : "[data-gene-transcript]")?.focus();
     });
+    const closePage = (restoreFocus = true) => {
+        prerequisites.dispose();
+        request?.abort();
+        container.remove();
+        pane = undefined;
+        closeOpenGenePage = undefined;
+        app.style.display = "";
+        app.inert = false;
+        app.removeAttribute("aria-hidden");
+        if (restoreFocus) {
+            (app.querySelector<HTMLElement>("[data-gene-page-open]") ?? opener).focus();
+        }
+    };
+    closeOpenGenePage = closePage;
     container.addEventListener("click", (event) => {
         const target = event.target instanceof Element ? event.target.closest<HTMLElement>("button") : null;
         if (!target) return;
@@ -168,14 +188,7 @@ export function openGenePage(opener: HTMLElement) {
         } else if (target.matches("[data-prerequisites-install]")) {
             void prerequisites.install();
         } else if (target.matches("[data-gene-close]")) {
-            prerequisites.dispose();
-            request?.abort();
-            container.remove();
-            pane = undefined;
-            app.style.display = "";
-            app.inert = false;
-            app.removeAttribute("aria-hidden");
-            (app.querySelector<HTMLElement>("[data-gene-page-open]") ?? opener).focus();
+            closePage(true);
         } else if (target.dataset.genePick) {
             const name = target.dataset.genePick;
             const input = form.elements.namedItem(name) as HTMLInputElement | null;

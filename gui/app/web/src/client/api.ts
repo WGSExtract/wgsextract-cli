@@ -5,6 +5,8 @@ type ApiOptions = {
     body?: unknown;
     signal?: AbortSignal;
     keepalive?: boolean;
+    /** Explicit bundle generation header override; `null` omits the header. */
+    bundleGeneration?: number | null;
 };
 
 type TokenGlobal = typeof globalThis & { __GFC_API_TOKEN__?: unknown };
@@ -17,9 +19,14 @@ export class ApiResponseError extends Error {
 
 let cachedToken: string | undefined;
 let workspaceMoveRevision: string | undefined;
+let bundleGenerationProvider: (() => number | undefined) | undefined;
 
 export function setWorkspaceMoveRevision(revision: string | undefined) {
     workspaceMoveRevision = revision;
+}
+
+export function setBundleGenerationProvider(provider: (() => number | undefined) | undefined) {
+    bundleGenerationProvider = provider;
 }
 
 /** The per-launch API token: injected by the desktop shell, or embedded in index.html for the plain web server. */
@@ -36,6 +43,8 @@ function apiToken(): string {
 function requestInit(options: ApiOptions): RequestInit {
     const headers: Record<string, string> = { "x-gfc-token": apiToken() };
     if (workspaceMoveRevision !== undefined) headers["x-wgse-workspace-revision"] = workspaceMoveRevision;
+    const generation = options.bundleGeneration !== undefined ? options.bundleGeneration : bundleGenerationProvider?.();
+    if (generation !== undefined && generation !== null) headers["x-wgse-bundle-generation"] = String(generation);
     const method = options.method ?? (options.body === undefined ? "GET" : "POST");
     if (method !== "GET") {
         headers["content-type"] = "application/json";

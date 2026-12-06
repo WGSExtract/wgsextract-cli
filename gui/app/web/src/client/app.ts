@@ -8,7 +8,7 @@ import { holdRendersDuringPresses, scheduleRender, setRender } from "./rerender.
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
-import { waitForSectionSaves } from "./operations-state.js";
+import { clearBundleSwitchingUI, completeBundleInstall, isBundleSwitching, waitForSectionSaves } from "./operations-state.js";
 import { runAction } from "./operations-actions.js";
 import { beginActionPrecheckRender, clearActionPrecheckCache, clearStorageSummaryCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
@@ -90,13 +90,13 @@ if (initialDevReloadId) {
     installDevReload(initialDevReloadId);
 }
 await bootstrap();
-async function bootstrap(locale?: string) {
+async function bootstrap(locale?: string): Promise<boolean> {
     const serial = ++bootstrapSerial;
     try {
         await waitForSectionSaves();
-        if (serial !== bootstrapSerial) return;
-        const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
-        if (serial !== bootstrapSerial) return;
+        if (serial !== bootstrapSerial) return false;
+        const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`, { bundleGeneration: null });
+        if (serial !== bootstrapSerial) return false;
         clearActionPrecheckCache();
         clearStorageSummaryCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
@@ -164,6 +164,7 @@ async function bootstrap(locale?: string) {
         else {
             state.setupPromptVisible = mayStartSetup && setupHasNeverRun() && !state.setupPromptDismissed;
         }
+        completeBundleInstall();
         render();
         initializeTauriUpdater(initialLaunch && state.networkSettings.consent !== "pending");
         initialLaunch = false;
@@ -174,10 +175,12 @@ async function bootstrap(locale?: string) {
         if (shouldAutoRunSetup) {
             void runStartupSetup(true);
         }
+        return true;
     }
     catch (error) {
-        if (serial !== bootstrapSerial) return;
+        if (serial !== bootstrapSerial) return false;
         renderError(error);
+        return false;
     }
 }
 function onNetworkChoice(acceptedHere: boolean) {
@@ -206,6 +209,9 @@ function validPageID(pageID: string | undefined | null, manifest: BundleManifest
     return pageID && manifest.pages.some((page) => page.id === pageID) ? pageID : undefined;
 }
 function render() {
+    if (isBundleSwitching()) {
+        return;
+    }
     const serial = ++renderSerial;
     discardPendingTerminalOutput();
     const focus = captureFocus(app);
@@ -272,6 +278,7 @@ function render() {
     bindSetupPromptFocus(app, focus);
     revealPathInputEnds(app);
     syncNetworkSettingsControls(app);
+    clearBundleSwitchingUI();
     app.dataset.state = "ready";
     window.dispatchEvent(new Event("wgsextract-gui-rendered"));
     bindEventsAfterFirstPaint(serial);
@@ -355,6 +362,7 @@ function renderError(error: unknown) {
     hideFloatingTooltip();
     finishSplitterDrag();
     setActionInvocations(app);
+    clearBundleSwitchingUI();
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;

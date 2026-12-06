@@ -112,6 +112,7 @@ async function loadConfigIntoState(control: ControlSpec, bundleToken: BundleToke
     }
     const result = await api<ConfigLoadResponse>("/api/config/load", {
         method: "POST",
+        bundleGeneration: bundleToken.bundleGeneration,
         body: { controlID: control.id, path: state.configFilePaths[control.id] },
     });
     if (!isBundleTokenCurrent(bundleToken)) {
@@ -211,6 +212,7 @@ export async function saveConfig(
         const values = Object.fromEntries(settings.filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true).map((setting) => [setting.key, state.configValues[configValueKey(control, setting)] ?? setting.value ?? ""]));
         const result = await api<ConfigSaveResponse>("/api/config/save", {
             method: "POST",
+            bundleGeneration: bundleToken.bundleGeneration,
             body: { controlID: control.id, path: state.configFilePaths[control.id], values },
         });
         if (!isBundleTokenCurrent(bundleToken)) {

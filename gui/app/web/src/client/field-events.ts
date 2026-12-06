@@ -23,6 +23,7 @@ export function bindFieldEvents(root: HTMLElement) {
     delegateControls<"change", FieldInput>(root, "change", {
         "[data-field-id]": async (input) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const id = requiredDataset(input, "fieldId");
             const control = findControl(id);
             let nextValue = inputValue(input);
@@ -41,6 +42,7 @@ export function bindFieldEvents(root: HTMLElement) {
         "input[data-check-group]": async (input) => {
             if (!(input instanceof HTMLInputElement)) return;
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const groupID = requiredDataset(input, "checkGroup");
             const control = findControl(groupID);
             const selected = new Set(state.checkedOptions[groupID] ?? (control.options ?? []).filter((option) => option.selected).map((option) => option.id));
@@ -55,27 +57,33 @@ export function bindFieldEvents(root: HTMLElement) {
         },
         "input[data-library-select]": async (input) => {
             if (!(input instanceof HTMLInputElement)) return;
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const field = requiredDataset(input, "librarySelect");
             const selected = new Set(splitPathList(state.fieldValues[field]));
             input.checked ? selected.add(input.value) : selected.delete(input.value);
-            await setFieldValues({ [field]: [...selected].join("\n") });
+            await setFieldValues({ [field]: [...selected].join("\n") }, bundle);
         },
         "input[data-library-select-all]": async (input) => {
             if (!(input instanceof HTMLInputElement)) return;
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const field = requiredDataset(input, "librarySelectAll");
             const selected = new Set(splitPathList(state.fieldValues[field]));
             for (const value of shownRowValues(input.closest("table"))) {
                 input.checked ? selected.add(value) : selected.delete(value);
             }
-            await setFieldValues({ [field]: [...selected].join("\n") });
+            await setFieldValues({ [field]: [...selected].join("\n") }, bundle);
         },
         "[data-config-path]": async (input) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             state.configFilePaths[requiredDataset(input, "configPath")] = input.value;
             await persistBundleState({}, bundle);
         },
         "[data-config-control][data-config-setting]": async (input) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const control = findControl(requiredDataset(input, "configControl"));
             const setting = findSetting(control, requiredDataset(input, "configSetting"));
             await configSettingChanged(inputValue(input), setting, control, bundle);
@@ -86,6 +94,7 @@ export function bindFieldEvents(root: HTMLElement) {
         "[data-check-bulk]": async (button, event) => {
             consumeClick(event);
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const groupID = requiredDataset(button, "checkBulk");
             const control = findControl(groupID);
             const kind = requiredDataset(button, "bulk");
@@ -110,6 +119,7 @@ export function bindFieldEvents(root: HTMLElement) {
         "[data-path-prompt]": async (button, event) => {
             consumeClick(event);
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const id = requiredDataset(button, "pathPrompt");
             const control = findControl(id);
             const value = await chooseLocalPath(control, state.fieldValues[id] ?? "");
@@ -120,6 +130,7 @@ export function bindFieldEvents(root: HTMLElement) {
         "[data-path-add]": async (button, event) => {
             consumeClick(event);
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const id = requiredDataset(button, "pathAdd");
             const control = findControl(id);
             const value = await chooseLocalPath(control, state.fieldValues[id] ?? "");
@@ -135,6 +146,7 @@ export function bindFieldEvents(root: HTMLElement) {
         "[data-path-remove]": async (button, event) => {
             consumeClick(event);
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const raw = requiredDataset(button, "pathRemove");
             const splitAt = raw.lastIndexOf(":");
             const id = raw.slice(0, splitAt);
@@ -149,6 +161,7 @@ export function bindFieldEvents(root: HTMLElement) {
         "[data-config-path-prompt]": async (button, event) => {
             consumeClick(event);
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const [controlID, settingID] = requiredDataset(button, "configPathPrompt").split(":");
             const control = findControl(controlID ?? "");
             const setting = findSetting(control, settingID ?? "");
@@ -161,11 +174,13 @@ export function bindFieldEvents(root: HTMLElement) {
         },
         "[data-load-config]": async (button) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             await loadConfig(findControl(requiredDataset(button, "loadConfig")), bundle);
             if (isBundleTokenCurrent(bundle)) clearDataSourcesAndRender();
         },
         "[data-save-config]": async (button) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             await saveConfig(findControl(requiredDataset(button, "saveConfig")), true, undefined, bundle);
             if (isBundleTokenCurrent(bundle)) scheduleRender();
         },

@@ -60,10 +60,16 @@ function trackStatus(document: ResultDocument, track: string): TrackStatus {
     if (known) {
         return known;
     }
-    const pending = statuses;
     const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return "checking";
+    }
+    const pending = statuses;
     pending.set(track, "checking");
-    void api<{ tracks: Record<string, TrackStatus> }>("/api/viewer/check", { body: { paths: [track] } })
+    void api<{ tracks: Record<string, TrackStatus> }>("/api/viewer/check", {
+        bundleGeneration: bundle.bundleGeneration,
+        body: { paths: [track] },
+    })
         .then((result) => result.tracks[track] ?? { problem: "libraryUnavailable" })
         .catch((): TrackStatus => ({ problem: "libraryUnavailable" }))
         .then((status) => {

@@ -41,7 +41,7 @@ export function blockSetupDuringContextChange() {
 }
 
 export async function runSetup(automatic = false) {
-    if (setupContextChanges || pendingSetup || runningSetup || state.setupRun?.status === "running") return;
+    if (setupContextChanges || pendingSetup || runningSetup || state.setupRun?.status === "running" || !isBundleTokenCurrent(captureBundleToken())) return;
     const request = new AbortController();
     pendingSetup = request;
     const run = executeSetup(automatic, request);
@@ -71,6 +71,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
     const { signal } = controller;
     const setupRevision = state.setupRevision;
     const bundleToken = captureBundleToken();
+    if (!isBundleTokenCurrent(bundleToken)) return;
     const contextRevision = currentSetupContextRevision();
     const settings = await fetchNetworkSettings().catch(() => undefined);
     if (signal.aborted || !isBundleTokenCurrent(bundleToken) || !settings || !networkAllowed(settings, automatic ? "startup-setup" : "external")) return;
@@ -160,7 +161,11 @@ export function cancelSetup() {
     runningSetup?.abort();
 }
 export async function openBundleWorkspace() {
-    await api<void>("/api/open-bundle-workspace", { method: "POST", body: {} });
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
+    await api<void>("/api/open-bundle-workspace", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: {} });
 }
 type SetupStreamEvent =
     | { type: "step-start"; step: { id: string; label?: string; command?: string } }

@@ -18,9 +18,11 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
     installGlobalBundleLoadHandler(bootstrap);
     delegateControls(root, "click", {
         "[data-page-id]": async (button) => {
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             state.activePageID = requiredDataset(button, "pageId");
             clearFileStateCache();
-            await persistAndRender();
+            await persistAndRender(bundle);
         },
         "[data-ui-mode]": (button) => selectUIMode(requiredDataset(button, "uiMode")),
         "[data-ui-switch]": () => switchToNewUI(false),
@@ -31,6 +33,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         "[data-report-setup-problem]": () => { confirmSetupProblemReport(); },
         "[data-setup-global-start], [data-setup-prompt-run]": async () => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const setupContext = currentSetupContextRevision();
             state.setupPromptVisible = false;
             state.setupPromptDismissed = true;
@@ -38,13 +41,18 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             await persistAndRender(bundle);
             if (isBundleTokenCurrent(bundle) && setupContext === currentSetupContextRevision()) await runSetup();
         },
-        "[data-setup-prompt-dismiss]": dismissSetupPrompt,
+        "[data-setup-prompt-dismiss]": () => {
+            if (!isBundleTokenCurrent(captureBundleToken())) return;
+            dismissSetupPrompt();
+        },
         "[data-open-bundle-workspace]": () => openBundleWorkspace(),
         "[data-load-bundle]": () => loadBundleFromPicker(bootstrap),
         "[data-result-open-setup], [data-open-setup-review]": async (button) => {
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             state.activePageID = setupPageID();
             if (button.hasAttribute("data-open-setup-review")) state.setupExpanded = true;
-            await persistAndRender();
+            await persistAndRender(bundle);
         },
         "[data-sidebar-toggle]": () => {
             state.isSidebarVisible = !state.isSidebarVisible;
@@ -53,6 +61,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         },
         "[data-section-toggle]": async (button) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const key = requiredDataset(button, "sectionToggle");
             button.focus({ preventScroll: true });
             if (state.uiMode === "advanced") {
@@ -66,6 +75,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         },
         "[data-expand-all-sections]": async () => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             const expanded = Object.fromEntries([...root.querySelectorAll<HTMLElement>("[data-section-toggle]")]
                 .map((button) => [requiredDataset(button, "sectionToggle"), true]));
             const save = persistSectionExpansion(expanded, bundle);
@@ -73,6 +83,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             await save;
         },
         "[data-setup-toggle]": (button) => {
+            if (!isBundleTokenCurrent(captureBundleToken())) return;
             state.setupExpanded = button.getAttribute("aria-expanded") !== "true";
             scheduleRender();
         },
@@ -82,6 +93,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
     delegateControls(root, "keydown", {
         "[data-ui-mode]": (button, event) => {
             if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+            if (!isBundleTokenCurrent(captureBundleToken())) return;
             event.preventDefault();
             const other = normalizeUIMode(button.dataset.uiMode) === "basic" ? "advanced" : "basic";
             // Focus moves first so rendering restores it on the newly selected mode.
@@ -91,19 +103,21 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
     });
     delegateControls<"change", HTMLSelectElement>(root, "change", {
         "[data-ui-preference]": async (picker) => {
-            if (state.savingUIPreference) return;
+            const bundle = captureBundleToken();
+            if (state.savingUIPreference || !isBundleTokenCurrent(bundle)) return;
             state.savingUIPreference = true;
             picker.disabled = true;
             try {
-                const { ui } = await api<{ ui: "classic" | "next" }>("/api/ui-preference", { body: { ui: picker.value } });
-                if (state.uiPreference !== undefined) state.uiPreference = ui;
+                const { ui } = await api<{ ui: "classic" | "next" }>("/api/ui-preference", { bundleGeneration: null, body: { ui: picker.value } });
+                if (isBundleTokenCurrent(bundle) && state.uiPreference !== undefined) state.uiPreference = ui;
             } finally {
                 state.savingUIPreference = false;
-                scheduleRender();
+                if (isBundleTokenCurrent(bundle)) scheduleRender();
             }
         },
         "[data-locale-picker]": async (picker) => {
             const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             clearDataSourceCache();
             const useSystemDefault = picker.value === "__system__";
             state.localizationCode = useSystemDefault ? "" : picker.value;
@@ -113,22 +127,29 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             await bootstrap(useSystemDefault ? undefined : picker.value);
         },
         "[data-icon-set-picker]": async (picker) => {
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             state.iconSet = normalizeIconSet(picker.value);
-            await persistAndRender();
+            await persistAndRender(bundle);
         },
         "[data-color-theme-picker]": async (picker) => {
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             state.colorTheme = normalizeColorTheme(picker.value);
-            await persistAndRender();
+            await persistAndRender(bundle);
         },
         "[data-web-font-picker]": async (picker) => {
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
             state.webUIFont = picker.value === "sfPro" ? "sfPro" : "system";
-            await persistAndRender();
+            await persistAndRender(bundle);
         },
     });
 }
 
 async function switchToNewUI(once: boolean) {
-    if (state.uiPreference === undefined || state.savingUIPreference) return;
+    const bundle = captureBundleToken();
+    if (state.uiPreference === undefined || state.savingUIPreference || !isBundleTokenCurrent(bundle)) return;
     if ([...runningJobControls.values()].some((run) => !run.canDetach)) {
         state.uiSwitchError = "busy";
         scheduleRender();
@@ -140,16 +161,18 @@ async function switchToNewUI(once: boolean) {
     try {
         if (!once) {
             try {
-                const { ui } = await api<{ ui: "classic" | "next" }>("/api/ui-preference", { body: { ui: "next" } });
+                const { ui } = await api<{ ui: "classic" | "next" }>("/api/ui-preference", { bundleGeneration: null, body: { ui: "next" } });
+                if (!isBundleTokenCurrent(bundle)) return;
                 state.uiPreference = ui;
             } catch {
-                state.uiSwitchError = "save";
+                if (isBundleTokenCurrent(bundle)) state.uiSwitchError = "save";
                 return;
             }
         }
         const runIDs = [...runningJobControls].filter(([, run]) => run.canDetach).map(([id]) => id);
         if (runIDs.length) {
-            await api("/api/run/detach", { body: { runIDs } });
+            await api("/api/run/detach", { bundleGeneration: null, body: { runIDs } });
+            if (!isBundleTokenCurrent(bundle)) return;
         }
         if ([...runningJobControls.keys()].some((id) => !runIDs.includes(id))) {
             state.uiSwitchError = "busy";
@@ -157,9 +180,11 @@ async function switchToNewUI(once: boolean) {
         }
         location.replace("/next/");
     } catch {
-        state.uiSwitchError = "detach";
+        if (isBundleTokenCurrent(bundle)) state.uiSwitchError = "detach";
     } finally {
-        if (state.uiSwitchError) {
+        if (!isBundleTokenCurrent(bundle)) {
+            state.savingUIPreference = false;
+        } else if (state.uiSwitchError) {
             state.savingUIPreference = false;
             scheduleRender();
         }
@@ -168,16 +193,19 @@ async function switchToNewUI(once: boolean) {
 
 /** Switches between Basic and Advanced and saves the choice, so the app restarts in the same mode. */
 async function selectUIMode(value: string) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) return;
     const mode = normalizeUIMode(value);
     if (mode === state.uiMode) return;
     state.uiMode = mode;
     clearFileStateCache();
     applyUIModeTerminalVisibility();
-    await persistAndRender();
+    await persistAndRender(bundle);
 }
 
 /** Redraws immediately so navigation and mode changes do not stall behind disk writes. */
 async function persistAndRender(bundleToken: BundleToken = captureBundleToken()) {
+    if (!isBundleTokenCurrent(bundleToken)) return;
     scheduleRender();
     await persistBundleState({}, bundleToken);
 }
