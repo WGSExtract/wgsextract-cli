@@ -984,3 +984,93 @@ def test_2228_yfull_short_reads_over_256_paired_passes_and_mixed_past_256_blocks
         codes = {d["code"] for d in mixed_report["diagnostics"]}
         assert "unpaired_short_reads" in codes
         assert "read_pairing_inconclusive" not in codes
+
+
+@needs_tools("samtools", "bgzip", "bwa", "minimap2")
+def test_2228_yfull_t2t_preflight_skips_qname_probe_for_mismatching_explicit_cram_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CRAM without @RG PL + explicit mismatching FASTA skips _probe_first_qname and samtools decode."""
+    _install_t2t_library(tmp_path, monkeypatch)
+
+    source_fasta = write_fasta(
+        tmp_path / "src.fa",
+        {"chr1": "A" * 500, "chrY": "C" * 500, "chrM": "G" * 500},
+    )
+    run_command(["samtools", "faidx", str(source_fasta)])
+    run_command(
+        ["samtools", "dict", str(source_fasta), "-o", reference_dict_path(source_fasta)]
+    )
+    wrong_fasta = write_fasta(
+        tmp_path / "wrong.fa",
+        {"chr1": "A" * 500, "chrY": "T" * 400, "chrM": "G" * 500},
+    )
+    run_command(["samtools", "faidx", str(wrong_fasta)])
+    run_command(
+        ["samtools", "dict", str(wrong_fasta), "-o", reference_dict_path(wrong_fasta)]
+    )
+
+    no_pl_cram = _cram_from_bam(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:500",
+                "@SQ\tSN:chrY\tLN:500",
+                "@SQ\tSN:chrM\tLN:500",
+                f"01234567-89ab-cdef-0123-456789abcdef\t0\tchrY\t10\t60\t100M\t*\t0\t0\t{'C' * 100}\t{'I' * 100}",
+            ],
+            tmp_path / "no_pl_mismatch.bam",
+        ),
+        source_fasta,
+        tmp_path / "no_pl_mismatch.cram",
+    )
+
+    decode_commands: list[list[str]] = []
+    real_popen = subprocess.Popen
+    real_run = subprocess.run
+
+    def _spy_popen(cmd: object, *args: object, **kwargs: object) -> object:
+        if isinstance(cmd, (list, tuple)) and any(
+            part in {"view", "head"} for part in cmd
+        ):
+            decode_commands.append([str(part) for part in cmd])
+        return real_popen(cmd, *args, **kwargs)  # type: ignore[call-overload]
+
+    def _spy_run(cmd: object, *args: object, **kwargs: object) -> object:
+        if isinstance(cmd, (list, tuple)) and any(
+            part in {"view", "head"} for part in cmd
+        ):
+            decode_commands.append([str(part) for part in cmd])
+        return real_run(cmd, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(subprocess, "Popen", _spy_popen)
+    monkeypatch.setattr(subprocess, "run", _spy_run)
+
+    hidden = _tool_hider(monkeypatch)
+    hidden.add("bwa")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        for route in ("/estimate", "/estimate?check_dependencies=1"):
+            status, report = client.request(
+                "POST",
+                route,
+                {
+                    "op": "extract/y-mt-extract",
+                    "params": {
+                        "input": str(no_pl_cram),
+                        "ref": str(wrong_fasta),
+                        "outdir": str(tmp_path),
+                        "t2t": True,
+                    },
+                },
+            )
+            assert status == 200 and not report["ready"], (route, report)
+            assert any(
+                d["code"] == "reference_mismatch" and d["severity"] == "error"
+                for d in report["diagnostics"]
+            ), (route, report)
+            assert not any(
+                d["code"] == "tool_missing" for d in report["diagnostics"]
+            ), (route, report)
+
+    assert decode_commands == []

@@ -90,12 +90,13 @@ def _realign_diagnostics(
         source_ref is not None
         and not any(row["code"] in _REF_BLOCKERS for row in existing)
     )
+    allow_decode = can_decode and guard.allows(path)
     plan = plan_yfull_realign(
         path,
         header,
         contigs=contigs,
-        reference=source_ref,
-        can_sample=not cannot_sample and can_decode and guard.allows(path),
+        reference=source_ref if allow_decode else None,
+        can_sample=not cannot_sample and allow_decode,
     )
     if plan.mixed_platforms:
         return [

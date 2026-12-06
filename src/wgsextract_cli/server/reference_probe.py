@@ -22,6 +22,7 @@ from wgsextract_cli.core.ref_library.assets import (
     select_reference_fasta,
     sequence_signature,
 )
+from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from .operations import PathGuard
@@ -179,7 +180,15 @@ def cram_source_reference(
             return expanded, *_reference_metadata(expanded, guard)
     if not lengths:
         return None, {}, []
-    library = expanded or Path(resolve_reference_library())
+    roots = library_roots(expanded)
+    if roots.fasta:
+        fasta = Path(roots.fasta)
+        if not guard.allows(fasta) or not fasta.is_file():
+            return None, {}, []
+        return fasta, *_reference_metadata(fasta, guard)
+    if not roots.root:
+        return None, {}, []
+    library = Path(roots.root)
     genome_dirs = [
         folder
         for folder in dict.fromkeys((library, Path(reference_genomes_dir(library))))
@@ -188,7 +197,9 @@ def cram_source_reference(
     if not genome_dirs:
         return None, {}, []
 
+    target_signature = sequence_signature(lengths)
     candidates: list[Path] = []
+    signature_selected: Path | None = None
     for folder in genome_dirs:
         try:
             entries = sorted(islice(folder.iterdir(), 256))
@@ -202,11 +213,20 @@ def cram_source_reference(
             ):
                 continue
             candidates.append(candidate)
-            known, dictionary = _reference_metadata(candidate, guard)
-            if known == lengths and not reference_incompatible(
-                sequences, lengths, known, dictionary, allow_subset=False
-            ):
-                return candidate, known, dictionary
+            fai_lengths = read_bounded_fai_lengths(candidate, guard)
+            if fai_lengths and sequence_signature(fai_lengths) == target_signature:
+                signature_selected = candidate
+                break
+        if signature_selected is not None:
+            break
+
+    if signature_selected is not None:
+        known, dictionary = _reference_metadata(signature_selected, guard)
+        if not known or reference_incompatible(
+            sequences, lengths, known, dictionary, allow_subset=False
+        ):
+            return None, {}, []
+        return signature_selected, known, dictionary
 
     selected = _default_library_fasta(genome_dirs, candidates, expanded, guard)
     if selected is None:
