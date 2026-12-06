@@ -4,6 +4,7 @@ import type { JobServer } from "../job-server.js";
 import type { DynamicActions } from "../manifest-lookup.js";
 import type { EmitEvent } from "../ndjson.js";
 import type { NativePickerEndpoint } from "../path-picker.js";
+import type { RemoteAccessStore } from "../remote-access.js";
 import type { WorkspaceMoveTarget } from "../workspace-move.js";
 import type { AppUI } from "../ui-preference.js";
 
@@ -47,6 +48,8 @@ export interface RequestHandlerContext {
     nativePicker?: NativePickerEndpoint | undefined;
     /** Backend-only credential storage override for embedding hosts and tests. */
     remoteViewerConfigFile?: string;
+    /** Optional remote-access session store override for tests. */
+    remoteAccessStore?: RemoteAccessStore;
     repoRoot: string;
     runProcess: RunProcess;
     shutdown: (reason: string) => void;

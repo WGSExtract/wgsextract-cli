@@ -1,5 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
@@ -60,6 +61,7 @@
     historyRevision: string;
     quickFix?: QuickFix;
   } = $props();
+  const { remote } = desktopLocation();
   const jobs = $derived(store.jobs);
   const copies = $derived(copyIds(person.files));
   const outputs = $derived(
@@ -293,15 +295,17 @@
       <PersonResults {person} {outputs} {jobs} {saved} {api} {openViewer} />
     {/if}
   </div>
-  {#if files.length}
-    <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />
-  {:else}
-    <section class="person-section">
-      <div class="person-section-head">
-        <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-        <a class="ui-button" data-size="small" href="#tools">{text.allTools}</a>
-      </div>
-    </section>
+  {#if !remote()}
+    {#if files.length}
+      <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />
+    {:else}
+      <section class="person-section">
+        <div class="person-section-head">
+          <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
+          <a class="ui-button" data-size="small" href="#tools">{text.allTools}</a>
+        </div>
+      </section>
+    {/if}
   {/if}
 </div>
 

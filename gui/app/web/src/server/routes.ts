@@ -1,10 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
 import { DataSourceProcessError } from "./action-runner.js";
 import { errorMessage, HttpError } from "./errors.js";
 import { json, notFound } from "./http.js";
 import { requireNetworkChoice } from "./network-settings.js";
-import { applySecurityHeaders, guardRequest, isJobServerBridgePath, requireLocalDesktopRequest } from "./request-guard.js";
+import { passwordFingerprint } from "./remote-access-config.js";
+import { hasSessionCookie, RemoteAccessStore } from "./remote-access.js";
+import { apiTokenHeader, applySecurityHeaders, guardRequest, isJobServerBridgePath, isTrustedDesktopRequest, requireLocalDesktopRequest } from "./request-guard.js";
 import { ResultPaths } from "./result-paths.js";
+import { tokenMatches } from "./token-comparison.js";
 import { actionRoutes } from "./routes/actions.js";
 import { assetRoutes } from "./routes/assets.js";
 import { bundleRoutes, serveBundleInfo } from "./routes/bundle.js";
@@ -20,6 +24,7 @@ import { nextProblemReportRoutes } from "./routes/next-problem-report.js";
 import { nextSettingsRoutes } from "./routes/next-settings.js";
 import { nextSetupRoutes } from "./routes/next-setup.js";
 import { nextStorageRoutes } from "./routes/next-storage.js";
+import { loadRemoteAccessState, remoteAccessPostRoutes, serveRemoteAccessStatus, type RemoteAccessAuthInfo } from "./routes/remote-access.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -35,6 +40,7 @@ const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iob
 const nativeRoutes = new Set([
     "/api/open-bundle-workspace", "/api/path/pick", "/api/result/open",
     "/api/config/save", "/api/next/settings/allowed-roots", "/api/workspace-location/move",
+    "/api/remote-access/config", "/api/remote-access/sessions/revoke",
 ]);
 
 const independentlyGuardedRoutes = new Set([
@@ -42,12 +48,17 @@ const independentlyGuardedRoutes = new Set([
     "/api/next/settings", "/api/next/settings/save", "/api/next/settings/allowed-roots",
     "/api/path/pick", "/api/shutdown", "/api/run/stop", "/api/run/detach", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
     "/api/ui-preference",
+    "/api/remote-access/login", "/api/remote-access/logout", "/api/remote-access/config", "/api/remote-access/sessions/revoke",
 ]);
 
 export function createRequestHandler(context: RequestHandlerContext) {
     const resultPaths = new ResultPaths();
     const viewer = viewerRoutes(context);
     const serveAsset = assetRoutes(context);
+    const remoteAccessStore = context.remoteAccessStore ?? new RemoteAccessStore({
+        storePath: () => path.join(context.bundleRoot, "remote-sessions.json"),
+    });
+    const requestAuth = new WeakMap<IncomingMessage, RemoteAccessAuthInfo>();
     const postRoutes: PostRoutes = {
         ...viewer.post,
         ...geneRoutes(context, resultPaths),
@@ -58,30 +69,49 @@ export function createRequestHandler(context: RequestHandlerContext) {
         ...workspaceRoutes(context),
         ...settingsRoutes(context),
         ...nextReferenceRoutes(context),
-        ...nextSettingsRoutes(context),
+        ...nextSettingsRoutes(context, (request) => requestAuth.get(request)?.remoteSession),
         ...nextSetupRoutes(context),
         ...nextStorageRoutes(context),
         ...nextProblemReportRoutes(context),
+        ...remoteAccessPostRoutes(context, remoteAccessStore, (request) => requestAuth.get(request)),
     };
     return async (request: IncomingMessage, response: ServerResponse) => {
         applySecurityHeaders(response);
         let jobServerRequest = false;
         try {
             const url = new URL(request.url ?? "/", "http://localhost");
+            const method = request.method ?? "GET";
             jobServerRequest = isJobServerBridgePath(url.pathname);
+            const suppliedToken = request.headers[apiTokenHeader];
+            const desktopAuthenticated = suppliedToken !== undefined && tokenMatches(suppliedToken, context.apiToken);
+            const needsRemoteConfig = !isTrustedDesktopRequest(request) || url.pathname.startsWith("/api/remote-access/");
+            const remoteConfig = needsRemoteConfig ? await loadRemoteAccessState(context) : { enabled: false };
+            const remoteSession = !desktopAuthenticated && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
+                ? await remoteAccessStore.authenticate(request.headers.cookie, passwordFingerprint(remoteConfig.passwordHash))
+                : undefined;
+            const authInfo: RemoteAccessAuthInfo = { desktopAuthenticated, remoteSession, config: remoteConfig };
+            requestAuth.set(request, authInfo);
+            const allowPublicAuth = (method === "GET" && url.pathname === "/api/remote-access/status")
+                || (method === "POST" && (url.pathname === "/api/remote-access/login" || url.pathname === "/api/remote-access/logout"));
             guardRequest(request, url.pathname, {
-                apiToken: context.apiToken, hostnames: context.hostnames ?? [],
+                apiToken: context.apiToken,
+                hostnames: context.hostnames ?? [],
+                allowPublicAuth,
+                remoteSession,
                 allowNavigation: () => hasFileNavigationGrant(request, url.pathname, context),
             });
+            if (method === "GET" && url.pathname === "/api/remote-access/status") {
+                await serveRemoteAccessStatus(request, response, remoteAccessStore, authInfo);
+                return;
+            }
             if (isNextFilesPath(url.pathname)) {
-                await serveNextFiles(request, response, url, context);
+                await serveNextFiles(request, response, url, context, remoteSession);
                 return;
             }
             if (jobServerRequest) {
                 await serveJobServerBridge(request, response, url, context);
                 return;
             }
-            const method = request.method ?? "GET";
             const headOnly = method === "HEAD";
             if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/") || nextFullLog.test(url.pathname)) {
                 await serveNextJobs(request, response, url, context);
@@ -96,7 +126,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 return;
             }
             if (method === "GET" || method === "HEAD") {
-                if (await serveAsset(url, response, headOnly)) return;
+                if (await serveAsset(url, request, response, headOnly, remoteConfig.enabled)) return;
                 if (await serveBundleInfo(url, request, response, context)) return;
                 if (url.pathname.startsWith("/api/")) throw new HttpError(404, "Not found");
                 notFound(response);

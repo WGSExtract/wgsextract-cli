@@ -9,7 +9,8 @@ import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { pickSavePath } from "../path-picker.js";
-import { requireLocalDesktopRequest } from "../request-guard.js";
+import { extractNamedCookies, type RemoteSessionSummary } from "../remote-access.js";
+import { isHttpsRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
@@ -29,26 +30,53 @@ export function isNextFilesPath(pathname: string) {
     return pathname.startsWith(prefix) || pathname === "/api/next/library";
 }
 
-function grantSignature(context: RequestHandlerContext, pathname: string, host: string | undefined, expiry: number) {
-    return createHmac("sha256", context.apiToken).update(JSON.stringify(["next-file", pathname, host, expiry])).digest("base64url");
+function grantSignature(
+    context: RequestHandlerContext,
+    pathname: string,
+    host: string | undefined,
+    expiry: number,
+    remoteSessionId = "",
+) {
+    return createHmac("sha256", context.apiToken)
+        .update(JSON.stringify(["next-file", pathname, host, expiry, remoteSessionId]))
+        .digest("base64url");
 }
 
-export function hasFileNavigationGrant(request: IncomingMessage, pathname: string, context: RequestHandlerContext) {
+export function hasFileNavigationGrant(
+    request: IncomingMessage,
+    pathname: string,
+    context: RequestHandlerContext,
+    remoteSessionId = "",
+) {
     if (request.method !== "GET" && request.method !== "HEAD") return false;
-    if (!(routePattern.test(pathname) || logPattern.test(pathname)) || !/\/(?:view|download)$/.test(pathname)) return false;
-    const grant = request.headers.cookie?.split(/;\s*/).find((cookie) => cookie.startsWith(`${cookieName}=`));
-    const match = /^wgse_file=(\d{10})\.([A-Za-z0-9_-]{43})$/.exec(grant ?? "");
+    const validRoute = remoteSessionId ? routePattern.test(pathname) : (routePattern.test(pathname) || logPattern.test(pathname));
+    if (!validRoute || !/\/(?:view|download)$/.test(pathname)) return false;
+    const values = extractNamedCookies(request.headers.cookie, cookieName);
+    if (values.length !== 1) return false;
+    const match = /^(\d{10})\.([A-Za-z0-9_-]{43})$/.exec(values[0] ?? "");
     if (!match) return false;
     const expires = Number(match[1]);
     return expires >= Math.floor(Date.now() / 1000) &&
-        tokenMatches(match[2], grantSignature(context, pathname, request.headers.host, expires));
+        tokenMatches(match[2], grantSignature(context, pathname, request.headers.host, expires, remoteSessionId));
 }
 
-function grantNavigation(request: IncomingMessage, response: ServerResponse, pathname: string, context: RequestHandlerContext) {
-    const expires = Math.floor(Date.now() / 1000) + grantLifetime;
-    const grant = grantSignature(context, pathname, request.headers.host, expires);
+function grantNavigation(
+    request: IncomingMessage,
+    response: ServerResponse,
+    pathname: string,
+    context: RequestHandlerContext,
+    remoteSession?: RemoteSessionSummary,
+) {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const sessionRemaining = remoteSession
+        ? Math.max(1, Math.floor(Date.parse(remoteSession.expiresAt) / 1000) - nowSeconds)
+        : grantLifetime;
+    const lifetime = Math.min(grantLifetime, sessionRemaining);
+    const expires = nowSeconds + lifetime;
+    const grant = grantSignature(context, pathname, request.headers.host, expires, remoteSession?.id ?? "");
+    const secure = isHttpsRequest(request) ? "; Secure" : "";
     // Top-level navigation cannot carry the API header. Scope the grant to one action and keep it out of the URL.
-    response.setHeader("set-cookie", `${cookieName}=${expires}.${grant}; Path=${pathname}; Max-Age=${grantLifetime}; HttpOnly; SameSite=Strict`);
+    response.setHeader("set-cookie", `${cookieName}=${expires}.${grant}; Path=${pathname}; Max-Age=${lifetime}; HttpOnly; SameSite=Strict${secure}`);
     response.setHeader("cache-control", "no-store");
     json(response, { ok: true });
 }
@@ -92,7 +120,13 @@ async function jobOutput(id: string, receipt: string, context: RequestHandlerCon
     return job.result?.outputs?.find((output) => receiptFor(context, id, output) === receipt);
 }
 
-export async function serveNextFiles(request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext) {
+export async function serveNextFiles(
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL,
+    context: RequestHandlerContext,
+    remoteSession?: RemoteSessionSummary,
+) {
     const match = routePattern.exec(url.pathname);
     const [, logId, logAction] = logPattern.exec(url.pathname) ?? [];
     const library = url.pathname === "/api/next/library";
@@ -110,6 +144,10 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
     if (native || logId) requireLocalDesktopRequest(request);
     if ((library && request.method !== "GET") || (native && !prepare) ||
         (!prepare && request.method !== "HEAD" && request.method !== "GET")) throw new HttpError(405, "Method not allowed.");
+    if (remoteSession && !library && !prepare && extractNamedCookies(request.headers.cookie, cookieName).length > 0 &&
+        !hasFileNavigationGrant(request, url.pathname, context, remoteSession.id)) {
+        throw new HttpError(401, "Missing or invalid file navigation grant.", "unauthorized");
+    }
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     response.once("close", disconnect);
@@ -196,7 +234,7 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
                 return;
             }
             if (prepare) {
-                return grantNavigation(request, response, url.pathname, context);
+                return grantNavigation(request, response, url.pathname, context, remoteSession);
             }
             return { ...checked, kind: "file" as const, contentType, name: path.basename(file.path) };
         }, request);

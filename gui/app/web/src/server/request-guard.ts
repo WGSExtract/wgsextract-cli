@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "./errors.js";
 import { isNumericLoopback } from "./local-job-server-url.js";
+import { hasSessionCookie, isRemoteSessionAllowedRoute, type RemoteSessionSummary } from "./remote-access.js";
 import { tokenMatches } from "./token-comparison.js";
 
 export const apiTokenHeader = "x-gfc-token";
@@ -50,6 +51,8 @@ export interface RequestGuardOptions {
     /** Extra hostnames the server was explicitly bound to, besides the loopback names. */
     hostnames?: string[];
     allowNavigation?: () => boolean;
+    allowPublicAuth?: boolean;
+    remoteSession?: RemoteSessionSummary | undefined;
 }
 
 /**
@@ -63,19 +66,44 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
         throw new HttpError(403, "Request host is not allowed.", "bad_host");
     }
     const origin = request.headers.origin;
-    if (origin != null && origin.toLowerCase() !== `http://${host.toLowerCase()}`) {
+    const expectedOrigin = `${isHttpsRequest(request) ? "https" : "http"}://${host.toLowerCase()}`;
+    if (origin != null && origin.toLowerCase() !== expectedOrigin) {
         throw new HttpError(403, "Cross-origin requests are not allowed.", "bad_origin");
     }
     if (!pathname.startsWith("/api/") && !isJobServerBridgePath(pathname)) {
         return;
     }
     const supplied = request.headers[apiTokenHeader];
-    if (!tokenMatches(supplied, options.apiToken) && !(supplied === undefined && options.allowNavigation?.())) {
+    if (supplied !== undefined) {
+        if (!tokenMatches(supplied, options.apiToken)) {
+            throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
+        }
+    } else if (options.allowPublicAuth) {
+        // Public remote-access auth endpoints still require Host, Origin, and JSON Content-Type checks.
+    } else if (options.remoteSession) {
+        if (!isRemoteSessionAllowedRoute(request.method ?? "GET", pathname)) {
+            throw new HttpError(403, "This action is not allowed from a remote session.", "remote_forbidden");
+        }
+    } else if (!options.allowNavigation?.()) {
         throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
     }
     if (request.method === "POST" && mediaType(request.headers["content-type"]) !== "application/json") {
         throw new HttpError(415, "API requests must use Content-Type: application/json.", "unsupported_media_type");
     }
+}
+
+export function isHttpsRequest(request: IncomingMessage): boolean {
+    if ("encrypted" in request.socket && Boolean((request.socket as { encrypted?: boolean }).encrypted)) {
+        return true;
+    }
+    const remoteAddress = request.socket.remoteAddress?.replace(/^::ffff:/i, "") ?? "";
+    if (isNumericLoopback(remoteAddress)) {
+        const forwarded = request.headers?.["x-forwarded-proto"];
+        const first = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+        const proto = (first ?? "").split(",", 1)[0]?.trim().toLowerCase();
+        if (proto === "https") return true;
+    }
+    return false;
 }
 
 export function isJobServerBridgePath(pathname: string) {
@@ -87,18 +115,41 @@ export function hasLoopbackRequestHost(request: IncomingMessage) {
 }
 
 export function isLocalDesktopRequest(request: IncomingMessage) {
+    if (hasSessionCookie(request) && request.headers?.[apiTokenHeader] === undefined) {
+        return false;
+    }
     return hasLoopbackRequestHost(request) &&
         isNumericLoopback(request.socket.remoteAddress?.replace(/^::ffff:/i, "") ?? "") &&
         isNumericLoopback(request.socket.localAddress?.replace(/^::ffff:/i, "") ?? "");
+}
+
+/** True only for trusted loopback desktop requests without a remote session cookie. */
+export function isTrustedDesktopRequest(request: IncomingMessage) {
+    return !hasSessionCookie(request) && isLocalDesktopRequest(request);
 }
 
 export function requireLocalDesktopRequest(request: IncomingMessage) {
     if (!isLocalDesktopRequest(request)) throw new HttpError(403, "This action is only available on this computer.");
 }
 
+function hasExplicitPort(hostname: string) {
+    return hostname.startsWith("[") ? /\]:\d+$/.test(hostname) : /:\d+$/.test(hostname);
+}
+
 function allowedHosts(request: IncomingMessage, hostnames: string[]) {
     const port = request.socket.localPort;
-    return new Set([...loopbackHostnames, ...hostnames].map((hostname) => `${hostname.toLowerCase()}:${port}`));
+    const https = isHttpsRequest(request);
+    const allowed = new Set(loopbackHostnames.map((hostname) => `${hostname.toLowerCase()}:${port}`));
+    for (const raw of hostnames) {
+        const hostname = raw.toLowerCase();
+        if (hasExplicitPort(hostname)) {
+            allowed.add(hostname);
+        } else {
+            allowed.add(`${hostname}:${port}`);
+            if (https) allowed.add(hostname);
+        }
+    }
+    return allowed;
 }
 
 function mediaType(value: string | undefined) {

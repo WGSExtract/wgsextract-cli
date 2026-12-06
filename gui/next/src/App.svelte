@@ -63,13 +63,18 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
-  import { desktop, desktopToken, saveDesktopState, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { queueDesktopThemeSave, readSavedTheme, writeLocalTheme } from "./settings/theme.ts";
+  import type { RemoteSessionInfo } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
-  const installed = Boolean(desktopToken());
-  const demo = import.meta.env.DEV && !installed;
-  const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
+  let { remoteSession, onSignOut }: { remoteSession?: RemoteSessionInfo; onSignOut?: (ended?: boolean) => void } =
+    $props();
+  const hasDesktopToken = Boolean(desktopToken());
+  const installed = $derived(hasDesktopToken || Boolean(remoteSession));
+  const demo = import.meta.env.DEV && !hasDesktopToken && !untrack(() => remoteSession);
+  const libraryEdits = $derived((hasDesktopToken && !remoteSession) || (demo && __WGSE_LIBRARY_EDITS__));
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let themeChosen = false,
@@ -99,10 +104,10 @@
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
-  const remote = $derived(desktopSettings?.remote === true);
+  const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
-  useLanguage(installed, () => void loadDesktop());
-  const updates = useUpdates(installed, () => desktopSettings?.network);
+  useLanguage(hasDesktopToken, () => void loadDesktop());
+  const updates = useUpdates(hasDesktopToken, () => desktopSettings?.network);
   let main: HTMLElement;
   let libraryScroll = 0;
   let viewerEntry = $state.raw<ViewerEntry>();
@@ -205,7 +210,12 @@
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, desktopToken);
   const jobs = createJobsStore(jobsApi);
-  setDesktopLocation({ installed, settings: () => desktopSettings, patchSettings: patchDesktop, jobs });
+  setDesktopLocation({
+    installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
+    settings: () => desktopSettings,
+    patchSettings: patchDesktop,
+    jobs,
+  });
   const batch = createBatchRun(
     () => jobs.jobs,
     () => {
@@ -372,29 +382,13 @@
     );
   }
 
-  function readTheme(): Theme {
-    try {
-      const saved = localStorage.getItem("wgse-next-theme");
-      if (saved === "system" || saved === "light" || saved === "dark") return saved;
-    } catch {
-      /* The system setting works even with storage disabled. */
-    }
-    return "system";
-  }
-
   function saveTheme(next: Theme) {
     theme = next;
     themeChosen = true;
-    try {
-      localStorage.setItem("wgse-next-theme", next);
-    } catch {
-      /* In-memory only. */
-    }
+    writeLocalTheme(next);
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
-    if (demo) return;
-    const bundleGeneration = desktopSettings?.bundleGeneration;
-    const save = () => saveDesktopState({ colorTheme: next }, bundleGeneration, scope.signal);
-    themeWrite = themeWrite.then(save).catch(() => {});
+    if (!demo && !remote)
+      themeWrite = queueDesktopThemeSave(themeWrite, next, desktopSettings?.bundleGeneration, scope.signal);
   }
 
   $effect(() => {
@@ -433,8 +427,9 @@
       if (initial && route === "library" && desktopSettings.network.consent === "pending") {
         location.replace("#setup");
       }
-    } catch {
-      if (!scope.signal.aborted) desktopError = true;
+    } catch (reason) {
+      if (remoteSession && reason instanceof Error && reason.message === "HTTP 401") onSignOut?.(true);
+      else if (!scope.signal.aborted) desktopError = true;
     }
   }
 
@@ -484,7 +479,7 @@
           delete progress[id];
         }
       }
-      for (const id of jobs) {
+      for (const id of remote ? [] : jobs) {
         if (!watchers.has(id))
           watchers.set(
             id,
@@ -566,7 +561,7 @@
   }
 
   onMount(() => {
-    theme = readTheme();
+    theme = readSavedTheme();
     const changeTheme = () => {
       systemDark = systemTheme.matches;
     };
@@ -645,6 +640,7 @@
     recovered={afterSetup}
     canAdd={canEdit}
     hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
+    onSignOut={onSignOut ? () => onSignOut(false) : undefined}
   />
 {/snippet}
 
@@ -686,6 +682,8 @@
       {compact}
       updateVersion={updates.visible?.availableVersion ?? undefined}
       {showAbout}
+      {remote}
+      onSignOut={onSignOut ? () => onSignOut(false) : undefined}
     />
   {/snippet}
   <main id="main" tabindex="-1" bind:this={main}>

@@ -8,6 +8,7 @@
     Dna,
     Eye,
     LibraryBig,
+    LogOut,
     Plus,
     Server,
     Settings,
@@ -27,6 +28,7 @@
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref } from "./routes/library/model.ts";
   import { desktopToken, saveUIPreference } from "./settings/api.ts";
+  import { signInText } from "./settings/remote-access-strings.ts";
   import { settingsText } from "./settings/strings.ts";
 
   let {
@@ -50,6 +52,8 @@
     updateVersion,
     showAbout,
     compact = false,
+    remote = false,
+    onSignOut,
   }: {
     people: Person[];
     route: string;
@@ -71,6 +75,8 @@
     updateVersion?: string;
     showAbout: () => void;
     compact?: boolean;
+    remote?: boolean;
+    onSignOut?: () => void;
   } = $props();
 
   const canSwitchUI = Boolean(desktopToken());
@@ -176,25 +182,27 @@
     {/if}
   </a>
   {#if compact}{@render liveWork()}{/if}
-  <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}>
-    <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
-  </a>
-  <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
-    <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
-  </a>
-  <a class="nav" href="#references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
-    <Dna size={17} aria-hidden="true" />{text.referenceGenomes}
-  </a>
-  <a
-    class="nav"
-    href="#references/data"
-    aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
-  >
-    <Database size={17} aria-hidden="true" />{text.references}
-  </a>
-  <a class="nav" href="#tools/programs" aria-current={programTools ? "page" : undefined}>
-    <Wrench size={17} aria-hidden="true" />{text.programTools}
-  </a>
+  {#if !remote}
+    <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}>
+      <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
+    </a>
+    <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
+      <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
+    </a>
+    <a class="nav" href="#references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
+      <Dna size={17} aria-hidden="true" />{text.referenceGenomes}
+    </a>
+    <a
+      class="nav"
+      href="#references/data"
+      aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
+    >
+      <Database size={17} aria-hidden="true" />{text.references}
+    </a>
+    <a class="nav" href="#tools/programs" aria-current={programTools ? "page" : undefined}>
+      <Wrench size={17} aria-hidden="true" />{text.programTools}
+    </a>
+  {/if}
   <div class="rail-bottom">
     {#if !compact}{@render liveWork()}{/if}
     {#if updateVersion}
@@ -205,12 +213,19 @@
     <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}>
       <BookOpen size={17} aria-hidden="true" />{text.learn}
     </a>
-    <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}>
-      <Server size={17} aria-hidden="true" />{accessText.phone.title}
-    </a>
+    {#if !remote}
+      <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}>
+        <Server size={17} aria-hidden="true" />{accessText.phone.title}
+      </a>
+    {/if}
     <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}>
       <Settings size={17} aria-hidden="true" />{text.settings}
     </a>
+    {#if onSignOut}
+      <button type="button" class="nav rail-button" onclick={onSignOut}>
+        <LogOut size={17} aria-hidden="true" />{signInText.signOut}
+      </button>
+    {/if}
     {#if canSwitchUI}
       <button
         type="button"

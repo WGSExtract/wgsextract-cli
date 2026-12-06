@@ -216,13 +216,14 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
     const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
+    const token = getToken();
     const response = await fetch(`${root}${suffix}`, {
       method,
       signal: signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline),
       redirect: "error",
       cache: "no-store",
       headers: {
-        ...(!demo ? { "x-gfc-token": getToken() } : {}),
+        ...(!demo && token ? { "x-gfc-token": token } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
         ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
       },

@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
-import { isLocalDesktopRequest } from "../request-guard.js";
+import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
 import { assertLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
@@ -60,6 +60,7 @@ export async function serveNextJobs(
         (method === "GET" && (path === "/jobs" || match)) ||
         (method === "DELETE" && match && !action) || result || reader
     )) throw new HttpError(404, "Not found");
+    if (method === "DELETE") requireLocalDesktopRequest(request);
     if (action === "log") assertLocalResultRequest(request, "Job logs are only available on this computer.");
     if (download && url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
     if (!download && request.url?.split("?", 1)[0] !== url.pathname) throw new HttpError(404, "Not found");

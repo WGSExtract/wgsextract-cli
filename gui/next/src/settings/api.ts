@@ -2,6 +2,7 @@ import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
+import type { RemoteSessionInfo } from "./remote-access-api.ts";
 
 export type Theme = "system" | "light" | "dark";
 export const bytesPerMiB = 1024 ** 2;
@@ -48,6 +49,7 @@ export type DesktopSettings = {
   cliVersion?: string;
   hostName?: string;
   remote?: boolean;
+  remoteSession?: RemoteSessionInfo;
   ui: "classic" | "next";
   colorTheme?: Theme;
   dismissedJobIDs?: string[];
@@ -63,9 +65,10 @@ export function desktopToken() {
 }
 
 function headers(revision?: string) {
+  const token = desktopToken();
   return {
     "content-type": "application/json",
-    "x-gfc-token": desktopToken(),
+    ...(token ? { "x-gfc-token": token } : {}),
     ...(revision !== undefined ? { "x-wgse-workspace-revision": revision } : {}),
   };
 }

@@ -128,6 +128,19 @@ MAX_JOB_HISTORY_VALUE = 2**53 - 1
 
 
 @dataclass(frozen=True)
+class RemoteAccessSettings:
+    """Desktop web UI remote sign-in settings."""
+
+    enabled: bool = setting(
+        False,
+        "Allow signing in to the desktop web UI from other devices on the network",
+    )
+    password_hash: str | None = setting(
+        None, "Salted password hash for remote web UI sign-in"
+    )
+
+
+@dataclass(frozen=True)
 class StorageSettings:
     """Local working-copy cache policy."""
 
@@ -635,6 +648,7 @@ class Settings:
     dev: DevSettings = field(default_factory=DevSettings)
     server: ServerSettings = field(default_factory=ServerSettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
+    remote_access: RemoteAccessSettings = field(default_factory=RemoteAccessSettings)
 
 
 @dataclass(frozen=True)
@@ -774,6 +788,7 @@ SETTINGS: Final = _schema(Settings)
 DEV_SETTINGS: Final = _schema(DevSettings)
 SERVER_SETTINGS: Final = _schema(ServerSettings)
 STORAGE_SETTINGS: Final = _schema(StorageSettings)
+REMOTE_ACCESS_SETTINGS: Final = _schema(RemoteAccessSettings)
 STORAGE_PATH_SETTINGS: Final = frozenset(
     name for name, item in STORAGE_SETTINGS.items() if item.info.path
 )

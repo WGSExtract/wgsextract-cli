@@ -280,8 +280,8 @@
     {demo}
     {store}
     stale={store.disconnected}
-    locked={busy || store.disconnected}
-    rerunLocked={busy || store.disconnected || statusOnly}
+    locked={busy || store.disconnected || remote()}
+    rerunLocked={busy || store.disconnected || statusOnly || remote()}
     refresh={() => void store.refresh()}
     stop={() => void askStop(job)}
     dismiss={inAttention ? () => void dismiss(job) : undefined}

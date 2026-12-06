@@ -5,6 +5,7 @@
   import type { DesktopSettings, Theme } from "./api.ts";
   import Desktop from "./Desktop.svelte";
   import LanguageControl from "./LanguageControl.svelte";
+  import { remoteAccessText as rt } from "./remote-access-strings.ts";
   import Setup from "./Setup.svelte";
   import { settingsText as t } from "./strings.ts";
 
@@ -21,6 +22,7 @@
     recovered,
     canAdd = false,
     hasAlignment = false,
+    onSignOut,
   }: {
     route: string;
     demo?: boolean;
@@ -34,6 +36,7 @@
     recovered: (core: boolean) => void;
     canAdd?: boolean;
     hasAlignment?: boolean;
+    onSignOut?: () => void;
   } = $props();
 </script>
 
@@ -47,6 +50,24 @@
     </section>
   {/if}
   <a class="ui-button" href="#tools/programs">{t.reviewTools}</a>
+{:else if state?.remoteSession}
+  <div class="utility-page">
+    <div class="heading">
+      <div>
+        <h1>{rt.activeSessionTitle}</h1>
+        <p>{rt.activeSessionBody}</p>
+      </div>
+    </div>
+    <section class="utility-section">
+      <h2>{t.display}</h2>
+      <div class="utility-sheet utility-pad"><ThemeControl {theme} change={saveTheme} /></div>
+    </section>
+    {#if onSignOut}
+      <div class="utility-actions">
+        <button class="utility-button" type="button" onclick={onSignOut}>{rt.signOut}</button>
+      </div>
+    {/if}
+  </div>
 {:else if state}
   {#if route === "setup"}
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
