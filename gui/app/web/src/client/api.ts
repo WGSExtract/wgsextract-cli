@@ -5,12 +5,14 @@ type ApiOptions = {
     body?: unknown;
     signal?: AbortSignal;
     keepalive?: boolean;
+    /** Explicit bundle generation header override; `null` omits the header. */
+    bundleGeneration?: number | null;
 };
 
 type TokenGlobal = typeof globalThis & { __GFC_API_TOKEN__?: unknown };
 
 export class ApiResponseError extends Error {
-    constructor(message: string, readonly body: unknown) {
+    constructor(message: string, readonly body: unknown, readonly status?: number) {
         super(message);
     }
 }
@@ -36,6 +38,9 @@ function apiToken(): string {
 function requestInit(options: ApiOptions): RequestInit {
     const headers: Record<string, string> = { "x-gfc-token": apiToken() };
     if (workspaceMoveRevision !== undefined) headers["x-wgse-workspace-revision"] = workspaceMoveRevision;
+    if (options.bundleGeneration !== undefined && options.bundleGeneration !== null) {
+        headers["x-wgse-bundle-generation"] = String(options.bundleGeneration);
+    }
     const method = options.method ?? (options.body === undefined ? "GET" : "POST");
     if (method !== "GET") {
         headers["content-type"] = "application/json";
@@ -66,7 +71,7 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
         }
     }
     if (!response.ok) {
-        throw new ApiResponseError(responseError(body, response), body);
+        throw new ApiResponseError(responseError(body, response), body, response.status);
     }
     return (body ?? {}) as T;
 }
@@ -79,8 +84,8 @@ export async function apiStream<Event extends { type?: unknown }>(
     path: string,
     body: unknown,
     onEvent: (event: Event) => void,
-    { signal, label, onRequest, useReservedConnection }: {
-        signal?: AbortSignal; label: string; onRequest?: () => void; useReservedConnection?: boolean;
+    { signal, label, onRequest, useReservedConnection, bundleGeneration }: {
+        signal?: AbortSignal; label: string; onRequest?: () => void; useReservedConnection?: boolean; bundleGeneration?: number | null;
     },
 ): Promise<void> {
     const slot = useReservedConnection ? undefined : reserveStream(signal);
@@ -88,7 +93,7 @@ export async function apiStream<Event extends { type?: unknown }>(
     try {
         signal?.throwIfAborted();
         onRequest?.();
-        await readStream(path, body, onEvent, signal, label);
+        await readStream(path, body, onEvent, signal, label, bundleGeneration);
     }
     finally {
         release?.();
@@ -96,9 +101,22 @@ export async function apiStream<Event extends { type?: unknown }>(
 }
 
 async function readStream<Event extends { type?: unknown }>(
-    path: string, body: unknown, onEvent: (event: Event) => void, signal: AbortSignal | undefined, label: string,
+    path: string,
+    body: unknown,
+    onEvent: (event: Event) => void,
+    signal: AbortSignal | undefined,
+    label: string,
+    bundleGeneration?: number | null,
 ) {
-    const response = await fetch(path, requestInit({ method: "POST", body, ...(signal ? { signal } : {}) }));
+    const response = await fetch(
+        path,
+        requestInit({
+            method: "POST",
+            body,
+            ...(signal ? { signal } : {}),
+            ...(bundleGeneration !== undefined ? { bundleGeneration } : {}),
+        }),
+    );
     if (!response.ok) {
         const text = await response.text();
         let parsed: unknown = null;

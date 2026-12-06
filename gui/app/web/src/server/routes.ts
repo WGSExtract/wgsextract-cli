@@ -11,6 +11,7 @@ import { bundleRoutes, serveBundleInfo } from "./routes/bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./routes/context.js";
 import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
+import { assertCurrentBundleGeneration } from "./routes/json.js";
 import { serveJobServerBridge } from "./routes/job-server.js";
 import { nextReferenceRoutes } from "./routes/next-references.js";
 import { nextFullLog, serveNextJobs } from "./routes/next-jobs.js";
@@ -106,6 +107,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 if (nativeRoutes.has(url.pathname)) requireLocalDesktopRequest(request);
                 if (networkChoiceRoutes.has(url.pathname)) await requireNetworkChoice();
                 if (externalNetworkRoutes.has(url.pathname)) await requireNetworkChoice("external");
+                assertCurrentBundleGeneration(context, request, url.pathname);
                 if (independentlyGuardedRoutes.has(url.pathname)) {
                     await postRoute(request, response);
                 } else {

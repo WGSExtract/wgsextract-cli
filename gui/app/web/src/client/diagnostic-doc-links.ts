@@ -1,6 +1,7 @@
 import { diagnosticDocUrl } from "../../../shared/docs-links.js";
 import { api } from "./api.js";
 import { errorMessage } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
@@ -18,9 +19,11 @@ export function bindDiagnosticDocLinks(root: HTMLElement | Document): void {
         event.preventDefault();
         const url = diagnosticDocUrl(link.getAttribute("data-diagnostic-doc"));
         if (!event.isTrusted || !url) return;
+        const bundle = captureBundleToken();
         try {
             await api("/api/docs/open", { body: { url: url.href } });
         } catch (error) {
+            if (!isBundleTokenCurrent(bundle)) return;
             appendTerminal("error", state.labels.resultTroubleshootingOpenError, errorMessage(error));
             setTerminalVisible(true);
             scheduleRender();

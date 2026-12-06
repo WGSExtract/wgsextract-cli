@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { bindDiagnosticDocLinks } from "./diagnostic-doc-links.js";
 import { errorMessage, formatLabel } from "./model.js";
+import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert, type BundleToken } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
@@ -23,14 +24,18 @@ let request = 0;
  * is static HTML: its frame is sandboxed without scripts, forms, popups or navigation.
  */
 export async function openResultCard(filePath: string, labels: Labels, options: { onRerun?: () => void } = {}) {
-    return openCard(api<ResultCard>("/api/result/card", { body: { path: filePath } }), labels, options.onRerun);
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) return;
+    return openCard(api<ResultCard>("/api/result/card", { bundleGeneration: bundle.bundleGeneration, body: { path: filePath } }), labels, bundle, options.onRerun);
 }
 
 export async function openHistoryResultCard(id: string, labels: Labels) {
-    return openCard(api<ResultCard>("/api/jobs/result-card", { body: { id } }), labels, undefined, labels.jobsHistoryCardUnavailable);
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) return;
+    return openCard(api<ResultCard>("/api/jobs/result-card", { bundleGeneration: bundle.bundleGeneration, body: { id } }), labels, bundle, undefined, labels.jobsHistoryCardUnavailable);
 }
 
-async function openCard(source: Promise<ResultCard>, labels: Labels, onRerun?: () => void, unavailable?: string) {
+async function openCard(source: Promise<ResultCard>, labels: Labels, bundle: BundleToken, onRerun?: () => void, unavailable?: string) {
     const ticket = ++request;
     let card: ResultCard;
     try {
@@ -38,13 +43,13 @@ async function openCard(source: Promise<ResultCard>, labels: Labels, onRerun?: (
     }
     catch (error) {
         // A deleted card or a refused path shows in the terminal, as Open and Show in Folder do.
-        if (ticket !== request) return;
+        if (ticket !== request || !isBundleTokenCurrent(bundle)) return;
         appendTerminal("error", state.labels.terminalProcessErrorTitle, unavailable ?? errorMessage(error));
         scheduleRender();
         return;
     }
     // A later request (a newer run's card) wins over a slower earlier one.
-    if (ticket !== request) {
+    if (ticket !== request || !isBundleTokenCurrent(bundle)) {
         return;
     }
     closeResultCard();
@@ -160,13 +165,28 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
         bindDiagnosticDocLinks(doc);
     });
     // Everything behind the card, the app and an open genome viewer alike, is inert until it closes.
-    const behind = [...document.body.children].filter((node): node is HTMLElement => node instanceof HTMLElement && !node.inert);
+    // During a bundle switch, `#app` is already inert from switching rather than another overlay unless
+    // another overlay also hid it with `aria-hidden="true"`.
+    const behind = [...document.body.children].filter(
+        (node): node is HTMLElement =>
+            node instanceof HTMLElement &&
+            node.id !== "bundle-switch-status" &&
+            (!node.inert || (node === app && node.dataset.bundleSwitching === "true" && node.getAttribute("aria-hidden") !== "true")),
+    );
+    const setBehindInert = (node: HTMLElement, locked: boolean) => {
+        if (node === app) {
+            setAppOverlayInert(locked);
+        }
+        else {
+            node.inert = locked;
+        }
+    };
     const finish = () => {
         backdrop.remove();
         document.removeEventListener("keydown", onKey, true);
         open = undefined;
         for (const node of behind) {
-            node.inert = false;
+            setBehindInert(node, false);
             node.removeAttribute("aria-hidden");
         }
         if (opener?.isConnected) {
@@ -189,7 +209,7 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
     document.addEventListener("keydown", onKey, true);
 
     for (const node of behind) {
-        node.inert = true;
+        setBehindInert(node, true);
         node.setAttribute("aria-hidden", "true");
     }
     document.body.append(backdrop);
