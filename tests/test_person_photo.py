@@ -233,31 +233,70 @@ def test_2191_server_library_photo_serve_upload_replace_remove_and_validators(
     assert isinstance(person["avatar"]["mtime"], int)
     person_id = person["id"]
 
-    # Read endpoint serves sniffed type, nosniff, cache validators.
+    # Read endpoint serves sniffed type, nosniff, cache validators, and exact Content-Length.
     code, headers, body = _raw_http(client, "GET", f"/library/people/{person_id}/photo")
     assert code == 200
     assert headers["content-type"] == "image/png"
+    assert headers["content-length"] == str(len(PNG_BYTES))
     assert headers["x-content-type-options"] == "nosniff"
     assert "etag" in headers and "last-modified" in headers
     assert body == PNG_BYTES
 
-    # Conditional GET returns 304.
-    code, headers304, body304 = _raw_http(
-        client,
-        "GET",
-        f"/library/people/{person_id}/photo?v={person['avatar']['mtime']}",
-        headers={"If-None-Match": headers["etag"]},
-    )
-    assert code == 304
-    assert body304 == b""
-    assert headers304["x-content-type-options"] == "nosniff"
+    # Conditional GET/HEAD returns 304 without Content-Length (never Content-Length: 0).
+    for method in ("GET", "HEAD"):
+        for validator in (
+            {"If-None-Match": headers["etag"]},
+            {"If-Modified-Since": headers["last-modified"]},
+        ):
+            code, headers304, body304 = _raw_http(
+                client,
+                method,
+                f"/library/people/{person_id}/photo?v={person['avatar']['mtime']}",
+                headers=validator,
+            )
+            assert code == 304
+            assert body304 == b""
+            assert "content-length" not in headers304
+            assert headers304["etag"] == headers["etag"]
+            assert headers304["last-modified"] == headers["last-modified"]
+            assert headers304["x-content-type-options"] == "nosniff"
 
-    # HEAD works without returning a body.
+    # Keep-alive HTTP/1.1 connection stays cleanly framed across a bodyless 304 and a 200.
+    parsed = urlsplit(client.url)
+    conn = http.client.HTTPConnection(
+        parsed.hostname or "127.0.0.1", parsed.port, timeout=15
+    )
+    try:
+        conn.request(
+            "GET",
+            f"/v1/library/people/{person_id}/photo",
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "If-None-Match": headers["etag"],
+            },
+        )
+        resp304 = conn.getresponse()
+        assert resp304.status == 304
+        assert resp304.read() == b""
+        assert resp304.getheader("Content-Length") is None
+        conn.request(
+            "GET",
+            f"/v1/library/people/{person_id}/photo",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        resp200 = conn.getresponse()
+        assert resp200.status == 200
+        assert resp200.read() == PNG_BYTES
+    finally:
+        conn.close()
+
+    # HEAD works without returning a body and reports the representation Content-Length.
     code, head_headers, head_body = _raw_http(
         client, "HEAD", f"/library/people/{person_id}/photo"
     )
     assert code == 200
     assert head_headers["content-type"] == "image/png"
+    assert head_headers["content-length"] == str(len(PNG_BYTES))
     assert head_body == b""
 
     # Reject SVG and non-image uploads.

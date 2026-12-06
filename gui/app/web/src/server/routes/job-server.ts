@@ -177,7 +177,7 @@ export async function forwardPersonPhoto(
         "x-content-type-options": "nosniff",
         "cache-control": "private, no-cache",
     };
-    for (const name of ["etag", "last-modified", "content-length"]) {
+    for (const name of ["etag", "last-modified"]) {
         const value = upstream.headers[name];
         if (typeof value === "string") outHeaders[name] = value;
     }
@@ -187,6 +187,8 @@ export async function forwardPersonPhoto(
         response.end();
         return;
     }
+    const contentLength = upstream.headers["content-length"];
+    if (typeof contentLength === "string") outHeaders["content-length"] = contentLength;
     const allowedType = status === 200
         ? Boolean(contentType && allowedPhotoMediaTypes.has(contentType))
         : contentType === "application/json";

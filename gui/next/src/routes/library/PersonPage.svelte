@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
@@ -153,10 +155,16 @@
   const realignHelp = $derived(!realign && !alignment && olderAlignments.length > 0);
   const readsOnly = $derived(files.length > 0 && files.every((file) => file.tag === "FASTQ"));
   let photoInput = $state<HTMLInputElement>();
-  let photoBusy = $state<"upload" | "remove" | null>(null);
+  const photoBusyByPerson = new SvelteMap<string, "upload" | "remove">();
+  const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
   let photoError = $state("");
   let photoDecodeFailed = $state(false);
+  let mounted = true;
   const heicUndisplayable = $derived(photoDecodeFailed && isHeicMediaType(person.avatar?.media_type));
+
+  onDestroy(() => {
+    mounted = false;
+  });
 
   $effect(() => {
     void person.id;
@@ -177,30 +185,32 @@
   async function onPhotoChosen(event: Event & { currentTarget: HTMLInputElement }) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
-    if (!file || photoBusy) return;
-    photoBusy = "upload";
+    const personId = person.id;
+    if (!file || photoBusyByPerson.has(personId)) return;
+    photoBusyByPerson.set(personId, "upload");
     photoError = "";
     try {
-      await uploadPersonPhoto(person.id, file, AbortSignal.timeout(30_000));
+      await uploadPersonPhoto(personId, file, AbortSignal.timeout(30_000));
       refreshLibrary?.();
     } catch (error) {
-      photoError = photoErrorMessage(error, "upload");
+      if (mounted && person.id === personId) photoError = photoErrorMessage(error, "upload");
     } finally {
-      photoBusy = null;
+      photoBusyByPerson.delete(personId);
     }
   }
 
   async function onRemovePhoto() {
-    if (photoBusy) return;
-    photoBusy = "remove";
+    const personId = person.id;
+    if (photoBusyByPerson.has(personId)) return;
+    photoBusyByPerson.set(personId, "remove");
     photoError = "";
     try {
-      await removePersonPhoto(person.id, AbortSignal.timeout(15_000));
+      await removePersonPhoto(personId, AbortSignal.timeout(15_000));
       refreshLibrary?.();
     } catch (error) {
-      photoError = photoErrorMessage(error, "remove");
+      if (mounted && person.id === personId) photoError = photoErrorMessage(error, "remove");
     } finally {
-      photoBusy = null;
+      photoBusyByPerson.delete(personId);
     }
   }
 </script>

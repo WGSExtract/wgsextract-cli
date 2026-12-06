@@ -195,7 +195,6 @@ def _serve_person_photo(
                 http.send_header("Last-Modified", last_modified)
                 http.send_header("Cache-Control", _CACHE_CONTROL)
                 http.send_header("X-Content-Type-Options", "nosniff")
-                http.send_header("Content-Length", "0")
                 http.end_headers()
                 return
 

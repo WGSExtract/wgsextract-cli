@@ -85,6 +85,10 @@ test(
     let deleteCalls = 0;
     let failInitialGetOnce = true;
     let failDeleteOnce = true;
+    let pendingUploadGate = null;
+    let pendingDeleteGate = null;
+    let uploadStarted = null;
+    let deleteStarted = null;
 
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.addInitScript(() => {
@@ -163,6 +167,17 @@ test(
       }
       if (method === "POST") {
         uploadCalls += 1;
+        if (pendingUploadGate) {
+          const gate = pendingUploadGate;
+          pendingUploadGate = null;
+          uploadStarted?.resolve();
+          await gate.promise;
+          await route.fulfill({
+            status: 500,
+            json: { error: { code: "io_error", message: "Upload failed after navigation" } },
+          });
+          return;
+        }
         const body = route.request().postDataBuffer();
         assert.ok(body && body.length > 0, "upload sends image bytes");
         const isHeic = body.subarray(4, 8).toString("ascii") === "ftyp";
@@ -179,6 +194,17 @@ test(
       }
       if (method === "DELETE") {
         deleteCalls += 1;
+        if (pendingDeleteGate) {
+          const gate = pendingDeleteGate;
+          pendingDeleteGate = null;
+          deleteStarted?.resolve();
+          await gate.promise;
+          await route.fulfill({
+            status: 500,
+            json: { error: { code: "io_error", message: "Delete failed after navigation" } },
+          });
+          return;
+        }
         if (failDeleteOnce) {
           failDeleteOnce = false;
           await route.fulfill({
@@ -243,10 +269,58 @@ test(
     assert.equal(deleteCalls, 1);
     assert.equal(await headerImg.count(), 1);
 
-    // Retry remove photo -> succeeds, restores fallback initials, hides Remove photo.
+    // Navigating to another person while an upload is pending must not disable the new person or leak Ada's error.
+    const uploadGate = Promise.withResolvers();
+    pendingUploadGate = uploadGate;
+    uploadStarted = Promise.withResolvers();
+    await page.locator("header.person-heading input[type=file]").setInputFiles({
+      name: "slow-fail.png",
+      mimeType: "image/png",
+      buffer: uploadedPng,
+    });
+    await uploadStarted.promise;
+    await page.getByRole("button", { name: "Saving photo…" }).waitFor();
+    await sidebarGrace.click();
+    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
+    const uploadFailureDone = page.waitForResponse(
+      (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "POST"
+    );
+    uploadGate.resolve();
+    await (await uploadFailureDone).finished();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)))
+    );
+    assert.equal(await page.locator("header.person-heading .person-photo-error[role=alert]").count(), 0);
+
+    // Navigating to another person while a removal is pending must not disable the new person or leak Ada's error.
+    await sidebarAda.click();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
+    const deleteGate = Promise.withResolvers();
+    pendingDeleteGate = deleteGate;
+    deleteStarted = Promise.withResolvers();
+    await page.getByRole("button", { name: "Remove photo" }).click();
+    await deleteStarted.promise;
+    await page.getByRole("button", { name: "Removing photo…" }).waitFor();
+    await sidebarGrace.click();
+    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
+    const deleteFailureDone = page.waitForResponse(
+      (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "DELETE"
+    );
+    deleteGate.resolve();
+    await (await deleteFailureDone).finished();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)))
+    );
+    assert.equal(await page.locator("header.person-heading .person-photo-error[role=alert]").count(), 0);
+
+    // Return to Ada and retry remove photo -> succeeds, restores fallback initials, hides Remove photo.
+    await sidebarAda.click();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
     await page.getByRole("button", { name: "Remove photo" }).click();
     await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
-    assert.equal(deleteCalls, 2);
+    assert.equal(deleteCalls, 3);
     assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
     assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
     assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");

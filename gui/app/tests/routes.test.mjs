@@ -994,7 +994,8 @@ test("#2191: person photo routes enforce auth, image types, size limits, cache v
     const raw = Buffer.concat(chunks);
     if (request.method === "GET" || request.method === "HEAD") {
       if (request.headers["if-none-match"] === etag) {
-        response.writeHead(304, { etag, "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT" }).end();
+        // Deliberately include a bogus Content-Length: 0 from upstream to prove the bridge strips it on 304.
+        response.writeHead(304, { etag, "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT", "content-length": "0" }).end();
         return;
       }
       response.writeHead(200, {
@@ -1034,12 +1035,29 @@ test("#2191: person photo routes enforce auth, image types, size limits, cache v
   assert.equal(fetched.headers.get("set-cookie"), null);
   assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), png);
 
-  // Conditional GET returns 304.
-  const cached = await fetch(`${baseURL}${photoRoute}`, {
-    headers: { "x-gfc-token": apiToken, "if-none-match": etag },
+  // Conditional GET/HEAD returns 304 and never forwards a bogus Content-Length (on local or remote routes).
+  for (const route of [photoRoute, remotePhotoRoute]) {
+    for (const method of ["GET", "HEAD"]) {
+      const cached = await fetch(`${baseURL}${route}`, {
+        method,
+        headers: { "x-gfc-token": apiToken, "if-none-match": etag },
+      });
+      assert.equal(cached.status, 304);
+      assert.equal(cached.headers.get("etag"), etag);
+      assert.equal(cached.headers.get("content-length"), null);
+      assert.equal(cached.headers.get("x-content-type-options"), "nosniff");
+    }
+  }
+
+  // HEAD 200 forwards the representation Content-Length without a body.
+  const head = await fetch(`${baseURL}${photoRoute}`, {
+    method: "HEAD",
+    headers: { "x-gfc-token": apiToken },
   });
-  assert.equal(cached.status, 304);
-  assert.equal(cached.headers.get("etag"), etag);
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-type"), "image/png");
+  assert.equal(head.headers.get("content-length"), String(png.length));
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
 
   // Remote read-only route proxies GET and refuses POST/DELETE.
   const remoteGet = await fetch(`${baseURL}${remotePhotoRoute}?v=1`, { headers: { "x-gfc-token": apiToken } });
