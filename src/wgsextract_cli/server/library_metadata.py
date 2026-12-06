@@ -11,13 +11,20 @@ from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.plan import primary_slot
 
-from .library_catalog_tx import PreparedCatalogSave, commit_catalog_transaction
+from .library_browse import canonical_library_scope
+from .library_catalog_tx import (
+    PreparedCatalogSave,
+    commit_catalog_transaction,
+    has_pending_catalog_recovery,
+    recover_catalog_transaction,
+)
 from .library_lineage import LibraryIdentity, LibraryResult
 from .library_mygenomes import (
     _FASTQ_PRIMARY_SLOTS,
     MyGenomesOverlay,
     PrimaryUpdate,
     RemovedCatalogRecord,
+    SourceOverlayDiscovery,
     _are_fastq_mates,
     _fastq_mate_slot,
     _load_mygenomes_entry,
@@ -42,7 +49,9 @@ from .library_mygenomes import (
 from .library_outputs import (
     SidecarStamp,
     VerifiedFile,
+    _dir_inside_scope,
     delete_verified_outputs,
+    destructive_removal_blocker,
     removable_outputs_list,
     removable_outputs_plan,
     removable_outputs_version,
@@ -543,18 +552,33 @@ def prepare_origin_updates(
     owner_by_fid: dict[str, str | None] = {
         fid: scanned.files[fid][1] for fid in file_ids if fid in scanned.files
     }
+    overlay_keys = {path_key(ov.folder) for ov in scanned.all_overlays()}
     by_folder: dict[str, tuple[Path, dict[str, tuple[Path, Origin]]]] = {}
     for fid in file_ids:
         path = scanned.locations[fid]
         for folder in _catalog_folders_for_path(path, owner_by_fid.get(fid), scanned):
             bucket = by_folder.setdefault(path_key(folder), (folder, {}))[1]
             bucket[path_key(path)] = (path, origin)
+    scope = canonical_library_scope(guard)
     prepared: list[PreparedCatalogSave] = []
     affected_folders: list[Path] = []
-    for folder, updates_map in by_folder.values():
+    for folder_key, (folder, updates_map) in by_folder.items():
         affected_folders.append(folder)
         if item := prepare_mygenomes_origins(folder, guard, list(updates_map.values())):
             prepared.append(item)
+        elif folder_key in overlay_keys:
+            if not _dir_inside_scope(folder, scope):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Cannot change file origin because source catalog {folder} "
+                    "is outside allowed writable folders.",
+                )
+            raise RequestError(
+                409,
+                "conflict",
+                f"Cannot update authoritative genome-config.toml in {folder}.",
+            )
     return prepared, affected_folders
 
 
@@ -611,6 +635,8 @@ def commit_person_edit(
     registry: Registry,
     guard: PathGuard,
     write_registry: Callable[[], None],
+    *,
+    recovery_path: Path | None = None,
 ) -> None:
     """Commit person metadata edits across ``genome-config.toml`` and ``library.json``."""
     prepared = (
@@ -631,7 +657,9 @@ def commit_person_edit(
                 clear_synced_person_override(registry, person_id, "first_tested")
         write_registry()
 
-    commit_catalog_transaction([prepared] if prepared is not None else [], _commit)
+    commit_catalog_transaction(
+        [prepared] if prepared is not None else [], _commit, recovery_path=recovery_path
+    )
 
 
 def commit_primary_update(
@@ -641,6 +669,8 @@ def commit_primary_update(
     registry: Registry,
     guard: PathGuard,
     write_registry: Callable[[], None],
+    *,
+    recovery_path: Path | None = None,
 ) -> None:
     """Commit primary-file changes across ``genome-config.toml`` and ``library.json``."""
     prepared = prepare_mygenomes_primary(
@@ -654,7 +684,9 @@ def commit_primary_update(
                 clear_synced_person_override(registry, person_id, "primary")
         write_registry()
 
-    commit_catalog_transaction([prepared] if prepared is not None else [], _commit)
+    commit_catalog_transaction(
+        [prepared] if prepared is not None else [], _commit, recovery_path=recovery_path
+    )
 
 
 def commit_origin_updates(
@@ -665,6 +697,8 @@ def commit_origin_updates(
     registry: Registry,
     guard: PathGuard,
     write_registry: Callable[[], None],
+    *,
+    recovery_path: Path | None = None,
 ) -> None:
     """Commit origin toggles across all affected catalogs and ``library.json``."""
     prepared, affected_folders = prepare_origin_updates(
@@ -681,7 +715,7 @@ def commit_origin_updates(
                 registry.origins.pop(fid, None)
         write_registry()
 
-    commit_catalog_transaction(prepared, _commit)
+    commit_catalog_transaction(prepared, _commit, recovery_path=recovery_path)
 
 
 def commit_visibility_batch(
@@ -692,6 +726,8 @@ def commit_visibility_batch(
     registry: Registry,
     guard: PathGuard,
     write_registry: Callable[[], None],
+    *,
+    recovery_path: Path | None = None,
 ) -> None:
     """Commit batch unlist/restore across all affected catalogs and ``library.json``."""
     if not listed:
@@ -701,7 +737,9 @@ def commit_visibility_batch(
             refresh_mygenomes_overlays(scanned, unlisted_by_person.keys(), guard)
             write_registry()
 
-        commit_catalog_transaction(prepared, _commit_unlist)
+        commit_catalog_transaction(
+            prepared, _commit_unlist, recovery_path=recovery_path
+        )
         return
     prepared, synced_pids = prepare_visibility_restores(
         restored_by_person, scanned, guard
@@ -714,7 +752,7 @@ def commit_visibility_batch(
                 clear_synced_person_override(registry, pid, "primary")
         write_registry()
 
-    commit_catalog_transaction(prepared, _commit_restore)
+    commit_catalog_transaction(prepared, _commit_restore, recovery_path=recovery_path)
 
 
 def sync_deleted_output_catalogs(
@@ -745,6 +783,7 @@ __all__ = [
     "RemovedCatalogRecord",
     "RemovedPrimaryRecord",
     "SidecarStamp",
+    "SourceOverlayDiscovery",
     "VerifiedFile",
     "_load_mygenomes_entry",
     "_save_mygenomes_entry",
@@ -758,10 +797,12 @@ __all__ = [
     "commit_primary_update",
     "commit_visibility_batch",
     "delete_verified_outputs",
+    "destructive_removal_blocker",
     "discover_source_overlays",
     "effective_origin",
     "explicit_catalog_origin",
     "file_primary_slot",
+    "has_pending_catalog_recovery",
     "mutate_origins",
     "mutate_primary",
     "mutate_visibility_batch",
@@ -775,6 +816,7 @@ __all__ = [
     "prepare_visibility_restores",
     "read_existing_mygenomes_overlay",
     "read_mygenomes_overlay",
+    "recover_catalog_transaction",
     "refresh_mygenomes_overlays",
     "removable_outputs_list",
     "removable_outputs_plan",

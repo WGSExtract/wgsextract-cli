@@ -29,6 +29,37 @@ _FORMAT_INDEX_SUFFIXES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 )
 
 SidecarStamp = tuple[str, tuple[int, ...]]
+_DirOwnerKey = tuple[Path, tuple[str, ...]]
+_DirOwnerCache = dict[_DirOwnerKey, dict[str, set[str]] | None]
+_UNREADABLE_OWNER = ""
+
+
+def destructive_removal_blocker(
+    *,
+    truncated: bool,
+    provenance_incomplete: bool,
+    recovery_pending: bool,
+) -> RequestError | None:
+    """Return a fail-closed error when destructive removal is unsafe."""
+    if recovery_pending:
+        return RequestError(
+            409,
+            "catalog_recovery_required",
+            "Cannot delete generated outputs while catalog transaction recovery is pending.",
+        )
+    if truncated:
+        return RequestError(
+            409,
+            "library_truncated",
+            "Cannot delete generated outputs while the library scan is truncated.",
+        )
+    if provenance_incomplete:
+        return RequestError(
+            409,
+            "provenance_incomplete",
+            "Cannot delete generated outputs while MyGenomes catalog discovery is incomplete.",
+        )
+    return None
 
 
 @dataclass(frozen=True)
@@ -200,46 +231,76 @@ def _protected_index_keys(retained_paths: Iterable[Path]) -> set[str]:
     return protected
 
 
-def _has_other_disk_owner(
-    candidate: VerifiedFile,
-    deleting_keys: Collection[str],
-) -> bool:
-    """Return True if a retained sibling on disk could validly own ``candidate``.
+def _dir_sidecar_owners(
+    root: Path,
+    dir_parts: tuple[str, ...],
+    dir_path: Path,
+    cache: _DirOwnerCache,
+) -> dict[str, set[str]] | None:
+    """Build or reuse a per-directory map of sidecar ``path_key`` -> owner keys.
 
-    Fails closed (returns True) if the parent directory cannot be inspected so a
-    lab file omitted by a truncated scan can never lose its index sidecar.
+    Returns ``None`` if the directory cannot be inspected (fail closed).
     """
-    candidate_key = path_key(candidate.path)
-    stem_prefix = candidate.path.stem.lower()
+    cache_key: _DirOwnerKey = (root, dir_parts)
+    if cache_key in cache:
+        return cache[cache_key]
+    owners_by_sidecar: dict[str, set[str]] = {}
     try:
-        with _directory(candidate.root, candidate.parts[:-1]) as parent:
+        with _directory(root, dir_parts) as parent:
             if sys.platform != "win32" and isinstance(parent, int):
                 names = os.listdir(parent)
             else:
                 assert isinstance(parent, Path)
                 names = os.listdir(parent)
             for name in names:
-                if not name.lower().startswith(stem_prefix):
-                    continue
-                sibling = candidate.path.parent / name
-                sibling_key = path_key(sibling)
-                if sibling_key == candidate_key or sibling_key in deleting_keys:
-                    continue
-                if candidate_key not in {
-                    path_key(item) for item in _format_index_candidates(sibling)
-                }:
+                sibling = dir_path / name
+                candidates = _format_index_candidates(sibling)
+                if not candidates:
                     continue
                 try:
                     info = _entry_info(parent, name)
                 except FileNotFoundError:
                     continue
                 except OSError:
-                    return True
-                if not stat.S_ISDIR(info.st_mode):
-                    return True
+                    owner_key = _UNREADABLE_OWNER
+                else:
+                    if stat.S_ISDIR(info.st_mode):
+                        continue
+                    owner_key = path_key(sibling)
+                for candidate in candidates:
+                    owners_by_sidecar.setdefault(path_key(candidate), set()).add(
+                        owner_key
+                    )
     except (OSError, RequestError):
+        cache[cache_key] = None
+        return None
+    cache[cache_key] = owners_by_sidecar
+    return owners_by_sidecar
+
+
+def _has_other_disk_owner(
+    candidate: VerifiedFile,
+    deleting_keys: Collection[str],
+    owner_cache: _DirOwnerCache,
+) -> bool:
+    """Return True if a retained sibling on disk could validly own ``candidate``.
+
+    Fails closed (returns True) if the parent directory cannot be inspected so a
+    lab file omitted by a truncated scan can never lose its index sidecar.
+    """
+    owners_by_sidecar = _dir_sidecar_owners(
+        candidate.root, candidate.parts[:-1], candidate.path.parent, owner_cache
+    )
+    if owners_by_sidecar is None:
         return True
-    return False
+    candidate_key = path_key(candidate.path)
+    owners = owners_by_sidecar.get(candidate_key)
+    if not owners:
+        return False
+    return any(
+        owner_key != candidate_key and owner_key not in deleting_keys
+        for owner_key in owners
+    )
 
 
 def verified_indexes(
@@ -248,11 +309,13 @@ def verified_indexes(
     *,
     protected_keys: Collection[str] = (),
     deleting_keys: Collection[str] | None = None,
+    owner_cache: _DirOwnerCache | None = None,
 ) -> list[VerifiedFile]:
     """Return format-valid index sidecars beside ``path`` verified in-root and non-symlink."""
     effective_deleting = (
         {path_key(path)} if deleting_keys is None else set(deleting_keys)
     )
+    cache: _DirOwnerCache = {} if owner_cache is None else owner_cache
     verified: list[VerifiedFile] = []
     for candidate in _format_index_candidates(path):
         if path_key(candidate) in protected_keys:
@@ -261,7 +324,7 @@ def verified_indexes(
             checked = verify_regular_file_in_root(candidate, guard)
         except RequestError:
             continue
-        if _has_other_disk_owner(checked, effective_deleting):
+        if _has_other_disk_owner(checked, effective_deleting, cache):
             continue
         verified.append(checked)
     verified.sort(key=lambda item: str(item.path))
@@ -282,6 +345,7 @@ def removable_outputs_plan(
     ]
     protected = _protected_index_keys(all_retained)
     deleting_keys = {path_key(locations[fid]) for fid in gen_ids if fid in locations}
+    owner_cache: _DirOwnerCache = {}
     items: list[LibraryRemovableFile] = []
     sidecar_stamps: dict[str, list[SidecarStamp]] = {}
     for file in files:
@@ -295,7 +359,11 @@ def removable_outputs_plan(
         except RequestError:
             continue
         sidecars = verified_indexes(
-            path, guard, protected_keys=protected, deleting_keys=deleting_keys
+            path,
+            guard,
+            protected_keys=protected,
+            deleting_keys=deleting_keys,
+            owner_cache=owner_cache,
         )
         sidecar_stamps[file["id"]] = [
             (str(item.path), file_stamp(item.info)) for item in sidecars
@@ -371,6 +439,7 @@ def delete_verified_outputs(
     deleting_keys = {
         path_key(locations[fid]) for fid in delete_id_set if fid in locations
     }
+    owner_cache: _DirOwnerCache = {}
     plan: dict[str, tuple[VerifiedFile, tuple[int, ...]]] = {}
     for file_id in file_ids:
         file = person_files.get(file_id)
@@ -408,7 +477,11 @@ def delete_verified_outputs(
         else:
             plan[main_key] = (verified, expected)
         sidecars = verified_indexes(
-            path, guard, protected_keys=protected, deleting_keys=deleting_keys
+            path,
+            guard,
+            protected_keys=protected,
+            deleting_keys=deleting_keys,
+            owner_cache=owner_cache,
         )
         if expected_sidecars is not None:
             actual_stamps = [

@@ -273,8 +273,27 @@ def read_existing_mygenomes_overlay(
     return _overlay_from_entry(_load_mygenomes_entry(folder, guard, allow_create=False))
 
 
+@dataclass(frozen=True)
+class SourceOverlayDiscovery:
+    """Discovered source catalogs and whether provenance discovery hit a cap."""
+
+    overlays: dict[str, MyGenomesOverlay]
+    incomplete: bool = False
+
+
 _MAX_SOURCE_SCAN_DIRS = 500
 _MAX_MYGENOMES_DEPTH = 3
+
+
+def _has_visible_subdir(folder: Path) -> bool:
+    try:
+        with os.scandir(folder) as entries:
+            return any(
+                not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+                for entry in entries
+            )
+    except OSError:
+        return True
 
 
 def _scan_mygenomes_overlays(
@@ -282,9 +301,13 @@ def _scan_mygenomes_overlays(
     scope: PathGuard,
     checked: set[str],
     discovered: dict[str, MyGenomesOverlay],
-) -> None:
-    """Find existing ``genome-config.toml`` catalogs under ``mg_root`` without following symlinks."""
+) -> bool:
+    """Find existing ``genome-config.toml`` catalogs under ``mg_root`` without following symlinks.
+
+    Returns ``True`` if directory, depth, or readability limits prevented a complete scan.
+    """
     visited = 0
+    incomplete = False
     stack: list[tuple[Path, int]] = [(mg_root, 0)]
     while stack and visited < _MAX_SOURCE_SCAN_DIRS:
         folder, depth = stack.pop()
@@ -300,9 +323,11 @@ def _scan_mygenomes_overlays(
                     reverse=True,
                 )
         except OSError:
+            incomplete = True
             continue
         for child in children:
             if visited >= _MAX_SOURCE_SCAN_DIRS:
+                incomplete = True
                 break
             visited += 1
             if not scope.allows(child):
@@ -314,8 +339,16 @@ def _scan_mygenomes_overlays(
                 if overlay := read_existing_mygenomes_overlay(child, scope):
                     discovered[key] = overlay
                     found_overlay = True
-            if not found_overlay and depth + 1 < _MAX_MYGENOMES_DEPTH:
-                stack.append((child, depth + 1))
+            elif read_existing_mygenomes_overlay(child, scope) is not None:
+                found_overlay = True
+            if not found_overlay:
+                if depth + 1 < _MAX_MYGENOMES_DEPTH:
+                    stack.append((child, depth + 1))
+                elif _has_visible_subdir(child):
+                    incomplete = True
+    if stack and any(_has_visible_subdir(folder) for folder, _ in stack):
+        incomplete = True
+    return incomplete
 
 
 def discover_source_overlays(
@@ -325,11 +358,12 @@ def discover_source_overlays(
     browse_guard: PathGuard,
     *,
     include_mygenomes: bool = True,
-) -> dict[str, MyGenomesOverlay]:
+) -> SourceOverlayDiscovery:
     """Discover existing ``genome-config.toml`` overlays along ancestors and MyGenomes entries."""
     scopes = (canonical_library_scope(guard), canonical_library_scope(browse_guard))
     checked: set[str] = {path_key(folder) for folder in existing_folders}
     discovered: dict[str, MyGenomesOverlay] = {}
+    incomplete = False
     for path in locations:
         for scope in scopes:
             if not scope.allows(path):
@@ -352,8 +386,9 @@ def discover_source_overlays(
             if root_key in seen_roots:
                 continue
             seen_roots.add(root_key)
-            _scan_mygenomes_overlays(mg_root, scope, checked, discovered)
-    return discovered
+            if _scan_mygenomes_overlays(mg_root, scope, checked, discovered):
+                incomplete = True
+    return SourceOverlayDiscovery(overlays=discovered, incomplete=incomplete)
 
 
 def _overlay_tuple(

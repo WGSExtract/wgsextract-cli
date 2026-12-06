@@ -30,9 +30,11 @@ from .library_metadata import (
     commit_primary_update,
     commit_visibility_batch,
     delete_verified_outputs,
+    destructive_removal_blocker,
     discover_source_overlays,
     effective_origin,
     explicit_catalog_origin,
+    has_pending_catalog_recovery,
     mutate_origins,
     mutate_primary,
     mutate_visibility_batch,
@@ -130,6 +132,7 @@ class ResolvedScan:
     person_folders: dict[str, Path] = field(default_factory=dict)
     overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
     source_overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
+    provenance_incomplete: bool = False
 
     def all_overlays(self) -> tuple[MyGenomesOverlay, ...]:
         return (*self.overlays.values(), *self.source_overlays.values())
@@ -201,6 +204,16 @@ def _limit() -> RequestError:
     return RequestError(409, "conflict", "This library has reached its edit limit.")
 
 
+def _library_changed() -> RequestError:
+    return RequestError(
+        409, "library_changed", "The library changed. Refresh and review it again."
+    )
+
+
+def _find_person(library: Library, person_id: str) -> LibraryPerson | None:
+    return next((item for item in library["people"] if item["id"] == person_id), None)
+
+
 def _registration_values(value: object) -> dict[str, str]:
     if (
         not isinstance(value, dict)
@@ -227,6 +240,7 @@ class LibraryRegistry:
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
+        self._recovery_path = path.with_name("library-catalog-recovery.json")
         self._sex = LibrarySexScreen(path.parent / "library-sex-facts")
 
     def close(self) -> None:
@@ -523,7 +537,7 @@ class LibraryRegistry:
         for pid, folder in person_folders.items():
             if overlay := read_mygenomes_overlay(folder, guard):
                 overlays[pid] = overlay
-        source_overlays = discover_source_overlays(
+        source_discovery = discover_source_overlays(
             locations.values(), person_folders.values(), guard, browse_guard
         )
         resolved = ResolvedScan(
@@ -536,7 +550,8 @@ class LibraryRegistry:
             scanned.truncated,
             person_folders=person_folders,
             overlays=overlays,
-            source_overlays=source_overlays,
+            source_overlays=source_discovery.overlays,
+            provenance_incomplete=source_discovery.incomplete,
         )
         for file_id, assignment in migrated.items():
             self._set_assignment(registry, resolved, file_id, assignment)
@@ -614,11 +629,7 @@ class LibraryRegistry:
     ) -> Library:
         library = self._combine(scanned, registry)
         if version != library["version"]:
-            raise RequestError(
-                409,
-                "library_changed",
-                "The library changed. Refresh and review it again.",
-            )
+            raise _library_changed()
         return library
 
     def edit_person(
@@ -645,8 +656,16 @@ class LibraryRegistry:
                 registry,
                 guard,
                 lambda: self._write(registry),
+                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
+
+    def _destructive_blocker(self, scanned: ResolvedScan) -> RequestError | None:
+        return destructive_removal_blocker(
+            truncated=scanned.truncated,
+            provenance_incomplete=scanned.provenance_incomplete,
+            recovery_pending=has_pending_catalog_recovery(self._recovery_path),
+        )
 
     def removable_outputs(
         self,
@@ -661,9 +680,7 @@ class LibraryRegistry:
             registry = self._read()
             scanned = self._inventory(registry, guard, browse_guard)
             library = self._combine(scanned, registry)
-            person = next(
-                (item for item in library["people"] if item["id"] == person_id), None
-            )
+            person = _find_person(library, person_id)
             if person is None:
                 raise _not_found("person")
             apply_job_origins(person, scanned, registry, results)
@@ -675,7 +692,7 @@ class LibraryRegistry:
                     library["version"], person_id, sidecar_stamps
                 ),
                 "destructive_allowed": guard.allow_destructive
-                and not scanned.truncated,
+                and self._destructive_blocker(scanned) is None,
                 "files": items,
             }
 
@@ -695,24 +712,15 @@ class LibraryRegistry:
             registry = self._read()
             scanned = self._inventory(registry, guard, browse_guard)
             if delete_outputs:
-                if scanned.truncated:
-                    raise RequestError(
-                        409,
-                        "library_truncated",
-                        "Cannot delete generated outputs while the library scan is truncated.",
-                    )
+                if blocker := self._destructive_blocker(scanned):
+                    raise blocker
                 library = self._combine(scanned, registry)
-                person = next(
-                    (item for item in library["people"] if item["id"] == person_id),
-                    None,
-                )
+                person = _find_person(library, person_id)
                 if person is None:
-                    if version == library["version"]:
-                        raise _not_found("person")
-                    raise RequestError(
-                        409,
-                        "library_changed",
-                        "The library changed. Refresh and review it again.",
+                    raise (
+                        _not_found("person")
+                        if version == library["version"]
+                        else _library_changed()
                     )
                 if not delete_file_ids:
                     raise RequestError(
@@ -726,17 +734,10 @@ class LibraryRegistry:
                     library["version"], person_id, sidecar_stamps
                 )
                 if version != expected_version:
-                    raise RequestError(
-                        409,
-                        "library_changed",
-                        "The library changed. Refresh and review it again.",
-                    )
+                    raise _library_changed()
             else:
                 library = self._checked(version, scanned, registry)
-                person = next(
-                    (item for item in library["people"] if item["id"] == person_id),
-                    None,
-                )
+                person = _find_person(library, person_id)
                 if person is None:
                     raise _not_found("person")
                 sidecar_stamps = {}
@@ -801,6 +802,7 @@ class LibraryRegistry:
                 registry,
                 guard,
                 lambda: self._write(registry),
+                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
@@ -827,6 +829,7 @@ class LibraryRegistry:
                 registry,
                 guard,
                 lambda: self._write(registry),
+                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
@@ -865,6 +868,7 @@ class LibraryRegistry:
                 registry,
                 guard,
                 lambda: self._write(registry),
+                recovery_path=self._recovery_path,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
@@ -908,14 +912,7 @@ class LibraryRegistry:
                     409, "file_unlisted", "Restore this file before adding it."
                 )
             if person_id:
-                person = next(
-                    (
-                        person
-                        for person in library["people"]
-                        if person["id"] == person_id
-                    ),
-                    None,
-                )
+                person = _find_person(library, person_id)
                 if not person:
                     raise _not_found("person")
                 name = person["name"]
@@ -956,17 +953,19 @@ class LibraryRegistry:
             scanned.files[file_id] = (file, person_id)
             scanned.stamps[file_id] = stamp
             scanned.locations[file_id] = selection.path
-            scanned.source_overlays.update(
-                discover_source_overlays(
-                    [selection.path],
-                    [
-                        *scanned.person_folders.values(),
-                        *(ov.folder for ov in scanned.source_overlays.values()),
-                    ],
-                    guard,
-                    browse_guard,
-                    include_mygenomes=False,
-                )
+            extra_overlays = discover_source_overlays(
+                [selection.path],
+                [
+                    *scanned.person_folders.values(),
+                    *(ov.folder for ov in scanned.source_overlays.values()),
+                ],
+                guard,
+                browse_guard,
+                include_mygenomes=False,
+            )
+            scanned.source_overlays.update(extra_overlays.overlays)
+            scanned.provenance_incomplete = (
+                scanned.provenance_incomplete or extra_overlays.incomplete
             )
             revision = uuid4().hex
             registry.revision = revision
