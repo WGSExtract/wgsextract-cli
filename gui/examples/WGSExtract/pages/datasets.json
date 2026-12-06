@@ -151,6 +151,7 @@
             },
             {
               "id": "mygenomes-remove-entry",
+              "quiet": true,
               "title": "actions.mygenomes.mygenomes-remove-entry.title",
               "tooltip": "actions.mygenomes.mygenomes-remove-entry.tooltip",
               "role": "destructive",
@@ -190,6 +191,7 @@
             },
             {
               "id": "mygenomes-remove-entry-outputs",
+              "quiet": true,
               "title": "actions.mygenomes.mygenomes-remove-entry-outputs.title",
               "tooltip": "actions.mygenomes.mygenomes-remove-entry-outputs.tooltip",
               "role": "destructive",
@@ -412,6 +414,7 @@
             },
             {
               "id": "mygenomes-set-default",
+              "quiet": true,
               "title": "actions.mygenomes.mygenomes-set-default.title",
               "tooltip": "actions.mygenomes.mygenomes-set-default.tooltip",
               "iconName": "success",
@@ -454,6 +457,7 @@
       "actions": [
         {
           "id": "mygenomes-save-entry",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-save-entry.title",
           "tooltip": "actions.mygenomes.mygenomes-save-entry.tooltip",
           "role": "primary",
@@ -493,6 +497,7 @@
         },
         {
           "id": "mygenomes-add-file",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-add-file.title",
           "tooltip": "actions.mygenomes.mygenomes-add-file.tooltip",
           "command": {
@@ -523,6 +528,7 @@
           "id": "mygenomes-remove-files",
           "title": "actions.mygenomes.mygenomes-remove-files.title",
           "tooltip": "actions.mygenomes.mygenomes-remove-files.tooltip",
+          "quiet": true,
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
@@ -549,6 +555,7 @@
         },
         {
           "id": "mygenomes-mark-generated",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-mark-generated.title",
           "tooltip": "actions.mygenomes.mygenomes-mark-generated.tooltip",
           "command": {
@@ -577,6 +584,7 @@
         },
         {
           "id": "mygenomes-mark-lab",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-mark-lab.title",
           "tooltip": "actions.mygenomes.mygenomes-mark-lab.tooltip",
           "command": {
