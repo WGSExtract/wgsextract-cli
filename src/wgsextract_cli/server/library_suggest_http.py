@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
+import math
 import re
 import subprocess
 import sys
 import threading
 from collections import deque
+from collections.abc import Sequence
 from concurrent.futures import CancelledError, Future, InvalidStateError
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 from wgsextract_cli.core.config import settings
 
@@ -24,34 +27,135 @@ if TYPE_CHECKING:
 
 SUGGEST_PATH = "/v1/library/suggest"
 _TIME_LIMIT = 12.0
+_STOP_WAIT_SECONDS = 1.0
+_STDERR_LOG_BYTES = 1024
 _COMPARISON_ID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
+_VALID_STATUSES = frozenset({"match", "ambiguous", "no_match", "insufficient_data"})
+_VALID_REASONS = frozenset(
+    {
+        "unsupported_format",
+        "panel_unavailable",
+        "size_limit",
+        "time_limit",
+        "cancelled",
+    }
+)
+_SUGGESTION_KEYS = frozenset({"status", "reason", "compared", "matches", "incomplete"})
+_EVIDENCE_KEYS = frozenset(
+    {
+        "person_id",
+        "confidence",
+        "shared_sites",
+        "chromosomes",
+        "relatedness",
+        "opposing_genotypes",
+    }
+)
+
+
+def _stderr_summary(stderr: bytes) -> str:
+    text = stderr[-_STDERR_LOG_BYTES:].decode("utf-8", errors="replace").strip()
+    return text or "<empty>"
+
+
+def _is_valid_evidence(item: object) -> bool:
+    if not isinstance(item, dict) or set(item) != _EVIDENCE_KEYS:
+        return False
+    relatedness = item["relatedness"]
+    return (
+        isinstance(item["person_id"], str)
+        and item["confidence"] == "strong_similarity"
+        and type(item["shared_sites"]) is int
+        and type(item["chromosomes"]) is int
+        and type(relatedness) in (int, float)
+        and math.isfinite(relatedness)
+        and type(item["opposing_genotypes"]) is int
+    )
+
+
+def _parse_report(response: bytes) -> LibrarySuggestion:
+    try:
+        report = json.loads(response.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        logging.warning("Library comparison worker produced invalid JSON: %s", error)
+        raise RequestError(
+            503, "comparison_unavailable", "The comparison did not finish."
+        ) from None
+    if not isinstance(report, dict):
+        logging.warning(
+            "Library comparison worker returned non-object JSON (%s)",
+            type(report).__name__,
+        )
+        raise RequestError(
+            503, "comparison_unavailable", "The comparison did not finish."
+        )
+    if "error" in report:
+        detail = report["error"]
+        if (
+            isinstance(detail, list)
+            and len(detail) == 3
+            and type(detail[0]) is int
+            and 400 <= detail[0] <= 599
+            and isinstance(detail[1], str)
+            and detail[1]
+            and isinstance(detail[2], str)
+        ):
+            raise RequestError(detail[0], detail[1], detail[2])
+        logging.warning("Library comparison worker returned malformed error payload")
+        raise RequestError(
+            503, "comparison_unavailable", "The comparison did not finish."
+        )
+    if (
+        set(report) != _SUGGESTION_KEYS
+        or report["status"] not in _VALID_STATUSES
+        or (report["reason"] is not None and report["reason"] not in _VALID_REASONS)
+        or type(report["compared"]) is not int
+        or report["compared"] < 0
+        or type(report["incomplete"]) is not bool
+        or not isinstance(report["matches"], list)
+        or not all(_is_valid_evidence(item) for item in report["matches"])
+    ):
+        logging.warning(
+            "Library comparison worker returned an invalid suggestion report (keys=%s)",
+            sorted(report),
+        )
+        raise RequestError(
+            503, "comparison_unavailable", "The comparison did not finish."
+        )
+    return cast("LibrarySuggestion", report)
 
 
 @dataclass
 class _Comparison:
     id: str
     process: subprocess.Popen[bytes]
-    outcome: Future[bytes] = field(default_factory=Future)
+    outcome: Future[tuple[bytes, bytes]] = field(default_factory=Future)
     cancelled: bool = False
+    thread: threading.Thread | None = None
 
     def exchange(self, payload: bytes) -> None:
         # Windows can block writing the request pipe before it starts a timed
         # read. Run the entire exchange off the deadline-enforcing thread.
         try:
-            response, _ = self.process.communicate(payload)
+            response, stderr = self.process.communicate(payload)
         except (OSError, ValueError) as error:
             with contextlib.suppress(InvalidStateError):
                 self.outcome.set_exception(error)
         else:
             with contextlib.suppress(InvalidStateError):
-                self.outcome.set_result(response)
+                self.outcome.set_result((response, stderr))
 
-    def stop(self) -> None:
+    def stop(self, *, wait_seconds: float = 0.0) -> None:
         with contextlib.suppress(OSError):
             if self.process.poll() is None:
                 self.process.kill()
+        if wait_seconds > 0:
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                self.process.wait(timeout=wait_seconds)
+            if self.thread is not None and self.thread.is_alive():
+                self.thread.join(timeout=wait_seconds)
 
 
 def _interrupted(reason: Literal["cancelled", "time_limit"]) -> LibrarySuggestion:
@@ -67,7 +171,20 @@ def _interrupted(reason: Literal["cancelled", "time_limit"]) -> LibrarySuggestio
 class ComparisonSlot:
     """Keep at most one comparison process alive, even if an I/O kill stalls."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        time_limit: float = _TIME_LIMIT,
+        command: Sequence[str] | None = None,
+    ) -> None:
+        if not math.isfinite(time_limit) or time_limit <= 0:
+            raise ValueError("Comparison time_limit must be positive.")
+        self.time_limit = time_limit
+        self._command = (
+            tuple(command)
+            if command is not None
+            else (sys.executable, "-m", "wgsextract_cli.server.library_suggest")
+        )
         self.lock = threading.Lock()
         self.active: _Comparison | None = None
         # Keep a bounded record so a cancel on a separate socket can arrive
@@ -94,7 +211,7 @@ class ComparisonSlot:
             if (active := self.active) is not None and active.id == comparison_id:
                 self._cancel(active)
 
-    def run(self, payload: bytes, comparison_id: str) -> object:
+    def run(self, payload: bytes, comparison_id: str) -> LibrarySuggestion:
         with self.lock:
             if self.closing:
                 raise RequestError(503, "stopping", "The server is stopping.")
@@ -107,26 +224,33 @@ class ComparisonSlot:
                 raise RequestError(
                     503, "busy", "A library comparison is already running."
                 )
-            worker = subprocess.Popen(
-                [sys.executable, "-m", "wgsextract_cli.server.library_suggest"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-            )
-            active = self.active = _Comparison(comparison_id, worker)
             try:
-                threading.Thread(
-                    target=active.exchange, args=(payload,), daemon=True
-                ).start()
+                worker = subprocess.Popen(
+                    list(self._command),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+            except OSError as error:
+                raise RequestError(
+                    503, "comparison_unavailable", "Could not start the comparison."
+                ) from error
+            active = self.active = _Comparison(comparison_id, worker)
+            thread = threading.Thread(
+                target=active.exchange, args=(payload,), daemon=True
+            )
+            active.thread = thread
+            try:
+                thread.start()
             except RuntimeError as error:
-                active.stop()
+                active.stop(wait_seconds=_STOP_WAIT_SECONDS)
                 active.outcome.cancel()
                 raise RequestError(
                     503, "comparison_unavailable", "Could not start the comparison."
                 ) from error
         try:
             try:
-                response = active.outcome.result(timeout=_TIME_LIMIT)
+                response, stderr = active.outcome.result(timeout=self.time_limit)
             except TimeoutError:
                 return _interrupted("time_limit")
             except (CancelledError, OSError, ValueError):
@@ -138,16 +262,17 @@ class ComparisonSlot:
             if active.cancelled:
                 return _interrupted("cancelled")
             if worker.returncode != 0:
+                logging.warning(
+                    "Library comparison worker exited %s: %s",
+                    worker.returncode,
+                    _stderr_summary(stderr),
+                )
                 raise RequestError(
                     503, "comparison_unavailable", "The comparison did not finish."
                 )
-            report = json.loads(response)
-            if "error" in report:
-                status, code, message = report["error"]
-                raise RequestError(status, code, message)
-            return report
+            return _parse_report(response)
         finally:
-            active.stop()
+            active.stop(wait_seconds=_STOP_WAIT_SECONDS)
 
 
 def _comparison_id(value: object) -> str:
