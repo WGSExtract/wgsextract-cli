@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import BinaryIO, Literal
 
-from wgsextract_cli.core.mygenomes.facts import file_facts
+from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
     BOOKKEEPING,
     ROLES,
@@ -103,16 +103,12 @@ def _display_folder(
     return PurePath(root_label, *common).as_posix() if common else root_label
 
 
-def _safe_facts(
-    actual_path: Path, role: Role, is_zip: bool, scope: PathGuard
+def _safe_stream_facts(
+    stream: BinaryIO, name: str, role: Role, is_zip: bool
 ) -> dict[str, object]:
-    if not scope.allows(actual_path):
-        return {}
     try:
-        info = actual_path.lstat()
-        if _linked(info) or not stat.S_ISREG(info.st_mode):
-            return {}
-        return file_facts(actual_path, role, archive=is_zip)
+        stream.seek(0)
+        return file_facts_from_stream(stream, name, role, archive=is_zip)
     except OSError:
         return {}
 
@@ -259,16 +255,19 @@ def scan_folder(
                         if len(found_items) >= file_limit:
                             truncated = True
                             break
+                        role = _KIND_TO_ROLE[kind]
+                        is_zip = item.name.lower().endswith(".zip")
+                        candidate_path = root.joinpath(*child_parts)
                         with _open_file(directory, root, child_parts, info) as stream:
                             if kind == "RAW" and _header_only_stream(
-                                stream, Path(item.name), info.st_size
+                                stream, candidate_path, info.st_size
                             ):
                                 continue
                             fingerprint = _fingerprint(stream, info)
                             file_version = _file_version(
                                 root, child_parts, info, fingerprint
                             )
-                            actual_path = root.joinpath(*child_parts)
+                            actual_path = candidate_path
                             if sys.platform == "win32":
                                 actual_path = actual_path.resolve(strict=True)
                                 if not browse_guard.allows(
@@ -277,11 +276,11 @@ def scan_folder(
                                     continue
                             elif sys.platform == "darwin":
                                 actual_path = _apple_path(stream.fileno())
-                                if not _same_file(info, actual_path.lstat()):
+                                if not browse_scope.allows(
+                                    actual_path
+                                ) or not _same_file(info, actual_path.lstat()):
                                     continue
-                        role = _KIND_TO_ROLE[kind]
-                        is_zip = item.name.lower().endswith(".zip")
-                        facts = _safe_facts(actual_path, role, is_zip, browse_scope)
+                            facts = _safe_stream_facts(stream, item.name, role, is_zip)
                         origin: Origin = (
                             "generated" if generated_origin(actual_path) else "lab"
                         )

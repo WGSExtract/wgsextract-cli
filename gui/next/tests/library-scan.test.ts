@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Person } from "../src/library.ts";
+import type { Library, Person } from "../src/library.ts";
 import {
   actionableDrafts,
   activeDrafts,
@@ -8,8 +8,10 @@ import {
   buildProposalDrafts,
   dismissedDrafts,
   isDraftReady,
+  mergeProposalDrafts,
   pendingProposalFiles,
   proposalFileSummary,
+  reconcileScanResult,
   selectedActionableDrafts,
   type ScanProposalFile,
   type ScanResult,
@@ -153,4 +155,120 @@ test("#2198: dismiss, selective import and shared new-person receipt propagation
   ]);
   assert.match(summary, /1 BAM/);
   assert.match(summary, /1 KIT/);
+});
+
+test("#2198: reconcileScanResult and mergeProposalDrafts update ownership, in_library and unlisted after library_changed", () => {
+  const initial: ScanResult = {
+    root: "root-1",
+    path: "",
+    folder_name: "family",
+    file_count: 4,
+    truncated: false,
+    proposals: [
+      {
+        key: "alice",
+        kind: "genome",
+        name: "Alice",
+        folder: "family/Alice",
+        files: [
+          makeFile({ path: "Alice/a.bam", name: "a.bam", kind: "BAM" }),
+          makeFile({ path: "Alice/a.vcf", name: "a.vcf", kind: "VCF" }),
+        ],
+      },
+      {
+        key: "bob",
+        kind: "genome",
+        name: "Bob",
+        folder: "family/Bob",
+        existing_person_id: "p-bob",
+        files: [makeFile({ path: "Bob/b.vcf", name: "b.vcf", kind: "VCF" })],
+      },
+      {
+        key: "carol",
+        kind: "microarray",
+        name: "Carol",
+        folder: "family/Kits",
+        files: [makeFile({ path: "Kits/carol.txt", name: "carol.txt", kind: "RAW" })],
+      },
+    ],
+  };
+
+  const drafts = buildProposalDrafts(initial, existingPeople);
+  // User dismissed Carol before another session edited the library
+  drafts[2].dismissed = true;
+  drafts[2].selected = false;
+
+  // Another session registered Alice/a.bam to Charlie, unlisted Bob/b.vcf, and removed Bob
+  const updatedLibrary: Library = {
+    version: "v-after",
+    people: [
+      {
+        id: "p-charlie",
+        name: "Charlie",
+        files: [
+          {
+            id: "f-a-bam",
+            name: "a.bam",
+            tag: "BAM",
+            size_gb: 0.001,
+            status: "ready",
+            selection: { root: "root-1", path: "Alice/a.bam", file_version: "v-Alice/a.bam" },
+          },
+        ],
+      },
+    ],
+    unassigned: [],
+    unlisted: [
+      {
+        id: "f-b-vcf",
+        name: "b.vcf",
+        tag: "VCF",
+        size_gb: 0.001,
+        status: "ready",
+        selection: { root: "root-1", path: "Bob/b.vcf", file_version: "v-Bob/b.vcf" },
+      },
+    ],
+  };
+
+  const reconciled = reconcileScanResult(initial, updatedLibrary);
+  const merged = mergeProposalDrafts(drafts, reconciled, updatedLibrary.people);
+
+  // Alice/a.bam is now marked in_library under Charlie; only a.vcf stays pending and attaches to Charlie
+  assert.equal(merged[0].proposal.files[0].in_library, true);
+  assert.equal(merged[0].proposal.files[0].existing_person_id, "p-charlie");
+  assert.deepEqual(
+    pendingProposalFiles(merged[0]).map((file) => file.name),
+    ["a.vcf"]
+  );
+  assert.equal(merged[0].personId, "p-charlie");
+  assert.equal(merged[0].selected, true);
+
+  // Bob/b.vcf is now unlisted and Bob was removed, so Bob is no longer actionable
+  assert.equal(merged[1].proposal.files[0].unlisted, true);
+  assert.equal(pendingProposalFiles(merged[1]).length, 0);
+  assert.equal(merged[1].personId, "");
+  assert.equal(merged[1].selected, false);
+
+  // Carol stays dismissed
+  assert.equal(merged[2].dismissed, true);
+  assert.equal(merged[2].selected, false);
+  assert.equal(actionableDrafts(merged).length, 1);
+
+  // If Alice/a.vcf is also registered externally, no actionable drafts remain
+  updatedLibrary.people[0].files.push({
+    id: "f-a-vcf",
+    name: "a.vcf",
+    tag: "VCF",
+    size_gb: 0.001,
+    status: "ready",
+    selection: { root: "root-1", path: "Alice/a.vcf", file_version: "v-Alice/a.vcf" },
+  });
+  const fullyRegistered = mergeProposalDrafts(
+    merged,
+    reconcileScanResult(reconciled, updatedLibrary),
+    updatedLibrary.people
+  );
+  assert.equal(pendingProposalFiles(fullyRegistered[0]).length, 0);
+  assert.equal(fullyRegistered[0].selected, false);
+  assert.equal(actionableDrafts(fullyRegistered).length, 0);
 });

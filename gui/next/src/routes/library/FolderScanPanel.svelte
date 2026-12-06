@@ -21,7 +21,9 @@
     buildProposalDrafts,
     dismissedDrafts,
     isDraftReady,
+    mergeProposalDrafts,
     pendingProposalFiles,
+    reconcileScanResult,
     selectedActionableDrafts,
     type ProposalDraft,
     type ScanResult,
@@ -34,6 +36,7 @@
     locked,
     refresh,
     close,
+    onBusyChange,
     heading = $bindable(),
   }: {
     signal: AbortSignal;
@@ -42,8 +45,12 @@
     locked: boolean;
     refresh: () => Promise<Library | undefined>;
     close: () => void;
+    onBusyChange?: (busy: boolean) => void;
     heading?: HTMLElement;
   } = $props();
+
+  const panelScope = new AbortController();
+  const requestSignal = panelScope.signal;
 
   let trail = $state<BrowseEntry[]>([]);
   let listing = $state<FolderListing>();
@@ -75,7 +82,8 @@
     selectedActionable.reduce((sum, draft) => sum + pendingProposalFiles(draft).length, 0)
   );
   const allPendingFiles = $derived(allActionable.reduce((sum, draft) => sum + pendingProposalFiles(draft).length, 0));
-  const busy = $derived(locked || browsing || scanning || importing || refreshing);
+  const panelBusy = $derived(browsing || scanning || importing || refreshing);
+  const busy = $derived(locked || panelBusy);
   const canImportSelected = $derived(
     !busy &&
       !requiresReview &&
@@ -89,9 +97,24 @@
     importedPeople.length === 1 ? people.find((person) => person.id === importedPeople[0]) : undefined
   );
 
+  $effect(() => {
+    onBusyChange?.(panelBusy);
+  });
+
   onMount(() => {
+    const abortPanel = () => panelScope.abort();
+    if (signal.aborted) {
+      panelScope.abort();
+      return () => onBusyChange?.(false);
+    }
+    signal.addEventListener("abort", abortPanel, { once: true });
     selectionVersion = version;
     void openFolder([], false);
+    return () => {
+      signal.removeEventListener("abort", abortPanel);
+      panelScope.abort();
+      onBusyChange?.(false);
+    };
   });
 
   async function openFolder(next: BrowseEntry[], focus = true) {
@@ -100,14 +123,15 @@
     scanError = "";
     attemptedBrowse = next;
     try {
-      listing = await browse(next.at(-1), signal);
+      listing = await browse(next.at(-1), requestSignal);
+      if (requestSignal.aborted) return;
       trail = next;
       if (focus) {
         await tick();
-        if (!signal.aborted) heading?.focus();
+        if (!requestSignal.aborted) heading?.focus();
       }
     } catch {
-      if (!signal.aborted) browseError = true;
+      if (!requestSignal.aborted) browseError = true;
     } finally {
       browsing = false;
     }
@@ -122,15 +146,15 @@
     importedCount = 0;
     importedPeople = [];
     try {
-      const result = await scanFolder({ root: target.root, path: target.path }, signal);
-      if (signal.aborted) return;
+      const result = await scanFolder({ root: target.root, path: target.path }, requestSignal);
+      if (requestSignal.aborted) return;
       selectionVersion = version;
       scanResult = result;
       drafts = buildProposalDrafts(result, people);
       await tick();
-      if (!signal.aborted) proposalsHeading?.focus();
+      if (!requestSignal.aborted) proposalsHeading?.focus();
     } catch (reason) {
-      if (signal.aborted) return;
+      if (requestSignal.aborted) return;
       const code = reason instanceof LibraryError ? reason.code : undefined;
       scanError =
         code === "library_read_only"
@@ -170,7 +194,7 @@
     importedCount = 0;
     importedPeople = [];
     void tick().then(() => {
-      if (!signal.aborted) heading?.focus();
+      if (!requestSignal.aborted) heading?.focus();
     });
   }
 
@@ -178,18 +202,26 @@
     refreshing = true;
     refreshFailed = false;
     try {
+      const freshScan = scanTarget
+        ? await scanFolder({ root: scanTarget.root, path: scanTarget.path }, requestSignal)
+        : undefined;
+      if (requestSignal.aborted) return;
       const updated = await refresh();
+      if (requestSignal.aborted) return;
       if (!updated?.version) {
         refreshFailed = true;
         return;
       }
       selectionVersion = updated.version;
-      requiresReview = "";
-      for (const draft of drafts) {
-        if (draft.personId && !updated.people.some((person) => person.id === draft.personId)) {
-          draft.personId = "";
-        }
+      const baseResult = freshScan ?? scanResult;
+      if (baseResult) {
+        const reconciled = reconcileScanResult(baseResult, updated);
+        scanResult = reconciled;
+        drafts = mergeProposalDrafts(drafts, reconciled, updated.people);
       }
+      requiresReview = "";
+    } catch {
+      if (!requestSignal.aborted) refreshFailed = true;
     } finally {
       refreshing = false;
     }
@@ -230,8 +262,8 @@
         for (const [index, file] of files.entries()) {
           const destination = draft.personId ? { person_id: draft.personId } : { name: draft.name.trim() };
           try {
-            const receipt = await register(file, destination, activeVersion, signal);
-            if (signal.aborted) return;
+            const receipt = await register(file, destination, activeVersion, requestSignal);
+            if (requestSignal.aborted) return;
             applyImportReceipt(drafts, draft, file, receipt);
             batchAdded += 1;
             importedCount += 1;
@@ -244,15 +276,16 @@
               break outer;
             }
           } catch (reason) {
-            if (!signal.aborted) recordFailure(draft, reason);
+            if (!requestSignal.aborted) recordFailure(draft, reason);
             break outer;
           }
         }
       }
-      if (!signal.aborted && batchAdded > 0) {
+      if (!requestSignal.aborted && batchAdded > 0) {
         refreshing = true;
         try {
           const updated = await refresh();
+          if (requestSignal.aborted) return;
           if (updated?.version) selectionVersion = updated.version;
           else refreshFailed = true;
         } finally {

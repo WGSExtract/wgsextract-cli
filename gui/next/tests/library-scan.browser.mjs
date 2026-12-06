@@ -79,13 +79,36 @@ async function walkFiles(baseDir, currentDir = baseDir, acc = []) {
   return acc;
 }
 
-async function startFixtureServer(t, fixtureRoot, { forceTruncated = false } = {}) {
+async function startFixtureServer(t, fixtureRoot, { forceTruncated = false, onRegister = null } = {}) {
   const rootId = sha256(fixtureRoot);
   const rootName = basename(fixtureRoot);
   let generation = 1;
   const version = () => generation.toString(16).padStart(64, "0");
   const people = [];
   const fileIndex = new Map();
+  const registeredPaths = [];
+
+  function registerDirectly(relPath, personName) {
+    const file = [...fileIndex.values()].find((entry) => entry.rel === relPath);
+    if (!file) throw new Error(`Unknown scanned file: ${relPath}`);
+    generation++;
+    let person = people.find((p) => p.name === personName);
+    if (!person) {
+      person = { id: generation.toString(16).padStart(32, "e"), name: personName, files: [] };
+      people.push(person);
+    }
+    if (!person.files.some((f) => f.id === file.file_version)) {
+      person.files.push({
+        id: file.file_version,
+        name: file.name,
+        kind: file.kind,
+        size_bytes: file.size_bytes,
+        status: "ready",
+        selection: { root: rootId, path: file.rel, file_version: file.file_version },
+      });
+    }
+    return person.id;
+  }
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
@@ -202,9 +225,12 @@ async function startFixtureServer(t, fixtureRoot, { forceTruncated = false } = {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/library/register") {
+      if (onRegister) await onRegister(data, request);
+      if (response.destroyed || response.writableEnded) return;
       if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
       const file = fileIndex.get(data.file_version);
       if (!file || file.rel !== data.path) return send(400, { error: { code: "usage" } });
+      registeredPaths.push(data.path);
       generation++;
       let person = people.find((p) => p.id === data.person_id);
       if (!person && data.name) {
@@ -219,6 +245,7 @@ async function startFixtureServer(t, fixtureRoot, { forceTruncated = false } = {
           kind: file.kind,
           size_bytes: file.size_bytes,
           status: "ready",
+          selection: { root: rootId, path: file.rel, file_version: file.file_version },
         });
       }
       return send(200, { person_id: person.id, file_id: file.file_version, version: version() });
@@ -229,7 +256,13 @@ async function startFixtureServer(t, fixtureRoot, { forceTruncated = false } = {
 
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      })
+  );
   const { port } = server.address();
   const privateDir = await mkdtemp(join(tmpdir(), "wgse-scan-srv-"));
   await mkdir(privateDir, { recursive: true, mode: 0o700 });
@@ -238,7 +271,7 @@ async function startFixtureServer(t, fixtureRoot, { forceTruncated = false } = {
   await writeFile(discovery, JSON.stringify({ url: `http://127.0.0.1:${port}/v1`, pid: process.pid, token }), {
     mode: 0o600,
   });
-  return { discovery, rootName };
+  return { discovery, rootName, people, registeredPaths, registerDirectly };
 }
 
 test("#2198: create empty person in Library and Add, then recursively scan folder tree into proposals with selective/all import and dismiss", async (t) => {
@@ -333,4 +366,100 @@ test("#2198: read-only sessions hide empty-person creation and Add folder scanni
   assert.equal(await page.getByRole("button", { name: "New person" }).count(), 0);
   await page.goto(`${previewUrl}/next/#add`);
   assert.equal(await page.getByRole("button", { name: "Scan a folder" }).count(), 0);
+});
+
+test("#2198: Add all disables competing intake controls and aborts panel-owned requests on teardown", async (t) => {
+  const fixtureRoot = await createFixtureTree(t);
+  let registerHits = 0;
+  let releaseFirst;
+  const firstHit = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  let unblockRegister;
+  const registerGate = new Promise((resolve) => {
+    unblockRegister = resolve;
+  });
+  t.after(() => unblockRegister?.());
+
+  const { discovery, rootName } = await startFixtureServer(t, fixtureRoot, {
+    onRegister: async () => {
+      registerHits += 1;
+      if (registerHits === 1) {
+        releaseFirst();
+        await registerGate;
+      }
+    },
+  });
+  const previewUrl = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+
+  await page.goto(`${previewUrl}/next/#add`);
+  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByRole("button", { name: rootName }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "Scan this folder" }).click();
+  await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
+
+  // Start Add all and hold the first register call in flight
+  await page.getByRole("button", { name: "Add all (5)" }).click();
+  await firstHit;
+
+  // All competing intake controls in AddGenome must be disabled while the scan panel is busy
+  for (const label of ["Choose files", "Choose a folder", "Scan a folder", "Add person without files"]) {
+    assert.equal(
+      await page.getByRole("button", { name: label }).isDisabled(),
+      true,
+      `Expected "${label}" to be disabled while scan panel is importing`
+    );
+  }
+
+  // Tear down the view mid-import and release the held request; the aborted loop must not register more files
+  await page.goto(`${previewUrl}/next/#library`);
+  await page.getByRole("heading", { name: "Library" }).waitFor();
+  unblockRegister();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(registerHits, 1, "Import loop must abort on teardown instead of registering remaining files");
+});
+
+test("#2198: library_changed refresh reconciles proposals before retrying Add all", async (t) => {
+  const fixtureRoot = await createFixtureTree(t);
+  const { discovery, rootName, people, registeredPaths, registerDirectly } = await startFixtureServer(t, fixtureRoot);
+  const previewUrl = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+
+  await page.goto(`${previewUrl}/next/#add`);
+  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByRole("button", { name: rootName }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "Scan this folder" }).click();
+  await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
+  await page.getByRole("button", { name: "Add all (5)" }).waitFor();
+
+  // Another session registers Alice's two files to "Alice External", advancing the library version
+  registerDirectly("family/Alice/S101_wgs.bam", "Alice External");
+  registerDirectly("family/Alice/S101_calls.vcf", "Alice External");
+
+  // Attempting Add all hits 409 library_changed and requires a refresh
+  await page.getByRole("button", { name: "Add all (5)" }).click();
+  await page.getByRole("button", { name: "Refresh library" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Add all (5)" }).isDisabled(), true);
+
+  // Refresh reconciles proposals via rescan + refreshed inventory: Alice's files are now already in library
+  await page.getByRole("button", { name: "Refresh library" }).click();
+  await page.getByRole("button", { name: "Add all (3)" }).waitFor();
+  await page.getByText("All files are already in the library").waitFor();
+
+  // Retrying Add all registers only the 3 still-pending files without reassigning Alice's files or duplicating Alice
+  await page.getByRole("button", { name: "Add all (3)" }).click();
+  await page.getByText(/Added 3 files for 2 people/).waitFor();
+  assert.equal(
+    registeredPaths.some((path) => path.includes("Alice/")),
+    false,
+    "Externally registered Alice files must not be re-registered"
+  );
+  assert.deepEqual(people.map((person) => person.name).sort(), ["Alice External", "Bob", "Carol Smith"]);
+  const aliceExternal = people.find((person) => person.name === "Alice External");
+  assert.equal(aliceExternal?.files.length, 2);
 });

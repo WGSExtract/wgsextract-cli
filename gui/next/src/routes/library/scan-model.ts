@@ -1,5 +1,5 @@
 import { bytes } from "../../jobs/format.ts";
-import type { Person } from "../../library.ts";
+import type { Library, Person } from "../../library.ts";
 import type { BrowseEntry, Registration } from "../../library-edit.ts";
 import { formatNumber } from "../../locale.ts";
 
@@ -130,4 +130,99 @@ export function applyImportReceipt(
     }
   }
   if (pendingProposalFiles(target).length === 0) target.selected = false;
+}
+
+export function reconcileScanResult(result: ScanResult, library: Library): ScanResult {
+  const personIds = new Set(library.people.map((person) => person.id));
+  const assignedByKey = new Map<string, string>();
+  const assignedByVersion = new Map<string, string>();
+  const peopleByName = new Map<string, string[]>();
+  for (const person of library.people) {
+    const lower = person.name.toLowerCase();
+    peopleByName.set(lower, [...(peopleByName.get(lower) ?? []), person.id]);
+    for (const file of person.files) {
+      if (file.selection) {
+        assignedByKey.set(scanFileKey(file.selection), person.id);
+        if (file.selection.file_version) assignedByVersion.set(file.selection.file_version, person.id);
+      }
+    }
+  }
+  const unlistedKeys = new Set<string>();
+  const unlistedVersions = new Set<string>();
+  for (const file of library.unlisted) {
+    if (file.selection) {
+      unlistedKeys.add(scanFileKey(file.selection));
+      if (file.selection.file_version) unlistedVersions.add(file.selection.file_version);
+    }
+  }
+
+  return {
+    ...result,
+    proposals: result.proposals.map((proposal) => {
+      const ownerCounts = new Map<string, number>();
+      const files = proposal.files.map((file): ScanProposalFile => {
+        const key = scanFileKey(file);
+        const owner = assignedByKey.get(key) ?? assignedByVersion.get(file.file_version);
+        if (owner) {
+          ownerCounts.set(owner, (ownerCounts.get(owner) ?? 0) + 1);
+          return { ...file, in_library: true, unlisted: undefined, existing_person_id: owner };
+        }
+        if (unlistedKeys.has(key) || unlistedVersions.has(file.file_version)) {
+          return { ...file, in_library: false, unlisted: true, existing_person_id: undefined };
+        }
+        if (file.existing_person_id && !personIds.has(file.existing_person_id)) {
+          return { ...file, in_library: false, existing_person_id: undefined };
+        }
+        if (file.existing_person_id && personIds.has(file.existing_person_id)) {
+          ownerCounts.set(file.existing_person_id, (ownerCounts.get(file.existing_person_id) ?? 0) + 1);
+        }
+        return { ...file };
+      });
+
+      let existingPersonId: string | undefined;
+      if (ownerCounts.size > 0) {
+        let bestCount = -1;
+        for (const [id, count] of ownerCounts) {
+          if (count > bestCount) {
+            bestCount = count;
+            existingPersonId = id;
+          }
+        }
+      } else if (proposal.existing_person_id && personIds.has(proposal.existing_person_id)) {
+        existingPersonId = proposal.existing_person_id;
+      } else {
+        const matches = peopleByName.get(proposal.name.toLowerCase()) ?? [];
+        if (matches.length === 1) existingPersonId = matches[0];
+      }
+      return { ...proposal, files, existing_person_id: existingPersonId };
+    }),
+  };
+}
+
+export function mergeProposalDrafts(
+  previous: readonly ProposalDraft[],
+  nextResult: ScanResult,
+  people: readonly Person[]
+): ProposalDraft[] {
+  const personIds = new Set(people.map((person) => person.id));
+  const previousByKey = new Map(previous.map((draft) => [draft.proposal.key, draft]));
+  return nextResult.proposals.map((proposal) => {
+    const prev = previousByKey.get(proposal.key);
+    const fileKeys = new Set(proposal.files.map((file) => scanFileKey(file)));
+    const matchedId =
+      proposal.existing_person_id && personIds.has(proposal.existing_person_id) ? proposal.existing_person_id : "";
+    const prevPersonId = prev?.personId && personIds.has(prev.personId) ? prev.personId : "";
+    const draft: ProposalDraft = {
+      proposal,
+      selected: false,
+      dismissed: prev ? prev.dismissed : false,
+      personId: prevPersonId || matchedId,
+      name: prev ? prev.name : proposal.name,
+      importedKeys: prev ? prev.importedKeys.filter((key) => fileKeys.has(key)) : [],
+    };
+    const hadPending = prev !== undefined && pendingProposalFiles(prev).length > 0;
+    draft.selected =
+      !draft.dismissed && pendingProposalFiles(draft).length > 0 && (hadPending && prev ? prev.selected : true);
+    return draft;
+  });
 }
