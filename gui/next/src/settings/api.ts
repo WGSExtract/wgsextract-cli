@@ -43,6 +43,9 @@ export type DesktopSettings = {
   bundleGeneration?: number;
   setupLabels?: Record<string, string>;
   appVersion?: string;
+  appVersionDev?: boolean;
+  bundleVersion?: string;
+  cliVersion?: string;
   hostName?: string;
   remote?: boolean;
   ui: "classic" | "next";

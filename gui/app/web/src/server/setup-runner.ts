@@ -181,6 +181,16 @@ export async function forgetSetupWithStaleTools(manifest: SetupManifest, bundleR
     return false;
 }
 
+export async function installedCliVersion(manifest: SetupManifest, bundleRoot: string): Promise<string | undefined> {
+    for (const step of setupStepsForPlatform(manifest.setup?.steps ?? [])) {
+        if (!step.installedVersionFile) continue;
+        const version = await installedToolVersion(step, bundleRoot);
+        const firstLine = version?.split(/\r?\n/, 1)[0]?.trim();
+        if (firstLine) return firstLine.replace(/^v(?=\d)/i, "");
+    }
+    return undefined;
+}
+
 async function installedToolVersion(step: SetupStep, bundleRoot: string): Promise<string | null> {
     try {
         return (await readFile(expandSetupValue(step.installedVersionFile, bundleRoot), "utf8")).trim();

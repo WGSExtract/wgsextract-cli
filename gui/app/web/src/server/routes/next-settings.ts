@@ -6,6 +6,7 @@ import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
+import { jobServerVersion } from "../job-server-client.js";
 import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
@@ -14,6 +15,7 @@ import { nextLocalPath, resolveNextLocalPath } from "../next-local-path.js";
 import { configPath } from "../paths.js";
 import { requestObject } from "../request-bodies.js";
 import { realPathAllowingMissing } from "../settings-lock.js";
+import { installedCliVersion } from "../setup-runner.js";
 import { savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
 import { captureBundleSnapshot, preferredLocales } from "./bundle.js";
@@ -147,6 +149,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             } : {};
             const ui = await savedAppUI();
             const network = await readNetworkSettings();
+            const cliVersion = await localCliVersion(captured);
             captured.assertCurrent();
             return {
                 path: configFilePath,
@@ -165,7 +168,10 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 workspaceRevision: captured.workspaceMoveRevision,
                 setupRevision: captured.setupRevision,
                 bundleGeneration: captured.bundleGeneration,
-                appVersion: context.appVersion,
+                appVersion: nonEmptyVersion(context.appVersion),
+                ...(context.appVersionDev ? { appVersionDev: true } : {}),
+                bundleVersion: nonEmptyVersion(captured.manifest.version),
+                cliVersion,
                 hostName: hostname(),
                 remote: !isLocalDesktopRequest(request),
                 ui,
@@ -214,6 +220,21 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             return nextToolInventory(context, body.diagnostics === true);
         }),
     };
+}
+
+function nonEmptyVersion(value: unknown): string | undefined {
+    return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+async function localCliVersion(
+    context: Pick<RequestHandlerContext, "jobServer" | "manifest" | "bundleRoot">,
+): Promise<string | undefined> {
+    const active = context.jobServer?.activeAddress();
+    if (active) {
+        const live = await jobServerVersion(active, AbortSignal.timeout(1_500)).catch(() => undefined);
+        if (live) return live;
+    }
+    return installedCliVersion(context.manifest, context.bundleRoot);
 }
 
 function validValue(key: string, value: unknown) {
