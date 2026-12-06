@@ -8,6 +8,7 @@ import { createOneShotBundlePreload, loadLocalizedBundle, loadManifestFromRoot, 
 import { createDevReload } from "./dev-reload.js";
 import { formatServerUrl } from "./http.js";
 import { createJobServer } from "./job-server.js";
+import { readAllowRemovals } from "./allow-removals.js";
 import { createShutdownController } from "./lifecycle.js";
 import { parseArgs } from "./paths.js";
 import { appVersion } from "./app-version.js";
@@ -226,7 +227,13 @@ async function loadBundleRuntime(requestedSource: string, preload: boolean) {
         manifest,
         workspaceMoveRevision: await workspaceMoveRevision(manifest),
         jobServer: manifest.jobServer
-            ? createJobServer(manifest.jobServer, resolvedBundleRoot, processManager.runProcess, readEffectiveNetworkMode)
+            ? createJobServer(
+                manifest.jobServer,
+                resolvedBundleRoot,
+                processManager.runProcess,
+                readEffectiveNetworkMode,
+                { readAllowRemovals: () => readAllowRemovals(path.join(usersWorkspaceFor(resolvedBundleRoot), "config.toml")) },
+            )
             : undefined,
         dynamicActions: new Map(),
     };

@@ -104,6 +104,12 @@ class ServerSettings:
     allow_reference_removal: bool = setting(
         False, "Allow authenticated catalog reference removal on loopback HTTP only"
     )
+    allow_removals: bool = setting(
+        False,
+        "Desktop opt-in to launch the local loopback job server with --allow-destructive "
+        "for confirmed removals (indexes, sample overrides, reference genomes and data, "
+        "VEP caches, test genome); standalone CLI serve still requires --allow-destructive",
+    )
     public_url: str | None = setting(
         None,
         "Advertised HTTP/HTTPS client origin; required for non-loopback listening, with its authority in allowed_hosts",
