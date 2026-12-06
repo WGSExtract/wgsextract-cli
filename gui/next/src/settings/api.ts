@@ -19,6 +19,7 @@ export type DesktopSettings = {
   values: Partial<Record<FolderSetting, string>> & {
     atomic_outputs?: boolean;
     keep_awake: boolean;
+    allow_removals?: boolean;
     server_max_jobs?: number;
     server_job_history_min_jobs?: number;
     server_job_history_max_bytes?: number;
@@ -38,6 +39,7 @@ export type DesktopSettings = {
   allowedRoots?: string[];
   allowedRootLabels?: string[];
   rootsRestartRequired?: boolean;
+  removalsRestartRequired?: boolean;
   workspaceRevision?: string;
   setupRevision?: number;
   bundleGeneration?: number;
