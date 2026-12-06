@@ -7,6 +7,7 @@ import {
   lineageLinkUrl,
   normalizeHaplogroup,
   resultLineageLinks,
+  resultLinkHaplogroup,
 } from "../../app/shared/lineage-links.ts";
 
 test("#2171: builds YFull YTree/MTree and HRAS URLs from lineage ops and metrics", () => {
@@ -21,10 +22,40 @@ test("#2171: builds YFull YTree/MTree and HRAS URLs from lineage ops and metrics
     { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=J-ZS241" },
   ]);
 
-  assert.deepEqual(resultLineageLinks("lineage/mt-haplogroup", { haplogroup: " K1a1b1a " }), [
-    { id: "yfull", href: "https://www.yfull.com/mtree/K1a1b1a/" },
-    { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=K1a1b1a" },
+  // Y results prefer the normalized terminal branch marker (haplogroup_marker),
+  // falling back to metrics.haplogroup when unavailable; mtDNA stays unchanged.
+  assert.equal(
+    resultLinkHaplogroup("lineage/y-haplogroup", { haplogroup: "R1b1", haplogroup_marker: " M-leaf " }),
+    "M-leaf"
+  );
+  assert.deepEqual(resultLineageLinks("lineage/y-haplogroup", { haplogroup: "R1b1", haplogroup_marker: " M-leaf " }), [
+    { id: "yfull", href: "https://www.yfull.com/tree/M-leaf/" },
+    { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=M-leaf" },
   ]);
+  for (const invalidMarker of [undefined, null, "", "   ", "NA", "Unknown", "-", "M-leaf\n", 123]) {
+    assert.equal(
+      resultLinkHaplogroup("lineage/y-haplogroup", { haplogroup: "R1b1", haplogroup_marker: invalidMarker }),
+      "R1b1"
+    );
+    assert.deepEqual(
+      resultLineageLinks("lineage/y-haplogroup", { haplogroup: "R1b1", haplogroup_marker: invalidMarker }),
+      [
+        { id: "yfull", href: "https://www.yfull.com/tree/R1b1/" },
+        { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R1b1" },
+      ]
+    );
+  }
+  assert.equal(
+    resultLinkHaplogroup("lineage/mt-haplogroup", { haplogroup: " K1a1b1a ", haplogroup_marker: "M-leaf" }),
+    "K1a1b1a"
+  );
+  assert.deepEqual(
+    resultLineageLinks("lineage/mt-haplogroup", { haplogroup: " K1a1b1a ", haplogroup_marker: "M-leaf" }),
+    [
+      { id: "yfull", href: "https://www.yfull.com/mtree/K1a1b1a/" },
+      { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=K1a1b1a" },
+    ]
+  );
 
   // Real single-letter macro-haplogroups remain valid.
   assert.deepEqual(lineageExternalLinks("y", "N"), [

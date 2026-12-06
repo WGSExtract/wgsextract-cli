@@ -3119,10 +3119,10 @@
 "next.library.summary.view" = "Bibliotheksansicht"  # i18n-source-hash:58c2a275
 "next.lineage.links.group" = "Externe Links für %{haplogroup}"  # i18n-source-hash:c1cb6776
 "next.lineage.links.hras" = "Verbreitungskarte (HRAS)"  # i18n-source-hash:8ced17de
-"next.lineage.links.hrasTitle" = "%{haplogroup} auf HRAS im Browser öffnen (nur der Haplogruppenname steht in der URL)"  # i18n-source-hash:0f36f0ff
+"next.lineage.links.hrasTitle" = "Öffnet hras.yseq.net mit Haplogruppe %{haplogroup}"  # i18n-source-hash:60068a82
 "next.lineage.links.yfull" = "Auf YFull öffnen"  # i18n-source-hash:6988f1b7
-"next.lineage.links.yfullMtTitle" = "%{haplogroup} auf YFull MTree im Browser öffnen (nur der Haplogruppenname steht in der URL)"  # i18n-source-hash:cee31e2e
-"next.lineage.links.yfullYTitle" = "%{haplogroup} auf YFull YTree im Browser öffnen (nur der Haplogruppenname steht in der URL)"  # i18n-source-hash:bd94d411
+"next.lineage.links.yfullMtTitle" = "Öffnet www.yfull.com (MTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:fd5b20bb
+"next.lineage.links.yfullYTitle" = "Öffnet www.yfull.com (YTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:f5fc5488
 "next.recipe.ancestryEvidence" = "Gespeicherte Abstammungsanteile"  # i18n-source-hash:b5a3778c
 "next.recipe.ancientMarkers" = "Alte DNA"  # i18n-source-hash:629cc565
 "next.recipe.ancientMarkersHelp" = "Verwenden Sie Markertabellen für alte DNA zur Einordnung im Y-Stammbaum bei geringer Abdeckung."  # i18n-source-hash:a8ba37d7

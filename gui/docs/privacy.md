@@ -77,7 +77,7 @@ choice; **Privacy mode** on reads as **Allow check for updates** unchecked.
 | --- | --- | --- | --- | --- |
 | **1. Automatic connections** | First-run setup downloads and app release checks at startup | **Off on a fresh install until you choose OK** | **Never** — downloads public files or sends version metadata, OS/arch, IP, and standard HTTP headers | **Low** defers large downloads; **Off** blocks network operations, including startup update checks |
 | **2. Interactive prerequisite prompts** | Clicking **Install and Continue** when a command or [Gene Page](gene-page.md) reports a missing reference genome or Gene Map | **Asks before downloading** — never downloads silently | **Never** — fetches public reference files only | Click **Cancel** or **Continue** instead, or pre-install files beforehand |
-| **3. Explicit management & help actions** | Running **Setup** manually, clicking **Install / Download** on [Reference Data](reference-data.md), [Reference Genomes](reference-genomes.md), or [Tools](tools.md), clicking **Look up sizes**, opening a documentation link, opening a YFull or HRAS link from a haplogroup result, or clicking **Open GitHub issue** | **Off until you click** | **Never** (haplogroup links include only the haplogroup name in the URL; bug reports are redacted and previewed before you submit them) | Only runs when you explicitly click the button or link; blocked when **Network mode** is **Off** |
+| **3. Explicit management & help actions** | Running **Setup** manually, clicking **Install / Download** on [Reference Data](reference-data.md), [Reference Genomes](reference-genomes.md), or [Tools](tools.md), clicking **Look up sizes**, opening a documentation link, opening a YFull or HRAS link from a haplogroup result, or clicking **Open GitHub issue** | **Off until you click** | **No, except user-initiated haplogroup links** — setup, downloads, size lookups, and documentation links send no sample data (and bug reports are redacted and previewed before you submit them); a haplogroup is sample-derived genetic information, and clicking a YFull or HRAS link is an explicit user-initiated exception that sends the sample's inferred haplogroup (and only that) to `www.yfull.com` or `hras.yseq.net` | Only runs when you explicitly click the button or link; blocked when **Network mode** is **Off** |
 | **4. Sample-derived remote features** | [Remote Genome Viewer](genome-viewer.md#view-files-on-a-remote-server) (**Connect and view remote file**), or realigning a remote `https://` alignment URL | **Always explicit opt-in** (off in Basic & Advanced) | **Yes** — sends requested file paths and genomic byte ranges to the server you chose | Never enabled by default; requires explicit per-action confirmation |
 
 [Open in gene.iobio](gene-page.md#open-in-geneiobio) also requires explicit
@@ -119,12 +119,16 @@ This applies to automatic update checks as well as manual downloads:
 - **Haplogroup result links** (**Open on YFull** and **Where it’s found (HRAS)**)
   appear only on Y-DNA and mtDNA haplogroup results and open in your web browser
   only when you click them (subject to **Network mode** and network consent).
-  They link to `https://www.yfull.com/tree/<haplogroup>/` (YTree),
-  `https://www.yfull.com/mtree/<haplogroup>/` (MTree), or
-  `https://hras.yseq.net/?dna_type=y|mt&hg=<haplogroup>`. Only the URL-encoded
-  haplogroup name goes in the URL; nothing is fetched in the background, and no
-  sample name, file path, or variant data is sent. Your browser's own privacy
-  settings apply once the page opens.
+  A haplogroup is sample-derived genetic information: clicking one of these
+  links is a user-initiated exception that sends the sample's inferred
+  haplogroup (for Y-DNA, the terminal branch marker when available) — and only
+  that — in the URL to `www.yfull.com`
+  (`https://www.yfull.com/tree/<haplogroup>/` for YTree or
+  `https://www.yfull.com/mtree/<haplogroup>/` for MTree) or `hras.yseq.net`
+  (`https://hras.yseq.net/?dna_type=y|mt&hg=<haplogroup>`). Each button
+  discloses the destination host and haplogroup before you click. Nothing is
+  fetched in the background, and no sample name, file path, or variant data is
+  sent. Your browser's own privacy settings apply once the page opens.
 
 ## Local-only guarantees
 

@@ -194,14 +194,18 @@ queries. The separate `vep download` command fetches public data only.
 | `benchmark --dataset real` / `--dataset-url` | Selected public benchmark host | Dataset/index URLs; this explicitly selected dataset mode downloads public test data |
 | Desktop startup update check (opt-in on fresh installs; **Allow check for updates** and **Network mode** **Off** control it), **Check for Updates…** or **Rerun Setup**, then **Download** | Configured GitHub release/update endpoints/CDN | Application version, platform/architecture and asset requests, not sample information |
 | Desktop **Setup**, reference/dataset download actions | GitHub, Pixi/Conda/PyPI registries and each selected resource publisher | Selected package versions, platform and public dataset identifiers, not sample information |
-| User-clicked haplogroup links from lineage results (personal reports, `--tree-links`, desktop app) | `www.yfull.com` (YTree / MTree), `hras.yseq.net` (HRAS), `discover.familytreedna.com` (CLI/report) | Only the URL-encoded haplogroup name in the URL; opened only when you click a link, nothing is fetched in the background |
+| User-clicked haplogroup links from lineage results (personal reports, `--tree-links`, desktop app) | `www.yfull.com` (YTree / MTree), `hras.yseq.net` (HRAS), `discover.familytreedna.com` (CLI/report) | User-initiated exception sending sample-derived genetic information: the sample's inferred haplogroup (terminal branch marker when available for Y-DNA) — and only that — URL-encoded in the URL; opened only when you click a link, nothing is fetched in the background |
 | Desktop genome viewer **Connect and view remote file**, after transfer consent | The operator-selected server URL displayed in the viewer | Selected server-side sample/index/reference paths, adjacent FASTA index paths and genomic byte offsets; the backend authenticates with the server token and receives selected genomic/reference bytes |
 
 Opening an external report, haplogroup, or documentation link is an explicit
-browser action; the browser's own privacy settings apply. Haplogroup links to
-YFull (`www.yfull.com/tree/...`, `www.yfull.com/mtree/...`) and HRAS
-(`hras.yseq.net`) appear only on results, put only the URL-encoded haplogroup
-name in the URL, and fetch nothing in the background. Generated reports do not
+browser action; the browser's own privacy settings apply. A haplogroup is
+sample-derived genetic information: clicking a haplogroup link to YFull
+(`www.yfull.com/tree/...`, `www.yfull.com/mtree/...`), HRAS (`hras.yseq.net`),
+or FTDNA (`discover.familytreedna.com`, in CLI `--tree-links` and personal
+reports) is a user-initiated exception that sends the sample's inferred
+haplogroup (the terminal branch marker when available for Y-DNA) — and only
+that — in the URL to the named site. Nothing is fetched in the background, and
+no sample name, file path, or variant data is sent. Generated reports do not
 load remote scripts, fonts or images automatically. The desktop's UI and job server talk
 over authenticated loopback connections on this computer. The optional
 [remote genome viewer](../gui/docs/genome-viewer.md#view-files-on-a-remote-server)

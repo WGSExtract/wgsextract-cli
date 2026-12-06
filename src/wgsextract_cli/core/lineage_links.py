@@ -19,7 +19,10 @@ _UNKNOWN_HAPLOGROUPS = frozenset(
 _MAX_HAPLOGROUP_LENGTH = 128
 
 
-def _normalize_haplogroup(haplogroup: str) -> str:
+def normalize_haplogroup(haplogroup: object) -> str:
+    """Return the trimmed haplogroup/marker name, or ``""`` if empty, unknown, or unsafe."""
+    if not isinstance(haplogroup, str):
+        return ""
     if any(ord(ch) <= 0x1F or ord(ch) == 0x7F for ch in haplogroup):
         return ""
     cleaned = haplogroup.strip()
@@ -32,6 +35,24 @@ def _normalize_haplogroup(haplogroup: str) -> str:
     return cleaned
 
 
+def link_target(
+    haplogroup: object,
+    *,
+    marker: object = None,
+    mitochondrial: bool = False,
+) -> str:
+    """Preferred normalized identifier for public tree and frequency links.
+
+    For Y-DNA results, prefer a valid terminal branch marker (e.g. ``M-leaf``)
+    over the long-form Yleaf haplogroup name, falling back to ``haplogroup``.
+    Mitochondrial results always use ``haplogroup``.
+    """
+    if not mitochondrial:
+        if normalized_marker := normalize_haplogroup(marker):
+            return normalized_marker
+    return normalize_haplogroup(haplogroup)
+
+
 def tree_links(
     haplogroup: str, *, mitochondrial: bool = False
 ) -> list[tuple[str, str]]:
@@ -39,7 +60,7 @@ def tree_links(
     only, containing only the URL-encoded haplogroup name. FamilyTreeDNA's mtDNA
     pages use Mitotree names, which match Haplogrep's ``mitotree-rcrs`` tree and
     often PhyloTree's."""
-    cleaned = _normalize_haplogroup(haplogroup)
+    cleaned = normalize_haplogroup(haplogroup)
     if not cleaned:
         return []
     value = quote(cleaned, safe="")

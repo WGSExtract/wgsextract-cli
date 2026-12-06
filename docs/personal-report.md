@@ -70,7 +70,7 @@ sample name.
 | Section | Source runs | Findings |
 | --- | --- | --- |
 | Sample overview | workspace facts (sex, platform, build, coverage, depth by target, read length, each with its method and confidence); `info --detailed` (QC metrics, plus sex, coverage and read length with confidence "not recorded" when the folder has no workspace) | none: facts and QC tables |
-| Lineage | `lineage y-haplogroup`, `lineage mt-haplogroup` | the Y and mtDNA haplogroups, with tree links (YFull, FTDNA). Y-DNA is not asked for when the recorded sex is Female. |
+| Lineage | `lineage y-haplogroup`, `lineage mt-haplogroup` | the Y and mtDNA haplogroups, with tree/frequency links (YFull, HRAS, FTDNA). Y-DNA is not asked for when the recorded sex is Female. |
 | Ancestral Roots (an admixture calculator) | `qc ancestry` | the K=7 and K=12 reference proportions with their 95% intervals and the reference populations that carry each component most, worded as reference proportions, not ethnicities ([ancestry.md](ancestry.md)) |
 | Pharmacogenomics | `vcf pharmcat`, `typing cyp2d6` (Cyrius), `typing hla` (T1K) | one per PharmCAT gene (diplotype and phenotype); the CYP2D6 diplotype; the HLA-A and HLA-B alleles |
 | Medication review (only with `--pgx-context`) | the pharmacogenomics runs above, the CPIC database | for each listed medication, CPIC's guidance or why none is given; each gene's genetic and medication-adjusted phenotype. See [below](#medication-review-cpic-not-a-prescription) |
@@ -474,8 +474,9 @@ The HTML is self-contained: inline CSS, no scripts, fonts, images or other
 remote resources, and `no-referrer` on its links. It renders offline in any
 browser on macOS, Linux and Windows. Rendering makes no network calls; the
 only remote addresses are the haplogroup links (YFull YTree/MTree, HRAS at
-`hras.yseq.net`, and FTDNA), which put only the URL-encoded haplogroup name in
-the URL and open only when you click them.
+`hras.yseq.net`, and FTDNA), which open only when you click them and send only
+the sample's inferred haplogroup (terminal branch marker when available for
+Y-DNA) in the URL.
 
 ## JSON document
 

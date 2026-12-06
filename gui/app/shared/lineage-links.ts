@@ -80,14 +80,29 @@ export function lineageExternalLinks(kind: LineageKind, haplogroup: unknown): Li
     ];
 }
 
+/** Return the normalized haplogroup identifier used for external links, preferring
+ *  the terminal branch marker (`haplogroup_marker`) for Y-DNA results. */
+export function resultLinkHaplogroup(
+    op: string | undefined,
+    metrics: Record<string, unknown> | undefined,
+): string | undefined {
+    const kind = lineageKindForOp(op);
+    if (!kind || !metrics) return undefined;
+    if (kind === "y") {
+        return normalizeHaplogroup(metrics["haplogroup_marker"]) ?? normalizeHaplogroup(metrics["haplogroup"]);
+    }
+    return normalizeHaplogroup(metrics["haplogroup"]);
+}
+
 /** Single helper mapping a lineage operation and result metrics to external links. */
 export function resultLineageLinks(
     op: string | undefined,
     metrics: Record<string, unknown> | undefined,
 ): LineageExternalLink[] {
     const kind = lineageKindForOp(op);
-    if (!kind || !metrics) return [];
-    return lineageExternalLinks(kind, metrics["haplogroup"]);
+    const target = resultLinkHaplogroup(op, metrics);
+    if (!kind || !target) return [];
+    return lineageExternalLinks(kind, target);
 }
 
 const yfullPathPattern = /^\/(tree|mtree)\/([^/]+)\/$/;

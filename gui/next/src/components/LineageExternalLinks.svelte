@@ -2,8 +2,8 @@
   import { ExternalLink as ExternalIcon } from "@lucide/svelte";
   import {
     lineageKindForOp,
-    normalizeHaplogroup,
     resultLineageLinks,
+    resultLinkHaplogroup,
     type LineageExternalLinkId,
   } from "../../../app/shared/lineage-links.ts";
   import { message } from "../locale.ts";
@@ -12,14 +12,14 @@
   let { op, metrics }: { op?: string; metrics?: Record<string, unknown> } = $props();
 
   const kind = $derived(lineageKindForOp(op));
-  const haplogroup = $derived(normalizeHaplogroup(metrics?.haplogroup));
+  const haplogroup = $derived(resultLinkHaplogroup(op, metrics));
   const links = $derived(resultLineageLinks(op, metrics));
 
   function linkLabel(id: LineageExternalLinkId) {
     return id === "yfull" ? message("next.lineage.links.yfull") : message("next.lineage.links.hras");
   }
 
-  function linkTitle(id: LineageExternalLinkId, value: string) {
+  function linkDescription(id: LineageExternalLinkId, value: string) {
     if (id === "hras") return message("next.lineage.links.hrasTitle", { haplogroup: value });
     return kind === "mt"
       ? message("next.lineage.links.yfullMtTitle", { haplogroup: value })
@@ -30,7 +30,8 @@
 {#if links.length && haplogroup}
   <div class="lineage-external-links" role="group" aria-label={message("next.lineage.links.group", { haplogroup })}>
     {#each links as link (link.id)}
-      <ExternalLink href={link.href} button title={linkTitle(link.id, haplogroup)}>
+      {@const disclosure = linkDescription(link.id, haplogroup)}
+      <ExternalLink href={link.href} button title={disclosure} description={disclosure}>
         {linkLabel(link.id)}
         <ExternalIcon size={14} aria-hidden="true" />
       </ExternalLink>

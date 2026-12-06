@@ -9,14 +9,17 @@
     onOpenSettings,
     button = false,
     title,
+    description,
     children,
   }: {
     href: string;
     onOpenSettings?: () => void;
     button?: boolean;
     title?: string;
+    description?: string;
     children: Snippet;
   } = $props();
+  const descriptionId = $props.id();
   const { remote } = desktopLocation();
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
@@ -65,11 +68,12 @@
   data-size={button ? "small" : undefined}
   type="button"
   {title}
+  aria-describedby={description ? descriptionId : undefined}
   aria-busy={pending}
   onclick={open}
 >
   {@render children()}
-</button>{#if failure}
+</button>{#if description}<span id={descriptionId} class="visually-hidden">{description}</span>{/if}{#if failure}
   <small class="learn-link-error" role="status">
     {#if failure === "blocked"}
       {text.linkBlocked} <a class="v2-link" href="#settings" onclick={onOpenSettings}>{text.openSettings}</a>
