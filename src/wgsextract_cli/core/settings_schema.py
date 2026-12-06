@@ -120,6 +120,13 @@ class ServerSettings:
         minimum=0.1,
         maximum=60,
     )
+    remote_port: int = setting(
+        0,
+        "Port for the optional remote web UI listener when [remote_access] is enabled "
+        "(0: automatically choose the next free port after the desktop port)",
+        minimum=0,
+        maximum=65535,
+    )
 
 
 DEFAULT_JOB_HISTORY_MIN_JOBS = 100

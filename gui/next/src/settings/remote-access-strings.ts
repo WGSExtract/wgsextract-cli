@@ -77,6 +77,36 @@ export const remoteAccessText = {
   get activeSessionBody() {
     return message("next.settings.remoteAccess.activeSessionBody");
   },
+  get connectTitle() {
+    return message("next.settings.remoteAccess.connectTitle");
+  },
+  get connectHelp() {
+    return message("next.settings.remoteAccess.connectHelp");
+  },
+  get urlKindTailscale() {
+    return message("next.settings.remoteAccess.urlKindTailscale");
+  },
+  get urlKindLan() {
+    return message("next.settings.remoteAccess.urlKindLan");
+  },
+  get urlKindHostname() {
+    return message("next.settings.remoteAccess.urlKindHostname");
+  },
+  get copyUrl() {
+    return message("next.settings.remoteAccess.copyUrl");
+  },
+  get copiedUrl() {
+    return message("next.settings.remoteAccess.copiedUrl");
+  },
+  get httpWarning() {
+    return message("next.settings.remoteAccess.httpWarning");
+  },
+  get noUrls() {
+    return message("next.settings.remoteAccess.noUrls");
+  },
+  get listenerError() {
+    return message("next.settings.remoteAccess.listenerError");
+  },
 };
 
 export const signInText = {
@@ -111,5 +141,8 @@ export const signInText = {
   },
   get signOut() {
     return message("next.remoteSignIn.signOut");
+  },
+  get signOutFailed() {
+    return message("next.remoteSignIn.signOutFailed");
   },
 };

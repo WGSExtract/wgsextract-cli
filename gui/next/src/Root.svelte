@@ -16,6 +16,8 @@
   let hostName = $state<string>();
   let session = $state<RemoteSessionInfo>();
   let reason = $state<"ended" | "disabled">();
+  let signingOut = $state(false);
+  let signOutError = $state(false);
 
   async function checkStatus(signal?: AbortSignal) {
     try {
@@ -54,14 +56,32 @@
   function signedIn(nextSession: RemoteSessionInfo) {
     session = nextSession;
     reason = undefined;
+    signOutError = false;
     phase = "ready";
   }
 
   async function signOut(ended = false) {
-    if (!ended) await logoutRemoteAccess();
-    session = undefined;
-    reason = ended ? "ended" : undefined;
-    phase = "signin";
+    if (ended) {
+      signingOut = false;
+      signOutError = false;
+      session = undefined;
+      reason = "ended";
+      phase = "signin";
+      return;
+    }
+    if (signingOut) return;
+    signingOut = true;
+    signOutError = false;
+    try {
+      await logoutRemoteAccess();
+      session = undefined;
+      reason = undefined;
+      phase = "signin";
+    } catch {
+      signOutError = true;
+    } finally {
+      signingOut = false;
+    }
   }
 </script>
 
@@ -70,7 +90,10 @@
 {:else if phase === "loading"}
   <main id="main" tabindex="-1"><StateLoading label={text.loading} /></main>
 {:else if phase === "ready" && session}
-  <App remoteSession={session} onSignOut={(ended?: boolean) => void signOut(ended)} />
+  <App
+    remoteSession={session}
+    remoteSignOut={{ signOut: (ended?: boolean) => void signOut(ended), busy: signingOut, error: signOutError }}
+  />
 {:else}
   <RemoteSignIn {hostName} {reason} onSignedIn={signedIn} />
 {/if}

@@ -9,6 +9,27 @@ export const apiTokenHeader = "x-gfc-token";
 const apiTokenEnvironmentKey = "GFC_API_TOKEN";
 const minimumTokenLength = 32;
 const loopbackHostnames = ["127.0.0.1", "localhost", "[::1]"];
+const remoteListenerRequests = new WeakSet<IncomingMessage>();
+
+/** Marks a request that arrived on the dedicated remote-access listener. */
+export function markRemoteListenerRequest(request: IncomingMessage): void {
+    remoteListenerRequests.add(request);
+}
+
+/** True when a request arrived on the dedicated remote-access listener. */
+export function isRemoteListenerRequest(request: IncomingMessage): boolean {
+    return remoteListenerRequests.has(request);
+}
+
+/** True when any reverse-proxy forwarding header (Forwarded or X-Forwarded-*) is present. */
+export function hasForwardedHeaders(request: Pick<IncomingMessage, "headers">): boolean {
+    const headers = request.headers;
+    if (!headers) return false;
+    return Object.keys(headers).some((name) => {
+        const lower = name.toLowerCase();
+        return (lower === "forwarded" || lower.startsWith("x-forwarded-")) && headers[name] !== undefined;
+    });
+}
 
 export const contentSecurityPolicy = [
     "default-src 'none'",
@@ -75,7 +96,7 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
     }
     const supplied = request.headers[apiTokenHeader];
     if (supplied !== undefined) {
-        if (!tokenMatches(supplied, options.apiToken)) {
+        if (isRemoteListenerRequest(request) || hasForwardedHeaders(request) || !tokenMatches(supplied, options.apiToken)) {
             throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
         }
     } else if (options.allowPublicAuth) {
@@ -98,10 +119,15 @@ export function isHttpsRequest(request: IncomingMessage): boolean {
     }
     const remoteAddress = request.socket.remoteAddress?.replace(/^::ffff:/i, "") ?? "";
     if (isNumericLoopback(remoteAddress)) {
-        const forwarded = request.headers?.["x-forwarded-proto"];
-        const first = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-        const proto = (first ?? "").split(",", 1)[0]?.trim().toLowerCase();
+        const forwardedProto = request.headers?.["x-forwarded-proto"];
+        const firstProto = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
+        const proto = (firstProto ?? "").split(",", 1)[0]?.trim().toLowerCase();
         if (proto === "https") return true;
+        const forwarded = request.headers?.forwarded;
+        const firstForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+        if (firstForwarded && /(?:^|[;,\s])proto="?https"?(?:$|[;,\s])/i.test(firstForwarded)) {
+            return true;
+        }
     }
     return false;
 }
@@ -115,6 +141,9 @@ export function hasLoopbackRequestHost(request: IncomingMessage) {
 }
 
 export function isLocalDesktopRequest(request: IncomingMessage) {
+    if (isRemoteListenerRequest(request) || hasForwardedHeaders(request)) {
+        return false;
+    }
     if (hasSessionCookie(request) && request.headers?.[apiTokenHeader] === undefined) {
         return false;
     }
@@ -123,9 +152,9 @@ export function isLocalDesktopRequest(request: IncomingMessage) {
         isNumericLoopback(request.socket.localAddress?.replace(/^::ffff:/i, "") ?? "");
 }
 
-/** True only for trusted loopback desktop requests without a remote session cookie. */
+/** True only for trusted loopback desktop requests without forwarded headers or a remote session cookie. */
 export function isTrustedDesktopRequest(request: IncomingMessage) {
-    return !hasSessionCookie(request) && isLocalDesktopRequest(request);
+    return !isRemoteListenerRequest(request) && !hasForwardedHeaders(request) && !hasSessionCookie(request) && isLocalDesktopRequest(request);
 }
 
 export function requireLocalDesktopRequest(request: IncomingMessage) {
@@ -140,13 +169,16 @@ function allowedHosts(request: IncomingMessage, hostnames: string[]) {
     const port = request.socket.localPort;
     const https = isHttpsRequest(request);
     const allowed = new Set(loopbackHostnames.map((hostname) => `${hostname.toLowerCase()}:${port}`));
+    if (!https && port === 80) {
+        for (const hostname of loopbackHostnames) allowed.add(hostname.toLowerCase());
+    }
     for (const raw of hostnames) {
         const hostname = raw.toLowerCase();
         if (hasExplicitPort(hostname)) {
             allowed.add(hostname);
         } else {
             allowed.add(`${hostname}:${port}`);
-            if (https) allowed.add(hostname);
+            if (https || port === 80) allowed.add(hostname);
         }
     }
     return allowed;

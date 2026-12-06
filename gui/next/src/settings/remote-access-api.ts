@@ -1,5 +1,5 @@
 import { desktopFetch, desktopJson } from "../desktop-api.ts";
-import { desktopToken } from "./api.ts";
+import { desktopToken, HttpStatusError } from "./api.ts";
 
 export const MIN_REMOTE_PASSWORD_LENGTH = 8;
 
@@ -11,12 +11,27 @@ export interface RemoteSessionInfo {
   expiresAt: string;
 }
 
+export interface RemoteAccessUrl {
+  url: string;
+  kind: "tailscale" | "lan" | "hostname";
+}
+
+export interface RemoteSignOutControl {
+  signOut: (ended?: boolean) => void;
+  busy: boolean;
+  error: boolean;
+}
+
 export interface DesktopRemoteAccessStatus {
   enabled: boolean;
   hasPassword: boolean;
   remote: false;
   hostName?: string;
   sessions: RemoteSessionInfo[];
+  remoteListening?: boolean;
+  remotePort?: number;
+  remoteUrls?: RemoteAccessUrl[];
+  remoteError?: string;
 }
 
 export interface ClientRemoteAccessStatus {
@@ -94,23 +109,41 @@ export async function loginRemoteAccess(password: string, signal?: AbortSignal):
 }
 
 export async function logoutRemoteAccess(): Promise<void> {
-  await desktopFetch("/api/remote-access/logout", {
+  const response = await desktopFetch("/api/remote-access/logout", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),
-  }).catch(() => undefined);
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new HttpStatusError(response.status);
+  }
 }
 
 export async function updateRemoteAccessConfig(
   payload:
     { action: "enable"; password: string } | { action: "change_password"; password: string } | { action: "disable" }
-): Promise<{ enabled: boolean; hasPassword: boolean; sessions: RemoteSessionInfo[] }> {
+): Promise<{
+  enabled: boolean;
+  hasPassword: boolean;
+  sessions: RemoteSessionInfo[];
+  remoteListening?: boolean;
+  remotePort?: number;
+  remoteUrls?: RemoteAccessUrl[];
+  remoteError?: string;
+}> {
   const response = await desktopFetch("/api/remote-access/config", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+    throw new HttpStatusError(
+      response.status,
+      typeof body?.error === "string" && body.error.trim() ? body.error : `HTTP ${response.status}`
+    );
+  }
   return desktopJson(response);
 }
 

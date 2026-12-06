@@ -73,7 +73,27 @@ function headers(revision?: string) {
   };
 }
 
-export class DesktopResponseError extends Error {}
+export class HttpStatusError extends Error {
+  readonly status: number;
+  constructor(status: number, message = `HTTP ${status}`) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class DesktopResponseError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function isAuthStatusError(error: unknown): boolean {
+  return Boolean(
+    error && typeof error === "object" && "status" in error && (error as { status?: unknown }).status === 401
+  );
+}
 
 async function post(path: string, body: object, signal?: AbortSignal, revision?: string) {
   const response = await fetch(`/api/${path}`, {
@@ -85,8 +105,9 @@ async function post(path: string, body: object, signal?: AbortSignal, revision?:
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-    if (typeof body?.error === "string" && body.error.trim()) throw new DesktopResponseError(body.error);
-    throw new Error(`HTTP ${response.status}`);
+    if (typeof body?.error === "string" && body.error.trim())
+      throw new DesktopResponseError(body.error, response.status);
+    throw new HttpStatusError(response.status);
   }
   return response;
 }

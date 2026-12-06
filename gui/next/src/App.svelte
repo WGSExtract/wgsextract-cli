@@ -63,13 +63,13 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
-  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { queueDesktopThemeSave, readSavedTheme, writeLocalTheme } from "./settings/theme.ts";
-  import type { RemoteSessionInfo } from "./settings/remote-access-api.ts";
+  import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
-  let { remoteSession, onSignOut }: { remoteSession?: RemoteSessionInfo; onSignOut?: (ended?: boolean) => void } =
+  let { remoteSession, remoteSignOut }: { remoteSession?: RemoteSessionInfo; remoteSignOut?: RemoteSignOutControl } =
     $props();
   const hasDesktopToken = Boolean(desktopToken());
   const installed = $derived(hasDesktopToken || Boolean(remoteSession));
@@ -208,8 +208,11 @@
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
   const statesRoute = $derived(route === "states");
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
-  const jobsApi = createJobsApi(demo, desktopToken);
+  const jobsApi = createJobsApi(demo, desktopToken, () => {
+    if (remoteSession) remoteSignOut?.signOut(true);
+  });
   const jobs = createJobsStore(jobsApi);
+  const refreshJobs = () => void jobs.refresh();
   setDesktopLocation({
     installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
     settings: () => desktopSettings,
@@ -218,9 +221,7 @@
   });
   const batch = createBatchRun(
     () => jobs.jobs,
-    () => {
-      void jobs.refresh();
-    },
+    refreshJobs,
     (item) => {
       if (!item.resultHref) return files.some((file) => repairKey(file) === item.sourceKey);
       const person = people.find(({ id }) => id === item.person?.id);
@@ -232,9 +233,7 @@
   );
   const callerBatch = createBatchRun(
     () => jobs.jobs,
-    () => {
-      void jobs.refresh();
-    },
+    refreshJobs,
     () => true,
     (id) => jobsApi.cancel(id)
   );
@@ -428,7 +427,7 @@
         location.replace("#setup");
       }
     } catch (reason) {
-      if (remoteSession && reason instanceof Error && reason.message === "HTTP 401") onSignOut?.(true);
+      if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
       else if (!scope.signal.aborted) desktopError = true;
     }
   }
@@ -493,8 +492,9 @@
           );
       }
       return library;
-    } catch {
-      if (requestId === loadId && !scope.signal.aborted) loadState = "error";
+    } catch (reason) {
+      if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
+      else if (requestId === loadId && !scope.signal.aborted) loadState = "error";
     }
   }
 
@@ -640,7 +640,7 @@
     recovered={afterSetup}
     canAdd={canEdit}
     hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
-    onSignOut={onSignOut ? () => onSignOut(false) : undefined}
+    {remoteSignOut}
   />
 {/snippet}
 
@@ -683,7 +683,7 @@
       updateVersion={updates.visible?.availableVersion ?? undefined}
       {showAbout}
       {remote}
-      onSignOut={onSignOut ? () => onSignOut(false) : undefined}
+      {remoteSignOut}
     />
   {/snippet}
   <main id="main" tabindex="-1" bind:this={main}>

@@ -11,6 +11,9 @@ import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
 const { RemoteAccessStore } = await import("../dist/web/src/server/remote-access.js");
+const { buildRemoteAddresses } = await import("../dist/web/src/server/remote-addresses.js");
+const { createRemoteListener } = await import("../dist/web/src/server/remote-listener.js");
+const { passwordFingerprint } = await import("../dist/web/src/server/remote-access-config.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { usersWorkspaceFor } = await import("../dist/web/src/server/users-workspace.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
@@ -259,6 +262,8 @@ test("#2260: remote access is off by default and refuses non-desktop clients wit
         remote: false,
         hostName: status.json().hostName,
         sessions: [],
+        remoteListening: false,
+        remoteUrls: [],
     });
     const desktopNext = await rawRequest(env.baseURL, "/next/");
     assert.equal(desktopNext.status, 200);
@@ -298,7 +303,13 @@ test("#2260: enabling stores scrypt hash in config.toml, login sets secure cooki
         body: { action: "enable", password: "correct-horse-battery" },
     });
     assert.equal(enabled.status, 200);
-    assert.deepEqual(enabled.json(), { enabled: true, hasPassword: true, sessions: [] });
+    assert.deepEqual(enabled.json(), {
+        enabled: true,
+        hasPassword: true,
+        sessions: [],
+        remoteListening: false,
+        remoteUrls: [],
+    });
 
     // Verify config.toml has scrypt hash, not plaintext, and preserves existing settings.
     const rawToml = await readFile(env.configFile, "utf8");
@@ -607,7 +618,13 @@ test("#2260: session revoke, password change, and disabling revoke active sessio
 
     const disabled = await env.desktop("/api/remote-access/config", { body: { action: "disable" } });
     assert.equal(disabled.status, 200);
-    assert.deepEqual(disabled.json(), { enabled: false, hasPassword: false, sessions: [] });
+    assert.deepEqual(disabled.json(), {
+        enabled: false,
+        hasPassword: false,
+        sessions: [],
+        remoteListening: false,
+        remoteUrls: [],
+    });
 
     const tomlAfterDisable = parseToml(await readFile(env.configFile, "utf8"));
     assert.equal(tomlAfterDisable.remote_access.enabled, false);
@@ -628,4 +645,415 @@ test("#2260: session expires after 30 days", async (t) => {
 
     env.advanceMs(2 * 24 * 60 * 60 * 1000);
     assert.equal((await env.remote("/api/next/library", { cookie })).status, 401);
+});
+
+test("#2260: session store awaits single load promise so startup revokeAll cannot be undone by pending read", async (t) => {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-session-race-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const storeFile = path.join(tempRoot, "remote-sessions.json");
+    const fp = passwordFingerprint("scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+
+    const writer = new RemoteAccessStore({ storePath: () => storeFile });
+    const { cookieValue } = await writer.createSession(fp, "Mozilla/5.0 (iPhone) Safari/604.1");
+    const cookieHeader = `wgse_session=${cookieValue}`;
+    assert.equal((await writer.listSessions(fp)).length, 1);
+
+    // Fresh store (simulating server startup): authenticate() starts reading disk while revokeAll() runs concurrently.
+    const reader = new RemoteAccessStore({ storePath: () => storeFile });
+    const [authResult] = await Promise.all([
+        reader.authenticate(cookieHeader, fp),
+        reader.revokeAll(),
+    ]);
+    // Regardless of whether auth read before revoke, once both settle the session MUST stay revoked on disk and in memory.
+    assert.ok(authResult === undefined || typeof authResult.id === "string");
+    assert.deepEqual(await reader.listSessions(fp), []);
+    assert.equal(await reader.authenticate(cookieHeader, fp), undefined);
+    assert.deepEqual(JSON.parse(await readFile(storeFile, "utf8")), []);
+});
+
+test("#2260: loopback reverse proxy with Forwarded / X-Forwarded-* headers is never trusted as desktop", async (t) => {
+    const env = await setupServer(t);
+    const loopbackHost = `127.0.0.1:${env.port}`;
+
+    // Remote access OFF: forwarded traffic with loopback Host must be refused and never receive apiToken.
+    for (const proxyHeaders of [
+        { host: loopbackHost, "x-forwarded-proto": "https" },
+        { host: loopbackHost, "x-forwarded-for": "192.0.2.50" },
+        { host: loopbackHost, forwarded: "for=192.0.2.50;proto=https" },
+    ]) {
+        for (const target of ["/next/", "/classic/", "/viewer", "/api/remote-access/status"]) {
+            const res = await rawRequest(env.baseURL, target, { headers: proxyHeaders });
+            assert.equal(res.status, 403, `Expected 403 for proxied ${target} with ${JSON.stringify(proxyHeaders)}`);
+            assert.ok(!res.text.includes(apiToken), `Desktop token leaked on proxied ${target}`);
+        }
+    }
+
+    // Remote access ON: proxied loopback traffic goes through remote sign-in without desktop token.
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "proxy-test-password" } });
+
+    for (const proxyHeaders of [
+        { host: loopbackHost, "x-forwarded-proto": "https" },
+        { host: loopbackHost, forwarded: "for=192.0.2.50;proto=https" },
+    ]) {
+        const nextPage = await rawRequest(env.baseURL, "/next/", { headers: proxyHeaders });
+        assert.equal(nextPage.status, 200);
+        assert.ok(!nextPage.text.includes(apiToken));
+        assert.ok(nextPage.text.includes('<meta name="gfc-api-token" content="">'));
+        assert.ok(nextPage.text.includes('<meta name="wgse-remote-access" content="1">'));
+
+        const classicPage = await rawRequest(env.baseURL, "/classic/", { headers: proxyHeaders });
+        assert.equal(classicPage.status, 403);
+        assert.ok(!classicPage.text.includes(apiToken));
+
+        const status = await rawRequest(env.baseURL, "/api/remote-access/status", { headers: proxyHeaders });
+        assert.equal(status.status, 200);
+        assert.equal(status.json().remote, true);
+        assert.equal(status.json().authenticated, false);
+
+        const adminAttempt = await rawRequest(env.baseURL, "/api/remote-access/config", {
+            method: "POST",
+            body: { action: "disable" },
+            headers: {
+                ...proxyHeaders,
+                "content-type": "application/json",
+                origin: `https://${loopbackHost}`,
+                "x-gfc-token": apiToken,
+            },
+        });
+        assert.ok(adminAttempt.status === 401 || adminAttempt.status === 403);
+
+        const login = await rawRequest(env.baseURL, "/api/remote-access/login", {
+            method: "POST",
+            body: { password: "proxy-test-password" },
+            headers: {
+                ...proxyHeaders,
+                "content-type": "application/json",
+                origin: `https://${loopbackHost}`,
+            },
+        });
+        assert.equal(login.status, 200);
+        assert.match(String(login.headers["set-cookie"]), /; Secure$/);
+    }
+});
+
+test("#2260: concurrent logins reserve rate-limit capacity synchronously for both per-IP and global limits", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "concurrent-password" } });
+
+    // Per-IP concurrent limit: fire 9 simultaneous wrong-password logins from the same client (limit 5).
+    const perIpResponses = await Promise.all(
+        Array.from({ length: 9 }, () =>
+            env.remote("/api/remote-access/login", { method: "POST", body: { password: "wrong-password" } }),
+        ),
+    );
+    const perIp401 = perIpResponses.filter((r) => r.status === 401);
+    const perIp429 = perIpResponses.filter((r) => r.status === 429);
+    assert.equal(perIp401.length, 5, "At most 5 concurrent attempts per IP may reach password verification");
+    assert.equal(perIp429.length, 4, "Remaining 4 concurrent attempts must be immediately rejected with 429");
+    for (const limited of perIp429) {
+        assert.equal(limited.json().code, "rate_limited");
+        assert.ok(Number(limited.headers["retry-after"]) > 0);
+    }
+
+    // Global concurrent limit across distinct IPs: 4 IPs x 3 concurrent requests = 12 (per-IP max 5, global max 7).
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-global-limit-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const store = new RemoteAccessStore({
+        storePath: () => path.join(tempRoot, "remote-sessions.json"),
+        maxAttempts: 5,
+        maxGlobalAttempts: 7,
+    });
+    const manifest = wgsManifest();
+    const configFile = path.join(usersWorkspaceFor(tempRoot), "config.toml");
+    await mkdir(path.dirname(configFile), { recursive: true });
+    const handler = createRequestHandler({
+        addDevReloadClient() {},
+        apiToken,
+        bundleRoot: tempRoot,
+        distRoot: tempRoot,
+        dynamicActions: new Map(),
+        enableDevReload: false,
+        hostnames: ["phone.test"],
+        jobServer: undefined,
+        localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+        async loadBundle() { return {}; },
+        manifest,
+        maxBodyBytes: 1_048_576,
+        remoteAccessStore: store,
+        repoRoot: path.resolve(".."),
+        async runProcess() { return { exitCode: 0, stdout: "", stderr: "" }; },
+        shutdown() {},
+        sourceBundleRoot: tempRoot,
+        webRoot: tempRoot,
+    });
+
+    const invokeHandler = async (remoteAddress, target, body, headers = {}) => {
+        const { Readable } = await import("node:stream");
+        const payload = JSON.stringify(body);
+        const req = Readable.from([Buffer.from(payload)]);
+        req.method = "POST";
+        req.url = target;
+        req.headers = {
+            host: "phone.test:8788",
+            origin: "http://phone.test:8788",
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(payload)),
+            ...headers,
+        };
+        req.socket = { remoteAddress, localAddress: "127.0.0.1", localPort: 8788 };
+        return new Promise((resolve) => {
+            const resHeaders = {};
+            const chunks = [];
+            const res = {
+                statusCode: 200,
+                headersSent: false,
+                writableEnded: false,
+                destroyed: false,
+                setHeader(k, v) { resHeaders[k.toLowerCase()] = v; },
+                writeHead(code, hdrs = {}) {
+                    this.statusCode = code;
+                    this.headersSent = true;
+                    for (const [k, v] of Object.entries(hdrs)) resHeaders[k.toLowerCase()] = v;
+                    return this;
+                },
+                end(chunk) {
+                    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                    this.writableEnded = true;
+                    resolve({ status: this.statusCode, headers: resHeaders, text: Buffer.concat(chunks).toString("utf8") });
+                },
+            };
+            void handler(req, res);
+        });
+    };
+
+    const enableRes = await invokeHandler("127.0.0.1", "/api/remote-access/config",
+        { action: "enable", password: "global-limit-password" },
+        { host: "127.0.0.1:8788", origin: "http://127.0.0.1:8788", "x-gfc-token": apiToken });
+    assert.equal(enableRes.status, 200);
+
+    const clients = ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"];
+    const globalResponses = await Promise.all(
+        clients.flatMap((ip) =>
+            Array.from({ length: 3 }, () => invokeHandler(ip, "/api/remote-access/login", { password: "wrong-password" })),
+        ),
+    );
+    const global401 = globalResponses.filter((r) => r.status === 401);
+    const global429 = globalResponses.filter((r) => r.status === 429);
+    assert.equal(global401.length, 7, "At most 7 concurrent attempts globally may reach password verification");
+    assert.equal(global429.length, 5, "Remaining 5 concurrent attempts must be rejected with 429");
+    for (const limited of global429) {
+        assert.equal(JSON.parse(limited.text).code, "rate_limited");
+        assert.ok(Number(limited.headers["retry-after"]) > 0);
+    }
+});
+
+test("#2260: remote listener starts on enable with scoped Host allow-list, honors server.remote_port, and stops on disable", async (t) => {
+    // Pure address discovery ordering & filtering check.
+    const discovered = buildRemoteAddresses({
+        interfaces: {
+            lo0: [{ address: "127.0.0.1", family: "IPv4", internal: true, netmask: "255.0.0.0", mac: "", cidr: null }],
+            en0: [
+                { address: "192.168.1.42", family: "IPv4", internal: false, netmask: "255.255.255.0", mac: "", cidr: null },
+                { address: "169.254.1.2", family: "IPv4", internal: false, netmask: "255.255.0.0", mac: "", cidr: null },
+                { address: "fe80::1", family: "IPv6", internal: false, netmask: "", mac: "", cidr: null, scopeid: 1 },
+            ],
+            utun3: [
+                { address: "100.64.1.10", family: "IPv4", internal: false, netmask: "255.192.0.0", mac: "", cidr: null },
+            ],
+        },
+        hostName: "studio-mac.local",
+        tailscaleDnsNames: ["studio-mac.tail1234.ts.net."],
+        tailscaleIps: ["100.64.1.10", "fd7a:115c:a1e0::1"],
+        extraAllowedHosts: ["custom.example", "*.bad.example"],
+    });
+    assert.deepEqual(discovered.targets, [
+        { host: "studio-mac.tail1234.ts.net", kind: "tailscale" },
+        { host: "100.64.1.10", kind: "tailscale" },
+        { host: "192.168.1.42", kind: "lan" },
+        { host: "studio-mac.local", kind: "hostname" },
+    ]);
+    assert.ok(discovered.hostnames.includes("studio-mac.tail1234.ts.net"));
+    assert.ok(discovered.hostnames.includes("192.168.1.42"));
+    assert.ok(discovered.hostnames.includes("studio-mac.local"));
+    assert.ok(discovered.hostnames.includes("[fd7a:115c:a1e0::1]"));
+    assert.ok(discovered.hostnames.includes("custom.example"));
+    assert.ok(!discovered.hostnames.includes("*.bad.example"));
+    assert.ok(!discovered.hostnames.includes("169.254.1.2"));
+
+    // Dual-listener integration test: desktop stays loopback-only, remote listener opens on enable & closes on disable.
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-remote-listener-"));
+    for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
+        const original = process.env[key];
+        process.env[key] = value;
+        t.after(() => {
+            if (original === undefined) delete process.env[key];
+            else process.env[key] = original;
+        });
+    }
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+
+    await mkdir(path.join(tempRoot, "next", "assets"), { recursive: true });
+    await mkdir(path.join(tempRoot, "web"), { recursive: true });
+    await writeFile(path.join(tempRoot, "index.html"), '<!doctype html><head><meta name="gfc-api-token" content=""></head><body>classic</body>\n');
+    await cp(new URL("../../next/index.html", import.meta.url), path.join(tempRoot, "next", "index.html"));
+    await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+    await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred", ui: "next" }));
+
+    const manifest = wgsManifest();
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => discovered,
+    });
+    t.after(() => remoteListener.stop());
+
+    const context = {
+        addDevReloadClient() {},
+        apiToken,
+        bundleRoot: tempRoot,
+        distRoot: tempRoot,
+        dynamicActions: new Map(),
+        enableDevReload: false,
+        hostnames: [],
+        jobServer: undefined,
+        localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+        async loadBundle() { return {}; },
+        manifest,
+        maxBodyBytes: 1_048_576,
+        remoteListener,
+        repoRoot: path.resolve(".."),
+        async runProcess() { return { exitCode: 0, stdout: "", stderr: "" }; },
+        shutdown() {},
+        sourceBundleRoot: tempRoot,
+        webRoot: tempRoot,
+    };
+    handleRequest = createRequestHandler(context);
+    const desktopServer = createServer(handleRequest).listen(0, "127.0.0.1");
+    await once(desktopServer, "listening");
+    desktopPort = desktopServer.address().port;
+    t.after(() => {
+        desktopServer.closeAllConnections();
+        return new Promise((resolve) => desktopServer.close(resolve));
+    });
+    const desktopBase = `http://127.0.0.1:${desktopPort}`;
+    const configFile = path.join(usersWorkspaceFor(tempRoot), "config.toml");
+
+    // Enable remote access: starts remote listener on a separate free port (next after desktopPort).
+    const enableRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "enable", password: "listener-test-password" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(enableRes.status, 200);
+    const enableData = enableRes.json();
+    assert.equal(enableData.enabled, true);
+    assert.equal(enableData.remoteListening, true);
+    assert.ok(Number.isInteger(enableData.remotePort) && enableData.remotePort > 0 && enableData.remotePort !== desktopPort);
+    assert.equal(enableData.remoteUrls[0].url, `http://studio-mac.tail1234.ts.net:${enableData.remotePort}/`);
+    assert.equal(enableData.remoteUrls[0].kind, "tailscale");
+
+    const remotePort = enableData.remotePort;
+    const remoteBase = `http://127.0.0.1:${remotePort}`;
+
+    // Remote listener accepts discovered machine/Tailscale Host headers and serves /next/ WITHOUT apiToken.
+    for (const allowedHost of [
+        `studio-mac.tail1234.ts.net:${remotePort}`,
+        `192.168.1.42:${remotePort}`,
+        `studio-mac.local:${remotePort}`,
+    ]) {
+        const res = await rawRequest(remoteBase, "/next/", { headers: { host: allowedHost } });
+        assert.equal(res.status, 200, `Remote listener must accept Host: ${allowedHost}`);
+        assert.ok(!res.text.includes(apiToken), "Remote listener must never embed apiToken");
+        assert.ok(res.text.includes('<meta name="wgse-remote-access" content="1">'));
+    }
+
+    // Remote listener rejects unknown Host headers.
+    const evilHost = await rawRequest(remoteBase, "/next/", { headers: { host: `evil.example:${remotePort}` } });
+    assert.equal(evilHost.status, 403);
+    assert.equal(evilHost.json().code, "bad_host");
+
+    // Remote listener NEVER treats even loopback requests as desktop.
+    const remoteLoopbackClassic = await rawRequest(remoteBase, "/classic/");
+    assert.equal(remoteLoopbackClassic.status, 403);
+    assert.ok(!remoteLoopbackClassic.text.includes(apiToken));
+    const remoteLoopbackNext = await rawRequest(remoteBase, "/next/");
+    assert.equal(remoteLoopbackNext.status, 200);
+    assert.ok(!remoteLoopbackNext.text.includes(apiToken));
+    const remoteTokenAdmin = await rawRequest(remoteBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "disable" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(remoteTokenAdmin.status, 401);
+
+    // Host allow-list scoping: desktop listener stays strictly loopback-only and REJECTS remote hostnames!
+    for (const remoteOnlyHost of [
+        `studio-mac.tail1234.ts.net:${desktopPort}`,
+        `192.168.1.42:${desktopPort}`,
+        `studio-mac.local:${desktopPort}`,
+    ]) {
+        const desktopBadHost = await rawRequest(desktopBase, "/next/", { headers: { host: remoteOnlyHost } });
+        assert.equal(desktopBadHost.status, 403, `Desktop listener must reject non-loopback Host: ${remoteOnlyHost}`);
+        assert.equal(desktopBadHost.json().code, "bad_host");
+    }
+
+    // Disabling remote access stops the remote listener.
+    const disableRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "disable" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(disableRes.status, 200);
+    assert.equal(disableRes.json().remoteListening, false);
+    assert.deepEqual(disableRes.json().remoteUrls, []);
+    await assert.rejects(() => rawRequest(remoteBase, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // Configured server.remote_port = desktopPort fails cleanly and rolls back config.toml.
+    await mkdir(path.dirname(configFile), { recursive: true });
+    await writeFile(configFile, `[server]\nremote_port = ${desktopPort}\n`);
+    const conflictRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "enable", password: "listener-test-password" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(conflictRes.status, 409);
+    assert.equal(conflictRes.json().code, "remote_port_conflict");
+    const rolledBack = parseToml(await readFile(configFile, "utf8"));
+    assert.equal(rolledBack.remote_access.enabled, false);
+
+    // Configured free server.remote_port is honored exactly.
+    const probe = createServer().listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    const chosenPort = probe.address().port;
+    await new Promise((resolve) => probe.close(resolve));
+    await writeFile(configFile, `[server]\nremote_port = ${chosenPort}\n`);
+    const customPortRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "enable", password: "listener-test-password" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(customPortRes.status, 200);
+    assert.equal(customPortRes.json().remotePort, chosenPort);
+    const customNext = await rawRequest(`http://127.0.0.1:${chosenPort}`, "/next/", {
+        headers: { host: `192.168.1.42:${chosenPort}` },
+    });
+    assert.equal(customNext.status, 200);
+    assert.ok(!customNext.text.includes(apiToken));
+
+    // Wildcard main launch (--host 0.0.0.0 / ::) also allows discovered machine hosts for non-desktop traffic
+    // when remote access is enabled, while still rejecting unknown Host headers and never leaking apiToken.
+    context.wildcardHost = true;
+    const wildcardOk = await rawRequest(desktopBase, "/next/", {
+        headers: { host: `192.168.1.42:${desktopPort}` },
+    });
+    assert.equal(wildcardOk.status, 200);
+    assert.ok(!wildcardOk.text.includes(apiToken));
+    const wildcardEvil = await rawRequest(desktopBase, "/next/", {
+        headers: { host: `evil.example:${desktopPort}` },
+    });
+    assert.equal(wildcardEvil.status, 403);
+    assert.equal(wildcardEvil.json().code, "bad_host");
+    context.wildcardHost = false;
 });

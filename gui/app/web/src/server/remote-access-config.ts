@@ -17,6 +17,8 @@ const SCRYPT_HASH_PATTERN = /^scrypt\$ln=(\d{2}),r=(\d{1,2}),p=(\d)\$([A-Za-z0-9
 export interface RemoteAccessConfig {
     enabled: boolean;
     passwordHash?: string;
+    remotePort?: number;
+    allowedHosts?: string[];
 }
 
 function deriveScrypt(password: string, salt: Buffer, keyLength: number, n: number, r: number, p: number): Promise<Buffer> {
@@ -100,13 +102,32 @@ function plainTable(value: unknown): Record<string, unknown> | undefined {
     return proto === null || proto === Object.prototype ? Object.fromEntries(Object.entries(value)) : undefined;
 }
 
+function parseConfiguredAllowedHosts(value: unknown): string[] | undefined {
+    const items = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+    const cleaned = items
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0 && !item.includes("*") && !/[\s/]/.test(item));
+    return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export async function readRemoteAccessConfig(configFilePath: string): Promise<RemoteAccessConfig> {
     const values = await readOptionalFlatToml(configFilePath).catch(() => null);
+    const serverTable = plainTable(values?.server);
+    const rawPort = serverTable?.remote_port;
+    const remotePort = typeof rawPort === "number" && Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535
+        ? rawPort
+        : undefined;
+    const allowedHosts = parseConfiguredAllowedHosts(serverTable?.allowed_hosts);
+    const shared = {
+        ...(remotePort !== undefined ? { remotePort } : {}),
+        ...(allowedHosts !== undefined ? { allowedHosts } : {}),
+    };
     const table = plainTable(values?.remote_access);
     if (table?.enabled === true && isValidPasswordHash(table.password_hash)) {
-        return { enabled: true, passwordHash: table.password_hash };
+        return { enabled: true, passwordHash: table.password_hash, ...shared };
     }
-    return { enabled: false };
+    return { enabled: false, ...shared };
 }
 
 export async function writeRemoteAccessConfig(

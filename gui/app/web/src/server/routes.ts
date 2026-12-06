@@ -6,7 +6,17 @@ import { json, notFound } from "./http.js";
 import { requireNetworkChoice } from "./network-settings.js";
 import { passwordFingerprint } from "./remote-access-config.js";
 import { hasSessionCookie, RemoteAccessStore } from "./remote-access.js";
-import { apiTokenHeader, applySecurityHeaders, guardRequest, isJobServerBridgePath, isTrustedDesktopRequest, requireLocalDesktopRequest } from "./request-guard.js";
+import {
+    apiTokenHeader,
+    applySecurityHeaders,
+    guardRequest,
+    hasForwardedHeaders,
+    isJobServerBridgePath,
+    isLocalDesktopRequest,
+    isRemoteListenerRequest,
+    isTrustedDesktopRequest,
+    requireLocalDesktopRequest,
+} from "./request-guard.js";
 import { ResultPaths } from "./result-paths.js";
 import { tokenMatches } from "./token-comparison.js";
 import { actionRoutes } from "./routes/actions.js";
@@ -83,7 +93,9 @@ export function createRequestHandler(context: RequestHandlerContext) {
             const method = request.method ?? "GET";
             jobServerRequest = isJobServerBridgePath(url.pathname);
             const suppliedToken = request.headers[apiTokenHeader];
-            const desktopAuthenticated = suppliedToken !== undefined && tokenMatches(suppliedToken, context.apiToken);
+            const remoteListenerReq = isRemoteListenerRequest(request);
+            const desktopAuthenticated = !remoteListenerReq && !hasForwardedHeaders(request)
+                && suppliedToken !== undefined && tokenMatches(suppliedToken, context.apiToken);
             const needsRemoteConfig = !isTrustedDesktopRequest(request) || url.pathname.startsWith("/api/remote-access/");
             const remoteConfig = needsRemoteConfig ? await loadRemoteAccessState(context) : { enabled: false };
             const remoteSession = !desktopAuthenticated && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
@@ -93,15 +105,23 @@ export function createRequestHandler(context: RequestHandlerContext) {
             requestAuth.set(request, authInfo);
             const allowPublicAuth = (method === "GET" && url.pathname === "/api/remote-access/status")
                 || (method === "POST" && (url.pathname === "/api/remote-access/login" || url.pathname === "/api/remote-access/logout"));
+            // Host allow-list scoping: machine LAN/Tailscale hostnames apply to the remote listener
+            // (or non-desktop traffic on an explicit wildcard launch when remote access is enabled),
+            // never to the loopback desktop listener.
+            const hostnames = remoteListenerReq
+                ? [...(context.remoteListener?.allowedHostnames() ?? []), ...(context.hostnames ?? [])]
+                : (context.wildcardHost && remoteConfig.enabled && !isLocalDesktopRequest(request)
+                    ? [...(context.hostnames ?? []), ...(context.remoteListener?.allowedHostnames() ?? [])]
+                    : (context.hostnames ?? []));
             guardRequest(request, url.pathname, {
                 apiToken: context.apiToken,
-                hostnames: context.hostnames ?? [],
+                hostnames,
                 allowPublicAuth,
                 remoteSession,
                 allowNavigation: () => hasFileNavigationGrant(request, url.pathname, context),
             });
             if (method === "GET" && url.pathname === "/api/remote-access/status") {
-                await serveRemoteAccessStatus(request, response, remoteAccessStore, authInfo);
+                await serveRemoteAccessStatus(request, response, context, remoteAccessStore, authInfo);
                 return;
             }
             if (isNextFilesPath(url.pathname)) {

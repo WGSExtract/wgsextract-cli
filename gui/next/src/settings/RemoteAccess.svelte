@@ -7,6 +7,7 @@
     readDesktopRemoteAccessStatus,
     revokeRemoteSession,
     updateRemoteAccessConfig,
+    type RemoteAccessUrl,
     type RemoteSessionInfo,
   } from "./remote-access-api.ts";
   import { remoteAccessText as t } from "./remote-access-strings.ts";
@@ -15,6 +16,10 @@
   let loadFailed = $state(false);
   let enabled = $state(false);
   let sessions = $state<RemoteSessionInfo[]>([]);
+  let remoteListening = $state(false);
+  let remoteUrls = $state<RemoteAccessUrl[]>([]);
+  let remoteError = $state("");
+  let copiedUrl = $state("");
   let formMode = $state<"none" | "enable" | "change">("none");
   let password = $state("");
   let confirm = $state("");
@@ -22,12 +27,25 @@
   let statusNotice = $state("");
   let errorMessage = $state("");
 
+  function applyStatus(data: {
+    enabled: boolean;
+    sessions: RemoteSessionInfo[];
+    remoteListening?: boolean;
+    remoteUrls?: RemoteAccessUrl[];
+    remoteError?: string;
+  }) {
+    enabled = data.enabled;
+    sessions = data.sessions;
+    remoteListening = data.remoteListening ?? false;
+    remoteUrls = data.remoteUrls ?? [];
+    remoteError = data.remoteError ?? "";
+  }
+
   async function refresh(signal?: AbortSignal) {
     loadFailed = false;
     try {
       const data = await readDesktopRemoteAccessStatus(signal);
-      enabled = data.enabled;
-      sessions = data.sessions;
+      applyStatus(data);
     } catch {
       if (!signal?.aborted) loadFailed = true;
     } finally {
@@ -49,7 +67,8 @@
   }
 
   async function toggleAllow(event: Event & { currentTarget: HTMLInputElement }) {
-    const wantEnabled = event.currentTarget.checked;
+    const input = event.currentTarget;
+    const wantEnabled = input.checked;
     statusNotice = "";
     errorMessage = "";
     if (wantEnabled) {
@@ -66,12 +85,11 @@
     busy = true;
     try {
       const result = await updateRemoteAccessConfig({ action: "disable" });
-      enabled = result.enabled;
-      sessions = result.sessions;
+      applyStatus(result);
       clearForm();
       statusNotice = t.disabledNotice;
     } catch {
-      event.currentTarget.checked = enabled;
+      input.checked = enabled;
       errorMessage = t.saveError;
     } finally {
       busy = false;
@@ -95,8 +113,7 @@
     try {
       const action = formMode === "enable" ? "enable" : "change_password";
       const result = await updateRemoteAccessConfig({ action, password });
-      enabled = result.enabled;
-      sessions = result.sessions;
+      applyStatus(result);
       const notice = action === "enable" ? t.enabledNotice : t.passwordChangedNotice;
       clearForm();
       statusNotice = notice;
@@ -104,6 +121,21 @@
       errorMessage = t.saveError;
     } finally {
       busy = false;
+    }
+  }
+
+  function urlKindLabel(kind: RemoteAccessUrl["kind"]): string {
+    if (kind === "tailscale") return t.urlKindTailscale;
+    if (kind === "lan") return t.urlKindLan;
+    return t.urlKindHostname;
+  }
+
+  async function copyAddress(url: string) {
+    try {
+      await navigator.clipboard?.writeText(url);
+      copiedUrl = url;
+    } catch {
+      copiedUrl = "";
     }
   }
 
@@ -223,6 +255,31 @@
       {#if errorMessage}<p role="alert" class="remote-notice">{errorMessage}</p>{/if}
 
       {#if enabled}
+        <div class="remote-connect">
+          <h3>{t.connectTitle}</h3>
+          <p class="remote-hint">{t.connectHelp}</p>
+          {#if remoteError}
+            <p role="alert" class="remote-warning">{t.listenerError}</p>
+          {:else if remoteUrls.length > 0}
+            <ul class="remote-url-list">
+              {#each remoteUrls as entry (entry.url)}
+                <li class="remote-url-row">
+                  <div class="remote-url-info">
+                    <code>{entry.url}</code>
+                    <small>{urlKindLabel(entry.kind)}</small>
+                  </div>
+                  <button class="utility-button" type="button" onclick={() => void copyAddress(entry.url)}>
+                    {copiedUrl === entry.url ? t.copiedUrl : t.copyUrl}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {:else if remoteListening}
+            <p class="remote-empty">{t.noUrls}</p>
+          {/if}
+          <p class="remote-warning" role="note">{t.httpWarning}</p>
+        </div>
+
         <div class="remote-sessions">
           <div class="remote-sessions-head">
             <h3>{t.sessionsTitle}</h3>
@@ -286,11 +343,56 @@
   .remote-input-row span {
     font-weight: 500;
   }
+  .remote-connect,
   .remote-sessions {
     display: grid;
     gap: 10px;
     padding-top: 12px;
     border-top: 1px solid var(--c-border);
+  }
+  .remote-connect h3,
+  .remote-sessions-head h3 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .remote-url-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .remote-url-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: 8px;
+  }
+  .remote-url-info {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .remote-url-info code {
+    overflow-wrap: anywhere;
+    font-size: 14px;
+  }
+  .remote-url-info small {
+    color: var(--c-text-2);
+  }
+  .remote-warning {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--c-warn-border, var(--c-border));
+    background: var(--c-warn-bg, var(--c-surface-2, transparent));
+    color: var(--c-text);
+    font-size: 13px;
+    line-height: 1.45;
   }
   .remote-sessions-head {
     display: flex;
@@ -298,10 +400,6 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-  }
-  .remote-sessions-head h3 {
-    margin: 0;
-    font-size: 16px;
   }
   .remote-session-list {
     list-style: none;

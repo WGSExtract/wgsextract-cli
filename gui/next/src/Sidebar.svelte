@@ -28,6 +28,7 @@
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref } from "./routes/library/model.ts";
   import { desktopToken, saveUIPreference } from "./settings/api.ts";
+  import type { RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { signInText } from "./settings/remote-access-strings.ts";
   import { settingsText } from "./settings/strings.ts";
 
@@ -53,7 +54,7 @@
     showAbout,
     compact = false,
     remote = false,
-    onSignOut,
+    remoteSignOut,
   }: {
     people: Person[];
     route: string;
@@ -76,7 +77,7 @@
     showAbout: () => void;
     compact?: boolean;
     remote?: boolean;
-    onSignOut?: () => void;
+    remoteSignOut?: RemoteSignOutControl;
   } = $props();
 
   const canSwitchUI = Boolean(desktopToken());
@@ -221,10 +222,26 @@
     <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}>
       <Settings size={17} aria-hidden="true" />{text.settings}
     </a>
-    {#if onSignOut}
-      <button type="button" class="nav rail-button" onclick={onSignOut}>
+    {#if remoteSignOut}
+      <button
+        type="button"
+        class="nav rail-button"
+        disabled={remoteSignOut.busy}
+        onclick={() => remoteSignOut.signOut(false)}
+      >
         <LogOut size={17} aria-hidden="true" />{signInText.signOut}
       </button>
+      {#if remoteSignOut.error}
+        <p class="rail-switch-error" role="alert">{signInText.signOutFailed}</p>
+        <button
+          type="button"
+          class="nav rail-button"
+          disabled={remoteSignOut.busy}
+          onclick={() => remoteSignOut.signOut(false)}
+        >
+          {text.retry}
+        </button>
+      {/if}
     {/if}
     {#if canSwitchUI}
       <button

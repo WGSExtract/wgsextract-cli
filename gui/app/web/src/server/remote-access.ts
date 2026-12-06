@@ -146,10 +146,14 @@ export class RemoteAccessStore {
     private readonly maxGlobalAttempts: number;
     private readonly windowMs: number;
     private loadedPath: string | undefined;
+    private loadingPath: string | undefined;
+    private loadingPromise: Promise<void> | undefined;
     private sessions = new Map<string, StoredSession>();
     private writeChain = Promise.resolve();
     private failedByClient = new Map<string, number[]>();
     private failedGlobal: number[] = [];
+    private inFlightByClient = new Map<string, Set<symbol>>();
+    private inFlightGlobal = new Set<symbol>();
 
     constructor(options: RemoteAccessStoreOptions = {}) {
         this.storePath = options.storePath;
@@ -162,22 +166,42 @@ export class RemoteAccessStore {
     private async ensureLoaded(): Promise<void> {
         const target = this.storePath?.();
         if (!target || this.loadedPath === target) return;
-        this.sessions.clear();
-        this.loadedPath = target;
-        try {
-            const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
-            if (Array.isArray(parsed)) {
-                for (const item of parsed) {
-                    if (isStoredSession(item)) {
-                        this.sessions.set(item.id, item);
+        if (this.loadingPromise && this.loadingPath === target) {
+            return this.loadingPromise;
+        }
+        const previousLoad = this.loadingPromise;
+        this.loadingPath = target;
+        const load = (async () => {
+            if (previousLoad) await previousLoad.catch(() => undefined);
+            if (this.loadedPath === target) return;
+            const loadedSessions = new Map<string, StoredSession>();
+            try {
+                const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
+                if (Array.isArray(parsed)) {
+                    for (const item of parsed) {
+                        if (isStoredSession(item)) {
+                            loadedSessions.set(item.id, item);
+                        }
                     }
                 }
+            } catch (error) {
+                if (errnoCode(error) !== "ENOENT") {
+                    loadedSessions.clear();
+                }
             }
-        } catch (error) {
-            if (errnoCode(error) !== "ENOENT") {
-                this.sessions.clear();
+            if (this.loadingPath === target) {
+                this.sessions = loadedSessions;
+                this.loadedPath = target;
             }
-        }
+        })();
+        const tracked = load.finally(() => {
+            if (this.loadingPromise === tracked) {
+                this.loadingPromise = undefined;
+                this.loadingPath = undefined;
+            }
+        });
+        this.loadingPromise = tracked;
+        return tracked;
     }
 
     private persist(): Promise<void> {
@@ -302,15 +326,60 @@ export class RemoteAccessStore {
         const recent = (this.failedByClient.get(clientKey) ?? []).filter((ts) => ts > cutoff);
         if (recent.length > 0) this.failedByClient.set(clientKey, recent);
         else this.failedByClient.delete(clientKey);
-        if (recent.length >= this.maxAttempts) {
-            const oldest = recent[0] ?? nowMs;
-            return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000)) };
+        const clientInFlight = this.inFlightByClient.get(clientKey)?.size ?? 0;
+        if (recent.length + clientInFlight >= this.maxAttempts) {
+            const oldest = recent[0];
+            const retryAfterSeconds = oldest !== undefined
+                ? Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000))
+                : 1;
+            return { allowed: false, retryAfterSeconds };
         }
-        if (this.failedGlobal.length >= this.maxGlobalAttempts) {
-            const oldest = this.failedGlobal[0] ?? nowMs;
-            return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000)) };
+        if (this.failedGlobal.length + this.inFlightGlobal.size >= this.maxGlobalAttempts) {
+            const oldest = this.failedGlobal[0];
+            const retryAfterSeconds = oldest !== undefined
+                ? Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000))
+                : 1;
+            return { allowed: false, retryAfterSeconds };
         }
         return { allowed: true };
+    }
+
+    /**
+     * Synchronously reserves per-IP and global rate-limit capacity before any async body read
+     * or scrypt verification so concurrent requests cannot bypass either limit.
+     */
+    reserveLoginAttempt(clientKey: string):
+        | { allowed: true; finalize: (outcome: "succeeded" | "failed" | "aborted") => void }
+        | { allowed: false; retryAfterSeconds: number } {
+        const check = this.checkRateLimit(clientKey);
+        if (!check.allowed) return check;
+        const token = Symbol("login-attempt");
+        this.inFlightGlobal.add(token);
+        let clientTokens = this.inFlightByClient.get(clientKey);
+        if (!clientTokens) {
+            clientTokens = new Set();
+            this.inFlightByClient.set(clientKey, clientTokens);
+        }
+        clientTokens.add(token);
+        let settled = false;
+        return {
+            allowed: true,
+            finalize: (outcome) => {
+                if (settled) return;
+                settled = true;
+                this.inFlightGlobal.delete(token);
+                const tokens = this.inFlightByClient.get(clientKey);
+                if (tokens) {
+                    tokens.delete(token);
+                    if (tokens.size === 0) this.inFlightByClient.delete(clientKey);
+                }
+                if (outcome === "failed") {
+                    this.recordFailedAttempt(clientKey);
+                } else if (outcome === "succeeded") {
+                    this.clearRateLimit(clientKey);
+                }
+            },
+        };
     }
 
     recordFailedAttempt(clientKey: string): void {

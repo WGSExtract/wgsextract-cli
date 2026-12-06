@@ -44,3 +44,16 @@ def test_remote_access_table_rejects_invalid_enabled_type(tmp_path: Path) -> Non
     with pytest.raises(WGSExtractError, match="remote_access.enabled"):
         with config.scoped_config(cfg_path):
             pass
+
+
+def test_server_remote_port_loads_and_validates_range(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text("[server]\nremote_port = 8788\n", encoding="utf-8")
+    with config.scoped_config(cfg_path):
+        assert config.settings_from(config.settings).server.remote_port == 8788
+
+    bad_path = tmp_path / "bad.toml"
+    bad_path.write_text("[server]\nremote_port = 70000\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="server.remote_port"):
+        with config.scoped_config(bad_path):
+            pass

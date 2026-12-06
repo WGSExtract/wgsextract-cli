@@ -13,6 +13,7 @@ test(
 
     let signedIn = false;
     let attempts = 0;
+    let failNextLogout = true;
     const session = {
       id: "a".repeat(32),
       device: "iPhone · Safari",
@@ -62,6 +63,10 @@ test(
     });
 
     await page.route("**/api/remote-access/logout", (route) => {
+      if (failNextLogout) {
+        failNextLogout = false;
+        return route.fulfill({ status: 500, json: { error: "Temporary error" } });
+      }
       signedIn = false;
       return route.fulfill({ json: { ok: true } });
     });
@@ -163,11 +168,106 @@ test(
     await page.getByText("alice.vcf.gz").waitFor();
     await assertMainFits(page);
 
-    // Sign out returns to the Sign-in page.
+    // Failed sign-out stays signed in and shows a retryable error; retrying signs out cleanly.
     await page.getByRole("button", { name: "Menu" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Sign out", exact: true }).click();
+    const signOutDrawer = page.getByRole("dialog");
+    await signOutDrawer.getByRole("button", { name: "Sign out", exact: true }).click();
+    await signOutDrawer.getByRole("alert").getByText("Could not sign out. Try again.").waitFor();
+    assert.equal(signedIn, true);
+    assert.equal(await page.getByRole("heading", { name: "Sign in to WGS Extract" }).count(), 0);
+    await signOutDrawer.getByRole("button", { name: "Try again", exact: true }).click();
     await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
     assert.equal(signedIn, false);
+  }
+);
+
+test(
+  "#2260: revoked remote session returning 401 on settings, Library, or Jobs routes back to sign-in",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+
+    const session = {
+      id: "c".repeat(32),
+      device: "iPhone · Safari",
+      createdAt: "2026-12-06T12:00:00.000Z",
+      lastSeenAt: "2026-12-06T12:05:00.000Z",
+      expiresAt: "2027-01-05T12:00:00.000Z",
+    };
+
+    await page.route(`${url}/next/`, async (route) => {
+      const response = await route.fetch();
+      const html = (await response.text()).replace(
+        '<meta name="gfc-api-token" content="">',
+        '<meta name="gfc-api-token" content=""><meta name="wgse-remote-access" content="1">'
+      );
+      await route.fulfill({ response, body: html });
+    });
+
+    await page.route("**/api/remote-access/status", (route) =>
+      route.fulfill({ json: { enabled: true, authenticated: true, remote: true, hostName: "studio-mac", session } })
+    );
+    await page.route("**/api/remote-access/login", (route) =>
+      route.fulfill({ json: { authenticated: true, session } })
+    );
+
+    // Case 1: /api/next/settings returns 401 with server error JSON (DesktopResponseError, not "HTTP 401").
+    let settingsMode = "401";
+    let libraryMode = "ok";
+    let jobsMode = "ok";
+    await page.route("**/api/next/settings", (route) => {
+      if (settingsMode === "401") {
+        return route.fulfill({ status: 401, json: { error: "Missing or invalid API token.", code: "unauthorized" } });
+      }
+      return route.fulfill({
+        json: {
+          path: "",
+          target: "",
+          values: { keep_awake: false },
+          workspace: "",
+          bundleWorkspace: "",
+          hostName: "studio-mac",
+          remote: true,
+          remoteSession: session,
+          ui: "next",
+          network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+        },
+      });
+    });
+    await page.route("**/api/next/library", (route) => {
+      if (libraryMode === "401") {
+        return route.fulfill({ status: 401, json: { error: "Missing or invalid API token.", code: "unauthorized" } });
+      }
+      return route.fulfill({ json: { people: [], unassigned: [] } });
+    });
+    await page.route("**/api/next/jobs*", (route) => {
+      if (jobsMode === "401") {
+        return route.fulfill({ status: 401, json: { error: "Missing or invalid API token.", code: "unauthorized" } });
+      }
+      return route.fulfill({ json: { jobs: [] } });
+    });
+
+    await page.goto(`${url}/next/`);
+    await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
+    await page.getByText("Your session ended. Sign in again to continue.").waitFor();
+
+    // Case 2: sign in again, then a /api/next/library 401 routes back to sign-in.
+    settingsMode = "ok";
+    libraryMode = "401";
+    await page.getByLabel("Password").fill("valid-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
+    await page.getByText("Your session ended. Sign in again to continue.").waitFor();
+
+    // Case 3: sign in again, then a subsequent /api/next/jobs 401 routes back to sign-in.
+    libraryMode = "ok";
+    jobsMode = "401";
+    await page.getByLabel("Password").fill("valid-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
+    await page.getByText("Your session ended. Sign in again to continue.").waitFor();
   }
 );
 
@@ -184,6 +284,8 @@ test(
 
     let enabled = false;
     let sessions = [];
+    let remoteUrls = [];
+    let failNextDisable = true;
     const configCalls = [];
     const revokeCalls = [];
 
@@ -208,7 +310,16 @@ test(
     );
     await page.route("**/api/remote-access/status", (route) =>
       route.fulfill({
-        json: { enabled, hasPassword: enabled, remote: false, hostName: "studio-mac", sessions },
+        json: {
+          enabled,
+          hasPassword: enabled,
+          remote: false,
+          hostName: "studio-mac",
+          sessions,
+          remoteListening: enabled,
+          remotePort: enabled ? 8788 : undefined,
+          remoteUrls,
+        },
       })
     );
     await page.route("**/api/remote-access/config", async (route) => {
@@ -216,6 +327,10 @@ test(
       configCalls.push(body);
       if (body.action === "enable") {
         enabled = true;
+        remoteUrls = [
+          { url: "http://studio-mac.tail1234.ts.net:8788/", kind: "tailscale" },
+          { url: "http://192.168.1.42:8788/", kind: "lan" },
+        ];
         sessions = [
           {
             id: "a".repeat(32),
@@ -228,10 +343,24 @@ test(
       } else if (body.action === "change_password") {
         sessions = [];
       } else if (body.action === "disable") {
+        if (failNextDisable) {
+          failNextDisable = false;
+          return route.fulfill({ status: 500, json: { error: "Could not save config" } });
+        }
         enabled = false;
+        remoteUrls = [];
         sessions = [];
       }
-      return route.fulfill({ json: { enabled, hasPassword: enabled, sessions } });
+      return route.fulfill({
+        json: {
+          enabled,
+          hasPassword: enabled,
+          sessions,
+          remoteListening: enabled,
+          remotePort: enabled ? 8788 : undefined,
+          remoteUrls,
+        },
+      });
     });
     await page.route("**/api/remote-access/sessions/revoke", async (route) => {
       const body = route.request().postDataJSON();
@@ -257,13 +386,16 @@ test(
     await section.getByRole("alert").getByText("The two passwords do not match.").waitFor();
     assert.equal(configCalls.length, 0);
 
-    // Valid matching password enables remote access and shows active sessions.
+    // Valid matching password enables remote access, shows remote URLs + HTTP/Tailscale warning, and active sessions.
     await section.getByLabel("Confirm password", { exact: true }).fill("first-password-1");
     await section.getByRole("button", { name: "Enable remote access" }).click();
     await section
       .getByRole("status")
       .getByText(/Remote access is on/)
       .waitFor();
+    await section.getByText("http://studio-mac.tail1234.ts.net:8788/").waitFor();
+    await section.getByText("http://192.168.1.42:8788/").waitFor();
+    await section.getByText(/unencrypted HTTP.*Tailscale/i).waitFor();
     await section.getByText("iPhone · Safari").waitFor();
     assert.equal(configCalls[0].action, "enable");
 
@@ -283,12 +415,22 @@ test(
       .waitFor();
     assert.equal(configCalls[1].action, "change_password");
 
-    // Turning off disables remote access.
+    // A failed disable restores the switch to checked and displays the error alert.
+    await toggle.click();
+    await section
+      .getByRole("alert")
+      .getByText(/Could not update remote access settings/)
+      .waitFor();
+    assert.equal(await toggle.isChecked(), true);
+    assert.equal(configCalls[2].action, "disable");
+
+    // Turning off again succeeds and disables remote access.
     await toggle.uncheck();
     await section
       .getByRole("status")
       .getByText(/Remote access is off/)
       .waitFor();
-    assert.equal(configCalls[2].action, "disable");
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(configCalls[3].action, "disable");
   }
 );
