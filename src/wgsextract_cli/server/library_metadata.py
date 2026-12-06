@@ -35,6 +35,7 @@ from .library_mygenomes import (
     prepare_mygenomes_primary,
     prepare_mygenomes_remove_files,
     prepare_mygenomes_restore_files,
+    prepare_mygenomes_unlist,
     read_existing_mygenomes_overlay,
     read_existing_mygenomes_overlay_status,
     read_mygenomes_overlay,
@@ -283,7 +284,13 @@ def mutate_primary(
         primary["fastq_r2"] = ""
         clear_fastq_r2 = True
     person_edit["primary"] = primary
-    return PrimaryUpdate(path=path, mate_path=mate_path, clear_fastq_r2=clear_fastq_r2)
+    return PrimaryUpdate(
+        path=path,
+        mate_path=mate_path,
+        clear_fastq_r2=clear_fastq_r2,
+        file_id=file_id,
+        mate_file_id=mate_file_id,
+    )
 
 
 def _person_label(
@@ -526,8 +533,26 @@ def commit_primary_update(
     write_registry: Callable[[], None],
 ) -> None:
     """Commit primary-file changes across ``genome-config.toml`` and ``library.json``."""
+    all_overlays = scanned.all_overlays()
+    origins: dict[str, Origin] = {}
+    targets: list[tuple[str | None, Path]] = [(update.file_id, update.path)]
+    if update.mate_path is not None:
+        targets.append((update.mate_file_id, update.mate_path))
+    id_by_path: dict[str, str] | None = None
+    for fid, path in targets:
+        key = path_key(path)
+        if fid is None:
+            if id_by_path is None:
+                id_by_path = {
+                    path_key(loc): item_id for item_id, loc in scanned.locations.items()
+                }
+            fid = id_by_path.get(key, "")
+        origins[key] = effective_origin(fid, path, registry.origins, all_overlays)
     prepared = prepare_mygenomes_primary(
-        scanned.person_folders.get(person_id), guard, update
+        scanned.person_folders.get(person_id),
+        guard,
+        update,
+        origins=origins,
     )
     if prepared is not None:
         save_catalog(prepared)
@@ -623,22 +648,25 @@ def _apply_person_unlist(
 ) -> None:
     folder = scanned.person_folders.get(pid) if pid is not None else None
     paths = [scanned.locations[fid] for fid in group_fids]
-    captured = (
-        capture_mygenomes_removal(folder, guard, pid, paths) if pid is not None else {}
-    )
-    prepared = (
-        prepare_mygenomes_remove_files(folder, guard, paths)
+    captured, prepared = (
+        prepare_mygenomes_unlist(folder, guard, pid, paths)
         if pid is not None
-        else None
+        else ({}, None)
     )
     temp_lab_guards: list[str] = []
     if prepared is not None and folder is not None:
         all_overlays = scanned.all_overlays()
         for fid in group_fids:
             path = scanned.locations[fid]
+            captured_cat = captured.get(path_key(path), {}).get("catalog")
+            captured_lab = (
+                isinstance(captured_cat, dict) and captured_cat.get("origin") == "lab"
+            )
             if (
                 not path.is_relative_to(folder)
-                and explicit_catalog_origin(path, all_overlays) == "lab"
+                and (
+                    explicit_catalog_origin(path, all_overlays) == "lab" or captured_lab
+                )
                 and registry.origins.get(fid) != "lab"
             ):
                 registry.origins[fid] = "lab"
@@ -871,6 +899,7 @@ __all__ = [
     "prepare_mygenomes_primary",
     "prepare_mygenomes_remove_files",
     "prepare_mygenomes_restore_files",
+    "prepare_mygenomes_unlist",
     "prepare_origin_updates",
     "read_existing_mygenomes_overlay",
     "read_existing_mygenomes_overlay_status",

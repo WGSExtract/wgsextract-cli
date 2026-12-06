@@ -1,4 +1,4 @@
-"""Atomic, symlink-safe single-file ``genome-config.toml`` writer."""
+"""Atomic, symlink-safe single-file ``genome-config.toml`` reader and writer."""
 
 from __future__ import annotations
 
@@ -11,18 +11,170 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     format_genome_config,
 )
-from wgsextract_cli.core.mygenomes.catalog import Entry
+from wgsextract_cli.core.mygenomes.catalog import Entry, entry_from_raw, path_key
+from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 
 from .library import _linked, file_stamp
-from .library_browse import _directory, _entry_info, canonical_library_scope
-from .library_outputs import _locate_dir_in_scope
+from .library_browse import (
+    _directory,
+    _entry_info,
+    _open_file,
+    canonical_library_scope,
+)
+from .library_outputs import (
+    _dir_inside_scope,
+    _find_dir_parts_in_scope,
+    _locate_dir_in_scope,
+)
 from .operations import PathGuard, RequestError
 
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
 _MAX_CONFIG_BYTES = 1 << 20
+
+
+@dataclass(frozen=True)
+class LoadedCatalog:
+    """Result of reading ``genome-config.toml`` from a folder."""
+
+    entry: Entry | None = None
+    stamp: tuple[int, ...] | None = None
+    unreadable: bool = False
+
+
+def _mygenomes_root(scope: PathGuard) -> Path | None:
+    try:
+        raw = mygenomes_library()
+    except (OSError, ValueError):
+        return None
+    if not raw:
+        return None
+    try:
+        candidate = Path(raw).expanduser().absolute()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not candidate.is_dir() or not _dir_inside_scope(candidate, scope):
+        return None
+    return candidate
+
+
+def _has_marked_mygenomes_ancestor(
+    folder: Path, mg_root: Path, scope: PathGuard
+) -> bool:
+    rel_parts = folder.relative_to(mg_root).parts
+    for depth in range(1, len(rel_parts)):
+        ancestor = mg_root.joinpath(*rel_parts[:depth])
+        located = _locate_dir_in_scope(ancestor, scope)
+        if located is None:
+            return True
+        anc_root, anc_parts = located
+        try:
+            with _directory(anc_root, anc_parts) as parent:
+                for marker in (GENOME_CONFIG_NAME, WORKSPACE_FILE):
+                    try:
+                        _entry_info(parent, marker)
+                        return True
+                    except FileNotFoundError:
+                        continue
+        except (OSError, RequestError):
+            return True
+    return False
+
+
+def _can_create_mygenomes_config(
+    folder: Path, mg_root: Path | None, scope: PathGuard
+) -> bool:
+    if mg_root is None or folder == mg_root or not folder.is_relative_to(mg_root):
+        return False
+    return not _has_marked_mygenomes_ancestor(folder, mg_root, scope)
+
+
+def _load_catalog(
+    folder: Path | None, guard: PathGuard, *, allow_create: bool = True
+) -> LoadedCatalog:
+    """Load an existing MyGenomes entry via a pinned no-follow handle, tracking load stamp and errors."""
+    if folder is None:
+        return LoadedCatalog()
+    scope = canonical_library_scope(guard)
+    located = _find_dir_parts_in_scope(folder, scope)
+    if located is None:
+        return LoadedCatalog()
+    root, folder_parts = located
+    mg_root = _mygenomes_root(scope)
+    in_mg_library = (
+        mg_root is not None and folder != mg_root and folder.is_relative_to(mg_root)
+    )
+    entry_id = (
+        folder.relative_to(mg_root).as_posix()
+        if in_mg_library and mg_root is not None
+        else folder.name
+    )
+    try:
+        with _directory(root, folder_parts) as parent:
+            try:
+                info = _entry_info(parent, GENOME_CONFIG_NAME)
+            except FileNotFoundError:
+                if not allow_create or not _can_create_mygenomes_config(
+                    folder, mg_root, scope
+                ):
+                    return LoadedCatalog()
+                return LoadedCatalog(entry=entry_from_raw(folder, entry_id, {}))
+            except OSError:
+                return LoadedCatalog(unreadable=True)
+            if (
+                _linked(info)
+                or not stat.S_ISREG(info.st_mode)
+                or info.st_size > _MAX_CONFIG_BYTES
+            ):
+                return LoadedCatalog(unreadable=True)
+            stamp = file_stamp(info)
+            with _open_file(
+                parent, root, (*folder_parts, GENOME_CONFIG_NAME), info
+            ) as stream:
+                raw_bytes = stream.read(_MAX_CONFIG_BYTES + 1)
+            if len(raw_bytes) > _MAX_CONFIG_BYTES:
+                return LoadedCatalog(unreadable=True)
+    except RequestError as error:
+        if error.code == "not_found":
+            return LoadedCatalog()
+        return LoadedCatalog(unreadable=True)
+    except OSError:
+        return LoadedCatalog(unreadable=True)
+    try:
+        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return LoadedCatalog(unreadable=True)
+    if not isinstance(parsed, dict):
+        return LoadedCatalog(unreadable=True)
+    raw_entry = parsed.get("entry")
+    if raw_entry is not None and not isinstance(raw_entry, dict):
+        return LoadedCatalog(unreadable=True)
+    raw_files = parsed.get("files")
+    if raw_files is not None and (
+        not isinstance(raw_files, list)
+        or any(not isinstance(item, dict) for item in raw_files)
+    ):
+        return LoadedCatalog(unreadable=True)
+    if isinstance(raw_entry, dict):
+        raw_excluded = raw_entry.get("excluded")
+        if raw_excluded is not None and not isinstance(raw_excluded, list):
+            return LoadedCatalog(unreadable=True)
+    try:
+        mg_entry = entry_from_raw(folder, entry_id, parsed)
+        _ = [path_key(path) for path in mg_entry.primary.values()]
+        _ = [path_key(item.path) for item in mg_entry.files]
+        _ = [path_key(folder / rel) for rel in mg_entry.excluded]
+    except (RuntimeError, ValueError):
+        return LoadedCatalog(unreadable=True)
+    return LoadedCatalog(entry=mg_entry, stamp=stamp)
 
 
 @dataclass(frozen=True)
