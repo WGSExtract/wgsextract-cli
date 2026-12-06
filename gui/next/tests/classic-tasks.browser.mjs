@@ -343,7 +343,7 @@ test(
       "mtDNA haplogroup",
       "Ancestral Roots (Admixture)",
     ]) {
-      await common.getByRole("link", { name: new RegExp(label.replace(/[()]/g, "\\$&")) }).waitFor();
+      await common.getByRole("link", { name: label }).waitFor();
     }
     await assertMainFits(page);
 
