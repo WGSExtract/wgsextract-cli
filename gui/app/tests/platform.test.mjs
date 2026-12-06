@@ -48,33 +48,11 @@ test("resolves nested compiled WebUI modules safely", () => {
 });
 
 test("dev reload watches nested compiled source directories", async () => {
-  const tempRoot = await mkdtemp(nodePath.join(tmpdir(), "wgsextract-gui-dev-reload-"));
-  let closeWatcher = () => {};
-  try {
-    const distRoot = nodePath.join(tempRoot, "dist");
-    const webRoot = nodePath.join(tempRoot, "web");
-    const nestedClientRoot = nodePath.join(distRoot, "web", "src", "client", "view");
-    await mkdir(nestedClientRoot, { recursive: true });
-    await mkdir(nodePath.join(distRoot, "shared"), { recursive: true });
-    await mkdir(webRoot, { recursive: true });
+  await assertDevReloadWatchesNestedDirectory();
+});
 
-    const response = new MockSseResponse();
-    const devReload = createDevReload({ enabled: true, distRoot, webRoot });
-    const readyEvent = response.nextWriteContaining("event: ready");
-    devReload.addClient(response);
-    assert.ok(devReload.instanceId);
-    assert.equal(await readyEvent, `event: ready\ndata: ${devReload.instanceId}\n\n`);
-    closeWatcher = devReload.installWatcher();
-
-    const reloadEvent = response.nextWriteContaining("event: reload");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await writeFile(nodePath.join(nestedClientRoot, "actions.js"), "changed\n");
-
-    assert.match(await reloadEvent, /data: changed/);
-  } finally {
-    closeWatcher();
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+test("dev reload polling watcher watches nested compiled source directories", async () => {
+  await assertDevReloadWatchesNestedDirectory({ platform: "win32", pollIntervalMs: 50 });
 });
 
 test("loads bundle distribution metadata", async () => {
@@ -454,6 +432,96 @@ function memoryStorage() {
   };
 }
 
+async function assertDevReloadWatchesNestedDirectory(options = {}) {
+  const tempRoot = await mkdtemp(nodePath.join(tmpdir(), "wgsextract-gui-dev-reload-"));
+  let closeWatcher = () => {};
+  try {
+    const distRoot = nodePath.join(tempRoot, "dist");
+    const webRoot = nodePath.join(tempRoot, "web");
+    const nestedClientRoot = nodePath.join(distRoot, "web", "src", "client", "view");
+    await mkdir(nestedClientRoot, { recursive: true });
+    await mkdir(nodePath.join(distRoot, "shared"), { recursive: true });
+    await mkdir(webRoot, { recursive: true });
+
+    const response = new MockSseResponse();
+    const devReload = createDevReload({ enabled: true, distRoot, webRoot, ...options });
+    const readyEvent = response.nextWriteContaining("event: ready");
+    devReload.addClient(response);
+    assert.ok(devReload.instanceId);
+    assert.equal(await readyEvent, `event: ready\ndata: ${devReload.instanceId}\n\n`);
+    let watcherRegistered = false;
+    devReload.watcherReady.then(() => {
+      watcherRegistered = true;
+    });
+    await Promise.resolve();
+    assert.equal(watcherRegistered, false);
+
+    closeWatcher = devReload.installWatcher();
+    await devReload.watcherReady;
+    assert.equal(watcherRegistered, true);
+
+    const reloadEvent = await triggerReloadUntilReceived(
+      response,
+      nodePath.join(nestedClientRoot, "actions.js"),
+      { timeoutMs: 10_000, retryIntervalMs: 150 },
+    );
+
+    assert.match(reloadEvent, /data: changed/);
+  } finally {
+    closeWatcher();
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+async function triggerReloadUntilReceived(response, targetPath, { timeoutMs = 10_000, retryIntervalMs = 150 } = {}) {
+  const controller = new AbortController();
+  let settled = false;
+  let wakeLoop = () => {};
+  const reloadEvent = response.nextWriteContaining("event: reload", timeoutMs, controller.signal);
+  const onSettled = () => {
+    settled = true;
+    wakeLoop();
+  };
+  reloadEvent.then(onSettled, onSettled);
+
+  let attempt = 0;
+  try {
+    while (!settled) {
+      attempt += 1;
+      // Vary length on every write so both fs.watch and mtime/size polling detect a change.
+      try {
+        await writeFile(targetPath, `changed-${attempt}-${"x".repeat(attempt)}\n`);
+      } catch (error) {
+        if (!isTransientWindowsWriteError(error)) {
+          throw error;
+        }
+      }
+      if (settled) {
+        break;
+      }
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          wakeLoop = () => {};
+          resolve();
+        }, retryIntervalMs);
+        wakeLoop = () => {
+          clearTimeout(timer);
+          wakeLoop = () => {};
+          resolve();
+        };
+      });
+    }
+    return await reloadEvent;
+  } finally {
+    controller.abort();
+  }
+}
+
+function isTransientWindowsWriteError(error) {
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+  return code === "EBUSY" || code === "EPERM" || code === "EACCES";
+}
+
 class MockSseResponse extends EventEmitter {
   writeHead() {}
 
@@ -462,21 +530,34 @@ class MockSseResponse extends EventEmitter {
     return true;
   }
 
-  nextWriteContaining(fragment) {
+  nextWriteContaining(fragment, timeoutMs = 1_000, signal = undefined) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      if (signal?.aborted) {
+        reject(signal.reason ?? new Error(`Aborted waiting for ${fragment}`));
+        return;
+      }
+      const cleanup = () => {
+        clearTimeout(timer);
         this.off("write", onWrite);
-        reject(new Error(`Timed out waiting for ${fragment}`));
-      }, 1_000);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(signal?.reason ?? new Error(`Aborted waiting for ${fragment}`));
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`Timed out waiting for ${fragment} after ${timeoutMs}ms`));
+      }, timeoutMs);
       const onWrite = (chunk) => {
         if (!chunk.includes(fragment)) {
           return;
         }
-        clearTimeout(timer);
-        this.off("write", onWrite);
+        cleanup();
         resolve(chunk);
       };
       this.on("write", onWrite);
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 }
