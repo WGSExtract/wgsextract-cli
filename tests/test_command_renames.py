@@ -392,21 +392,8 @@ def test_migrate_paths_rewrites_tree_and_is_idempotent(tmp_path: Path) -> None:
     assert loaded_job.op == "ancestry/admixture"
     assert loaded_job.result is not None
     assert loaded_job.result["command"] == "ancestry admixture"
-    assert loaded_job.invocation is not None
-    assert loaded_job.invocation["argv"] == [
-        "wgsextract",
-        "--config",
-        "/tmp/c.toml",
-        "--debug",
-        "ancestry",
-        "admixture",
-        "--input",
-        "/tmp/my sample.cram",
-    ]
-    assert loaded_job.invocation["command"] == (
-        "wgsextract --config /tmp/c.toml --debug ancestry admixture "
-        "--input '/tmp/my sample.cram'"
-    )
+    # Renamed jobs drop the cached Copy Command invocation rather than rebuilding it.
+    assert loaded_job.invocation is None
 
     last_doc = json.loads(last_run.read_text(encoding="utf-8"))
     assert last_doc["result"]["command"] == "health cyp2d6"
@@ -554,70 +541,6 @@ def test_mygenomes_migrate_command_rewrites_explicit_paths(
         json.loads(manifest.read_text(encoding="utf-8"))["command"]
         == "health panel audit"
     )
-
-
-def test_migrate_job_invocation_powershell_and_unrecognized_fallback(
-    tmp_path: Path,
-) -> None:
-    ps_job = tmp_path / "job-ps.json"
-    ps_job.write_text(
-        json.dumps(
-            _job_doc(
-                "job-ps",
-                "panel/bed",
-                "panel bed",
-                invocation={
-                    "argv": [
-                        "wgsextract",
-                        "--card",
-                        "panel",
-                        "bed",
-                        "--genes",
-                        "BRCA1",
-                        "--outdir",
-                        "C:/My Data/out",
-                    ],
-                    "shell": "powershell",
-                    "command": "wgsextract --card panel bed --genes BRCA1 --outdir 'C:/My Data/out'",
-                },
-            )
-        ),
-        encoding="utf-8",
-    )
-    odd_job = tmp_path / "job-odd.json"
-    odd_job.write_text(
-        json.dumps(
-            _job_doc(
-                "job-odd",
-                "vcf/acmg",
-                "vcf acmg",
-                invocation={"shell": "posix", "command": "wgsextract vcf acmg"},
-            )
-        ),
-        encoding="utf-8",
-    )
-
-    summary = migrate_paths([tmp_path])
-    assert summary.rewritten == 2
-
-    loaded_ps = job_record.read_record(ps_job)
-    assert loaded_ps is not None and loaded_ps.invocation is not None
-    assert loaded_ps.op == "health/panel/bed"
-    assert loaded_ps.invocation["argv"][:5] == [
-        "wgsextract",
-        "--card",
-        "health",
-        "panel",
-        "bed",
-    ]
-    assert loaded_ps.invocation["command"] == (
-        "wgsextract --card health panel bed --genes BRCA1 --outdir 'C:/My Data/out'"
-    )
-
-    loaded_odd = job_record.read_record(odd_job)
-    assert loaded_odd is not None
-    assert loaded_odd.op == "health/acmg"
-    assert loaded_odd.invocation is None
 
 
 def test_migrate_follows_top_level_symlink_but_not_nested_symlinks(
@@ -971,19 +894,16 @@ def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
     monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
 
     with exclusive_lock(jobs_dir / "owner", timeout=0):
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.INFO):
             first = ensure_migrated(state_dir=state_dir)
         assert first is not None
         assert first.rewritten == 0
         assert first.skipped_roots == (str(jobs_dir.resolve()),)
         assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "typing/hla"
-        assert any("holds its lock" in r.message for r in caplog.records)
-
-        # Subsequent automatic invocations while the server still runs stay quiet at WARNING.
-        caplog.clear()
-        with caplog.at_level(logging.WARNING):
-            assert ensure_migrated(state_dir=state_dir) is None
-        assert not any("holds its lock" in r.message for r in caplog.records)
+        assert any(
+            r.levelno == logging.INFO and "holds its lock" in r.message
+            for r in caplog.records
+        )
 
         # Explicit migrate reports the skipped jobs folder in both details and human output.
         explicit = api.mygenomes.migrate(api.mygenomes.MyGenomesMigrateParams())
@@ -993,7 +913,7 @@ def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
         assert "Skipped 1 locked folder(s)" in explicit.text
         assert str(jobs_dir.resolve()) in explicit.text
 
-    # Once the server releases its lock, jobs_dir is migrated cleanly and cleared from skipped_roots.
+    # Once the server releases its lock, jobs_dir is migrated cleanly.
     second = ensure_migrated(state_dir=state_dir)
     assert second is not None
     assert second.rewritten == 1
@@ -1001,7 +921,7 @@ def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
     assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "health/hla"
     marker_doc = json.loads((state_dir / MARKER_FILENAME).read_text(encoding="utf-8"))
     assert str(jobs_dir.resolve()) in marker_doc["migrated_roots"]
-    assert marker_doc["skipped_roots"] == []
+    assert "skipped_roots" not in marker_doc
 
 
 def test_cohort_migration_two_phase_and_tampered_hash_preserved(

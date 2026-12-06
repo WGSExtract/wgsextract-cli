@@ -118,9 +118,19 @@ def _acquire_jobs_dir_lock(jobs_dir: Path) -> Iterator[bool]:
         yield acquired
 
 
-def _append_local_root(target: list[Path], raw: str | os.PathLike[str]) -> None:
+def _append_local_root(
+    target: list[Path],
+    raw: str | os.PathLike[str],
+    *,
+    warn_on_network: bool = False,
+) -> None:
     """Append ``raw`` as a local ``Path`` only if it is not a UNC/device path."""
     if _is_network_root(raw):
+        if warn_on_network:
+            logging.warning(
+                "Skipping network/device path during command-name migration: %s",
+                os.fspath(raw),
+            )
         return
     target.append(Path(os.path.expanduser(os.fspath(raw))))
 
@@ -130,6 +140,7 @@ def _default_targets(
     library: Path | None = None,
     extra_roots: Sequence[Path] = (),
     state_dir: Path | None = None,
+    warn_network_explicit: bool = False,
 ) -> tuple[list[Path], list[Path], list[Path], Path]:
     from wgsextract_cli.core.config import (
         configured_mygenomes_library,
@@ -145,7 +156,9 @@ def _default_targets(
     optional_roots: list[Path] = []
 
     if library is not None:
-        _append_local_root(configured_roots, library)
+        _append_local_root(
+            configured_roots, library, warn_on_network=warn_network_explicit
+        )
     elif explicit_lib := configured_mygenomes_library():
         _append_local_root(configured_roots, explicit_lib)
     elif fallback_lib := mygenomes_library():
@@ -162,7 +175,9 @@ def _default_targets(
             _append_local_root(configured_roots, raw_allowed)
 
     for extra in extra_roots:
-        _append_local_root(configured_roots, extra)
+        _append_local_root(
+            configured_roots, extra, warn_on_network=warn_network_explicit
+        )
 
     try:
         workspace = users_workspace()
@@ -286,7 +301,6 @@ def _write_marker(
     migrated_roots: Sequence[str],
     skipped_files: Sequence[str],
     missing_roots: Sequence[str],
-    skipped_roots: Sequence[str],
     migrated_digests: Mapping[str, str],
 ) -> bool:
     payload: dict[str, Any] = {
@@ -296,7 +310,6 @@ def _write_marker(
         "migrated_roots": sorted(set(migrated_roots)),
         "missing_roots": sorted(set(missing_roots)),
         "skipped_files": sorted(set(skipped_files)),
-        "skipped_roots": sorted(set(skipped_roots)),
         "scanned": summary.scanned,
         "rewritten": summary.rewritten,
         "unchanged": summary.unchanged,
@@ -439,9 +452,7 @@ def _migrate_jobs_pass(
     jobs_resolved: Path,
     excludes: Sequence[Path],
     prior_digests: Mapping[str, str],
-    prior_skipped_roots: set[str],
-    incremental: bool,
-) -> tuple[MigrationSummary | None, dict[str, str], str | None, bool]:
+) -> tuple[MigrationSummary | None, dict[str, str], str | None]:
     """Migrate ``jobs_dir`` under ``owner.guard``, releasing the lock immediately after."""
     with _acquire_jobs_dir_lock(jobs_dir) as locked:
         if locked:
@@ -453,17 +464,14 @@ def _migrate_jobs_pass(
                 exclude_dirs=excludes,
                 prior_digests=prior_digests,
             )
-            return summary, digests, None, False
-    jobs_key = str(jobs_resolved)
-    already_warned = incremental and jobs_key in prior_skipped_roots
-    log_fn = logging.debug if already_warned else logging.warning
-    log_fn(
+            return summary, digests, None
+    logging.info(
         "Skipping %s during command-name migration because a wgsextract "
         "server holds its lock; stop the server and run 'wgsextract "
         "mygenomes migrate' if old job records remain.",
         jobs_dir,
     )
-    return None, {}, jobs_key, not already_warned
+    return None, {}, str(jobs_resolved)
 
 
 def _run_migration_locked(
@@ -473,18 +481,19 @@ def _run_migration_locked(
     extra_roots: Sequence[Path],
     state_dir: Path | None,
     incremental: bool,
-    write_marker: bool,
 ) -> MigrationSummary | None:
     existing = _read_marker(marker)
     journal = _digest_journal_path(marker)
     journal_digests = _read_digest_journal(journal)
     already_migrated = _marker_strings(existing, "migrated_roots")
     prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
-    prior_skipped_roots = _marker_strings(existing, "skipped_roots")
     prior_digests = {**_marker_digests(existing), **journal_digests}
 
     configured_roots, optional_roots, excludes, jobs_dir = _default_targets(
-        library=library, extra_roots=extra_roots, state_dir=state_dir
+        library=library,
+        extra_roots=extra_roots,
+        state_dir=state_dir,
+        warn_network_explicit=not incremental,
     )
     jobs_resolved = _resolve_root(jobs_dir, _resolved_excludes(excludes))
     needs_jobs = jobs_resolved is not None and not (
@@ -496,22 +505,18 @@ def _run_migration_locked(
     passes: list[MigrationSummary] = []
     jobs_digests: dict[str, str] = {}
     skipped_roots: list[str] = []
-    jobs_warning_newly_recorded = False
 
     if needs_jobs and jobs_resolved is not None:
-        jobs_summary, jobs_digests, skipped_root, newly_warned = _migrate_jobs_pass(
+        jobs_summary, jobs_digests, skipped_root = _migrate_jobs_pass(
             jobs_dir=jobs_dir,
             jobs_resolved=jobs_resolved,
             excludes=excludes,
             prior_digests=prior_digests,
-            prior_skipped_roots=prior_skipped_roots,
-            incremental=incremental,
         )
         if jobs_summary is not None:
             passes.append(jobs_summary)
         if skipped_root is not None:
             skipped_roots.append(skipped_root)
-            jobs_warning_newly_recorded = newly_warned
 
     # Pass 2: migrate all non-jobs roots with jobs_dir excluded (owner.guard released).
     other_excludes = [*excludes, jobs_dir]
@@ -531,26 +536,6 @@ def _run_migration_locked(
         and not passes
         and not journal_digests
     ):
-        if write_marker and jobs_warning_newly_recorded:
-            empty_summary = MigrationSummary(
-                version=MIGRATION_VERSION,
-                scanned=0,
-                rewritten=0,
-                unchanged=0,
-                skipped=0,
-                roots=(),
-                missing_roots=missing_roots,
-                skipped_roots=tuple(skipped_roots),
-            )
-            _write_marker(
-                marker,
-                empty_summary,
-                migrated_roots=sorted(already_migrated),
-                skipped_files=sorted(prior_skipped),
-                missing_roots=sorted(set(missing_roots)),
-                skipped_roots=sorted(set(skipped_roots)),
-                migrated_digests=prior_digests,
-            )
         return None
 
     def _record_journal(old_sha: str, new_sha: str) -> None:
@@ -580,7 +565,7 @@ def _run_migration_locked(
         cohort_rescan_roots = [
             Path(root_str)
             for root_str in sorted(already_migrated)
-            if root_str not in just_scanned and not _is_network_root(root_str)
+            if root_str not in just_scanned
         ]
         if cohort_rescan_roots:
             passes.append(
@@ -600,20 +585,16 @@ def _run_migration_locked(
         skipped_roots=tuple(skipped_roots),
     )
     _log_summary(summary)
-    if write_marker:
-        migrated_roots = sorted(already_migrated | set(summary.roots))
-        remaining_skipped_roots = sorted(set(skipped_roots) - set(migrated_roots))
-        if _write_marker(
-            marker,
-            summary,
-            migrated_roots=migrated_roots,
-            skipped_files=sorted(prior_skipped | set(summary.skipped_files)),
-            missing_roots=sorted(set(summary.missing_roots)),
-            skipped_roots=remaining_skipped_roots,
-            migrated_digests=all_digests,
-        ):
-            with contextlib.suppress(OSError):
-                journal.unlink()
+    if _write_marker(
+        marker,
+        summary,
+        migrated_roots=sorted(already_migrated | set(summary.roots)),
+        skipped_files=sorted(prior_skipped | set(summary.skipped_files)),
+        missing_roots=sorted(set(summary.missing_roots)),
+        migrated_digests=all_digests,
+    ):
+        with contextlib.suppress(OSError):
+            journal.unlink()
     return summary
 
 
@@ -623,7 +604,6 @@ def _run_migration(
     extra_roots: Sequence[Path],
     state_dir: Path | None,
     incremental: bool,
-    write_marker: bool,
     lock_timeout: float | None = None,
 ) -> MigrationSummary | None:
     from wgsextract_cli.core.utils import WGSExtractError
@@ -665,7 +645,6 @@ def _run_migration(
             extra_roots=extra_roots,
             state_dir=state_dir,
             incremental=incremental,
-            write_marker=write_marker,
         )
 
 
@@ -681,7 +660,6 @@ def ensure_migrated(
         extra_roots=extra_roots,
         state_dir=state_dir,
         incremental=True,
-        write_marker=True,
         lock_timeout=lock_timeout,
     )
 
@@ -691,7 +669,6 @@ def migrate_workspace(
     *,
     library: Path | None = None,
     state_dir: Path | None = None,
-    write_marker: bool = True,
     lock_timeout: float | None = None,
 ) -> MigrationSummary:
     """Explicitly migrate manifests and saved job records (for scripts/CLI)."""
@@ -700,7 +677,6 @@ def migrate_workspace(
         extra_roots=extra_paths,
         state_dir=state_dir,
         incremental=False,
-        write_marker=write_marker,
         lock_timeout=lock_timeout,
     )
     assert summary is not None

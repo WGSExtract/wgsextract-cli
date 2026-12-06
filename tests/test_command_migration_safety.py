@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ import pytest
 
 from wgsextract_cli import api
 from wgsextract_cli import main as cli_main
+from wgsextract_cli.core import _command_migration_rewrite as rewrite_mod
 from wgsextract_cli.core.command_migration import (
     DIGEST_JOURNAL_FILENAME,
     MARKER_FILENAME,
@@ -47,6 +49,7 @@ def _manifest(command: str) -> dict[str, Any]:
 def test_migration_rejects_network_roots_lexically_before_filesystem_access(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Configured UNC/device paths in library, output, server_allowed_paths,
     excludes, users_workspace or extra_roots must be rejected lexically before
@@ -121,23 +124,147 @@ def test_migration_rejects_network_roots_lexically_before_filesystem_access(
     monkeypatch.setattr(os, "stat", _checked_stat)
     monkeypatch.setattr(os, "lstat", _checked_lstat)
 
-    auto_summary = ensure_migrated(extra_roots=[unc_extra], state_dir=state_dir)
+    with caplog.at_level(logging.WARNING):
+        auto_summary = ensure_migrated(extra_roots=[unc_extra], state_dir=state_dir)
     assert auto_summary is not None
     assert auto_summary.rewritten == 1
     assert auto_summary.missing_roots == ()
     assert not probed_network_paths
+    assert not any("Skipping network/device path" in r.message for r in caplog.records)
     assert (
         json.loads(local_manifest.read_text(encoding="utf-8"))["command"]
         == "health hla"
     )
 
-    explicit_summary = migrate_workspace(
-        [unc_extra, local_root],
-        library=Path(unc_lib),
-        state_dir=state_dir,
-    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        explicit_summary = migrate_workspace(
+            [unc_extra, local_root],
+            library=Path(unc_lib),
+            state_dir=state_dir,
+        )
     assert explicit_summary.missing_roots == ()
     assert not probed_network_paths
+    warnings = [
+        r.message for r in caplog.records if "Skipping network/device path" in r.message
+    ]
+    assert len(warnings) == 2
+    assert any(unc_lib in msg for msg in warnings)
+    assert any(str(unc_extra) in msg for msg in warnings)
+
+
+def test_mapped_network_drive_resolving_to_unc_preserves_sha256sums_and_runs_pass3(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a mapped network drive (e.g. ``Z:\\lib`` on Windows) passes the
+    lexical check but ``Path.resolve()`` returns a UNC-recognised path,
+    ``SHA256SUMS`` protection and Pass 3 cohort repair must still work."""
+    mapped_drive_letter = tmp_path / "Z_drive"
+    mapped_drive_letter.mkdir()
+    resolved_unc_root = (tmp_path / "nas_share").resolve()
+    bundle = resolved_unc_root / "signed_bundle"
+    bundle.mkdir(parents=True)
+    later_out = tmp_path / "local_out"
+    state_dir = tmp_path / "state"
+
+    retired_cmd = _retired_for("ancestry admixture")
+    protected_manifest = bundle / "protected.manifest.json"
+    protected_manifest.write_text(json.dumps(_manifest(retired_cmd)), encoding="utf-8")
+    protected_orig_bytes = protected_manifest.read_bytes()
+    assert api.sign.create(api.sign.SignCreateParams(paths=(bundle,))).status == "ok"
+
+    unprotected_manifest = resolved_unc_root / "unprotected.manifest.json"
+    unprotected_manifest.write_text(
+        json.dumps(_manifest(retired_cmd)), encoding="utf-8"
+    )
+
+    # Cohort on the mapped drive referencing a local manifest that appears in a later pass.
+    ancestry_path = later_out / "alice.ancestry.manifest.json"
+    ancestry_raw = json.dumps(_manifest(retired_cmd)).encode("utf-8")
+    orig_ancestry_sha = hashlib.sha256(ancestry_raw).hexdigest()
+    cohort_file = resolved_unc_root / "family.cohort.json"
+    cohort_file.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "participants": [
+                    {
+                        "id": "p1",
+                        "ancestry": {
+                            "path": str(ancestry_path),
+                            "sha256": orig_ancestry_sha,
+                        },
+                    },
+                    {
+                        "id": "p2",
+                        "ancestry": {
+                            "path": str(ancestry_path),
+                            "sha256": "0" * 64,
+                        },
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Simulate Windows mapped-drive behaviour: Z_drive resolves to resolved_unc_root,
+    # and is_network_path flags resolved_unc_root (like \\server\share\...) while
+    # leaving the configured mapped_drive_letter path accepted lexically.
+    real_resolve = Path.resolve
+    unc_prefix = str(resolved_unc_root)
+
+    def _simulated_resolve(self: Path, *args: Any, **kwargs: Any) -> Path:
+        if self == mapped_drive_letter:
+            return resolved_unc_root
+        return real_resolve(self, *args, **kwargs)
+
+    def _simulated_is_network(text: str) -> bool:
+        if text == unc_prefix or text.startswith(unc_prefix + os.sep):
+            return True
+        return is_network_path(text)
+
+    monkeypatch.setattr(Path, "resolve", _simulated_resolve)
+    monkeypatch.setattr(rewrite_mod, "is_network_path", _simulated_is_network)
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {
+            "mygenomes_library": str(mapped_drive_letter),
+            "output_directory": str(later_out),
+        },
+    )
+
+    # Pass 1/2: mapped drive migrates; SHA256SUMS protects the signed bundle manifest.
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    assert first.rewritten == 1
+    assert first.skipped == 1
+    assert protected_manifest.read_bytes() == protected_orig_bytes
+    assert (
+        json.loads(unprotected_manifest.read_text(encoding="utf-8"))["command"]
+        == "ancestry admixture"
+    )
+    marker_doc = json.loads((state_dir / MARKER_FILENAME).read_text(encoding="utf-8"))
+    assert unc_prefix in marker_doc["migrated_roots"]
+
+    # Later, local output_directory appears; Pass 3 rescans the already-migrated
+    # mapped-drive root (recorded as resolved UNC) and repairs the valid cohort binding.
+    later_out.mkdir(parents=True)
+    ancestry_path.write_bytes(ancestry_raw)
+
+    second = ensure_migrated(state_dir=state_dir)
+    assert second is not None
+    assert second.rewritten == 2  # alice.ancestry.manifest.json + family.cohort.json
+    new_ancestry_sha = hashlib.sha256(ancestry_path.read_bytes()).hexdigest()
+    repaired = json.loads(cohort_file.read_text(encoding="utf-8"))
+    assert repaired["participants"][0]["ancestry"]["sha256"] == new_ancestry_sha
+    assert repaired["participants"][1]["ancestry"]["sha256"] == "0" * 64
+    assert protected_manifest.read_bytes() == protected_orig_bytes
 
 
 @pytest.mark.parametrize(
