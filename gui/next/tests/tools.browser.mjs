@@ -895,3 +895,146 @@ test(
     await assertMainFits(page);
   }
 );
+
+test("#2195: destructive ToolForm operations require explicit confirmation before submitting", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(12_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const samplePath = "/fixture/sample.bam";
+  const bamUnindex = {
+    op: "bam/unindex",
+    kind: "job",
+    destructive: true,
+    summary: "Delete the input's index files (`.bai`, `.crai`, `.csi`).",
+    params: {
+      properties: {
+        input: { type: "string", format: "path", "x-ui-path-kind": "file" },
+      },
+      required: ["input"],
+    },
+  };
+  const submissions = [];
+  const jobs = new Map();
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: "fixture",
+            name: "Fixture",
+            files: [{ id: "alignment", tag: "BAM", name: "sample.bam", location: samplePath, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [bamUnindex] } }));
+  await page.route("**/v1/ops/bam/unindex", (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: bamUnindex });
+    }
+    const id = route.request().headers()["x-wgse-job-id"] ?? `unindex-${submissions.length + 1}`;
+    const body = route.request().postDataJSON();
+    const now = new Date().toISOString();
+    submissions.push({ id, body });
+    jobs.set(id, {
+      id,
+      op: "bam/unindex",
+      status: "succeeded",
+      created: now,
+      started: now,
+      finished: now,
+      result: { metrics: { removed_indexes: 1 } },
+    });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.route("**/v1/estimate", (route) =>
+    route.fulfill({
+      json: {
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+        uncertainty: [],
+        // Server detects CRAM content inside sample.bam and returns the exact unindex targets.
+        removal_targets: ["sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"],
+      },
+    })
+  );
+  await page.route("**/v1/system", (route) =>
+    route.fulfill({ json: { architecture: "arm64", logical_cpus: 8, memory_bytes: 16e9, gpu: null } })
+  );
+  await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) =>
+    route.fulfill({ json: { jobs: [...jobs.values()] } })
+  );
+  await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    const job = jobs.get(id);
+    return job
+      ? route.fulfill({ json: job })
+      : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+  });
+
+  await page.goto(`${url}/next/#tools/sort-index?op=bam%2Funindex&person=fixture&file=alignment`);
+  await page.getByText(/Preflight checks passed/).waitFor();
+  const strip = page.getByRole("region", { name: "Tool actions" });
+  const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
+  await runButton.click();
+
+  const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" });
+  await dialog.waitFor();
+  assert.equal(submissions.length, 0);
+  const dialogText = await dialog.innerText();
+  for (const expected of [samplePath, "sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"]) {
+    assert.ok(
+      dialogText.includes(expected),
+      `Expected confirmation dialog to include "${expected}", got: ${dialogText}`
+    );
+  }
+  for (const unexpected of ["sample.bai", "sample.csi"]) {
+    assert.equal(
+      dialogText.includes(unexpected),
+      false,
+      `Confirmation dialog must not fabricate "${unexpected}" from the .bam extension: ${dialogText}`
+    );
+  }
+  const cancelButton = dialog.getByRole("button", { name: "Cancel", exact: true });
+  assert.equal(await cancelButton.evaluate((node) => node === document.activeElement), true);
+
+  // Cancelling closes the dialog without submitting any job.
+  await cancelButton.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(submissions.length, 0);
+
+  // Escape also dismisses without submitting any job.
+  await runButton.click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(submissions.length, 0);
+
+  // Confirming submits the job once with the selected input.
+  await runButton.click();
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: "Remove alignment index", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].body.input, samplePath);
+
+  // Run again on a destructive op also requires confirmation; cancelling submits nothing.
+  await strip.getByRole("button", { name: "Run again", exact: true }).click();
+  await dialog.waitFor();
+  assert.equal(submissions.length, 1);
+  await cancelButton.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(submissions.length, 1);
+  await assertMainFits(page);
+});

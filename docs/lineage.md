@@ -148,6 +148,39 @@ long markers can be no-calls; DYS464, CDY, DYF387S1 and Y-GGAAT-1B07 are not
 callable. Against 1000 Genomes PowerPlex Y23 typings, 99.9% of 30x calls match,
 with 8% no-calls. See [sources, licences and conventions](../src/wgsextract_cli/ydna/ystr/README.md).
 
+### Comparing against an FTDNA Y-STR export
+
+Pass `--compare FTDNA_CSV` to compare your WGS Y-STR calls locally against a
+single-kit FamilyTreeDNA Y-STR CSV export (Y-12 through Y-111). Nothing is
+uploaded.
+
+```bash
+wgsextract lineage y-str --input sample.cram --compare kit_ystr.csv
+```
+
+The parser reads standard horizontal FTDNA exports (with or without leading
+metadata columns or a panel banner row) as well as two-column `Marker,Value`
+tables, handles common header spellings (`DYS389i`/`DYS389-1`, `YGATAH4`,
+`Y-GATA-H4`, separate or repeated multi-copy columns), ignores blank cells,
+and splits multi-copy cells such as `DYS385` = `11-14` (`-`, `/`, `,`, `;`, or
+whitespace separators) in ascending order.
+
+Beside `<sample>.ystr.tsv` and `<sample>.ftdna.csv`, `--compare` writes:
+
+- `<sample>.ystr.concordance.tsv` — one row per marker in FTDNA order with
+  `lab_value`, `our_value`, `nist_value`, `call_status`, `spanning_reads`,
+  `supporting_reads`, `concordance` (`match`, `off_by_N` for integer offsets
+  up to 5 repeats, `mismatch`, `not_called`, or `not_in_lab_panel`), signed
+  `offset`, `ftdna_minus_nist`, `value_verified`, and `consistent_offset`.
+- `<sample>.ystr.concordance.json` — the same per-marker rows plus a summary
+  with agreement over called lab markers, agreement over all lab markers, and
+  `consistent_offset_markers` (markers whose clean integer offset or
+  `ftdna_minus_nist` NIST match points at a counting-convention difference
+  rather than a calling error).
+
+The [result manifest](result-manifest.md#y-str-concordance) records the
+comparison input, output files, headline metrics and `details.comparison`.
+
 ## Candidate private Y SNPs
 
 `lineage y-private` lists Y SNPs that may be the family's own branch: called
