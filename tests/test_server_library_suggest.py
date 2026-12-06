@@ -100,6 +100,16 @@ def test_2276_schema_requires_status_and_validates_live_responses(
             0,
         ),
         (
+            "json.dumps({'status': [], 'reason': None, 'compared': 0, 'matches': [], 'incomplete': False})",
+            "",
+            0,
+        ),
+        (
+            "json.dumps({'status': 'insufficient_data', 'reason': {}, 'compared': 0, 'matches': [], 'incomplete': False})",
+            "",
+            0,
+        ),
+        (
             "json.dumps({'status': 'no_match', 'reason': None, 'compared': True, 'matches': [], 'incomplete': False})",
             "",
             0,
@@ -109,8 +119,29 @@ def test_2276_schema_requires_status_and_validates_live_responses(
             "",
             0,
         ),
+        (
+            "json.dumps({'status': 'match', 'reason': None, 'compared': 1, 'matches': [{'person_id': 'p1', 'confidence': 'strong_similarity', 'shared_sites': 100, 'chromosomes': 22, 'relatedness': 10**400, 'opposing_genotypes': 0}], 'incomplete': False})",
+            "",
+            0,
+        ),
+        (
+            "json.dumps({'status': 'match', 'reason': None, 'compared': 1, 'matches': [{'person_id': 'p1', 'confidence': 'strong_similarity', 'shared_sites': 100, 'chromosomes': 22, 'relatedness': True, 'opposing_genotypes': 0}], 'incomplete': False})",
+            "",
+            0,
+        ),
+        (
+            "json.dumps({'status': 'match', 'reason': None, 'compared': 1, 'matches': [{'person_id': 'p1', 'confidence': 'strong_similarity', 'shared_sites': 100, 'chromosomes': 22, 'relatedness': float('inf'), 'opposing_genotypes': 0}], 'incomplete': False})",
+            "",
+            0,
+        ),
+        (
+            "json.dumps({'status': 'match', 'reason': None, 'compared': 1, 'matches': [{'person_id': 'p1', 'confidence': [], 'shared_sites': 100, 'chromosomes': 22, 'relatedness': 0.99, 'opposing_genotypes': 0}], 'incomplete': False})",
+            "",
+            0,
+        ),
         ("'null'", "", 0),
         ("'[]'", "", 0),
+        ("'[' * 2000 + ']' * 2000", "", 0),
         ("'not-json'", "", 0),
         ("''", "", 0),
         ("json.dumps({'error': 'malformed'})", "", 0),
@@ -148,6 +179,47 @@ def test_2276_malformed_or_failed_worker_never_returns_200_without_status(
         assert body["error"]["code"] == "comparison_unavailable"
         if stderr_text:
             assert stderr_text not in body["error"]["message"]
+
+
+def test_2276_worker_accepts_finite_integer_relatedness(
+    tmp_path: Path, work: Path
+) -> None:
+    (work / "sample.vcf").write_text("##fileformat=VCFv4.2\n", encoding="ascii")
+    payload = {
+        "status": "match",
+        "reason": None,
+        "compared": 1,
+        "matches": [
+            {
+                "person_id": "p1",
+                "confidence": "strong_similarity",
+                "shared_sites": 100,
+                "chromosomes": 22,
+                "relatedness": 1,
+                "opposing_genotypes": 0,
+            }
+        ],
+        "incomplete": False,
+    }
+    command = _write_worker(
+        tmp_path / "int_relatedness_worker.py",
+        (
+            "import json, sys\n"
+            "sys.stdin.buffer.read()\n"
+            f"print(json.dumps({payload!r}))\n"
+        ),
+    )
+    slot = ComparisonSlot(time_limit=60.0, command=command)
+    with _serve(tmp_path, [work], browse_roots=[work], comparison_slot=slot) as client:
+        root = _browse_root(client, work)
+        status, body = client.request(
+            "POST",
+            "/library/suggest",
+            {"root": root, "path": "sample.vcf", "id": str(uuid4())},
+        )
+        assert status == 200, body
+        SUGGESTION_VALIDATOR.validate(body)
+        assert body == payload
 
 
 def test_2276_worker_request_error_is_propagated(tmp_path: Path, work: Path) -> None:

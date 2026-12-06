@@ -60,37 +60,51 @@ def _stderr_summary(stderr: bytes) -> str:
     return text or "<empty>"
 
 
+def _comparison_unavailable() -> RequestError:
+    return RequestError(503, "comparison_unavailable", "The comparison did not finish.")
+
+
+def _is_finite_number(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, int):
+        try:
+            float(value)
+        except OverflowError:
+            return False
+        return True
+    return False
+
+
 def _is_valid_evidence(item: object) -> bool:
     if not isinstance(item, dict) or set(item) != _EVIDENCE_KEYS:
         return False
-    relatedness = item["relatedness"]
+    confidence = item["confidence"]
     return (
         isinstance(item["person_id"], str)
-        and item["confidence"] == "strong_similarity"
+        and isinstance(confidence, str)
+        and confidence == "strong_similarity"
         and type(item["shared_sites"]) is int
         and type(item["chromosomes"]) is int
-        and type(relatedness) in (int, float)
-        and math.isfinite(relatedness)
+        and _is_finite_number(item["relatedness"])
         and type(item["opposing_genotypes"]) is int
     )
 
 
-def _parse_report(response: bytes) -> LibrarySuggestion:
+def _validate_report(response: bytes) -> LibrarySuggestion:
     try:
         report = json.loads(response.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as error:
         logging.warning("Library comparison worker produced invalid JSON: %s", error)
-        raise RequestError(
-            503, "comparison_unavailable", "The comparison did not finish."
-        ) from None
+        raise _comparison_unavailable() from None
     if not isinstance(report, dict):
         logging.warning(
             "Library comparison worker returned non-object JSON (%s)",
             type(report).__name__,
         )
-        raise RequestError(
-            503, "comparison_unavailable", "The comparison did not finish."
-        )
+        raise _comparison_unavailable()
     if "error" in report:
         detail = report["error"]
         if (
@@ -104,13 +118,18 @@ def _parse_report(response: bytes) -> LibrarySuggestion:
         ):
             raise RequestError(detail[0], detail[1], detail[2])
         logging.warning("Library comparison worker returned malformed error payload")
-        raise RequestError(
-            503, "comparison_unavailable", "The comparison did not finish."
-        )
+        raise _comparison_unavailable()
     if (
         set(report) != _SUGGESTION_KEYS
+        or not isinstance(report["status"], str)
         or report["status"] not in _VALID_STATUSES
-        or (report["reason"] is not None and report["reason"] not in _VALID_REASONS)
+        or (
+            report["reason"] is not None
+            and (
+                not isinstance(report["reason"], str)
+                or report["reason"] not in _VALID_REASONS
+            )
+        )
         or type(report["compared"]) is not int
         or report["compared"] < 0
         or type(report["incomplete"]) is not bool
@@ -121,10 +140,19 @@ def _parse_report(response: bytes) -> LibrarySuggestion:
             "Library comparison worker returned an invalid suggestion report (keys=%s)",
             sorted(report),
         )
-        raise RequestError(
-            503, "comparison_unavailable", "The comparison did not finish."
-        )
+        raise _comparison_unavailable()
     return cast("LibrarySuggestion", report)
+
+
+def _parse_report(response: bytes) -> LibrarySuggestion:
+    try:
+        return _validate_report(response)
+    except (TypeError, ValueError, OverflowError, RecursionError) as error:
+        logging.warning(
+            "Library comparison worker returned an invalid suggestion report: %s",
+            error,
+        )
+        raise _comparison_unavailable() from None
 
 
 @dataclass
