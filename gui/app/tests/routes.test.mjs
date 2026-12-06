@@ -2864,6 +2864,65 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
   assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
 });
 
+test("#2187: bundle replacement drains and commits an admitted save paused inside its state-file read", async (t) => {
+  const { baseURL, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
+  const bundleA = path.join(tempRoot, "bundle-a");
+  await mkdir(bundleA, { recursive: true });
+  context.bundleRoot = bundleA;
+
+  assert.equal((await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { fieldValues: { sample: "before-read-pause" } } },
+  })).status, 200);
+
+  const originalRead = bundleStateIO.readFile;
+  const readStarted = Promise.withResolvers();
+  const releaseRead = Promise.withResolvers();
+  let pausedOnce = false;
+  t.mock.method(bundleStateIO, "readFile", async (filePath, encoding) => {
+    if (!pausedOnce && String(filePath).endsWith("state.json")) {
+      pausedOnce = true;
+      readStarted.resolve();
+      await releaseRead.promise;
+    }
+    return originalRead(filePath, encoding);
+  });
+
+  // Start a save that acquires the lock, registers as admitted, and pauses inside loadBundleStateFile().
+  const pausedSave = apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { fieldValues: { sample: "paused-in-read" } } },
+  });
+  await readStarted.promise;
+
+  // Start bundle replacement while the admitted save is still reading state.json.
+  let switchSettled = false;
+  const switching = replaceBundleContext(
+    context,
+    async () => bundleA,
+    (root) => { context.bundleRoot = root; },
+  ).then(() => {
+    switchSettled = true;
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(context.setupContextChanging, true);
+  assert.equal(switchSettled, false, "bundle replacement waits for an admitted save paused in its state-file read");
+
+  // New saves arriving during setupContextChanging are rejected at admission.
+  const rejected = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { fieldValues: { sample: "new-during-switch" } } },
+  });
+  assert.equal(rejected.status, 412);
+  assert.equal((await rejected.json()).code, "stale_bundle_generation");
+
+  // Resuming the paused read must let the already-admitted save commit (HTTP 200) before replacement finishes.
+  releaseRead.resolve();
+  assert.equal((await pausedSave).status, 200);
+  await switching;
+  assert.equal(context.setupContextChanging, false);
+  assert.equal(context.bundleGeneration, 1);
+  assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "paused-in-read" });
+});
+
 test("#2187: /api/next/settings and /api/manifest reject with 409 if the bundle switches during async reads", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";

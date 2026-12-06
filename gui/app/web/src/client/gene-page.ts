@@ -26,7 +26,8 @@ export function closeGenePage() {
 
 /** The gene page covers #app like the viewer; its data comes from `wgsextract info gene` on this computer. */
 export function openGenePage(opener: HTMLElement) {
-    if (pane || !isBundleTokenCurrent(captureBundleToken())) return;
+    const bundle = captureBundleToken();
+    if (pane || !isBundleTokenCurrent(bundle)) return;
     const app = document.querySelector<HTMLElement>("#app");
     if (!app) return;
     const strings = state.labels.geneStrings ?? {};
@@ -96,7 +97,11 @@ export function openGenePage(opener: HTMLElement) {
         const controller = new AbortController();
         request = controller;
         try {
-            return await api<GenePageResult>("/api/gene/open", { body, signal: controller.signal });
+            return await api<GenePageResult>("/api/gene/open", {
+                bundleGeneration: bundle.bundleGeneration,
+                body,
+                signal: controller.signal,
+            });
         } catch {
             if (!controller.signal.aborted) problem({ problem: "unavailable" });
             return undefined;
@@ -120,6 +125,7 @@ export function openGenePage(opener: HTMLElement) {
         render();
     };
     const prerequisites = createGenePrerequisitesController({
+        bundle,
         onChecking: (checking) => {
             checkingPrerequisites = checking;
             renderPrerequisites();
@@ -215,7 +221,10 @@ export function openGenePage(opener: HTMLElement) {
                 note.innerHTML = `${escapeHTML(text("exported", { rows: result.exportRows ?? 0, file: result.exportPath }))} <button type="button" class="secondary-button" data-gene-reveal="${escapeAttribute(result.exportPath)}">${escapeHTML(text("reveal"))}</button>`;
             });
         } else if (target.dataset.geneReveal) {
-            void api("/api/result/open", { body: { path: target.dataset.geneReveal, reveal: true } }).catch(() => problem({ problem: "unavailable" }));
+            void api("/api/result/open", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: { path: target.dataset.geneReveal, reveal: true },
+            }).catch(() => problem({ problem: "unavailable" }));
         }
     });
     document.body.append(container);

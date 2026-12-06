@@ -1,3 +1,4 @@
+import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
@@ -86,6 +87,26 @@ async function post(path: string, body: object, signal?: AbortSignal, revision?:
 
 export async function desktop<T>(path: string, body: object = {}, signal?: AbortSignal, revision?: string): Promise<T> {
   return (await post(path, body, signal, revision)).json() as Promise<T>;
+}
+
+export async function saveDesktopState<T = void>(
+  state: Record<string, unknown>,
+  bundleGeneration?: number,
+  signal?: AbortSignal
+): Promise<T> {
+  let generation = bundleGeneration;
+  if (generation === undefined) {
+    try {
+      const response = await desktopFetch("/api/manifest", { signal });
+      if (response.ok) {
+        const manifest = await desktopJson<{ bundleGeneration?: unknown }>(response);
+        if (typeof manifest.bundleGeneration === "number") generation = manifest.bundleGeneration;
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+    }
+  }
+  return desktop<T>("state/save", { bundleGeneration: generation ?? 0, state }, signal);
 }
 
 let uiWrite = Promise.resolve();

@@ -1,4 +1,4 @@
-import { saveBundleState } from "../bundle-state.js";
+import { saveBundleState, type BundleStateWriteStage } from "../bundle-state.js";
 import { loadConfig, saveConfig } from "../config-store.js";
 import { HttpError } from "../errors.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
@@ -27,22 +27,22 @@ export function settingsRoutes(context: RequestHandlerContext): PostRoutes {
         }),
         "/api/state/save": jsonRoute(context, async (body) => {
             const requestedGeneration = requiredNonNegativeInteger(body, "bundleGeneration");
-            const assertCurrentBundle = (lockedRoot?: string) => {
+            const assertCurrentBundle = (stage: BundleStateWriteStage = "admit", lockedRoot?: string) => {
                 if (
-                    context.setupContextChanging ||
+                    (stage === "admit" && context.setupContextChanging) ||
                     requestedGeneration !== (context.bundleGeneration ?? 0) ||
                     (lockedRoot !== undefined && lockedRoot !== context.bundleRoot)
                 ) {
                     throw new HttpError(412, "bundleStateStale", "stale_bundle_generation");
                 }
             };
-            assertCurrentBundle();
+            assertCurrentBundle("admit");
             const { bundleRoot, manifest } = context;
             const patch = parseBundleStatePatch(body.state);
             for (const [controlID, requestedPath] of Object.entries(patch.configFilePaths ?? {})) {
                 configPath(findConfigEditorControl(manifest, controlID), requestedPath, bundleRoot);
             }
-            return saveBundleState(patch, bundleRoot, () => assertCurrentBundle(bundleRoot));
+            return saveBundleState(patch, bundleRoot, (stage) => assertCurrentBundle(stage, bundleRoot));
         }),
     };
 }

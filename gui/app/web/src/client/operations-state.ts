@@ -1,4 +1,6 @@
-import { api, ApiResponseError, setBundleGenerationProvider } from "./api.js";
+import { api, ApiResponseError } from "./api.js";
+import { desktopText } from "./desktop-text.js";
+import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 
 export const STALE_BUNDLE_GENERATION_STATUS = 412;
@@ -34,9 +36,7 @@ function createSaveContext(): SaveContext {
 let activeSaveContext = createSaveContext();
 let activeSwitchGate: Promise<void> | null = null;
 let bundleSwitching = false;
-let suppressSaves = false;
-
-setBundleGenerationProvider(() => state.bundleGeneration);
+let previousAppInert: boolean | null = null;
 
 /** True from bundle switch commit until the replacement manifest is installed and rendered. */
 export function isBundleSwitching(): boolean {
@@ -47,11 +47,18 @@ function setBundleSwitchingUI(busy: boolean) {
     if (typeof document === "undefined") {
         return;
     }
+    const status = document.querySelector<HTMLElement>("#bundle-switch-status");
+    if (status) {
+        status.textContent = busy ? desktopText("desktop.loadingBundle") : "";
+    }
     const app = document.querySelector<HTMLElement>("#app");
     if (!app) {
         return;
     }
     if (busy) {
+        if (app.dataset.bundleSwitching !== "true") {
+            previousAppInert = app.inert;
+        }
         app.inert = true;
         app.setAttribute("aria-busy", "true");
         app.dataset.bundleSwitching = "true";
@@ -59,7 +66,8 @@ function setBundleSwitchingUI(busy: boolean) {
         return;
     }
     if (app.dataset.bundleSwitching === "true") {
-        app.inert = false;
+        app.inert = previousAppInert ?? false;
+        previousAppInert = null;
         app.removeAttribute("aria-busy");
         delete app.dataset.bundleSwitching;
         if (app.dataset.state === "switching") {
@@ -87,7 +95,7 @@ export function completeBundleInstall() {
         activeSaveContext = createSaveContext();
     }
     bundleSwitching = false;
-    suppressSaves = false;
+    state.bundleStateStale = false;
 }
 
 /** Captures the active bundle instance before async work so stale continuations can be discarded after a switch. */
@@ -137,8 +145,9 @@ export type BundleSwitchGuard = {
 
 /**
  * Coordinates state saves and bundle-bound operations across a bundle switch:
- * - While `/api/bundle/load` is in flight, queued saves pause instead of dropping so a failed load keeps pending edits,
- *   and `#app` is marked inert and `aria-busy="true"` so old controls cannot be interacted with.
+ * - While `/api/bundle/load` is in flight, `#app` is marked inert and `aria-busy="true"` (with an outside live
+ *   status region) so old controls cannot be interacted with, while pre-switch queued saves continue sending to
+ *   bundle A and replay via the 412 wait-and-replay loop if the server is already in `setupContextChanging`.
  * - On `commit()`, the old bundle's save context is invalidated and replaced with an invalidated switching context
  *   (`bundleSwitching = true`) so `waitForSectionSaves()` never deadlocks behind held old saves, queued old-bundle
  *   saves drop silently, and any newly captured token during switching is never current.
@@ -171,7 +180,8 @@ export function beginBundleSwitch(): BundleSwitchGuard {
             activeSaveContext = createSaveContext();
             activeSaveContext.invalidated = true;
             bundleSwitching = true;
-            suppressSaves = true;
+            // Old-bundle overlays are closed after commit, so finishing must not restore their inert lock.
+            previousAppInert = false;
             setBundleSwitchingUI(true);
             releaseGate();
         },
@@ -184,7 +194,6 @@ export function beginBundleSwitch(): BundleSwitchGuard {
                 if (bundleSwitching) {
                     bundleSwitching = false;
                     if (bootstrapSucceeded) {
-                        suppressSaves = false;
                         activeSaveContext = createSaveContext();
                     }
                     clearBundleSwitchingUI();
@@ -222,7 +231,6 @@ async function waitForSwitchGate() {
 async function sendStatePatch(bundleToken: BundleToken, patch: Record<string, unknown>) {
     const { saveContext, bundleGeneration } = bundleToken;
     for (;;) {
-        await waitForSwitchGate();
         if (!isBundleTokenCurrent(bundleToken)) {
             return;
         }
@@ -254,13 +262,20 @@ async function sendStatePatch(bundleToken: BundleToken, patch: Record<string, un
             if (!saveContext.invalidated && saveContext.failedSwitches > failedSwitchesBefore && isBundleTokenCurrent(bundleToken)) {
                 continue;
             }
+            if (!isBundleTokenCurrent(bundleToken)) {
+                return;
+            }
+            if (!state.bundleStateStale) {
+                state.bundleStateStale = true;
+                scheduleRender();
+            }
             return;
         }
     }
 }
 
 export async function saveStatePatch(patch: Record<string, unknown>, bundleToken: BundleToken = captureBundleToken()) {
-    if (suppressSaves || !isBundleTokenCurrent(bundleToken)) {
+    if (!isBundleTokenCurrent(bundleToken)) {
         return;
     }
     await sendStatePatch(bundleToken, patch);
@@ -281,7 +296,7 @@ export async function persistBundleState(
     options: PersistBundleStateOptions = {},
     bundleToken: BundleToken = captureBundleToken(),
 ) {
-    if (suppressSaves || !isBundleTokenCurrent(bundleToken)) {
+    if (!isBundleTokenCurrent(bundleToken)) {
         return;
     }
     const fieldValues = { ...state.fieldValues };
@@ -315,7 +330,7 @@ export async function persistSectionExpansion(
     sectionExpansion: Record<string, boolean>,
     bundleToken: BundleToken = captureBundleToken(),
 ) {
-    if (suppressSaves || !isBundleTokenCurrent(bundleToken)) {
+    if (!isBundleTokenCurrent(bundleToken)) {
         return;
     }
     Object.assign(state.sectionExpansion, sectionExpansion);

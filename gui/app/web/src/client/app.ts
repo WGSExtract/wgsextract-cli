@@ -8,7 +8,7 @@ import { holdRendersDuringPresses, scheduleRender, setRender } from "./rerender.
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
-import { clearBundleSwitchingUI, completeBundleInstall, isBundleSwitching, waitForSectionSaves } from "./operations-state.js";
+import { clearBundleSwitchingUI, completeBundleInstall, isBundleSwitching, syncBundleSwitchingUI, waitForSectionSaves } from "./operations-state.js";
 import { runAction } from "./operations-actions.js";
 import { beginActionPrecheckRender, clearActionPrecheckCache, clearStorageSummaryCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
@@ -252,6 +252,7 @@ function render() {
         : ""}
     <div class="detail-shell">
       ${showBundleLoader ? renderBundleActionBar() : ""}
+      ${renderBundleStateStaleBanner()}
       ${renderSetupGlobalStatusBar()}
       <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage
           ? networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : renderPagePreview(activePage)
@@ -278,10 +279,21 @@ function render() {
     bindSetupPromptFocus(app, focus);
     revealPathInputEnds(app);
     syncNetworkSettingsControls(app);
-    clearBundleSwitchingUI();
     app.dataset.state = "ready";
+    syncBundleSwitchingUI();
     window.dispatchEvent(new Event("wgsextract-gui-rendered"));
     bindEventsAfterFirstPaint(serial);
+}
+function renderBundleStateStaleBanner() {
+    if (!state.bundleStateStale) {
+        return "";
+    }
+    return `
+      <div class="bundle-stale-banner" role="alert" data-bundle-stale-banner>
+        <span class="setup-global-icon" aria-hidden="true">⚠</span>
+        <span>${escapeHTML(errorMessage("bundleStateStale"))}</span>
+      </div>
+    `;
 }
 function renderBundleActionBar() {
     return `

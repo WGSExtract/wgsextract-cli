@@ -63,7 +63,7 @@
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
-  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, saveDesktopState, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { settingsText } from "./settings/strings.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
@@ -402,10 +402,10 @@
       /* In-memory only. */
     }
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
-    if (!demo) {
-      const body = { bundleGeneration: desktopSettings?.bundleGeneration ?? 0, state: { colorTheme: next } };
-      themeWrite = themeWrite.then(() => desktop<void>("state/save", body, scope.signal)).catch(() => {});
-    }
+    if (demo) return;
+    themeWrite = themeWrite
+      .then(() => saveDesktopState({ colorTheme: next }, desktopSettings?.bundleGeneration, scope.signal))
+      .catch(() => {});
   }
 
   $effect(() => {

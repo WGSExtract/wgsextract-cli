@@ -3,6 +3,7 @@ import type { LibraryViewerResult, RsidLookupResult } from "./genome-viewer-libr
 import { api } from "./api.js";
 import { isViewerBuild } from "../../../shared/viewer-rows.js";
 import type { RemoteViewerResult } from "./genome-viewer-remote.js";
+import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 
 let pane: HTMLElement | undefined;
 let closeOpenViewer: ((restoreFocus?: boolean) => void) | undefined;
@@ -17,7 +18,8 @@ export function closeGenomeViewer() {
  */
 export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLElement, inputPath = "", locus = "", options: { build?: string; host?: HTMLElement; backLabel?: string } = {}) {
     const { build = "", host, backLabel } = options;
-    if (pane) {
+    const bundle = captureBundleToken();
+    if (pane || !isBundleTokenCurrent(bundle)) {
         return;
     }
     const app = host ?? document.querySelector<HTMLElement>("#app");
@@ -90,6 +92,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
             const controller = new AbortController();
             pending.set(event.data.requestID, controller);
             void api<RemoteViewerResult>(`/api/viewer/remote/${event.data.action}`, {
+                bundleGeneration: bundle.bundleGeneration,
                 body: { ...event.data.body, requestID: event.data.requestID }, signal: controller.signal,
             })
                 .catch((): RemoteViewerResult => ({ problem: "remoteUnavailable" }))
@@ -108,10 +111,13 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
             && typeof event.data.requestID === "string" && typeof event.data.path === "string" && typeof event.data.locus === "string") {
             const generation = ++selection;
             cancelPending();
-            void api<LibraryViewerResult>("/api/viewer/open", { body: {
-                path: event.data.path, locus: event.data.locus, tracks: event.data.tracks ?? [],
-                ...(isViewerBuild(event.data.build) ? { build: event.data.build } : {}),
-            } })
+            void api<LibraryViewerResult>("/api/viewer/open", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: {
+                    path: event.data.path, locus: event.data.locus, tracks: event.data.tracks ?? [],
+                    ...(isViewerBuild(event.data.build) ? { build: event.data.build } : {}),
+                },
+            })
                 .catch((): LibraryViewerResult => ({ problem: "libraryUnavailable" }))
                 .then((result) => {
                     if ("id" in result) {
@@ -137,7 +143,10 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
                 send({ problem: "rsidSearchUnavailable" });
                 return;
             }
-            void api<RsidLookupResult>("/api/viewer/rsid", { body: { id: event.data.id, rsid: event.data.rsid } })
+            void api<RsidLookupResult>("/api/viewer/rsid", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: { id: event.data.id, rsid: event.data.rsid },
+            })
                 .catch((): RsidLookupResult => ({ problem: "rsidIndexInvalid" }))
                 .then(send);
         }

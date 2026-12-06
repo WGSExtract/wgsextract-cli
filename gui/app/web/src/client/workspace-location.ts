@@ -172,7 +172,7 @@ async function moveWorkspace() {
             else if (event.type === "complete" && event.remainingSource) {
                 move.remainingSource = event.remainingSource;
             }
-        }, { label: "Workspace move", useReservedConnection: true });
+        }, { label: "Workspace move", useReservedConnection: true, bundleGeneration: bundle.bundleGeneration });
         if (!isBundleTokenCurrent(bundle)) {
             return;
         }

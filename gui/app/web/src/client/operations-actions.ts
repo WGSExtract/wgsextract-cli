@@ -205,6 +205,7 @@ export async function streamCommand(
             {
                 signal: controller.signal,
                 label: "Action stream",
+                bundleGeneration: bundle.bundleGeneration,
                 onRequest: () => {
                     if (!isBundleTokenCurrent(bundle)) return;
                     if (actionRun) delete runControl.stop;

@@ -116,6 +116,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             {
                 signal,
                 label: "Setup stream",
+                bundleGeneration: bundleToken.bundleGeneration,
                 onRequest: () => {
                     if (!isBundleTokenCurrent(bundleToken)) return;
                     const tab = entry();

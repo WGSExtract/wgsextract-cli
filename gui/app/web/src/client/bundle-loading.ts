@@ -95,6 +95,7 @@ function resetBundleClientState() {
         }
     }
     state.activePageID = "";
+    state.bundleStateStale = false;
     state.autoExpandedSections.clear();
     state.toggledSections.clear();
     state.libraryFilters.clear();

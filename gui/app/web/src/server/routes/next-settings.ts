@@ -199,7 +199,6 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 }, storageTable);
             }
             const config = await loadConfigAtPath(nextControl, target, storageTable);
-            captured.assertCurrent();
             return { values: desktopValues(config.values, workspaceRoots(captured.bundleRoot)) };
         })),
         "/api/next/settings/allowed-roots": withSettingsReady(jsonRoute(context, async (body) => {
@@ -208,7 +207,6 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             if (!server || !usesWorkspaceConfig(path, captured.bundleRoot)) throw new HttpError(409, "allowedRootsUnavailable");
             const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, check);
             if (changed) rootsNeedingRestart.add(server);
-            captured.assertCurrent();
             return folderPermissions(roots, server, captured.bundleRoot);
         })),
         "/api/next/tools": jsonRoute(context, async (body) => {

@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { desktop } from "../settings/api.ts";
+import { saveDesktopState } from "../settings/api.ts";
 import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 import { rememberStep, type ObservedStep } from "./details.ts";
 
@@ -44,7 +44,7 @@ export function createJobsStore(api: JobsApi) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let tracking = false;
   let revision = 0;
-  let bundleGeneration = 0;
+  let bundleGeneration: number | undefined;
 
   function recordStep(id: string, progress: ProgressUpdate | undefined, observedAt: number) {
     const history = steps.get(id) ?? [];
@@ -212,9 +212,9 @@ export function createJobsStore(api: JobsApi) {
     },
     async dismiss(id: string, demo: boolean) {
       if (!demo) {
-        const state = await desktop<{ dismissedJobIDs?: string[] }>(
-          "state/save",
-          { bundleGeneration, state: { dismissJobID: id } },
+        const state = await saveDesktopState<{ dismissedJobIDs?: string[] }>(
+          { dismissJobID: id },
+          bundleGeneration,
           scope.signal
         );
         if (!state?.dismissedJobIDs?.includes(id)) throw new Error("Missing dismissal receipt");

@@ -1,7 +1,7 @@
 import { onMount } from "svelte";
 import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { isLocale, setLocale, systemLocale, type Locale } from "../locale.ts";
-import { desktop } from "./api.ts";
+import { saveDesktopState } from "./api.ts";
 
 type LanguageChoice = Locale | null;
 type ManifestLanguage = {
@@ -25,7 +25,7 @@ export function changeLanguage(choice: LanguageChoice) {
 export function useLanguage(installed: boolean, refreshSharedLabels: () => void) {
   onMount(() => {
     const controller = new AbortController();
-    let bundleGeneration = 0;
+    let bundleGeneration: number | undefined;
     const system = () => systemLocale(navigator.languages);
     applyLocale(system());
 
@@ -59,7 +59,7 @@ export function useLanguage(installed: boolean, refreshSharedLabels: () => void)
       language.failed = false;
       try {
         if (installed) {
-          await desktop("state/save", { bundleGeneration, state: { localizationCode: choice } }, controller.signal);
+          await saveDesktopState({ localizationCode: choice }, bundleGeneration, controller.signal);
         }
         if (controller.signal.aborted) return;
         language.choice = choice;

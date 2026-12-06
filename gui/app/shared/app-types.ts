@@ -334,6 +334,7 @@ export interface WebUIState {
     loadingStorageSummary: boolean;
     setupRevision: number;
     bundleGeneration: number;
+    bundleStateStale: boolean;
     workspaceLocationDraft: string | null;
     /** A move of the users workspace (`folder` null for its default location) or, with `setting`, of one setting's folder. */
     workspaceMove: { folder: string | null; setting?: { controlID: string; key: string; from: string } | undefined; running: boolean; percent: number; remainingSource?: string } | null;

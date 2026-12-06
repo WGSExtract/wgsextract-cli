@@ -165,7 +165,9 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
         bindDiagnosticDocLinks(doc);
     });
     // Everything behind the card, the app and an open genome viewer alike, is inert until it closes.
-    const behind = [...document.body.children].filter((node): node is HTMLElement => node instanceof HTMLElement && !node.inert);
+    const behind = [...document.body.children].filter(
+        (node): node is HTMLElement => node instanceof HTMLElement && !node.inert && node.id !== "bundle-switch-status",
+    );
     const finish = () => {
         backdrop.remove();
         document.removeEventListener("keydown", onKey, true);

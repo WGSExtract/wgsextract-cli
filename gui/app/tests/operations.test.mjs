@@ -181,7 +181,7 @@ test("#2187: overlapping state saves commit in order without blocking section to
   assert.equal(persisted.selectedPageID, "home");
 });
 
-test("#2187: switching bundles while a state save is held drops queued saves and stale responses without deadlocking or patching the new bundle", async (t) => {
+test("#2187: pre-switch queued save lands in bundle A while held post-commit saves drop without deadlocking or patching bundle B", async (t) => {
   resetState();
   state.networkSettings = { ...state.networkSettings, consent: "accepted" };
   state.bundleRootPath = "/bundle-a";
@@ -195,14 +195,17 @@ test("#2187: switching bundles while a state save is held drops queued saves and
   const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
   const firstSave = Promise.withResolvers();
   const releaseFirstSave = Promise.withResolvers();
+  const secondSaveDone = Promise.withResolvers();
+  const sectionSaveStarted = Promise.withResolvers();
+  const releaseSectionSave = Promise.withResolvers();
+  const loadStarted = Promise.withResolvers();
+  const releaseLoad = Promise.withResolvers();
   let serverBundle = "/bundle-a";
   let serverGeneration = 0;
   const savedByBundle = { "/bundle-a": {}, "/bundle-b": {} };
   const acceptedGenerations = [];
   let staleRejections = 0;
 
-  let transitionSave;
-  let transitionSectionSave;
   let bootstrapSave;
 
   t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -211,17 +214,20 @@ test("#2187: switching bundles while a state save is held drops queued saves and
       return Response.json({ path: "/bundle-b" });
     }
     if (url === "/api/bundle/load") {
+      loadStarted.resolve();
+      await releaseLoad.promise;
       serverBundle = body.path;
       serverGeneration += 1;
-      // Simulate old-UI clicks firing while /api/bundle/load is in flight.
-      transitionSave = persistBundleState();
-      transitionSectionSave = persistSectionExpansion({ "settings/options": true });
       return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
     }
     assert.equal(url, "/api/state/save");
     if (body.state.fieldValues?.sample === "old-1") {
       firstSave.resolve();
       await releaseFirstSave.promise;
+    }
+    if (body.state.sectionExpansion?.["settings/options"] === true) {
+      sectionSaveStarted.resolve();
+      await releaseSectionSave.promise;
     }
     // Enforce server-side bundle generation check before applying patch to the current serverBundle.
     if (body.bundleGeneration !== serverGeneration) {
@@ -230,16 +236,20 @@ test("#2187: switching bundles while a state save is held drops queued saves and
     }
     acceptedGenerations.push(body.bundleGeneration);
     Object.assign(savedByBundle[serverBundle], body.state);
+    if (body.state.fieldValues?.sample === "old-2") {
+      secondSaveDone.resolve();
+    }
     return Response.json(savedByBundle[serverBundle]);
   });
 
   const heldSave = persistBundleState();
-  await firstSave.promise;
+  const heldSectionSave = persistSectionExpansion({ "settings/options": true });
+  await Promise.all([firstSave.promise, sectionSaveStarted.promise]);
   state.activePageID = "home";
   state.fieldValues = { sample: "old-2" };
   const queuedOldSave = persistBundleState();
 
-  await loadBundleFromPicker(async () => {
+  const loadPromise = loadBundleFromPicker(async () => {
     state.bundleRootPath = "/bundle-b";
     state.sourceRootPath = "/bundle-b";
     state.bundleGeneration = serverGeneration;
@@ -250,20 +260,32 @@ test("#2187: switching bundles while a state save is held drops queued saves and
     bootstrapSave = persistBundleState();
   });
 
-  // Saves on the replacement bundle proceed immediately even while the old bundle's save is still held.
+  // While /api/bundle/load is still preparing bundle B, finishing old-1 lets queued old-2 land in bundle A.
+  await loadStarted.promise;
+  releaseFirstSave.resolve();
+  await Promise.all([heldSave, queuedOldSave, secondSaveDone.promise]);
+
+  // Now commit the switch to bundle B while heldSectionSave is still in flight across commit.
+  releaseLoad.resolve();
+  await loadPromise;
+
+  // Saves on the replacement bundle proceed immediately even while the old bundle's section save is still held.
   state.fieldValues = { sample: "new-edited" };
   await persistBundleState();
 
   // Releasing the old bundle's held request after the switch must not throw or patch the new bundle.
-  releaseFirstSave.resolve();
-  await Promise.all([heldSave, queuedOldSave, transitionSave, transitionSectionSave, bootstrapSave]);
+  releaseSectionSave.resolve();
+  await Promise.all([heldSectionSave, bootstrapSave]);
 
   assert.equal(staleRejections, 1);
-  assert.deepEqual(acceptedGenerations, [1]);
+  assert.deepEqual(acceptedGenerations, [0, 0, 1]);
+  assert.deepEqual(savedByBundle["/bundle-a"].fieldValues, { sample: "old-2" });
+  assert.equal(savedByBundle["/bundle-a"].selectedPageID, "home");
   assert.deepEqual(savedByBundle["/bundle-b"].fieldValues, { sample: "new-edited" });
   assert.equal(savedByBundle["/bundle-b"].selectedPageID, "overview");
   assert.equal(savedByBundle["/bundle-b"].uiMode, "basic");
   assert.equal(savedByBundle["/bundle-b"].sectionExpansion, undefined);
+  assert.equal(state.bundleStateStale, false, "local switch commit 412 does not mark external stale banner");
 });
 
 for (const releaseTiming of ["after-load-fails", "during-load"]) {
@@ -331,8 +353,8 @@ for (const releaseTiming of ["after-load-fails", "during-load"]) {
     if (releaseTiming === "during-load") {
       releaseFirstSave.resolve();
       await heldSave;
-      await new Promise(setImmediate);
-      assert.equal(sentDuringLoad, false, "queued saves wait while /api/bundle/load is still in flight");
+      await queuedSave;
+      assert.equal(sentDuringLoad, true, "queued pre-switch saves continue sending to bundle A while /api/bundle/load prepares");
       releaseLoad.resolve();
       await loadAttempt;
     } else {
@@ -421,6 +443,7 @@ test("#2187: failed manifest reload after bundle load keeps old generation so st
   assert.deepEqual(sentGenerations, [0]);
   assert.equal(staleRejections, 1);
   assert.deepEqual(savedByBundle["/bundle-b"], {});
+  assert.equal(state.bundleStateStale, true, "unexpected 412 with no local switch flags the stale bundle notice");
 });
 
 for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "commit"]) {
@@ -1108,6 +1131,126 @@ test("#2187: failed manifest load after commit keeps bundle context invalidated 
     return true;
   });
   assert.equal(isBundleTokenCurrent(captureBundleToken()), true, "recovery bundle load restores a valid bundle context");
+});
+
+test("#2187: external generation change flags stale bundle notice and maps bundleStateStale across all 4 locales", async (t) => {
+  resetState();
+  state.bundleRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.fieldValues = { sample: "tab-a" };
+
+  const { persistBundleState, completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  const { setRender } = await import("../dist/web/src/client/rerender.js");
+  const { errorMessage } = await import("../dist/web/src/client/model.js");
+  const { localizationLabels, parseTomlStrings } = await import("../dist/shared/localization.js");
+
+  let renders = 0;
+  setRender(() => { renders += 1; });
+  t.after(() => setRender(() => {}));
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "/api/state/save");
+    return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+  });
+
+  await persistBundleState();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(state.bundleStateStale, true);
+  assert.equal(renders, 1);
+
+  // Subsequent 412s do not spam redundant re-renders.
+  await persistBundleState();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(renders, 1);
+
+  // Verify bundleStateStale is localized in all 4 shipped locales.
+  for (const locale of ["en", "de", "fr", "pt-BR"]) {
+    const raw = await readFile(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8");
+    const labels = localizationLabels(parseTomlStrings(raw));
+    state.labels = labels;
+    const translated = errorMessage("bundleStateStale");
+    assert.notEqual(translated, "bundleStateStale", `${locale} must translate bundleStateStale`);
+    assert.ok(translated.length > 10, `${locale} bundleStateStale must be a user-facing message`);
+  }
+
+  completeBundleInstall();
+  assert.equal(state.bundleStateStale, false);
+});
+
+test("#2187: switching UI updates outside status region and preserves pre-existing overlay inert on pre-commit failure", async (t) => {
+  resetState();
+  const appAttrs = new Map();
+  const appEl = {
+    inert: true,
+    dataset: { state: "ready" },
+    setAttribute(name, value) { appAttrs.set(name, String(value)); },
+    getAttribute(name) { return appAttrs.get(name) ?? null; },
+    removeAttribute(name) { appAttrs.delete(name); },
+  };
+  const statusEl = { textContent: "" };
+  const previousQuerySelector = globalThis.document.querySelector;
+  globalThis.document.querySelector = (selector) => {
+    if (selector === "#app") return appEl;
+    if (selector === "#bundle-switch-status") return statusEl;
+    return null;
+  };
+  t.after(() => { globalThis.document.querySelector = previousQuerySelector; });
+
+  const { beginBundleSwitch } = await import("../dist/web/src/client/operations-state.js");
+
+  // Pre-commit failure while an overlay already holds #app inert: inert must stay true after finish().
+  const failedGuard = beginBundleSwitch();
+  assert.equal(appEl.inert, true);
+  assert.equal(appEl.dataset.bundleSwitching, "true");
+  assert.match(statusEl.textContent, /Loading bundle/);
+  failedGuard.finish(false);
+  assert.equal(appEl.inert, true, "pre-existing overlay inert must be restored on pre-commit failure");
+  assert.equal(appEl.dataset.bundleSwitching, undefined);
+  assert.equal(statusEl.textContent, "");
+
+  // Post-commit switch closes old-bundle overlays, so finish(true) clears inert even if an overlay was open before.
+  const committedGuard = beginBundleSwitch();
+  assert.match(statusEl.textContent, /Loading bundle/);
+  committedGuard.commit();
+  committedGuard.finish(true);
+  assert.equal(appEl.inert, false, "post-commit finish must not restore a closed overlay's inert");
+  assert.equal(statusEl.textContent, "");
+});
+
+test("#2187: apiStream sends x-wgse-bundle-generation from captured token, not live state", async (t) => {
+  resetState();
+  state.bundleGeneration = 0;
+
+  const { apiStream } = await import("../dist/web/src/client/api.js");
+  const { captureBundleToken } = await import("../dist/web/src/client/operations-state.js");
+
+  const captured = captureBundleToken();
+  // Advance live state before issuing the request; captured token still pins generation 0.
+  state.bundleGeneration = 3;
+
+  const seenHeaders = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    seenHeaders.push(init?.headers ?? {});
+    const encoder = new TextEncoder();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`${JSON.stringify({ type: "complete", result: { exitCode: 0 } })}\n`));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "application/x-ndjson" } });
+  });
+
+  await apiStream("/api/run/stream", { action: {} }, () => {}, {
+    label: "Test stream",
+    bundleGeneration: captured.bundleGeneration,
+  });
+  await apiStream("/api/run/stream", { action: {} }, () => {}, {
+    label: "Exempt stream",
+  });
+
+  assert.equal(seenHeaders[0]["x-wgse-bundle-generation"], "0");
+  assert.equal(seenHeaders[1]["x-wgse-bundle-generation"], undefined);
 });
 
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {

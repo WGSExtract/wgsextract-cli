@@ -79,6 +79,7 @@ const admittedStateWritesByRoot = new Map<string, Set<Promise<void>>>();
 const maxDismissedJobs = 512;
 
 export const bundleStateIO = {
+    readFile,
     writeFileAtomically,
 };
 
@@ -173,7 +174,7 @@ export async function loadBundleState(bundleRoot: string): Promise<BundleState> 
 async function loadBundleStateFile(statePath: string, bundleRoot: string): Promise<BundleState> {
     let text: string;
     try {
-        text = await readFile(statePath, "utf8");
+        text = await bundleStateIO.readFile(statePath, "utf8");
     }
     catch (error) {
         if (errnoCode(error) === "ENOENT") {
@@ -253,13 +254,19 @@ export async function seedBundleState(source: string, bundleRoot: string): Promi
     }
 }
 
-export async function saveBundleState(partialState: BundleStateUpdate, bundleRoot: string, beforeWrite?: () => void): Promise<BundleState> {
+export type BundleStateWriteStage = "admit" | "commit";
+
+export async function saveBundleState(
+    partialState: BundleStateUpdate,
+    bundleRoot: string,
+    beforeWrite?: (stage: BundleStateWriteStage) => void,
+): Promise<BundleState> {
     const saveOperation = saveBundleStateQueue.then(async () => {
-        beforeWrite?.();
+        beforeWrite?.("admit");
         let releaseAdmittedWrite: (() => void) | undefined;
         try {
             return await withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
-                beforeWrite?.();
+                beforeWrite?.("admit");
                 // Register synchronously after validation so any bundle replacement started after this point drains us.
                 releaseAdmittedWrite = trackAdmittedStateWrite(bundleRoot);
                 const current = await loadBundleStateFile(target, bundleRoot);
@@ -285,7 +292,7 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
                     webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
                     uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
                 };
-                beforeWrite?.();
+                beforeWrite?.("commit");
                 await bundleStateIO.writeFileAtomically(target, `${JSON.stringify(next, null, 2)}\n`);
                 return next;
             });
