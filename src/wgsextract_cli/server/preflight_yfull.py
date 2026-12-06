@@ -7,10 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.commands._extract_yfull import (
-    plan_yfull_realign,
-    resolve_yfull_mappers,
-)
 from wgsextract_cli.core import dependencies
 from wgsextract_cli.core.alignment.read_counts import UNPAIRED_SAMPLE_LIMIT
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
@@ -18,6 +14,10 @@ from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.optional_tools import install_environment
 from wgsextract_cli.core.ref_library.assets import header_sequences, read_fai_lengths
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
+from wgsextract_cli.core.yfull_realign import (
+    plan_yfull_realign,
+    resolve_yfull_mappers,
+)
 
 from .operations import PathGuard
 from .preflight_analysis_data import Asset

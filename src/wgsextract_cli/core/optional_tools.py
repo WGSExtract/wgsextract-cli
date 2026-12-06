@@ -587,8 +587,8 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     raw_input = getattr(args, "input", None)
     if not raw_input:
         return []
-    from wgsextract_cli.commands._extract_yfull import yfull_realign_mappers
     from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.yfull_realign import yfull_realign_mappers
 
     path = Path(os.path.expanduser(os.fspath(raw_input)))
     if not read_scope.may_follow(path) or not path.is_file():

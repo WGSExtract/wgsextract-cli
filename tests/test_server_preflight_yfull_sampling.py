@@ -22,9 +22,15 @@ from tests.test_server_preflight_yfull import (
     _install_t2t_library,
     _tool_hider,
 )
-from wgsextract_cli.commands import _extract_yfull, align
+from wgsextract_cli.commands import align
 from wgsextract_cli.commands._readiness_tools import command_tools
-from wgsextract_cli.core import bwa_mem2, config, dependencies, read_scope
+from wgsextract_cli.core import (
+    bwa_mem2,
+    config,
+    dependencies,
+    read_scope,
+    yfull_realign,
+)
 from wgsextract_cli.core.alignment import read_counts, sequencing
 from wgsextract_cli.core.optional_tools import missing_tools
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
@@ -134,7 +140,7 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
     # Public planner skips CRAM record decoding when reference is None.
     no_pl_header = "\n".join(base_sq)
     assert (
-        _extract_yfull.plan_yfull_realign(
+        yfull_realign.plan_yfull_realign(
             no_pl_cram, no_pl_header, contigs=["chrY"], reference=None, can_sample=True
         ).mapper
         == "bwa"
@@ -145,9 +151,9 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
     hidden.add("pbmm2")
 
     # deps ready / command_tools preserves header-PL decisions without decoding records.
-    assert _extract_yfull.yfull_realign_mapper(ont_cram) == "minimap2"
-    assert _extract_yfull.yfull_realign_mapper(pb_cram) == "minimap2"
-    assert _extract_yfull.yfull_realign_mapper(no_pl_cram) == "bwa"
+    assert yfull_realign.yfull_realign_mapper(ont_cram) == "minimap2"
+    assert yfull_realign.yfull_realign_mapper(pb_cram) == "minimap2"
+    assert yfull_realign.yfull_realign_mapper(no_pl_cram) == "bwa"
     assert "minimap2" in command_tools(
         Namespace(_command="extract y-mt-extract", input=ont_cram, ref=None, t2t=True)
     )
@@ -262,7 +268,7 @@ def test_2188_yfull_deps_ready_resolves_cram_source_ref_from_library(
     )
 
     # Explicit --ref <library> resolves the matching source FASTA, decodes paired reads -> bwa.
-    assert _extract_yfull.yfull_realign_mapper(pb_pe_cram, ref=ref_lib) == "bwa"
+    assert yfull_realign.yfull_realign_mapper(pb_pe_cram, ref=ref_lib) == "bwa"
     tools_with_lib = command_tools(
         Namespace(
             _command="extract y-mt-extract", input=pb_pe_cram, ref=ref_lib, t2t=True
@@ -272,14 +278,12 @@ def test_2188_yfull_deps_ready_resolves_cram_source_ref_from_library(
 
     # Configured default reference_library resolves the same source FASTA when --ref is omitted.
     monkeypatch.setitem(config.settings, "reference_library", str(ref_lib))
-    assert _extract_yfull.yfull_realign_mapper(pb_pe_cram) == "bwa"
+    assert yfull_realign.yfull_realign_mapper(pb_pe_cram) == "bwa"
 
     # Read scope is still enforced: when ref_lib is outside allowed folders, do not read/decode.
     with read_scope.limited_to_folders([cram_dir]):
-        assert (
-            _extract_yfull.yfull_realign_mapper(pb_pe_cram, ref=ref_lib) == "minimap2"
-        )
-        assert _extract_yfull.yfull_realign_mapper(pb_pe_cram) == "minimap2"
+        assert yfull_realign.yfull_realign_mapper(pb_pe_cram, ref=ref_lib) == "minimap2"
+        assert yfull_realign.yfull_realign_mapper(pb_pe_cram) == "minimap2"
 
     # A symlinked source FASTA inside an allowed library pointing outside read_scope is ignored.
     scoped_lib = cram_dir / "scoped_lib"
@@ -294,8 +298,7 @@ def test_2188_yfull_deps_ready_resolves_cram_source_ref_from_library(
         pytest.skip("symlinks are unavailable")
     with read_scope.limited_to_folders([cram_dir]):
         assert (
-            _extract_yfull.yfull_realign_mapper(pb_pe_cram, ref=scoped_lib)
-            == "minimap2"
+            yfull_realign.yfull_realign_mapper(pb_pe_cram, ref=scoped_lib) == "minimap2"
         )
 
 
@@ -499,7 +502,7 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
         (
             "import sys, time; sys.stdout.write('r1\\t0\\tchrY\\t10\\t60\\t50M\\t*\\t0\\t0\\tA\\tI\\n'); "
             "sys.stdout.flush(); time.sleep(30)",
-            _extract_yfull._ReadSample(1, 1, "r1", "r1"),
+            yfull_realign._ReadSample(1, 1, "r1", "r1"),
         ),
     ],
 )
@@ -508,7 +511,7 @@ def test_2188_yfull_sample_reads_interrupts_stalled_pipe_at_deadline(
     monkeypatch: pytest.MonkeyPatch,
     platform_mode: str,
     script: str,
-    expected: _extract_yfull._ReadSample | None,
+    expected: yfull_realign._ReadSample | None,
 ) -> None:
     """A stalled samtools pipe is interrupted at _SAMPLE_TIMEOUT_S and the child is killed."""
     if platform_mode == "posix" and sys.platform == "win32":
@@ -531,7 +534,7 @@ def test_2188_yfull_sample_reads_interrupts_stalled_pipe_at_deadline(
         dependencies, "get_tool_path", lambda name, fresh=False: "samtools"
     )
     head_calls = 0
-    real_run_captured = _extract_yfull.run_captured
+    real_run_captured = yfull_realign.run_captured
 
     def spy_run_captured(cmd: Any, *args: Any, **kwargs: Any) -> object:
         nonlocal head_calls
@@ -539,10 +542,10 @@ def test_2188_yfull_sample_reads_interrupts_stalled_pipe_at_deadline(
             head_calls += 1
         return real_run_captured(cmd, *args, **kwargs)
 
-    monkeypatch.setattr(_extract_yfull, "run_captured", spy_run_captured)
+    monkeypatch.setattr(yfull_realign, "run_captured", spy_run_captured)
 
     start = time.monotonic()
-    plan = _extract_yfull.plan_yfull_realign(
+    plan = yfull_realign.plan_yfull_realign(
         tmp_path / "stalled.bam",
         "\n".join(_HG38_HEADER),
         contigs=["chrY"],
@@ -704,7 +707,7 @@ def test_2188_yfull_t2t_unknown_rg_pl_does_not_probe_read_name(
     )
     assert sequencing.input_platform(bam) is None
     assert align.resolve_platform(None, bam) == "illumina"
-    assert _extract_yfull.yfull_realign_mapper(Path(bam)) == "bwa"
+    assert yfull_realign.yfull_realign_mapper(Path(bam)) == "bwa"
 
     hidden = _tool_hider(monkeypatch)
     hidden.add("bwa")
@@ -759,7 +762,7 @@ def test_2188_yfull_pacbio_boundary_256_se_then_pair_requires_both_mappers(
     ]
     pb_bam = sam_to_bam(_HG38_HEADER + records, tmp_path / "pb_256_se_then_pe.bam")
 
-    assert _extract_yfull.yfull_realign_mappers(Path(pb_bam)) == ("minimap2", "bwa")
+    assert yfull_realign.yfull_realign_mappers(Path(pb_bam)) == ("minimap2", "bwa")
     tools = command_tools(
         Namespace(_command="extract y-mt-extract", input=Path(pb_bam), t2t=True)
     )
@@ -809,14 +812,16 @@ def test_2188_yfull_pacbio_byte_and_deadline_truncation_requires_both_mappers(
     header = "\n".join(_HG38_HEADER + ["@RG\tID:pb1\tSM:s1\tPL:PACBIO"])
 
     # Byte-capped after a couple of records (well below _SAMPLE_LIMIT).
-    with monkeypatch.context() as mp:
-        mp.setattr(_extract_yfull, "_SAMPLE_MAX_BYTES", 320)
-        plan = _extract_yfull.plan_yfull_realign(
-            Path(pb_bam), header, contigs=["chrY"], can_sample=True
-        )
+    plan = yfull_realign.plan_yfull_realign(
+        Path(pb_bam),
+        header,
+        contigs=["chrY"],
+        can_sample=True,
+        sample_max_bytes=320,
+    )
     assert plan.pairing == "inconclusive"
     assert 0 < plan.sampled_reads < 6
-    assert _extract_yfull.resolve_yfull_mappers(plan) == ("minimap2", "bwa")
+    assert yfull_realign.resolve_yfull_mappers(plan) == ("minimap2", "bwa")
 
     # Deadline-capped after 1 single-end record.
     real_popen = subprocess.Popen
@@ -832,7 +837,7 @@ def test_2188_yfull_pacbio_byte_and_deadline_truncation_requires_both_mappers(
     with monkeypatch.context() as mp:
         mp.setattr(subprocess, "Popen", fake_popen)
         mp.setattr(dependencies, "get_tool_path", lambda name, fresh=False: "samtools")
-        plan = _extract_yfull.plan_yfull_realign(
+        plan = yfull_realign.plan_yfull_realign(
             tmp_path / "stalled_pb.bam",
             header,
             contigs=["chrY"],
@@ -841,7 +846,7 @@ def test_2188_yfull_pacbio_byte_and_deadline_truncation_requires_both_mappers(
         )
     assert plan.pairing == "inconclusive"
     assert plan.sampled_reads == 1
-    assert _extract_yfull.resolve_yfull_mappers(plan) == ("minimap2", "bwa")
+    assert yfull_realign.resolve_yfull_mappers(plan) == ("minimap2", "bwa")
 
 
 @needs_tools("samtools", "bgzip", "bwa")
@@ -882,7 +887,7 @@ def test_2188_yfull_short_reads_truncated_sample_warns_and_keeps_bwa(
         )
     mixed_bam = sam_to_bam(_HG38_HEADER + mixed_early, tmp_path / "short_mixed.bam")
 
-    assert _extract_yfull.yfull_realign_mappers(Path(short_256_bam)) == ("bwa",)
+    assert yfull_realign.yfull_realign_mappers(Path(short_256_bam)) == ("bwa",)
     hidden = _tool_hider(monkeypatch)
     hidden.add("minimap2")
 

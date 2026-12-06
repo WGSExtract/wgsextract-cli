@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const path = { type: "string", format: "path" };
@@ -348,8 +348,10 @@ test(
     await assertMainFits(page);
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await settledBoundingBoxes(page, [page.getByRole("main")]);
     await assertMainFits(page);
     await page.setViewportSize({ width: 1440, height: 900 });
+    await settledBoundingBoxes(page, [page.getByRole("main")]);
 
     // 2. Classic search aliases via Search palette.
     await page.getByRole("button", { name: "Search", exact: true }).click();
