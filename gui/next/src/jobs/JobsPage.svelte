@@ -78,7 +78,7 @@
   let busy = $state(false);
   let reconnecting = $state(false);
   let target = $state<Job>();
-  let download = $state<{ job: Job; details: Consent; review: boolean }>();
+  let download = $state<{ job: Job; details: Consent; review: boolean; allowOnlineOnly: boolean }>();
   let onlineOnly = $state<{ job: Job; resume: boolean; approval?: string; review: boolean; name: string }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let historyRemoval = $state<HistoryRemovalRequest>();
@@ -99,7 +99,7 @@
     run: () => Promise<unknown>,
     success = "",
     job?: Job,
-    options?: { resume: boolean; approval?: string; review: boolean }
+    options?: { resume: boolean; approval?: string; review: boolean; allowOnlineOnly?: boolean }
   ) {
     if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
@@ -130,7 +130,12 @@
       message = success;
     } catch (error) {
       if (job && error instanceof JobRequestError && error.consent) {
-        download = { job, details: error.consent, review: options?.review ?? false };
+        download = {
+          job,
+          details: error.consent,
+          review: options?.review ?? false,
+          allowOnlineOnly: options?.allowOnlineOnly ?? false,
+        };
         return;
       }
       if (
@@ -140,7 +145,13 @@
         error.status === 409 &&
         error.code === "file_online_only"
       ) {
-        onlineOnly = { job, ...options, name: onlineOnlyName(error.message, titleFor(job)) };
+        onlineOnly = {
+          job,
+          resume: options.resume,
+          approval: options.approval,
+          review: options.review,
+          name: onlineOnlyName(error.message, titleFor(job)),
+        };
         await tick();
         onlineDialog?.showModal();
         return;
@@ -173,9 +184,14 @@
     const request = download;
     download = undefined;
     if (request) {
-      const { job, review } = request;
+      const { job, review, allowOnlineOnly } = request;
       const resume = !review;
-      void act(() => api.rerun(job.id, resume, approval, review), text.queuedNew, job, { resume, approval, review });
+      void act(() => api.rerun(job.id, resume, approval, review, allowOnlineOnly), text.queuedNew, job, {
+        resume,
+        approval,
+        review,
+        allowOnlineOnly,
+      });
     }
   }
 
@@ -188,6 +204,7 @@
         resume,
         approval,
         review,
+        allowOnlineOnly: true,
       });
     }
   }

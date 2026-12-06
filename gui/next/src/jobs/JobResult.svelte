@@ -105,7 +105,7 @@
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
-  let download = $state<{ id: string; details: Consent }>();
+  let download = $state<{ id: string; details: Consent; allowOnlineOnly: boolean }>();
   let onlineOnly = $state<{ review: boolean; approval?: string; name: string }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let rerunError = $state("");
@@ -188,7 +188,7 @@
       if (!signal?.aborted) location.hash = jobHref(next.id);
     } catch (failure) {
       if (review && !signal?.aborted && failure instanceof JobRequestError && failure.consent) {
-        download = { id: target, details: failure.consent };
+        download = { id: target, details: failure.consent, allowOnlineOnly };
         return;
       }
       if (
@@ -446,8 +446,9 @@
       download = undefined;
     }}
     accept={(approval: string) => {
+      const allowOnlineOnly = download?.allowOnlineOnly ?? false;
       download = undefined;
-      void rerun(true, approval);
+      void rerun(true, approval, allowOnlineOnly);
     }}
   />
 {/if}

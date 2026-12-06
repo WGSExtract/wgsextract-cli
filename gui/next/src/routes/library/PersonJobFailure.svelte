@@ -12,7 +12,7 @@
   import JobProgress from "./JobProgress.svelte";
 
   let { job, api, store }: { job: Job; api?: JobsApi; store: JobsStore } = $props();
-  let consent = $state<Consent>();
+  let consent = $state<{ details: Consent; allowOnlineOnly: boolean }>();
   let onlineOnly = $state<{ approval?: string; name: string }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let failed = $state(false);
@@ -31,7 +31,7 @@
       attempt.markAccepted(next.id);
     } catch (error) {
       if (error instanceof JobRequestError && error.consent) {
-        consent = error.consent;
+        consent = { details: error.consent, allowOnlineOnly };
       } else if (error instanceof JobRequestError && error.status === 409 && error.code === "file_online_only") {
         onlineOnly = { approval, name: onlineOnlyName(error.message, job.op) };
         await tick();
@@ -67,14 +67,15 @@
 
 {#if consent}
   <DownloadConsent
-    {consent}
+    consent={consent.details}
     analysis
     dismiss={() => {
       consent = undefined;
     }}
     accept={(approval: string) => {
+      const allowOnlineOnly = consent?.allowOnlineOnly ?? false;
       consent = undefined;
-      void review(approval);
+      void review(approval, allowOnlineOnly);
     }}
   />
 {/if}
