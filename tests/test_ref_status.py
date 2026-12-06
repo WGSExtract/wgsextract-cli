@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
 from wgsextract_cli import api
 from wgsextract_cli.api import RefStatusParams
 from wgsextract_cli.commands.ref.status import print_ref_status, ref_status_values
@@ -375,3 +375,41 @@ def test_ref_status_reports_a_bwa_mem2_index_without_its_0123_file(tmp_path, cap
     assert genome["bwaMem3Index"] is True
     printed = capsys.readouterr().out
     assert "wgse-bwa-mem2 0.5.0+; bwa-mem2 needs .0123" in printed
+
+
+@needs_htslib
+def test_2194_inventory_reports_resource_sizes_and_verifies_resources(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    datasets = tmp_path / "datasets"
+
+    vcf = downloads / "clinvar_hg38.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    bgzip_index(vcf)
+    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["resourceSizes"]["clinvar"] > 0
+
+    assert (
+        _status(ref=library, verify_resource="clinvar", resource_build="hg38")["status"]
+        == "verified"
+    )
+    assert (
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")[
+            "status"
+        ]
+        == "verified"
+    )
+    with pytest.raises(api.CommandFailed, match="missing"):
+        _status(ref=library, verify_resource="ancestry", resource_build="hg38")

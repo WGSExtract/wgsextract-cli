@@ -86,6 +86,26 @@ def test_bootstrap_keeps_existing_reference_library(
     assert config.settings["reference_library"] == str(existing_reflib)
 
 
+def test_2194_bootstrap_under_server_job_never_saves_config(
+    tmp_path, monkeypatch, fake_aadr_download
+):
+    from wgsextract_cli.core import execution_context
+
+    config_path = tmp_path / "config.toml"
+    reflib = tmp_path / "reference"
+
+    monkeypatch.setattr(config, "get_config_path", lambda: config_path)
+    config.settings.clear()
+    monkeypatch.setattr(
+        "wgsextract_cli.core.reference_processing.download_bootstrap", _bootstrap
+    )
+
+    with execution_context.bound(server_job=True):
+        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+
+    assert not config_path.exists()
+
+
 def test_1087_gui_bootstrap_uses_library_not_last_selected_fasta(
     tmp_path, monkeypatch, fake_aadr_download
 ):

@@ -311,7 +311,24 @@ class RefStatusParams(Params):
     verify_resource: str | None = param(
         None,
         help="Verify one installed reference resource offline.",
-        choices=("gene-map", "dbsnp", "microarray-targets", "aadr", "ybrowse"),
+        choices=(
+            "gene-map",
+            "dbsnp",
+            "microarray-targets",
+            "aadr",
+            "ybrowse",
+            "ancestry",
+            "bootstrap",
+            "clinvar",
+            "revel",
+            "gnomad",
+            "cadd",
+            "gerp",
+            "phylop",
+            "spliceai",
+            "alphamissense",
+            "pharmgkb",
+        ),
     )
     resource_build: str = param(
         "hg38",

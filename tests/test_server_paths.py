@@ -253,11 +253,12 @@ def test_path_guard_refuses_drive_relative_output_names(op, body):
     guard.check(params_from_json(find(op), {**bare, "outdir": r"C:\data"}))
 
 
-def test_server_offers_no_ref_command_that_fetches_a_url_or_saves_config():
-    # #346: ref download fetches any URL and ref bootstrap saves config.toml.
+def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
+    # #346: ref download fetches any URL; #2194: ref bootstrap is allowed as a
+    # scoped public download and never saves config.toml in server_job mode.
     ref_ops = {name for name in operations() if name.startswith("ref/")}
-    assert {"ref/index", "ref/status", "ref/clinvar"} <= ref_ops
-    assert not ref_ops & {"ref/download", "ref/bootstrap"}
+    assert {"ref/index", "ref/status", "ref/clinvar", "ref/bootstrap"} <= ref_ops
+    assert "ref/download" not in ref_ops
 
 
 def test_server_does_not_offer_benchmark():

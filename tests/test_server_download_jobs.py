@@ -1028,3 +1028,69 @@ def test_1998_estimate_sizes_pinned_annotations_without_installing(tmp_path):
         assert estimate["download_bytes"] == 403_173_321
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not library.exists()
+
+
+def test_2194_annotation_bootstrap_and_ancestry_download_reviews_stay_offline(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nreference_library = "{library.as_posix()}"\n')
+    reload_settings()
+    cases = [
+        ("bootstrap", {}, "https://github.com", True),
+        ("ancestry", {}, "https://github.com", True),
+        ("clinvar", {}, "https://ftp.ncbi.nlm.nih.gov", True),
+        ("revel", {}, "https://www.openbioinformatics.org", True),
+        ("gnomad", {"release": "2.1.1"}, "https://storage.googleapis.com", True),
+        ("gnomad", {"release": "4.1"}, "https://storage.googleapis.com", True),
+        ("cadd", {"build": "hg38"}, "https://krishna.gs.washington.edu", True),
+        ("cadd", {"build": "hg19"}, "https://krishna.gs.washington.edu", True),
+        ("gerp", {"build": "hg38"}, "https://ftp.ensembl.org", True),
+        ("gerp", {"build": "hg19"}, "https://hgdownload.soe.ucsc.edu", True),
+        ("phylop", {"build": "hg38"}, "https://hgdownload.soe.ucsc.edu", True),
+        ("spliceai", {}, "https://ftp.ensembl.org", True),
+        ("alphamissense", {}, "https://storage.googleapis.com", True),
+        ("pharmgkb", {}, "https://api.clinpgx.org", False),
+    ]
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        plans: dict[tuple[str, str], dict[str, object]] = {}
+        for resource_id, options, expected_origin, sized in cases:
+            body: dict[str, object] = {"kind": "resource", "id": resource_id}
+            if options:
+                body["options"] = options
+            status, plan = client.request("POST", "/downloads", body)
+            assert status == 200, (resource_id, options, plan)
+            assert plan["kind"] == "public-download"
+            assert expected_origin in plan["origins"], (resource_id, plan["origins"])
+            assert plan["files"] and plan["folders"]
+            if sized:
+                assert isinstance(plan["download_bytes"], int)
+                assert plan["download_bytes"] > 0
+            else:
+                assert plan["download_bytes"] is None
+            plans[(resource_id, json.dumps(options, sort_keys=True))] = plan
+
+        # Distinct build / release options yield distinct reviewed plans.
+        assert (
+            plans[("gnomad", '{"release": "2.1.1"}')]["plan"]
+            != plans[("gnomad", '{"release": "4.1"}')]["plan"]
+        )
+        assert (
+            plans[("cadd", '{"build": "hg38"}')]["plan"]
+            != plans[("cadd", '{"build": "hg19"}')]["plan"]
+        )
+        assert (
+            plans[("gerp", '{"build": "hg38"}')]["plan"]
+            != plans[("gerp", '{"build": "hg19"}')]["plan"]
+        )
+        # Disallowed options are rejected without starting jobs.
+        for bad in (
+            {"kind": "resource", "id": "clinvar", "options": {"delete": True}},
+            {"kind": "resource", "id": "gnomad", "options": {"release": "9.9"}},
+            {"kind": "resource", "id": "bootstrap", "options": {"ref": str(tmp_path)}},
+        ):
+            status, error = client.request("POST", "/downloads", bad)
+            assert (status, error["error"]["code"]) == (400, "usage")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not library.exists()

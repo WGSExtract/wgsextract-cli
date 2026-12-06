@@ -46,6 +46,12 @@ _DOWNLOAD_LEFTOVERS = (".partial", ".partial.segments", ".partial.source")
 # The files `ref status` finds for each deletable annotation resource:
 # <key>*<extension> in the library or its downloads/ (or older ref/) folder.
 _RESOURCE_EXTENSIONS = {
+    "clinvar": (".vcf.gz",),
+    "revel": (".tsv.gz",),
+    "gnomad": (".tsv.gz", ".vcf.bgz", ".vcf.gz"),
+    "cadd": (".tsv.gz",),
+    "gerp": (".bw",),
+    "phylop": (".bw", ".tsv.gz"),
     "spliceai": (".vcf.gz", ".vcf.bgz"),
     "alphamissense": (".tsv.gz", ".vcf.gz", ".vcf.bgz"),
     "pharmgkb": (".tsv.gz", ".vcf.gz", ".vcf.bgz"),
@@ -90,16 +96,19 @@ def ybrowse_paths(reflib: str) -> list[Path]:
     ]
 
 
-def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
+def annotation_resource_paths(
+    reflib: str, key: str, build: str | None = None
+) -> list[Path]:
     from wgsextract_cli.core.annotation_resources import annotation_source_key
 
     extensions = _RESOURCE_EXTENSIONS[key]
+    stem = f"{key}*_{build}" if build else f"{key}*"
     directories = [p for p in (Path(reflib), *download_dirs(reflib)) if p.is_dir()]
     found = {
         directory / path.name.removesuffix(".download.json")
         for directory in directories
         for extension in extensions
-        for pattern in (f"{key}*{extension}", f"{key}*{extension}.download.json")
+        for pattern in (f"{stem}{extension}", f"{stem}{extension}.download.json")
         for path in directory.glob(pattern)
         if path.is_file() or path.is_symlink()
     }
@@ -111,7 +120,7 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
         for path in sorted(
             directory.glob(
                 manifest_path(
-                    annotation_source_key(directory / f"{key}*{extension}")
+                    annotation_source_key(directory / f"{stem}{extension}")
                 ).name
             )
         )
@@ -129,6 +138,17 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
             )
         )
     return [path for path in paths if not path.is_dir() or path.is_symlink()]
+
+
+def gnomad_staging_dirs(reflib: str) -> list[Path]:
+    """Interrupted gnomAD v4.1 per-contig staging folders (never follow symlinks)."""
+    directories = [p for p in (Path(reflib), *download_dirs(reflib)) if p.is_dir()]
+    return [
+        path
+        for directory in directories
+        for path in sorted(directory.glob(".gnomad_hg38_parts*"))
+        if path.is_dir() and not path.is_symlink()
+    ]
 
 
 def remove_pharmgkb(reflib: str) -> list[Path]:

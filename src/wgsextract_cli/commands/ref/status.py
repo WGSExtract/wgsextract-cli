@@ -53,7 +53,12 @@ from wgsextract_cli.core.resource_mirrors import resources as mirror_catalog
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
 
-from .managed_resources import managed_inventory, test_genome_inventory, verify_resource
+from .managed_resources import (
+    managed_inventory,
+    resource_disk_sizes,
+    test_genome_inventory,
+    verify_resource,
+)
 
 # Annotation data the ref commands download into <library>/ref, as
 # (key, label, file extensions, builds): <key>_<build><ext>, tabix-indexed
@@ -134,6 +139,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             },
             "annotations": _annotation_status(reflib) if available else {},
             "managedResources": managed_inventory(reflib) if available else {},
+            "resourceSizes": resource_disk_sizes(reflib) if available else {},
             "bootstrap": _bootstrap_status(reflib) if available else {},
             "testGenome": test_genome_inventory(
                 Path(resolve_mygenomes_library(params.mygenomes_library))

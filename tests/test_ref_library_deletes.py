@@ -271,3 +271,53 @@ def test_deleting_what_is_not_installed_succeeds(tmp_path):
     run_wgsextract("ref", "aadr", "--delete", "--ref", str(reflib))
     assert api.vep.delete(api.VepDeleteParams(ref=reflib)).status == "ok"
     assert sorted(reflib.iterdir()) == []
+
+
+def test_2194_extended_annotation_deletes_scope_to_resource_and_build(tmp_path):
+    reflib = tmp_path / "reference"
+    downloads = reflib / "downloads"
+    _touch(
+        downloads / "clinvar_hg38.vcf.gz",
+        downloads / "clinvar_hg38.vcf.gz.tbi",
+        downloads / "revel_hg19.tsv.gz",
+        downloads / "revel_hg19.tsv.gz.tbi",
+        downloads / "gnomad_hg38.tsv.gz",
+        downloads / "gnomad_hg38.tsv.gz.tbi",
+        downloads / ".gnomad_hg38_parts_v4" / "chr1.tsv.gz",
+        downloads / "cadd_hg38.tsv.gz",
+        downloads / "cadd_hg38.tsv.gz.tbi",
+        downloads / "cadd_indel_hg38.tsv.gz",
+        downloads / "cadd_indel_hg38.tsv.gz.tbi",
+        downloads / "cadd_hg19.tsv.gz",
+        downloads / "cadd_hg19.tsv.gz.tbi",
+        downloads / "gerp_hg38.bw",
+        downloads / "gerp_hg19.bw",
+        downloads / "phylop_hg38.bw",
+        downloads / "phylop_hg19.bw",
+    )
+
+    api.ref.clinvar(api.RefClinvarParams(ref=reflib, delete=True))
+    assert not (downloads / "clinvar_hg38.vcf.gz").exists()
+
+    api.ref.revel(api.RefRevelParams(ref=reflib, delete=True))
+    assert not (downloads / "revel_hg19.tsv.gz").exists()
+
+    with pytest.raises(UsageError, match="--download and --delete"):
+        api.RefGnomadParams(ref=reflib, download=True, delete=True)
+    api.ref.gnomad(api.RefGnomadParams(ref=reflib, delete=True))
+    assert not (downloads / "gnomad_hg38.tsv.gz").exists()
+    assert not (downloads / ".gnomad_hg38_parts_v4").exists()
+
+    # Build-specific deletes leave the other build intact.
+    api.ref.cadd(api.RefCaddParams(ref=reflib, build="hg38", delete=True))
+    assert not (downloads / "cadd_hg38.tsv.gz").exists()
+    assert not (downloads / "cadd_indel_hg38.tsv.gz").exists()
+    assert (downloads / "cadd_hg19.tsv.gz").is_file()
+
+    api.ref.gerp(api.RefGerpParams(ref=reflib, build="hg38", delete=True))
+    assert not (downloads / "gerp_hg38.bw").exists()
+    assert (downloads / "gerp_hg19.bw").is_file()
+
+    api.ref.phylop(api.RefPhylopParams(ref=reflib, build="hg19", delete=True))
+    assert not (downloads / "phylop_hg19.bw").exists()
+    assert (downloads / "phylop_hg38.bw").is_file()
