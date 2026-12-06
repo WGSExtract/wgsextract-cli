@@ -9,6 +9,7 @@ import re
 import stat
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
@@ -100,9 +101,7 @@ class DetectedPhoto:
         }
 
 
-_IO_REPARSE_TAG_MOUNT_POINT = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
-_IO_REPARSE_TAG_SYMLINK = getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C)
-_LINK_REPARSE_TAGS = frozenset({_IO_REPARSE_TAG_MOUNT_POINT, _IO_REPARSE_TAG_SYMLINK})
+_REPARSE_TAG_NAME_SURROGATE_BIT = 0x20000000
 
 
 def is_linked(info: os.stat_result) -> bool:
@@ -111,9 +110,9 @@ def is_linked(info: os.stat_result) -> bool:
     if not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         return False
     tag = getattr(info, "st_reparse_tag", 0)
-    # Fail closed if the tag is unavailable (0); allow non-link reparse points
-    # such as cloud-sync placeholders (e.g. OneDrive) so photos keep working.
-    return tag == 0 or tag in _LINK_REPARSE_TAGS
+    # Fail closed on tag 0 or any name-surrogate (link) tag; allow cloud placeholders
+    # (which may trigger the user's sync client to hydrate the file on read).
+    return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
 
 
 def has_reparse_ancestor(path: Path) -> bool:
@@ -326,6 +325,19 @@ def assert_real_dir(path: Path) -> os.stat_result:
     if is_linked(info) or not stat.S_ISDIR(info.st_mode):
         raise PermissionError("Person folder is not accessible or not allowed.")
     return info
+
+
+def clear_readonly_for_unlink(path: Path) -> None:
+    if sys.platform != "win32":
+        return
+    with suppress(OSError):
+        info = path.lstat()
+        if (
+            not is_linked(info)
+            and stat.S_ISREG(info.st_mode)
+            and not (info.st_mode & stat.S_IWRITE)
+        ):
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
 
 
 def write_fd_all(fd: int, data: bytes, *, mode: int | None = None) -> None:

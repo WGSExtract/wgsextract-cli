@@ -53,6 +53,9 @@ from ._person_photo_common import (
     checked_photo_name as _checked_photo_name,
 )
 from ._person_photo_common import (
+    clear_readonly_for_unlink as _clear_readonly_for_unlink,
+)
+from ._person_photo_common import (
     detected_photo as _detected_photo,
 )
 from ._person_photo_common import (
@@ -521,7 +524,9 @@ def _write_person_photo_windows(
         folder, real_folder, target_name, allowed
     )
     existing_mode = (
-        stat.S_IMODE(existing.st_mode) & 0o777 if existing is not None else None
+        stat.S_IMODE(existing.st_mode) & 0o777
+        if existing is not None and sys.platform != "win32"
+        else None
     )
     create_mode = 0o666 if existing_mode is None else existing_mode
     tmp = real_folder / f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
@@ -547,6 +552,7 @@ def _write_person_photo_windows(
     except BaseException:
         try:
             _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+            _clear_readonly_for_unlink(tmp)
             tmp.unlink(missing_ok=True)
         except OSError:
             pass

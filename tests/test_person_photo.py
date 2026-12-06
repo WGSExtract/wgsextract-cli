@@ -30,6 +30,7 @@ from wgsextract_cli.core.person_photo import (
     _detect_person_photo_windows,
     _has_reparse_ancestor,
     _open_person_photo_windows,
+    _write_person_photo_windows,
     detect_person_photo,
     open_person_photo,
     remove_person_photo,
@@ -1089,9 +1090,10 @@ def test_2191_windows_reparse_check_allows_cloud_placeholders_and_blocks_links(
     # Cloud-sync placeholders (e.g. OneDrive IO_REPARSE_TAG_CLOUD) are not links.
     assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0x9000001A)) is False  # type: ignore[arg-type]
     assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0x80000021)) is False  # type: ignore[arg-type]
-    # Symlinks, mount points / junctions, and unknown/zero tags are refused.
+    # Name-surrogate tags (symlinks, junctions, global reparse) and zero tags are refused.
     assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0xA000000C)) is True  # type: ignore[arg-type]
     assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0xA0000003)) is True  # type: ignore[arg-type]
+    assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0xA0000019)) is True  # type: ignore[arg-type]
     assert is_linked(fake_stat(real_dir_stat, attrs=reparse, tag=0)) is True  # type: ignore[arg-type]
 
     real_lstat = Path.lstat
@@ -1110,7 +1112,69 @@ def test_2191_windows_reparse_check_allows_cloud_placeholders_and_blocks_links(
         detected = _detect_person_photo_windows(ada_dir, ("ada",), None)
         assert detected is not None and detected.rel_path == "Ada.png"
 
-    for link_tag in (0xA000000C, 0xA0000003):
+    for link_tag in (0xA000000C, 0xA0000003, 0xA0000019):
         with patch.object(Path, "lstat", patched_lstat(link_tag)):
             assert _has_reparse_ancestor(ada_dir) is True
             assert _detect_person_photo_windows(ada_dir, ("ada",), None) is None
+
+
+def test_2191_windows_write_readonly_target_cleans_up_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    existing = person_dir / "person_photo.png"
+    existing.write_bytes(PNG_BYTES)
+    os.chmod(existing, 0o444)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    real_open = os.open
+    real_unlink = Path.unlink
+    open_modes: list[int] = []
+    tmp_writable_at_replace: list[bool] = []
+    make_tmp_readonly = False
+
+    def spy_open(path: object, flags: int, mode: int = 0o777) -> int:
+        if isinstance(path, Path) and path.name.startswith(".person_photo."):
+            open_modes.append(mode)
+        return real_open(path, flags, mode)  # type: ignore[arg-type]
+
+    def win_unlink(self: Path, missing_ok: bool = False) -> None:
+        try:
+            info = self.lstat()
+        except FileNotFoundError:
+            if missing_ok:
+                return
+            raise
+        if not (info.st_mode & stat.S_IWRITE):
+            raise PermissionError("Cannot unlink read-only file on Windows")
+        real_unlink(self, missing_ok=missing_ok)
+
+    def failing_replace(src: Path, dst: Path) -> None:
+        tmp_writable_at_replace.append(bool(src.lstat().st_mode & stat.S_IWRITE))
+        if make_tmp_readonly:
+            os.chmod(src, 0o444)
+        raise PermissionError("Target is read-only on Windows")
+
+    try:
+        with (
+            patch.object(os, "open", spy_open),
+            patch.object(os, "replace", failing_replace),
+            patch.object(Path, "unlink", win_unlink),
+        ):
+            with pytest.raises(PermissionError):
+                _write_person_photo_windows(
+                    person_dir, PNG_BYTES, "image/png", "person_photo.png", None
+                )
+            assert open_modes == [0o666]
+            assert tmp_writable_at_replace == [True]
+            assert [p.name for p in person_dir.iterdir()] == ["person_photo.png"]
+
+            make_tmp_readonly = True
+            with pytest.raises(PermissionError):
+                _write_person_photo_windows(
+                    person_dir, PNG_BYTES, "image/png", "person_photo.png", None
+                )
+            assert [p.name for p in person_dir.iterdir()] == ["person_photo.png"]
+    finally:
+        os.chmod(existing, 0o644)
