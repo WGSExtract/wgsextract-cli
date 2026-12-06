@@ -117,7 +117,7 @@ test("#2204: About dialog shows local app, bundle and CLI versions, copies them 
     .filter({ hasText: /Public links are blocked by your network preferences/ });
   await blockedStatus.waitFor();
   await blockedStatus.getByRole("link", { name: "Open Settings" }).click();
-  await dialog.waitFor({ state: "detached" });
+  await page.locator("dialog.about-dialog").waitFor({ state: "detached" });
 
   // Once network consent allows external links, clicking the project link calls /api/docs/open.
   setDocsStatus(200);
@@ -133,7 +133,7 @@ test("#2204: About dialog shows local app, bundle and CLI versions, copies them 
     0
   );
   await dialog.getByRole("button", { name: "Done" }).click();
-  await dialog.waitFor({ state: "detached" });
+  await page.locator("dialog.about-dialog").waitFor({ state: "detached" });
   assert.deepEqual(outbound, []);
 });
 

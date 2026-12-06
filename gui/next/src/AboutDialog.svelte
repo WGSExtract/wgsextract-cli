@@ -28,6 +28,7 @@
     close: () => void;
   } = $props();
   let dialog: HTMLDialogElement;
+  let closed = false;
   let copyStatus = $state<"copied" | "failed">();
   const versions = $derived(aboutVersions(settings, update?.currentVersion));
   const rows = $derived(aboutVersionRows(versions));
@@ -42,6 +43,13 @@
     return () => controller.abort();
   });
 
+  function dismiss() {
+    if (closed) return;
+    closed = true;
+    if (dialog.open) dialog.close();
+    close();
+  }
+
   async function copyVersions() {
     try {
       await navigator.clipboard.writeText(formatVersionsForCopy(versions));
@@ -52,7 +60,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="library-dialog about-dialog" aria-labelledby="about-title" onclose={close}>
+<dialog bind:this={dialog} class="library-dialog about-dialog" aria-labelledby="about-title" onclose={dismiss}>
   <header><h2 id="about-title">{text.aboutTitle}</h2></header>
   <div class="library-dialog-body">
     <p>{text.aboutLicense}</p>
@@ -66,7 +74,7 @@
     </dl>
     <p>
       {text.aboutSource}
-      <ExternalLink href={PROJECT_REPOSITORY_URL} onOpenSettings={() => dialog.close()}>
+      <ExternalLink href={PROJECT_REPOSITORY_URL} onOpenSettings={dismiss}>
         {PROJECT_REPOSITORY_URL}
       </ExternalLink>
     </p>
@@ -92,7 +100,7 @@
     <button type="button" class="ui-button push-start" onclick={copyVersions}>
       {text.aboutCopyVersions}
     </button>
-    <button type="button" class="primary" onclick={() => dialog.close()}>{text.done}</button>
+    <button type="button" class="primary" onclick={dismiss}>{text.done}</button>
   </footer>
 </dialog>
 
