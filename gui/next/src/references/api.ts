@@ -31,8 +31,20 @@ export type LocalGenome = {
 
 type Annotation = { installed: boolean; file?: string };
 export type ResourceState = "installed" | "unindexed" | "missing";
+export type AnnotationResourceID =
+  "clinvar" | "revel" | "gnomad" | "cadd" | "gerp" | "phylop" | "spliceai" | "alphamissense" | "pharmgkb";
 export type ResourceID =
-  "gene-map" | "dbsnp" | "cytobands" | "microarray-targets" | "aadr" | "ybrowse" | "vep" | "test-genome";
+  | "bootstrap"
+  | "gene-map"
+  | "dbsnp"
+  | "cytobands"
+  | "microarray-targets"
+  | "aadr"
+  | "ancestry"
+  | "ybrowse"
+  | "vep"
+  | "test-genome"
+  | AnnotationResourceID;
 type Choices = Record<string, string | boolean>;
 type TestGenome = { status: ResourceState | "incomplete" | "unavailable"; path: string };
 export type VepInventory = {
@@ -49,7 +61,14 @@ export type Inventory = {
     genomes: LocalGenome[];
     annotations: Record<string, Record<string, Annotation>>;
     managedResources?: Record<string, Partial<Record<ResourceID, ResourceState>>>;
-    bootstrap?: { installedVersion?: string; availableVersion?: string; updateAvailable?: boolean };
+    resourceSizes?: Record<string, number>;
+    bootstrap?: {
+      installed?: boolean;
+      installedVersion?: string;
+      availableVersion?: string;
+      updateAvailable?: boolean;
+      downloadBytes?: number | null;
+    };
     ancestry?: Annotation;
     vepCache: VepInventory;
   };
@@ -122,6 +141,14 @@ export async function removeReference(library: string, genome: string, expected:
 
 export async function readExamples(signal: AbortSignal): Promise<DatasetInventory> {
   return (await request("/examples", {}, signal)).json() as Promise<DatasetInventory>;
+}
+
+export function canRemoveReferenceResource(inventory: { resourceRemovalAllowed?: boolean }): boolean {
+  return inventory.resourceRemovalAllowed === true;
+}
+
+export async function removeReferenceResource(selection: ResourceSelection, signal: AbortSignal) {
+  return manageResource(selection, "remove", signal);
 }
 
 export async function manageResource(selection: ResourceSelection, action: "verify" | "remove", signal: AbortSignal) {

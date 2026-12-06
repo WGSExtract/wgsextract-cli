@@ -230,6 +230,32 @@ test("#2200: Reference genomes and data rows sort by numeric byte size, text col
     filterDataRows(dataRows, "all", "dbsnp grch38").map((r) => r.id),
     ["dbsnp-hg38"]
   );
+
+  // #2194 + #2200: Reference data sorts numerically by diskBytes (when installed) or estimatedBytes, keeping unknown sizes last.
+  const sizedInventory: Inventory = {
+    ...inventory,
+    status: {
+      ...inventory.status,
+      annotations: {
+        clinvar: { hg38: { installed: true }, hg19: { installed: false } },
+        custom_unknown: { hg38: { installed: false } },
+      },
+      resourceSizes: { clinvar: 1_000_000 },
+    },
+  };
+  const sizedRows = buildDataRows(sizedInventory, []).filter((row) =>
+    ["cytobands-hg38", "annotation-clinvar", "gene-map", "dbsnp-hg38", "vep", "annotation-custom_unknown"].includes(
+      row.id
+    )
+  );
+  assert.deepEqual(
+    sortDataRows(sizedRows, { column: "size", direction: "ascending" }, "en").map((r) => r.id),
+    ["cytobands-hg38", "annotation-clinvar", "gene-map", "dbsnp-hg38", "vep", "annotation-custom_unknown"]
+  );
+  assert.deepEqual(
+    sortDataRows(sizedRows, { column: "size", direction: "descending" }, "en").map((r) => r.id),
+    ["vep", "dbsnp-hg38", "gene-map", "annotation-clinvar", "cytobands-hg38", "annotation-custom_unknown"]
+  );
 });
 
 test("#2200: Tools sort naturally by name, status and version and filter by multi-word keywords", () => {

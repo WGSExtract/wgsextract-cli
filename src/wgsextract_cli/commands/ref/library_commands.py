@@ -521,6 +521,9 @@ def _run_downloader(
 
 
 def run_clinvar(params: RefClinvarParams) -> None:
+    if params.delete:
+        _delete_resource(_library(params.ref), "clinvar", "ClinVar")
+        return
     _run_downloader(_library(params.ref), "ClinVar", download_clinvar)
 
 
@@ -544,11 +547,17 @@ def run_dbsnp(params: RefDbsnpParams) -> None:
 
 
 def run_revel(params: RefRevelParams) -> None:
+    if params.delete:
+        _delete_resource(_library(params.ref), "revel", "REVEL")
+        return
     _run_downloader(_library(params.ref), "REVEL", download_revel)
 
 
 def run_phylop(params: RefPhylopParams) -> None:
     build = params.build
+    if params.delete:
+        _delete_resource(_library(params.ref), "phylop", f"PhyloP {build}", build=build)
+        return
     _run_downloader(
         _library(params.ref),
         f"PhyloP {build}",
@@ -559,6 +568,12 @@ def run_phylop(params: RefPhylopParams) -> None:
 
 def run_gnomad(params: RefGnomadParams) -> None:
     reflib = _library(params.ref)
+    if params.delete:
+        _delete(
+            f"gnomAD v{params.release} files",
+            library_removal.gnomad_release_paths(reflib, params.release),
+        )
+        return
     if params.release == "4.1":
         workers = int(params.threads) if params.threads else 6
         _run_downloader(
@@ -591,10 +606,12 @@ def run_gnomad(params: RefGnomadParams) -> None:
         logging.info("gnomAD v2.1.1 is already installed.")
 
 
-def _delete_resource(reflib: str, key: str, resource_name: str) -> None:
+def _delete_resource(
+    reflib: str, key: str, resource_name: str, *, build: str | None = None
+) -> None:
     _delete(
         f"{resource_name} files",
-        library_removal.annotation_resource_paths(reflib, key),
+        library_removal.annotation_resource_paths(reflib, key, build=build),
     )
 
 
@@ -625,6 +642,9 @@ def run_pharmgkb(params: RefPharmgkbParams) -> None:
 
 def run_cadd(params: RefCaddParams) -> None:
     build = params.build
+    if params.delete:
+        _delete_resource(_library(params.ref), "cadd", f"CADD {build}", build=build)
+        return
     _run_downloader(
         _library(params.ref),
         f"CADD {build}",
@@ -635,6 +655,9 @@ def run_cadd(params: RefCaddParams) -> None:
 
 def run_gerp(params: RefGerpParams) -> None:
     build = params.build
+    if params.delete:
+        _delete_resource(_library(params.ref), "gerp", f"GERP {build}", build=build)
+        return
     _run_downloader(
         _library(params.ref),
         f"GERP {build}",
@@ -645,9 +668,12 @@ def run_gerp(params: RefGerpParams) -> None:
 
 def run_bootstrap(params: RefBootstrapParams) -> None:
     from wgsextract_cli.core.config import save_config, settings
+    from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.reference_processing import download_bootstrap
 
-    should_save_reflib = not settings.get("reference_library")
+    should_save_reflib = not current().server_job and not settings.get(
+        "reference_library"
+    )
     reflib = _library(params.ref)
 
     logging.info("Starting reference library bootstrap...")
