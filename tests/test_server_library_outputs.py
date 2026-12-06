@@ -75,6 +75,18 @@ def test_2199_remove_person_delete_outputs_respects_destructive_gate_and_lab_pro
             },
         )
         assert (status, denied["error"]["code"]) == (403, "destructive")
+        # Even a stale version must fail closed with 403 destructive before touching state.
+        status, denied_stale = client.request(
+            "POST",
+            f"/library/people/{person['id']}/remove",
+            {
+                "version": "0" * 64,
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [preview["files"][0]["id"]],
+            },
+        )
+        assert (status, denied_stale["error"]["code"]) == (403, "destructive")
         assert gen_vcf.exists() and gen_tbi.exists() and lab_cram.exists()
 
     # 2. Server WITH allow_destructive refuses lab files atomically, then deletes confirmed generated outputs.

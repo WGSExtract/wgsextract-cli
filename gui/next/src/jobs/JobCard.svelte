@@ -10,7 +10,7 @@
   import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
   import JobSubline from "./JobSubline.svelte";
-  import { canRedirect, canResumeDownload, canReviewDownload, needsPublicData } from "./recovery.ts";
+  import { canRedirect, canRerun, canResumeDownload, canReviewDownload, needsPublicData } from "./recovery.ts";
   import StepTimeline from "./StepTimeline.svelte";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobLabel, type JobSubject } from "./subjects.ts";
@@ -214,7 +214,7 @@
             {text.resumeDownload}
           </button>
         {/if}
-      {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
+      {:else if canRerun(job)}
         {#if canResume && !needsPublicData(job)}
           <button
             type="button"

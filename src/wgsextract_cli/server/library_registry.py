@@ -433,6 +433,13 @@ class LibraryRegistry:
         results: Callable[[Collection[LibraryIdentity]], Iterable[LibraryResult]]
         | None = None,
     ) -> LibraryPersonRemoved:
+        if delete_outputs and not guard.allow_destructive:
+            raise RequestError(
+                403,
+                "destructive",
+                "Deleting generated outputs requires enabling confirmed removals "
+                "(serve --allow-destructive).",
+            )
         with self.lock:
             registry = self._read()
             scanned = self._inventory(registry, guard, browse_guard)

@@ -26,6 +26,7 @@ from .download_jobs import is_download
 from .job_failure import advice_for, closing_notes
 from .job_identity import analysis_key
 from .job_paths import display_inputs
+from .operations import job_deletes_data
 from .transport import Job as JobView
 from .transport import (
     JobDetail,
@@ -216,6 +217,8 @@ class Job:
             "created": self.created,
         }
         data["params"] = self.params
+        if job_deletes_data(self.op, self.params):
+            data["destructive"] = True
         if not self.is_download and can_review(self.op, self.params):
             data["review_download"] = True
         if self.is_download:
@@ -293,6 +296,8 @@ class Job:
             data["batch_member"] = True
         if self.origin is not None:
             data["origin"] = deepcopy(self.origin)
+        if job_deletes_data(self.op, self.params):
+            data["destructive"] = True
         if advice := advice_for(self.status, self.error, self.exit_code, self.op):
             data["failure"] = advice
         return data

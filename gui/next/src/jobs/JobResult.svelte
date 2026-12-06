@@ -25,7 +25,7 @@
   import JobSubline from "./JobSubline.svelte";
   import DownloadConsent from "./DownloadConsent.svelte";
   import type { DownloadConsent as Consent } from "./consent.ts";
-  import { canReviewDownload, needsPublicData } from "./recovery.ts";
+  import { canRerun, canReviewDownload, needsPublicData } from "./recovery.ts";
   import ResultFiles from "./ResultFiles.svelte";
   import ResultFindingTracks from "./ResultFindingTracks.svelte";
   import ResultOutcome from "./ResultOutcome.svelte";
@@ -383,7 +383,7 @@
                 : message("next.context.setupNewRun")}
             </a>
           {/if}
-          {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
+          {#if !demo && job.kind !== "query" && canRerun(job)}
             {#if !needsPublicData(job) || !canReviewDownload(job)}<button
                 type="button"
                 class="ui-button"

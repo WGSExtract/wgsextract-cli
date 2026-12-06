@@ -430,6 +430,12 @@
               "wall_time_class"
             ]
           }
+        },
+        "removal_targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -2336,6 +2342,9 @@
         "review_download": {
           "const": true
         },
+        "destructive": {
+          "const": true
+        },
         "analysis_key": {
           "type": "string"
         }
@@ -2479,6 +2488,9 @@
           "$ref": "#/$defs/FailureAdvice"
         },
         "review_download": {
+          "const": true
+        },
+        "destructive": {
           "const": true
         }
       },

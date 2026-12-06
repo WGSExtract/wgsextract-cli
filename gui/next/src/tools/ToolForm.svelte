@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formText } from "./form-text.ts";
-  import { formatList, message as uiText } from "../locale.ts";
+  import { message as uiText } from "../locale.ts";
   import { onMount, tick } from "svelte";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
@@ -24,7 +24,7 @@
   import { compatibleFile, libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+  import { fieldType, type Draft, type Params } from "./schema.ts";
   import { recipeFor, resolveRows, scoresOp, type PresentedField, type RegionMode } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
@@ -42,7 +42,10 @@
   import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
   import AlignMate from "./AlignMate.svelte";
   import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
-  import { onlineOnlyInputs, preflightFailure, prepareToolState, type prepareToolCheck } from "./offline-preflight.ts";
+  import { onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
+  import DestructiveConfirmDialog from "./DestructiveConfirmDialog.svelte";
+  import { needsDestructiveConfirmation } from "./destructive-confirm.ts";
+  import { applyDraftUpdate, prepareToolState, type prepareToolCheck } from "./form-validation.ts";
 
   let {
     op,
@@ -82,6 +85,7 @@
   let checkRequest: AbortController | undefined;
   let pending = $state("");
   let pendingParams = $state<Params>();
+  let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
   let canReplay = $state(false);
   let job = $state("");
   let dryRunJob = $state("");
@@ -360,58 +364,25 @@
   }
 
   function update(name: string, value: Draft) {
-    if (recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name) && drafts[name] !== value) {
-      const sampleField = `${name}_sample`;
-      drafts[sampleField] = "";
-      delete errors[sampleField];
-    }
-    if (
-      op === "vcf/chain-annotate" &&
-      name === "annotations" &&
-      typeof value === "string" &&
-      !value.split(",").includes("gtex") &&
-      drafts.pairs
-    ) {
-      drafts.pairs = "";
-      delete errors.pairs;
-    }
-    if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
-      drafts.r2 = "";
-      delete errors.r2;
-      inputNotice = formText.readWasClearedWhenYouChanged;
-    }
-    if (
-      operation &&
-      !mode?.options.some(({ value }) => value === name) &&
-      (value === true || (typeof value === "string" && value.trim()))
-    ) {
-      const incompatible = incompatibleInputs(operation.params, name);
-      if (incompatible.length) {
-        const cleared = incompatible.flatMap((name) => {
-          const field = rows.find((row) => row.name === name);
-          return field && drafts[name] ? [field] : [];
-        });
-        for (const field of cleared) {
-          drafts[field.name] = "";
-          delete errors[field.name];
-        }
-        if (cleared.length) {
-          const label = rows.find((field) => field.name === name)?.label ?? name;
-          inputNotice = uiText("next.tools.form.cleared", {
-            fields: formatList(cleared.map((field) => field.label)),
-            label,
-          });
-        }
-      }
-    }
-    drafts[name] = value;
-    delete errors[name];
+    const notice = applyDraftUpdate({
+      op,
+      name,
+      value,
+      drafts,
+      errors,
+      recipe,
+      operation,
+      modeOptions: mode?.options,
+      rows,
+    });
+    if (notice !== undefined) inputNotice = notice;
     invalidateCheck();
   }
 
   function invalidateCheck() {
     cancelCheck();
     checked = undefined;
+    confirmPending = undefined;
     plan = undefined;
     message = "";
     preflightError = undefined;
@@ -529,12 +500,17 @@
     }
   }
 
-  async function run(dryRun = false) {
+  async function run(dryRun = false, confirmed = false) {
     if (!checked || busy || checking || blocked || job) return;
     if (onlineOnlyNeedsConfirm) {
-      onlineNotices?.confirmOrRun(() => void run(dryRun));
+      onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
       return;
     }
+    if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
+      confirmPending = { params: { ...checked }, removalTargets: plan?.removal_targets };
+      return;
+    }
+    confirmPending = undefined;
     const id = newJobId();
     const params = dryRun ? { ...checked, dry_run: true } : checked;
     phase = "starting";
@@ -870,6 +846,7 @@
               class="ui-button"
               data-kind="primary"
               type="button"
+              aria-haspopup={operation.destructive ? "dialog" : undefined}
               disabled={!checked || busy || checking || !!blocked}
               onclick={() => run()}
             >
@@ -880,6 +857,14 @@
       {/if}
     </section>
   </form>
+  <DestructiveConfirmDialog
+    {operation}
+    pending={confirmPending}
+    action={recipe?.action}
+    {busy}
+    cancel={() => (confirmPending = undefined)}
+    confirm={() => void run(false, true)}
+  />
 {/if}
 
 <style>

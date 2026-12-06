@@ -48,6 +48,7 @@ export interface Estimate {
     components: Record<string, number>;
   }> | null;
   uncertainty: string[];
+  removal_targets?: string[];
 }
 
 export interface Capabilities {

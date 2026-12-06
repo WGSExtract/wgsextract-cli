@@ -250,6 +250,26 @@ def find(name: str) -> Operation:
     return op
 
 
+def job_deletes_data(op_name: str, raw_params: Mapping[str, Any]) -> bool:
+    """Whether a recorded job's operation or parameters delete data it didn't
+    make. Fails closed when a ``may_delete`` op's saved params can't be parsed."""
+    if op_name in {REMOVE, REFERENCE_REMOVAL, "vep/delete"}:
+        return True
+    op = operations().get(op_name)
+    if op is None:
+        return False
+    if op.deletes:
+        return True
+    if not op.may_delete:
+        return False
+    if any(bool(raw_params.get(f.name)) for f in op.fields() if f.spec.deletes):
+        return True
+    try:
+        return params_from_json(op, dict(raw_params)).deletes_data()
+    except RequestError:
+        return True
+
+
 def find_tool(tool_name: str) -> Operation | None:
     return next((o for o in operations().values() if o.tool_name == tool_name), None)
 
