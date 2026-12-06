@@ -50,14 +50,11 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         }
         unblockSetup = blockSetupDuringContextChange();
         switchGuard = beginBundleSwitch();
-        const loaded = await api<{ bundleGeneration?: number }>("/api/bundle/load", {
+        await api("/api/bundle/load", {
             method: "POST",
             body: { path: selectedPath },
         });
         switchGuard.commit();
-        if (typeof loaded?.bundleGeneration === "number") {
-            state.bundleGeneration = loaded.bundleGeneration;
-        }
         rememberBundlePickerPath(selectedPath);
         resetBundleClientState();
         await bootstrap();

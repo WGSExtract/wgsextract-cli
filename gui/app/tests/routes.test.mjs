@@ -11,6 +11,7 @@ import { parse as parseToml } from "smol-toml";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
+const { bundleStateIO, loadBundleState, replaceBundleContext } = await import("../dist/web/src/server/bundle-state.js");
 const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
 const { isLocalDesktopRequest, takeApiToken } = await import("../dist/web/src/server/request-guard.js");
@@ -2763,4 +2764,170 @@ test("#2187: /api/state/save binds writes to bundleGeneration and rejects stale 
   assert.equal(duringSwitch.status, 412);
   assert.equal((await duringSwitch.json()).code, "stale_bundle_generation");
   assert.deepEqual(JSON.parse(await readFile(path.join(bundleB, "state.json"), "utf8")).fieldValues, { sample: "from-b" });
+});
+
+test("#2187: bundle replacement drains admitted state-file writes without waiting for unfinished HTTP bodies", async (t) => {
+  const { baseURL, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
+  const bundleA = path.join(tempRoot, "bundle-a");
+  await mkdir(bundleA, { recursive: true });
+  context.bundleRoot = bundleA;
+
+  assert.equal((await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { fieldValues: { sample: "initial" } } },
+  })).status, 200);
+
+  const originalWrite = bundleStateIO.writeFileAtomically;
+  const writeStarted = Promise.withResolvers();
+  const releaseWrite = Promise.withResolvers();
+  let intercepted = false;
+  t.mock.method(bundleStateIO, "writeFileAtomically", async (filePath, contents) => {
+    if (!intercepted && contents.includes("admitted-before-switch")) {
+      intercepted = true;
+      writeStarted.resolve();
+      await releaseWrite.promise;
+    }
+    return originalWrite(filePath, contents);
+  });
+
+  // Start a validated save and pause it inside writeFileAtomically() after the final generation check.
+  const admittedSave = apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { fieldValues: { sample: "admitted-before-switch" } } },
+  });
+  await writeStarted.promise;
+
+  // Also open a second save whose HTTP body has not finished arriving yet.
+  const unfinishedPayload = JSON.stringify({
+    bundleGeneration: 0,
+    state: { fieldValues: { sample: "unfinished-body" } },
+  });
+  let finishUnfinishedBody;
+  const unfinishedResponse = new Promise((resolve, reject) => {
+    const req = httpRequest({
+      hostname: "127.0.0.1",
+      port,
+      path: "/api/state/save",
+      method: "POST",
+      headers: {
+        "x-gfc-token": apiToken,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(unfinishedPayload),
+      },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+    });
+    req.on("error", reject);
+    req.write(unfinishedPayload.slice(0, 12));
+    req.flushHeaders();
+    t.after(() => req.destroy());
+    finishUnfinishedBody = () => req.end(unfinishedPayload.slice(12));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  // Reload the same bundle via replaceBundleContext(): it must wait for the admitted write, not the unfinished HTTP body.
+  let switchSettled = false;
+  const switching = replaceBundleContext(
+    context,
+    async () => bundleA,
+    (root) => { context.bundleRoot = root; },
+  ).then(() => {
+    switchSettled = true;
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(context.setupContextChanging, true);
+  assert.equal(switchSettled, false, "bundle replacement waits for an already-admitted writeFileAtomically() to land");
+
+  // New writes arriving during setupContextChanging are immediately rejected without blocking replacement.
+  const rejectedDuringSwitch = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { fieldValues: { sample: "during-switch" } } },
+  });
+  assert.equal(rejectedDuringSwitch.status, 412);
+  assert.equal((await rejectedDuringSwitch.json()).code, "stale_bundle_generation");
+
+  // Releasing the admitted write allows replacement to finish immediately even while the unfinished HTTP body is still open.
+  releaseWrite.resolve();
+  assert.equal((await admittedSave).status, 200);
+  await switching;
+  assert.equal(context.setupContextChanging, false);
+  assert.equal(context.bundleGeneration, 1);
+
+  // Immediately reloading bundle A sees the committed write rather than pre-write state.
+  assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
+
+  // Finishing the stale unfinished HTTP body afterwards rejects with 412 and leaves state.json untouched.
+  finishUnfinishedBody();
+  const staleUnfinished = await unfinishedResponse;
+  assert.equal(staleUnfinished.status, 412);
+  assert.equal(staleUnfinished.body.code, "stale_bundle_generation");
+  assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
+});
+
+test("#2187: /api/next/settings and /api/manifest reject with 409 if the bundle switches during async reads", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const { baseURL, context, tempRoot } = await withTestServer(t, { manifest, bundleGeneration: 0, setupRevision: 0 });
+  const bundleA = path.join(tempRoot, "bundle-a");
+  const bundleB = path.join(tempRoot, "bundle-b");
+  await mkdir(bundleA, { recursive: true });
+  await mkdir(bundleB, { recursive: true });
+  await writeFile(path.join(bundleA, "config.toml"), "threads = 4\n");
+  await writeFile(path.join(bundleB, "config.toml"), "threads = 8\n");
+  await writeFile(path.join(bundleA, "state.json"), JSON.stringify({ colorTheme: "dark" }));
+  await writeFile(path.join(bundleB, "state.json"), JSON.stringify({ colorTheme: "light" }));
+  context.bundleRoot = bundleA;
+
+  const settingsLoadStarted = Promise.withResolvers();
+  const releaseSettingsLoad = Promise.withResolvers();
+  let pauseNextLoad = true;
+  context.localizedBundleLoader = {
+    async load() {
+      if (pauseNextLoad) {
+        pauseNextLoad = false;
+        settingsLoadStarted.resolve();
+        await releaseSettingsLoad.promise;
+      }
+      return { manifest, labels: {} };
+    },
+  };
+
+  // Start /api/next/settings while bundle A (gen 0) is active; switch to bundle B (gen 1) mid-read.
+  const staleNextSettings = apiFetch(baseURL, "/api/next/settings", { body: {} });
+  await settingsLoadStarted.promise;
+  context.bundleRoot = bundleB;
+  context.bundleGeneration = 1;
+  context.setupRevision = 1;
+  releaseSettingsLoad.resolve();
+
+  const nextSettingsResponse = await staleNextSettings;
+  assert.equal(nextSettingsResponse.status, 409);
+  assert.match((await nextSettingsResponse.json()).error, /setupBundleChanged/);
+
+  // A retry after the switch returns bundle B's own settings tagged with generation 1.
+  const freshNextSettings = await apiFetch(baseURL, "/api/next/settings", { body: {} });
+  assert.equal(freshNextSettings.status, 200);
+  const freshBody = await freshNextSettings.json();
+  assert.equal(freshBody.bundleGeneration, 1);
+  assert.equal(freshBody.bundleWorkspace, bundleB);
+  assert.equal(freshBody.colorTheme, "light");
+
+  // /api/manifest also rejects with 409 if setupContextChanging becomes true mid-read.
+  const manifestLoadStarted = Promise.withResolvers();
+  const releaseManifestLoad = Promise.withResolvers();
+  context.localizedBundleLoader = {
+    async load() {
+      manifestLoadStarted.resolve();
+      await releaseManifestLoad.promise;
+      return { manifest, labels: {} };
+    },
+  };
+  const staleManifest = apiFetch(baseURL, "/api/manifest");
+  await manifestLoadStarted.promise;
+  context.setupContextChanging = true;
+  releaseManifestLoad.resolve();
+  const manifestResponse = await staleManifest;
+  context.setupContextChanging = false;
+  assert.equal(manifestResponse.status, 409);
+  assert.match((await manifestResponse.json()).error, /setupBundleChanged/);
 });

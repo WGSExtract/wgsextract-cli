@@ -369,6 +369,185 @@ test("#2187: non-stale state save errors still reject without poisoning later sa
   assert.equal(attempts, 2);
 });
 
+test("#2187: failed manifest reload after bundle load keeps old generation so stale client state cannot overwrite the new bundle", async (t) => {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.uiMode = "advanced";
+  state.activePageID = "settings";
+  state.fieldValues = { sample: "from-a" };
+
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  let serverBundle = "/bundle-a";
+  let serverGeneration = 0;
+  const savedByBundle = { "/bundle-a": {}, "/bundle-b": {} };
+  const sentGenerations = [];
+  let staleRejections = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      serverBundle = body.path;
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+    }
+    assert.equal(url, "/api/state/save");
+    sentGenerations.push(body.bundleGeneration);
+    if (body.bundleGeneration !== serverGeneration) {
+      staleRejections += 1;
+      return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+    }
+    Object.assign(savedByBundle[serverBundle], body.state);
+    return Response.json(savedByBundle[serverBundle]);
+  });
+
+  // Simulate bootstrap() catching a /api/manifest failure and leaving A's fields/root intact.
+  await loadBundleFromPicker(async () => {
+    // bootstrap() handles /api/manifest failure internally without throwing or advancing state.bundleGeneration.
+  });
+
+  assert.equal(state.bundleGeneration, 0, "generation advances only when bootstrap() loads the replacement manifest");
+  assert.equal(state.bundleRootPath, "/bundle-a");
+  assert.deepEqual(state.fieldValues, { sample: "from-a" });
+
+  // Once saves resume after the failed bootstrap, A's fields still send generation 0 and cannot overwrite B.
+  await persistBundleState();
+  assert.deepEqual(sentGenerations, [0]);
+  assert.equal(staleRejections, 1);
+  assert.deepEqual(savedByBundle["/bundle-b"], {});
+});
+
+for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "commit"]) {
+  test(`#2187: 412 rejections during setupContextChanging replay in queue order on failure and discard on commit (${outcome})`, async (t) => {
+    resetState();
+    state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+    state.bundleRootPath = "/bundle-a";
+    state.sourceRootPath = "/bundle-a";
+    state.bundleGeneration = 0;
+    state.activePageID = "home";
+    state.fieldValues = { sample: "first" };
+
+    const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+    const firstFieldStarted = Promise.withResolvers();
+    const releaseFirstField = Promise.withResolvers();
+    const firstSectionStarted = Promise.withResolvers();
+    const releaseFirstSection = Promise.withResolvers();
+    const loadStarted = Promise.withResolvers();
+    const releaseLoad = Promise.withResolvers();
+    let setupContextChanging = false;
+    let serverBundle = "/bundle-a";
+    let serverGeneration = 0;
+    let fieldAttempts = 0;
+    let sectionAttempts = 0;
+    const committedFields = [];
+    const committedSections = [];
+    const savedByBundle = {
+      "/bundle-a": { sectionExpansion: {} },
+      "/bundle-b": { sectionExpansion: {} },
+    };
+
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (url === "/api/path/pick") {
+        return Response.json({ path: "/bundle-b" });
+      }
+      if (url === "/api/bundle/load") {
+        setupContextChanging = true;
+        loadStarted.resolve();
+        await releaseLoad.promise;
+        if (outcome === "commit") {
+          serverBundle = body.path;
+          serverGeneration += 1;
+          setupContextChanging = false;
+          return Response.json({ bundleRootPath: serverBundle, bundleGeneration: serverGeneration });
+        }
+        setupContextChanging = false;
+        return Response.json({ error: "Process termination failed." }, { status: 500 });
+      }
+      assert.equal(url, "/api/state/save");
+      if (body.state.fieldValues?.sample === "first" && fieldAttempts === 0) {
+        fieldAttempts += 1;
+        firstFieldStarted.resolve();
+        await releaseFirstField.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (body.state.sectionExpansion?.["bam/formats"] === false && sectionAttempts === 0) {
+        sectionAttempts += 1;
+        firstSectionStarted.resolve();
+        await releaseFirstSection.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (setupContextChanging || body.bundleGeneration !== serverGeneration) {
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      if (body.state.sectionExpansion) {
+        committedSections.push({ ...body.state.sectionExpansion });
+        Object.assign(savedByBundle[serverBundle].sectionExpansion, body.state.sectionExpansion);
+      } else {
+        committedFields.push(body.state.fieldValues?.sample);
+        Object.assign(savedByBundle[serverBundle], body.state);
+      }
+      return Response.json(savedByBundle[serverBundle]);
+    });
+
+    const firstField = persistBundleState();
+    const firstSection = persistSectionExpansion({ "bam/formats": false });
+    await Promise.all([firstFieldStarted.promise, firstSectionStarted.promise]);
+
+    state.fieldValues = { sample: "second" };
+    const secondField = persistBundleState();
+    // Different section key so the queued patch alone cannot restore the rejected one.
+    const secondSection = persistSectionExpansion({ "bam/output": true });
+
+    const loadAttempt = loadBundleFromPicker(async () => {
+      state.bundleRootPath = "/bundle-b";
+      state.sourceRootPath = "/bundle-b";
+      state.bundleGeneration = serverGeneration;
+      state.fieldValues = { sample: "bundle-b-default" };
+    });
+    await loadStarted.promise;
+
+    if (outcome === "fail-before-412-arrives") {
+      // Simulate /api/bundle/load failing slightly before the 412 responses arrive on the client.
+      releaseLoad.resolve();
+      await loadAttempt;
+      releaseFirstField.resolve();
+      releaseFirstSection.resolve();
+    } else {
+      // 412 responses arrive while /api/bundle/load is still in flight.
+      releaseFirstField.resolve();
+      releaseFirstSection.resolve();
+      await new Promise(setImmediate);
+      releaseLoad.resolve();
+      await loadAttempt;
+    }
+
+    await Promise.all([firstField, secondField, firstSection, secondSection]);
+
+    if (outcome === "commit") {
+      assert.deepEqual(committedFields, []);
+      assert.deepEqual(committedSections, []);
+      assert.deepEqual(savedByBundle["/bundle-b"], { sectionExpansion: {} });
+      assert.equal(state.bundleGeneration, 1);
+      assert.equal(state.bundleRootPath, "/bundle-b");
+    } else {
+      assert.deepEqual(committedFields, ["first", "second"]);
+      assert.deepEqual(committedSections, [{ "bam/formats": false }, { "bam/output": true }]);
+      assert.deepEqual(savedByBundle["/bundle-a"].fieldValues, { sample: "second" });
+      assert.deepEqual(savedByBundle["/bundle-a"].sectionExpansion, { "bam/formats": false, "bam/output": true });
+      assert.equal(state.bundleGeneration, 0);
+      assert.equal(state.bundleRootPath, "/bundle-a");
+    }
+  });
+}
+
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
   resetState();
   const control = { id: "settings" };

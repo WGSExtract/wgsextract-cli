@@ -13,6 +13,7 @@ type SaveContext = {
     stateQueue: Promise<void>;
     sectionQueue: Promise<void>;
     invalidated: boolean;
+    failedSwitches: number;
 };
 
 function createSaveContext(): SaveContext {
@@ -20,6 +21,7 @@ function createSaveContext(): SaveContext {
         stateQueue: Promise.resolve(),
         sectionQueue: Promise.resolve(),
         invalidated: false,
+        failedSwitches: 0,
     };
 }
 
@@ -74,6 +76,7 @@ export function beginBundleSwitch(): BundleSwitchGuard {
             if (committed) {
                 suppressSaves = false;
             } else {
+                activeSaveContext.failedSwitches += 1;
                 releaseGate();
             }
         },
@@ -101,22 +104,54 @@ async function waitForSwitchGate() {
     }
 }
 
-export async function saveStatePatch(patch: Record<string, unknown>, bundleGeneration = state.bundleGeneration) {
-    try {
-        await api<void>("/api/state/save", {
-            method: "POST",
-            body: {
-                bundleGeneration,
-                state: patch,
-            },
-        });
-    }
-    catch (error) {
-        if (isStaleBundleSaveError(error)) {
+async function sendStatePatch(
+    saveContext: SaveContext,
+    bundleGeneration: number,
+    bundleRoot: string,
+    patch: Record<string, unknown>,
+) {
+    for (;;) {
+        await waitForSwitchGate();
+        if (saveContext.invalidated || state.bundleGeneration !== bundleGeneration || state.bundleRootPath !== bundleRoot) {
             return;
         }
-        throw error;
+        const failedSwitchesBefore = saveContext.failedSwitches;
+        try {
+            await api<void>("/api/state/save", {
+                method: "POST",
+                body: {
+                    bundleGeneration,
+                    state: patch,
+                },
+            });
+            return;
+        }
+        catch (error) {
+            if (!isStaleBundleSaveError(error)) {
+                throw error;
+            }
+            // A 412 can happen while a bundle switch is in flight (`setupContextChanging`). Wait for the
+            // switch outcome and replay in queue order if the switch fails, or discard once it commits.
+            if (activeSwitchGate !== null) {
+                await waitForSwitchGate();
+                if (saveContext.invalidated || state.bundleGeneration !== bundleGeneration || state.bundleRootPath !== bundleRoot) {
+                    return;
+                }
+                continue;
+            }
+            if (!saveContext.invalidated && saveContext.failedSwitches > failedSwitchesBefore) {
+                continue;
+            }
+            return;
+        }
     }
+}
+
+export async function saveStatePatch(patch: Record<string, unknown>, bundleGeneration = state.bundleGeneration) {
+    if (suppressSaves) {
+        return;
+    }
+    await sendStatePatch(activeSaveContext, bundleGeneration, state.bundleRootPath, patch);
 }
 
 function enqueueSave(
@@ -126,13 +161,7 @@ function enqueueSave(
     bundleRoot: string,
     patch: Record<string, unknown>,
 ) {
-    const save = saveContext[queueKey].then(async () => {
-        await waitForSwitchGate();
-        if (saveContext.invalidated || state.bundleGeneration !== bundleGeneration || state.bundleRootPath !== bundleRoot) {
-            return;
-        }
-        await saveStatePatch(patch, bundleGeneration);
-    });
+    const save = saveContext[queueKey].then(() => sendStatePatch(saveContext, bundleGeneration, bundleRoot, patch));
     saveContext[queueKey] = save.catch(() => undefined);
     return save;
 }
