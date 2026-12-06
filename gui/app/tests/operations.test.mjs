@@ -658,11 +658,12 @@ test("#2187: config-bound edits straddling a bundle switch do not overwrite the 
   const flagsControl = state.manifest.pages[0].sections[0].controls[3];
 
   // Start config-bound field edit, direct config setting edit, checkbox group edit, and config load on Bundle A.
+  // All three edits target `settings`, so the first save holds the per-target queue while the other two wait behind it.
   const staleFieldEdit = fieldValueChanged("/a/ref-edited", refControl);
   const staleSettingEdit = configSettingChanged("/a/out-edited", outSetting, settingsControl);
   const staleCheckboxEdit = checkedOptionsChanged(new Set(["fast"]), flagsControl);
   const staleConfigLoad = loadConfig(settingsControl);
-  await waitUntil(() => heldConfigSaves.length === 3);
+  await waitUntil(() => heldConfigSaves.length === 1);
   await configLoadStarted.promise;
 
   // Switch to Bundle B, which shares the same config control ID ("settings") and field IDs.
@@ -690,6 +691,7 @@ test("#2187: config-bound edits straddling a bundle switch do not overwrite the 
   heldConfigLoad.resolve();
   await Promise.all([staleFieldEdit, staleSettingEdit, staleCheckboxEdit, staleConfigLoad]);
 
+  assert.equal(heldConfigSaves.length, 1, "queued stale Bundle A saves must discard without sending after commit");
   assert.equal(state.configFilePaths.settings, "/bundle-b/config.toml");
   assert.equal(state.configValues["settings.ref"], "/b/ref");
   assert.equal(state.configValues["settings.out"], "/b/out");
@@ -1253,29 +1255,34 @@ test("#2187: apiStream sends x-wgse-bundle-generation from captured token, not l
   assert.equal(seenHeaders[1]["x-wgse-bundle-generation"], undefined);
 });
 
+function setupBundleAConfigSaveState(refValue = "/a/ref-edited", extraControls = []) {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+  state.bundleRootPath = "/bundle-a";
+  state.sourceRootPath = "/bundle-a";
+  state.bundleGeneration = 0;
+  state.labels = {
+    ...state.labels,
+    configSavedFormat: "Saved %{count} settings to %{path}",
+    configSaveErrorFormat: "Could not save %{label}: %{error}",
+  };
+  const refSetting = { id: "ref", key: "ref_path", kind: "path", value: "" };
+  const settingsControl = {
+    id: "settings",
+    kind: "configEditor",
+    label: "Settings",
+    configFile: { path: "config.toml" },
+    settings: [refSetting],
+  };
+  state.manifest = { pages: [{ id: "settings", sections: [{ controls: [settingsControl, ...extraControls] }] }] };
+  state.configFilePaths = { settings: "/bundle-a/config.toml" };
+  state.configValues = { "settings.ref": refValue };
+  return { refSetting, settingsControl };
+}
+
 for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "commit"]) {
   test(`#2237: saveConfig replays captured values/path/token on 412 when bundle replacement fails and discards on commit (${outcome})`, async (t) => {
-    resetState();
-    state.networkSettings = { ...state.networkSettings, consent: "accepted" };
-    state.bundleRootPath = "/bundle-a";
-    state.sourceRootPath = "/bundle-a";
-    state.bundleGeneration = 0;
-    state.labels = {
-      ...state.labels,
-      configSavedFormat: "Saved %{count} settings to %{path}",
-      configSaveErrorFormat: "Could not save %{label}: %{error}",
-    };
-    const refSetting = { id: "ref", key: "ref_path", kind: "path", value: "" };
-    const settingsControl = {
-      id: "settings",
-      kind: "configEditor",
-      label: "Settings",
-      configFile: { path: "config.toml" },
-      settings: [refSetting],
-    };
-    state.manifest = { pages: [{ id: "settings", sections: [{ controls: [settingsControl] }] }] };
-    state.configFilePaths = { settings: "/bundle-a/config.toml" };
-    state.configValues = { "settings.ref": "/a/ref-edited" };
+    const { refSetting, settingsControl } = setupBundleAConfigSaveState();
 
     const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
     const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
@@ -1383,6 +1390,159 @@ for (const outcome of ["fail-while-412-in-flight", "fail-before-412-arrives", "c
     }
   });
 }
+
+test("#2237: delayed 412 replay of an older saveConfig cannot overwrite a newer save for the same config target", async (t) => {
+  const otherSetting = { id: "out", key: "out_dir", kind: "path", value: "" };
+  const otherControl = {
+    id: "other_settings",
+    kind: "configEditor",
+    label: "Other Settings",
+    configFile: { path: "other.toml" },
+    settings: [otherSetting],
+  };
+  const { refSetting, settingsControl } = setupBundleAConfigSaveState("/a/ref-older", [otherControl]);
+  state.configFilePaths.other_settings = "/bundle-a/other.toml";
+  state.configValues["other_settings.out"] = "/a/other-1";
+
+  const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const firstSaveStarted = Promise.withResolvers();
+  const releaseOlder412 = Promise.withResolvers();
+  const seenConfigSaves = [];
+  let settingsAttempts = 0;
+  let committedSettings = null;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      return Response.json({ error: "Bundle load failed." }, { status: 500 });
+    }
+    assert.equal(url, "/api/config/save");
+    seenConfigSaves.push({ controlID: body.controlID, path: body.path, values: { ...body.values } });
+    if (body.controlID === "settings") {
+      settingsAttempts += 1;
+      if (settingsAttempts === 1) {
+        firstSaveStarted.resolve();
+        await releaseOlder412.promise;
+        return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+      }
+      committedSettings = { path: body.path, values: { ...body.values } };
+    }
+    return Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
+  });
+
+  // 1) Start the older save and wait until its request is in flight.
+  const olderSave = saveConfig(settingsControl, false, [refSetting]);
+  await firstSaveStarted.promise;
+
+  // 2) Fail a bundle switch while the older save's 412 is still delayed in flight.
+  await loadBundleFromPicker(async () => {});
+
+  // 3) Enqueue a newer save for the same config target before the older 412 arrives, then mutate live state
+  //    to prove the newer save captured its values before enqueueing.
+  state.configValues["settings.ref"] = "/a/ref-newer";
+  const newerSave = saveConfig(settingsControl, false, [refSetting]);
+  state.configValues["settings.ref"] = "/a/ref-unsaved";
+
+  // An unrelated config target in the same bundle should still save without waiting behind `settings`.
+  assert.equal(await saveConfig(otherControl, false, [otherSetting]), true);
+
+  // Give the event loop a turn: an unserialized newer save would have completed before the older 412 arrived.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(
+    seenConfigSaves.filter((save) => save.controlID === "settings").length,
+    1,
+    "newer save for the same config target must wait behind the older save and its 412 replay",
+  );
+
+  // 4) Release the older save's delayed 412 and verify the newer edit wins on disk.
+  releaseOlder412.resolve();
+  assert.deepEqual(await Promise.all([olderSave, newerSave]), [true, true]);
+
+  const settingsSaves = seenConfigSaves.filter((save) => save.controlID === "settings");
+  assert.deepEqual(settingsSaves, [
+    { controlID: "settings", path: "/bundle-a/config.toml", values: { ref_path: "/a/ref-older" } },
+    { controlID: "settings", path: "/bundle-a/config.toml", values: { ref_path: "/a/ref-older" } },
+    { controlID: "settings", path: "/bundle-a/config.toml", values: { ref_path: "/a/ref-newer" } },
+  ]);
+  assert.deepEqual(committedSettings, {
+    path: "/bundle-a/config.toml",
+    values: { ref_path: "/a/ref-newer" },
+  });
+});
+
+test("#2237: saveConfig discards ok result silently if a bundle switch commits before saveConfig resumes", async (t) => {
+  const { refSetting, settingsControl } = setupBundleAConfigSaveState();
+
+  const { saveConfig } = await import("../dist/web/src/client/operations-config.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+
+  const configSaveStarted = Promise.withResolvers();
+  const releaseConfigSave = Promise.withResolvers();
+  const bundleLoadStarted = Promise.withResolvers();
+  const releaseBundleLoad = Promise.withResolvers();
+  const releaseBootstrap = Promise.withResolvers();
+  let serverGeneration = 0;
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (url === "/api/path/pick") {
+      return Response.json({ path: "/bundle-b" });
+    }
+    if (url === "/api/bundle/load") {
+      bundleLoadStarted.resolve();
+      await releaseBundleLoad.promise;
+      serverGeneration += 1;
+      return Response.json({ bundleRootPath: body.path, bundleGeneration: serverGeneration });
+    }
+    assert.equal(url, "/api/config/save");
+    configSaveStarted.resolve();
+    await releaseConfigSave.promise;
+    return Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
+  });
+
+  const savePromise = saveConfig(settingsControl, true, [refSetting]);
+  await configSaveStarted.promise;
+
+  const loadPromise = loadBundleFromPicker(async () => {
+    state.bundleRootPath = "/bundle-b";
+    state.sourceRootPath = "/bundle-b";
+    state.bundleGeneration = serverGeneration;
+    state.configFilePaths = {};
+    await releaseBootstrap.promise;
+  });
+  await bundleLoadStarted.promise;
+
+  // Resolve `/api/config/save` just before `/api/bundle/load` in the same turn so `withBundleSwitchReplay`
+  // checks the token before `switchGuard.commit()` runs, while `saveConfig` resumes after commit + reset.
+  releaseConfigSave.resolve();
+  releaseBundleLoad.resolve();
+
+  const saved = await savePromise;
+  assert.equal(saved, false);
+  assert.equal(
+    state.configFilePaths.settings,
+    undefined,
+    "stale saveConfig must not write old bundle config path into reset state",
+  );
+  assert.equal(
+    state.terminalEntries.some((entry) => /Saved 1 settings/.test(entry.title) || /Saved 1 settings/.test(entry.body ?? "")),
+    false,
+    "stale saveConfig must not append an outdated success message after switch commit",
+  );
+
+  releaseBootstrap.resolve();
+  await loadPromise;
+  assert.equal(state.configFilePaths.settings, undefined);
+  assert.equal(
+    state.terminalEntries.some((entry) => /Saved 1 settings/.test(entry.title) || /Saved 1 settings/.test(entry.body ?? "")),
+    false,
+  );
+});
 
 test("#2237: unexpected stale-generation 412 on precheck, config load, config save, action requests, and readStream flags the reload banner", async (t) => {
   const { loadConfig, saveConfig } = await import("../dist/web/src/client/operations-config.js");

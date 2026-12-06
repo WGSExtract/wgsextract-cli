@@ -196,18 +196,51 @@ async function saveSetting(value: string, setting: ConfigSetting, control: Contr
         scheduleRender();
     }
 }
+const configSaveQueues = new WeakMap<BundleToken["saveContext"], Map<string, Promise<void>>>();
+
+/** Serializes captured config saves (and their 412 replays) per bundle and config target. */
+function enqueueConfigSave(
+    bundleToken: BundleToken,
+    targetKey: string,
+    task: () => Promise<boolean>,
+): Promise<boolean> {
+    if (!isBundleTokenCurrent(bundleToken)) {
+        return Promise.resolve(false);
+    }
+    const targetQueues = configSaveQueues.get(bundleToken.saveContext) ?? new Map<string, Promise<void>>();
+    configSaveQueues.set(bundleToken.saveContext, targetQueues);
+    const previous = targetQueues.get(targetKey) ?? Promise.resolve();
+    const run = previous.then(async () => {
+        if (!isBundleTokenCurrent(bundleToken)) {
+            return false;
+        }
+        return task();
+    });
+    const tail = run.then(
+        () => undefined,
+        () => undefined,
+    );
+    targetQueues.set(targetKey, tail);
+    void tail.then(() => {
+        if (targetQueues.get(targetKey) === tail) {
+            targetQueues.delete(targetKey);
+        }
+    });
+    return run;
+}
+
 /**
  * Saves `settings` (all of the editor's by default). A change saves only its own setting, so values this
  * window loaded earlier never undo what the CLI or another window saved since.
  */
-export async function saveConfig(
+export function saveConfig(
     control: ControlSpec,
     reportSuccess = false,
     settings = control.settings ?? [],
     bundleToken: BundleToken = captureBundleToken(),
 ): Promise<boolean> {
     if (!isBundleTokenCurrent(bundleToken)) {
-        return false;
+        return Promise.resolve(false);
     }
     const path = state.configFilePaths[control.id];
     const values = Object.fromEntries(
@@ -215,30 +248,32 @@ export async function saveConfig(
             .filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true)
             .map((setting) => [setting.key, state.configValues[configValueKey(control, setting)] ?? setting.value ?? ""]),
     );
-    try {
-        const outcome = await withBundleSwitchReplay(bundleToken, () => api<ConfigSaveResponse>("/api/config/save", {
-            method: "POST",
-            bundleGeneration: bundleToken.bundleGeneration,
-            body: { controlID: control.id, path, values },
-        }));
-        if (outcome.status === "discarded") {
-            return false;
+    return enqueueConfigSave(bundleToken, control.id, async () => {
+        try {
+            const outcome = await withBundleSwitchReplay(bundleToken, () => api<ConfigSaveResponse>("/api/config/save", {
+                method: "POST",
+                bundleGeneration: bundleToken.bundleGeneration,
+                body: { controlID: control.id, path, values },
+            }));
+            if (outcome.status === "discarded" || !isBundleTokenCurrent(bundleToken)) {
+                return false;
+            }
+            if (outcome.status === "stale") {
+                throw outcome.error;
+            }
+            state.configFilePaths[control.id] = outcome.value.path;
+            if (reportSuccess) {
+                appendTerminal("config", formatLabel(state.labels.configSavedFormat, { count: outcome.value.keyCount, path: outcome.value.path }));
+            }
+            return true;
         }
-        if (outcome.status === "stale") {
-            throw outcome.error;
+        catch (error) {
+            if (!isBundleTokenCurrent(bundleToken)) {
+                return false;
+            }
+            appendTerminal("error", formatLabel(state.labels.configSaveErrorFormat, { label: control.label, error: errorMessage(error) }));
+            scheduleRender();
+            throw error;
         }
-        state.configFilePaths[control.id] = outcome.value.path;
-        if (reportSuccess) {
-            appendTerminal("config", formatLabel(state.labels.configSavedFormat, { count: outcome.value.keyCount, path: outcome.value.path }));
-        }
-        return true;
-    }
-    catch (error) {
-        if (!isBundleTokenCurrent(bundleToken)) {
-            return false;
-        }
-        appendTerminal("error", formatLabel(state.labels.configSaveErrorFormat, { label: control.label, error: errorMessage(error) }));
-        scheduleRender();
-        throw error;
-    }
+    });
 }
