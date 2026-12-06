@@ -7,7 +7,10 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Callable
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
@@ -70,6 +73,32 @@ _AVIF_BRANDS = frozenset({b"avif", b"avis"})
 _HEIC_BRANDS = frozenset({b"heic", b"heix", b"hevc", b"hevx"})
 _HEIF_CONTAINERS = frozenset({b"mif1", b"msf1"})
 _HEIF_BRANDS = frozenset({b"mif1", b"msf1", b"heim", b"heis", b"hevm", b"hevs"})
+
+_FOLDER_LOCKS_GUARD = threading.Lock()
+_FOLDER_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
+
+
+@contextmanager
+def _person_folder_lock(folder: Path) -> Iterator[None]:
+    """Serialize photo writes and removals per canonical folder in-process.
+
+    Concurrent writers from separate OS processes are not coordinated by this lock.
+    """
+    key = os.path.normcase(os.path.realpath(folder))
+    with _FOLDER_LOCKS_GUARD:
+        lock, refs = _FOLDER_LOCKS.get(key, (threading.Lock(), 0))
+        _FOLDER_LOCKS[key] = (lock, refs + 1)
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+        with _FOLDER_LOCKS_GUARD:
+            cur_lock, cur_refs = _FOLDER_LOCKS[key]
+            if cur_refs <= 1:
+                del _FOLDER_LOCKS[key]
+            else:
+                _FOLDER_LOCKS[key] = (cur_lock, cur_refs - 1)
 
 
 def _is_linked(info: os.stat_result) -> bool:
@@ -204,6 +233,368 @@ def _checked_directory(folder: Path, allowed: Callable[[Path], bool] | None) -> 
     return not _is_linked(info) and stat.S_ISDIR(info.st_mode)
 
 
+def _has_reparse_ancestor(path: Path) -> bool:
+    """Return True if ``path`` or any ancestor is a symlink or reparse point."""
+    current = path
+    while True:
+        try:
+            info = current.lstat()
+        except OSError:
+            return True
+        if _is_linked(info):
+            return True
+        parent = current.parent
+        if parent == current:
+            return False
+        current = parent
+
+
+def _assert_real_dir(path: Path) -> os.stat_result:
+    try:
+        info = path.lstat()
+    except OSError:
+        raise PermissionError("Person folder is not writable or not allowed.") from None
+    if _is_linked(info) or not stat.S_ISDIR(info.st_mode):
+        raise PermissionError("Person folder is not writable or not allowed.")
+    return info
+
+
+def _write_fd_all(fd: int, data: bytes) -> None:
+    try:
+        view = memoryview(data)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _validate_windows_dir(
+    folder: Path, allowed: Callable[[Path], bool] | None
+) -> tuple[Path, os.stat_result]:
+    if not _checked_directory(folder, allowed) or _has_reparse_ancestor(folder):
+        raise PermissionError("Person folder is not writable or not allowed.")
+    real_folder = Path(os.path.realpath(folder))
+    if (allowed is not None and not allowed(real_folder)) or _has_reparse_ancestor(
+        real_folder
+    ):
+        raise PermissionError("Person folder is not writable or not allowed.")
+    folder_stat = _assert_real_dir(folder)
+    expected_stat = _assert_real_dir(real_folder)
+    if not os.path.samestat(folder_stat, expected_stat):
+        raise PermissionError("Person folder is not writable or not allowed.")
+    return real_folder, expected_stat
+
+
+def _revalidate_windows_dir(
+    folder: Path,
+    expected_real: Path,
+    expected_stat: os.stat_result,
+    allowed: Callable[[Path], bool] | None,
+) -> None:
+    real_folder, current_stat = _validate_windows_dir(folder, allowed)
+    if real_folder != expected_real or not os.path.samestat(
+        current_stat, expected_stat
+    ):
+        raise PermissionError("Person folder changed during photo update.")
+
+
+if sys.platform != "win32":
+    _SUPPORTS_POSIX_DIR_FD = (
+        os.open in os.supports_dir_fd
+        and os.rename in os.supports_dir_fd
+        and os.unlink in os.supports_dir_fd
+        and os.stat in os.supports_dir_fd
+        and os.scandir in os.supports_fd
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+    )
+
+    def _verify_pinned_dir_fd(
+        dir_fd: int,
+        folder: Path,
+        real_folder: Path,
+        real_stat: os.stat_result,
+        allowed: Callable[[Path], bool] | None,
+    ) -> None:
+        try:
+            fd_stat = os.fstat(dir_fd)
+            post_real = Path(os.path.realpath(folder))
+            post_stat = _assert_real_dir(post_real)
+        except OSError:
+            raise PermissionError(
+                "Person folder is not writable or not allowed."
+            ) from None
+        if (
+            not stat.S_ISDIR(fd_stat.st_mode)
+            or not os.path.samestat(fd_stat, real_stat)
+            or post_real != real_folder
+            or (allowed is not None and not allowed(post_real))
+            or not os.path.samestat(fd_stat, post_stat)
+        ):
+            raise PermissionError("Person folder changed while opening.")
+
+    @contextmanager
+    def _open_pinned_dir(
+        folder: Path, allowed: Callable[[Path], bool] | None
+    ) -> Iterator[tuple[int, Path]]:
+        if not _checked_directory(folder, allowed):
+            raise PermissionError("Person folder is not writable or not allowed.")
+        real_folder = Path(os.path.realpath(folder))
+        if allowed is not None and not allowed(real_folder):
+            raise PermissionError("Person folder is not writable or not allowed.")
+        lstat_before = _assert_real_dir(folder)
+        real_stat = _assert_real_dir(real_folder)
+        if not os.path.samestat(lstat_before, real_stat):
+            raise PermissionError("Person folder is not writable or not allowed.")
+        try:
+            dir_fd = os.open(real_folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            raise PermissionError(
+                "Person folder is not writable or not allowed."
+            ) from None
+        try:
+            _verify_pinned_dir_fd(dir_fd, folder, real_folder, real_stat, allowed)
+            yield dir_fd, real_folder
+        finally:
+            os.close(dir_fd)
+
+    def _list_dir_fd(dir_fd: int) -> list[str]:
+        list_fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=dir_fd)
+        try:
+            with os.scandir(list_fd) as listing:
+                return [entry.name for entry in listing]
+        finally:
+            os.close(list_fd)
+
+    def _cleanup_uploads_posix(
+        dir_fd: int, target_name: str, target_stat: os.stat_result
+    ) -> None:
+        for name in _list_dir_fd(dir_fd):
+            if name == target_name or not is_upload_photo_name(name):
+                continue
+            try:
+                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if (
+                _is_linked(info)
+                or not stat.S_ISREG(info.st_mode)
+                or os.path.samestat(info, target_stat)
+            ):
+                continue
+            try:
+                os.unlink(name, dir_fd=dir_fd)
+            except FileNotFoundError:
+                continue
+
+    def _write_person_photo_posix(
+        folder: Path,
+        data: bytes,
+        media_type: AvatarMediaType,
+        target_name: str,
+        allowed: Callable[[Path], bool] | None,
+    ) -> DetectedPhoto:
+        target = folder / target_name
+        if target.parent != folder or (allowed is not None and not allowed(target)):
+            raise PermissionError("Photo destination is outside allowed folders.")
+        with _open_pinned_dir(folder, allowed) as (dir_fd, _real_folder):
+            try:
+                existing = os.stat(target_name, dir_fd=dir_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                existing = None
+            if existing is not None and (
+                _is_linked(existing) or not stat.S_ISREG(existing.st_mode)
+            ):
+                raise PermissionError(
+                    "Refusing to replace a non-regular file or symlink."
+                )
+
+            tmp_name = f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            fd = os.open(tmp_name, flags, 0o600, dir_fd=dir_fd)
+            try:
+                _write_fd_all(fd, data)
+                os.replace(tmp_name, target_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            except BaseException:
+                try:
+                    os.unlink(tmp_name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+                raise
+
+            target_stat = os.stat(target_name, dir_fd=dir_fd, follow_symlinks=False)
+            _cleanup_uploads_posix(dir_fd, target_name, target_stat)
+            return DetectedPhoto(
+                path=target,
+                rel_path=target_name,
+                media_type=media_type,
+                size_bytes=target_stat.st_size,
+                mtime_ns=target_stat.st_mtime_ns,
+                mtime_ms=target_stat.st_mtime_ns // 1_000_000,
+                etag=photo_etag(target_stat),
+                removable=True,
+            )
+
+    def _remove_person_photo_posix(
+        folder: Path,
+        allowed: Callable[[Path], bool] | None,
+    ) -> bool:
+        removed = False
+        with _open_pinned_dir(folder, allowed) as (dir_fd, _real_folder):
+            for name in _list_dir_fd(dir_fd):
+                if not is_upload_photo_name(name):
+                    continue
+                try:
+                    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if _is_linked(info) or not stat.S_ISREG(info.st_mode):
+                    continue
+                try:
+                    os.unlink(name, dir_fd=dir_fd)
+                except FileNotFoundError:
+                    continue
+                removed = True
+        return removed
+
+
+def _cleanup_uploads_windows(
+    folder: Path,
+    real_folder: Path,
+    expected_stat: os.stat_result,
+    target_name: str,
+    target_stat: os.stat_result,
+    allowed: Callable[[Path], bool] | None,
+) -> None:
+    with os.scandir(real_folder) as listing:
+        names = [entry.name for entry in listing]
+    for name in names:
+        if name == target_name or not is_upload_photo_name(name):
+            continue
+        candidate = real_folder / name
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        if (
+            _is_linked(info)
+            or not stat.S_ISREG(info.st_mode)
+            or os.path.samestat(info, target_stat)
+        ):
+            continue
+        if allowed is not None and not allowed(candidate):
+            continue
+        try:
+            candidate.unlink()
+        except FileNotFoundError:
+            continue
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+
+
+def _write_person_photo_windows(
+    folder: Path,
+    data: bytes,
+    media_type: AvatarMediaType,
+    target_name: str,
+    allowed: Callable[[Path], bool] | None,
+) -> DetectedPhoto:
+    # Python's Windows os.open/os.replace/os.unlink lack dir_fd support, so a narrow
+    # TOCTOU window remains if an ancestor is renamed to a reparse point between
+    # validation and the syscall; re-validating every component before and after each
+    # step and rejecting reparse points mitigates this as far as portable APIs allow.
+    real_folder, expected_stat = _validate_windows_dir(folder, allowed)
+    target = real_folder / target_name
+    if target.parent != real_folder or (
+        allowed is not None
+        and (not allowed(folder / target_name) or not allowed(target))
+    ):
+        raise PermissionError("Photo destination is outside allowed folders.")
+    try:
+        existing = target.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and (
+        _is_linked(existing) or not stat.S_ISREG(existing.st_mode)
+    ):
+        raise PermissionError("Refusing to replace a non-regular file or symlink.")
+
+    tmp = real_folder / f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
+    if allowed is not None and not allowed(tmp):
+        raise PermissionError("Temporary photo path is outside allowed folders.")
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        _write_fd_all(fd, data)
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        os.replace(tmp, target)
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+    except BaseException:
+        try:
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    target_stat = target.lstat()
+    _cleanup_uploads_windows(
+        folder, real_folder, expected_stat, target_name, target_stat, allowed
+    )
+    return DetectedPhoto(
+        path=folder / target_name,
+        rel_path=target_name,
+        media_type=media_type,
+        size_bytes=target_stat.st_size,
+        mtime_ns=target_stat.st_mtime_ns,
+        mtime_ms=target_stat.st_mtime_ns // 1_000_000,
+        etag=photo_etag(target_stat),
+        removable=True,
+    )
+
+
+def _remove_person_photo_windows(
+    folder: Path,
+    allowed: Callable[[Path], bool] | None,
+) -> bool:
+    # Same residual Windows TOCTOU caveat as _write_person_photo_windows: no dir_fd
+    # for unlink on Windows, so every component is re-validated before and after each
+    # unlink and any reparse point is refused.
+    real_folder, expected_stat = _validate_windows_dir(folder, allowed)
+    removed = False
+    with os.scandir(real_folder) as listing:
+        names = [entry.name for entry in listing]
+    for name in names:
+        if not is_upload_photo_name(name):
+            continue
+        candidate = real_folder / name
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        if _is_linked(info) or not stat.S_ISREG(info.st_mode):
+            continue
+        if allowed is not None and not allowed(candidate):
+            continue
+        try:
+            candidate.unlink()
+        except FileNotFoundError:
+            continue
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        removed = True
+    return removed
+
+
 def detect_person_photo(
     folder: Path,
     *,
@@ -298,85 +689,15 @@ def write_person_photo(
     media_type = sniff_image_type(data[:SNIFF_BYTES])
     if media_type is None:
         raise ValueError("Unsupported image format.")
-    if not _checked_directory(folder, allowed):
-        raise PermissionError("Person folder is not writable or not allowed.")
-
     target_name = f"{UPLOAD_STEM}{MEDIA_TYPE_EXTENSION[media_type]}"
-    target = folder / target_name
-    if target.parent != folder or (allowed is not None and not allowed(target)):
-        raise PermissionError("Photo destination is outside allowed folders.")
-    try:
-        existing = target.lstat()
-    except FileNotFoundError:
-        existing = None
-    if existing is not None and (
-        _is_linked(existing) or not stat.S_ISREG(existing.st_mode)
-    ):
-        raise PermissionError("Refusing to replace a non-regular file or symlink.")
-
-    tmp = folder / f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
-    if allowed is not None and not allowed(tmp):
-        raise PermissionError("Temporary photo path is outside allowed folders.")
-    flags = (
-        os.O_WRONLY
-        | os.O_CREAT
-        | os.O_EXCL
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-    )
-    fd = os.open(tmp, flags, 0o600)
-    try:
-        try:
-            view = memoryview(data)
-            written = 0
-            while written < len(view):
-                written += os.write(fd, view[written:])
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(tmp, target)
-    except BaseException:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-
-    # Remove any older person_photo.* files with other extensions (or case).
-    try:
-        with os.scandir(folder) as listing:
-            for entry in listing:
-                name = entry.name
-                if name == target_name or not is_upload_photo_name(name):
-                    continue
-                candidate = folder / name
-                try:
-                    if entry.is_symlink():
-                        continue
-                    info = candidate.lstat()
-                    if _is_linked(info) or not stat.S_ISREG(info.st_mode):
-                        continue
-                    if os.path.samefile(candidate, target):
-                        continue
-                    if allowed is not None and not allowed(candidate):
-                        continue
-                    candidate.unlink(missing_ok=True)
-                except OSError:
-                    continue
-    except OSError:
-        pass
-
-    info = target.lstat()
-    return DetectedPhoto(
-        path=target,
-        rel_path=target_name,
-        media_type=media_type,
-        size_bytes=info.st_size,
-        mtime_ns=info.st_mtime_ns,
-        mtime_ms=info.st_mtime_ns // 1_000_000,
-        etag=photo_etag(info),
-        removable=True,
-    )
+    with _person_folder_lock(folder):
+        if sys.platform != "win32" and _SUPPORTS_POSIX_DIR_FD:
+            return _write_person_photo_posix(
+                folder, data, media_type, target_name, allowed
+            )
+        return _write_person_photo_windows(
+            folder, data, media_type, target_name, allowed
+        )
 
 
 def remove_person_photo(
@@ -385,25 +706,7 @@ def remove_person_photo(
     allowed: Callable[[Path], bool] | None = None,
 ) -> bool:
     """Delete only ``person_photo.*`` regular files from the root of ``folder``."""
-    if not _checked_directory(folder, allowed):
-        raise PermissionError("Person folder is not writable or not allowed.")
-    removed = False
-    with os.scandir(folder) as listing:
-        for entry in listing:
-            name = entry.name
-            if not is_upload_photo_name(name):
-                continue
-            candidate = folder / name
-            try:
-                if entry.is_symlink():
-                    continue
-                info = candidate.lstat()
-                if _is_linked(info) or not stat.S_ISREG(info.st_mode):
-                    continue
-                if allowed is not None and not allowed(candidate):
-                    continue
-                candidate.unlink(missing_ok=True)
-                removed = True
-            except OSError:
-                continue
-    return removed
+    with _person_folder_lock(folder):
+        if sys.platform != "win32" and _SUPPORTS_POSIX_DIR_FD:
+            return _remove_person_photo_posix(folder, allowed)
+        return _remove_person_photo_windows(folder, allowed)

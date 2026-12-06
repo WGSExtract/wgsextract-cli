@@ -83,6 +83,8 @@ test(
     let currentPhotoBytes = initialPng;
     let uploadCalls = 0;
     let deleteCalls = 0;
+    let failInitialGetOnce = true;
+    let failDeleteOnce = true;
 
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.addInitScript(() => {
@@ -143,6 +145,11 @@ test(
           await route.fulfill({ status: 404, json: { error: { code: "not_found", message: "No photo" } } });
           return;
         }
+        if (failInitialGetOnce) {
+          failInitialGetOnce = false;
+          await route.fulfill({ status: 503, json: { error: { code: "busy", message: "Temporary failure" } } });
+          return;
+        }
         await route.fulfill({
           status: 200,
           headers: {
@@ -172,6 +179,14 @@ test(
       }
       if (method === "DELETE") {
         deleteCalls += 1;
+        if (failDeleteOnce) {
+          failDeleteOnce = false;
+          await route.fulfill({
+            status: 500,
+            json: { error: { code: "io_error", message: "Could not remove person photo" } },
+          });
+          return;
+        }
         currentAvatar = null;
         await route.fulfill({ status: 200, json: { removed: true, avatar: null } });
         return;
@@ -182,15 +197,21 @@ test(
     await page.goto(`${url}/next/#person/${adaId}`);
     await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
 
-    // Ada's detected photo loads in BOTH the sidebar and the person page header.
+    // First GET fails transiently (503) -> shows initials without locking out recovery.
     const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
     const sidebarGrace = page.locator("nav.sidebar a.person-nav", { hasText: "Grace Hopper" });
     const headerImg = page.locator("header.person-heading img.avatar-img.ready");
     const sidebarImg = sidebarAda.locator("img.avatar-img.ready");
+    assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
+    assert.equal(await page.locator("header.person-heading .person-photo-note").count(), 0);
+
+    // Navigating away and back re-renders the same avatar version on the same Avatar instance -> recovers and loads image.
+    await sidebarGrace.click();
+    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor();
+    await sidebarAda.click();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
     await headerImg.waitFor();
-    await sidebarImg.waitFor();
     assert.equal(await headerImg.evaluate((img) => img.naturalWidth > 0), true);
-    assert.equal(await sidebarImg.evaluate((img) => img.naturalWidth > 0), true);
 
     // Grace has no photo -> fallback initials shown in sidebar.
     assert.equal((await sidebarGrace.locator(".avatar").textContent())?.trim(), "GH");
@@ -216,10 +237,16 @@ test(
       await page.screenshot({ path: `${screenshotDir}person-photo.png`, fullPage: false });
     }
 
-    // Remove photo -> sends DELETE, restores fallback initials, hides Remove photo.
+    // Failed DELETE surfaces the removal-error alert and keeps the photo visible.
+    await page.getByRole("button", { name: "Remove photo" }).click();
+    await page.locator("header.person-heading .person-photo-error[role=alert]").waitFor();
+    assert.equal(deleteCalls, 1);
+    assert.equal(await headerImg.count(), 1);
+
+    // Retry remove photo -> succeeds, restores fallback initials, hides Remove photo.
     await page.getByRole("button", { name: "Remove photo" }).click();
     await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
-    assert.equal(deleteCalls, 1);
+    assert.equal(deleteCalls, 2);
     assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
     assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
     assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");

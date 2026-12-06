@@ -7,6 +7,7 @@ import io
 import json
 import os
 import sys
+import threading
 from collections.abc import Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -17,6 +18,7 @@ import pytest
 
 from tests.server_helpers import TOKEN, Client, _serve
 from tests.server_helpers import work as work
+from wgsextract_cli.core.folder_scope import FolderScope
 from wgsextract_cli.core.person_photo import (
     MAX_PHOTO_BYTES,
     detect_person_photo,
@@ -25,6 +27,9 @@ from wgsextract_cli.core.person_photo import (
     write_person_photo,
 )
 from wgsextract_cli.main import main
+from wgsextract_cli.server import library_registry as library_registry_mod
+from wgsextract_cli.server.library_registry import LibraryRegistry
+from wgsextract_cli.server.operations import PathGuard
 
 # Minimal valid image headers/payloads for each supported format.
 JPEG_BYTES = (
@@ -418,3 +423,306 @@ def test_2191_mygenomes_show_lists_detected_photo(tmp_path: Path) -> None:
     )
     assert code == 0
     assert "Photo: Byron.png (image/png)" in text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX dir_fd pinning test")
+def test_2191_posix_parent_symlink_swap_cannot_redirect_upload_or_delete(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core import person_photo
+
+    assert getattr(person_photo, "_SUPPORTS_POSIX_DIR_FD", False) is True
+    allowed_root = tmp_path / "allowed"
+    parent = allowed_root / "family"
+    person_dir = parent / "Ada"
+    person_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside_ada = outside / "Ada"
+    outside_ada.mkdir(parents=True)
+    outside_photo = outside_ada / "person_photo.jpg"
+    outside_photo.write_bytes(JPEG_BYTES)
+    scope = FolderScope([allowed_root])
+
+    # 1. Swap parent to a symlink right before dir_fd open -> refused before any write.
+    real_open = os.open
+    swapped_before_open = False
+
+    def swap_before_dir_open(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        *args: object,
+        **kwargs: object,
+    ) -> int:
+        nonlocal swapped_before_open
+        if (
+            not swapped_before_open
+            and not kwargs.get("dir_fd")
+            and Path(os.fsdecode(path)) == person_dir
+        ):
+            swapped_before_open = True
+            moved = allowed_root / "family_real"
+            parent.rename(moved)
+            os.symlink(outside, parent)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch(
+            "wgsextract_cli.core.person_photo.os.open", side_effect=swap_before_dir_open
+        ),
+        pytest.raises(PermissionError),
+    ):
+        write_person_photo(person_dir, PNG_BYTES, allowed=scope.allows)
+
+    assert swapped_before_open
+    assert not (outside_ada / "person_photo.png").exists()
+    assert outside_photo.read_bytes() == JPEG_BYTES
+
+    # Restore real layout for post-pinning tests.
+    parent.unlink()
+    (allowed_root / "family_real").rename(parent)
+
+    # 2. Swap parent AFTER dir_fd is pinned (right before os.replace) -> write stays
+    # strictly in the original pinned directory and never touches outside.
+    real_replace = os.replace
+    swapped_before_replace = False
+
+    def swap_before_replace(
+        src: object,
+        dst: object,
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+    ) -> None:
+        nonlocal swapped_before_replace
+        if not swapped_before_replace:
+            swapped_before_replace = True
+            parent.rename(allowed_root / "family_moved_upload")
+            os.symlink(outside, parent)
+        real_replace(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)  # type: ignore[arg-type]
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.replace", side_effect=swap_before_replace
+    ):
+        saved = write_person_photo(person_dir, PNG_BYTES, allowed=scope.allows)
+
+    assert swapped_before_replace
+    assert saved.rel_path == "person_photo.png"
+    assert not (outside_ada / "person_photo.png").exists()
+    assert outside_photo.read_bytes() == JPEG_BYTES
+    assert (
+        allowed_root / "family_moved_upload" / "Ada" / "person_photo.png"
+    ).read_bytes() == PNG_BYTES
+
+    # Restore layout, then test DELETE when parent is swapped right before os.unlink.
+    parent.unlink()
+    (allowed_root / "family_moved_upload").rename(parent)
+    real_unlink = os.unlink
+    swapped_before_unlink = False
+
+    def swap_before_unlink(path: object, *, dir_fd: int | None = None) -> None:
+        nonlocal swapped_before_unlink
+        if not swapped_before_unlink:
+            swapped_before_unlink = True
+            parent.rename(allowed_root / "family_moved_delete")
+            os.symlink(outside, parent)
+        real_unlink(path, dir_fd=dir_fd)  # type: ignore[arg-type]
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.unlink", side_effect=swap_before_unlink
+    ):
+        removed = remove_person_photo(person_dir, allowed=scope.allows)
+
+    assert swapped_before_unlink
+    assert removed is True
+    assert outside_photo.read_bytes() == JPEG_BYTES
+    assert not (
+        allowed_root / "family_moved_delete" / "Ada" / "person_photo.png"
+    ).exists()
+
+
+def test_2191_concurrent_uploads_of_different_formats_and_removals_stay_consistent(
+    tmp_path: Path,
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(3)
+
+    def worker(payload: bytes | None, rounds: int) -> None:
+        try:
+            barrier.wait(timeout=5)
+            for _ in range(rounds):
+                if payload is None:
+                    remove_person_photo(person_dir)
+                else:
+                    saved = write_person_photo(person_dir, payload)
+                    assert saved.size_bytes == len(payload)
+        except BaseException as exc:  # pragma: no cover - surfaced below
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=(JPEG_BYTES, 15)),
+        threading.Thread(target=worker, args=(PNG_BYTES, 15)),
+        threading.Thread(target=worker, args=(None, 10)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=15)
+
+    assert not errors
+    remaining = [
+        p.name for p in person_dir.iterdir() if p.name.startswith("person_photo.")
+    ]
+    assert len(remaining) <= 1
+
+
+def test_2191_upload_cleanup_and_delete_propagate_non_missing_errors(
+    client: Client, work: Path
+) -> None:
+    person_dir = work / "Ada"
+    person_dir.mkdir()
+    (person_dir / "sample.bam").write_bytes(b"fixture")
+    (person_dir / "person_photo.jpg").write_bytes(JPEG_BYTES)
+
+    status, library = client.request("GET", "/library")
+    assert status == 200
+    person_id = library["people"][0]["id"]
+
+    # PermissionError when cleaning up older person_photo.jpg must NOT return 200.
+    real_unlink = os.unlink
+
+    def fail_unlink_jpg(path: object, *args: object, **kwargs: object) -> None:
+        if str(path).endswith("person_photo.jpg"):
+            raise PermissionError("cannot delete old photo")
+        real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.unlink", side_effect=fail_unlink_jpg
+    ):
+        code, _, _ = _raw_http(
+            client,
+            "POST",
+            f"/library/people/{person_id}/photo",
+            body=PNG_BYTES,
+            headers={"Content-Type": "image/png"},
+        )
+    assert code == 403
+
+    # FileNotFoundError during cleanup IS ignored so concurrent disappearance succeeds.
+    def missing_unlink_jpg(path: object, *args: object, **kwargs: object) -> None:
+        if str(path).endswith("person_photo.jpg"):
+            raise FileNotFoundError("already gone")
+        real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.unlink", side_effect=missing_unlink_jpg
+    ):
+        code, _, body = _raw_http(
+            client,
+            "POST",
+            f"/library/people/{person_id}/photo",
+            body=PNG_BYTES,
+            headers={"Content-Type": "image/png"},
+        )
+    assert code == 200
+    assert json.loads(body)["avatar"]["path"] == "person_photo.png"
+
+    # PermissionError / OSError on DELETE must propagate to 403 / 500, not return 200.
+    def fail_delete_perm(path: object, *args: object, **kwargs: object) -> None:
+        if str(path).endswith("person_photo.png"):
+            raise PermissionError("read-only folder")
+        real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.unlink", side_effect=fail_delete_perm
+    ):
+        code, _, _ = _raw_http(client, "DELETE", f"/library/people/{person_id}/photo")
+    assert code == 403
+
+    def fail_delete_io(path: object, *args: object, **kwargs: object) -> None:
+        if str(path).endswith("person_photo.png"):
+            raise OSError("disk I/O error")
+        real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.unlink", side_effect=fail_delete_io
+    ):
+        code, _, _ = _raw_http(client, "DELETE", f"/library/people/{person_id}/photo")
+    assert code == 500
+
+    # FileNotFoundError during DELETE is ignored cleanly.
+    def missing_delete(path: object, *args: object, **kwargs: object) -> None:
+        raise FileNotFoundError("already removed")
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.unlink", side_effect=missing_delete
+    ):
+        code, _, body = _raw_http(
+            client, "DELETE", f"/library/people/{person_id}/photo"
+        )
+    assert code == 200
+    assert json.loads(body)["removed"] is False
+
+
+def test_2191_photo_endpoints_reuse_snapshot_person_folder_index_with_invalidation(
+    client: Client, work: Path, tmp_path: Path
+) -> None:
+    for name, payload in (
+        ("Ada", PNG_BYTES),
+        ("Grace", JPEG_BYTES),
+        ("Linus", WEBP_BYTES),
+    ):
+        folder = work / name
+        folder.mkdir()
+        (folder / f"{name.lower()}.bam").write_bytes(b"fixture")
+        (folder / "avatar.png").write_bytes(payload)
+
+    from wgsextract_cli.server.library import scan_library as real_scan
+
+    scan_calls = 0
+
+    def counting_scan(*args: object, **kwargs: object) -> object:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(*args, **kwargs)  # type: ignore[arg-type]
+
+    with patch.object(library_registry_mod, "scan_library", side_effect=counting_scan):
+        status, library = client.request("GET", "/library")
+        assert status == 200
+        assert scan_calls == 1
+        people = {person["name"]: person["id"] for person in library["people"]}
+        assert set(people) == {"Ada", "Grace", "Linus"}
+
+        # Serving GET and HEAD for all people reuses the snapshot index (0 extra scans).
+        for person_id in people.values():
+            code, _, body = _raw_http(
+                client, "GET", f"/library/people/{person_id}/photo"
+            )
+            assert code == 200 and body
+            code, _, _ = _raw_http(client, "HEAD", f"/library/people/{person_id}/photo")
+            assert code == 200
+        assert scan_calls == 1
+
+        # Deleting a person's folder invalidates the index and yields 404.
+        linus_dir = work / "Linus"
+        for child in linus_dir.iterdir():
+            child.unlink()
+        linus_dir.rmdir()
+        code, _, _ = _raw_http(
+            client, "GET", f"/library/people/{people['Linus']}/photo"
+        )
+        assert code == 404
+        assert scan_calls == 2
+
+    # Different guard scopes never share a cached person-folder index.
+    other_root = tmp_path / "other_root"
+    other_root.mkdir()
+    reg = LibraryRegistry(tmp_path / "registry.json")
+    try:
+        guard_a = PathGuard([work])
+        guard_b = PathGuard([other_root])
+        assert reg.resolve_person_folder(people["Ada"], guard_a) is not None
+        assert reg.resolve_person_folder(people["Ada"], guard_b) is None
+    finally:
+        reg.close()

@@ -35,7 +35,7 @@
     const cached = cachedPersonPhoto(personId, avatar);
     if (cached) {
       photoUrl = cached;
-      if (failedKey !== key) untrack(() => onDecodeError?.(false));
+      untrack(() => onDecodeError?.(failedKey === key));
       return;
     }
 
@@ -46,16 +46,10 @@
       .then((url) => {
         if (controller.signal.aborted) return;
         photoUrl = url;
-        if (!url) {
-          failedKey = key;
-          onDecodeError?.(true);
-        }
       })
       .catch(() => {
         if (controller.signal.aborted) return;
         photoUrl = null;
-        failedKey = key;
-        onDecodeError?.(true);
       });
 
     return () => controller.abort();

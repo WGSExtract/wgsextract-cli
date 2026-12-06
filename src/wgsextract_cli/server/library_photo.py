@@ -21,7 +21,6 @@ from wgsextract_cli.core.person_photo import (
 )
 
 from .http_request import body_length, read_request_body
-from .library import scan_library
 from .library_browse import canonical_library_scope
 from .operations import PathGuard, RequestError
 from .viewer_files import CHUNK_BYTES, open_viewer_file
@@ -82,13 +81,12 @@ def _resolve_person_folder(
 ) -> tuple[Path, str, PathGuard]:
     server = http.server
     guard = canonical_library_scope(server.guard)
-    scanned = scan_library(guard)
     with server.library_registry.lock:
         registry = server.library_registry._read()
     edit = registry.people.get(person_id, {})
     if edit.get("removed"):
         raise RequestError(404, "not_found", "This person is no longer available.")
-    found = scanned.person_folders.get(person_id)
+    found = server.library_registry.resolve_person_folder(person_id, guard)
     if found is None:
         if require_folder_conflict and any(
             assignment.get("person") == person_id
@@ -100,11 +98,7 @@ def _resolve_person_folder(
                 "This person does not have a folder for a photo.",
             )
         raise RequestError(404, "not_found", "This person is no longer available.")
-    owner, _root = found
-    scanned_name = next(
-        (person["name"] for person in scanned.people if person["id"] == person_id),
-        owner.name,
-    )
+    owner, scanned_name = found
     person_name = edit.get("name", scanned_name)
     if not guard.allows(owner):
         raise RequestError(

@@ -45,11 +45,13 @@ export interface LibrarySuggestion {
 export type LibraryAction = { kind: "person"; person: Person } | { kind: "file"; file: GenomeFile; listed: boolean };
 
 export class LibraryError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code?: string
-  ) {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, code?: string) {
     super(code ?? "library_request_failed");
+    this.status = status;
+    this.code = code;
   }
 }
 

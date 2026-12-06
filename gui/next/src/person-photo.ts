@@ -21,8 +21,15 @@ interface CachedPhoto {
   url: string;
 }
 
+interface InflightPhoto {
+  personId: string;
+  controller: AbortController;
+  subscribers: number;
+  promise: Promise<string | null>;
+}
+
 const photoCache = new Map<string, CachedPhoto>();
-const inflight = new Map<string, Promise<string | null>>();
+const inflight = new Map<string, InflightPhoto>();
 
 export function isHeicMediaType(mediaType: string | undefined): boolean {
   return mediaType === "image/heic" || mediaType === "image/heif";
@@ -48,6 +55,12 @@ export function invalidatePersonPhoto(personId: string): void {
     URL.revokeObjectURL(existing.url);
     photoCache.delete(personId);
   }
+  for (const [requestKey, entry] of inflight) {
+    if (entry.personId === personId) {
+      inflight.delete(requestKey);
+      entry.controller.abort();
+    }
+  }
 }
 
 export function cachedPersonPhoto(personId: string, avatar: PersonAvatar): string | undefined {
@@ -56,38 +69,93 @@ export function cachedPersonPhoto(personId: string, avatar: PersonAvatar): strin
   return existing?.key === key ? existing.url : undefined;
 }
 
+function subscribeInflight(entry: InflightPhoto, requestKey: string, signal: AbortSignal): Promise<string | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  entry.subscribers += 1;
+  return new Promise<string | null>((resolve, reject) => {
+    let active = true;
+    const onAbort = () => {
+      if (!active) return;
+      active = false;
+      signal.removeEventListener("abort", onAbort);
+      entry.subscribers -= 1;
+      if (entry.subscribers <= 0) {
+        if (inflight.get(requestKey) === entry) inflight.delete(requestKey);
+        entry.controller.abort();
+      }
+      resolve(null);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      (url) => {
+        if (!active) return;
+        active = false;
+        signal.removeEventListener("abort", onAbort);
+        entry.subscribers -= 1;
+        resolve(signal.aborted ? null : url);
+      },
+      (error: unknown) => {
+        if (!active) return;
+        active = false;
+        signal.removeEventListener("abort", onAbort);
+        entry.subscribers -= 1;
+        if (signal.aborted) resolve(null);
+        else reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    );
+  });
+}
+
 export async function loadPersonPhoto(
   personId: string,
   avatar: PersonAvatar,
   remote: boolean,
   signal: AbortSignal
 ): Promise<string | null> {
+  if (signal.aborted) return null;
   const key = photoCacheKey(personId, avatar);
   const cached = photoCache.get(personId);
   if (cached?.key === key) return cached.url;
 
-  const existing = inflight.get(key);
-  if (existing) return existing;
+  const requestKey = `${remote ? "remote" : "local"}:${key}`;
+  const existing = inflight.get(requestKey);
+  if (existing && !existing.controller.signal.aborted) {
+    return subscribeInflight(existing, requestKey, signal);
+  }
 
-  const task = (async () => {
-    const response = await desktopFetch(photoEndpoint(personId, avatar, remote), { signal });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return null;
+  const controller = new AbortController();
+  const entry: InflightPhoto = {
+    personId,
+    controller,
+    subscribers: 0,
+    promise: Promise.resolve(null),
+  };
+  entry.promise = (async () => {
+    try {
+      const response = await desktopFetch(photoEndpoint(personId, avatar, remote), {
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
+      const blob = await response.blob();
+      if (blob.size === 0 || controller.signal.aborted) return null;
+      const url = URL.createObjectURL(blob);
+      const previous = photoCache.get(personId);
+      if (previous && previous.url !== url) URL.revokeObjectURL(previous.url);
+      photoCache.set(personId, { key, url });
+      return url;
+    } catch (error) {
+      if (controller.signal.aborted) return null;
+      throw error;
     }
-    const blob = await response.blob();
-    if (blob.size === 0 || signal.aborted) return null;
-    const url = URL.createObjectURL(blob);
-    const previous = photoCache.get(personId);
-    if (previous && previous.url !== url) URL.revokeObjectURL(previous.url);
-    photoCache.set(personId, { key, url });
-    return url;
   })().finally(() => {
-    inflight.delete(key);
+    if (inflight.get(requestKey) === entry) inflight.delete(requestKey);
   });
 
-  inflight.set(key, task);
-  return task;
+  inflight.set(requestKey, entry);
+  return subscribeInflight(entry, requestKey, signal);
 }
 
 export async function uploadPersonPhoto(personId: string, file: File, signal: AbortSignal): Promise<PersonAvatar> {
