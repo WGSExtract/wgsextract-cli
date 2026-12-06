@@ -30,7 +30,7 @@ from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
 from wgsextract_cli.core.file_lock import held
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.mini_genome import status as test_genome_status
-from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
     configured_reference_library,
@@ -592,18 +592,9 @@ def _index_build_active(lock: Path) -> bool:
 def _resolve_reference_library(ref: Path | None) -> str:
     """``ref``, else config reference_library, else reference_fasta's library,
     else the default library."""
-    if ref and (library := _library_of(ref)):
-        return library
+    if ref:
+        return reference_library_of(ref)
     return configured_reference_library(settings)
-
-
-def _library_of(ref: str | os.PathLike[str]) -> str | None:
-    ref_path = str(absolute_path(fspath(ref)))
-    if Path(ref_path).is_dir():
-        return ref_path
-    if Path(ref_path).is_file():
-        return reference_library_of(ref_path)
-    return None
 
 
 def _ploidy_status(reflib: str) -> dict[str, Any]:

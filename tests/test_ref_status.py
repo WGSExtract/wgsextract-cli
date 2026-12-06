@@ -79,7 +79,7 @@ def test_inventory_keeps_offline_resource_builds_separate(tmp_path):
     assert check["status"] == "verified"
 
 
-def test_inventory_only_reports_ancestry_reference(tmp_path: Path) -> None:
+def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) -> None:
     library = tmp_path / "reference"
     library.mkdir()
     datasets = tmp_path / "datasets"
@@ -93,9 +93,13 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path) -> None:
     installed = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     assert installed["ancestry"] == {"installed": True, "file": str(expected_file)}
 
-    unavailable = _status(
-        ref=tmp_path / "absent-library", mygenomes_library=datasets, inventory_only=True
-    )
+    # An explicit nonexistent --ref must report that path as unavailable rather
+    # than falling back to a configured or bootstrapped default library.
+    monkeypatch.setitem(settings, "reference_library", str(library))
+    absent = tmp_path / "absent-library"
+    unavailable = _status(ref=absent, mygenomes_library=datasets, inventory_only=True)
+    assert unavailable["referenceLibrary"]["path"] == str(absent)
+    assert unavailable["referenceLibrary"]["exists"] is False
     assert "ancestry" not in unavailable
 
 
