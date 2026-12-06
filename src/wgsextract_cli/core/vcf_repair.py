@@ -6,7 +6,7 @@ import re
 import zlib
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from .artifact_facts import HeaderLimit, _gzip_reader, _text_header
 from .paths import file_generation
@@ -15,6 +15,22 @@ from .variant_integrity import VariantProblem
 COPY_BYTES = 16 << 20
 HEADER_BYTES = 16 << 20
 COPY_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
+_SORT_OUTPUT_SUFFIXES = (
+    (".g.vcf.gz", "_sorted.g.vcf.gz"),
+    (".g.vcf.bgz", "_sorted.g.vcf.gz"),
+    (".g.vcf", "_sorted.g.vcf.gz"),
+    (".gvcf.gz", "_sorted.gvcf.gz"),
+    (".gvcf.bgz", "_sorted.gvcf.gz"),
+    (".gvcf", "_sorted.gvcf.gz"),
+    (".vcf.gz", "_sorted.vcf.gz"),
+    (".vcf.bgz", "_sorted.vcf.gz"),
+    (".vcf", "_sorted.vcf.gz"),
+    (".bcf", "_sorted.vcf.gz"),
+)
+SORT_SUFFIXES = tuple(suffix for suffix, _ in _SORT_OUTPUT_SUFFIXES)
+_DEFAULT_SORT_MAX_BYTES = 768 << 20
+_DEFAULT_SORT_MIN_BYTES = 64 << 20
+_MIN_EXPLICIT_SORT_BYTES = 1 << 20
 UNSORTED_VCF = "This VCF isn't sorted by position within contiguous contig blocks. Sort it before making an indexed copy."
 _COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
 _GZIP_UNVERIFIED = VariantProblem(
@@ -71,6 +87,14 @@ def copy_destination(path: Path) -> Path:
     return path.with_name(path.name + ".gz")
 
 
+def sort_destination(path: Path) -> Path:
+    lower = path.name.lower()
+    for suffix, out_suffix in _SORT_OUTPUT_SUFFIXES:
+        if lower.endswith(suffix):
+            return path.with_name(f"{path.name[: -len(suffix)]}{out_suffix}")
+    return path.with_name(f"{path.stem}_sorted.vcf.gz")
+
+
 def gzip_copy_problem(
     path: Path, stamp: tuple[int, ...] | None = None
 ) -> VariantProblem | None:
@@ -103,45 +127,64 @@ def _gzip_copy_problem(path: Path, stamp: tuple[int, ...]) -> VariantProblem | N
     return None
 
 
-@lru_cache(maxsize=256)
-def copy_order_problem(path: Path, _stamp: tuple[int, ...]) -> str | None:
-    """Check small inputs early; indexing checks the complete staged copy."""
-    if _stamp[2] > COPY_BYTES:
-        return None
+class _LineReader(Protocol):
+    def readline(self, size: int = -1, /) -> bytes: ...
+
+
+def _scan_order(stream: _LineReader, limit: int) -> str | None:
     seen: set[bytes] = set()
     current: bytes | None = None
     previous = 0
-    remaining = COPY_BYTES
+    remaining = limit
+    while line := stream.readline(remaining + 1):
+        remaining -= len(line)
+        if remaining < 0:
+            return None
+        if line.startswith(b"#") or not line.strip():
+            continue
+        contig, _, rest = line.partition(b"\t")
+        position, separator, _ = rest.partition(b"\t")
+        if not contig or not separator or not position.isdigit() or len(position) > 20:
+            return "This VCF contains a record with an invalid position. Review it before making an indexed copy."
+        pos = int(position)
+        if contig != current:
+            if contig in seen:
+                return UNSORTED_VCF
+            seen.add(contig)
+            current, previous = contig, pos
+        elif pos < previous:
+            return UNSORTED_VCF
+        else:
+            previous = pos
+    return None
+
+
+@lru_cache(maxsize=256)
+def vcf_order_problem(
+    path: Path, _stamp: tuple[int, ...], *, compressed: bool = False
+) -> str | None:
+    """Check small inputs early; indexing checks the complete staged copy."""
+    if _stamp[2] > COPY_BYTES:
+        return None
     try:
-        with path.open("rb") as stream:
-            while line := stream.readline(remaining + 1):
-                remaining -= len(line)
-                if remaining < 0:
-                    return None
-                if line.startswith(b"#") or not line.strip():
-                    continue
-                contig, _, rest = line.partition(b"\t")
-                position, separator, _ = rest.partition(b"\t")
-                if (
-                    not contig
-                    or not separator
-                    or not position.isdigit()
-                    or len(position) > 20
+        if compressed:
+            try:
+                with (
+                    path.open("rb") as source,
+                    _gzip_reader(source, COPY_BYTES) as stream,
                 ):
-                    return "This VCF contains a record with an invalid position. Review it before making an indexed copy."
-                pos = int(position)
-                if contig != current:
-                    if contig in seen:
-                        return UNSORTED_VCF
-                    seen.add(contig)
-                    current, previous = contig, pos
-                elif pos < previous:
-                    return UNSORTED_VCF
-                else:
-                    previous = pos
+                    return _scan_order(stream, COPY_BYTES)
+            except (EOFError, gzip.BadGzipFile, zlib.error):
+                return None
+        with path.open("rb") as stream:
+            return _scan_order(stream, COPY_BYTES)
     except OSError:
         return "The VCF could not be read to check its sort order."
-    return None
+
+
+def copy_order_problem(path: Path, _stamp: tuple[int, ...]) -> str | None:
+    """Check small plain VCFs early; indexing checks the complete staged copy."""
+    return vcf_order_problem(path, _stamp, compressed=False)
 
 
 def new_copy_disk_components(path: Path) -> dict[str, int] | None:
@@ -154,6 +197,43 @@ def new_copy_disk_components(path: Path) -> dict[str, int] | None:
         "output": size + (size >> 6) + (64 << 10),
         "indexes": (size >> 2) + (1 << 20),
     }
+
+
+def sort_disk_components(path: Path) -> dict[str, int] | None:
+    with path.open("rb") as stream:
+        if stream.read(2) == b"\x1f\x8b":
+            return None
+    size = path.stat().st_size
+    return {
+        "output": size + (size >> 6) + (64 << 10),
+        "indexes": (size >> 2) + (1 << 20),
+        "temporary": size + (64 << 10),
+    }
+
+
+def vcf_sort_memory_bytes(memory_arg: str | None) -> int:
+    from wgsextract_cli.core.alignment.memory import total_memory
+    from wgsextract_cli.core.alignment.samtools_commands import parse_memory
+    from wgsextract_cli.core.utils import UsageError
+
+    ram = total_memory()
+    cap = max(_MIN_EXPLICIT_SORT_BYTES, ram // 2)
+    if memory_arg is None or str(memory_arg).strip().lower() == "auto":
+        default = min(_DEFAULT_SORT_MAX_BYTES, max(_DEFAULT_SORT_MIN_BYTES, ram // 4))
+        return min(default, cap)
+    try:
+        amount, unit = parse_memory(str(memory_arg))
+    except ValueError as error:
+        raise UsageError(str(error)) from None
+    if amount <= 0:
+        raise UsageError(f"Invalid memory value: {memory_arg}")
+    requested = int(amount * (1024**3 if unit == "G" else 1024**2))
+    return max(_MIN_EXPLICIT_SORT_BYTES, min(requested, cap))
+
+
+def vcf_sort_memory(memory_arg: str | None) -> str:
+    mib = max(1, vcf_sort_memory_bytes(memory_arg) // (1024**2))
+    return f"{mib}M"
 
 
 def copy_companions(destination: Path) -> tuple[Path, ...]:
@@ -174,4 +254,12 @@ def copy_conflict(destination: Path) -> str | None:
         return (
             "An existing index uses the compressed copy's name. It won't be replaced."
         )
+    return None
+
+
+def sort_conflict(destination: Path) -> str | None:
+    if os.path.lexists(destination):
+        return "A sorted file with this name already exists. It won't be replaced."
+    if any(os.path.lexists(candidate) for candidate in copy_companions(destination)):
+        return "An existing index uses the sorted copy's name. It won't be replaced."
     return None

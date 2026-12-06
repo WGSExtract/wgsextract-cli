@@ -5,18 +5,21 @@
   import { bytes, duration, jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j, statusLabel } from "../jobs/text.ts";
+  import type { ReferenceSection } from "./routes.ts";
   import { referenceText as t } from "./strings.ts";
 
   let {
     store,
     jobsApi,
-    examples,
+    section,
     library,
+    excludeIds,
   }: {
     store: JobsStore;
     jobsApi: JobsApi;
-    examples: boolean;
+    section: ReferenceSection;
     library?: string;
+    excludeIds?: ReadonlySet<string>;
   } = $props();
   let stopping = $state<string>();
   let requested = $state<Job>();
@@ -27,11 +30,14 @@
       (job) =>
         active(job) &&
         job.lane === "download" &&
-        (examples
+        !excludeIds?.has(job.id) &&
+        (section === "examples"
           ? ["example-genome/download", "ref/test-genome"].includes(job.op)
-          : job.reference_download
-            ? job.reference_download.library === library
-            : job.op !== "ref/test-genome" && (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
+          : section === "genomes"
+            ? job.reference_download?.library === library
+            : !job.reference_download &&
+              job.op !== "ref/test-genome" &&
+              (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
     )
   );
 

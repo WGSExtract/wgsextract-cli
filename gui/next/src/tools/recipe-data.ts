@@ -2,6 +2,7 @@ import { microarrayFormatChoices } from "../guided/microarray-formats.ts";
 import type { MockupOperation } from "./catalog.ts";
 import { message } from "../locale.ts";
 import { pgsRecipe } from "./pgs-recipe.ts";
+import { sortIndexRecipes } from "./sort-index-recipes.ts";
 import { yHaplogroupRecipe } from "./lineage-recipes.ts";
 
 import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts";
@@ -802,45 +803,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "public_key",
     "allowed_signers"
   ),
-  "bam/sort": recipe(
-    "next.data.run.bam-sort.action",
-    "next.data.run.bam-sort.output",
-    "next.data.run.bam-sort.lesson",
-    region,
-    "gene"
-  ),
-  "bam/index": recipe(
-    "next.data.run.bam-index.action",
-    "next.data.run.bam-index.output",
-    "next.data.run.bam-index.lesson"
-  ),
-  "bam/unsort": recipe(
-    "next.data.run.bam-unsort.action",
-    "next.data.run.bam-unsort.output",
-    "next.data.run.bam-unsort.lesson"
-  ),
-  "bam/unindex": recipe(
-    "next.data.run.bam-unindex.action",
-    "next.data.run.bam-unindex.output",
-    "next.data.run.bam-unindex.lesson"
-  ),
-  "vcf/index": recipe(
-    "next.data.run.vcf-index.action",
-    "next.data.run.vcf-index.output",
-    "next.data.run.vcf-index.lesson"
-  ),
-  "vcf/bgzf": recipe(
-    "next.data.run.vcf-bgzf.action",
-    "next.data.run.vcf-bgzf.output",
-    "next.data.run.vcf-bgzf.lesson",
-    "output"
-  ),
-  "ref/index": recipe(
-    "next.data.run.ref-index.action",
-    "next.data.run.ref-index.output",
-    "next.data.run.ref-index.lesson",
-    "ref"
-  ),
+  ...sortIndexRecipes,
   "vcf/sv": recipe(
     "next.data.run.vcf-sv.action",
     "next.data.run.vcf-sv.output",

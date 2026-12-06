@@ -188,6 +188,12 @@ export const settingsText = {
   get toolsNoMatches() {
     return message("next.settings.toolsNoMatches");
   },
+  get searchTools() {
+    return message("next.settings.searchTools");
+  },
+  get updateInSetup() {
+    return message("next.settings.updateInSetup");
+  },
   toolNotListed: (name: string) => message("next.settings.toolNotListed", { name }),
   get installEnvironment() {
     return message("next.settings.installEnvironment");

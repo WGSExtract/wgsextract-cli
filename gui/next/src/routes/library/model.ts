@@ -10,7 +10,7 @@ export const guidedFileHref = (task: "convert" | "ancestry", person: string, fil
   `#${task}/${encodeURIComponent(person)}${file ? `/${encodeURIComponent(file)}` : ""}`;
 export const addHref = (id: string) => `#add/${encodeURIComponent(id)}`;
 export const assignHref = (id: string) => `#add/file/${encodeURIComponent(id)}`;
-export const referenceHref = (code: string) => `#references?genome=${encodeURIComponent(code)}`;
+export const referenceHref = (code: string) => `#references/genomes?genome=${encodeURIComponent(code)}`;
 export function toolFileHref(slug: string, person: Person, candidates: GenomeFile[]) {
   const query = new URLSearchParams({ person: person.id });
   if (candidates.length === 1) query.set("file", candidates[0].id);

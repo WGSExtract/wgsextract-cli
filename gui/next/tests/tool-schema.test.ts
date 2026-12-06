@@ -413,6 +413,66 @@ test("#2009: the saved reader keeps real zero counts and does not coerce unverif
   );
 });
 import { recipeCompatibility } from "../src/tools/compatibility.ts";
+import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { moveValue, validPgsIds } from "../src/tools/ordered-values.ts";
 import { activeMode, inactiveFields, recipeMode } from "../src/tools/recipe-modes.ts";
 import { resultFacts, scoreRows, verifiedReceipt } from "../src/tools/result-readers.ts";
+import { indexRepair, repairPlan } from "../src/routes/library/repair-plan.ts";
+
+test("#2176: unsorted VCF repair plans queue vcf/sort with new_copy and route preflight diagnostics to Sort VCF", () => {
+  const plain = exampleFile("unsorted.vcf", "VCF", {
+    coordinate_sorted: false,
+    quick_sort: true,
+    repairs: [
+      { op: "vcf/sort", path: "/example/unsorted.vcf", params: { input: "/example/unsorted.vcf", new_copy: true } },
+    ],
+  });
+  const gvcf = exampleFile("unsorted.g.vcf.gz", "gVCF", {
+    coordinate_sorted: false,
+    quick_sort: true,
+    repairs: [
+      {
+        op: "vcf/sort",
+        path: "/example/unsorted.g.vcf.gz",
+        params: { input: "/example/unsorted.g.vcf.gz", new_copy: true },
+      },
+    ],
+  });
+  const plan = repairPlan([{ id: "ada", name: "Ada", files: [plain, gvcf] }], [], () => undefined);
+  assert.equal(plan.title, "Fix Library files");
+  assert.deepEqual(indexRepair(plain), {
+    kind: "eligible",
+    op: "vcf/sort",
+    params: { input: "/example/unsorted.vcf", new_copy: true },
+    creates: "unsorted_sorted.vcf.gz and its index (.tbi or .csi) beside the original",
+  });
+  assert.deepEqual(indexRepair(gvcf), {
+    kind: "eligible",
+    op: "vcf/sort",
+    params: { input: "/example/unsorted.g.vcf.gz", new_copy: true },
+    creates: "unsorted_sorted.g.vcf.gz and its index (.tbi or .csi) beside the original",
+  });
+  const target = repairTarget(
+    {
+      repair: {
+        op: "vcf/sort",
+        path: "/example/unsorted.vcf",
+        params: { input: "/example/unsorted.vcf", new_copy: false },
+      },
+    },
+    ""
+  );
+  assert.equal(target?.label, "Review VCF sort");
+  assert.match(target?.href ?? "", /^#tools\/sort-index\?op=vcf%2Fsort/);
+  assert.equal(
+    diagnosticAdvice({
+      code: "variant_not_indexable",
+      repair: {
+        op: "vcf/sort",
+        path: "/example/unsorted.vcf",
+        params: { input: "/example/unsorted.vcf", new_copy: true },
+      },
+    })?.title,
+    "This VCF needs to be sorted before it can be indexed"
+  );
+});

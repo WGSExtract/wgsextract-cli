@@ -151,7 +151,7 @@
                       {message("next.ui.guided.dnaTest.install-aadr-2m")}
                     </button>
                   {/if}
-                  <a class="ui-button" data-kind="quiet" data-size="small" href="#references">
+                  <a class="ui-button" data-kind="quiet" data-size="small" href="#references/data">
                     {message("next.ui.tools.referenceReadiness.reference-data")}
                   </a>
                 </div>
@@ -201,12 +201,12 @@
   {#if activeResources.targetsMissing}
     <p class="matrix-readiness" role="status">
       {message("next.ui.guided.dnaTest.microarray-targets-missing")}
-      <a href="#references">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
+      <a href="#references/data">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
     </p>
   {:else if showOfflineLink}
     <p class="matrix-readiness">
       {message("next.ui.guided.dnaTest.local-reference-data-note")}
-      <a href="#references">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
+      <a href="#references/data">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
     </p>
   {/if}
 </div>

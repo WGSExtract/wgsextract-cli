@@ -77,8 +77,10 @@
     if (!person || !genome || !genomeIssue) return;
     const alignment = acceptsAlignment(genome.path ?? "");
     const op =
-      alignment && genome.readiness?.coordinate_sorted === false
-        ? "bam/sort"
+      genome.readiness?.coordinate_sorted === false
+        ? alignment
+          ? "bam/sort"
+          : "vcf/sort"
         : genome.readiness?.index === "missing"
           ? alignment
             ? "bam/index"

@@ -33,7 +33,11 @@ def safe_viewer_reads() -> bool:
 
 @contextmanager
 def open_viewer_file(
-    value: str, guard: PathGuard, *, share_write: bool = False
+    value: str,
+    guard: PathGuard,
+    *,
+    share_write: bool = False,
+    share_delete: bool = False,
 ) -> Iterator[BinaryIO]:
     if not safe_viewer_reads():
         raise RequestError(
@@ -44,7 +48,9 @@ def open_viewer_file(
     if "\0" in value or ".." in re.split(r"[\\/]", value):
         raise RequestError(403, "path_not_allowed", "Viewer traversal is refused.")
     if sys.platform == "win32":
-        opener = _open_windows_viewer(value, guard, share_write=share_write)
+        opener = _open_windows_viewer(
+            value, guard, share_write=share_write, share_delete=share_delete
+        )
     else:
         opener = _open_posix_viewer(value, guard)
     with opener as file:
@@ -55,7 +61,7 @@ if sys.platform == "win32":
 
     @contextmanager
     def _open_windows_viewer(
-        value: str, guard: PathGuard, *, share_write: bool
+        value: str, guard: PathGuard, *, share_write: bool, share_delete: bool
     ) -> Iterator[BinaryIO]:
         expanded = os.path.expanduser(value)
         if is_network_path(value) or is_network_path(expanded):
@@ -85,7 +91,10 @@ if sys.platform == "win32":
             try:
                 file = stack.enter_context(
                     open_windows_viewer(
-                        root, path.relative_to(root).parts, share_write=share_write
+                        root,
+                        path.relative_to(root).parts,
+                        share_write=share_write,
+                        share_delete=share_delete,
                     )
                 )
             except FileNotFoundError:

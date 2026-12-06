@@ -70,7 +70,12 @@ def _open_log(path: Path) -> Iterator[BinaryIO]:
     with ExitStack() as stack:
         try:
             log = stack.enter_context(
-                open_viewer_file(str(path), PathGuard([path.parent]), share_write=True)
+                open_viewer_file(
+                    str(path),
+                    PathGuard([path.parent]),
+                    share_write=True,
+                    share_delete=True,
+                )
             )
         except RequestError as error:
             if error.status != 404:

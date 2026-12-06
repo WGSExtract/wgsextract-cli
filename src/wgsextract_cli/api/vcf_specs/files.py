@@ -114,8 +114,8 @@ class VcfBgzfParams(_VcfFileParams):
             COPY_SUFFIXES,
             copy_conflict,
             copy_destination,
-            copy_order_problem,
             probe_vcf_header,
+            vcf_order_problem,
         )
 
         if not self.new_copy:
@@ -141,10 +141,84 @@ class VcfBgzfParams(_VcfFileParams):
             raise UsageError(header.problem)
         if is_bgzf(str(source)):
             raise UsageError("This VCF already uses BGZF compression.")
-        if header.plain and (
-            problem := copy_order_problem(source, file_generation(source))
+        if problem := vcf_order_problem(
+            source, file_generation(source), compressed=not header.plain
         ):
             raise UsageError(problem)
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.new_copy and (source := self.vcf_input or self.input):
+            yield source.parent
+        elif self.output is not None:
+            yield self.output.parent
+
+
+@dataclass(frozen=True, kw_only=True)
+class VcfSortParams(_VcfFileParams):
+    """Coordinate-sort a VCF, gVCF, or BCF into a BGZF-compressed VCF and
+    index it without modifying the input."""
+
+    COMMAND = "vcf sort"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    output: Path | None = param(
+        None,
+        help="Destination .vcf.gz (default: <stem>_sorted.vcf.gz in --outdir).",
+        path="file",
+    )
+    new_copy: bool = param(
+        False,
+        help="Write a sorted, indexed BGZF copy beside the input; never overwrite.",
+        action="store_true",
+    )
+    memory: str | None = memory_param()
+    threads: int | None = threads_param()
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.core.vcf_repair import copy_companions, sort_destination
+
+        if self.new_copy and (source := self.vcf_input or self.input):
+            output = sort_destination(source)
+            for path in (output, *copy_companions(output)):
+                yield "output", path
+
+    def preflight(self) -> None:
+        import os
+
+        from wgsextract_cli.core.vcf_repair import (
+            SORT_SUFFIXES,
+            probe_vcf_header,
+            sort_conflict,
+            sort_destination,
+            vcf_sort_memory_bytes,
+        )
+
+        if self.memory is not None:
+            vcf_sort_memory_bytes(self.memory)
+        if not self.new_copy:
+            return
+        source = self.vcf_input or self.input
+        if (
+            not source
+            or not source.name.lower().endswith(SORT_SUFFIXES)
+            or not source.is_file()
+        ):
+            raise UsageError(
+                "Choose an existing VCF, gVCF, or BCF for the sorted copy."
+            )
+        final = sort_destination(source)
+        if self.output is not None and self.output.absolute() != final.absolute():
+            raise UsageError(
+                f"The sorted copy must be written beside the original as {final.name}."
+            )
+        if not os.access(final.parent, os.W_OK):
+            raise UsageError("The file's folder isn't writable.")
+        if problem := sort_conflict(final):
+            raise UsageError(problem)
+        if not source.name.lower().endswith(".bcf"):
+            header = probe_vcf_header(source)
+            if header.problem:
+                raise UsageError(header.problem)
 
     def write_folders(self) -> Iterator[Path]:
         if self.new_copy and (source := self.vcf_input or self.input):

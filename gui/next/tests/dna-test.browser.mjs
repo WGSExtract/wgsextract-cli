@@ -305,7 +305,7 @@ test(
     await page.goto(`${url}/next/#dna-test`);
     await page.getByText(/Microarray target data is missing/).waitFor();
     const refLink = page.getByRole("link", { name: "Reference data" }).first();
-    assert.equal(await refLink.getAttribute("href"), "#references");
+    assert.equal(await refLink.getAttribute("href"), "#references/data");
 
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     assert.equal(await aadr2m.isDisabled(), true);

@@ -660,6 +660,8 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", "/v1/jobs", Handler.list_jobs),
         ("POST", job_batch.PATH, job_batch.submit),
         ("GET", "/v1/job-history", Handler.job_history_usage),
+        ("POST", "/v1/job-history/remove", job_api.remove_history_batch),
+        ("DELETE", f"/v1/job-history/{_ID}", job_api.remove_history_entry),
         ("GET", "/v1/working-copies", Handler.list_working_copies),
         (
             "DELETE",
@@ -829,18 +831,7 @@ def openapi_document(
                     },
                 },
             },
-            "/v1/job-history": {
-                "get": {
-                    "operationId": "job_history_usage",
-                    "summary": "Saved job history usage and effective retention policy",
-                    "responses": {
-                        "200": _response(
-                            "Job count, bytes and policy", "JobHistoryUsage"
-                        ),
-                        **_errors(401),
-                    },
-                }
-            },
+            **job_api.job_history_paths(_JOB_ID, _response, _errors),
             "/v1/jobs/{id}": {
                 "parameters": [_JOB_ID],
                 "get": {

@@ -77,7 +77,12 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   };
   if (ctx.modeValue && !values[ctx.modeValue]) problems[ctx.modeValue] = uiText("next.recipe.chooseScore");
   if (ctx.hasMate && ctx.paired && !values.r2) problems.r2 = uiText("next.recipe.chooseMate");
-  if (ctx.op === "vcf/bgzf" && ctx.repair && values.new_copy !== true && !validated.params.output) {
+  if (
+    (ctx.op === "vcf/bgzf" || ctx.op === "vcf/sort") &&
+    ctx.repair &&
+    values.new_copy !== true &&
+    !validated.params.output
+  ) {
     problems.output = formText.chooseANewOutputFileFor;
   }
   const jointVcf = ctx.requirePair && ctx.multiSelected.length === 1 && isVariantInput(ctx.multiSelected[0].path);
