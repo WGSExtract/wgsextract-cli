@@ -6,7 +6,7 @@ import hashlib
 import random
 from pathlib import Path
 
-from wgsextract_cli.commands.genotyping.target_cnv_data import (
+from wgsextract_cli.commands.health.target_cnv_data import (
     ASSEMBLIES,
     AUTOSOMES,
     IntervalMask,

@@ -13,7 +13,7 @@ isn't suggested before the run has shown there is a Y chromosome.
 """
 
 _TO_CHIP = "wgsextract microarray {source} --formats 23andme_v5"
-_MT = "wgsextract lineage mt-haplogroup {source}"
+_MT = "wgsextract lineage mt {source}"
 _CHECK_BAM = "wgsextract info --input {bam}"
 _REPORT = "wgsextract report {source}"
 _ANNOTATE = (
@@ -26,8 +26,8 @@ NEXT_STEPS: dict[str, tuple[str, ...]] = {
     "info coverage-sample": (_TO_CHIP,),
     "info calculate-coverage": (_TO_CHIP,),
     "microarray": (_MT,),
-    "lineage y-haplogroup": (_MT,),
-    "lineage mt-haplogroup": (_TO_CHIP, _REPORT),
+    "lineage y": (_MT,),
+    "lineage mt": (_TO_CHIP, _REPORT),
     "basecall": ("wgsextract align --r1 {bam}",),
     "align": (_CHECK_BAM,),
     "realign": (_CHECK_BAM,),
@@ -36,5 +36,5 @@ NEXT_STEPS: dict[str, tuple[str, ...]] = {
     "vcf indel": _ANNOTATE,
     "vcf prepare": _ANNOTATE,
     "vcf clinvar": (_REPORT,),
-    "vcf pharmcat": (_REPORT,),
+    "health pgx": (_REPORT,),
 }

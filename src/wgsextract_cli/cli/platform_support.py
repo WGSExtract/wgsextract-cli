@@ -17,11 +17,11 @@ _WINDOWS_VCF_TOOLS = {
     "freebayes": "FreeBayes",
     "deepvariant": "DeepVariant",
 }
-_WINDOWS_TYPING_TOOLS = {
+_WINDOWS_HEALTH_TOOLS = {
     "cyp2d6": "Cyrius",
     "smn": "SMNCopyNumberCaller",
     "hla": "T1K",
-    "str": "ExpansionHunter",
+    "repeats": "ExpansionHunter",
 }
 
 
@@ -74,10 +74,6 @@ def verify_platform_support(args: argparse.Namespace) -> None:
             from wgsextract_cli.commands.vcf.clair3 import require_supported_platform
 
             require_supported_platform()
-        elif subcommand == "acmg":
-            from wgsextract_cli.core.acmg import require_opt_in
-
-            require_opt_in(bool(getattr(args, "research_acmg", False)))
         elif subcommand == "impute":
             from wgsextract_cli.commands.vcf.imputation import (
                 require_supported_platform as require_imputation_platform,
@@ -90,8 +86,12 @@ def verify_platform_support(args: argparse.Namespace) -> None:
             )
 
             require_phasing_platform()
-    if command == "qc" and getattr(args, "qc_cmd", None) == "relate":
-        from wgsextract_cli.commands.qc.relate import (
+    if command == "health" and getattr(args, "health_cmd", None) == "acmg":
+        from wgsextract_cli.core.acmg import require_opt_in
+
+        require_opt_in(bool(getattr(args, "research_acmg", False)))
+    if command == "ancestry" and getattr(args, "ancestry_cmd", None) == "relate":
+        from wgsextract_cli.commands.ancestry.relate import (
             require_supported_platform as require_somalier_platform,
         )
 
@@ -170,8 +170,8 @@ def verify_platform_support(args: argparse.Namespace) -> None:
             )
     elif command == "qc" and getattr(args, "qc_cmd", None) == "contamination":
         tool = "VerifyBamID2"
-    elif command == "typing":
-        tool = _WINDOWS_TYPING_TOOLS.get(getattr(args, "typing_cmd", "") or "")
+    elif command == "health":
+        tool = _WINDOWS_HEALTH_TOOLS.get(getattr(args, "health_cmd", "") or "")
     elif command == "ref" and getattr(args, "ref_cmd", None) in ("phylop", "gerp"):
         tool = "pyBigWig"
     elif command in ("align", "realign") and getattr(args, "aligner", None) == "pbmm2":

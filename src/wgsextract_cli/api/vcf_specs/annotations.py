@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.api._network import DownloadParams
 from wgsextract_cli.api._params import param, with_config_defaults
 from wgsextract_cli.api._shared import (
     check_confidence,
@@ -19,8 +18,6 @@ from wgsextract_cli.api._shared import (
     restart_param,
     threads_param,
 )
-from wgsextract_cli.core.acmg import require_opt_in
-from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.utils import UsageError
 
 from .shared import (
@@ -222,115 +219,6 @@ class VcfSpliceaiParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfAcmgParams(_AnnotatorParams):
-    """Research-only ACMG/AMP classes from fastVEP for a ``vep run`` (vep-rs)
-    VCF, as ``acmg_annotated.vcf.gz`` (INFO ACMG_CLASS, ACMG_CRITERIA,
-    ACMG_TRANSCRIPT) and ``acmg_summary.json``. Not a diagnosis. Refused
-    unless ``research_acmg`` is set; GRCh38 only."""
-
-    COMMAND = "vcf acmg"
-
-    research_acmg: bool = param(
-        False,
-        help="Required: confirm these automated classes are for research "
-        "only, not a diagnosis.",
-        action="store_true",
-    )
-    sa_dir: Path | None = param(
-        None,
-        help="Folder of fastVEP databases (fastvep sa-build): ClinVar, its "
-        "protein index, gnomAD, gene constraint, ClinGen, REVEL, SpliceAI, phyloP.",
-        path="directory",
-        config_key="acmg_sa_dir",
-    )
-    gff3: Path | None = _resource_param(
-        "Ensembl GRCh38 GFF3 (Homo_sapiens.GRCh38.116.gff3.gz).", "acmg_gff3"
-    )
-    site_data: str = param(
-        "library",
-        help="Where gnomAD and SpliceAI come from: library (the --sa-dir "
-        "databases), per-run (only the input's sites, read from gnomAD's and "
-        "Ensembl's indexed files and cached in the folder's sites/). Explicit "
-        "per-run consent sends input-derived variant positions to Google Cloud "
-        "Storage and Ensembl. Default: library, offline; auto is an offline alias.",
-        choices=("auto", "library", "per-run"),
-    )
-
-    def preflight(self) -> None:
-        require_opt_in(self.research_acmg)
-
-    def _acmg_inputs(self) -> Iterator[tuple[str, Path]]:
-        """The databases folder and GFF3 the run reads, configured or found
-        through the library as the command finds them: the folder first, so
-        a server refuses it before the manifest in it is read."""
-        from wgsextract_cli.api._params import with_config_defaults
-        from wgsextract_cli.core import acmg_data
-        from wgsextract_cli.core.paths import expand_path
-        from wgsextract_cli.core.reference_resolver import library_roots
-        from wgsextract_cli.core.utils import WGSExtractError
-
-        filled = with_config_defaults(self)
-        sa_dir = acmg_data.acmg_sa_dir(library_roots(filled.ref).root, filled.sa_dir)
-        if sa_dir is not None:
-            yield "sa_dir", sa_dir
-        if filled.gff3 is not None:
-            yield "gff3", Path(expand_path(filled.gff3))
-        elif sa_dir is not None:
-            try:
-                gff3 = acmg_data.recorded_gff3(sa_dir)
-            except WGSExtractError:
-                gff3 = None  # the run reports the unreadable manifest
-            if gff3 is not None:
-                yield "gff3", gff3
-
-    def _site_data_paths(self) -> tuple[Path | None, Path | None]:
-        """With gnomAD and SpliceAI read per run: the databases folder's
-        sites/ cache, which the run writes, and the library's SpliceAI VCF,
-        which it reads."""
-        from wgsextract_cli.api._params import with_config_defaults
-        from wgsextract_cli.core import acmg_data
-        from wgsextract_cli.core.reference_resolver import library_roots
-
-        if self.site_data != "per-run":
-            return None, None
-        filled = with_config_defaults(self)
-        root = library_roots(filled.ref).root
-        sa_dir = acmg_data.acmg_sa_dir(root, filled.sa_dir)
-        chosen = (
-            acmg_data.load_manifest(sa_dir).get("spliceai_file") if sa_dir else None
-        )
-        return (
-            sa_dir / acmg_data.SITES_CACHE if sa_dir is not None else None,
-            Path(chosen)
-            if chosen
-            else acmg_data.library_spliceai_path(root)
-            if root
-            else None,
-        )
-
-    def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        yield from super().implied_paths()
-        for name, path in self._acmg_inputs():
-            if getattr(self, name) is None:
-                yield name, path
-        for site_path in self._site_data_paths():
-            if site_path is not None:
-                yield "site_data", site_path
-        _, spliceai = self._site_data_paths()
-        if spliceai is not None:
-            yield "site_data", Path(f"{spliceai}.tbi")
-
-    def write_folders(self) -> Iterator[Path]:
-        # fastVEP saves its transcript cache beside the GFF3.
-        for name, path in self._acmg_inputs():
-            if name == "gff3":
-                yield path.parent
-        cache, _ = self._site_data_paths()
-        if cache is not None:
-            yield cache
-
-
-@dataclass(frozen=True, kw_only=True)
 class VcfAlphamissenseParams(_AnnotatorParams):
     """AlphaMissense pathogenicity scores as ``alphamissense_annotated.vcf.gz``."""
 
@@ -388,95 +276,6 @@ class VcfPharmgkbParams(_AnnotatorParams):
     pharmgkb_file: Path | None = _resource_param(
         "Path to PharmGKB VCF or data file.", "pharmgkb_vcf_path"
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class VcfPharmcatParams(_VcfFileParams, DownloadParams):
-    """Star-allele diplotypes and drug-response phenotypes from a GRCh38 VCF
-    with PharmCAT: ``<stem>.report.html``, ``.report.json`` and
-    ``.phenotype.json``. Missing PharmCAT reference FASTA needs ``download``;
-    no sample data is sent to its public reference publisher."""
-
-    COMMAND = "vcf pharmcat"
-
-    sample: str | None = param(
-        None, help="VCF sample name.", sample_role="input_selector"
-    )
-    # Local only: <ref>/pharmcat holds the pipeline it runs.
-    ref: Path | None = ref_param(local_only=True)
-    pharmcat_dir: Path | None = param(
-        None,
-        help="Extracted PharmCAT pipeline release (default: <reference "
-        "library>/pharmcat).",
-        path="directory",
-        config_key="pharmcat_directory",
-        local_only=True,
-    )
-    absent_to_ref: bool = param(
-        False,
-        help="Treat positions absent from the VCF as reference. Only for a "
-        "whole-genome variants-only VCF. Incompatible with --alignment.",
-        action="store_true",
-    )
-    alignment: Path | None = param(
-        None,
-        help="Indexed BAM/CRAM of the same sample, for reference evidence at absent "
-        "PharmCAT sites. Overrides any companion gVCF.",
-        path="file",
-        metavar="BAM/CRAM",
-    )
-    alignment_reference: Path | None = param(
-        None,
-        help="Indexed GRCh38 FASTA used for --alignment (default: the unique local "
-        "reference-library FASTA matching its contig names and lengths).",
-        path="file",
-        metavar="FASTA",
-    )
-    outside_call: tuple[Path, ...] | None = param(
-        None,
-        help="PharmCAT outside-call file (gene<TAB>diplotype), e.g. from "
-        "`typing cyp2d6` or `typing hla`. Repeatable; one call per gene.",
-        metavar="FILE",
-        path="file",
-        action="append",
-    )
-    confidence_depth: tuple[float, float] | None = confidence_depth_param()
-    confidence_gq: tuple[float, float] | None = confidence_gq_param()
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        check_confidence(self)
-        if self.alignment is not None and self.absent_to_ref:
-            raise UsageError("--alignment and --absent-to-ref cannot be used together.")
-        if self.alignment_reference is not None and self.alignment is None:
-            raise UsageError("--alignment-reference requires --alignment.")
-        if self.alignment is not None and "##idx##" in str(self.alignment):
-            raise UsageError(
-                "--alignment requires a BAM/CRAM path without an inline index."
-            )
-
-    def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        from wgsextract_cli.core.alignment.samtools_commands import (
-            alignment_index_candidates,
-        )
-        from wgsextract_cli.core.ref_library.assets import reference_dict_path
-
-        yield from super().implied_paths()
-        if self.alignment is not None:
-            path = self.alignment
-            if ".." in path.parts:
-                path = absolute_path(path)
-                yield "alignment", path
-            for index in alignment_index_candidates(path):
-                yield "alignment_index", index
-        if self.alignment_reference is not None:
-            path = self.alignment_reference
-            if ".." in path.parts:
-                path = absolute_path(path)
-                yield "alignment_reference", path
-            for suffix in (".fai", ".gzi"):
-                yield "alignment_reference_index", append_suffix(path, suffix)
-            yield "alignment_reference_dictionary", Path(reference_dict_path(path))
 
 
 @dataclass(frozen=True, kw_only=True)

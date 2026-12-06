@@ -2,9 +2,6 @@
 
 from .. import vcf as vcf
 from ..vcf import (
-    VcfAcmgParams as VcfAcmgParams,
-)
-from ..vcf import (
     VcfAlphamissenseParams as VcfAlphamissenseParams,
 )
 from ..vcf import (
@@ -15,9 +12,6 @@ from ..vcf import (
 )
 from ..vcf import (
     VcfCaddParams as VcfCaddParams,
-)
-from ..vcf import (
-    VcfCallabilityParams as VcfCallabilityParams,
 )
 from ..vcf import (
     VcfCallParams as VcfCallParams,
@@ -81,9 +75,6 @@ from ..vcf import (
 )
 from ..vcf import (
     VcfMergeParams as VcfMergeParams,
-)
-from ..vcf import (
-    VcfPharmcatParams as VcfPharmcatParams,
 )
 from ..vcf import (
     VcfPharmgkbParams as VcfPharmgkbParams,

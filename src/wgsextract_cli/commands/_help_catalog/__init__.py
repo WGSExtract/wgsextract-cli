@@ -39,6 +39,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
     from . import (
         align,
         analyze,
+        ancestry,
         bam,
         basecall,
         benchmark,
@@ -48,6 +49,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
         example_genome,
         extract,
         fastq,
+        health,
         help,
         info,
         lineage,
@@ -55,7 +57,6 @@ def _build_catalog() -> dict[str, CommandHelp]:
         methylation,
         microarray,
         mygenomes,
-        panel,
         pet_align,
         qc,
         raw,
@@ -66,10 +67,8 @@ def _build_catalog() -> dict[str, CommandHelp]:
         report_delta,
         report_issue,
         sample,
-        score,
         serve,
         sign,
-        typing,
         vcf,
         vep,
     )
@@ -77,7 +76,6 @@ def _build_catalog() -> dict[str, CommandHelp]:
     catalog: dict[str, CommandHelp] = {}
     # Keep the existing command and group order.
     for group in (
-        score,
         help,
         config,
         info,
@@ -86,6 +84,8 @@ def _build_catalog() -> dict[str, CommandHelp]:
         microarray,
         raw,
         lineage,
+        ancestry,
+        health,
         extract,
         realign,
         basecall,
@@ -95,7 +95,6 @@ def _build_catalog() -> dict[str, CommandHelp]:
         vep,
         ref,
         deps,
-        panel,
         report,
         lookup,
         report_delta,
@@ -107,7 +106,6 @@ def _build_catalog() -> dict[str, CommandHelp]:
         fastq,
         repair,
         analyze,
-        typing,
         methylation,
         pet_align,
         sign,

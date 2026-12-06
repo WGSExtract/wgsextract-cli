@@ -1,6 +1,6 @@
 """Report section: mtDNA heteroplasmy at reviewed variants (#1175).
 
-Reads the mutserve evidence ``lineage mt-haplogroup --contamination`` kept
+Reads the mutserve evidence ``lineage mt --contamination`` kept
 (core/mt_heteroplasmy.py) and lists, separately, its technical support, the
 reviewed disease variants and the MT-RNR1 aminoglycoside-risk alleles.
 Mixtures stay mixtures: a call's level is reported, never a diploid genotype.
@@ -40,7 +40,7 @@ from .context import (
     _section,
 )
 
-MT_COMMAND = "lineage mt-haplogroup"
+MT_COMMAND = "lineage mt"
 ADVISORY = (
     "Educational, for review with a clinician; not a prescribing instruction. "
     "Confirm any detected variant in an accredited clinical laboratory before "

@@ -7,7 +7,6 @@ from wgsextract_cli.api._clair3_onnx import VcfClair3OnnxParams
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.annotations import (
-    VcfAcmgParams,
     VcfAlphamissenseParams,
     VcfCaddParams,
     VcfChainAnnotateParams,
@@ -15,7 +14,6 @@ from wgsextract_cli.api.vcf_specs.annotations import (
     VcfGerpParams,
     VcfGnomadParams,
     VcfGtexParams,
-    VcfPharmcatParams,
     VcfPharmgkbParams,
     VcfPhylopParams,
     VcfRegulatoryParams,
@@ -39,7 +37,6 @@ from wgsextract_cli.api.vcf_specs.compare import VcfCompareParams
 from wgsextract_cli.api.vcf_specs.files import (
     VcfAnnotateParams,
     VcfBgzfParams,
-    VcfCallabilityParams,
     VcfFilterParams,
     VcfGraniteQcParams,
     VcfGvcfToVcfParams,
@@ -196,11 +193,6 @@ CERTIFICATION = {
         "External GRANITE integration does not establish output correctness.",
         f"{_TESTS}/test_genotype_qc.py",
     ),
-    "vcf callability": tested(
-        _REVIEWED,
-        "test_reference_evidence.py",
-        "Reference and no-call evidence checked on fixture gVCFs.",
-    ),
     "vcf to-fasta": tested(
         _REVIEWED,
         "test_vcf_consensus.py",
@@ -289,16 +281,6 @@ CERTIFICATION = {
         "test_vcf_annotations.py",
         "AlphaMissense scores checked on fixture variants.",
     ),
-    "vcf acmg": experimental(
-        _REVIEWED,
-        "Research-only interpretation; no clinical classification is certified.",
-        f"{REPO}/blob/main/docs/acmg.md",
-    ),
-    "vcf pharmcat": experimental(
-        _REVIEWED,
-        "Research pharmacogenomics; fixture workflow tests do not qualify medical recommendations.",
-        f"{_TESTS}/test_pharmcat.py",
-    ),
     "vcf chain-annotate": tested(
         _REVIEWED,
         "test_vcf_chain.py",
@@ -324,7 +306,6 @@ NEEDS = {
     "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf table": _n(MINUTES, "bcftools", optional="bgzip tabix"),
     "vcf compare": _n(MINUTES, "bcftools", optional="samtools tabix"),
-    "vcf callability": _n(SECONDS, "bcftools"),
     "vcf clinvar": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf revel": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf gnomad": _n(MINUTES, *_VCF, optional="bgzip samtools"),
@@ -368,15 +349,9 @@ NEEDS = {
     ),
     "vcf phylop": _n(MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"),
     "vcf cadd": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "vcf acmg": _n(
-        MINUTES, "bcftools", "bgzip", "tabix", "fastvep", optional="samtools"
-    ),
     "vcf gerp": _n(MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"),
     "vcf spliceai": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf alphamissense": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "vcf pharmcat": _n(
-        MINUTES, "bcftools", "pharmcat", "samtools", "tabix", optional="bgzip"
-    ),
     "vcf chain-annotate": _n(MINUTES, *_VCF, optional="bgzip samtools vep vep-rs"),
 }
 
@@ -384,7 +359,6 @@ NEEDS = {
 cmd_alphamissense = command_handler(
     "wgsextract_cli.commands.vcf.splicing", "cmd_alphamissense"
 )
-cmd_acmg = command_handler("wgsextract_cli.commands.vcf.acmg", "cmd_acmg")
 cmd_annotate = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_annotate")
 cmd_cadd = command_handler("wgsextract_cli.commands.vcf.deleteriousness", "cmd_cadd")
 cmd_chain_annotate = command_handler(
@@ -398,9 +372,6 @@ cmd_clinvar = command_handler(
     "wgsextract_cli.commands.vcf.clinvar_revel", "cmd_clinvar"
 )
 cmd_call = command_handler("wgsextract_cli.commands.vcf.call", "cmd_call")
-cmd_callability = command_handler(
-    "wgsextract_cli.commands.vcf.callability", "cmd_callability"
-)
 cmd_cnv = command_handler("wgsextract_cli.commands.vcf.structural", "cmd_cnv")
 cmd_deepvariant = command_handler(
     "wgsextract_cli.commands.vcf.deepvariant", "cmd_deepvariant"
@@ -426,7 +397,6 @@ cmd_gvcf_to_vcf = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
 )
 cmd_merge = command_handler("wgsextract_cli.commands.vcf.merge", "cmd_vcf_merge")
-cmd_pharmcat = command_handler("wgsextract_cli.commands.vcf.pharmcat", "cmd_pharmcat")
 cmd_prepare = command_handler("wgsextract_cli.commands.vcf.prepare", "cmd_prepare")
 cmd_pharmgkb = command_handler("wgsextract_cli.commands.vcf.splicing", "cmd_pharmgkb")
 cmd_regulatory = command_handler(
@@ -511,15 +481,6 @@ def register(
         "Export one row per ALT with annotations and provenance to TSV, Parquet or SQLite.",
         VcfTableParams,
         cmd_table,
-    )
-    _add_vcf_command(
-        vcf_subs,
-        base_parser,
-        "callability",
-        "Which coding exons of a gene list (ACMG SF by default) the sample's gVCF "
-        "could read: callable, partial, not readable, specialist or not run.",
-        VcfCallabilityParams,
-        cmd_callability,
     )
     _add_vcf_command(
         vcf_subs,
@@ -639,12 +600,6 @@ def register(
             cmd_alphamissense,
         ),
         (
-            "acmg",
-            "Research-only ACMG/AMP classes with fastVEP (opt-in).",
-            VcfAcmgParams,
-            cmd_acmg,
-        ),
-        (
             "pharmgkb",
             "Annotate VCF with PharmGKB drug metabolism data.",
             VcfPharmgkbParams,
@@ -661,12 +616,6 @@ def register(
             "Write exact-ALT GRCh38 GTEx v10 eQTL matches.",
             VcfGtexParams,
             cmd_gtex,
-        ),
-        (
-            "pharmcat",
-            "Call star-allele diplotypes and drug-response phenotypes (CYP2C19, CYP2C9, DPYD, ...) with PharmCAT, and write its prescribing report.",
-            VcfPharmcatParams,
-            cmd_pharmcat,
         ),
         (
             "info",

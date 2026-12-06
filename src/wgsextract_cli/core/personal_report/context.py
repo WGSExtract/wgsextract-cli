@@ -15,6 +15,7 @@ from wgsextract_cli.core import (
     read_scope,
     variant_confidence,
 )
+from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.multiqc import find_documents
 from wgsextract_cli.core.report_documents import (
     ReportAttemptDocument,
@@ -47,7 +48,7 @@ from .subject import (
 
 COMMAND = "report"
 # Relatedness compares people; reading both inputs does not link their samples.
-_IGNORED_COMMANDS = (COMMAND, "qc relate")
+_IGNORED_COMMANDS = (COMMAND, "ancestry relate")
 _ENDED = {"failed": "failed", "cancelled": "was cancelled"}
 NOT_ASSESSED = "not_assessed"
 CONFIDENCE = (*variant_confidence.LABELS, NOT_ASSESSED)
@@ -77,7 +78,7 @@ REASONS = {
     "outside_call_unverified": "PharmCAT took this gene from an outside call "
     "whose caller's run isn't in this report, so its evidence wasn't assessed",
     "outside_call_mismatch": "PharmCAT's outside call differs from the newest "
-    "call of the caller that makes it; rerun vcf pharmcat with its current call",
+    "call of the caller that makes it; rerun health pgx with its current call",
     "alternatives_differ": "the call's alternatives (or a weak call's possible "
     "results) lead to different CPIC recommendations, or CPIC has none for some",
     "calls_truncated": "only some of the run's labelled calls are listed (its "
@@ -118,7 +119,7 @@ class Source:
 
     @property
     def command(self) -> str:
-        return str(self.document.get("command") or "")
+        return canonical_command(str(self.document.get("command") or ""))
 
     @property
     def status(self) -> str:
@@ -189,7 +190,7 @@ class Source:
         """The sample files the run read (not references or resources)."""
         roles = (
             (*SAMPLE_ROLES, "reference_evidence")
-            if include_panel_evidence and self.command == "panel audit"
+            if include_panel_evidence and self.command == "health panel audit"
             else SAMPLE_ROLES
         )
         return [
@@ -225,13 +226,20 @@ def collect_sources(folder: Path, extra: Iterable[Path] = ()) -> list[Source]:
     ``folder`` or outputs of a manifest already kept."""
     found: dict[str, Source] = {}
     for path, document in find_documents(folder):
-        if document.get("command") not in _IGNORED_COMMANDS:
+        if (
+            canonical_command(str(document.get("command") or ""))
+            not in _IGNORED_COMMANDS
+        ):
             found[_key(path)] = Source(Path(os.path.abspath(path)), document)
     candidates: dict[str, Source] = {}
     for directory in extra:
         for path, document in find_documents(directory):
             key = _key(path)
-            if document.get("command") not in _IGNORED_COMMANDS and key not in found:
+            if (
+                canonical_command(str(document.get("command") or ""))
+                not in _IGNORED_COMMANDS
+                and key not in found
+            ):
                 candidates[key] = Source(Path(os.path.abspath(path)), document)
     produced = {_key(p) for source in found.values() for p in source.files("outputs")}
     while candidates:
@@ -243,7 +251,7 @@ def collect_sources(folder: Path, extra: Iterable[Path] = ()) -> list[Source]:
                 for p in (
                     # A shared panel or exon model does not connect two samples.
                     source.sample_files()
-                    if source.command == "panel audit"
+                    if source.command == "health panel audit"
                     # The catalog selects what to size, not whose sample it is.
                     else source.files("inputs", exclude_role="repeat_catalog")
                 )

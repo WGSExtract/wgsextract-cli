@@ -4,10 +4,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.qc import (
-    FakeDataParams,
-    RelateParams,
-)
+from wgsextract_cli.api._specs.qc import FakeDataParams
 from wgsextract_cli.cli.registration.qc import register as register
 from wgsextract_cli.core.builds import fake_data_library_code
 from wgsextract_cli.core.config import settings
@@ -21,7 +18,6 @@ from wgsextract_cli.core.results import current_result
 from .fake_data import (
     generate_fake_genomics_data,
 )
-from .relate import run_relate
 
 
 def run_fake_data(params: FakeDataParams) -> None:
@@ -90,4 +86,3 @@ def run_fake_data(params: FakeDataParams) -> None:
 
 
 cmd_fake_data = cli_handler(FakeDataParams, run_fake_data)
-cmd_relate = cli_handler(RelateParams, run_relate)

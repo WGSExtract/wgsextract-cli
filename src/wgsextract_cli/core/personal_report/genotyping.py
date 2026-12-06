@@ -34,9 +34,9 @@ from .rendering import (
 
 
 def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
-    pharmcat = ctx.latest_vcf(_command_or_role("vcf pharmcat", "pharmcat_phenotypes"))
-    cyrius = ctx.latest(_command("typing cyp2d6"))
-    hla = ctx.latest(_command("typing hla"))
+    pharmcat = ctx.latest_vcf(_command_or_role("health pgx", "pharmcat_phenotypes"))
+    cyrius = ctx.latest(_command("health cyp2d6"))
+    hla = ctx.latest(_command("health hla"))
     section = _section("pharmacogenomics", [pharmcat, cyrius, hla], ctx)
     if pharmcat is not None and pharmcat.status == "ok":
         _pharmcat_findings(section, pharmcat, ctx)
@@ -44,7 +44,7 @@ def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
         _missing(
             section,
             "PharmCAT diplotypes and phenotypes (GRCh38 VCF)",
-            ctx.command_for("vcf pharmcat", ctx.vcf, "vcf.gz"),
+            ctx.command_for("health pgx", ctx.vcf, "vcf.gz"),
         )
     if cyrius is not None and cyrius.status == "ok":
         _cyrius_finding(section, cyrius, ctx)
@@ -52,7 +52,7 @@ def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
         _missing(
             section,
             "CYP2D6 star alleles (Cyrius, ~30x WGS)",
-            ctx.command_for("typing cyp2d6", ctx.alignment, "cram"),
+            ctx.command_for("health cyp2d6", ctx.alignment, "cram"),
         )
     if hla is not None and hla.status == "ok":
         _hla_findings(section, hla, ctx)
@@ -60,7 +60,7 @@ def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
         _missing(
             section,
             "HLA-A and HLA-B alleles (T1K)",
-            ctx.command_for("typing hla", ctx.alignment, "cram"),
+            ctx.command_for("health hla", ctx.alignment, "cram"),
         )
     _check_outside_calls(section, cyrius, hla, ctx)
     gene_statuses: dict[str | None, str] = {}
@@ -108,7 +108,7 @@ def _pharmcat_findings(
                 code="calls_truncated",
                 message="The PharmCAT run's confidence table is missing and its "
                 "manifest lists only some calls, so gene labels can't be "
-                "confirmed. Restore the confidence table or rerun vcf pharmcat.",
+                "confirmed. Restore the confidence table or rerun health pgx.",
             )
         )
     for call in labelled:
@@ -321,7 +321,7 @@ def _cyrius_finding(
 
 
 def _carrier_screening(ctx: _Context) -> ReportSectionDocument:
-    smn = ctx.latest(_command("typing smn"))
+    smn = ctx.latest(_command("health smn"))
     section = _section("carrier_screening", [smn], ctx)
     if smn is not None and smn.status == "ok":
         _smn_finding(section, smn, ctx)
@@ -330,7 +330,7 @@ def _carrier_screening(ctx: _Context) -> ReportSectionDocument:
             section,
             "SMN1/SMN2 copy number for SMA carrier status (SMNCopyNumberCaller, "
             "~30x short-read WGS)",
-            ctx.command_for("typing smn", ctx.alignment, "cram"),
+            ctx.command_for("health smn", ctx.alignment, "cram"),
         )
     if section["findings"]:
         section["summary"] = f"{section['findings'][0]['value']}."
@@ -338,13 +338,13 @@ def _carrier_screening(ctx: _Context) -> ReportSectionDocument:
 
 
 def repeat_expansions(ctx: _Context) -> ReportSectionDocument:
-    source = ctx.latest(_command("typing str"))
+    source = ctx.latest(_command("health repeats"))
     section = _section("repeat_expansions", [source], ctx)
     if source is None or source.status != "ok":
         _missing(
             section,
             "Repeat sizes and possible expansions",
-            ctx.command_for("typing str", ctx.alignment, "cram"),
+            ctx.command_for("health repeats", ctx.alignment, "cram"),
         )
         return section
     caller = source.metrics.get("repeat_caller") or "unknown"
@@ -509,7 +509,7 @@ def _smn_finding(section: ReportSectionDocument, source: Source, ctx: _Context) 
 def _hla_findings(
     section: ReportSectionDocument, source: Source, ctx: _Context
 ) -> None:
-    """The HLA-A and HLA-B diplotypes ``typing hla`` called (those PharmCAT
+    """The HLA-A and HLA-B diplotypes ``health hla`` called (those PharmCAT
     takes), labelled by T1K's allele qualities."""
     from wgsextract_cli.core.hla_calls import (
         PHARMCAT_GENES,
@@ -539,7 +539,7 @@ def _hla_findings(
                 ReportWarningDocument(
                     code="evidence_mismatch",
                     message=f"The T1K genotypes no longer give the {gene} call "
-                    "typing hla recorded; rerun it.",
+                    "health hla recorded; rerun it.",
                 )
             )
         elif not diplotype:

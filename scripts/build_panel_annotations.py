@@ -1,4 +1,4 @@
-"""Build the bundled gene annotations for `panel bed` (assets/panel/).
+"""Build the bundled gene annotations for `health panel bed` (assets/panel/).
 
 Usage (from the repository root):
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wgsextract:schema:roh:1",
   "title": "wgsextract.roh/1",
-  "description": "qc roh: runs of homozygosity, their marker evidence, the assessed scope and F_ROH, isodisomy review flags over imprinted regions, and the provenance of the population frequencies (docs/roh.md).",
+  "description": "ancestry roh: runs of homozygosity, their marker evidence, the assessed scope and F_ROH, isodisomy review flags over imprinted regions, and the provenance of the population frequencies (docs/roh.md).",
   "type": "object",
   "properties": {
     "schema": {

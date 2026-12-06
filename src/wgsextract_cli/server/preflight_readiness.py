@@ -196,7 +196,7 @@ def _kind(path: Path) -> str | None:
 
 
 def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
-    from wgsextract_cli.commands.qc.relate import sketch_sample
+    from wgsextract_cli.commands.ancestry.relate import sketch_sample
 
     count = 0
     with read_scope.limited_to(guard.allows):
@@ -332,7 +332,9 @@ def _check_one(
             None,
             {},
         )
-    elif name == "qc/relate" and field == "inputs" and header_declares_gvcf(header):
+    elif (
+        name == "ancestry/relate" and field == "inputs" and header_declares_gvcf(header)
+    ):
         return (
             [
                 diagnostic(
@@ -421,9 +423,9 @@ def _check_one(
     )
     analysis_reference = (
         name == "microarray"
-        or (name in {"qc/ancestry", "lineage/mt-haplogroup"} and alignment)
+        or (name in {"ancestry/admixture", "lineage/mt"} and alignment)
         or (
-            name == "lineage/y-haplogroup"
+            name == "lineage/y"
             and (
                 kind == "cram" or (not alignment and not values.get("no_ref_inference"))
             )
@@ -652,7 +654,7 @@ def _reference_diagnostics(
     ):
         return rows
     sequences = header_sequences(header) if alignment else []
-    mito_only = name == "lineage/mt-haplogroup" and alignment
+    mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
     reference, reference_lengths, dictionary = local_reference(
         specified,

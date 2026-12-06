@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.lineage import MtHaplogroupParams
+from wgsextract_cli.api._specs.lineage import LineageMtParams
 from wgsextract_cli.cli.registration.lineage import register as register
 from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.command_messages.lineage import LOG_MESSAGES, SYSTEM_MESSAGES
@@ -166,8 +166,8 @@ def _reference_library(ref: Path | None) -> str:
     return resolve_reference_library(ref if ref is not None and ref.is_dir() else None)
 
 
-def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -> None:
-    """``lineage mt-haplogroup``; ``tree_links`` prints a tree link (CLI only)."""
+def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> None:
+    """``lineage mt``; ``tree_links`` prints a tree link (CLI only)."""
     input_file = str(params.input)
     outdir_arg = str(params.outdir) if params.outdir else None
     verify_paths_exist({"--input": input_file})
@@ -369,12 +369,12 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
         current_result().add_output(path, role)
 
 
-cmd_mtdna = cli_handler(MtHaplogroupParams, run_mt_haplogroup, tree_links="tree_links")
+cmd_mtdna = cli_handler(LineageMtParams, run_mt_haplogroup, tree_links="tree_links")
 
 
 def _call_heteroplasmies(
     haplocheck_cmd: list[str],
-    params: MtHaplogroupParams,
+    params: LineageMtParams,
     alignment: str,
     fasta: str,
     chr_m: str,
@@ -500,7 +500,7 @@ def _require_rcrs(
 
 
 def alignment_mito_problem(alignment: str, ref: str | None) -> str | None:
-    """Why ``lineage mt-haplogroup`` would refuse this BAM/CRAM's chrM, or None
+    """Why ``lineage mt`` would refuse this BAM/CRAM's chrM, or None
     (also when that can't be told here: the command reports it then)."""
     try:
         lib = ReferenceLibrary(

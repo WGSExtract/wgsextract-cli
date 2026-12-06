@@ -44,7 +44,7 @@ gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/wi
 # gatk-windows-tools-end
 
 # PharmCAT's pipeline is a release download the user extracts (see
-# `vcf pharmcat`); it needs Python with these packages, Java 17 and
+# `health pgx`); it needs Python with these packages, Java 17 and
 # bcftools/bgzip 1.18 or later. On Windows, bcftools and htslib are the Windows Tools
 # builds the default environment uses (pin.py keeps both blocks in step).
 [feature.pharmcat]
@@ -159,8 +159,8 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 [feature.bwa-mem3.dependencies]
 bwa-mem3 = "0.16.*"
 
-# HLA typing with T1K (`typing hla`) and repeat expansions with ExpansionHunter
-# (`typing str`). T1K's package pins samtools 0.1 and ExpansionHunter's (on macOS)
+# HLA typing with T1K (`health hla`) and repeat expansions with ExpansionHunter
+# (`health repeats`). T1K's package pins samtools 0.1 and ExpansionHunter's (on macOS)
 # htslib 1.22, so each gets its own environment; the CLI runs them there.
 [feature.t1k.target.unix.dependencies]
 t1k = ">=1.0.10,<2"
@@ -168,7 +168,7 @@ t1k = ">=1.0.10,<2"
 [feature.expansionhunter.target.unix.dependencies]
 expansionhunter = ">=5.0.0,<6"
 
-# Long-read repeat sizing (`typing str` on Nanopore and PacBio reads): LongTR
+# Long-read repeat sizing (`health repeats` on Nanopore and PacBio reads): LongTR
 # by default, STRkit with --caller strkit. Opt-in environments the CLI runs
 # automatically; Bioconda builds LongTR for Linux and macOS, and STRkit is
 # pure Python from PyPI with a Rust extension built for Linux and macOS.
@@ -270,7 +270,7 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 ont-modkit = ">=0.6.4,<0.7"
 
 # somalier sketches a BAM/CRAM/VCF at known common sites for sex, relatedness
-# and continental ancestry (`qc relate`). Opt-in environment
+# and continental ancestry (`ancestry relate`). Opt-in environment
 # (`pixi install -e somalier`); Bioconda builds it for Linux and macOS only.
 [feature.somalier]
 platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
@@ -279,7 +279,7 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 somalier = ">=0.3.7,<0.4"
 
 # PLINK 2 cross-checks a PGS Catalog score's matched-set sum
-# (`score pgs --plink2-check`). Opt-in environment (`pixi install -e plink2`);
+# (`health pgs --plink2-check`). Opt-in environment (`pixi install -e plink2`);
 # Bioconda builds it for Linux and macOS, not Windows, where
 # `wgsextract deps install plink2` downloads the official build instead.
 [feature.plink2]
@@ -289,7 +289,7 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 plink2 = ">=2.0.0b1.post4,<2.1"
 
 # fastVEP classifies variants by ACMG/AMP criteria for the opt-in, research-only
-# `vcf acmg`. Opt-in environment (`pixi install -e fastvep`), on all five
+# `health acmg`. Opt-in environment (`pixi install -e fastvep`), on all five
 # supported platforms. CLI-only WGS Extract builds of upstream 0.5.0 from
 # packaging/fastvep (workflow fastvep.yml), published as fastvep-1 and pinned
 # by URL and SHA-256. No annotation databases are bundled.
@@ -401,7 +401,7 @@ vep-rs = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download
 # pysam has no native Windows build.
 pysam = ">=0.24.1,<0.25"
 
-# Cyrius calls CYP2D6 star alleles from a WGS BAM/CRAM (`typing cyp2d6`). The
+# Cyrius calls CYP2D6 star alleles from a WGS BAM/CRAM (`health cyp2d6`). The
 # PyPI cyrius 1.1.1 package declares the PolyForm Strict License (its metadata
 # says "PolyFormStrict"; upstream's LICENSE.txt is PolyForm Strict 1.0.0, though
 # the v1.1.1 Git tag's LICENSE.txt is Apache-2.0): noncommercial use only, and
@@ -421,7 +421,7 @@ statsmodels = ">=0.14"
 cyrius = "==1.1.1"
 
 # SMNCopyNumberCaller calls SMN1/SMN2 copy number from a WGS BAM/CRAM
-# (`typing smn`). Upstream (Illumina) is archived; v1.1.2 is the last
+# (`health smn`). Upstream (Illumina) is archived; v1.1.2 is the last
 # Apache-2.0 release (later commits relicensed to PolyForm Strict), so it's
 # pinned. Opt-in environment (`pixi install -e smn`) that the CLI runs
 # automatically. Bioconda's noarch package needs pysam, which isn't built for

@@ -26,6 +26,7 @@ from urllib.request import Request
 
 from wgsextract_cli.core import read_scope, resource_releases
 from wgsextract_cli.core.cancellable_http import http_response as urlopen
+from wgsextract_cli.core.command_renames import canonical_command, normalize_manifest
 from wgsextract_cli.core.docs_links import doc_url
 from wgsextract_cli.core.download_progress import redact_url, redact_urls
 from wgsextract_cli.core.errors import CodedError
@@ -162,12 +163,12 @@ class _Used:
 def _rerun_commands(document: Mapping[str, Any], resource_id: str) -> list[str]:
     """A report shows other runs' resources: rerun the runs of the sections
     resting on it, then the report itself."""
-    command = str(document.get("command") or "")
+    command = canonical_command(str(document.get("command") or ""))
     details = document.get("details")
     if command != "report" or not isinstance(details, Mapping):
         return [command] if command else []
     commands = [
-        str(source.get("command"))
+        canonical_command(str(source.get("command")))
         for name, section in (details.get("sections") or {}).items()
         if resource_id in resource_releases.SECTION_RESOURCES.get(name, ())
         and isinstance(section, Mapping)
@@ -195,7 +196,7 @@ def load_manifest(path: Path) -> dict[str, Any]:
             f"{document.get('schema') if isinstance(document, dict) else None!r}); "
             "give the run's .manifest.json.",
         )
-    return document
+    return normalize_manifest(document)
 
 
 def used_resources(
@@ -222,7 +223,7 @@ def used_resources(
             )
             used = merged.setdefault(key, _Used(record))
             use = RecheckUseDocument(
-                command=str(document.get("command") or ""),
+                command=canonical_command(str(document.get("command") or "")),
                 manifest=str(path),
                 finished=finished,
             )

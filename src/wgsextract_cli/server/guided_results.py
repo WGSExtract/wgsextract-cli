@@ -10,9 +10,7 @@ from .job_record import Job
 from .library_lineage import PathResolver, selects_sample
 from .transport import Job as JobView
 
-_REPORT_OPERATIONS = frozenset(
-    {"qc/ancestry", "lineage/y-haplogroup", "lineage/mt-haplogroup"}
-)
+_REPORT_OPERATIONS = frozenset({"ancestry/admixture", "lineage/y", "lineage/mt"})
 _ALIGNMENT_KINDS = ("bam", "cram")
 GUIDED_OPERATIONS = _REPORT_OPERATIONS | frozenset(
     {

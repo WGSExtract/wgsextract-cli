@@ -266,7 +266,7 @@ class CommandResult:
     metrics: Annotated[
         dict[str, Scalar],
         Constraints(
-            description="Command-specific scalar metrics. Successful lineage y-haplogroup "
+            description="Command-specific scalar metrics. Successful lineage y "
             "runs report integer counts at the called branch (terminal_derived_markers, "
             "terminal_ancestral_markers) and along its full lineage (path_derived_markers, "
             "path_ancestral_markers), plus Yleaf's qc1_score, qc2_score and qc3_score. "

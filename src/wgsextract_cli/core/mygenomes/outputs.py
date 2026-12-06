@@ -18,6 +18,7 @@ import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
@@ -105,7 +106,7 @@ def is_record(path: Path) -> bool:
 
 def _stats(command: str, metrics: Mapping[str, object]) -> dict[str, object]:
     kept: dict[str, object] = {}
-    for metric, key, digits in _STATS.get(command, ()):
+    for metric, key, digits in _STATS.get(canonical_command(command), ()):
         value = metrics.get(metric)
         if value is None or value == "":
             continue

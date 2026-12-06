@@ -18,6 +18,7 @@ from typing import Any, Literal
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.command_renames import canonical_command
 from wgsextract_cli.core.delta_documents import (
     ChangeArea,
     DeltaChangeDocument,
@@ -56,7 +57,7 @@ _LIMITATIONS = (
 
 def _report(document: Mapping[str, Any]) -> Mapping[str, Any] | None:
     details = document.get("details")
-    if document.get("command") != "report":
+    if canonical_command(str(document.get("command") or "")) != "report":
         return None
     if not isinstance(details, Mapping) or details.get("schema") != REPORT_SCHEMA:
         raise CodedError(
@@ -127,7 +128,7 @@ def _run(
     return (
         DeltaRunDocument(
             manifest=str(path),
-            command=str(document.get("command") or ""),
+            command=canonical_command(str(document.get("command") or "")),
             status=str(document.get("status") or ""),
             finished=provenance.get("finished") or None,
             version=provenance.get("version") or None,
@@ -426,7 +427,10 @@ def _genes(section: Mapping[str, Any]) -> dict[str, str | None]:
 def _sources(section: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
     """{command: (manifest, status)} of a report section's source runs."""
     return {
-        str(s.get("command")): (str(s.get("manifest") or ""), str(s.get("status")))
+        canonical_command(str(s.get("command"))): (
+            str(s.get("manifest") or ""),
+            str(s.get("status")),
+        )
         for s in section.get("sources") or []
         if isinstance(s, Mapping) and s.get("command")
     }

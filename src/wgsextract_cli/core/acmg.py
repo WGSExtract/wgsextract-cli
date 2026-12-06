@@ -1,6 +1,6 @@
-"""What `vcf acmg` (issue 629) writes, for the commands that read it back.
+"""What `health acmg` (issue 629) writes, for the commands that read it back.
 
-`vcf acmg` adds fastVEP's automated ACMG/AMP class of each ALT allele to a
+`health acmg` adds fastVEP's automated ACMG/AMP class of each ALT allele to a
 VCF as three Number=A INFO fields. `vcf table` turns them into columns and
 `report` lists the P/LP calls; both repeat the disclaimer, because the classes
 are a research aid, never a diagnosis.
@@ -33,6 +33,6 @@ PATHOGENIC = ("P", "LP")
 def require_opt_in(research_acmg: bool) -> None:
     if not research_acmg:
         raise UsageError(
-            "vcf acmg runs only with --research-acmg (research_acmg in the API), "
+            "health acmg runs only with --research-acmg (research_acmg in the API), "
             f"which confirms that you read this: {DISCLAIMER}"
         )

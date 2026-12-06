@@ -2,10 +2,10 @@
 
 from .. import lineage as lineage
 from ..lineage import (
-    MtHaplogroupParams as MtHaplogroupParams,
+    LineageMtParams as LineageMtParams,
 )
 from ..lineage import (
-    YHaplogroupParams as YHaplogroupParams,
+    LineageYParams as LineageYParams,
 )
 from ..lineage import (
     YPrivateParams as YPrivateParams,

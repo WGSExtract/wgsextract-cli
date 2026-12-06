@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.command_renames import canonical_op, normalize_manifest
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.utils import WGSExtractError
@@ -453,6 +454,10 @@ def read_record(path: Path) -> Job | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("schema", None)
+        if isinstance(op := data.get("op"), str):
+            data["op"] = canonical_op(op)
+        if isinstance(result := data.get("result"), dict):
+            data["result"] = normalize_manifest(result)
         job = Job(**data, rerun_of=_rerun_origin(path))
         if job.id != path.stem:
             raise ValueError("Job record ID does not match its filename.")

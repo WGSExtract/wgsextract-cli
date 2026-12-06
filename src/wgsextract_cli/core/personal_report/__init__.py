@@ -558,7 +558,7 @@ def build_report(
     )
     research = _acmg_research(ctx)
     research_section = ReportResearchSection()
-    # Opt-in research: shown only when `vcf acmg` ran, never asked for.
+    # Opt-in research: shown only when `health acmg` ran, never asked for.
     if research is not None:
         research_section["acmg_research"] = research
     if audited := panel_audit(ctx):

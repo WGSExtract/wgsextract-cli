@@ -4,7 +4,7 @@ offline against installed resources.
 rsIDs go through the packaged dbSNP build 157 identity history (merged IDs to
 their current ID) and are placed by the reference library's genome-wide
 microarray targets (``ref microarray-targets``); genes come from the packaged
-NCBI RefSeq annotation ``panel bed`` uses. Nothing is fetched: a missing
+NCBI RefSeq annotation ``health panel bed`` uses. Nothing is fetched: a missing
 resource is an error naming the command that installs it, and an identifier
 with several placements is answered with the candidates, never the first one.
 """

@@ -1,5 +1,5 @@
 """The ancestry reference: LD-pruned common SNPs with HGDP+1KG allele
-frequencies, shared by `qc ancestry` and (later) polygenic scores (#617).
+frequencies, shared by `ancestry admixture` and (later) polygenic scores (#617).
 
 One file, ``wgsextract-ancestry-hgdp1kg-v1.npz``, built by
 scripts/ancestry_reference/ from gnomAD v3.1's HGDP+1KG release (CC0 1.0) and
@@ -123,7 +123,7 @@ class AncestryReference:
 
 
 def library_for(ref: str | None) -> str:
-    """The library whose reference ``qc ancestry --ref ref`` uses: an external
+    """The library whose reference ``ancestry admixture --ref ref`` uses: an external
     FASTA chooses only the sequence; the reference is in the configured
     library (or the library the FASTA is in)."""
     from wgsextract_cli.core.ref_library.resolver import library_roots

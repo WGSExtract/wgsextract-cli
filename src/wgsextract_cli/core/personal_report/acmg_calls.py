@@ -1,6 +1,6 @@
-"""The carried calls of `vcf acmg`'s VCF, for the report's research-only section.
+"""The carried calls of `health acmg`'s VCF, for the report's research-only section.
 
-`vcf acmg` (issue 629) classifies every ALT of a VCF; the report counts the
+`health acmg` (issue 629) classifies every ALT of a VCF; the report counts the
 classes of the alleles the sample carries and lists the P/LP ones with their
 gene, consequence and sequencing confidence. The VCF is read in one pass, and
 only its P/LP records are parsed in full, so a whole genome takes seconds.
