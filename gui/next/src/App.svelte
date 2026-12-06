@@ -75,9 +75,7 @@
   let themeChosen = false,
     themeWrite = Promise.resolve();
   let aboutOpen = $state(false);
-  function showAbout() {
-    aboutOpen = true;
-  }
+  const showAbout = () => (aboutOpen = true);
   let systemDark = $state(systemTheme.matches);
   let fragment = $state(location.hash.slice(1) || "library");
   const dependency = $derived(installed ? toolSettingsRoutes.dependencyLocation(fragment) : undefined);
@@ -448,6 +446,7 @@
   }
   function afterSetup(core: boolean) {
     void load(false);
+    if (core) void loadDesktop();
     if (core) updates.retry();
   }
 
@@ -973,10 +972,10 @@
   </main>
 </Shell>
 {#if aboutOpen}<AboutDialog
-    version={updates.visible?.currentVersion || desktopSettings?.appVersion}
+    {demo}
+    settings={desktopSettings}
     update={updates.visible}
     checkUpdate={updates.checkManual}
-    close={() => {
-      aboutOpen = false;
-    }}
+    refresh={patchDesktop}
+    close={() => (aboutOpen = false)}
   />{/if}
