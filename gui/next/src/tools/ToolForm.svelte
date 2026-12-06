@@ -24,24 +24,15 @@
   import { compatibleFile, libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
-  import {
-    recipeErrors,
-    recipeFor,
-    regionErrors,
-    resolveRows,
-    scoresOp,
-    trioErrors,
-    type PresentedField,
-    type RegionMode,
-  } from "./recipes.ts";
+  import { fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+  import { recipeFor, resolveRows, scoresOp, type PresentedField, type RegionMode } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
   import RecipeRegion from "./RecipeRegion.svelte";
   import ReferenceReadiness from "./ReferenceReadiness.svelte";
   import MultiSources from "./MultiSources.svelte";
   import LibraryPedigree from "./LibraryPedigree.svelte";
-  import { isVariantInput, linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
+  import { linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
   import { libraryPedigree } from "./pedigree.ts";
   import ToolRunStrip from "./ToolRunStrip.svelte";
   import type { JobsApi } from "../jobs/api.ts";
@@ -49,10 +40,11 @@
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
   import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
-  import { message as messageText } from "../locale.ts";
-  import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
-  import { forceOffline, nonLocalFields, preflightFailure } from "./offline-preflight.ts";
+  import { preflightFailure } from "./offline-preflight.ts";
+  import DestructiveConfirmDialog from "./DestructiveConfirmDialog.svelte";
+  import { needsDestructiveConfirmation } from "./destructive-confirm.ts";
+  import { prepareToolCheck } from "./form-validation.ts";
 
   let {
     op,
@@ -92,6 +84,7 @@
   let checkRequest: AbortController | undefined;
   let pending = $state("");
   let pendingParams = $state<Params>();
+  let confirmParams = $state<Params>();
   let canReplay = $state(false);
   let job = $state("");
   let dryRunJob = $state("");
@@ -383,6 +376,7 @@
   function invalidateCheck() {
     cancelCheck();
     checked = undefined;
+    confirmParams = undefined;
     plan = undefined;
     message = "";
     preflightError = undefined;
@@ -444,54 +438,22 @@
   }
 
   function prepareCheck(details: Description) {
-    const values = activeDrafts();
-    const validated = collectParams(details.params, values);
-    forceOffline(op, details.params, validated.params);
-    if (requirePair) validated.params.require_pair = true;
-    const problems = {
-      ...validated.errors,
-      ...nonLocalFields(details.params, validated.params),
-      ...recipeErrors(op, slug, details.params, values),
-      ...(regionChooser ? regionErrors(regionMode, values) : {}),
-      ...(trio.length === 3 ? trioErrors(values) : {}),
-    };
-    if (modeValue && !values[modeValue]) problems[modeValue] = messageText("next.recipe.chooseScore");
-    if (mate && paired && !values.r2) problems.r2 = messageText("next.recipe.chooseMate");
-    if (
-      values.pgs_ids &&
-      !validPgsIds(
-        String(values.pgs_ids)
-          .split(/\r?\n/)
-          .filter((line) => line.trim())
-      )
-    )
-      problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
-    if ((op === "vcf/bgzf" || op === "vcf/sort") && repair && values.new_copy !== true && !validated.params.output) {
-      problems.output = formText.chooseANewOutputFileFor;
-    }
-    const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
-    if (multi && multiSelected.length < multi.minimum && !jointVcf) {
-      if (multi.primary) delete problems[multi.primary];
-      problems[multi.field] =
-        op === "qc/relate"
-          ? formText.selectAtLeastTwoSamplesOr
-          : multi.minimum === 1
-            ? formText.selectAtLeastOneFileOr
-            : formText.selectAtLeastTwoFiles;
-    }
-    if (
-      op === "analyze/comprehensive" &&
-      multi &&
-      source?.person &&
-      multiSelected.some((entry) => entry.person && entry.person.id !== source.person)
-    ) {
-      problems[multi.field] = formText.chooseVariantCallsFromTheSame;
-    }
-    return {
-      params: validated.params,
-      problems,
-      entered: Object.values(values).some((value) => typeof value === "boolean" || Boolean(value.trim())),
-    };
+    return prepareToolCheck({
+      op,
+      slug,
+      details,
+      values: activeDrafts(),
+      requirePair: Boolean(requirePair),
+      regionChooser,
+      regionMode,
+      trioCount: trio.length,
+      modeValue,
+      pairedMate: Boolean(mate && paired),
+      repair,
+      multi,
+      multiSelected,
+      sourcePerson: source?.person,
+    });
   }
 
   $effect(() => {
@@ -575,8 +537,13 @@
     }
   }
 
-  async function run(dryRun = false) {
+  async function run(dryRun = false, confirmed = false) {
     if (!checked || busy || checking || blocked || job) return;
+    if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
+      confirmParams = { ...checked };
+      return;
+    }
+    confirmParams = undefined;
     const id = newJobId();
     const params = dryRun ? { ...checked, dry_run: true } : checked;
     phase = "starting";
@@ -769,7 +736,7 @@
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
     {#if op === "microarray" && source?.file.coverage}
-      <p class="source-note">{messageText("next.coverage.markerCaveat")}</p>
+      <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
     {#if operation.destructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
@@ -907,6 +874,7 @@
               class="ui-button"
               data-kind="primary"
               type="button"
+              aria-haspopup={operation.destructive ? "dialog" : undefined}
               disabled={!checked || busy || checking || !!blocked}
               onclick={() => run()}
             >
@@ -917,6 +885,14 @@
       {/if}
     </section>
   </form>
+  <DestructiveConfirmDialog
+    {operation}
+    params={confirmParams}
+    action={recipe?.action}
+    {busy}
+    cancel={() => (confirmParams = undefined)}
+    confirm={() => void run(false, true)}
+  />
 {/if}
 
 <style>
