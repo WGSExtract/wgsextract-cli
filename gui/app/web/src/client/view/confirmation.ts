@@ -2,6 +2,7 @@ import { escapeAttribute, escapeHTML } from "../dom.js";
 import { desktopText } from "../desktop-text.js";
 import { createModalFocusBinder } from "../modal-focus.js";
 import { renderIconTitle } from "../model.js";
+import { captureBundleToken, isBundleTokenCurrent } from "../operations-state.js";
 import { scheduleRender } from "../rerender.js";
 import { state } from "../state.js";
 
@@ -13,8 +14,9 @@ export function cancelConfirmation() {
 }
 
 export async function confirmPending() {
+    const bundle = captureBundleToken();
     const pending = state.pendingConfirmation;
-    if (!pending || (pending.requiredText && pending.input !== pending.requiredText)) {
+    if (!isBundleTokenCurrent(bundle) || !pending || (pending.requiredText && pending.input !== pending.requiredText)) {
         return;
     }
     cancelConfirmation();

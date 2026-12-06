@@ -144,6 +144,7 @@ export function resetTerminalEntries() {
     runningJobControls.clear();
     state.terminalEntries = [];
     state.jobHistory = [];
+    state.checkedJobs = new Set();
     state.activeTerminalIndex = 0;
     ensureMainTerminal();
 }

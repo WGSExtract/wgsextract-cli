@@ -63,7 +63,7 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
-  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, saveDesktopState, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
@@ -391,13 +391,10 @@
       /* In-memory only. */
     }
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
-    if (!demo) {
-      themeWrite = themeWrite
-        .then(async () => {
-          await desktop("state/save", { state: { colorTheme: next } }, scope.signal);
-        })
-        .catch(() => {});
-    }
+    if (demo) return;
+    const bundleGeneration = desktopSettings?.bundleGeneration;
+    const save = () => saveDesktopState({ colorTheme: next }, bundleGeneration, scope.signal);
+    themeWrite = themeWrite.then(save).catch(() => {});
   }
 
   $effect(() => {
@@ -431,7 +428,7 @@
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
       setSetupLabels(desktopSettings.setupLabels);
-      jobs.restoreDismissals(desktopSettings.dismissedJobIDs);
+      jobs.restoreDismissals(desktopSettings.dismissedJobIDs, desktopSettings.bundleGeneration);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && route === "library" && desktopSettings.network.consent === "pending") {
         location.replace("#setup");

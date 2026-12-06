@@ -13,6 +13,7 @@
 "app.alreadyRun.moreFiles" = "et %{count} de plus"  # i18n-source-hash:fdd52670
 "app.alreadyRun.question" = "Voulez-vous forcer sa réexécution ?"  # i18n-source-hash:7a7b68ff
 "app.alreadyRun.title" = "Commande déjà exécutée"  # i18n-source-hash:90e8ebab
+"app.bundle.stateStale" = "L’application a changé dans une autre fenêtre — rechargez pour continuer."  # i18n-source-hash:abdf3caf
 "app.colorTheme.dark" = "Sombre"  # i18n-source-hash:ae1ef014
 "app.colorTheme.label" = "Thème"  # i18n-source-hash:a797e309
 "app.colorTheme.light" = "Clair"  # i18n-source-hash:a36ef8ab
@@ -42,6 +43,7 @@
 "app.desktop.bundleLoaded" = "[paquet] %{name} chargé"  # i18n-source-hash:14d82116
 "app.desktop.cancel" = "Annuler"  # i18n-source-hash:77dfd213
 "app.desktop.confirmPrompt" = "Saisissez « %{text} » pour confirmer."  # i18n-source-hash:dbc80255
+"app.desktop.loadingBundle" = "Chargement du paquet…"  # i18n-source-hash:ef4579f2
 "app.desktop.manifestMissing" = "Le manifeste du paquet n’est pas chargé."  # i18n-source-hash:c03e86aa
 "app.desktop.menu.about" = "À propos de %{name}"  # i18n-source-hash:e0097255
 "app.desktop.menu.aboutNative" = "À &propos"  # i18n-source-hash:73d0a064
@@ -3102,7 +3104,6 @@
 "next.library.sex.notMeaningful" = "Pas significatif: %{reason}"  # i18n-source-hash:05f0e58d
 "next.library.sex.yUnavailable" = "%{reason}. Les haplogroupes Y-ADN ont besoin d'un chromosome Y; utilisez plutôt ADNmt."  # i18n-source-hash:3453a57a
 "next.library.summary.allFiles" = "Tous les fichiers"  # i18n-source-hash:f7857dcc
-"next.library.summary.clearFilters" = "Effacer les filtres"  # i18n-source-hash:41222671
 "next.library.summary.coverage" = "Couverture"  # i18n-source-hash:80e13549
 "next.library.summary.filterAll" = "Tous"  # i18n-source-hash:6a720856
 "next.library.summary.filterAttention" = "Attention requise"  # i18n-source-hash:a126722e
@@ -4002,6 +4003,15 @@
 "next.storage.usageUnavailable" = "Impossible de calculer la taille des dossiers. Réessayez."  # i18n-source-hash:00444e70
 "next.storage.useDefault" = "Utiliser l’emplacement par défaut"  # i18n-source-hash:906d22a2
 "next.storage.used" = "%{size} utilisés"  # i18n-source-hash:97b00b47
+"next.table.clearFilters" = "Effacer les filtres"  # i18n-source-hash:41222671
+"next.table.defaultOrder" = "Ordre par défaut"  # i18n-source-hash:e869f2d7
+"next.table.resetOrder" = "Réinitialiser l’ordre"  # i18n-source-hash:b7422169
+"next.table.showingCount" = "Affichage de %{shown} sur %{total}"  # i18n-source-hash:580618d2
+"next.table.sortAscending" = "Croissant"  # i18n-source-hash:2b226c79
+"next.table.sortBy" = "Trier"  # i18n-source-hash:adc4e96a
+"next.table.sortColumnTooltip" = "Trier par %{column}"  # i18n-source-hash:67307965
+"next.table.sortDescending" = "Décroissant"  # i18n-source-hash:36377adf
+"next.table.sortDirection" = "Ordre de tri : %{direction}"  # i18n-source-hash:faad7234
 "next.tools.common.ancestryNote" = "Populations de référence"  # i18n-source-hash:07f18156
 "next.tools.common.dfastaLabel" = "Générer un dFASTA"  # i18n-source-hash:ac8dd6b5
 "next.tools.common.dfastaNote" = "FASTA consensus diploïde (.dfna)"  # i18n-source-hash:651c9688

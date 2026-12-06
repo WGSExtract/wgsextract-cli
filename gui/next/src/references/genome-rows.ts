@@ -1,10 +1,13 @@
+import { matchesKeywordQuery, sortTableRows, type SortColumn, type TableSort } from "../components/table-sort.ts";
 import { active, type Job } from "../jobs/api.ts";
+import { jobsText as j, statusLabel } from "../jobs/text.ts";
 import type { CatalogGenome, Inventory, LocalGenome } from "./api.ts";
 import { namedReference, referenceBuild, referenceCatalog, transferSizes, type NeededReference } from "./model.ts";
 import { referenceText as t } from "./strings.ts";
 
 export type GenomeRowState = "downloading" | "installed" | "unindexed" | "incomplete" | "missing" | "unknown";
 export type GenomeFilter = "all" | "installed" | "needed" | "not-installed";
+export type GenomeSortColumn = "name" | "size" | "state";
 
 export type GenomeRow = {
   file: string;
@@ -124,26 +127,50 @@ export function isInstalledGenome(row: GenomeRow): boolean {
   return row.state === "installed" || row.state === "unindexed" || row.state === "incomplete";
 }
 
+export function genomeStateLabel(row: GenomeRow): string {
+  if (row.activeJob) {
+    return row.activeJob.cancel_requested ? j.stopping : statusLabel[row.activeJob.status];
+  }
+  return t.status[row.state === "downloading" ? "missing" : row.state];
+}
+
+const genomeSortColumns: readonly SortColumn<GenomeRow, GenomeSortColumn>[] = [
+  { id: "name", label: "name", value: (row) => row.name },
+  {
+    id: "size",
+    label: "size",
+    value: (row) => row.diskBytes || row.downloadBytes || null,
+    tieBreak: (row) => row.name,
+  },
+  { id: "state", label: "state", value: genomeStateLabel, tieBreak: (row) => row.name },
+];
+
+export function sortGenomeRows(
+  rows: readonly GenomeRow[],
+  sort: TableSort<GenomeSortColumn> | null,
+  locale?: string
+): GenomeRow[] {
+  return sortTableRows(rows, genomeSortColumns, sort, locale);
+}
+
 export function filterGenomeRows(rows: readonly GenomeRow[], filter: GenomeFilter, query: string): GenomeRow[] {
-  const term = query.trim().toLocaleLowerCase();
   return rows.filter((row) => {
     if (filter === "installed" && !isInstalledGenome(row) && row.state !== "downloading") return false;
     if (filter === "needed" && !row.needed) return false;
     if (filter === "not-installed" && (isInstalledGenome(row) || row.state === "downloading")) return false;
-    if (!term) return true;
-    const haystack = [
-      row.name,
-      row.code,
-      row.file,
-      row.build,
-      row.description,
-      row.catalog?.tag,
-      row.catalog?.source,
-      ...(row.needed?.uses.flatMap(({ person, file }) => [person ?? "", file.name]) ?? []),
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLocaleLowerCase();
-    return haystack.includes(term);
+    return matchesKeywordQuery(
+      [
+        row.name,
+        row.code,
+        row.file,
+        row.build,
+        row.description,
+        genomeStateLabel(row),
+        row.catalog?.tag,
+        row.catalog?.source,
+        ...(row.needed?.uses.flatMap(({ person, file }) => [person ?? "", file.name]) ?? []),
+      ],
+      query
+    );
   });
 }
