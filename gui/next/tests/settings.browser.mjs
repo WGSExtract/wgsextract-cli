@@ -379,7 +379,12 @@ test("#2009: an up-to-date version is shown in About, not the rail", async (t) =
   await settings.getByRole("button", { name: "Open About" }).click();
   const about = page.getByRole("dialog");
   await about.getByText("You’re up to date.").waitFor();
-  await about.getByText("Version 1.0.0").waitFor();
+  await about.getByText("App version", { exact: true }).waitFor();
+  await about
+    .locator("dd")
+    .first()
+    .filter({ hasText: /^1\.0\.0$/ })
+    .waitFor();
   await about.getByRole("button", { name: "Done" }).click();
   const rail = page.getByRole("navigation", { name: "WGS Extract" });
   assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
@@ -1104,7 +1109,12 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await systemName.waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
   const about = page.getByRole("dialog", { name: "About WGS Extract" });
-  await about.getByText("Version 9.8.7").waitFor();
+  await about.getByText("App version", { exact: true }).waitFor();
+  await about
+    .locator("dd")
+    .first()
+    .filter({ hasText: /^9\.8\.7$/ })
+    .waitFor();
   await about.getByRole("button", { name: "Done" }).click();
   await about.waitFor({ state: "detached" });
   assert.deepEqual(outbound, []);

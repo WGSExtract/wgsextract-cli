@@ -573,6 +573,28 @@ export const text = {
   get aboutLicense() {
     return message("next.shell.aboutLicense");
   },
+  get aboutAppVersion() {
+    return message("next.shell.aboutAppVersion");
+  },
+  aboutAppVersionDev: (version: string) => message("next.shell.aboutAppVersionDev", { version }),
+  get aboutBundleVersion() {
+    return message("next.shell.aboutBundleVersion");
+  },
+  get aboutCliVersion() {
+    return message("next.shell.aboutCliVersion");
+  },
+  get aboutVersionUnavailable() {
+    return message("next.shell.aboutVersionUnavailable");
+  },
+  get aboutCopyVersions() {
+    return message("next.shell.aboutCopyVersions");
+  },
+  get aboutVersionsCopied() {
+    return message("next.shell.aboutVersionsCopied");
+  },
+  get aboutVersionsCopyFailed() {
+    return message("next.shell.aboutVersionsCopyFailed");
+  },
   aboutVersion: (version: string) => message("next.shell.aboutVersion", { version }),
   get aboutSource() {
     return message("next.shell.aboutSource");

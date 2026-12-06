@@ -4,7 +4,7 @@
   import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
 
-  let { href, children }: { href: string; children: Snippet } = $props();
+  let { href, onOpenSettings, children }: { href: string; onOpenSettings?: () => void; children: Snippet } = $props();
   const { remote } = desktopLocation();
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
@@ -52,7 +52,7 @@
 </button>{#if failure}
   <small class="learn-link-error" role="status">
     {#if failure === "blocked"}
-      {text.linkBlocked} <a class="v2-link" href="#settings">{text.openSettings}</a>
+      {text.linkBlocked} <a class="v2-link" href="#settings" onclick={onOpenSettings}>{text.openSettings}</a>
     {:else if failure === "preview"}
       {text.previewDocs}
     {:else}
@@ -60,3 +60,29 @@
     {/if}
   </small>
 {/if}
+
+<style>
+  .learn-external {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--c-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    overflow-wrap: anywhere;
+  }
+  .learn-external:hover {
+    color: var(--c-primary-hover);
+  }
+  .learn-link-error {
+    display: block;
+    margin-top: var(--sp-1);
+    color: var(--c-warn);
+  }
+  .learn-link-error a {
+    color: var(--c-primary);
+  }
+</style>

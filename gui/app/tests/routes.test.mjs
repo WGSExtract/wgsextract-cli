@@ -1671,6 +1671,100 @@ test("Next checks current Network mode before opening installation help", async 
   assert.deepEqual(opened, [url]);
 });
 
+test("#2204: About project repository link opens only after network consent and rejects altered URLs", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const route = "/api/docs/open";
+  const url = "https://github.com/WGSExtract/wgsextract-cli";
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  for (const invalid of [`${url}?sample=private`, `${url}#frag`, `${url}/issues`]) {
+    assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
+  }
+  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
+  assert.deepEqual(opened, []);
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
+  assert.deepEqual(opened, [url]);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.deepEqual(opened, [url]);
+});
+
+test("#2204: /api/next/settings returns local app, bundle and installed CLI versions without starting the CLI", async (t) => {
+  const manifest = testManifest();
+  manifest.id = "wgs-extract";
+  manifest.version = "0.14.0";
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  manifest.setup = {
+    steps: [
+      {
+        id: "install-cli",
+        kind: "setupScript",
+        label: "Install CLI",
+        value: "scripts/install.sh",
+        toolVersion: "v0.14.0",
+        installedVersionFile: "{{bundleWorkspace}}/runtime/.wgsextract-release-tag",
+        legacyPixiVersionFile: "{{bundleWorkspace}}/runtime/pixi.toml",
+      },
+    ],
+  };
+
+  let addressCalls = 0;
+  let active = undefined;
+  const { baseURL, tempRoot, calls } = await withTestServer(t, {
+    manifest,
+    appVersion: "0.14.0",
+    appVersionDev: true,
+    jobServer: {
+      address: async () => {
+        addressCalls += 1;
+        return active;
+      },
+      activeAddress: () => active,
+      stop: () => {},
+    },
+  }, { fresh: true });
+
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+
+  // Before CLI is installed and with no active server, cliVersion is omitted (never falls back to expected toolVersion).
+  const initial = await read();
+  assert.equal(initial.appVersion, "0.14.0");
+  assert.equal(initial.appVersionDev, true);
+  assert.equal(initial.bundleVersion, "0.14.0");
+  assert.equal(Object.hasOwn(initial, "cliVersion"), false);
+  assert.equal(addressCalls, 0);
+  assert.equal(calls.runProcess.length, 0);
+
+  // Legacy pixi.toml fallback works locally when no marker file exists.
+  const runtimeDir = path.join(tempRoot, "runtime");
+  await mkdir(runtimeDir, { recursive: true });
+  await writeFile(path.join(runtimeDir, "pixi.toml"), '[workspace]\nversion = "0.8.10"\n');
+  assert.equal((await read()).cliVersion, "0.8.10");
+
+  // Installed release tag marker takes precedence over pixi.toml and strips leading v before digits.
+  await writeFile(path.join(runtimeDir, ".wgsextract-release-tag"), "v0.14.0\n");
+  assert.equal((await read()).cliVersion, "0.14.0");
+
+  // Active running local job server's loopback /v1/health overrides marker file without spawning anything.
+  const healthServer = createServer((request, response) => {
+    if (request.url === "/v1/health" && request.headers.authorization === "Bearer cli-token") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ ok: true, version: "0.14.2" }));
+      return;
+    }
+    response.writeHead(404);
+    response.end();
+  });
+  await new Promise((resolve) => healthServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => healthServer.close(resolve)));
+  const { port } = healthServer.address();
+  active = { url: `http://127.0.0.1:${port}/v1`, token: "cli-token" };
+  assert.equal((await read()).cliVersion, "0.14.2");
+  assert.equal(addressCalls, 0);
+  assert.equal(calls.runProcess.length, 0);
+});
+
 test("#1090: opening viewer files uses API authentication and rejects traversal or non-local paths", async (t) => {
   const manifest = testManifest();
   manifest.id = "wgs-extract";
