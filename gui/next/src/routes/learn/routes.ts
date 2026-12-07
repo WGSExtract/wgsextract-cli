@@ -16,5 +16,5 @@ export function learnLocation(route: string) {
 
 export function learnHref(page = "index", anchor?: string) {
   const path = page === "index" ? "learn" : `learn/${page}`;
-  return anchor ? `#${path}/${anchor}` : `#${path}`;
+  return anchor ? `/next/${path}/${anchor}` : `/next/${path}`;
 }

@@ -1,4 +1,5 @@
 import { formatDate, formatNumber } from "../locale.ts";
+import { jobLinkSlug, routeHref } from "../router.ts";
 
 export const percent = (fraction: number) => formatNumber(fraction, { style: "percent", maximumFractionDigits: 0 });
 
@@ -41,5 +42,5 @@ function unitValue(value: number, unit: string) {
 }
 
 export function jobHref(id: string) {
-  return `#jobs/${encodeURIComponent(id)}`;
+  return routeHref(`jobs/${encodeURIComponent(jobLinkSlug(id))}`);
 }

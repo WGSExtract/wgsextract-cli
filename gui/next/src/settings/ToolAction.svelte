@@ -55,7 +55,7 @@
       {/if}
       {#if !canDownload}
         <p>{t.installOffline}</p>
-        <a class="ui-button" data-size="small" href="#settings/network">{t.networkSettings}</a>
+        <a class="ui-button" data-size="small" href="/next/settings/network">{t.networkSettings}</a>
       {/if}
     {:else}
       {#if members}<p>{t.removeEnvironmentTools((tool.environmentTools ?? members).join(", "))}</p>

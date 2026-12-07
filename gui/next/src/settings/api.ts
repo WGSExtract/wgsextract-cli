@@ -54,6 +54,7 @@ export type DesktopSettings = {
   remoteSession?: RemoteSessionInfo;
   ui: "classic" | "next";
   colorTheme?: Theme;
+  useNamesInLinks?: boolean;
   dismissedJobIDs?: string[];
   network: Network;
 };

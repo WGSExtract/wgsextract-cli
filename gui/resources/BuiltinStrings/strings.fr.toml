@@ -2087,6 +2087,7 @@
 "next.jobs.rerunWaiting" = "En attendant une nouvelle liste d'emplois avant de permettre la réessayer."  # i18n-source-hash:badf944b
 "next.jobs.resolved" = "Résolu"  # i18n-source-hash:d999aeb0
 "next.jobs.result" = "Valeur"  # i18n-source-hash:5faa59d4
+"next.jobs.resultAmbiguous" = "Ce lien correspond à plusieurs tâches. Ouvrez la tâche depuis Tâches."  # i18n-source-hash:af1aa71e
 "next.jobs.resultError" = "Je ne pouvais pas charger ce travail."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Ce travail n'a pas été trouvé."  # i18n-source-hash:216d52ba
 "next.jobs.resume" = "Reprendre hors ligne"  # i18n-source-hash:478f006d
@@ -3706,6 +3707,8 @@
 "next.settings.toolsUnchecked" = "Les outils n'ont pas encore été vérifiés."  # i18n-source-hash:4b5ddf46
 "next.settings.updateDestination" = "Contactez GitHub Releases pour vérifier une nouvelle version de l'application."  # i18n-source-hash:523ba19c
 "next.settings.updateInSetup" = "Mettre à jour dans Configuration"  # i18n-source-hash:16821735
+"next.settings.useNamesInLinks" = "Utiliser les noms dans les liens"  # i18n-source-hash:9cda37e0
+"next.settings.useNamesInLinksHelp" = "Inclure désormais les noms de personnes et de fichiers dans les adresses de page locales. Désactivez cette option lors du partage d’écran ou de liens afin que les nouvelles adresses et les titres de page n’utilisent que des identifiants courts."  # i18n-source-hash:38bea5f9
 "next.settings.workspace" = "Espace de travail des utilisateurs"  # i18n-source-hash:ebc347b6
 "next.settings.workspaceHelp" = "Paramètres, Mon Génomes, bibliothèques de référence et travail temporaire. Déplacement de l'espace de travail déplace les dossiers à l'intérieur."  # i18n-source-hash:22f8fb22
 "next.shell.aboutAppVersion" = "Version de l’application"  # i18n-source-hash:0e25be38
@@ -3854,6 +3857,7 @@
 "next.shell.librarySource" = "Source de la bibliothèque"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marqueur: %{marker}"  # i18n-source-hash:f5c3dacd
 "next.shell.lineageQuality" = "Qualité déclarée: %{quality}"  # i18n-source-hash:319a7ccf
+"next.shell.linkAmbiguous" = "Ce lien correspond à plusieurs éléments de la bibliothèque. Ouvrez-le à nouveau depuis la bibliothèque."  # i18n-source-hash:59f02d9b
 "next.shell.loading" = "Chargement de la bibliothèque..."  # i18n-source-hash:78df555a
 "next.shell.local" = "Cet ordinateur"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Fait à partir de ces fichiers"  # i18n-source-hash:16c51db8

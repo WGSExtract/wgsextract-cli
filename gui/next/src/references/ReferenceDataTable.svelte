@@ -195,7 +195,7 @@
                     </button>
                   {:else if row.kind === "bootstrap"}
                     {#if row.state !== "installed"}
-                      <a class="utility-button" href="#setup">{settingsText.updateInSetup}</a>
+                      <a class="utility-button" href="/next/setup">{settingsText.updateInSetup}</a>
                     {:else}
                       <span class="action-empty">—</span>
                     {/if}

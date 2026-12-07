@@ -19,6 +19,31 @@
   let signingOut = $state(false);
   let signOutError = $state(false);
 
+  function safeNextPath(raw: string | null): string {
+    if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/next/";
+    try {
+      const url = new URL(raw, location.origin);
+      if (url.origin !== location.origin) return "/next/";
+      if (url.pathname === "/next") return `/next/${url.search}`;
+      if (url.pathname.startsWith("/next/") && !url.pathname.startsWith("/next/assets/")) {
+        return `${url.pathname}${url.search}`;
+      }
+    } catch {
+      /* Fall back to the Library root. */
+    }
+    return "/next/";
+  }
+
+  function restoreRequestedPath() {
+    if (location.pathname === "/next") {
+      history.replaceState(history.state, "", `/next/${location.search}`);
+      return;
+    }
+    if (location.pathname.startsWith("/next/") && !location.pathname.startsWith("/next/assets/")) return;
+    const requested = new URLSearchParams(location.search).get("next");
+    history.replaceState(null, "", safeNextPath(requested));
+  }
+
   async function checkStatus(signal?: AbortSignal) {
     try {
       const result = await readClientRemoteAccessStatus(signal);
@@ -31,6 +56,7 @@
       }
       hostName = result.hostName;
       if (result.authenticated && result.session) {
+        restoreRequestedPath();
         session = result.session;
         reason = undefined;
         phase = "ready";
@@ -54,6 +80,7 @@
   });
 
   function signedIn(nextSession: RemoteSessionInfo) {
+    restoreRequestedPath();
     session = nextSession;
     reason = undefined;
     signOutError = false;

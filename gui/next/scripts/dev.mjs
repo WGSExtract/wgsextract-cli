@@ -143,6 +143,17 @@ try {
         configureServer(server) {
           server.middlewares.use((request, response, next) => {
             if (real && !real.authorize(request, response)) return;
+            const pathname = (request.url ?? "").split("?", 1)[0];
+            if (
+              (request.method === "GET" || request.method === "HEAD") &&
+              (pathname === "/sign-in" ||
+                pathname === "/next" ||
+                (pathname.startsWith("/next/") &&
+                  !/^\/next\/(?:@|src\/|node_modules\/|assets\/|index\.html$)/.test(pathname)))
+            ) {
+              request.url = "/next/index.html";
+              return next();
+            }
             if (!request.url?.startsWith("/v1/")) return next();
             const route = request.url.split("?")[0];
             const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;

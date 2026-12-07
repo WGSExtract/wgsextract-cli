@@ -327,6 +327,7 @@ export function nextSettingsRoutes(
                 remote: !isLocalDesktopRequest(request),
                 ui,
                 colorTheme: state.colorTheme,
+                useNamesInLinks: state.useNamesInLinks,
                 dismissedJobIDs: state.dismissedJobIDs,
                 network,
             };

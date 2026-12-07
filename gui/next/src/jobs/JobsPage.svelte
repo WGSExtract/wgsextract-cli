@@ -510,7 +510,7 @@
       {/if}
     {/if}
   {/if}
-  <footer class="job-section job-muted"><a href="#states">{statesText.link}</a></footer>
+  <footer class="job-section job-muted"><a href="/next/states">{statesText.link}</a></footer>
 </div>
 
 <dialog

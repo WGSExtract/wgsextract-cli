@@ -319,7 +319,19 @@ test("#2260: remote access is off by default and refuses non-desktop clients wit
     assert.ok(desktopNext.text.includes(`<meta name="gfc-api-token" content="${apiToken}">`));
 
     // Every non-desktop page & auth route is refused when off, and never leaks apiToken.
-    for (const target of ["/", "/next/", "/sign-in", "/classic/", "/index.html", "/viewer", "/viewer/context", "/next/assets/app.js", "/api/remote-access/status"]) {
+    for (const target of [
+        "/",
+        "/next",
+        "/next/",
+        "/next/people/alice-abc123",
+        "/sign-in",
+        "/classic/",
+        "/index.html",
+        "/viewer",
+        "/viewer/context",
+        "/next/assets/app.js",
+        "/api/remote-access/status",
+    ]) {
         const res = await env.remote(target);
         assert.equal(res.status, 403, `Expected 403 for remote GET ${target}`);
         assert.ok(!res.text.includes(apiToken), `Desktop token leaked on ${target}`);
@@ -369,17 +381,19 @@ test("#2260: enabling stores scrypt hash in config.toml, login sets secure cooki
     assert.equal(parsed.remote_access.enabled, true);
     assert.match(parsed.remote_access.password_hash, /^scrypt\$ln=15,r=8,p=1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/);
 
-    // Non-desktop / redirects to /next/, and /next/ + /sign-in serve page WITHOUT desktop token.
+    // Non-desktop / redirects to /next/, and /next/* deep links + /sign-in serve page WITHOUT desktop token.
     const rootRedirect = await env.remote("/");
     assert.equal(rootRedirect.status, 302);
     assert.equal(rootRedirect.headers.location, "/next/");
-    for (const pagePath of ["/next/", "/sign-in"]) {
+    for (const pagePath of ["/next", "/next/", "/next/people/alice-abc123", "/next/jobs/qc1", "/next/settings", "/sign-in"]) {
         const page = await env.remote(pagePath);
-        assert.equal(page.status, 200);
+        assert.equal(page.status, 200, `Expected 200 for remote GET ${pagePath}`);
         assert.ok(!page.text.includes(apiToken), `${pagePath} must never contain desktop apiToken`);
         assert.ok(page.text.includes('<meta name="gfc-api-token" content="">'));
         assert.ok(page.text.includes('<meta name="wgse-remote-access" content="1">'));
     }
+    assert.equal((await env.remote("/next/assets/missing.js")).status, 404);
+    assert.equal((await env.remote("/next/assets/not-allowed.html")).status, 404);
 
     // CSRF / Origin / Host / Content-Type checks on login.
     const badOrigin = await env.remote("/api/remote-access/login", {
@@ -540,6 +554,13 @@ test("#2260: remote session can browse Library and view/download allowed results
         const loopbackWithSession = await rawRequest(env.baseURL, tokenPage, { headers: { cookie } });
         assert.equal(loopbackWithSession.status, 403, `Loopback remote session must be refused ${tokenPage}`);
         assert.ok(!loopbackWithSession.text.includes(apiToken));
+    }
+    // Signed-in remote devices receive the app shell for /next/* deep links without the desktop token.
+    for (const deepPath of ["/next/people/alice-abc123", "/next/jobs/qc1", "/next/settings"]) {
+        const deepRes = await env.remote(deepPath, { cookie });
+        assert.equal(deepRes.status, 200, `Expected 200 for signed-in remote GET ${deepPath}`);
+        assert.ok(!deepRes.text.includes(apiToken), `${deepPath} must never contain desktop apiToken`);
+        assert.ok(deepRes.text.includes('<meta name="wgse-remote-access" content="1">'));
     }
     const loopbackNextWithSession = await rawRequest(env.baseURL, "/next/", { headers: { cookie } });
     assert.equal(loopbackNextWithSession.status, 200);

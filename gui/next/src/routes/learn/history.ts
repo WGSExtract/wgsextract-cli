@@ -1,8 +1,8 @@
 import { isRecord, isStringArray } from "../../json.ts";
 
-type Visit = { hash: string; id: string; openExamples?: readonly string[] };
+type Visit = { path: string; id: string; openExamples?: readonly string[] };
 export type ReadingPosition = {
-  hash: string;
+  path: string;
   href: string;
   entryId?: string;
   linkIndex: number;
@@ -14,7 +14,7 @@ export type ReadingPosition = {
 function isVisit(value: unknown): value is Visit {
   return (
     isRecord(value) &&
-    typeof value.hash === "string" &&
+    typeof value.path === "string" &&
     typeof value.id === "string" &&
     (value.openExamples === undefined || isStringArray(value.openExamples))
   );
@@ -23,7 +23,7 @@ function isVisit(value: unknown): value is Visit {
 function isPosition(value: unknown): value is ReadingPosition {
   return (
     isRecord(value) &&
-    typeof value.hash === "string" &&
+    typeof value.path === "string" &&
     typeof value.href === "string" &&
     typeof value.linkIndex === "number" &&
     typeof value.glossaryQuery === "string" &&

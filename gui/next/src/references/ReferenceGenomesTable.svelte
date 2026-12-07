@@ -246,7 +246,7 @@
                       {@const catalogRow = row.catalog}
                       {#if canDownload && row.supportedDownload}
                         {#if partial && downloadsActive}
-                          <a class="utility-button" href="#jobs" title={t.partialActive}>{t.jobs}</a>
+                          <a class="utility-button" href="/next/jobs" title={t.partialActive}>{t.jobs}</a>
                         {:else}
                           <button
                             class="utility-button"
@@ -349,7 +349,7 @@
     <details class="ref-basics">
       <summary>{t.basics}</summary>
       <p>{t.coordinateMap}</p>
-      <p>{t.builds} <a href="#learn/reference">{t.learnReference}</a></p>
+      <p>{t.builds} <a href="/next/learn/reference">{t.learnReference}</a></p>
     </details>
   </div>
 </section>

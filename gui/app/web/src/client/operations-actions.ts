@@ -133,6 +133,10 @@ export async function runAction(
         }
         return;
     }
+    if (action.quiet === true) {
+        await runQuietly(action, context, reference, bundle);
+        return;
+    }
     // Only the latest run of an action (or row action) may set its notice; an older run can finish later.
     const noticeRun = { key: actionNoticeKey(reference, context) };
     latestNoticeRuns.set(noticeRun.key, noticeRun);
@@ -145,6 +149,50 @@ export async function runAction(
         noticeRun,
         { bundleToken: bundle },
     );
+}
+
+/**
+ * Runs a `quiet` action, a small edit such as removing a file from a list: no Jobs entry or Run history, only the
+ * refreshed page. A failure still opens an error tab (outside the Jobs list) with the command's output.
+ */
+async function runQuietly(action: ActionSpec, context: CommandContext, reference: ActionReference, bundle: BundleToken) {
+    const pageID = state.activePageID;
+    let output = "";
+    const run: { result?: { exitCode: number | null; command: string } } = {};
+    try {
+        await apiStream<ActionStreamEvent>(
+            "/api/run/stream",
+            { action: reference, context },
+            (event) => {
+                if (event.type === "output" && event.text) output += event.text;
+                if (event.type === "complete") run.result = event.result;
+                if (event.type === "error") throw new Error(event.error ?? "Action failed.");
+            },
+            { label: "Action stream", bundleGeneration: bundle.bundleGeneration },
+        );
+        const finished = run.result;
+        if (isBundleTokenCurrent(bundle) && finished && finished.exitCode !== 0) {
+            const id = appendTerminal("error", action.title, [output.trimEnd(), `exit ${finished.exitCode}`].filter(Boolean).join("\n"), finished.command);
+            const tab = findTerminalEntry(id);
+            if (tab) tab.status = terminalExitStatus(finished.exitCode, finished.command);
+        }
+    }
+    catch (error) {
+        if (isBundleTokenCurrent(bundle)) {
+            const message = errorMessage(error);
+            const id = appendTerminal("error", action.title, [output.trimEnd(), message].filter(Boolean).join("\n"));
+            const tab = findTerminalEntry(id);
+            if (tab) tab.status = terminalProcessErrorStatus(action.command ? displayCommand(action.command, context) : "", message);
+        }
+    }
+    finally {
+        if (isBundleTokenCurrent(bundle)) {
+            invalidateAfterAction(action, pageID, context);
+            clearFileStateCache();
+            clearStorageSummaryCache();
+            scheduleRender();
+        }
+    }
 }
 
 /**

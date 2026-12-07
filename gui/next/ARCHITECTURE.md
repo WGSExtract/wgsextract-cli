@@ -102,12 +102,16 @@ show required fields first and keep all supported fields reachable. Ignore
 unknown vendor metadata and test for schema drift against the supported CLI.
 Grouping is presentational: no change to CLI validation or scientific defaults.
 
-Use hash routes under `/next/` so desktop navigation, Reload and Back don’t
-depend on server history rewrites. The scaffold has Library, a per-person
-Library view and Settings; reserve distinct routes for person detail,
-person-scoped results/tasks, Jobs and Tools as those views land. Learn's
-bundled lessons and glossary use `#learn/<lesson>/<section>` and
-`#learn/glossary/<term>` for deep links. They fetch no public content;
+Use History API path routes under `/next/` (such as `/next/people/<slug>`,
+`/next/ancestry/<slug>`, `/next/jobs/<short-id>`, `/next/tools/<tool>`, and
+`/next/references/genomes`), with the Node app server, Tauri shell, phone
+access and dev server serving `index.html` for any `/next/*` path. People and
+files use readable `<name>-<suffix>` slugs derived deterministically from their
+stable IDs (looked up by suffix so renames keep links working), or just the
+short suffix when **Settings → Display → Use names in links** is turned off.
+Query strings stay for real parameters (`?op=…`, `?genome=…`), not identity.
+Learn's bundled lessons and glossary use `/next/learn/<lesson>/<section>` and
+`/next/learn/glossary/<term>` for deep links. They fetch no public content;
 an explicit documentation click goes through the desktop's
 consent-gated `/api/docs/open` with an exact public URL allowlist.
 Long-running job state belongs to the data layer, not a particular route.
@@ -283,7 +287,7 @@ Convert submits existing typed operations (`bam/to-cram`, `bam/to-bam`,
 off. Each run writes into a separate `convert-*` directory under the selected
 folder or the source's `WGSEv6` output area. Person-scoped forms use only ready
 BAM/CRAM files assigned to that person. The task leaves the source in place
-and does not claim read-for-read verification. Links use `#jobs/<id>`; when
+and does not claim read-for-read verification. Links use `/next/jobs/<id>`; when
 the Jobs view is present, let it handle this route before the preview fallback.
 The same-origin bridge must forward the conversion's `X-WGSE-Job-ID` header
 unchanged so a lost reply can be recovered without starting a second job.

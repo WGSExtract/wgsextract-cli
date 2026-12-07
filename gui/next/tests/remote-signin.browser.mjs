@@ -1,7 +1,68 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+
+async function routeRemoteDocuments(page, url) {
+  await page.route(
+    (reqUrl) => {
+      if (reqUrl.origin !== url) return false;
+      const p = reqUrl.pathname;
+      return (
+        p === "/sign-in" ||
+        p === "/next" ||
+        (p.startsWith("/next/") && !/^\/next\/(?:@|src\/|node_modules\/|assets\/)/.test(p))
+      );
+    },
+    async (route) => {
+      if (route.request().resourceType() !== "document") return route.continue();
+      const response = await route.fetch();
+      const html = (await response.text()).replace(
+        '<meta name="gfc-api-token" content="">',
+        '<meta name="gfc-api-token" content=""><meta name="wgse-remote-access" content="1">'
+      );
+      await route.fulfill({ response, body: html });
+    }
+  );
+}
+
+async function routeRemoteReadApis(page, { session, isSignedIn, libraryFileId }) {
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        path: "",
+        target: "",
+        values: { keep_awake: false },
+        workspace: "",
+        bundleWorkspace: "",
+        hostName: "studio-mac",
+        remote: true,
+        remoteSession: session,
+        ui: "next",
+        network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+      },
+    })
+  );
+  await page.route("**/api/next/library", (route) => {
+    if (!isSignedIn()) return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    return route.fulfill({
+      json: {
+        people: [
+          {
+            id: "alice",
+            name: "Alice",
+            files: [{ id: libraryFileId, name: "alice.vcf.gz", kind: "VCF", size_bytes: 2_000_000, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    });
+  });
+  await page.route("**/api/next/jobs*", (route) => {
+    if (!isSignedIn()) return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+    return route.fulfill({ json: { jobs: [] } });
+  });
+}
 
 test(
   "#2260: remote client signs in on a phone viewport, browses Library read-only, and signs out",
@@ -24,14 +85,7 @@ test(
     const libraryFileId = "b".repeat(64);
     const filePostCalls = [];
 
-    await page.route(`${url}/next/`, async (route) => {
-      const response = await route.fetch();
-      const html = (await response.text()).replace(
-        '<meta name="gfc-api-token" content="">',
-        '<meta name="gfc-api-token" content=""><meta name="wgse-remote-access" content="1">'
-      );
-      await route.fulfill({ response, body: html });
-    });
+    await routeRemoteDocuments(page, url);
 
     await page.route("**/api/remote-access/status", (route) =>
       route.fulfill({
@@ -71,43 +125,7 @@ test(
       return route.fulfill({ json: { ok: true } });
     });
 
-    await page.route("**/api/next/settings", (route) =>
-      route.fulfill({
-        json: {
-          path: "",
-          target: "",
-          values: { keep_awake: false },
-          workspace: "",
-          bundleWorkspace: "",
-          hostName: "studio-mac",
-          remote: true,
-          remoteSession: session,
-          ui: "next",
-          network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
-        },
-      })
-    );
-
-    await page.route("**/api/next/library", (route) => {
-      if (!signedIn) return route.fulfill({ status: 401, json: { error: "unauthorized" } });
-      return route.fulfill({
-        json: {
-          people: [
-            {
-              id: "alice",
-              name: "Alice",
-              files: [{ id: libraryFileId, name: "alice.vcf.gz", kind: "VCF", size_bytes: 2_000_000, status: "ready" }],
-            },
-          ],
-          unassigned: [],
-        },
-      });
-    });
-
-    await page.route("**/api/next/jobs*", (route) => {
-      if (!signedIn) return route.fulfill({ status: 401, json: { error: "unauthorized" } });
-      return route.fulfill({ json: { jobs: [] } });
-    });
+    await routeRemoteReadApis(page, { session, isSignedIn: () => signedIn, libraryFileId });
 
     await page.route(`**/api/next/files/library/${libraryFileId}/download`, (route) => {
       if (route.request().method() === "POST") {
@@ -162,9 +180,11 @@ test(
     assert.equal(await drawer.getByRole("button", { name: "Switch to classic" }).count(), 0);
     await drawer.getByRole("button", { name: "Close" }).click();
 
-    // Open Alice's person page: files visible, no task runner sidebar, and single-column layout on wide viewports.
+    // Open Alice's person page: files visible, path URL used (no '#'), no task runner sidebar, and single-column layout on wide viewports.
     await page.getByRole("link", { name: /Alice/ }).first().click();
     await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, `/next/people/alice-${slugFor("alice")}`);
+    assert.equal(new URL(page.url()).hash, "");
     await page.getByText("alice.vcf.gz").waitFor();
     await assertMainFits(page);
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -214,14 +234,7 @@ test(
       expiresAt: "2027-01-05T12:00:00.000Z",
     };
 
-    await page.route(`${url}/next/`, async (route) => {
-      const response = await route.fetch();
-      const html = (await response.text()).replace(
-        '<meta name="gfc-api-token" content="">',
-        '<meta name="gfc-api-token" content=""><meta name="wgse-remote-access" content="1">'
-      );
-      await route.fulfill({ response, body: html });
-    });
+    await routeRemoteDocuments(page, url);
 
     await page.route("**/api/remote-access/status", (route) =>
       route.fulfill({ json: { enabled: true, authenticated: true, remote: true, hostName: "studio-mac", session } })
@@ -389,7 +402,7 @@ test(
     await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
     await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
 
-    await page.goto(`${url}/next/#settings`);
+    await page.goto(`${url}/next/settings`);
     const section = page.getByRole("region", { name: "Remote access" });
     const toggle = section.getByLabel(/Allow signing in from other devices/);
     await toggle.waitFor();
@@ -449,5 +462,76 @@ test(
       .waitFor();
     assert.equal(await toggle.isChecked(), false);
     assert.equal(configCalls[3].action, "disable");
+  }
+);
+
+test(
+  "#2260: remote deep links preserve /next/<path> across sign-in and /sign-in?next= returns safely",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+
+    let signedIn = false;
+    const session = {
+      id: "d".repeat(32),
+      device: "iPhone · Safari",
+      createdAt: "2026-12-06T12:00:00.000Z",
+      lastSeenAt: "2026-12-06T12:05:00.000Z",
+      expiresAt: "2027-01-05T12:00:00.000Z",
+    };
+    const aliceCanonical = `/next/people/alice-${slugFor("alice")}`;
+
+    await routeRemoteDocuments(page, url);
+
+    await page.route("**/api/remote-access/status", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          authenticated: signedIn,
+          remote: true,
+          hostName: "studio-mac",
+          ...(signedIn ? { session } : {}),
+        },
+      })
+    );
+    await page.route("**/api/remote-access/login", (route) => {
+      signedIn = true;
+      return route.fulfill({ json: { authenticated: true, session } });
+    });
+    await routeRemoteReadApis(page, { session, isSignedIn: () => signedIn, libraryFileId: "f".repeat(64) });
+
+    // 1. Unauthenticated visit to a /next/<path> deep link prompts for sign-in, then opens that exact page.
+    await page.goto(`${url}/next/people/${slugFor("alice")}`);
+    await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
+    await page.getByLabel("Password").fill("valid-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    await page.waitForURL((u) => u.pathname === aliceCanonical && u.hash === "");
+
+    // 2. Signed-in reload on the deep link loads Alice's page directly.
+    await page.reload();
+    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, aliceCanonical);
+
+    // 3. /sign-in?next=/next/<path> returns to the requested path after signing in.
+    signedIn = false;
+    await page.goto(`${url}/sign-in?next=${encodeURIComponent(`/next/people/${slugFor("alice")}`)}`);
+    await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
+    await page.getByLabel("Password").fill("valid-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    await page.waitForURL((u) => u.pathname === aliceCanonical && u.hash === "");
+
+    // 4. Untrusted ?next= values fall back safely to /next/.
+    signedIn = false;
+    await page.goto(`${url}/sign-in?next=${encodeURIComponent("https://evil.example/next/people/alice")}`);
+    await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
+    await page.getByLabel("Password").fill("valid-password");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).origin, url);
+    assert.equal(new URL(page.url()).pathname, "/next/");
   }
 );

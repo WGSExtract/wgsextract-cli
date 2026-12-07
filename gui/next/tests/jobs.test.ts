@@ -219,13 +219,13 @@ test("#2101: older retained job links are still available past the former 50-job
 
 test("#2180: diagnosticAdvice routes vep_cache_missing to Reference data and missing FASTAs to Reference genomes", () => {
   const vepOnly = diagnosticAdvice({ code: "vep_cache_missing" });
-  assert.equal(vepOnly?.href, "#references/data");
+  assert.equal(vepOnly?.href, "/next/references/data");
   const vepWithCollapsedAdvice = diagnosticAdvice({ code: "vep_cache_missing" }, { reason: "reference_missing" });
-  assert.equal(vepWithCollapsedAdvice?.href, "#references/data");
+  assert.equal(vepWithCollapsedAdvice?.href, "/next/references/data");
   const missingFasta = diagnosticAdvice({ code: "reference_missing" }, { reason: "reference_missing" });
-  assert.equal(missingFasta?.href, "#references/genomes");
+  assert.equal(missingFasta?.href, "/next/references/genomes");
   const mismatch = diagnosticAdvice({ code: "assembly_mismatch" }, { reason: "reference_mismatch" });
-  assert.equal(mismatch?.href, "#references/genomes");
+  assert.equal(mismatch?.href, "/next/references/genomes");
 });
 
 test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes", () => {
@@ -237,17 +237,17 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
     error: { code: "public_data_missing", message: "Cancelled because this batch needs Microarray targets." },
   };
   assert.equal(needsPublicData(cancelledMicroarray), true);
-  assert.equal(publicDataHref(cancelledMicroarray), "#references/data");
-  assert.equal(publicDataHref({ op: "score/pgs" }), "#references/data");
-  assert.equal(publicDataHref({ op: "ref/clinvar" }), "#references/data");
-  assert.equal(publicDataHref({ op: "ref/library" }), "#references/genomes");
+  assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
+  assert.equal(publicDataHref({ op: "score/pgs" }), "/next/references/data");
+  assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
+  assert.equal(publicDataHref({ op: "ref/library" }), "/next/references/genomes");
   assert.equal(
     publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
-    "#references/genomes"
+    "/next/references/genomes"
   );
-  assert.equal(offlineRefHref("align"), "#references/genomes");
-  assert.equal(offlineRefHref("realign"), "#references/genomes");
-  assert.equal(offlineRefHref("ref/index"), "#references/genomes");
-  assert.equal(offlineRefHref("vep/run"), "#references/data");
-  assert.equal(offlineRefHref("microarray"), "#references/data");
+  assert.equal(offlineRefHref("align"), "/next/references/genomes");
+  assert.equal(offlineRefHref("realign"), "/next/references/genomes");
+  assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
+  assert.equal(offlineRefHref("vep/run"), "/next/references/data");
+  assert.equal(offlineRefHref("microarray"), "/next/references/data");
 });

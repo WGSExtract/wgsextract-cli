@@ -45,7 +45,17 @@ export function assetRoutes(context: RequestHandlerContext) {
 
     return async (url: URL, request: IncomingMessage, response: ServerResponse, headOnly: boolean, remoteAccessEnabled = false) => {
         const trustedDesktop = isTrustedDesktopRequest(request);
-        if (url.pathname === "/next/" && await hasNextIndex()) {
+        if (nextRoot && context.manifest?.id === "wgs-extract" && url.pathname.startsWith("/next/assets/")) {
+            if (!trustedDesktop && !remoteAccessEnabled) {
+                throw new HttpError(403, "Remote access is turned off.", "remote_access_disabled");
+            }
+            const nextAsset = /^\/next\/assets\/([A-Za-z0-9._-]+\.(?:js|css|svg))$/.exec(url.pathname)?.[1];
+            if (!nextAsset) return false;
+            const file = path.join(nextRoot, "assets", nextAsset);
+            await staticFile(file, file.endsWith(".js") ? "text/javascript; charset=utf-8" : contentType(file), response, headOnly);
+            return true;
+        }
+        if ((url.pathname === "/next" || url.pathname.startsWith("/next/")) && await hasNextIndex()) {
             if (trustedDesktop) {
                 await serveIndex(nextIndex!, indexToken(context), response, headOnly);
                 return true;
@@ -71,15 +81,6 @@ export function assetRoutes(context: RequestHandlerContext) {
                 return true;
             }
             return false;
-        }
-        const nextAsset = /^\/next\/assets\/([A-Za-z0-9._-]+\.(?:js|css|svg))$/.exec(url.pathname)?.[1];
-        if (nextRoot && context.manifest?.id === "wgs-extract" && nextAsset) {
-            if (!trustedDesktop && !remoteAccessEnabled) {
-                throw new HttpError(403, "Remote access is turned off.", "remote_access_disabled");
-            }
-            const file = path.join(nextRoot, "assets", nextAsset);
-            await staticFile(file, file.endsWith(".js") ? "text/javascript; charset=utf-8" : contentType(file), response, headOnly);
-            return true;
         }
         if (url.pathname === "/favicon.ico") {
             if (!trustedDesktop && !remoteAccessEnabled) {

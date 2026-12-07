@@ -27,6 +27,7 @@
   import type { ReferenceSection } from "./references/routes.ts";
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref } from "./routes/library/model.ts";
+  import { currentPath } from "./router.ts";
   import { desktopToken, saveUIPreference } from "./settings/api.ts";
   import type { RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { signInText } from "./settings/remote-access-strings.ts";
@@ -107,7 +108,7 @@
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
-      event.currentTarget.hash !== location.hash
+      `${event.currentTarget.pathname}${event.currentTarget.search}` !== currentPath()
     )
       return;
     event.preventDefault();
@@ -123,7 +124,7 @@
     {@const attention = work?.status === "failed" || work?.status === "interrupted" || person.files.some(fileIssue)}
     <a
       class="nav person-nav"
-      href={personHref(person.id)}
+      href={personHref(person)}
       aria-current={selection === person.id ? "page" : undefined}
       onclick={reopen}
     >
@@ -154,7 +155,7 @@
 
 {#snippet liveWork()}
   {#if batchProgress}
-    <a class="batch-live" href="#library">
+    <a class="batch-live" href="/next/">
       <strong>{batchProgress.label}</strong>
       <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
     </a>
@@ -162,16 +163,16 @@
 {/snippet}
 
 <nav class="sidebar" aria-label={text.title}>
-  <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
-  <a class="nav" href="#library" aria-current={route === "library" ? "page" : undefined}>
+  <a class="brand" href="/next/"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
+  <a class="nav" href="/next/" aria-current={route === "" || route.startsWith("?") ? "page" : undefined}>
     <LibraryBig size={17} aria-hidden="true" />{text.library}
   </a>
   {#if !compact}{@render personLinks()}{/if}
-  {#if canAdd}<a class="nav" href="#add" aria-current={route.startsWith("add") ? "page" : undefined}>
+  {#if canAdd}<a class="nav" href="/next/add" aria-current={route.startsWith("add") ? "page" : undefined}>
       <Plus size={17} aria-hidden="true" />{text.add}
     </a>{/if}
   <div class="rail-label">{text.onComputer}</div>
-  <a class="nav" href="#jobs" aria-current={jobsRoute ? "page" : undefined}>
+  <a class="nav" href="/next/jobs" aria-current={jobsRoute ? "page" : undefined}>
     <Terminal size={17} aria-hidden="true" />{text.jobs}
     {#if activeJobs > 0}
       <span class="job-count" aria-hidden="true">{formatNumber(activeJobs)}</span>
@@ -184,23 +185,23 @@
   </a>
   {#if compact}{@render liveWork()}{/if}
   {#if !remote}
-    <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}>
+    <a class="nav" href="/next/tools" aria-current={tools ? "page" : undefined}>
       <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
     </a>
-    <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
+    <a class="nav" href="/next/viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
       <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
     </a>
-    <a class="nav" href="#references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
+    <a class="nav" href="/next/references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
       <WgseIcon name="reference-genome" size={17} aria-hidden="true" />{text.referenceGenomes}
     </a>
     <a
       class="nav"
-      href="#references/data"
+      href="/next/references/data"
       aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
     >
       <Database size={17} aria-hidden="true" />{text.references}
     </a>
-    <a class="nav" href="#tools/programs" aria-current={programTools ? "page" : undefined}>
+    <a class="nav" href="/next/tools/programs" aria-current={programTools ? "page" : undefined}>
       <Wrench size={17} aria-hidden="true" />{text.programTools}
     </a>
   {/if}
@@ -211,15 +212,15 @@
         <CircleArrowUp size={17} aria-hidden="true" />{settingsText.updateAvailable(updateVersion)}
       </button>
     {/if}
-    <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}>
+    <a class="nav" href="/next/learn" aria-current={learn ? "page" : undefined}>
       <BookOpen size={17} aria-hidden="true" />{text.learn}
     </a>
     {#if !remote}
-      <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}>
+      <a class="nav" href="/next/phone" aria-current={access === "phone" ? "page" : undefined}>
         <Smartphone size={17} aria-hidden="true" />{accessText.phone.title}
       </a>
     {/if}
-    <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}>
+    <a class="nav" href="/next/settings" aria-current={settings ? "page" : undefined}>
       <Settings size={17} aria-hidden="true" />{text.settings}
     </a>
     {#if remoteSignOut}
