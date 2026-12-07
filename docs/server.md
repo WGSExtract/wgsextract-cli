@@ -306,7 +306,12 @@ record or detect corruption in intervening blocks.
 Preflight selects the local FASTA by the job's own rules, so it checks the
 FASTA the job will use. It opens no online-only file and no index over 8 MiB,
 and lists at most 256 entries of a folder; reaching either limit first leaves
-the reference unconfirmed.
+the reference unconfirmed. So does a VCF whose header names no build when the
+job would guess the FASTA, since the job reads the VCF's records for its build.
+Job admission names the online-only files of the FASTA the job will use, and
+lists whole folders to find it. If it still can't confirm that FASTA while a
+FASTA the job may use is online-only, it refuses the job (409
+`reference_unconfirmed`) unless online-only files are allowed.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An

@@ -28,11 +28,13 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
+from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.commands._extract_helpers import base_args
 from wgsextract_cli.core import config, runtime
 from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     reference_dict_path,
@@ -45,7 +47,8 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.job_paths import online_only_input_entries
+from wgsextract_cli.server.operations import PathGuard, operations, params_from_json
 from wgsextract_cli.server.reference_probe import (
     cram_source_reference,
     local_reference,
@@ -229,9 +232,9 @@ def _make_layout(
 
 
 @contextmanager
-def _preflight_bounds(forbidden: set[Path]) -> Iterator[None]:
-    """Fail on opening an online-only or oversized file, or on listing more of
-    a folder than the probe's bound."""
+def _preflight_bounds(forbidden: set[Path], *, listing: bool = True) -> Iterator[None]:
+    """Fail on opening an online-only or oversized file, or (with
+    ``listing``) on listing more of a folder than the probe's bound."""
     real_open, real_scandir = builtins.open, os.scandir
 
     def guarded_open(file: Any, *args: Any, **kwargs: Any) -> Any:
@@ -254,7 +257,8 @@ def _preflight_bounds(forbidden: set[Path]) -> Iterator[None]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(builtins, "open", guarded_open)
         patch.setattr(io, "open", guarded_open)
-        patch.setattr(os, "scandir", bounded_scandir)
+        if listing:
+            patch.setattr(os, "scandir", bounded_scandir)
         yield
 
 
@@ -316,6 +320,42 @@ def _shared_problems(
     return problems
 
 
+def _admission_problems(
+    layout: _Layout,
+    root: Path,
+    sample: Path,
+    ref: Path | None,
+    operation: str,
+    fastas: Iterable[str | None],
+) -> list[str]:
+    """Job admission names every online-only file of the workers' FASTAs, or
+    refuses the job as unconfirmed; it may list every folder, as before."""
+    touched = {
+        path
+        for fasta in fastas
+        if fasta
+        for path in (
+            Path(fasta),
+            Path(f"{fasta}.fai"),
+            Path(reference_dict_path(fasta)),
+        )
+        if is_cloud_offline_path(path)
+    }
+    if not touched:
+        return []
+    op = operations()[operation]
+    values = {"input": str(sample), **({"ref": str(ref)} if ref else {})}
+    params = with_config_defaults(params_from_json(op, values))
+    with _preflight_bounds(layout.forbidden, listing=False):
+        admission = online_only_input_entries(
+            operation, params, values, PathGuard([root])
+        )
+    undisclosed = touched - {path for _, path in admission.entries}
+    if undisclosed and admission.reference_unconfirmed is None:
+        return [f"admission disclosed none of {sorted(map(str, undisclosed))}"]
+    return []
+
+
 def _vcf_problems(
     layout: _Layout, root: Path, vcf: Path, header: str, ref: Path | None
 ) -> list[str]:
@@ -328,16 +368,15 @@ def _vcf_problems(
         microarray = local_reference(
             ref, vcf, header, guard, operation="microarray", alignment=False
         )
+    lineage_worker = resolve_y_lineage_reference(vcf, ref).fasta
+    microarray_worker = ReferenceLibrary(
+        str(ref) if ref else None, calculate_bam_md5(vcf, None), input_path=vcf
+    ).fasta
     problems = [
-        *_shared_problems(layout, lineage, resolve_y_lineage_reference(vcf, ref).fasta),
-        *_shared_problems(
-            layout,
-            microarray,
-            ReferenceLibrary(
-                str(ref) if ref else None,
-                calculate_bam_md5(vcf, None),
-                input_path=vcf,
-            ).fasta,
+        *_shared_problems(layout, lineage, lineage_worker),
+        *_shared_problems(layout, microarray, microarray_worker),
+        *_admission_problems(
+            layout, root, vcf, ref, "microarray", (lineage_worker, microarray_worker)
         ),
     ]
     for generic in (lineage, microarray):
@@ -371,7 +410,10 @@ def _seed_problems(
         ).ref
     except WGSExtractError:
         source = str(ref)
-    problems = _shared_problems(layout, generic, worker)
+    problems = [
+        *_shared_problems(layout, generic, worker),
+        *_admission_problems(layout, root, bam, ref, "bam/to-cram", (worker, source)),
+    ]
     if layout.ref_mode == "unconfigured" and source:
         problems.append(f"base_args() used the default library: {source}")
     # base_args() drops a FASTA whose .fai contradicts the input; preflight

@@ -5,10 +5,11 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import sys
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
 from wgsextract_cli.api._ref_genomes import RefIndexParams
@@ -22,12 +23,21 @@ from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     is_fasta_path,
     reference_dict_path,
+    reference_fasta_candidates,
     reference_genomes_dir,
+    resolve_input_reference_fasta,
 )
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
-from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.ref_library.resolver import (
+    ReferenceSelection,
+    library_roots,
+    reference_search_dirs,
+    resolve_metadata_reference,
+)
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
@@ -43,6 +53,7 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
+from .reference_probe import unconfirmed_message
 from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic, JobInputs
 
@@ -102,6 +113,55 @@ def _online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
     return tuple(candidates)
 
 
+# Admission retries a selection a folder's size stopped with every entry
+# listed, as before #2291 (islice() takes one more than the bound); it still
+# opens no index over the 8 MiB bound.
+_DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
+
+
+def _disclosed_reference(
+    specified: Path | None, md5_sig: str | None, header: str, input_path: Path | None
+) -> ReferenceSelection:
+    selection = resolve_metadata_reference(
+        specified, md5_sig=md5_sig, header=header, input_path=input_path
+    )
+    if selection.unconfirmed is None:
+        return selection
+    return resolve_metadata_reference(
+        specified,
+        md5_sig=md5_sig,
+        header=header,
+        input_path=input_path,
+        probe=_DISCLOSURE_PROBE,
+    )
+
+
+def _reaches_online_only_reference(specified: Path | None, input_path: Path) -> bool:
+    """Whether any FASTA the worker may select for ``input_path``, or its
+    index, is online-only: every FASTA in the library's folders and beside
+    the input, and the one the input's manifest names."""
+    root = library_roots(specified).root
+    if root is None:
+        return False
+    try:
+        fastas = [
+            *(
+                fasta
+                for folder in reference_search_dirs(root, input_path)
+                for fasta in reference_fasta_candidates(folder)
+            ),
+            resolve_input_reference_fasta(input_path, probe=_DISCLOSURE_PROBE),
+        ]
+    except (OSError, ReferenceProbeLimit):
+        return True  # an unlistable folder or unread manifest may name one
+    return any(
+        is_cloud_offline_path(path)
+        for fasta in fastas
+        if fasta
+        for path in _online_only_fasta_candidates(Path(fasta))
+    )
+
+
 def _genomic_header(path: Path, kind: str) -> str:
     if kind == "cram":
         return read_cram_header(path) or ""
@@ -111,14 +171,24 @@ def _genomic_header(path: Path, kind: str) -> str:
     return read_header(path, kind) or ""
 
 
+class OnlineOnlyInputs(NamedTuple):
+    """A submission's Windows online-only inputs, sidecars and the worker's
+    reference files, as ``(field, path)`` pairs. ``reference_unconfirmed`` is
+    the probe bound that left the worker's FASTA unknown while a FASTA it may
+    select, or an index of one, is online-only."""
+
+    entries: tuple[tuple[str, Path], ...]
+    reference_unconfirmed: Path | None = None
+
+
 def online_only_input_entries(
     op_name: str,
     params: Params,
     values: Mapping[str, Any],
     guard: PathGuard | None,
-) -> tuple[tuple[str, Path], ...]:
-    """Return ``(field, path)`` pairs for Windows online-only inputs, sidecars,
-    and metadata-resolved reference dependencies."""
+) -> OnlineOnlyInputs:
+    """Find the Windows online-only inputs, sidecars, and metadata-resolved
+    reference dependencies of a submission."""
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if op_name == "vcf/annotate" and values.get("ann_vcf"):
         skipped.add("ref")
@@ -129,6 +199,9 @@ def online_only_input_entries(
             skipped.add("input")
     found: list[tuple[str, Path]] = []
     seen: set[Path] = set()
+    # Each input whose worker's FASTA a probe bound left unknown, and the bound.
+    unconfirmed_inputs: dict[Path, Path] = {}
+    reference_unconfirmed: Path | None = None
 
     def record(field_name: str, candidate: Path) -> None:
         key = absolute_path(candidate)
@@ -208,26 +281,33 @@ def online_only_input_entries(
                     if not header:
                         continue
                     # The worker's ReferenceLibrary, with and without the
-                    # input (base_args() passes none); VCF commands pass no
-                    # signature.
+                    # input (base_args() passes none); a VCF's worker may
+                    # pass its signature or none.
                     signatures: set[str | None] = {calculate_bam_md5("", header=header)}
                     if not alignment:
                         signatures.add(None)
                     for md5_sig in signatures:
                         for candidate_input in (None, input_path):
-                            worker_ref = resolve_metadata_reference(
-                                specified,
-                                md5_sig=md5_sig,
-                                header=header,
-                                input_path=candidate_input,
-                            ).fasta
+                            worker_ref, unconfirmed = _disclosed_reference(
+                                specified, md5_sig, header, candidate_input
+                            )
                             for candidate in (
                                 _online_only_fasta_candidates(worker_ref)
                                 if worker_ref
                                 else ()
                             ):
                                 record(ref_field, candidate)
-    return tuple(found)
+                            if unconfirmed is not None:
+                                unconfirmed_inputs.setdefault(input_path, unconfirmed)
+                reference_unconfirmed = next(
+                    (
+                        bound
+                        for input_path, bound in unconfirmed_inputs.items()
+                        if _reaches_online_only_reference(specified, input_path)
+                    ),
+                    None,
+                )
+    return OnlineOnlyInputs(tuple(found), reference_unconfirmed)
 
 
 def online_only_input_paths(
@@ -238,7 +318,8 @@ def online_only_input_paths(
 ) -> tuple[Path, ...]:
     """Return Windows online-only input files or companion sidecars for a submission."""
     return tuple(
-        path for _, path in online_only_input_entries(op_name, params, values, guard)
+        path
+        for _, path in online_only_input_entries(op_name, params, values, guard).entries
     )
 
 
@@ -250,6 +331,7 @@ class Submission:
     diagnostic: Diagnostic | None
     online_only: tuple[Path, ...] = ()
     online_only_fields: tuple[tuple[str, Path], ...] = ()
+    reference_unconfirmed: Path | None = None
 
     def require_admissible(self, *, allow_online_only: bool = False) -> None:
         if (issue := self.diagnostic) and issue["severity"] == "error":
@@ -260,6 +342,18 @@ class Submission:
                 409,
                 "file_online_only",
                 f"Make {names} available on this device first.",
+            )
+        if self.reference_unconfirmed is not None and not allow_online_only:
+            # The worker's FASTA is unknown, so its online-only files can't
+            # be disclosed by name.
+            raise RequestError(
+                409,
+                "reference_unconfirmed",
+                f"{unconfirmed_message(self.reference_unconfirmed)}, so the "
+                "reference FASTA this job uses can't be confirmed, and some "
+                "reference files it may use are online-only. Make them "
+                "available on this device, choose the reference FASTA, or "
+                "allow online-only files.",
             )
 
 
@@ -307,7 +401,9 @@ def prepare_submission(
     if location_guard is not None:
         location_guard.check_explicit_locations(checked)
     effective = with_config_defaults(checked)
-    online_only_entries = online_only_input_entries(op.name, effective, values, guard)
+    online_only_entries, reference_unconfirmed = online_only_input_entries(
+        op.name, effective, values, guard
+    )
     if location_guard is not None and (allow_online_only or not online_only_entries):
         location_guard.check_implied_locations(checked)
     require_output_folder(op, values, default_outdir)
@@ -342,6 +438,7 @@ def prepare_submission(
         issue,
         online_only=tuple(path for _, path in online_only_entries),
         online_only_fields=online_only_entries,
+        reference_unconfirmed=reference_unconfirmed,
     )
 
 

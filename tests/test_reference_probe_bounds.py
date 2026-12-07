@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import builtins
 import os
+import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, sam_to_bam
 from wgsextract_cli.core import config
+from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
@@ -32,7 +35,8 @@ from wgsextract_cli.core.ref_library.resolver import (
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.job_paths import prepare_submission
+from wgsextract_cli.server.operations import PathGuard, RequestError, operations
 from wgsextract_cli.server.reference_probe import local_reference, unconfirmed_message
 
 
@@ -301,3 +305,88 @@ def test_2291_base_args_preflight_ignores_a_fasta_only_beside_the_input(
 
     assert caller.fasta == beside
     assert to_cram == (None, {}, [], None)
+
+
+def _admission_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fastas: dict[str, str]
+) -> tuple[Path, Path]:
+    """A BAM and a library whose genomes folder holds ``fastas`` (name:
+    local, online or oversized, the state of its matching .fai) and 300 other
+    files; the online-only FASTAs are Windows placeholders."""
+    lengths = {"chr1": 248956422, "chrY": 57227415}
+    library = tmp_path / "reference"
+    genomes = Path(reference_genomes_dir(library))
+    genomes.mkdir(parents=True)
+    library.mkdir(exist_ok=True)
+    for index in range(300):
+        (genomes / f"f{index:03d}.txt").touch()
+    offline: set[tuple[int, int]] = set()
+    for name, state in fastas.items():
+        fasta = genomes / name
+        fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+        fai = Path(f"{fasta}.fai")
+        fai.write_text(
+            "".join(f"{n}\t{ln}\t6\t60\t61\n" for n, ln in lengths.items()),
+            encoding="utf-8",
+        )
+        if state == "oversized":
+            os.truncate(fai, ReferenceProbe().max_index_bytes + 1)
+        elif state == "online":
+            offline.add((fasta.stat().st_dev, fasta.stat().st_ino))
+    monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: (
+            stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) in offline
+        ),
+    )
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    header = ["@HD\tVN:1.6", *(f"@SQ\tSN:{n}\tLN:{ln}" for n, ln in lengths.items())]
+    return Path(sam_to_bam(header, tmp_path / "sample.bam")), genomes
+
+
+def _admit(tmp_path: Path, bam: Path, *, allow_online_only: bool = False) -> None:
+    op = operations()["bam/to-cram"]
+    prepare_submission(
+        op,
+        {"input": str(bam), "outdir": str(tmp_path / "out")},
+        PathGuard([tmp_path]),
+        allowed=[str(tmp_path)],
+        network=None,
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=None,
+    ).require_admissible(allow_online_only=allow_online_only)
+
+
+@needs_tools("samtools")
+def test_2291_admission_names_an_online_only_fasta_in_a_crowded_genomes_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bam, _ = _admission_library(tmp_path, monkeypatch, {"hs38.fa.gz": "online"})
+
+    with pytest.raises(RequestError) as refused:
+        _admit(tmp_path, bam)
+
+    assert (refused.value.status, refused.value.code) == (409, "file_online_only")
+    assert "hs38.fa.gz" in str(refused.value)
+
+
+@needs_tools("samtools")
+def test_2291_admission_refuses_an_unconfirmed_reference_that_may_be_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bam, genomes = _admission_library(
+        tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "online"}
+    )
+
+    with pytest.raises(RequestError) as refused:
+        _admit(tmp_path, bam)
+
+    assert (refused.value.status, refused.value.code) == (409, "reference_unconfirmed")
+    assert "a.fa.fai" in str(refused.value)
+    _admit(tmp_path, bam, allow_online_only=True)
+    # Nothing it may select is online-only: nothing to disclose.
+    (genomes / "b.fa").unlink()
+    _admit(tmp_path, bam)
