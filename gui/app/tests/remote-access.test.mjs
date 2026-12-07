@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -2132,6 +2133,91 @@ test("#2273: a store that reloads its file keeps pending revocations out until a
     assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
 });
 
+/** Fails or holds renames onto one store file and holds one read of it, so a test can order a load against a write. */
+function controlStoreFileIo(t, file) {
+    const require = createRequire(import.meta.url);
+    const fsPromises = require("node:fs/promises");
+    const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+    let renameHold;
+    let readHold;
+    const control = {
+        failRenames: false,
+        holdNextRename() {
+            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers() };
+            renameHold = hold;
+            return { reached: hold.reached.promise, release: () => hold.released.resolve() };
+        },
+        holdNextRead() {
+            const hold = { released: Promise.withResolvers(), contents: undefined };
+            readHold = hold;
+            return { release: () => hold.released.resolve(), contents: () => hold.contents };
+        },
+    };
+    fsPromises.rename = async (from, to) => {
+        if (String(to) === file) {
+            if (control.failRenames) throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+            const hold = renameHold;
+            renameHold = undefined;
+            if (hold) {
+                hold.reached.resolve();
+                await hold.released.promise;
+            }
+        }
+        return originalRename(from, to);
+    };
+    fsPromises.readFile = async (target, options) => {
+        const hold = String(target) === file ? readHold : undefined;
+        if (!hold) return originalReadFile(target, options);
+        readHold = undefined;
+        // Take the contents when the read starts, as a read that opened the file before a rename would.
+        hold.contents = readFileSync(target, options);
+        await hold.released.promise;
+        return hold.contents;
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+        fsPromises.rename = originalRename;
+        fsPromises.readFile = originalReadFile;
+        syncBuiltinESMExports();
+    });
+    return control;
+}
+
+test("#2334: a store reload that overlaps a revocation retry to the same file can't reinstate the revoked session", async (t) => {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-overlapping-load-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const firstFile = path.join(tempRoot, "first", "remote-sessions.json");
+    let storeFile = firstFile;
+    const fp = passwordFingerprint("scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    const store = new RemoteAccessStore({ storePath: () => storeFile });
+    const { session, cookieValue } = await store.createSession(fp, "Mozilla/5.0 (iPhone) Safari/604.1");
+    const io = controlStoreFileIo(t, firstFile);
+    io.failRenames = true;
+    await assert.rejects(() => store.revokeSession(session.id), /EIO/);
+    io.failRenames = false;
+
+    // The retry's write stalls just before it renames the contents without the session into place.
+    const heldRename = io.holdNextRename();
+    const retry = store.flushPendingRevocations();
+    await heldRename.reached;
+    // Meanwhile the active store switches away and back, which reloads the first file.
+    storeFile = path.join(tempRoot, "second", "remote-sessions.json");
+    assert.deepEqual(await store.listSessions(fp), []);
+    storeFile = firstFile;
+    const heldRead = io.holdNextRead();
+    const reload = store.listSessions(fp);
+    // The write finishes and clears the pending revocation before the reload finishes.
+    heldRename.release();
+    await retry;
+    heldRead.release();
+
+    assert.deepEqual(await reload, []);
+    assert.deepEqual(JSON.parse(heldRead.contents()), [], "The reload reads the file only after the write");
+    assert.equal(await store.authenticate(`wgse_session=${cookieValue}`, fp), undefined);
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
+});
+
 test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {
     let env;
     const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
@@ -2346,6 +2432,160 @@ test("#2273: a failed rollback leaves a retargeted config.toml symlink alone and
     assert.equal(status.remoteListening, false);
     // The other file says on, but the listener stays stopped until an explicit change in Settings.
     assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, false);
+});
+
+/**
+ * Fails enable's revokeAll once, after its new hash is saved. Before the checked rollback write, `beforeRollback`
+ * runs; or, when `atLockedDisable` is set, the checked rollback's rename fails with EIO and `atLockedDisable` runs as
+ * the last-resort disable write takes the settings lock, after its pre-check passed. Each returns an undo callback.
+ */
+function staleDuringFailedRollback(t, env, { beforeRollback, atLockedDisable }) {
+    const require = createRequire(import.meta.url);
+    const fsPromises = require("node:fs/promises");
+    const { open: originalOpen, rename: originalRename } = fsPromises;
+    let stage = "idle";
+    const undo = [];
+    fsPromises.rename = async (from, to) => {
+        if (stage === "fail-rollback-rename" && String(to).endsWith(".toml")) {
+            stage = "inject-at-lock";
+            throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+        }
+        return originalRename(from, to);
+    };
+    fsPromises.open = async (file, ...rest) => {
+        if (stage === "inject-at-lock" && String(file).endsWith(".toml.lock")) {
+            stage = "done";
+            undo.push(await atLockedDisable());
+        }
+        return originalOpen(file, ...rest);
+    };
+    syncBuiltinESMExports();
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    env.remoteAccessStore.revokeAll = async () => {
+        if (stage !== "armed") return origRevokeAll();
+        if (beforeRollback) {
+            stage = "done";
+            undo.push(await beforeRollback());
+        } else {
+            stage = "fail-rollback-rename";
+        }
+        throw new Error("simulated revokeAll failure");
+    };
+    const restore = () => {
+        for (const step of undo.splice(0).reverse()) step();
+        fsPromises.open = originalOpen;
+        fsPromises.rename = originalRename;
+        syncBuiltinESMExports();
+    };
+    t.after(restore);
+    return {
+        arm() { stage = "armed"; },
+        get injected() { return stage === "done"; },
+        restore,
+    };
+}
+
+const staleSettingsTargetInjections = {
+    workspaceMoveStale: (env) => {
+        env.context.workspaceMoveRevision = "moved-meanwhile";
+        return () => { delete env.context.workspaceMoveRevision; };
+    },
+    setupBundleChanged: (env) => {
+        const generation = env.context.bundleGeneration;
+        env.context.bundleGeneration = (generation ?? 0) + 1;
+        return () => { env.context.bundleGeneration = generation; };
+    },
+};
+
+async function failChangePasswordRollback(env, injection, savedFile = env.configFile) {
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "first-password-1" } })).status, 200);
+    injection.arm();
+    const failed = await env.desktop("/api/remote-access/config", { body: { action: "change_password", password: "unsaved-password" } });
+    assert.equal(injection.injected, true);
+    injection.restore();
+    assert.equal(failed.status, 500);
+    assert.equal(isRemoteAccessSuppressed(env.context), true);
+    const saved = parseToml(await readFile(savedFile, "utf8")).remote_access;
+    assert.equal(saved.enabled, true, "Nothing turned remote access off");
+    assert.equal(await verifyRemotePassword("unsaved-password", saved.password_hash), true);
+    return failed.json();
+}
+
+test("#2334: a failed rollback reports a stale settings target in the pre-check as target changed, and other pre-check failures as rollback failed", async (t) => {
+    const cases = [
+        ...Object.entries(staleSettingsTargetInjections).map(([name, inject]) => ({
+            name,
+            beforeRollback: inject,
+            code: "remote_access_rollback_target_changed",
+        })),
+        {
+            name: "EACCES resolving config.toml",
+            beforeRollback: () => {
+                const require = createRequire(import.meta.url);
+                const fsPromises = require("node:fs/promises");
+                const originalRealpath = fsPromises.realpath;
+                fsPromises.realpath = async (target, ...rest) => {
+                    if (path.basename(String(target)) === "config.toml") {
+                        throw Object.assign(new Error(`EACCES: permission denied, realpath '${target}'`), { code: "EACCES" });
+                    }
+                    return originalRealpath(target, ...rest);
+                };
+                syncBuiltinESMExports();
+                return () => {
+                    fsPromises.realpath = originalRealpath;
+                    syncBuiltinESMExports();
+                };
+            },
+            code: "remote_access_rollback_failed",
+        },
+    ];
+    for (const { name, beforeRollback, code } of cases) {
+        await t.test(name, async (t) => {
+            const env = await setupServer(t);
+            const injection = staleDuringFailedRollback(t, env, { beforeRollback: () => beforeRollback(env) });
+            const failed = await failChangePasswordRollback(env, injection);
+            assert.equal(failed.code, code);
+            assert.match(failed.error, /Turn remote access off/);
+        });
+    }
+});
+
+/** Points config.toml at config-original.toml, then at another file once the disable write holds the lock. */
+async function retargetConfigSymlinkAtLock(env) {
+    const settingsDir = path.dirname(env.configFile);
+    const originalTarget = path.join(settingsDir, "config-original.toml");
+    const otherTarget = path.join(settingsDir, "config-other.toml");
+    await mkdir(settingsDir, { recursive: true });
+    await writeFile(originalTarget, "");
+    await writeFile(otherTarget, "[remote_access]\nenabled = false\n");
+    await rm(env.configFile, { force: true });
+    await symlink(originalTarget, env.configFile);
+    const inject = async () => {
+        await rm(env.configFile);
+        await symlink(otherTarget, env.configFile);
+        return () => {};
+    };
+    return { inject, savedFile: originalTarget };
+}
+
+test("#2334: a stale settings target seen by the locked disable write after a passing pre-check reports target changed", async (t) => {
+    const cases = [
+        ...Object.entries(staleSettingsTargetInjections).map(([name, inject]) => ({
+            name,
+            prepare: async (env) => ({ inject: () => inject(env), savedFile: env.configFile }),
+        })),
+        { name: "settings_target_changed", prepare: retargetConfigSymlinkAtLock, skip: process.platform === "win32" },
+    ];
+    for (const { name, prepare, skip } of cases) {
+        await t.test(name, { skip }, async (t) => {
+            const env = await setupServer(t);
+            const { inject, savedFile } = await prepare(env);
+            const injection = staleDuringFailedRollback(t, env, { atLockedDisable: inject });
+            const failed = await failChangePasswordRollback(env, injection, savedFile);
+            assert.equal(failed.code, "remote_access_rollback_target_changed");
+            assert.match(failed.error, /remote listener is stopped/);
+        });
+    }
 });
 
 test("#2273: the remote person photo route forwards only the v query parameter", async (t) => {

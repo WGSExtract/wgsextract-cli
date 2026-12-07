@@ -85,6 +85,15 @@ export async function loadRemoteAccessState(context: RequestHandlerContext): Pro
     return readRemoteAccessConfig(await remoteAccessConfigFilePath(context));
 }
 
+/** True for the errors `check` throws when the active settings file is no longer the one captured. */
+function isStaleSettingsTarget(error: unknown): boolean {
+    return error instanceof HttpError && (
+        error.code === "settings_target_changed"
+        || error.message === "workspaceMoveStale"
+        || error.message === "setupBundleChanged"
+    );
+}
+
 function clientRateLimitKey(request: IncomingMessage): string {
     return (request.socket.remoteAddress ?? "unknown").replace(/^::ffff:/i, "");
 }
@@ -237,29 +246,30 @@ export function remoteAccessPostRoutes(
         remoteListenSuppressed.add(context);
         store.destroyActiveResponses();
         await syncListener(context, false, previous).catch(() => undefined);
-        const targetCurrent = await realPathAllowingMissing(filePath).then(check).then(() => true, () => false);
-        if (!targetCurrent) {
+        try {
+            await check(await realPathAllowingMissing(filePath));
+            await writeRemoteAccessConfig(filePath, { enabled: false }, check);
+        } catch (error) {
+            if (isStaleSettingsTarget(error)) {
+                return new HttpError(
+                    500,
+                    "Could not update remote access, and the settings file changed before it could be restored. "
+                    + "The remote listener is stopped, but the earlier settings file may still have remote access on "
+                    + "with the password you just entered. Turn remote access off.",
+                    "remote_access_rollback_target_changed",
+                );
+            }
             return new HttpError(
                 500,
-                "Could not update remote access, and the settings file changed before it could be restored. "
-                + "The remote listener is stopped, but the earlier settings file may still have remote access on "
-                + "with the password you just entered. Turn remote access off.",
-                "remote_access_rollback_target_changed",
+                "Could not update remote access or turn it off. config.toml still has remote access on with the password "
+                + "you just entered, and the app will listen with it the next time it starts. Turn remote access off.",
+                "remote_access_rollback_failed",
             );
         }
-        const disabled = await writeRemoteAccessConfig(filePath, { enabled: false }, check).then(() => true, () => false);
-        if (disabled) {
-            // Keep suppression on: sessions revoked here (or left behind by a failed revocation write) must
-            // not resume a request paused with the earlier enabled config. Only Settings clears it.
-            await store.revokeAll().catch(() => undefined);
-            return new HttpError(500, "Could not update remote access, so it was turned off.", "remote_access_rolled_back_off");
-        }
-        return new HttpError(
-            500,
-            "Could not update remote access or turn it off. config.toml still has remote access on with the password "
-            + "you just entered, and the app will listen with it the next time it starts. Turn remote access off.",
-            "remote_access_rollback_failed",
-        );
+        // Keep suppression on: sessions revoked here (or left behind by a failed revocation write) must
+        // not resume a request paused with the earlier enabled config. Only Settings clears it.
+        await store.revokeAll().catch(() => undefined);
+        return new HttpError(500, "Could not update remote access, so it was turned off.", "remote_access_rolled_back_off");
     };
 
     return {
