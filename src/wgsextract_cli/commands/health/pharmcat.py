@@ -38,6 +38,9 @@ from wgsextract_cli.core.pharmcat_calls import summarize as summarize
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA as REFERENCE_FASTA
 from wgsextract_cli.core.pharmcat_resources import ensure_reference
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
+from wgsextract_cli.core.raw.dfasta_evidence import extract_dfasta_pgx_gvcf
+from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.reference_evidence_records import bcftools_gvcf_header
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, warn
@@ -272,18 +275,34 @@ def run_pharmcat(params: HealthPgxParams) -> None:
 
     verify_dependencies(["bcftools", "tabix", "samtools"])
     input_vcf = require_vcf_input(params)
+    is_dfasta = is_dfasta_path(input_vcf)
     original_vcf = input_vcf
-    samples = list_samples(input_vcf)
-    sample = samples[vcf_sample_index(samples, params.sample, path=input_vcf)]
+    if is_dfasta:
+        if params.sample is not None:
+            raise UsageError("--sample requires VCF input.")
+        if params.alignment is not None:
+            raise UsageError(
+                "--alignment is not needed for dFASTA input; dFASTA already encodes reference calls."
+            )
+        with DiploidFastaReader(input_vcf) as reader:
+            sample = reader.sample
+            dfasta_build = reader.build
+        samples = [sample]
+    else:
+        samples = list_samples(input_vcf)
+        sample = samples[vcf_sample_index(samples, params.sample, path=input_vcf)]
+        dfasta_build = None
     current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(samples) > 1)
     outdir = str(absolute_path(params.outdir or Path(input_vcf).parent))
     Path(outdir).mkdir(parents=True, exist_ok=True)
     lib = ReferenceLibrary(params.ref, None, input_path=input_vcf)
-    # The library knows the build only when there is one; the VCF's contigs
+    # The library knows the build only when there is one; the VCF/dFASTA contigs
     # tell it either way.
-    build = get_vcf_build(input_vcf) or lib.build
+    build = (dfasta_build if is_dfasta else get_vcf_build(input_vcf)) or lib.build
     if build and "38" not in build:
-        raise WGSExtractError(f"PharmCAT needs a GRCh38 VCF; {input_vcf} is {build}.")
+        raise WGSExtractError(
+            f"PharmCAT needs a GRCh38 VCF or dFASTA; {input_vcf} is {build}."
+        )
     directory = pharmcat_directory(params, lib)
     python = _python(directory)
     if params.alignment is not None:
@@ -294,21 +313,45 @@ def run_pharmcat(params: HealthPgxParams) -> None:
             header
         ):
             raise UsageError("--alignment needs a variants-only VCF, not a gVCF.")
-    gvcf = reference_evidence.companion(input_vcf) if params.alignment is None else None
+    gvcf = (
+        None
+        if is_dfasta or params.alignment is not None
+        else reference_evidence.companion(input_vcf)
+    )
     evidence_source = "companion_gvcf" if gvcf is not None else None
     if gvcf is not None:
         current_result().add_input(gvcf, reference_evidence.ROLE)
         logging.info(f"Reference evidence for absent PharmCAT sites: {gvcf}")
-    input_vcf = ensure_vcf_prepared(input_vcf)  # bgzipped and indexed
+    if not is_dfasta:
+        input_vcf = ensure_vcf_prepared(input_vcf)  # bgzipped and indexed
     reference = ensure_reference(directory)
     thresholds = {"min_depth": variant_confidence.thresholds_from(params).min_depth}
-    stem = re.sub(r"\.(vcf(\.b?gz)?|bcf)$", "", Path(input_vcf).name, flags=re.I)
+    stem = (
+        input_stem(input_vcf)
+        if is_dfasta
+        else re.sub(r"\.(vcf(\.b?gz)?|bcf)$", "", Path(input_vcf).name, flags=re.I)
+    )
 
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_pharmcat_"
     ) as work:
         logging.info("Preparing the VCF for PharmCAT (its gene regions only)...")
-        calls = input_vcf
+        if is_dfasta:
+            warn(
+                "pgx_dfasta_no_depth",
+                "dFASTA inputs do not store per-site DP/GQ; PharmCAT calls reflect "
+                "the thresholds applied when the dFASTA was created.",
+            )
+            dfasta_gvcf, _ = extract_dfasta_pgx_gvcf(
+                input_vcf,
+                reference,
+                Path(directory, "pharmcat_regions.bed"),
+                Path(work, "dfasta_pgx.g.vcf.gz"),
+            )
+            calls = str(dfasta_gvcf)
+            original_vcf = calls
+        else:
+            calls = input_vcf
         if len(samples) > 1:
             calls = indexed_vcf_copy(calls, work, sample, clean_cohort_info=True)
         if gvcf is not None:

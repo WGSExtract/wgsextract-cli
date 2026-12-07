@@ -604,12 +604,21 @@ def dfasta_genotypes(
     reference: ancestry_reference.AncestryReference,
     *,
     build: str | None = None,
+    confident: IntervalIndex | None = None,
 ) -> Genotypes:
     """A diploid consensus FASTA's genotypes at the ancestry reference sites."""
     order, dosages, resolved_build, available = extract_dfasta_admixture_dosages(
         path, reference, build_override=build
     )
     sites = reference.sites(resolved_build)
+    if confident is not None:
+        kept = [
+            (i, d)
+            for i, d in zip(order, dosages, strict=True)
+            if confident.contains(str(int(sites.chrom[i])), int(sites.pos[i]))
+        ]
+        order = [i for i, _ in kept]
+        dosages = [d for _, d in kept]
     return Genotypes(
         rows=sites.index[order],
         likelihoods=ancestry.hard_call_likelihoods(np.array(dosages, dtype=np.int64)),

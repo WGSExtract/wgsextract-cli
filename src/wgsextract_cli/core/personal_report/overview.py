@@ -62,7 +62,7 @@ _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest_vcf(_command("info"))
+    info = ctx.latest_vcf(_command("info")) or ctx.latest_vcf(_command("raw info"))
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("health repeats"))

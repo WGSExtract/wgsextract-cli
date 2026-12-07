@@ -22,6 +22,7 @@ from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.network_policy import DownloadRequired
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -29,9 +30,15 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
 def run_pgs(params: HealthPgsParams) -> None:
-    if params.confident_bed and not params.ref:
+    is_dfasta = is_dfasta_path(params.input)
+    if params.confident_bed and not params.ref and not is_dfasta:
         raise UsageError("--confident-bed requires an indexed --ref FASTA.")
-    verify_dependencies(["bcftools", *(["plink2"] if params.plink2_check else [])])
+    tools = [
+        *([] if is_dfasta else ["bcftools"]),
+        *(["plink2"] if params.plink2_check else []),
+    ]
+    if tools:
+        verify_dependencies(tools)
     outdir = (params.outdir or params.input.parent).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     scorings = _scoring_files(params, outdir)
@@ -62,7 +69,11 @@ def run_pgs(params: HealthPgsParams) -> None:
             scorings,
         )
         handles.callback(genotypes.close)
-        states = _reference_evidence(params, genotypes, reference, directory)
+        states = (
+            None
+            if is_dfasta
+            else _reference_evidence(params, genotypes, reference, directory)
+        )
         projection = _Projection()
         for index, scoring in enumerate(scorings):
             calibration, reference_problem = _calibration(scoring, params)
@@ -348,6 +359,7 @@ class _Projection:
         self.done = True
         report("pgs", "Projecting the sample onto the ancestry PCA")
         from wgsextract_cli.commands.ancestry.admixture import (
+            dfasta_genotypes,
             pca_projection,
             vcf_genotypes,
         )
@@ -361,17 +373,22 @@ class _Projection:
                 raise WGSExtractError(
                     "the ancestry reference isn't the one the PGS reference was built on"
                 )
-            genotypes = vcf_genotypes(
-                str(params.input),
-                ancestry,
-                work,
-                sample=sample,
-                build="hg38",
-                confident=confident,
-                evidence=gvcf,
-                reference_fasta=str(params.ref) if params.ref else None,
-                required_reference_ploidy=2,
-            )
+            if is_dfasta_path(params.input):
+                genotypes = dfasta_genotypes(
+                    str(params.input), ancestry, build="hg38", confident=confident
+                )
+            else:
+                genotypes = vcf_genotypes(
+                    str(params.input),
+                    ancestry,
+                    work,
+                    sample=sample,
+                    build="hg38",
+                    confident=confident,
+                    evidence=gvcf,
+                    reference_fasta=str(params.ref) if params.ref else None,
+                    required_reference_ploidy=2,
+                )
             self.evidence = genotypes.reference_evidence
             self.pcs, self.pca_sites = pca_projection(genotypes, ancestry)
             self.training_regions = reference.training_regions(
