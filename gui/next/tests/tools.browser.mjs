@@ -813,6 +813,40 @@ test(
   }
 );
 
+const microarrayOpFixture = {
+  op: "microarray",
+  kind: "job",
+  params: {
+    required: ["input"],
+    properties: {
+      input: { type: "string", format: "path" },
+      formats: { type: "string" },
+      download: { type: "boolean", default: false },
+      aadr_sample_id: { type: "string" },
+    },
+  },
+};
+
+function microarrayReferencesFixture(aadrState) {
+  return {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {},
+      managedResources: {
+        hg38: { "microarray-targets": "installed" },
+        hg19: { "microarray-targets": "installed" },
+        shared: { aadr: aadrState },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+}
+
 test(
   "#2201: removing AADR 2M after preflight clears stale ToolForm parameters and disables Start until reinstalled",
   { timeout: 45_000 },
@@ -827,39 +861,8 @@ test(
     const jobList = [];
     const estimates = [];
     const submissions = [];
-    const microarrayOp = {
-      op: "microarray",
-      kind: "job",
-      params: {
-        required: ["input"],
-        properties: {
-          input: { type: "string", format: "path" },
-          formats: { type: "string" },
-          download: { type: "boolean", default: false },
-          aadr_sample_id: { type: "string" },
-        },
-      },
-    };
     await page.route("**/api/next/references", (route) =>
-      route.fulfill({
-        json: {
-          status: {
-            referenceLibrary: { path: "/fixtures/ref", exists: true },
-            referenceGenomeLibrary: { available: true },
-            genomes: [],
-            annotations: {},
-            managedResources: {
-              hg38: { "microarray-targets": "installed" },
-              hg19: { "microarray-targets": "installed" },
-              shared: { aadr: aadrState },
-            },
-            vepCache: { versions: [] },
-          },
-          listing: { genomes: [] },
-          removalAllowed: false,
-          downloadsAvailable: true,
-        },
-      })
+      route.fulfill({ json: microarrayReferencesFixture(aadrState) })
     );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
     await page.route(/\/(?:v1|api\/next)\/jobs\/microarray-run-1(?:\?.*)?$/, (route) =>
@@ -873,13 +876,13 @@ test(
         },
       })
     );
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOp] } }));
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
     await page.route("**/v1/ops/microarray", (route) => {
       if (route.request().method() === "POST") {
         submissions.push(route.request().postDataJSON());
         return route.fulfill({ status: 202, json: { id: "microarray-run-1" } });
       }
-      return route.fulfill({ json: microarrayOp });
+      return route.fulfill({ json: microarrayOpFixture });
     });
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
@@ -1187,3 +1190,134 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   assert.equal(submissions.length, 1);
   await assertMainFits(page);
 });
+
+test(
+  "#2238: removing AADR 2M after an uncertain ToolForm submission blocks replay with the readiness prompt until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let lookupStatus = 503;
+    const jobList = [];
+    const estimates = [];
+    const attempts = [];
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({ json: microarrayReferencesFixture(aadrState) })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return lookupStatus === 404
+        ? route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+        : route.fulfill({ status: 503, json: {} });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      jobList.push({
+        id,
+        op: "microarray",
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    const input = page.locator("#tool-field-input");
+    await input.fill("/allowed/sample.bam");
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    const start = strip.getByRole("button", { name: "Make microarray files", exact: true });
+    await start.and(page.locator(":enabled")).click();
+
+    const findJob = strip.getByRole("button", { name: "Find submitted job", exact: true });
+    await findJob.waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.formats, "23andme_v5,aadr_2m");
+
+    // Remove AADR 2M, then look up the job and receive unknown_job.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-delete-tool-2238",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await formats.getByText(/AADR 2M is unavailable until/).waitFor();
+    lookupStatus = 404;
+    await findJob.click();
+
+    const resend = strip.getByRole("button", { name: "Resend with the same job ID", exact: true });
+    await resend.waitFor();
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(await findJob.isDisabled(), false);
+    assert.equal(await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).isDisabled(), false);
+    assert.equal(await input.isDisabled(), true);
+    assert.equal(await input.inputValue(), "/allowed/sample.bam");
+    assert.equal(attempts.length, 1);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the error and re-enables replay.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-tool-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).waitFor();
+
+    // Silent panel removal right before clicking replay is still caught and blocked before launch.
+    aadrState = "missing";
+    await resend.click();
+    await formatsError.waitFor();
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+
+    // Restore AADR 2M and resend using the original job ID and saved settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-tool-2238-b",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:03:00Z",
+      finished: "2026-01-01T00:03:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).click();
+    await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  }
+);

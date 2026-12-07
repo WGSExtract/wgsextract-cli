@@ -594,6 +594,26 @@ test(
   }
 );
 
+function microarrayReferenceInventory(aadrState) {
+  return {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {},
+      managedResources: {
+        hg38: { "microarray-targets": "installed" },
+        hg19: { "microarray-targets": "installed" },
+        shared: { aadr: aadrState },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+}
+
 test(
   "#2201: removing AADR 2M after preflight disables Make the files with the resource error until reinstalled",
   { timeout: 45_000 },
@@ -608,25 +628,7 @@ test(
     const estimates = [];
 
     await page.route("**/api/next/references", (route) =>
-      route.fulfill({
-        json: {
-          status: {
-            referenceLibrary: { path: "/fixtures/ref", exists: true },
-            referenceGenomeLibrary: { available: true },
-            genomes: [],
-            annotations: {},
-            managedResources: {
-              hg38: { "microarray-targets": "installed" },
-              hg19: { "microarray-targets": "installed" },
-              shared: { aadr: aadrState },
-            },
-            vepCache: { versions: [] },
-          },
-          listing: { genomes: [] },
-          removalAllowed: false,
-          downloadsAvailable: true,
-        },
-      })
+      route.fulfill({ json: microarrayReferenceInventory(aadrState) })
     );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
     await page.route("**/v1/ops/microarray", (route) =>
@@ -795,3 +797,121 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
   assert.equal(await link.getAttribute("href"), `/next/jobs/${attempts[0].id.slice(0, 8)}`);
   assert.deepEqual(attempts, [attempts[0], attempts[0]]);
 });
+
+test(
+  "#2238: removing AADR 2M after an uncertain export blocks Resend export with the readiness prompt until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    const jobList = [];
+    const attempts = [];
+    const estimates = [];
+
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({ json: microarrayReferenceInventory(aadrState) })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops/microarray", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, diagnostics: [] } });
+    });
+
+    await page.goto(`${url}/next/dna-test`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    const sourceInput = page.getByRole("textbox", { name: "Made from" });
+    await sourceInput.fill("/data/aadr-uncertain.vcf.gz");
+    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+
+    const makeFiles = page.getByRole("button", { name: "Make the files" });
+    await makeFiles.and(page.locator(":enabled")).click();
+    const findJob = page.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.formats, "23andme_v5,aadr_2m");
+
+    // Remove AADR 2M, then look up the uncertain job and receive unknown_job.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-delete-2238",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await page.getByText(/AADR 2M is unavailable until/).waitFor();
+    await findJob.click();
+
+    const resend = page.getByRole("button", { name: "Resend export" });
+    await resend.waitFor();
+    const formatsError = page.locator("#dna-test-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(await findJob.isVisible(), true);
+    assert.equal(await findJob.isDisabled(), false);
+    assert.equal(await page.getByRole("button", { name: "Install AADR 2M SNP panel…" }).isDisabled(), false);
+    assert.equal(await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).isDisabled(), true);
+    assert.equal(await sourceInput.inputValue(), "/data/aadr-uncertain.vcf.gz");
+    assert.equal(attempts.length, 1);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the readiness error and allows resending the same job ID and settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).waitFor();
+
+    // Even if AADR 2M is removed silently right before clicking Resend export, the click-time check blocks it.
+    aadrState = "missing";
+    await resend.click();
+    await formatsError.waitFor();
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+
+    // Restore AADR 2M and resend the saved request with the original job ID and settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2238-b",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:03:00Z",
+      finished: "2026-01-01T00:03:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).click();
+    const link = page.getByRole("link", { name: "View job" });
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), `/next/jobs/${attempts[0].id.slice(0, 8)}`);
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  }
+);

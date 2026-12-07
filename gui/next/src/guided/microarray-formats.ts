@@ -494,6 +494,15 @@ export function unavailableFormats(selected: readonly string[], opts: { aadr2mIn
   return selected.map((id) => id.trim()).filter((id) => Boolean(id) && !isFormatEnabled(id, opts));
 }
 
+export function microarrayResourceError(formats: unknown, opts: { aadr2mInstalled: boolean }): string | undefined {
+  const list = Array.isArray(formats)
+    ? formats.filter((item): item is string => typeof item === "string")
+    : typeof formats === "string"
+      ? formats.split(",")
+      : [];
+  return unavailableFormats(list, opts).length ? message("next.data.dna-test.aadr-2m-needs-panel") : undefined;
+}
+
 export function hasAadrFormat(selected: readonly string[]): boolean {
   return selected.some((id) => {
     const norm = normalizeFormatKey(id);

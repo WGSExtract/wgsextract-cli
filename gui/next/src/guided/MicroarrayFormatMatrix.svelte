@@ -150,7 +150,7 @@
                       type="button"
                       class="ui-button"
                       data-size="small"
-                      disabled={disabled || activeResources.reviewing}
+                      disabled={activeResources.reviewing}
                       onclick={() => void activeResources.reviewAadr()}
                     >
                       {message("next.ui.guided.dnaTest.install-aadr-2m")}

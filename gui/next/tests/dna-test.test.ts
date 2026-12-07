@@ -12,6 +12,7 @@ import {
   filterEnabledFormats,
   microarrayFormatSpecs,
   microarrayOutputPreview,
+  microarrayResourceError,
   presetSelection,
   recommendedMicroarrayFormats,
   referenceResourceRevision,
@@ -286,4 +287,12 @@ test("DNA-test export refuses empty selections, invalid filters and remote sourc
 test("DNA-test export accepts the backend's BGZF VCF extension", () => {
   assert.equal(dnaRequest({ ...options, input: "/samples/input.vcf.bgz" })?.sample, "S2");
   assert.equal(dnaRequest({ ...options, input: "/samples/input.vcf.gbz" }), undefined);
+});
+
+test("#2238: microarrayResourceError validates saved format strings and arrays against AADR 2M availability", () => {
+  assert.match(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: false }) ?? "", /AADR 2M/);
+  assert.match(microarrayResourceError(["23andme_v5", "AADR-2M"], { aadr2mInstalled: false }) ?? "", /AADR 2M/);
+  assert.equal(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true }), undefined);
+  assert.equal(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: false }), undefined);
+  assert.equal(microarrayResourceError(undefined, { aadr2mInstalled: false }), undefined);
 });

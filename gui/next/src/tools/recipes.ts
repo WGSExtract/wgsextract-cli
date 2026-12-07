@@ -1,8 +1,8 @@
 import {
   aadrSampleIdError,
   hasAadrFormat,
+  microarrayResourceError,
   recommendedMicroarrayFormats,
-  unavailableFormats,
 } from "../guided/microarray-formats.ts";
 import { recipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
@@ -182,12 +182,8 @@ function checklistFieldError(
   if ((field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) && !list.values.length) {
     return "Choose at least one.";
   }
-  if (
-    op === "microarray" &&
-    field.name === "formats" &&
-    unavailableFormats(list.values, { aadr2mInstalled: options?.aadr2mInstalled === true }).length
-  ) {
-    return message("next.data.dna-test.aadr-2m-needs-panel");
+  if (op === "microarray" && field.name === "formats") {
+    return microarrayResourceError(list.values, { aadr2mInstalled: options?.aadr2mInstalled === true });
   }
   return undefined;
 }
