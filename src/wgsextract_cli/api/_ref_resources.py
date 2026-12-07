@@ -30,6 +30,15 @@ def _delete_param(what: str) -> Any:
     )
 
 
+def _delete_files_param(what: str) -> Any:
+    return param(
+        False,
+        help=f"Delete {what}.",
+        action="store_true",
+        deletes=True,
+    )
+
+
 @dataclass(frozen=True, kw_only=True)
 class _Resource(_InLibrary, Params):
     """Annotation data downloaded into the library's ``ref`` folder."""
@@ -76,11 +85,11 @@ class RefGtexParams(_InLibrary, Params):
 
 @dataclass(frozen=True, kw_only=True)
 class RefClinvarParams(_Resource):
-    """Download the official ClinVar VCF for hg19 and hg38, or delete them."""
+    """Download or delete official ClinVar hg19/hg38 VCFs."""
 
     COMMAND = "ref clinvar"
 
-    delete: bool = _delete_param("ClinVar VCF files")
+    delete: bool = _delete_files_param("ClinVar VCFs")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -100,54 +109,50 @@ class RefDbsnpParams(_Resource):
 
 @dataclass(frozen=True, kw_only=True)
 class RefRevelParams(_Resource):
-    """Download REVEL pathogenicity scores for hg19 and hg38, or delete them."""
+    """Download or delete REVEL hg19/hg38 pathogenicity scores."""
 
     COMMAND = "ref revel"
 
-    delete: bool = _delete_param("REVEL score files")
+    delete: bool = _delete_files_param("REVEL scores")
 
 
 @dataclass(frozen=True, kw_only=True)
 class RefPhylopParams(_Resource):
-    """Download UCSC's PhyloP 100-way conservation scores (~10 GB bigWig), or
-    delete them."""
+    """Download or delete UCSC PhyloP 100-way scores (~10 GB bigWig)."""
 
     COMMAND = "ref phylop"
 
-    build: str = _build_param("Genome build to download or delete (default: hg38).")
-    delete: bool = _delete_param("PhyloP score files")
+    build: str = _build_param("Build to download/delete (default: hg38).")
+    delete: bool = _delete_files_param("PhyloP files")
 
 
 @dataclass(frozen=True, kw_only=True)
 class RefGnomadParams(_Resource):
-    """Check or download the gnomAD 2.1.1 exome sites VCFs or the gnomAD 4.1
-    frequency table with ancestry-group maximum FAF95 and homozygote counts,
-    or delete them."""
+    """Check, download or delete gnomAD 2.1.1 exome VCFs or 4.1 frequency
+    table (max group FAF95, homozygote counts)."""
 
     COMMAND = "ref gnomad"
 
     release: str = param(
         "2.1.1",
         help=(
-            "2.1.1: exome sites VCFs for hg19 and hg38 (hg38 lifted over). "
-            "4.1: native hg38 exomes+genomes, with allele frequency, maximum "
-            "ancestry-group frequency, maximum ancestry-group FAF95 and homozygote counts; "
-            "--threads sets parallel streams."
+            "2.1.1 (hg19/hg38 lifted exome VCFs) or 4.1 (hg38 exomes+genomes). "
+            "With 4.1: AF, max ancestry-group AF/FAF95, homozygote counts; "
+            "--threads sets streams."
         ),
         choices=GNOMAD_RELEASES,
     )
     threads: int | None = threads_param()
     download: bool = param(
         False,
-        help="Allow fetching the public sites VCFs for the selected release "
-        "(4.1 streams ~900 GB, hours, to build or upgrade the table for FAF95).",
+        help="Fetch public sites VCFs (4.1 streams ~900 GB, hours, to build/upgrade FAF95).",
         action="store_true",
         writes=True,
         exclusive="gnomad-mode",
     )
     delete: bool = param(
         False,
-        help="Delete the installed gnomAD frequency files for the selected release",
+        help="Delete files for the selected release.",
         action="store_true",
         deletes=True,
         exclusive="gnomad-mode",
@@ -206,21 +211,21 @@ class RefPharmgkbParams(_Resource):
 
 @dataclass(frozen=True, kw_only=True)
 class RefCaddParams(_Resource):
-    """Download CADD v1.7 deleteriousness scores (~85 GB per build), or delete them."""
+    """Download or delete CADD v1.7 scores (~85 GB/build)."""
 
     COMMAND = "ref cadd"
 
     build: str = _build_param(
-        "Genome build to download or delete (default: hg38). Each is about 85 GB."
+        "Build to download/delete (default: hg38). About 85 GB each."
     )
-    delete: bool = _delete_param("CADD score files")
+    delete: bool = _delete_files_param("CADD files")
 
 
 @dataclass(frozen=True, kw_only=True)
 class RefGerpParams(_Resource):
-    """Download GERP++ conservation scores as a bigWig, or delete them."""
+    """Download or delete GERP++ conservation bigWig."""
 
     COMMAND = "ref gerp"
 
-    build: str = _build_param("Genome build to download or delete (default: hg38).")
-    delete: bool = _delete_param("GERP++ score files")
+    build: str = _build_param("Build to download/delete (default: hg38).")
+    delete: bool = _delete_files_param("GERP++ files")

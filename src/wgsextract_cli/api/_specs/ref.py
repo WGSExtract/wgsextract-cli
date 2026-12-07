@@ -261,10 +261,9 @@ class RefGeneMapParams(_InLibrary, Params):
 
 @dataclass(frozen=True, kw_only=True)
 class RefBootstrapParams(_InLibrary, Params):
-    """Download the reference library bootstrap (liftover chains, chip
-    templates, N counts and other support files). The AADR 2M SNP panel is a
-    separate download (``ref aadr --install``). Saves the library's path as config.toml's ``reference_library`` when that
-    is unset (local CLI runs only; server jobs never edit config.toml)."""
+    """Download reference bootstrap (liftover chains, chip templates, N counts,
+    support files); AADR 2M panel is separate (``ref aadr --install``). Sets
+    config.toml ``reference_library`` if unset (CLI only, not server)."""
 
     COMMAND = "ref bootstrap"
 

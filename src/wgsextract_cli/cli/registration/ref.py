@@ -430,10 +430,10 @@ def _install_or_delete(func: Handler) -> Handler:
 
 
 _RESOURCE_HELP = {
-    "clinvar": "Download official ClinVar VCF for hg19 and hg38.",
+    "clinvar": "Download official ClinVar hg19/hg38 VCFs.",
     "dbsnp": "Download NCBI dbSNP b151 common human rsIDs (~37M SNPs, VCF + offline rsID search index) for hg38 and hg19, or delete them.",
-    "revel": "Download REVEL pathogenicity scores for hg19 and hg38.",
-    "phylop": "Download UCSC's PhyloP 100-way conservation scores (~10 GB bigWig).",
+    "revel": "Download REVEL hg19/hg38 pathogenicity scores.",
+    "phylop": "Download UCSC PhyloP 100-way bigWig (~10 GB).",
     "gnomad": "Download gnomAD population allele frequencies.",
     "spliceai": "Download SpliceAI scores for hg38 (Ensembl, MANE SNVs); index a manual hg19 download.",
     "alphamissense": "Download AlphaMissense scores for hg19 and hg38.",
@@ -533,12 +533,12 @@ def register(
         "status",
         RefStatusParams,
         cmd_ref_status,
-        "Report reference library asset status.",
+        "Report reference library status.",
     )
     status.add_argument(
         "--values",
         action="store_true",
-        help="Print compact values JSON for the GUI.",
+        help="Compact values JSON for the GUI.",
     )
     add(
         "recheck",
@@ -590,7 +590,7 @@ def register(
         "bootstrap",
         RefBootstrapParams,
         cmd_bootstrap,
-        "Download and initialize the reference library bootstrap (liftover chains, chip templates, etc.).",
+        "Download and initialize the reference library bootstrap.",
     )
     add(
         "acmg-data",

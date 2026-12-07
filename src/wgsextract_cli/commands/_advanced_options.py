@@ -29,6 +29,12 @@ _ALIGNERS = (
 _VEP = ("--vep-cache-version", "--vcf-type", "--add-chr", "--vep-args")
 
 ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
+    # Removing a downloaded resource is rare; keep it out of default help.
+    **{
+        f"ref {name}": ("--delete",)
+        for name in ("cadd", "clinvar", "gerp", "gnomad", "phylop", "revel")
+    },
+    "ref status": ("--resource-release",),
     "microarray": (
         "--indel-manifest",
         "--strand-ambiguous",
