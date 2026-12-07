@@ -71,7 +71,7 @@ sample name.
 | --- | --- | --- |
 | Sample overview | workspace facts (sex, platform, build, coverage, depth by target, read length, each with its method and confidence); `info --detailed` (QC metrics, plus sex, coverage and read length with confidence "not recorded" when the folder has no workspace) | none: facts and QC tables |
 | Lineage | `lineage y-haplogroup`, `lineage mt-haplogroup` | the Y and mtDNA haplogroups, with tree/frequency links (YFull, HRAS, FTDNA). Y-DNA is not asked for when the recorded sex is Female. |
-| Ancestral Roots (an admixture calculator) | `qc ancestry` | the K=7 and K=12 reference proportions with their 95% intervals and the reference populations that carry each component most, worded as reference proportions, not ethnicities ([ancestry.md](ancestry.md)) |
+| Ancestral Roots (an admixture calculator) | `qc ancestry` | the K=7 and K=12 reference mixture shares with their 95% intervals and the reference populations that carry each component most, worded as reference mixture shares, not ethnicities ([ancestry.md](ancestry.md)) |
 | Pharmacogenomics | `vcf pharmcat`, `typing cyp2d6` (Cyrius), `typing hla` (T1K) | one per PharmCAT gene (diplotype and phenotype); the CYP2D6 diplotype; the HLA-A and HLA-B alleles |
 | Medication review (only with `--pgx-context`) | the pharmacogenomics runs above, the CPIC database | for each listed medication, CPIC's guidance or why none is given; each gene's genetic and medication-adjusted phenotype. See [below](#medication-review-cpic-not-a-prescription) |
 | Carrier screening by copy number | `typing smn` (SMNCopyNumberCaller) | SMA carrier status from the SMN1 copy number, with SMN2 and g.27134T>G; two SMN1 copies carry the silent (2+0) carrier caveat |

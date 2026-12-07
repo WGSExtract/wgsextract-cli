@@ -351,12 +351,12 @@ test(
     const common = page.getByRole("region", { name: "Common tasks", exact: true });
     await common.waitFor();
     for (const label of [
-      "DNA-test files",
+      "Microarray files",
       "Generate dFASTA",
       "YFull upload",
       "Y haplogroup",
       "mtDNA haplogroup",
-      "Ancestral Roots (Admixture)",
+      "Ancestral Roots (an Admixture calculator)",
     ]) {
       await common.getByRole("link", { name: label }).waitFor();
     }
@@ -373,7 +373,7 @@ test(
     const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
     const searchBox = searchDialog.getByRole("searchbox");
     await searchBox.fill("Generate Microarray files");
-    await searchDialog.getByRole("link", { name: /DNA-test files/ }).waitFor();
+    await searchDialog.getByRole("link", { name: /Microarray files/ }).waitFor();
     await searchBox.fill("Pet FastQ");
     await searchDialog.getByRole("link", { name: /Dog or cat genome/ }).waitFor();
     await searchBox.fill("Reference Genomes");

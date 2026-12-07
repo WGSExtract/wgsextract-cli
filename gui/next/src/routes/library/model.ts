@@ -1,6 +1,7 @@
 import type { Job } from "../../jobs/api.ts";
 import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
+import { message } from "../../locale.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
 import { fileLinkSlug, jobLinkSlug, personLinkSlug, routeHref } from "../../router.ts";
 import { text } from "../../strings.ts";
@@ -59,9 +60,13 @@ export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
 
 export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
+export const isGeneratedSubfolder = (file: GenomeFile) => Boolean(relativeFolder(file.folder));
+export const isGeneratedFile = (file: GenomeFile) =>
+  file.origin === "generated" || (file.origin === undefined && isGeneratedSubfolder(file));
 export const fileUnverified = (file: GenomeFile) =>
-  (isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
-  Boolean(file.readiness?.variant_check_pending);
+  !isGeneratedFile(file) &&
+  ((isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
+    Boolean(file.readiness?.variant_check_pending));
 
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, ({ tag, location, path, selection }) => {
@@ -95,23 +100,19 @@ export function needsReferenceDownload(file: GenomeFile) {
   return status === "missing" || status === "incomplete";
 }
 
-function issueFor(file: GenomeFile, ignoreReference: boolean) {
+export function fileIssue(file: GenomeFile) {
   if (file.compressed_copy_id) return;
+  if (isGeneratedFile(file)) return;
+  if (file.readiness?.fastq_uncompressed) return message("next.files.fastqUncompressed");
   if (file.readiness?.possible_source_names?.length) return text.readySourceFiles;
   if (file.readiness?.variant_problem) return text.variantCannotUse;
-  const index = file.readiness?.index === "missing";
-  const reference = ignoreReference ? undefined : referenceIssue(file);
+  const index = file.readiness?.index;
   if (file.readiness?.coordinate_sorted === false) return text.needsSorting;
-  if (index && reference) return text.needsIndexReference;
-  if (index) return text.needsIndex;
-  if (reference) return text.needsReference;
+  if (index === "stale") return message("next.files.staleIndex");
+  if (index === "missing") return text.needsIndex;
   if (file.readiness?.index_blocker) return text.needsFix;
   if (file.readiness?.quick_compress) return text.needsCompressedCopy;
   if (file.status === "needs_fix") return text.needsFix;
-}
-
-export function fileIssue(file: GenomeFile) {
-  return issueFor(file, false);
 }
 
 export function copyIds(files: GenomeFile[]) {
@@ -144,6 +145,7 @@ export function canMakeDfasta(file: GenomeFile) {
     file.status === "ready" &&
     !file.compressed_copy_id &&
     !fileIssue(file) &&
+    !referenceIssue(file) &&
     compatibleFile(file, "raw/to-fasta", "input")
   );
 }
@@ -152,7 +154,8 @@ export function canMakeYfull(file: GenomeFile) {
   return (
     file.status === "ready" &&
     !file.compressed_copy_id &&
-    !issueFor(file, file.tag === "BAM") &&
+    !fileIssue(file) &&
+    (file.tag === "BAM" || !referenceIssue(file)) &&
     compatibleFile(file, "extract/y-mt-extract", "input")
   );
 }

@@ -42,7 +42,54 @@ export interface LibrarySuggestion {
   incomplete: boolean;
 }
 
-export type LibraryAction = { kind: "person"; person: Person } | { kind: "file"; file: GenomeFile; listed: boolean };
+export type ScanLayoutMode = "auto" | "single-tester" | "multi-tester" | "subfolders-per-tester";
+export type ScanOriginMode = "auto" | "top-lab-subfolders-generated" | "mixed";
+
+export interface ScanFile {
+  path: string;
+  name: string;
+  role: string;
+  origin: "lab" | "generated";
+  size: number;
+  folder: string;
+  include: boolean;
+}
+
+export interface ScanProposal {
+  key: string;
+  kind: "genome" | "microarray";
+  name: string;
+  sample_id: string;
+  folder: string;
+  include: boolean;
+  lab_count: number;
+  generated_count: number;
+  existing?: string;
+  existing_person_id?: string;
+  merge_into_person_id?: string;
+  files: ScanFile[];
+}
+
+export interface ScanPlan {
+  schema: string;
+  scanned: string[];
+  layout: ScanLayoutMode;
+  origin_mode: ScanOriginMode;
+  entries: ScanProposal[];
+  singlets: ScanProposal[];
+}
+
+export interface ImportItem {
+  id: string;
+  name: string;
+  created: boolean;
+  added: string[];
+}
+
+export type LibraryAction =
+  | { kind: "person"; person: Person }
+  | { kind: "file"; file: GenomeFile; listed: boolean }
+  | { kind: "move"; file: GenomeFile; currentPersonId?: string };
 
 export class LibraryError extends Error {
   constructor(
@@ -110,6 +157,33 @@ export function changeVisibility(id: string, listed: boolean, version: string, s
     listed,
     version,
   });
+}
+
+export function setFileOrigin(id: string, origin: "lab" | "generated", version: string, signal: AbortSignal) {
+  return request<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/origin`, signal, {
+    origin,
+    version,
+  });
+}
+
+export function moveFilePerson(
+  id: string,
+  destination: { person_id: string } | { name: string },
+  version: string,
+  signal: AbortSignal
+) {
+  return request<{ version: string; person_id: string }>(`/v1/library/files/${encodeURIComponent(id)}/person`, signal, {
+    ...destination,
+    version,
+  });
+}
+
+export function scanFolder(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode, signal: AbortSignal) {
+  return request<ScanPlan>("/v1/library/scan", signal, { path, layout, origin_mode: originMode });
+}
+
+export function importFolderPlan(plan: ScanPlan, version: string, signal: AbortSignal) {
+  return request<{ version: string; imported: ImportItem[] }>("/v1/library/import", signal, { plan, version });
 }
 
 export function suggest({ root, path }: Location, id: string, signal: AbortSignal) {

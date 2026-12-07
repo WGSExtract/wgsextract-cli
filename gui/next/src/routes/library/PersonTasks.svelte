@@ -97,7 +97,7 @@
       {@render item(
         dnaTestHref(person),
         exports ? "Make another export" : text.dnaTest,
-        transition ? "Use a currently available file" : "Make formats for DNA-testing services",
+        transition ? "Use a currently available file" : "Make microarray formats for genotyping services",
         "microarray"
       )}
     {/if}
@@ -206,7 +206,7 @@
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
       {#if !callsOnly && !exports}{@render afterFix(
           text.makeDna,
-          "Make formats for DNA-testing services",
+          "Make microarray formats for genotyping services",
           "microarray"
         )}{/if}
       {@render afterFix("Call variants", "Make a VCF of where the genome differs", "vcf")}

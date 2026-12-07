@@ -53,7 +53,7 @@ test(
     await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
     await page.reload();
     await page.goto(`${url}/next/dna-test/${slugFor(person.id)}`);
-    await page.getByRole("heading", { name: `DNA-test files for ${person.name}` }).waitFor();
+    await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
     const source = page.getByRole("region", { name: "Source file" });
     await source.getByText("Change source", { exact: true }).click();
@@ -69,7 +69,7 @@ test(
     const preview = page.getByRole("region", { name: "Output preview" });
     await preview.getByText(/23andMe · v5/).waitFor();
     await preview.getByText(/CombinedKit v5/).waitFor();
-    await preview.getByText("2 kit files", { exact: true }).waitFor();
+    await preview.getByText("2 microarray files", { exact: true }).waitFor();
     await preview.getByText("Saves locally. Find the files and next steps in Jobs.").waitFor();
     await preview.getByText(/Time: Unknown/).waitFor();
     await mkdir(output, { recursive: true });
@@ -94,7 +94,7 @@ test(
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
     await page.getByRole("banner").getByRole("link", { name: person.name, exact: true }).click();
     await page.getByRole("heading", { name: person.name, exact: true }).waitFor();
-    const exportLink = page.getByRole("main").getByRole("link", { name: /^(DNA-test files|Make another export)$/ });
+    const exportLink = page.getByRole("main").getByRole("link", { name: /^(Microarray files|Make another export)$/ });
     assert.equal(await exportLink.count(), 1, await page.locator("main").innerText());
     await exportLink.click();
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
@@ -154,7 +154,9 @@ test(
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
     const preview = page.getByRole("region", { name: "Output preview" });
-    await preview.getByText("30 kit files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    await preview
+      .getByText("30 microarray files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true })
+      .waitFor();
     await assertMainFits(page);
 
     // Select None clears everything and disables Make the files.
@@ -175,7 +177,7 @@ test(
     await page.getByRole("button", { name: "Select None" }).click();
     await t23v5.check();
     await aadr1240k.check();
-    await preview.getByText("1 kit file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    await preview.getByText("1 microarray file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     await preview.getByText("23andMe · v5 · AADR · 1240K", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
@@ -195,7 +197,7 @@ test(
     await page.getByRole("checkbox", { name: "MyHeritage · v3", exact: true }).check();
     await page.getByRole("checkbox", { name: "Nucleus Genomics · v1", exact: true }).check();
     await aadr1240k.check();
-    await preview.getByText("6 kit files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    await preview.getByText("6 microarray files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
 
     await page.getByText("More options", { exact: true }).click();
     const invalidSampleEstimates = [];

@@ -18,7 +18,7 @@
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import LibraryEmpty from "./LibraryEmpty.svelte";
-  import { fileIssue, needsReferenceDownload } from "./model.ts";
+  import { fileIssue } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
 
   let {
@@ -68,9 +68,6 @@
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
-  const downloadSize = $derived(
-    singleFix && needsReferenceDownload(singleFix) ? singleFix.readiness?.reference_download_bytes : undefined
-  );
   const history = useSavedResults(
     () =>
       people.flatMap(({ files }) =>
@@ -165,7 +162,7 @@
       {#if batch.cancelError}<p role="alert">{batch.cancelError}</p>{/if}
       {#if needsFix.length}
         <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
-          {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}
+          {text.reviewFix}
         </button>
         <button
           type="button"

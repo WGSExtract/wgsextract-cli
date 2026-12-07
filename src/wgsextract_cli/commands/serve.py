@@ -49,6 +49,20 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
     return roots
 
 
+def _configured_mygenomes_root() -> Path | None:
+    """The configured My Genomes folder when it is a valid local workspace root."""
+    value = mygenomes_library()
+    if not value:
+        return None
+    root = Path(os.path.expanduser(str(value)))
+    if is_network_path(str(root)):
+        return None
+    workspace = users_workspace()
+    if root.is_dir() or (workspace and _uncreated_workspace_root(root, workspace)):
+        return root
+    return None
+
+
 def _configured_roots() -> list[Path]:
     """Data folders that operations can use, but that clients can't browse."""
     configured_roots = {
@@ -182,8 +196,13 @@ def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.server.operations import PathGuard
 
     explicit_roots = _explicit_roots(args.allow)
+    mygenomes_root = _configured_mygenomes_root()
     roots = explicit_roots + _configured_roots()
-    guard = PathGuard(roots, allow_destructive=args.allow_destructive)
+    guard = PathGuard(
+        roots,
+        allow_destructive=args.allow_destructive,
+        catalog_root=mygenomes_root,
+    )
     if not guard.roots:
         logging.warning(
             "No folders are allowed, so requests can't name any file. Pass "
@@ -216,6 +235,7 @@ def _run(args: argparse.Namespace) -> None:
         default_outdir=settings.get("output_directory"),
         # As given: a worker allows a symlinked root as written, as here.
         allowed=roots,
+        catalog_root=mygenomes_root,
         network=network_mode(),
         allow_large_download=current().allow_large_download,
         ephemeral=bool(transport),
@@ -243,6 +263,7 @@ def _run(args: argparse.Namespace) -> None:
                 discovery,
                 ready_json=args.ready_json,
                 browse_guard=PathGuard(explicit_roots),
+                mygenomes_root=mygenomes_root,
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
                 public_url=args.public_url
@@ -337,6 +358,7 @@ def _serve_http(
     *,
     ready_json: bool,
     browse_guard: PathGuard,
+    mygenomes_root: Path | None = None,
     listen: str = "127.0.0.1",
     explicit_port: bool = False,
     public_url: str | None = None,
@@ -369,6 +391,7 @@ def _serve_http(
             manager,
             guard,
             browse_guard=browse_guard,
+            mygenomes_root=mygenomes_root,
             listen=listener.address,
             allowed_hosts=exact_headers(options.allowed_hosts, origins=False),
             allowed_origins=exact_headers(options.allowed_origins, origins=True),

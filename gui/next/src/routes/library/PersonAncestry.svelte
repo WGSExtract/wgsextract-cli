@@ -124,7 +124,7 @@
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
     {#if proportionsHref}<a class="ui-button" data-size="small" href={proportionsHref}>
-        {savedOnly ? "View result" : rows.length ? "Intervals and regions" : "Estimate proportions"}
+        {savedOnly ? "View result" : rows.length ? "Intervals and regions" : message("next.files.estimateProportions")}
       </a>{/if}
   </div>
   <div class="sheet empty">

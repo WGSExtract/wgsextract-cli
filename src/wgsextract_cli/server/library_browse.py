@@ -154,7 +154,16 @@ def canonical_library_scope(guard: PathGuard) -> PathGuard:
                     roots.append(root)
         except (OSError, RequestError):
             roots.append(root)
-    return PathGuard(roots) if tuple(roots) != guard.roots else guard
+    return (
+        PathGuard(
+            roots,
+            allow_destructive=guard.allow_destructive,
+            allow_reference_removal=guard.allow_reference_removal,
+            catalog_root=guard.catalog_root,
+        )
+        if tuple(roots) != guard.roots
+        else guard
+    )
 
 
 def _entry_info(directory: int | Path, name: str) -> os.stat_result:

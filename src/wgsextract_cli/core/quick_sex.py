@@ -49,7 +49,13 @@ _REFERENCED_CRAM_TIME_LIMIT = 30.0
 _VARIANTS_PER_WINDOW = 128
 _ALIGNMENT_METHOD = "chrX/chrY depth"
 _VARIANT_METHOD = "non-PAR chrX/chrY genotypes"
-_KIT_METHOD = "DNA-test kit sex-chromosome markers"
+_KIT_METHOD = "microarray sex-chromosome markers"
+_LEGACY_METHODS = {
+    "DNA-test kit sex-chromosome markers": _KIT_METHOD,
+    "insufficient DNA-test kit sex-chromosome markers": (
+        "insufficient microarray sex-chromosome markers"
+    ),
+}
 _BASES = frozenset("ACGT")
 _GVCF_ALTS = {"<NON_REF>", "<*>"}
 _REFERENCE_ALTS = _GVCF_ALTS | {"."}
@@ -72,10 +78,12 @@ class SexEvidence:
             if fact.confidence == "medium"
             else "low"
         )
+        method = fact.method or (
+            "declared" if fact.source == "override" else "recorded evidence"
+        )
         return cls(
             str(fact.value),
-            fact.method
-            or ("declared" if fact.source == "override" else "recorded evidence"),
+            _LEGACY_METHODS.get(method, method),
             confidence,
             fact.source == "override",
         )
@@ -338,9 +346,7 @@ def detect_sex(
             sex = quick_raw_sex(path)
             if sex:
                 return SexEvidence(sex.split()[0], _KIT_METHOD, "medium")
-            return SexEvidence(
-                method="insufficient DNA-test kit sex-chromosome markers"
-            )
+            return SexEvidence(method="insufficient microarray sex-chromosome markers")
         kind = path.suffix.lower()[1:]
         if is_vcf_path(path):
             kind = "bcf" if kind == "bcf" else "vcf"

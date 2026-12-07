@@ -4,6 +4,13 @@ import type { Job } from "../src/jobs/api.ts";
 import { activeWork } from "../src/jobs/rail.ts";
 import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
 import {
+  fileIssue,
+  fileUnverified,
+  isGeneratedFile,
+  isGeneratedSubfolder,
+  referenceIssue,
+} from "../src/routes/library/model.ts";
+import {
   fileIsRunning,
   filterLibraryFileGroups,
   filterLibraryFiles,
@@ -13,6 +20,7 @@ import {
   summarizeFileTypes,
   summarizePerson,
 } from "../src/routes/library/person-summary.ts";
+import { repairPlan } from "../src/routes/library/repair-plan.ts";
 
 function makeFile(overrides: Partial<GenomeFile> & { id: string; name: string; tag: string }): GenomeFile {
   return {
@@ -524,4 +532,81 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
     ),
     []
   );
+});
+
+test("generated subfolder files and missing references are not flagged as fix errors", () => {
+  const generatedSubfolder = makeFile({
+    id: "sub-bam",
+    name: "unmapped.bam",
+    tag: "BAM",
+    folder: "WGSEv6",
+    status: "needs_fix",
+    readiness: { coordinate_sorted: false, index: "missing" },
+  });
+  assert.equal(isGeneratedSubfolder(generatedSubfolder), true);
+  assert.equal(fileIssue(generatedSubfolder), undefined);
+  assert.equal(fileUnverified(generatedSubfolder), false);
+
+  const missingRefTopLevel = makeFile({
+    id: "top-cram",
+    name: "lab_original.cram",
+    tag: "CRAM",
+    build: "GRCh38",
+    ref: "hg38",
+    readiness: {
+      coordinate_sorted: true,
+      index: "present",
+      catalog_reference: "missing",
+    },
+  });
+  assert.equal(isGeneratedSubfolder(missingRefTopLevel), false);
+  assert.equal(fileIssue(missingRefTopLevel), undefined);
+  assert.ok(referenceIssue(missingRefTopLevel));
+
+  const plan = repairPlan(
+    [{ id: "p1", name: "Tester", files: [generatedSubfolder, missingRefTopLevel] }],
+    [],
+    () => undefined
+  );
+  assert.equal(plan.items.length, 0);
+});
+
+test("explicit origin governs validation and stale indexes or uncompressed lab FASTQs are flagged", () => {
+  const generatedTopLevel = makeFile({
+    id: "gen-top",
+    name: "sample_1%_unsorted.bam",
+    tag: "BAM",
+    origin: "generated",
+    status: "needs_fix",
+    readiness: { coordinate_sorted: false, index: "missing" },
+  });
+  assert.equal(isGeneratedFile(generatedTopLevel), true);
+  assert.equal(fileIssue(generatedTopLevel), undefined);
+
+  const staleIndexOriginal = makeFile({
+    id: "lab-stale",
+    name: "lab.bam",
+    tag: "BAM",
+    origin: "lab",
+    location: "/lab/lab.bam",
+    readiness: { coordinate_sorted: true, index: "stale" },
+  });
+  assert.equal(isGeneratedFile(staleIndexOriginal), false);
+  assert.equal(fileIssue(staleIndexOriginal), "Index is older than file");
+  const stalePlan = repairPlan([{ id: "p1", name: "Tester", files: [staleIndexOriginal] }], [], () => undefined);
+  assert.equal(stalePlan.items.length, 1);
+  assert.equal(stalePlan.items[0].eligibility.kind, "eligible");
+  if (stalePlan.items[0].eligibility.kind === "eligible") {
+    assert.equal(stalePlan.items[0].eligibility.op, "bam/index");
+  }
+
+  const plainFastqOriginal = makeFile({
+    id: "lab-fq",
+    name: "reads_R1.fastq",
+    tag: "FASTQ",
+    origin: "lab",
+    status: "needs_fix",
+    readiness: { fastq_uncompressed: true },
+  });
+  assert.equal(fileIssue(plainFastqOriginal), "FASTQ is not gzipped");
 });

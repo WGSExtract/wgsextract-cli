@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.mygenomes.catalog import KINDS, SINGLETS_FOLDER
-from wgsextract_cli.core.mygenomes.files import ROLES
+from wgsextract_cli.core.mygenomes.files import LAYOUT_MODES, ORIGIN_MODES, ROLES
 from wgsextract_cli.core.sample_workspace import SEXES
 from wgsextract_cli.core.utils import UsageError
 
@@ -90,6 +90,18 @@ class MyGenomesScanParams(_LibraryParams):
         path="file_or_directory",
         positional=True,
     )
+    layout: str = param(
+        "auto",
+        help="How testers are organized in the scanned folder: auto, single-tester, "
+        "multi-tester, or subfolders-per-tester.",
+        choices=LAYOUT_MODES,
+    )
+    origin_mode: str = param(
+        "auto",
+        help="How original lab files vs generated outputs are distinguished: auto, "
+        "top-lab-subfolders-generated, or mixed.",
+        choices=ORIGIN_MODES,
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -152,6 +164,18 @@ class MyGenomesAddParams(_LibraryWriteParams):
         "them. May be repeated.",
         action="extend",
         metavar="KEY",
+    )
+    layout: str = param(
+        "auto",
+        help="How testers are organized when scanning folders: auto, single-tester, "
+        "multi-tester, or subfolders-per-tester.",
+        choices=LAYOUT_MODES,
+    )
+    origin_mode: str = param(
+        "auto",
+        help="How original lab files vs generated outputs are distinguished when "
+        "scanning folders: auto, top-lab-subfolders-generated, or mixed.",
+        choices=ORIGIN_MODES,
     )
 
     def __post_init__(self) -> None:

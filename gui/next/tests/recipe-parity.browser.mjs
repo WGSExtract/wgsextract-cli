@@ -183,7 +183,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await page.getByText("More options", { exact: true }).click();
   const sampleField = page.locator("#tool-field-aadr_sample_id");
   const checkButton = page.getByRole("button", { name: /^(Check inputs|Recheck)$/ });
-  const start = page.getByRole("button", { name: "Make DNA-test files" });
+  const start = page.getByRole("button", { name: "Make microarray files" });
   await sampleField.fill("research 01");
   await checkButton.click();
   await page
