@@ -20,8 +20,8 @@ from wgsextract_cli.core.mygenomes.catalog import (
     path_key,
 )
 from wgsextract_cli.core.mygenomes.files import Origin, generated_origin
+from wgsextract_cli.core.mygenomes.library import LibraryOrigins, entry_files
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
-from wgsextract_cli.core.mygenomes.library import entry_files
 from wgsextract_cli.core.mygenomes.plan import (
     add_files,
     catalog_file,
@@ -126,26 +126,6 @@ def _catalogued_origin(entries: Iterable[Entry], path: Path) -> str | None:
     return found
 
 
-def _implicit_origin(entries: Iterable[Entry], path: Path) -> Origin:
-    """The origin ``effective_origin`` gives an uncatalogued file from ``entries``.
-
-    A file an entry excludes stays lab, and a file in an older ``--genome``
-    folder is lab unless that entry was made here or the file sits in a WGS
-    Extract output folder. Being inside the My Genomes library alone never
-    makes a file generated.
-    """
-    known = list(entries)
-    absolute = path.absolute()
-    if any(other.is_excluded(absolute) for other in known):
-        return "lab"
-    enclosing = [other for other in known if absolute.is_relative_to(other.folder)]
-    if enclosing:
-        nearest = max(enclosing, key=lambda other: len(other.folder.parts))
-        if nearest.created:
-            return "generated"
-    return "generated" if generated_origin(absolute) else "lab"
-
-
 def _registration_origin(
     entries: Iterable[Entry], path: Path, current: Origin | None
 ) -> Origin:
@@ -153,7 +133,8 @@ def _registration_origin(
 
     An explicit catalog record and the file's current effective origin both
     count, and ``lab`` from either wins. With neither, the effective rules of
-    the known entries decide (``_implicit_origin``).
+    the known entries decide (``LibraryOrigins``), then the file's own path;
+    being inside the My Genomes library alone never makes a file generated.
     """
     known = list(entries)
     catalogued = _catalogued_origin(known, path)
@@ -161,7 +142,9 @@ def _registration_origin(
         return "lab"
     if catalogued == "generated" or current == "generated":
         return "generated"
-    return _implicit_origin(known, path)
+    if (recorded := LibraryOrigins.of(known).origin(path)) is not None:
+        return recorded
+    return "generated" if generated_origin(path.absolute()) else "lab"
 
 
 def _release_from_other_entries(

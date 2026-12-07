@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -77,6 +77,52 @@ def entries(root: Path | None = None, *, include_removed: bool = False) -> list[
     if root.is_dir():
         visit(root, 1)
     return found
+
+
+@dataclass(frozen=True)
+class LibraryOrigins:
+    """The origin the library's entries give a file today, as the New UI
+    Library's effective origin does: a ``[[files]]`` record (``lab`` from any
+    catalog wins), an entry's exclusion (``lab``), or the nearest entry folder
+    holding it (``generated`` when the entry was made here or the file sits in
+    an output folder, else ``lab``). Being in the library alone decides
+    nothing."""
+
+    recorded: dict[str, Origin]
+    excluded: frozenset[str]
+    folders: tuple[tuple[Path, bool], ...]
+
+    @classmethod
+    def of(cls, known: Iterable[Entry]) -> LibraryOrigins:
+        recorded: dict[str, Origin] = {}
+        excluded: set[str] = set()
+        folders: list[tuple[Path, bool]] = []
+        for entry in known:
+            for f in entry.files:
+                key = path_key(f.path)
+                if recorded.get(key) != "lab":
+                    recorded[key] = f.origin
+            excluded.update(path_key(entry.folder / rel) for rel in entry.excluded)
+            folders.append((entry.folder.absolute(), bool(entry.created)))
+        return cls(recorded, frozenset(excluded), tuple(folders))
+
+    def origin(self, path: Path) -> Origin | None:
+        """``path``'s origin from the entries, or None when none covers it."""
+        key = path_key(path)
+        if key in self.recorded:
+            return self.recorded[key]
+        if key in self.excluded:
+            return "lab"
+        absolute = path.absolute()
+        enclosing = [
+            (folder, created)
+            for folder, created in self.folders
+            if absolute.is_relative_to(folder)
+        ]
+        if not enclosing:
+            return None
+        _, created = max(enclosing, key=lambda item: len(item[0].parts))
+        return "generated" if created or generated_origin(absolute) else "lab"
 
 
 @dataclass

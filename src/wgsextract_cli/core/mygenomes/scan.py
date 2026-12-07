@@ -38,6 +38,7 @@ from wgsextract_cli.core.mygenomes.files import (
     is_hidden,
     is_index,
 )
+from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.naming import aliases, id_tokens, stem, tester_name
 from wgsextract_cli.core.paths import is_cloud_offline
 
@@ -57,6 +58,9 @@ class Found:
     size: int
     catalogued_in: str = ""
     online_only: bool = False
+    # The origin the library's entries already give the file, which a scan
+    # proposes over its origin mode.
+    recorded: Origin | None = None
 
     @property
     def _samples(self) -> list[str]:
@@ -147,9 +151,23 @@ def _walk(paths: Iterable[Path], skip: Path) -> Iterator[Path]:
             yield from (here / name for name in sorted(filenames))
 
 
+def _proposed_origin(
+    path: Path,
+    recorded: Origin | None,
+    origin_mode: OriginMode,
+    tester_root: Path | None,
+) -> Origin:
+    """``recorded`` when the library already gives ``path`` an origin, else
+    what the origin mode says; being in the library alone decides nothing."""
+    if recorded is not None:
+        return recorded
+    generated = generated_origin(path, origin_mode=origin_mode, tester_root=tester_root)
+    return "generated" if generated else "lab"
+
+
 def _found(
     path: Path,
-    library: Path,
+    origins: LibraryOrigins,
     catalogued: dict[str, str],
     *,
     origin_mode: OriginMode = "auto",
@@ -163,23 +181,18 @@ def _found(
         return None
     online_only = is_cloud_offline(info)
     role, archive = classify(path)
-    origin: Origin = (
-        "generated"
-        if generated_origin(
-            path, library, origin_mode=origin_mode, tester_root=tester_root
-        )
-        else "lab"
-    )
+    recorded = origins.origin(path)
     return Found(
         path,
         role,
-        origin,
+        _proposed_origin(path, recorded, origin_mode, tester_root),
         archive,
         id_tokens(path.name),
         {} if online_only else file_facts(path, role, archive),
         info.st_size,
         catalogued.get(path_key(path), ""),
         online_only=online_only,
+        recorded=recorded,
     )
 
 
@@ -323,23 +336,16 @@ def _existing(
 
 
 def _retag_origin(
-    files: list[Found], library: Path, origin_mode: OriginMode, tester_root: Path
+    files: list[Found], origin_mode: OriginMode, tester_root: Path
 ) -> None:
     for f in files:
-        f.origin = (
-            "generated"
-            if generated_origin(
-                f.path, library, origin_mode=origin_mode, tester_root=tester_root
-            )
-            else "lab"
-        )
+        f.origin = _proposed_origin(f.path, f.recorded, origin_mode, tester_root)
 
 
 def _folder_proposal(
     group: list[Found],
     tester_root: Path,
     known: list[Entry],
-    library: Path,
     origin_mode: OriginMode,
     *,
     prefer_folder_name: bool = False,
@@ -348,7 +354,7 @@ def _folder_proposal(
     if not any(f.role in MAIN_ROLES for f in group):
         return None
     if retag:
-        _retag_origin(group, library, origin_mode, tester_root)
+        _retag_origin(group, origin_mode, tester_root)
     has_seq = any(_is_test(f) for f in group)
     kind = "genome" if has_seq else "microarray"
     sample_id = _sample_id(group) if has_seq else ""
@@ -395,7 +401,7 @@ def _auto_proposals(
         group = [sequencing[i] for i in members]
         folder = _common_folder(group)
         if library is not None and origin_mode == "top-lab-subfolders-generated":
-            _retag_origin(group, library, origin_mode, Path(folder))
+            _retag_origin(group, origin_mode, Path(folder))
         sample_id = _sample_id(group)
         proposals.append(
             Proposal(
@@ -411,7 +417,7 @@ def _auto_proposals(
         others = sorted({_tester(f)[0] for f in group} - {name, ""})
         folder = _common_folder(group)
         if library is not None and origin_mode == "top-lab-subfolders-generated":
-            _retag_origin(group, library, origin_mode, Path(folder))
+            _retag_origin(group, origin_mode, Path(folder))
         proposals.append(
             Proposal(
                 "microarray",
@@ -461,12 +467,13 @@ def scan(
     (a file stands for its folder, and only its own entry is proposed)."""
     library = library or library_root()
     catalogued = {path_key(f.path): e.id for e in known for f in e.files}
+    origins = LibraryOrigins.of(known)
     proposals: list[Proposal] = []
     if layout == "single-tester":
         files = [
             found
             for path in dict.fromkeys(_walk(paths, library))
-            if (found := _found(path, library, catalogued, origin_mode=origin_mode))
+            if (found := _found(path, origins, catalogued, origin_mode=origin_mode))
         ]
         if files:
             roots = [p for p in paths if p.is_dir()]
@@ -476,23 +483,12 @@ def scan(
                     owner = next(
                         (r for r in roots if f.path.is_relative_to(r)), tester_root
                     )
-                    f.origin = (
-                        "generated"
-                        if generated_origin(
-                            f.path,
-                            library,
-                            origin_mode=origin_mode,
-                            tester_root=owner,
-                        )
-                        else "lab"
-                    )
+                    f.origin = _proposed_origin(f.path, f.recorded, origin_mode, owner)
                 proposal = _folder_proposal(
-                    files, tester_root, known, library, origin_mode, retag=False
+                    files, tester_root, known, origin_mode, retag=False
                 )
             else:
-                proposal = _folder_proposal(
-                    files, tester_root, known, library, origin_mode
-                )
+                proposal = _folder_proposal(files, tester_root, known, origin_mode)
             if proposal is not None:
                 proposals.append(proposal)
     elif layout == "subfolders-per-tester":
@@ -503,7 +499,7 @@ def scan(
                     if p.is_file() and (
                         found := _found(
                             p,
-                            library,
+                            origins,
                             catalogued,
                             origin_mode=origin_mode,
                             tester_root=root.parent,
@@ -526,7 +522,7 @@ def scan(
                         if (
                             found := _found(
                                 p,
-                                library,
+                                origins,
                                 catalogued,
                                 origin_mode=origin_mode,
                                 tester_root=child,
@@ -538,7 +534,6 @@ def scan(
                             group,
                             child,
                             known,
-                            library,
                             origin_mode,
                             prefer_folder_name=True,
                         )
@@ -547,7 +542,7 @@ def scan(
                 elif child.is_file() and (
                     found := _found(
                         child,
-                        library,
+                        origins,
                         catalogued,
                         origin_mode=origin_mode,
                         tester_root=root,
@@ -569,7 +564,7 @@ def scan(
             if (
                 found := _found(
                     path,
-                    library,
+                    origins,
                     catalogued,
                     origin_mode=origin_mode,
                     tester_root=default_root,

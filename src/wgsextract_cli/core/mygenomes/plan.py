@@ -31,6 +31,8 @@ from wgsextract_cli.core.mygenomes.files import (
     generated_origin,
     is_index,
 )
+from wgsextract_cli.core.mygenomes.library import LibraryOrigins
+from wgsextract_cli.core.mygenomes.library import entries as library_entries
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
@@ -152,19 +154,26 @@ def choose_primary(target: Entry) -> None:
         target.set_primary("fastq_r2", r2)
 
 
-def _plan_files(item: dict[str, Any], library: Path) -> list[CatalogFile]:
+def _plan_files(
+    item: dict[str, Any], library: Path, origins: LibraryOrigins
+) -> list[CatalogFile]:
+    """The files a plan item adds. A file the plan gives no origin keeps the
+    one the library gives it today, else its own path decides; being in the
+    library alone never makes it generated."""
     files = []
     for listed in item.get("files", []):
         if not isinstance(listed, dict) or listed.get("include") is False:
             continue
         path = Path(str(listed.get("path", ""))).expanduser()
         if path.is_file():
+            origin = str(listed.get("origin", ""))
+            if origin not in ("lab", "generated"):
+                origin = origins.origin(path) or (
+                    "generated" if generated_origin(path) else "lab"
+                )
             files.append(
                 catalog_file(
-                    path,
-                    library,
-                    role=str(listed.get("role", "")),
-                    origin=str(listed.get("origin", "")),
+                    path, library, role=str(listed.get("role", "")), origin=origin
                 )
             )
     return files
@@ -176,12 +185,13 @@ def apply_plan(plan: dict[str, Any], library: Path) -> list[dict[str, Any]]:
     when given, else made as a new entry named ``name``."""
     if plan.get("schema") != PLAN_SCHEMA:
         raise UsageError(f"Not a My Genomes plan ({PLAN_SCHEMA}).")
+    origins = LibraryOrigins.of(library_entries(library, include_removed=True))
     done = []
     for section, kind in (("entries", "genome"), ("singlets", "microarray")):
         for item in plan.get(section, []):
             if not isinstance(item, dict) or item.get("include") is False:
                 continue
-            files = _plan_files(item, library)
+            files = _plan_files(item, library, origins)
             if not files:
                 continue
             into = str(item.get("merge_into") or item.get("existing") or "")
