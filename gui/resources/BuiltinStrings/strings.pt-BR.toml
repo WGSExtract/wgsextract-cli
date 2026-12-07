@@ -4509,6 +4509,7 @@
 "next.ui.guided.convertJob.read-move-job-log" = "Ler o registo de tarefas de movimento"  # i18n-source-hash:a630fbd3
 "next.ui.guided.convertJob.reading-job-status" = "A ler o estado da tarefa..."  # i18n-source-hash:e0329b7b
 "next.ui.guided.convertJob.reading-log" = "A ler o registo..."  # i18n-source-hash:81557df1
+"next.ui.guided.convertJob.this-job-isn-t-available-here" = "Esta tarefa não está disponível aqui."  # i18n-source-hash:8ac1a862
 "next.ui.guided.convertJob.try-again" = "Tentar novamente"  # i18n-source-hash:042c862e
 "next.ui.guided.convertRun.check-submission" = "Verificar a apresentação"  # i18n-source-hash:da001a23
 "next.ui.guided.convertRun.check-the-paths-and-settings-in" = "Verifique os caminhos e configurações em Mais opções."  # i18n-source-hash:836d07e3
@@ -4627,11 +4628,14 @@
 "next.ui.jobs.alternateOutput.choose-another-output-folder" = "Escolha outra pasta de saída"  # i18n-source-hash:f9a0e81d
 "next.ui.jobs.alternateOutput.enter-the-full-path-of-an" = "Informe o caminho completo de uma pasta vazia ou nova dentro das suas pastas permitidas."  # i18n-source-hash:3ad534f3
 "next.ui.jobs.alternateOutput.find-submitted-job" = "Procurar o trabalho enviado"  # i18n-source-hash:37e2ba88
+"next.ui.jobs.alternateOutput.found-a-different-job-instead" = "Foi encontrada outra tarefa em vez disso. Nada de novo foi iniciado."  # i18n-source-hash:a18d43a8
+"next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked" = "As verificações de entrada foram aprovadas. Os caminhos são verificados novamente quando a tarefa é executada."  # i18n-source-hash:d7d9e02a
 "next.ui.jobs.alternateOutput.looking-for-the-submitted-job" = "À procura do trabalho submetido..."  # i18n-source-hash:d5cc9fc4
 "next.ui.jobs.alternateOutput.output-folder" = "Pasta de saída"  # i18n-source-hash:0fba55f0
 "next.ui.jobs.alternateOutput.resend-with-the-same-job-id" = "Tentar novamente"  # i18n-source-hash:042c862e
 "next.ui.jobs.alternateOutput.start-offline-in-this-folder" = "Iniciar offline nesta pasta"  # i18n-source-hash:98d71afd
 "next.ui.jobs.alternateOutput.starting-job" = "Começar o trabalho..."  # i18n-source-hash:33422350
+"next.ui.jobs.alternateOutput.this-job-wasn-t-recorded" = "Esta tarefa não foi registrada. Você pode tentar iniciá-la novamente."  # i18n-source-hash:432cb4a2
 "next.ui.jobs.alternateOutput.view-new-job" = "Ver novo trabalho"  # i18n-source-hash:c9f3da85
 "next.ui.jobs.jobCard.last-reported-running" = "Último relatório em execução"  # i18n-source-hash:f98a8227
 "next.ui.jobs.jobResult.before-running-again" = "Antes de correr novamente."  # i18n-source-hash:60b9cb15

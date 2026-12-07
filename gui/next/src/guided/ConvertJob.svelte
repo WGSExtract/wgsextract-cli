@@ -36,7 +36,9 @@
         if (value === "succeeded") onSuccess(jobId);
       },
       (missing) => {
-        error = missing ? "This job isn’t available here." : "Couldn’t read this job’s status.";
+        error = missing
+          ? message("next.ui.guided.convertJob.this-job-isn-t-available-here")
+          : "Couldn’t read this job’s status.";
       }
     );
     return () => {

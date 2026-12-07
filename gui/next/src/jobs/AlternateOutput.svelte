@@ -87,7 +87,7 @@
         store.alternateAttempts.set(parent, {
           ...current,
           status: "pending",
-          error: "Found a different job instead. Nothing new was started.",
+          error: message("next.ui.jobs.alternateOutput.found-a-different-job-instead"),
         });
     } catch (reason) {
       const missing = reason instanceof JobRequestError && reason.code === "unknown_job";
@@ -100,7 +100,7 @@
         ...current,
         status: missing ? "resend" : "pending",
         error: missing
-          ? "This job wasn’t recorded. You can try starting it again."
+          ? message("next.ui.jobs.alternateOutput.this-job-wasn-t-recorded")
           : "Couldn’t confirm the request. Find the submitted job before trying again.",
       });
     }
@@ -173,7 +173,7 @@
   {#if plan && attempt?.status !== "accepted"}
     <p role="status">
       {checked
-        ? "Input checks passed. Paths are checked again when the job runs."
+        ? message("next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked")
         : "Check the problems below before starting."}
     </p>
     {#if plan.diagnostics.length}

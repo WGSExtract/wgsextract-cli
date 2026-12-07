@@ -1525,6 +1525,10 @@ test(
     assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
     await field.fill("/fixtures/alternate");
     await recovery.getByRole("button", { name: "Check folder" }).click();
+    await recovery
+      .getByRole("status")
+      .getByText("Input checks passed. Paths are checked again when the job runs.")
+      .waitFor();
     await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
     await recovery.getByText("Starting job…").waitFor();
     await page.getByRole("link", { name: "View job", exact: true }).click();

@@ -4509,6 +4509,7 @@
 "next.ui.guided.convertJob.read-move-job-log" = "Lesen Sie das Move Job Log"  # i18n-source-hash:a630fbd3
 "next.ui.guided.convertJob.reading-job-status" = "Lesen Sie den Jobstatus..."  # i18n-source-hash:e0329b7b
 "next.ui.guided.convertJob.reading-log" = "Logbuch lesen..."  # i18n-source-hash:81557df1
+"next.ui.guided.convertJob.this-job-isn-t-available-here" = "Dieser Auftrag ist hier nicht verfügbar."  # i18n-source-hash:8ac1a862
 "next.ui.guided.convertJob.try-again" = "Erneut versuchen"  # i18n-source-hash:042c862e
 "next.ui.guided.convertRun.check-submission" = "Prüfungsvorlage"  # i18n-source-hash:da001a23
 "next.ui.guided.convertRun.check-the-paths-and-settings-in" = "Überprüfen Sie die Pfade und Einstellungen in Weitere Optionen."  # i18n-source-hash:836d07e3
@@ -4627,11 +4628,14 @@
 "next.ui.jobs.alternateOutput.choose-another-output-folder" = "Wählen Sie einen anderen Ausgabeordner"  # i18n-source-hash:f9a0e81d
 "next.ui.jobs.alternateOutput.enter-the-full-path-of-an" = "Geben Sie den vollständigen Pfad eines leeren oder neuen Ordners innerhalb Ihrer erlaubten Ordner ein."  # i18n-source-hash:3ad534f3
 "next.ui.jobs.alternateOutput.find-submitted-job" = "Eingereichte Stelle finden"  # i18n-source-hash:37e2ba88
+"next.ui.jobs.alternateOutput.found-a-different-job-instead" = "Stattdessen wurde ein anderer Auftrag gefunden. Es wurde nichts Neues gestartet."  # i18n-source-hash:a18d43a8
+"next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked" = "Eingabeprüfungen bestanden. Die Pfade werden beim Ausführen des Auftrags erneut geprüft."  # i18n-source-hash:d7d9e02a
 "next.ui.jobs.alternateOutput.looking-for-the-submitted-job" = "Auf der Suche nach dem eingereichten Job..."  # i18n-source-hash:d5cc9fc4
 "next.ui.jobs.alternateOutput.output-folder" = "Ausgabeordner"  # i18n-source-hash:0fba55f0
 "next.ui.jobs.alternateOutput.resend-with-the-same-job-id" = "Erneut versuchen"  # i18n-source-hash:042c862e
 "next.ui.jobs.alternateOutput.start-offline-in-this-folder" = "Starten Sie offline in diesem Ordner"  # i18n-source-hash:98d71afd
 "next.ui.jobs.alternateOutput.starting-job" = "Beginn der Arbeit..."  # i18n-source-hash:33422350
+"next.ui.jobs.alternateOutput.this-job-wasn-t-recorded" = "Dieser Auftrag wurde nicht aufgezeichnet. Sie können versuchen, ihn erneut zu starten."  # i18n-source-hash:432cb4a2
 "next.ui.jobs.alternateOutput.view-new-job" = "Neue Arbeit ansehen"  # i18n-source-hash:c9f3da85
 "next.ui.jobs.jobCard.last-reported-running" = "Letzter gemeldeter Lauf"  # i18n-source-hash:f98a8227
 "next.ui.jobs.jobResult.before-running-again" = "bevor ich wieder renne."  # i18n-source-hash:60b9cb15

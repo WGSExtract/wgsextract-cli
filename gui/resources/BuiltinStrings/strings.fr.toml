@@ -4509,6 +4509,7 @@
 "next.ui.guided.convertJob.read-move-job-log" = "Lire le journal des travaux de déménagement"  # i18n-source-hash:a630fbd3
 "next.ui.guided.convertJob.reading-job-status" = "Lire l'état d'avancement..."  # i18n-source-hash:e0329b7b
 "next.ui.guided.convertJob.reading-log" = "Journal de lecture..."  # i18n-source-hash:81557df1
+"next.ui.guided.convertJob.this-job-isn-t-available-here" = "Cette tâche n’est pas disponible ici."  # i18n-source-hash:8ac1a862
 "next.ui.guided.convertJob.try-again" = "Réessayer"  # i18n-source-hash:042c862e
 "next.ui.guided.convertRun.check-submission" = "Vérifier la soumission"  # i18n-source-hash:da001a23
 "next.ui.guided.convertRun.check-the-paths-and-settings-in" = "Vérifiez les chemins et les paramètres dans Plus d'options."  # i18n-source-hash:836d07e3
@@ -4627,11 +4628,14 @@
 "next.ui.jobs.alternateOutput.choose-another-output-folder" = "Choisissez un autre dossier de sortie"  # i18n-source-hash:f9a0e81d
 "next.ui.jobs.alternateOutput.enter-the-full-path-of-an" = "Saisissez le chemin complet d’un dossier vide ou nouveau dans vos dossiers autorisés."  # i18n-source-hash:3ad534f3
 "next.ui.jobs.alternateOutput.find-submitted-job" = "Trouver l'emploi soumis"  # i18n-source-hash:37e2ba88
+"next.ui.jobs.alternateOutput.found-a-different-job-instead" = "Une autre tâche a été trouvée à la place. Rien de nouveau n’a été démarré."  # i18n-source-hash:a18d43a8
+"next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked" = "Les vérifications d’entrée ont réussi. Les chemins sont vérifiés à nouveau lors de l’exécution de la tâche."  # i18n-source-hash:d7d9e02a
 "next.ui.jobs.alternateOutput.looking-for-the-submitted-job" = "À la recherche du travail soumis..."  # i18n-source-hash:d5cc9fc4
 "next.ui.jobs.alternateOutput.output-folder" = "Dossier de sortie"  # i18n-source-hash:0fba55f0
 "next.ui.jobs.alternateOutput.resend-with-the-same-job-id" = "Réessayer"  # i18n-source-hash:042c862e
 "next.ui.jobs.alternateOutput.start-offline-in-this-folder" = "Démarrer hors ligne dans ce dossier"  # i18n-source-hash:98d71afd
 "next.ui.jobs.alternateOutput.starting-job" = "Commencer le travail..."  # i18n-source-hash:33422350
+"next.ui.jobs.alternateOutput.this-job-wasn-t-recorded" = "Cette tâche n’a pas été enregistrée. Vous pouvez essayer de la relancer."  # i18n-source-hash:432cb4a2
 "next.ui.jobs.alternateOutput.view-new-job" = "Afficher un nouveau travail"  # i18n-source-hash:c9f3da85
 "next.ui.jobs.jobCard.last-reported-running" = "Dernier rapport publié"  # i18n-source-hash:f98a8227
 "next.ui.jobs.jobResult.before-running-again" = "avant de courir à nouveau."  # i18n-source-hash:60b9cb15

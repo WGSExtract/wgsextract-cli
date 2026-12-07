@@ -10,7 +10,7 @@
   import { statesText as text } from "./states.ts";
 
   let { canAdd }: { canAdd: boolean } = $props();
-  const examples = [
+  const examples = $derived([
     {
       context: "Adding a file from a folder that isn’t allowed",
       kind: "failed",
@@ -61,7 +61,7 @@
     {
       context: "When the connection to the computer is delayed",
       kind: "delayed",
-      title: "Lost the connection to WGS Extract",
+      title: jobsText.disconnected,
       description: "Job status is unknown while reconnecting.",
     },
     {
@@ -80,7 +80,7 @@
       description: "Deleting from a phone would need approval here. Phone requests are not available in this app.",
       action: "Allow once",
     },
-  ] as const;
+  ] as const);
 </script>
 
 <div class="jobs-page">
