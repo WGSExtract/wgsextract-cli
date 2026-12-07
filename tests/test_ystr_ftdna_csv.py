@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,22 @@ def test_load_rejects_nul_bytes_with_clear_error(
     path.write_bytes(payload)
     with pytest.raises(WGSExtractError, match="NUL bytes"):
         load_ftdna_csv(path)
+
+
+def test_load_rejects_oversized_csv_field_with_clear_error(tmp_path: Path) -> None:
+    path = tmp_path / "oversized_field.csv"
+    oversized_metadata = "x" * (csv.field_size_limit() + 1)
+    path.write_text(
+        f"Kit Number,Ancestor,DYS393,DYS390\nSYN001,{oversized_metadata},13,24\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(
+        WGSExtractError, match="Pass a plain UTF-8 CSV/TSV export"
+    ) as exc_info:
+        load_ftdna_csv(path)
+    assert path.name in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, csv.Error)
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
