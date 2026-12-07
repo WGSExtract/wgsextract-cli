@@ -14,17 +14,19 @@ from typing import Any
 import pytest
 
 from tests.server_helpers import _serve
-from tests.test_server_library import _inventory
+from tests.test_server_library import _choice, _inventory
 from tests.test_server_library_deletion_safety_edges import (
     _by_name,
     _lab_entry,
     _people_by_name,
     _refused_deletion,
+    _vcf,
 )
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
-from wgsextract_cli.core.mygenomes.catalog import load_entry
+from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.server import library_registry as server_registry
 from wgsextract_cli.server.library_catalog_io import save_catalog
 from wgsextract_cli.server.library_catalog_sync import prepare_mygenomes_origins
 from wgsextract_cli.server.operations import PathGuard
@@ -139,3 +141,67 @@ def test_2275_unlist_keeps_its_registry_when_only_the_lock_removal_fails(
     record = load_entry(alice.folder, alice.id).find(varqc)
     assert record is not None and record.origin == "lab"
     assert not (alice.folder / _CATALOG_LOCK).exists()
+
+
+def test_2275_origin_change_reports_no_registry_only_file_whose_write_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    intake = tmp_path / "intake"
+    _vcf(intake / "Jane" / "listed_only.vcf")
+    source = create_entry("Source", "genome", intake)
+    catalogued = _vcf(source.folder / "catalogued.vcf")
+    add_files(source, [catalog_file(catalogued, intake, origin="lab")])
+    source.save()
+    source_before = source.config_path.read_bytes()
+    real_replace = os.replace
+
+    def failing_catalog_replace(src: Any, dst: Any, **kwargs: Any) -> None:
+        if Path(dst).name == GENOME_CONFIG_NAME:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real_replace(src, dst, **kwargs)
+
+    def failing_registry_write(path: Path, data: bytes) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with _serve(tmp_path / "state", [intake], browse_roots=[intake]) as client:
+        inv = _inventory(client, including_unlisted=True)
+        jane_id = _people_by_name(inv)["Jane"]["id"]
+        _, listing = client.request("GET", "/browse")
+        root_id = listing["entries"][0]["root"]
+        # Jane gets a file Source's catalog records; only library.json
+        # records her own file.
+        status, moved = client.request(
+            "POST",
+            "/library/register",
+            {
+                **_choice(client, root_id, "Source/catalogued.vcf"),
+                "person_id": jane_id,
+                "version": inv["version"],
+            },
+        )
+        assert status == 200, moved
+        inv = _inventory(client, including_unlisted=True)
+        jane = _by_name(_people_by_name(inv)["Jane"])
+        assert sorted(jane) == ["catalogued.vcf", "listed_only.vcf"]
+
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "replace", failing_catalog_replace)
+            mp.setattr(server_registry, "atomic_write", failing_registry_write)
+            status, failed = client.request(
+                "POST",
+                "/library/files/origin",
+                {
+                    "version": inv["version"],
+                    "file_ids": [item["id"] for item in jane.values()],
+                    "origin": "generated",
+                },
+            )
+        assert (status, failed["error"]["code"]) == (500, "registry_save_failed")
+        assert "Applied" not in failed["error"]["message"]
+
+        after = _by_name(_people_by_name(_inventory(client))["Jane"])
+        assert {name: item["origin"] for name, item in after.items()} == {
+            "catalogued.vcf": "lab",
+            "listed_only.vcf": "lab",
+        }
+    assert source.config_path.read_bytes() == source_before
