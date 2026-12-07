@@ -72,12 +72,15 @@ def local_reference(
     """The FASTA the worker's ``ReferenceLibrary`` selects for ``input_path``
     (or ``specified`` itself, as ``resolve_reference()`` falls back to), with
     its bounded local ``.fai`` lengths and ``.dict`` rows, whether or not they
-    match the input."""
+    match the input. Unconfirmed when selecting it or reading those indexes
+    reaches a probe bound."""
     md5_sig = calculate_bam_md5("", header=header) if alignment else None
     with _guarded(guard):
         fasta, unconfirmed = resolve_metadata_reference(
             specified, md5_sig=md5_sig, header=header, input_path=input_path
         )
+        if unconfirmed is not None:
+            return ProbedReference(None, {}, [], unconfirmed)
         if (
             fasta is None
             and specified is not None
@@ -86,8 +89,10 @@ def local_reference(
         ):
             fasta = specified
         if fasta is None:
-            return ProbedReference(None, {}, [], unconfirmed)
-        lengths, dictionary, _ = local_metadata(fasta)
+            return ProbedReference(None, {}, [])
+        lengths, dictionary, beyond = local_metadata(fasta)
+    if beyond is not None:
+        return ProbedReference(None, {}, [], beyond)
     return ProbedReference(fasta, lengths, dictionary)
 
 

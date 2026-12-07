@@ -116,7 +116,9 @@ def test_2291_probe_reads_no_sample_facts_through_a_link_outside_the_allowed_fol
     inputs.mkdir(parents=True)
     library = allowed / "reference"
     library.mkdir()
-    (library / REF_GENOME_FILENAMES["hg38"]).write_text(">chr1\nACGT\n")
+    (library / REF_GENOME_FILENAMES["hg38"]).write_text(
+        ">chr1\nACGT\n", encoding="utf-8"
+    )
     bam = inputs / "sample.bam"
     bam.touch()
     outside = tmp_path / "outside.toml"
@@ -141,3 +143,32 @@ def test_2291_probe_reads_no_sample_facts_through_a_link_outside_the_allowed_fol
     assert reference.fasta is None
     assert reference.unconfirmed == link
     assert "Sample facts file" in unconfirmed_message(link)
+
+
+def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lengths = {"chr1": 248956422, "chrY": 57227415}
+    library = tmp_path / "reference"
+    library.mkdir()
+    fasta = library / REF_GENOME_FILENAMES["hg38"]
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    Path(f"{fasta}.fai").write_text(
+        "".join(f"{name}\t{length}\t6\t60\t61\n" for name, length in lengths.items()),
+        encoding="utf-8",
+    )
+    dict_path = Path(reference_dict_path(fasta))
+    dict_path.write_text("@HD\tVN:1.0\n", encoding="utf-8")
+    os.truncate(dict_path, ReferenceProbe().max_index_bytes + 1)
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    header = "".join(
+        f"@SQ\tSN:{name}\tLN:{length}\tM5:{'a' * 32}\n"
+        for name, length in lengths.items()
+    )
+
+    # Its .dict's M5s can't be checked, so the lengths alone confirm nothing.
+    for specified in (None, fasta):
+        reference = local_reference(
+            specified, tmp_path / "sample.bam", header, PathGuard([tmp_path])
+        )
+        assert reference == (None, {}, [], dict_path)

@@ -306,6 +306,11 @@ def _seed_problems(
         problems.append(f"the worker used the default library: {worker or source}")
     if str(generic.fasta or "") != (worker or "") and not generic.unconfirmed:
         problems.append(f"preflight {generic.fasta}, worker {worker}")
+    if (selected := layout.spec(generic.fasta)) and "oversized" in (
+        selected.fai,
+        selected.dictionary,
+    ):
+        problems.append(f"preflight confirmed {generic.fasta} past a bound")
     if (generic.unconfirmed or cram.unconfirmed) and not layout.bounded:
         problems.append(f"unconfirmed without a bound: {generic} {cram}")
     if cram.fasta is not None:
