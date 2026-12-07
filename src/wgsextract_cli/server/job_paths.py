@@ -107,9 +107,10 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
 
 
 _OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
-# Operations whose worker selects no reference FASTA for a VCF input.
+# Operations whose worker reads no reference FASTA for a VCF input. (vep run
+# passes its FASTA to VEP, --fasta.)
 _NO_VCF_REFERENCE_OPERATIONS = frozenset(
-    {"lineage/mt", "lineage/y-private", "vcf/annotate", "vcf/impute", "vep/run"}
+    {"lineage/mt", "lineage/y-private", "vcf/annotate", "vcf/impute"}
 )
 
 
