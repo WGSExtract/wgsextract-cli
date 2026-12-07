@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -123,6 +124,76 @@ def _enrich_proposal(
     return result
 
 
+def _allowed_roots(http: Handler) -> tuple[Path, ...]:
+    return (*http.server.guard.roots, *http.server.browse_guard.roots)
+
+
+def _resolve_in_allowed_roots(
+    raw_path: str, roots: tuple[Path, ...], *, preserve_leaf: bool = False
+) -> Path:
+    """Resolve a client-supplied path only when contained in an allowed server root."""
+    cleaned = raw_path.strip()
+    if not cleaned or "\0" in cleaned or is_network_path(cleaned):
+        raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
+    expanded = os.path.expanduser(cleaned)
+    if not os.path.isabs(expanded):
+        raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
+    lexical = os.path.normpath(os.path.abspath(expanded))
+    if os.name == "nt":
+        lexical = os.path.normcase(lexical)
+    lexical_roots = tuple(
+        dict.fromkeys(
+            os.path.normcase(p) if os.name == "nt" else p
+            for root in roots
+            if not is_network_path(os.fspath(root))
+            for p in (
+                os.path.normpath(os.path.abspath(os.fspath(root))),
+                os.path.normpath(os.path.realpath(os.fspath(root))),
+            )
+        )
+    )
+    lexical_match = False
+    for lex_root in lexical_roots:
+        lex_prefix = lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
+        if lexical == lex_root or lexical.startswith(lex_prefix):
+            lexical_match = True
+            break
+    if not lexical_match:
+        raise RequestError(
+            403,
+            "path_not_allowed",
+            "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
+        )
+    real = os.path.normpath(os.path.realpath(lexical))
+    if os.name == "nt":
+        real = os.path.normcase(real)
+    real_roots = tuple(
+        dict.fromkeys(
+            os.path.normcase(os.path.normpath(os.path.realpath(os.fspath(root))))
+            if os.name == "nt"
+            else os.path.normpath(os.path.realpath(os.fspath(root)))
+            for root in roots
+            if not is_network_path(os.fspath(root))
+        )
+    )
+    for root_real in real_roots:
+        prefix = root_real if root_real.endswith(os.sep) else root_real + os.sep
+        if real == root_real or real.startswith(prefix):
+            if preserve_leaf:
+                for lex_root in lexical_roots:
+                    lex_prefix = (
+                        lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
+                    )
+                    if lexical == lex_root or lexical.startswith(lex_prefix):
+                        return Path(lexical)
+            return Path(real)
+    raise RequestError(
+        403,
+        "path_not_allowed",
+        "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
+    )
+
+
 def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
     """Scan a local folder with My Genomes layout and origin qualifiers."""
     mygenomes_root = _require_mygenomes(http)
@@ -139,9 +210,7 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise RequestError(400, "usage", f"Unsupported origin mode: {origin_raw!r}.")
     layout: LayoutMode = layout_raw
     origin_mode: OriginMode = origin_raw
-    target = Path(raw_path.strip()).expanduser()
-    if not target.is_absolute() or is_network_path(str(target)):
-        raise RequestError(403, "path_not_allowed", "Choose a local folder path.")
+    target = _resolve_in_allowed_roots(raw_path, _allowed_roots(http))
     if not target.exists():
         raise RequestError(404, "not_found", f"Folder not found: {target}")
     if not target.is_dir():
@@ -174,7 +243,9 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
     }
 
 
-def _validated_plan_files(raw_files: object) -> list[dict[str, Any]]:
+def _validated_plan_files(
+    raw_files: object, allowed_roots: tuple[Path, ...]
+) -> list[dict[str, Any]]:
     if not isinstance(raw_files, list):
         raise RequestError(400, "usage", "Expected a list of files in each proposal.")
     validated: list[dict[str, Any]] = []
@@ -184,11 +255,9 @@ def _validated_plan_files(raw_files: object) -> list[dict[str, Any]]:
         raw_path = listed.get("path")
         if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
             raise RequestError(400, "usage", "Invalid file path in scan plan.")
-        candidate = Path(raw_path.strip()).expanduser()
-        if not candidate.is_absolute() or is_network_path(str(candidate)):
-            raise RequestError(
-                403, "path_not_allowed", "Only local non-network files can be imported."
-            )
+        candidate = _resolve_in_allowed_roots(
+            raw_path, allowed_roots, preserve_leaf=True
+        )
         resolved = canonical_file(candidate)
         if resolved is None:
             raise RequestError(
@@ -237,7 +306,9 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
             for item in raw_items:
                 if not isinstance(item, dict) or item.get("include") is False:
                     continue
-                files = _validated_plan_files(item.get("files", []))
+                files = _validated_plan_files(
+                    item.get("files", []), _allowed_roots(http)
+                )
                 if not files:
                     continue
                 target_pid = item.get("merge_into_person_id")

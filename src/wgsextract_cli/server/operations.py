@@ -8,7 +8,6 @@ import functools
 import inspect
 import os
 import re
-import stat
 import typing
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -432,20 +431,7 @@ class PathGuard(FolderScope):
         if not allowed:
             return refusal
         lexical = os.path.normcase(os.path.normpath(os.path.abspath(text)))
-        normalized = {os.path.normcase(item) for item in allowed}
-        basenames = {os.path.basename(item) for item in normalized}
-        if os.path.basename(lexical) not in basenames:
-            return refusal
-        try:
-            info = os.lstat(text)
-        except FileNotFoundError:
-            info = None
-        except OSError:
-            return refusal
-        if info is not None and stat.S_ISLNK(info.st_mode):
-            return refusal
-        real = os.path.normcase(os.path.realpath(text))
-        if real in normalized and os.path.basename(lexical) == os.path.basename(real):
+        if lexical in {os.path.normcase(item) for item in allowed}:
             return None
         return refusal
 

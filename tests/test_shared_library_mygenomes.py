@@ -445,7 +445,9 @@ def test_folder_scan_modes_import_origin_toggle_and_person_move(
     old = bob_bam.stat().st_mtime - 600
     os.utime(bob_bai, (old, old))
 
-    with _serve(tmp_path, [mygenomes], mygenomes_root=mygenomes) as client:
+    with _serve(
+        tmp_path, [mygenomes], browse_roots=[batch], mygenomes_root=mygenomes
+    ) as client:
         # 1. Scan with subfolders-per-tester + top-lab-subfolders-generated.
         status, scanned = client.request(
             "POST",
@@ -564,6 +566,8 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
     bam = lab / "SM12345.bam"
     lab.mkdir()
     bam.write_bytes(b"synthetic-bam")
+    plain_txt = lab / "notes.txt"
+    plain_txt.write_text("not-a-microarray-file", encoding="utf-8")
     # Symlink sidecar pointing to a disallowed directory must never widen PathGuard.
     (lab / "SM12345.bam.bai").symlink_to(secret_dir)
 
@@ -576,8 +580,10 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
     keep_cram = in_folder / "keep.cram"
     keep_cram.write_bytes(b"precious-cram")
 
-    with _serve(tmp_path, [mygenomes], mygenomes_root=mygenomes) as client:
-        # 1. Symlink sidecar escape is blocked.
+    with _serve(
+        tmp_path, [mygenomes], browse_roots=[lab], mygenomes_root=mygenomes
+    ) as client:
+        # 1. Symlink sidecar escape is blocked, and scanning outside allowed roots is 403.
         status_esc, esc_body = client.request(
             "POST",
             "/estimate",
@@ -587,9 +593,48 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             },
         )
         assert (status_esc, esc_body["error"]["code"]) == (403, "path_not_allowed")
+        status_scan_esc, scan_esc_body = client.request(
+            "POST",
+            "/library/scan",
+            {"path": str(secret_dir)},
+        )
+        assert (status_scan_esc, scan_esc_body["error"]["code"]) == (
+            403,
+            "path_not_allowed",
+        )
 
-        # 2. Role-spoofing non-microarray files in /library/import must not whitelist them.
+        # 2. Importing outside allowed roots is rejected with 403, and role-spoofing
+        #    non-microarray files inside an allowed root never whitelists them.
         inv = _inventory(client, including_unlisted=True)
+        status_imp_out, imp_out_body = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": inv["version"],
+                "plan": {
+                    "schema": "wgsextract.mygenomes-plan/1",
+                    "entries": [
+                        {
+                            "name": "Outside",
+                            "include": True,
+                            "files": [
+                                {
+                                    "path": str(secret_file),
+                                    "role": "microarray",
+                                    "origin": "lab",
+                                    "include": True,
+                                }
+                            ],
+                        }
+                    ],
+                    "singlets": [],
+                },
+            },
+        )
+        assert (status_imp_out, imp_out_body["error"]["code"]) == (
+            403,
+            "path_not_allowed",
+        )
         status_imp, _ = client.request(
             "POST",
             "/library/import",
@@ -603,7 +648,7 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
                             "include": True,
                             "files": [
                                 {
-                                    "path": str(secret_file),
+                                    "path": str(plain_txt),
                                     "role": "microarray",
                                     "origin": "lab",
                                     "include": True,
@@ -621,7 +666,7 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             "/estimate",
             {
                 "op": "info",
-                "params": {"input": str(secret_file), "outdir": str(mygenomes)},
+                "params": {"input": str(plain_txt), "outdir": str(mygenomes)},
             },
         )
         assert status_after == 403

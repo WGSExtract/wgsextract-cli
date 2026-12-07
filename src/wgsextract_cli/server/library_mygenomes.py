@@ -291,6 +291,8 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
             if kind is None:
                 continue
             allowed.add(str(canon_path))
+            raw_abs = os.path.normpath(os.path.abspath(str(catalog_entry.path)))
+            allowed.add(raw_abs)
             for suffix in _INDEX_SUFFIXES.get(kind, ()):
                 for candidate in (
                     Path(f"{canon_path}{suffix}"),
