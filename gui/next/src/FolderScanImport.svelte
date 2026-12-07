@@ -97,10 +97,10 @@
       }
       plan = result;
       currentVersion = version;
-    } catch {
+    } catch (cause) {
       if (signal.aborted) return;
       plan = undefined;
-      error = message("next.scan.failed");
+      error = cause instanceof LibraryError ? cause.message : message("next.scan.failed");
     } finally {
       scanning = false;
     }

@@ -124,12 +124,42 @@ def _enrich_proposal(
     return result
 
 
-def _allowed_roots(http: Handler) -> tuple[Path, ...]:
-    return (*http.server.guard.roots, *http.server.browse_guard.roots)
+def _allowed_root_sets(http: Handler) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    guards = (http.server.guard, http.server.browse_guard)
+    lexical = tuple(
+        dict.fromkeys(
+            os.path.normpath(os.path.abspath(raw))
+            for guard in guards
+            for raw in (*guard._lexical_roots, *(os.fspath(r) for r in guard.roots))
+            if not is_network_path(raw)
+        )
+    )
+    real = tuple(
+        dict.fromkeys(
+            os.path.normpath(os.path.realpath(os.fspath(root)))
+            for guard in guards
+            for root in guard.roots
+            if not is_network_path(os.fspath(root))
+        )
+    )
+    return lexical, real
+
+
+def _within_root(candidate: str, root: str) -> bool:
+    if os.name == "nt":
+        c_cmp = os.path.normcase(candidate)
+        r_cmp = os.path.normcase(root)
+        prefix = r_cmp if r_cmp.endswith(os.sep) else r_cmp + os.sep
+        return c_cmp == r_cmp or c_cmp.startswith(prefix)
+    prefix = root if root.endswith(os.sep) else root + os.sep
+    return candidate == root or candidate.startswith(prefix)
 
 
 def _resolve_in_allowed_roots(
-    raw_path: str, roots: tuple[Path, ...], *, preserve_leaf: bool = False
+    raw_path: str,
+    root_sets: tuple[tuple[str, ...], tuple[str, ...]],
+    *,
+    preserve_leaf: bool = False,
 ) -> Path:
     """Resolve a client-supplied path only when contained in an allowed server root."""
     cleaned = raw_path.strip()
@@ -138,53 +168,34 @@ def _resolve_in_allowed_roots(
     expanded = os.path.expanduser(cleaned)
     if not os.path.isabs(expanded):
         raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
+    lexical_roots, real_roots = root_sets
     lexical = os.path.normpath(os.path.abspath(expanded))
-    if os.name == "nt":
-        lexical = os.path.normcase(lexical)
-    lexical_roots = tuple(
-        dict.fromkeys(
-            os.path.normcase(p) if os.name == "nt" else p
-            for root in roots
-            if not is_network_path(os.fspath(root))
-            for p in (
-                os.path.normpath(os.path.abspath(os.fspath(root))),
-                os.path.normpath(os.path.realpath(os.fspath(root))),
-            )
-        )
-    )
-    lexical_match = False
-    for lex_root in lexical_roots:
-        lex_prefix = lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
-        if lexical == lex_root or lexical.startswith(lex_prefix):
-            lexical_match = True
-            break
-    if not lexical_match:
+    if not any(_within_root(lexical, lex_root) for lex_root in lexical_roots):
         raise RequestError(
             403,
             "path_not_allowed",
             "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
         )
     real = os.path.normpath(os.path.realpath(lexical))
-    if os.name == "nt":
-        real = os.path.normcase(real)
-    real_roots = tuple(
-        dict.fromkeys(
-            os.path.normcase(os.path.normpath(os.path.realpath(os.fspath(root))))
-            if os.name == "nt"
-            else os.path.normpath(os.path.realpath(os.fspath(root)))
-            for root in roots
-            if not is_network_path(os.fspath(root))
-        )
-    )
     for root_real in real_roots:
         prefix = root_real if root_real.endswith(os.sep) else root_real + os.sep
-        if real == root_real or real.startswith(prefix):
+        matched = (
+            _within_root(real, root_real)
+            if os.name == "nt"
+            else (real == root_real or real.startswith(prefix))
+        )
+        if matched:
             if preserve_leaf:
                 for lex_root in lexical_roots:
                     lex_prefix = (
                         lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
                     )
-                    if lexical == lex_root or lexical.startswith(lex_prefix):
+                    lex_matched = (
+                        _within_root(lexical, lex_root)
+                        if os.name == "nt"
+                        else (lexical == lex_root or lexical.startswith(lex_prefix))
+                    )
+                    if lex_matched:
                         return Path(lexical)
             return Path(real)
     raise RequestError(
@@ -210,7 +221,7 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise RequestError(400, "usage", f"Unsupported origin mode: {origin_raw!r}.")
     layout: LayoutMode = layout_raw
     origin_mode: OriginMode = origin_raw
-    target = _resolve_in_allowed_roots(raw_path, _allowed_roots(http))
+    target = _resolve_in_allowed_roots(raw_path, _allowed_root_sets(http))
     if not target.exists():
         raise RequestError(404, "not_found", f"Folder not found: {target}")
     if not target.is_dir():
@@ -244,7 +255,7 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
 
 
 def _validated_plan_files(
-    raw_files: object, allowed_roots: tuple[Path, ...]
+    raw_files: object, root_sets: tuple[tuple[str, ...], tuple[str, ...]]
 ) -> list[dict[str, Any]]:
     if not isinstance(raw_files, list):
         raise RequestError(400, "usage", "Expected a list of files in each proposal.")
@@ -255,9 +266,7 @@ def _validated_plan_files(
         raw_path = listed.get("path")
         if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
             raise RequestError(400, "usage", "Invalid file path in scan plan.")
-        candidate = _resolve_in_allowed_roots(
-            raw_path, allowed_roots, preserve_leaf=True
-        )
+        candidate = _resolve_in_allowed_roots(raw_path, root_sets, preserve_leaf=True)
         resolved = canonical_file(candidate)
         if resolved is None:
             raise RequestError(
@@ -307,7 +316,7 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 if not isinstance(item, dict) or item.get("include") is False:
                     continue
                 files = _validated_plan_files(
-                    item.get("files", []), _allowed_roots(http)
+                    item.get("files", []), _allowed_root_sets(http)
                 )
                 if not files:
                     continue
