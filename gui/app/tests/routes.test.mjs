@@ -1166,7 +1166,13 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
   const { baseURL } = await bridgeServer(t, async (request, response) => {
     if (request.method === "GET") {
       seenGets.push(request.url);
-      response.writeHead(200, { "content-type": "image/png", "content-length": String(pngHeader.length) });
+      const size = new URL(request.url, "http://upstream").searchParams.get("size");
+      const etag = `"${"e".repeat(32)}-t${size}"`;
+      if (request.headers["if-none-match"] === etag) {
+        response.writeHead(304, { etag }).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "image/png", "content-length": String(pngHeader.length), etag });
       response.end(pngHeader);
       return;
     }
@@ -1200,6 +1206,19 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
     `${photoRoute}?v=1&size=64`,
     `${photoRoute}?size=256`,
   ]);
+
+  // Both bridges let the browser cache revalidate thumbnails by ETag instead of re-downloading them.
+  for (const route of [`${photoRoute}?size=64&v=1`, `${remotePhotoRoute}?size=64&v=1`]) {
+    const res = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "private, no-cache");
+    const etag = res.headers.get("etag");
+    assert.equal(etag, `"${"e".repeat(32)}-t64"`);
+    await res.arrayBuffer();
+    const revalidated = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken, "if-none-match": etag } });
+    assert.equal(revalidated.status, 304);
+    assert.equal(revalidated.headers.get("etag"), etag);
+  }
 
   // Helper for raw HTTP requests with explicit Content-Length or chunked streaming.
   const sendUpload = (headers, writeBody) => new Promise((resolve, reject) => {

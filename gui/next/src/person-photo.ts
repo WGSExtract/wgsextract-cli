@@ -18,13 +18,17 @@ const ALLOWED_UPLOAD_TYPES = new Set([
 
 export type PhotoThumbSize = 64 | 256;
 export const DEFAULT_PHOTO_THUMB_SIZE: PhotoThumbSize = 64;
+const PHOTO_THUMB_SIZES: readonly PhotoThumbSize[] = [64, 256];
+/** Originals the browser can't shrink (e.g. HEIC outside Safari) above this size live only while leased. */
+export const MAX_RETAINED_ORIGINAL_BYTES = 2 * 1024 * 1024;
 
 interface CachedPhoto {
   personId: string;
   baseKey: string;
-  key: string;
   url: string;
   refs: number;
+  /** Evicted and revoked once the last lease is released, instead of staying cached. */
+  leaseOnly: boolean;
   evicted: boolean;
   revoked: boolean;
 }
@@ -37,7 +41,8 @@ export interface PhotoLease {
 interface InflightPhoto {
   personId: string;
   baseKey: string;
-  key: string;
+  remote: boolean;
+  size: PhotoThumbSize | undefined;
   controller: AbortController;
   subscribers: number;
   promise: Promise<CachedPhoto | null>;
@@ -69,6 +74,14 @@ function evictEntry(slot: string, entry: CachedPhoto): void {
   revokeIfUnused(entry);
 }
 
+function evictEverywhere(entry: CachedPhoto): void {
+  for (const [slot, cached] of [...photoCache.entries()]) {
+    if (cached === entry) photoCache.delete(slot);
+  }
+  entry.evicted = true;
+  revokeIfUnused(entry);
+}
+
 function makeLease(entry: CachedPhoto): PhotoLease {
   entry.refs += 1;
   let released = false;
@@ -78,9 +91,28 @@ function makeLease(entry: CachedPhoto): PhotoLease {
       if (released) return;
       released = true;
       entry.refs -= 1;
-      revokeIfUnused(entry);
+      if (entry.leaseOnly && entry.refs <= 0) evictEverywhere(entry);
+      else revokeIfUnused(entry);
     },
   };
+}
+
+function storeEntry(slot: string, entry: CachedPhoto): void {
+  const previous = photoCache.get(slot);
+  if (previous && previous !== entry) evictEntry(slot, previous);
+  photoCache.set(slot, entry);
+}
+
+function liveEntry(personId: string, avatar: PersonAvatar, size?: PhotoThumbSize): CachedPhoto | undefined {
+  const existing = photoCache.get(slotKey(personId, size));
+  return existing && !existing.evicted && !existing.revoked && existing.baseKey === basePhotoKey(personId, avatar)
+    ? existing
+    : undefined;
+}
+
+/** Server thumbnails carry a `-t<size>` ETag; anything else is the original photo. */
+function isServerThumbnail(response: Response, size: PhotoThumbSize): boolean {
+  return (response.headers.get("etag") ?? "").endsWith(`-t${size}"`);
 }
 
 export function isHeicMediaType(mediaType: string | undefined): boolean {
@@ -110,59 +142,83 @@ async function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: n
   });
 }
 
-export async function downscalePhotoBlob(blob: Blob, maxSize: PhotoThumbSize): Promise<Blob> {
-  if (typeof createImageBitmap !== "function") return blob;
+async function scaledCopy(
+  bitmap: ImageBitmap,
+  width: number,
+  height: number,
+  outType: string,
+  quality: number | undefined
+): Promise<Blob | null> {
+  if (typeof OffscreenCanvas !== "undefined") {
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const options = quality === undefined ? { type: outType } : { type: outType, quality };
+      const scaled = await canvas.convertToBlob(options);
+      if (scaled.size > 0) return scaled;
+    }
+  }
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const scaled = await canvasToBlob(canvas, outType, quality);
+      if (scaled && scaled.size > 0) return scaled;
+    }
+  }
+  return null;
+}
+
+/** Decode `blob` once and return a copy bounded to each size; unshrinkable sizes map to `blob` itself. */
+export async function downscalePhotoBlobs(
+  blob: Blob,
+  sizes: readonly PhotoThumbSize[]
+): Promise<Map<PhotoThumbSize, Blob>> {
+  const results = new Map<PhotoThumbSize, Blob>(sizes.map((size) => [size, blob]));
+  if (typeof createImageBitmap !== "function") return results;
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(blob);
   } catch {
     // Keep undecodable blobs (e.g. HEIC on non-Safari browsers or minimal test stubs)
     // so <img onerror> still reports decode failures as expected.
-    return blob;
+    return results;
   }
   try {
+    if (bitmap.width <= 0 || bitmap.height <= 0) return results;
     const largest = Math.max(bitmap.width, bitmap.height);
-    if (largest <= maxSize || bitmap.width <= 0 || bitmap.height <= 0) {
-      return blob;
-    }
-    const scale = maxSize / largest;
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const preserveAlpha = blob.type === "image/png" || blob.type === "image/webp" || blob.type === "image/gif";
+    // Only JPEG is known to be opaque; every other supported format may carry alpha.
+    const preserveAlpha = blob.type !== "image/jpeg";
     const outType = preserveAlpha ? "image/png" : "image/jpeg";
     const quality = preserveAlpha ? undefined : 0.85;
-
-    if (typeof OffscreenCanvas !== "undefined") {
-      const canvas = new OffscreenCanvas(width, height);
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(bitmap, 0, 0, width, height);
-        const options = quality === undefined ? { type: outType } : { type: outType, quality };
-        const scaled = await canvas.convertToBlob(options);
-        if (scaled.size > 0) return scaled;
+    for (const size of sizes) {
+      if (largest <= size) continue;
+      const scale = size / largest;
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      try {
+        const scaled = await scaledCopy(bitmap, width, height, outType, quality);
+        if (scaled) results.set(size, scaled);
+      } catch {
+        // Keep the original for this size.
       }
     }
-    if (typeof document !== "undefined" && typeof document.createElement === "function") {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(bitmap, 0, 0, width, height);
-        const scaled = await canvasToBlob(canvas, outType, quality);
-        if (scaled && scaled.size > 0) return scaled;
-      }
-    }
-    return blob;
-  } catch {
-    return blob;
+    return results;
   } finally {
     bitmap.close();
   }
+}
+
+export async function downscalePhotoBlob(blob: Blob, maxSize: PhotoThumbSize): Promise<Blob> {
+  return (await downscalePhotoBlobs(blob, [maxSize])).get(maxSize) ?? blob;
 }
 
 export function invalidatePersonPhoto(personId: string): void {
@@ -198,9 +254,7 @@ export function syncPersonPhotoCache(people: readonly Pick<Person, "id" | "avata
 }
 
 export function cachedPersonPhoto(personId: string, avatar: PersonAvatar, size?: PhotoThumbSize): string | undefined {
-  const existing = photoCache.get(slotKey(personId, size));
-  const key = photoCacheKey(personId, avatar, size);
-  return existing && !existing.evicted && !existing.revoked && existing.key === key ? existing.url : undefined;
+  return liveEntry(personId, avatar, size)?.url;
 }
 
 export function retainPersonPhoto(
@@ -208,10 +262,8 @@ export function retainPersonPhoto(
   avatar: PersonAvatar,
   size?: PhotoThumbSize
 ): PhotoLease | undefined {
-  const existing = photoCache.get(slotKey(personId, size));
-  const key = photoCacheKey(personId, avatar, size);
-  if (!existing || existing.evicted || existing.revoked || existing.key !== key) return undefined;
-  return makeLease(existing);
+  const existing = liveEntry(personId, avatar, size);
+  return existing ? makeLease(existing) : undefined;
 }
 
 function subscribeInflight(entry: InflightPhoto, requestKey: string, signal: AbortSignal): Promise<CachedPhoto | null> {
@@ -252,6 +304,69 @@ function subscribeInflight(entry: InflightPhoto, requestKey: string, signal: Abo
   });
 }
 
+function siblingInflight(
+  remote: boolean,
+  baseKey: string,
+  size: PhotoThumbSize
+): { requestKey: string; entry: InflightPhoto } | undefined {
+  for (const [requestKey, entry] of inflight) {
+    if (
+      entry.remote === remote &&
+      entry.baseKey === baseKey &&
+      entry.size !== undefined &&
+      entry.size !== size &&
+      !entry.controller.signal.aborted
+    ) {
+      return { requestKey, entry };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Cache every thumbnail size from an original photo the server could not shrink, so one
+ * download serves both. Sizes the browser can't shrink either share one entry, which is
+ * kept only while leased when it is large.
+ */
+async function cacheOriginalAsThumbnails(
+  personId: string,
+  baseKey: string,
+  original: Blob,
+  signal: AbortSignal
+): Promise<Map<PhotoThumbSize, CachedPhoto> | null> {
+  const scaled = await downscalePhotoBlobs(original, PHOTO_THUMB_SIZES);
+  if (signal.aborted) return null;
+  const entries = new Map<PhotoThumbSize, CachedPhoto>();
+  let shared: CachedPhoto | undefined;
+  for (const size of PHOTO_THUMB_SIZES) {
+    const blob = scaled.get(size) ?? original;
+    let entry: CachedPhoto;
+    if (blob === original) {
+      shared ??= {
+        personId,
+        baseKey,
+        url: URL.createObjectURL(original),
+        refs: 0,
+        leaseOnly: original.size > MAX_RETAINED_ORIGINAL_BYTES,
+        evicted: false,
+        revoked: false,
+      };
+      entry = shared;
+    } else {
+      const url = URL.createObjectURL(blob);
+      entry = { personId, baseKey, url, refs: 0, leaseOnly: false, evicted: false, revoked: false };
+    }
+    storeEntry(slotKey(personId, size), entry);
+    entries.set(size, entry);
+  }
+  if (shared?.leaseOnly) {
+    // Hold the entry until waiting subscribers (resolved in microtasks) take their leases.
+    const hold = makeLease(shared);
+    setTimeout(hold.release, 0);
+  }
+  return entries;
+}
+
 async function loadPersonPhotoEntry(
   personId: string,
   avatar: PersonAvatar,
@@ -261,11 +376,22 @@ async function loadPersonPhotoEntry(
 ): Promise<CachedPhoto | null> {
   if (signal.aborted) return null;
   const baseKey = basePhotoKey(personId, avatar);
+  const cached = liveEntry(personId, avatar, size);
+  if (cached) return cached;
+
+  if (size !== undefined) {
+    // Another size may already be downloading an original that fills this slot too.
+    const sibling = siblingInflight(remote, baseKey, size);
+    if (sibling) {
+      await subscribeInflight(sibling.entry, sibling.requestKey, signal).catch(() => null);
+      if (signal.aborted) return null;
+      const derived = liveEntry(personId, avatar, size);
+      if (derived) return derived;
+    }
+  }
+
   const key = photoCacheKey(personId, avatar, size);
   const slot = slotKey(personId, size);
-  const cached = photoCache.get(slot);
-  if (cached && !cached.evicted && !cached.revoked && cached.key === key) return cached;
-
   const requestKey = `${remote ? "remote" : "local"}:${key}`;
   const existing = inflight.get(requestKey);
   if (existing && !existing.controller.signal.aborted) {
@@ -276,15 +402,18 @@ async function loadPersonPhotoEntry(
   const entry: InflightPhoto = {
     personId,
     baseKey,
-    key,
+    remote,
+    size,
     controller,
     subscribers: 0,
     promise: Promise.resolve(null),
   };
   entry.promise = (async () => {
     try {
+      // Revalidate with the ETag so a remount reuses the browser HTTP cache instead of re-downloading.
       const response = await desktopFetch(photoEndpoint(personId, avatar, remote, size), {
         signal: controller.signal,
+        cache: "no-cache",
       });
       if (!response.ok) {
         await response.body?.cancel();
@@ -292,13 +421,20 @@ async function loadPersonPhotoEntry(
       }
       const fetched = await response.blob();
       if (fetched.size === 0 || controller.signal.aborted) return null;
-      const blob = size === undefined ? fetched : await downscalePhotoBlob(fetched, size);
-      if (blob.size === 0 || controller.signal.aborted) return null;
-      const url = URL.createObjectURL(blob);
-      const next: CachedPhoto = { personId, baseKey, key, url, refs: 0, evicted: false, revoked: false };
-      const previous = photoCache.get(slot);
-      if (previous && previous.url !== url) evictEntry(slot, previous);
-      photoCache.set(slot, next);
+      if (size !== undefined && !isServerThumbnail(response, size)) {
+        const entries = await cacheOriginalAsThumbnails(personId, baseKey, fetched, controller.signal);
+        return entries?.get(size) ?? null;
+      }
+      const next: CachedPhoto = {
+        personId,
+        baseKey,
+        url: URL.createObjectURL(fetched),
+        refs: 0,
+        leaseOnly: false,
+        evicted: false,
+        revoked: false,
+      };
+      storeEntry(slot, next);
       return next;
     } catch (error) {
       if (controller.signal.aborted) return null;
