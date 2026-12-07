@@ -145,7 +145,7 @@ jobs:
           pixi run lint
           pixi run typecheck
       - name: Tests
-        run: pixi run test -n auto --dist loadgroup
+        run: pixi run test -n logical --dist loadgroup
       - name: Build and smoke test the package
         run: pixi run package-smoke
       # The shared action's post step reloads it from the workspace.
