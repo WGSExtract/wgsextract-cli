@@ -18,6 +18,7 @@ from .library import _linked, file_stamp
 from .library_browse import _directory, _entry_info, canonical_library_scope
 from .library_output_quarantine import (
     delete_through_quarantine,
+    deletion_error,
     moved_file_identity,
     restore_quarantined_outputs,
 )
@@ -213,16 +214,8 @@ def unlink_verified_file(
             delete_through_quarantine(
                 parent, target.root, folder, name, moved_file_identity(info)
             )
-        except FileNotFoundError:
-            raise RequestError(
-                409,
-                "library_changed",
-                "The file changed before deletion. Refresh and review it again.",
-            ) from None
         except OSError as error:
-            raise RequestError(
-                500, "delete_failed", f"Could not delete {target.path.name}: {error}"
-            ) from None
+            raise deletion_error(error, name) from None
 
 
 def _format_index_candidates(path: Path) -> list[Path]:

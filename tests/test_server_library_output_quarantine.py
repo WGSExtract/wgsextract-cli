@@ -7,13 +7,16 @@ import logging
 import os
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from wgsextract_cli.server import library_output_quarantine
 from wgsextract_cli.server.library import _id, file_stamp
+from wgsextract_cli.server.library_browse import _directory
 from wgsextract_cli.server.library_output_quarantine import QUARANTINE_FOLDER
 from wgsextract_cli.server.library_outputs import (
     delete_verified_outputs,
@@ -56,6 +59,25 @@ def _before_first_rename(
             after()
 
     monkeypatch.setattr(os, "rename", rename)
+
+
+def _hold_slot_like_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the slot inside ``_directory``, as the Windows branch does.
+
+    ``_directory`` turns any OSError crossing it into a 403 or 404, so the
+    deletion must map its own errors before they leave the slot.
+    """
+    real_slot = library_output_quarantine._quarantine_slot
+
+    @contextmanager
+    def slot(parent: int | Path, root: Path, folder: tuple[str, ...]) -> Iterator[Any]:
+        with (
+            _directory(root, folder, pin=False),
+            real_slot(parent, root, folder) as held,
+        ):
+            yield held
+
+    monkeypatch.setattr(library_output_quarantine, "_quarantine_slot", slot)
 
 
 def _delete(path: Path, guard: PathGuard) -> None:
@@ -117,12 +139,15 @@ def test_2252_restore_never_overwrites_a_new_file_at_the_original_name(
     assert str(kept) in str(error.value)
 
 
+@pytest.mark.parametrize("held_like_windows", [False, True])
 def test_2252_failed_delete_after_match_restores_the_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_like_windows: bool
 ) -> None:
     root = tmp_path / "genomes"
     output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
     guard = PathGuard([root], allow_destructive=True)
+    if held_like_windows:
+        _hold_slot_like_windows(monkeypatch)
     real_unlink = os.unlink
     calls = 0
 
@@ -140,6 +165,24 @@ def test_2252_failed_delete_after_match_restores_the_file(
 
     assert (error.value.status, error.value.code) == (500, "delete_failed")
     assert output.read_bytes() == b"generated"
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+@pytest.mark.parametrize("held_like_windows", [False, True])
+def test_2252_output_gone_before_quarantine_is_library_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_like_windows: bool
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    if held_like_windows:
+        _hold_slot_like_windows(monkeypatch)
+    _before_first_rename(monkeypatch, output.unlink)
+
+    with pytest.raises(RequestError) as error:
+        _delete(output, guard)
+
+    assert (error.value.status, error.value.code) == (409, "library_changed")
     assert not (output.parent / QUARANTINE_FOLDER).exists()
 
 

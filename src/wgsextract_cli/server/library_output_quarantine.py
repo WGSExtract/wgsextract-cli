@@ -55,6 +55,13 @@ def _changed() -> RequestError:
     )
 
 
+def deletion_error(error: OSError, name: str) -> RequestError:
+    """Map an OSError from deleting ``name`` to its request error."""
+    if isinstance(error, FileNotFoundError):
+        return _changed()
+    return RequestError(500, "delete_failed", f"Could not delete {name}: {error}")
+
+
 def _open_child_directory(parent: int, name: str) -> int:
     if sys.platform == "win32":
         raise OSError("Descriptor-relative folders require POSIX.")
@@ -196,25 +203,41 @@ def delete_through_quarantine(
     has been taken meanwhile stays in quarantine and the error names it.
     """
     with _quarantine_slot(parent, root, folder) as slot:
-        _move_into_slot(parent, slot.handle, name)
-        failure: BaseException
+        # Mapped here: on Windows the slot's held folders report any OSError
+        # crossing them as a denial.
         try:
-            moved = _entry_info(slot.handle, name)
-            if (
-                not _linked(moved)
-                and stat.S_ISREG(moved.st_mode)
-                and moved_file_identity(moved) == identity
-            ):
-                _delete_from_slot(slot.handle, name)
-                return
-            failure = _changed()
-        except BaseException as error:
-            failure = error
-        if not _restore_from_slot(slot.handle, parent, name):
-            raise _left_in_quarantine(
-                slot.path / name, root.joinpath(*folder, name)
-            ) from failure
-        raise failure
+            _delete_through_slot(slot, parent, root, folder, name, identity)
+        except OSError as error:
+            raise deletion_error(error, name) from None
+
+
+def _delete_through_slot(
+    slot: _Slot,
+    parent: int | Path,
+    root: Path,
+    folder: tuple[str, ...],
+    name: str,
+    identity: tuple[int, ...],
+) -> None:
+    _move_into_slot(parent, slot.handle, name)
+    failure: BaseException
+    try:
+        moved = _entry_info(slot.handle, name)
+        if (
+            not _linked(moved)
+            and stat.S_ISREG(moved.st_mode)
+            and moved_file_identity(moved) == identity
+        ):
+            _delete_from_slot(slot.handle, name)
+            return
+        failure = _changed()
+    except BaseException as error:
+        failure = error
+    if not _restore_from_slot(slot.handle, parent, name):
+        raise _left_in_quarantine(
+            slot.path / name, root.joinpath(*folder, name)
+        ) from failure
+    raise failure
 
 
 def _restore_slot(slot: _Slot, parent: int | Path, original: Path) -> None:
