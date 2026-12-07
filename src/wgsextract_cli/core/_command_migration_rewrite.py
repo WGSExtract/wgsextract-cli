@@ -113,8 +113,13 @@ def _rewrite_report_sections(
         sources = section.get("sources")
         if isinstance(sources, list):
             for source in sources:
-                if isinstance(source, dict) and _rewrite_command_field(
-                    source, renamed_commands
+                if not isinstance(source, dict):
+                    continue
+                if _rewrite_command_field(source, renamed_commands):
+                    changed = True
+                latest_attempt = source.get("latest_attempt")
+                if isinstance(latest_attempt, dict) and _rewrite_command_field(
+                    latest_attempt, renamed_commands
                 ):
                     changed = True
         missing = section.get("missing")

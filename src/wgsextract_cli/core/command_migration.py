@@ -34,9 +34,10 @@ from ._command_migration_rewrite import (
     MigrationSummary as MigrationSummary,
 )
 
-# Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS so
-# the automatic one-time migration runs once after upgrade.
-MIGRATION_VERSION = 2
+# Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
+# extends the fields rewritten, so the automatic one-time migration runs once
+# after upgrade.
+MIGRATION_VERSION = 3
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
