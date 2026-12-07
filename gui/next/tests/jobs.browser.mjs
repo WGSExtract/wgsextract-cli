@@ -1934,8 +1934,8 @@ test(
     // Remote browser must not expose history-removal controls and must lock running and queued cancel actions.
     remote = true;
     jobs = [
-      { id: "active-run", op: "realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
-      { id: "remote-queued", op: "bam/sort", status: "queued", created: "2026-12-06T06:01:00Z", output_count: 0 },
+      { id: "active-run", op: "reads/realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
+      { id: "remote-queued", op: "reads/sort", status: "queued", created: "2026-12-06T06:01:00Z", output_count: 0 },
       {
         id: "remote-queued-dl",
         op: "ref/library",
