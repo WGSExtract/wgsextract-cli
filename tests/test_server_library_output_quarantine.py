@@ -36,13 +36,13 @@ def _make_file(path: Path, data: bytes) -> Path:
 def _leave_in_quarantine(root: Path, folder: Path, name: str, data: bytes) -> Path:
     """Leave ``name`` in a slot, as a deletion interrupted after its move would.
 
-    The slot comes from ``_quarantine_slot``, so its owner and permissions are
+    The slot comes from ``quarantine_slot``, so its owner and permissions are
     the ones a real deletion gives it on each platform.
     """
     parts = folder.relative_to(root).parts
     with (
         _directory(root, parts, pin=False) as parent,
-        library_output_quarantine._quarantine_slot(parent, root, parts) as slot,
+        library_output_quarantine.quarantine_slot(parent, root, parts) as slot,
     ):
         left = slot.path / name
         left.write_bytes(data)
@@ -83,17 +83,19 @@ def _hold_slot_like_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     ``_directory`` turns any OSError crossing it into a 403 or 404, so the
     deletion must map its own errors before they leave the slot.
     """
-    real_slot = library_output_quarantine._quarantine_slot
+    real_slot = library_output_quarantine.quarantine_slot
 
     @contextmanager
-    def slot(parent: int | Path, root: Path, folder: tuple[str, ...]) -> Iterator[Any]:
+    def slot(
+        parent: int | Path, root: Path, folder: tuple[str, ...]
+    ) -> Iterator[library_output_quarantine.QuarantineSlot]:
         with (
             _directory(root, folder, pin=False),
             real_slot(parent, root, folder) as held,
         ):
             yield held
 
-    monkeypatch.setattr(library_output_quarantine, "_quarantine_slot", slot)
+    monkeypatch.setattr(library_output_quarantine, "quarantine_slot", slot)
 
 
 def _delete(path: Path, guard: PathGuard) -> None:
@@ -417,16 +419,52 @@ def test_2252_writable_slot_is_never_restored_from(
     assert not left.exists()
 
 
-def _quarantine_decision(*, created: bool) -> str:
+def _quarantine_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    created: bool,
+    check_access: Callable[..., library_output_quarantine.FolderAccess],
+) -> str:
     """Use a quarantine folder, refuse it with the reason, or delete in place."""
-    path = Path("quarantine")
-    try:
-        library_output_quarantine._require_private(path, path, created=created)
-    except RequestError as refused:
-        assert (refused.status, refused.code) == (500, "delete_failed")
-        return str(refused)
-    except library_output_quarantine._QuarantineUnavailable:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / QUARANTINE_FOLDER
+    if not created:
+        quarantine.mkdir()
+    seen_created: list[bool] = []
+
+    def report_access(
+        dir_handle: int | Path, path: Path, *, created: bool
+    ) -> library_output_quarantine.FolderAccess:
+        seen_created.append(created)
+        return check_access(dir_handle, path, created=created)
+
+    monkeypatch.setattr(library_output_quarantine, "folder_access", report_access)
+    parts = folder.relative_to(root).parts
+    identity = library_output_quarantine.moved_file_identity(output.lstat())
+
+    with caplog.at_level(logging.WARNING):
+        try:
+            with _directory(root, parts, pin=False) as parent:
+                library_output_quarantine.delete_through_quarantine(
+                    parent, root, parts, output.name, identity
+                )
+        except RequestError as refused:
+            assert seen_created == [created]
+            assert (refused.status, refused.code) == (500, "delete_failed")
+            assert str(quarantine) in str(refused)
+            assert output.read_bytes() == b"generated"
+            return str(refused)
+
+    assert not output.exists()
+    assert not quarantine.exists()
+    if "in place instead" in caplog.text:
+        assert seen_created == [created]
         return "in place"
+    assert seen_created == [created, True]
     return "used"
 
 
@@ -444,16 +482,23 @@ def _quarantine_decision(*, created: bool) -> str:
     ],
 )
 def test_2252_quarantine_folder_access_decides_use_refusal_or_in_place(
-    monkeypatch: pytest.MonkeyPatch, access: str, created: bool, outcome: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    access: library_output_quarantine.FolderAccess,
+    created: bool,
+    outcome: str,
 ) -> None:
     """The decision both platforms share; Windows reports ``access`` from its DACL."""
-    monkeypatch.setattr(
-        library_output_quarantine,
-        "_folder_access",
-        lambda _folder, _path, *, created: access,
+    result = _quarantine_decision(
+        tmp_path,
+        monkeypatch,
+        caplog,
+        created=created,
+        check_access=lambda _folder, _path, *, created: access,
     )
 
-    assert outcome in _quarantine_decision(created=created)
+    assert outcome in result
 
 
 @pytest.mark.parametrize(
@@ -461,14 +506,26 @@ def test_2252_quarantine_folder_access_decides_use_refusal_or_in_place(
     [(False, "its permissions can't be checked"), (True, "in place")],
 )
 def test_2252_quarantine_whose_access_check_fails_is_refused_unless_just_made(
-    monkeypatch: pytest.MonkeyPatch, created: bool, outcome: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    created: bool,
+    outcome: str,
 ) -> None:
-    def unreadable(_folder: object, _path: Path, *, created: bool) -> str:
+    def unreadable(
+        _folder: object, _path: Path, *, created: bool
+    ) -> library_output_quarantine.FolderAccess:
         raise PermissionError(errno.EACCES, "denied")
 
-    monkeypatch.setattr(library_output_quarantine, "_folder_access", unreadable)
+    result = _quarantine_decision(
+        tmp_path,
+        monkeypatch,
+        caplog,
+        created=created,
+        check_access=unreadable,
+    )
 
-    assert outcome in _quarantine_decision(created=created)
+    assert outcome in result
 
 
 def _without_permissions(

@@ -49,13 +49,15 @@ if sys.platform == "win32":
 QUARANTINE_FOLDER = ".wgse-delete-quarantine"
 _SLOT_LOCK_SUFFIX = ".lock"
 
+FolderAccess = Literal["private", "foreign", "shared", "unrestricted"]
+
 
 class _QuarantineUnavailable(Exception):
     """A quarantine folder this deletion made can't be made owner-only."""
 
 
 @dataclass(frozen=True)
-class _Slot:
+class QuarantineSlot:
     """One private per-deletion folder inside the quarantine folder."""
 
     handle: int | Path
@@ -102,9 +104,8 @@ def _refused(path: Path, reason: str) -> RequestError:
     )
 
 
-def _folder_access(
-    folder: int | Path, path: Path, *, created: bool
-) -> Literal["private", "foreign", "shared", "unrestricted"]:
+def folder_access(folder: int | Path, path: Path, *, created: bool) -> FolderAccess:
+    """Classify a quarantine folder's OS access and tighten POSIX modes."""
     if sys.platform == "win32":
         return windows_folder_access(path)
     else:
@@ -135,7 +136,7 @@ def _require_private(folder: int | Path, path: Path, *, created: bool) -> None:
     place.
     """
     try:
-        access = _folder_access(folder, path, created=created)
+        access = folder_access(folder, path, created=created)
     except OSError as error:
         if not created:
             raise _refused(path, f"its permissions can't be checked: {error}") from None
@@ -265,9 +266,9 @@ def _held_quarantine_folder(
 
 
 @contextmanager
-def _quarantine_slot(
+def quarantine_slot(
     parent: int | Path, root: Path, folder: tuple[str, ...]
-) -> Iterator[_Slot]:
+) -> Iterator[QuarantineSlot]:
     """Create a private slot in ``folder``'s quarantine; remove it once empty."""
     token = uuid4().hex
     quarantine_path = root.joinpath(*folder, QUARANTINE_FOLDER)
@@ -288,7 +289,7 @@ def _quarantine_slot(
                 slot = _open_child_directory(quarantine, token)
                 try:
                     _require_private(slot, slot_path, created=True)
-                    yield _Slot(slot, slot_path)
+                    yield QuarantineSlot(slot, slot_path)
                 finally:
                     os.close(slot)
         finally:
@@ -315,7 +316,7 @@ def _quarantine_slot(
                     ) as slot_handle,
                 ):
                     _require_private(slot_handle, slot_path, created=True)
-                    yield _Slot(slot_handle, slot_path)
+                    yield QuarantineSlot(slot_handle, slot_path)
         finally:
             with contextlib.suppress(OSError):
                 quarantine_path.rmdir()
@@ -396,7 +397,7 @@ def delete_through_quarantine(
     has been taken meanwhile stays in quarantine and the error names it.
     """
     try:
-        with _quarantine_slot(parent, root, folder) as slot:
+        with quarantine_slot(parent, root, folder) as slot:
             # Mapped here: on Windows the slot's held folders report any
             # OSError crossing them as a denial.
             try:
@@ -440,7 +441,7 @@ def _delete_in_place(
 
 
 def _delete_through_slot(
-    slot: _Slot,
+    slot: QuarantineSlot,
     parent: int | Path,
     root: Path,
     folder: tuple[str, ...],
@@ -469,7 +470,7 @@ def _delete_through_slot(
     raise failure
 
 
-def _restore_slot(slot: _Slot, parent: int | Path, original: Path) -> bool:
+def _restore_slot(slot: QuarantineSlot, parent: int | Path, original: Path) -> bool:
     """Put back what ``slot`` holds; False, restoring nothing, unless it is private."""
     try:
         _require_private(slot.handle, slot.path, created=False)
@@ -510,14 +511,16 @@ def _restore_named_slot(
         except OSError:
             return False
         try:
-            return _restore_slot(_Slot(slot, slot_path), parent, original)
+            return _restore_slot(QuarantineSlot(slot, slot_path), parent, original)
         finally:
             os.close(slot)
     try:
         with _directory(
             root, (*folder, QUARANTINE_FOLDER, token), pin=False
         ) as slot_handle:
-            return _restore_slot(_Slot(slot_handle, slot_path), parent, original)
+            return _restore_slot(
+                QuarantineSlot(slot_handle, slot_path), parent, original
+            )
     except RequestError as error:
         return error.status == 404
 
