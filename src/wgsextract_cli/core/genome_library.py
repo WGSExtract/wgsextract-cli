@@ -185,7 +185,8 @@ def _load_or_create_genome_config(
                 f"Didn't save the files found to {config_path}: another run "
                 "changed it meanwhile."
             )
-        except OSError as e:  # a read-only genome folder still works
+        # A read-only genome folder, or a catalog lock left behind, still works.
+        except (OSError, WGSExtractError) as e:
             logging.warning(f"Couldn't save {config_path}: {e}")
 
     return {**existing, **additions}

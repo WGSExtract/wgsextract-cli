@@ -9,5 +9,6 @@
   file staged while saving is never readable by more users than the catalog
   itself. A save lock left behind by a run that stopped, even on another
   computer sharing the library, is cleared after a minute, and a save that
-  times out names the lock to delete
+  times out names the lock to delete. A `--genome` command warns instead of
+  failing when it can't save the files it found
   ([#2275, library output deletion edge cases](https://github.com/WGSExtract/wgsextract-cli/issues/2275)).

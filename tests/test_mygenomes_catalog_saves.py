@@ -198,6 +198,29 @@ def test_2275_a_catalog_lock_another_computer_left_is_reclaimed(library: Path) -
     assert not lock.exists()
 
 
+def test_2275_genome_discovery_warns_when_the_catalog_lock_is_held(
+    library: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    folder = library / "Jane"
+    bam = _data(folder / "jane.bam", 100)
+    config_path = folder / GENOME_CONFIG_NAME
+    lock = folder / f".{GENOME_CONFIG_NAME}.lock"
+    lock.write_text(
+        json.dumps({"pid": 4242, "host": "another-computer", "token": "held"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(genome_library, "GENOME_CONFIG_LOCK_TIMEOUT_SECONDS", 0.2)
+    args = Namespace(genome="Jane", outdir=None, input=None)
+
+    with caplog.at_level(logging.WARNING):
+        genome_library.apply_genome_selection(args, set())
+
+    assert args.input == str(bam)
+    assert f"Couldn't save {config_path}" in caplog.text
+    assert f"delete {lock}" in caplog.text
+    assert not config_path.exists()
+
+
 def test_2275_genome_discovery_keeps_a_catalog_saved_while_it_scanned(
     library: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
