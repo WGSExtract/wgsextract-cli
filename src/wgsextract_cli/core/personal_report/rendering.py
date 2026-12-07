@@ -13,6 +13,7 @@ from wgsextract_cli.core.docs_links import doc_url
 from wgsextract_cli.core.report_documents import (
     ReportAcmgDocument,
     ReportAncestryDocument,
+    ReportAncestryRegionDocument,
     ReportAttemptDocument,
     ReportCallabilityDocument,
     ReportClinvarDocument,
@@ -314,14 +315,23 @@ def _html_section_body(
     elif name == "ancestry" and sections["ancestry"]["components"]:
         section = sections["ancestry"]
         out.append(f'<p class="muted">{_h(section["note"])}</p>')
-        for k in sorted({c["k"] for c in section["components"]}):
+        views: list[tuple[str, Sequence[ReportAncestryRegionDocument]]] = [
+            (
+                f"{'Continental' if k == 7 else 'Sub-continental'} (K={k})",
+                [c for c in section["components"] if c["k"] == k],
+            )
+            for k in sorted({c["k"] for c in section["components"]})
+        ]
+        if section.get("regions"):
+            views.append(("Regions", section["regions"]))
+        for title, shares in views:
             out.append(
-                f"<h3>{'Continental' if k == 7 else 'Sub-continental'} (K={k})</h3>"
+                f"<h3>{_h(title)}</h3>"
                 "<table><tr><th>Component</th><th>Share</th><th>95% interval</th>"
                 "<th></th><th>Most common in</th></tr>"
             )
-            for c in section["components"]:
-                if c["k"] != k or c["upper"] < 0.005:
+            for c in shares:
+                if c["upper"] < 0.005:
                     continue
                 width = round(100 * c["proportion"])
                 out.append(
@@ -732,10 +742,16 @@ def render_markdown(report: ReportDocument, base: str = ".") -> str:
         if name == "ancestry" and sections["ancestry"]["components"]:
             section = sections["ancestry"]
             out += ["", f"_{_md(section['note'])}_"]
-            for k in sorted({c["k"] for c in section["components"]}):
+            md_views: list[tuple[str, Sequence[ReportAncestryRegionDocument]]] = [
+                (f"K={k}:", [c for c in section["components"] if c["k"] == k])
+                for k in sorted({c["k"] for c in section["components"]})
+            ]
+            if section.get("regions"):
+                md_views.append(("Regions:", section["regions"]))
+            for title, shares in md_views:
                 out += [
                     "",
-                    f"K={k}:",
+                    title,
                     "",
                     "| Component | Share | 95% interval | Most common in |",
                     "|---|---|---|---|",
@@ -744,8 +760,8 @@ def render_markdown(report: ReportDocument, base: str = ".") -> str:
                     f"| {_md(c['name'])} | {c['proportion']:.1%} | "
                     f"{c['lower']:.1%}-{c['upper']:.1%} | "
                     f"{_md(c['reference_populations'])} |"
-                    for c in section["components"]
-                    if c["k"] == k and c["upper"] >= 0.005
+                    for c in shares
+                    if c["upper"] >= 0.005
                 ]
         if name == "structural_variants" and sections["structural_variants"].get(
             "all_svs"

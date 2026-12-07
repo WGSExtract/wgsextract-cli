@@ -143,7 +143,11 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
         ),
     )
     record("aadr", _file_bytes(aadr_2m_path(library)))
-    record("ancestry", _file_bytes(ancestry_reference.path(library)))
+    record(
+        "ancestry",
+        _file_bytes(ancestry_reference.path(library))
+        + _file_bytes(ancestry_reference.regions_path(library)),
+    )
     ybrowse_total = 0
     for build in BUILDS:
         root = Path(library, "ybrowse", build)
@@ -443,6 +447,14 @@ def verify_resource(
                 "The ancestry reference is missing or outside the library's allowed folders."
             )
         ancestry_reference.load(library, fetch=False)
+        if ancestry_reference.regions_installed(library):
+            # Optional; when present it must match its pin and the base file.
+            if not _file(ancestry_reference.regions_path(library)):
+                raise WGSExtractError(
+                    "The regional ancestry reference is outside the library's "
+                    "allowed folders."
+                )
+            ancestry_reference.load_regions(library)
     elif kind == "bootstrap":
         _verify_bootstrap(library)
     elif kind == "ybrowse":

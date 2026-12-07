@@ -7,12 +7,13 @@ import csv
 import json
 from pathlib import Path
 
+import jsonschema
 import pytest
 
-from tests.ancestry_helpers import build, raw_23andme, regions_file
+from tests.ancestry_helpers import build, raw_23andme, reads_bam, regions_file
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.core import ancestry_reference
+from wgsextract_cli.core import ancestry_reference, personal_report
 from wgsextract_cli.core.result_card import render_card
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
@@ -192,3 +193,42 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     assert installed.exit_code == 0, installed.error
     assert (library / "ancestry" / ancestry_reference.REGIONS_NAME).is_file()
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
+
+
+@needs_htslib
+def test_ref_status_lists_and_verifies_the_regional_file(sample, regions):
+    reflib = sample["reflib"]
+
+    def status(**fields):
+        return api.ref.status(api.RefStatusParams(ref=reflib, **fields))
+
+    listed = status(inventory_only=True).details["ancestry"]["regions"]
+    assert listed == {"installed": True, "file": str(regions)}
+    verified = status(verify_resource="ancestry", resource_build="hg38")
+    assert verified.details["status"] == "verified"
+
+    regions.write_bytes(regions.read_bytes() + b"tampered")
+    with pytest.raises(api.CommandFailed, match="pinned SHA-256"):
+        status(verify_resource="ancestry", resource_build="hg38")
+
+
+@needs_htslib
+def test_personal_report_shows_the_regions_largest_first(tmp_path, sample, regions):
+    folder = tmp_path / "genome"
+    folder.mkdir()
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
+    bam = reads_bam(sample, folder / "s.bam", depth=10)
+    result = _run(sample, bam, outdir=None)
+    assert result.exit_code == 0, result.error
+
+    report = api.report.build(api.ReportParams(workspace=folder))
+    jsonschema.validate(report.details, personal_report.load_schema())
+    section = report.details["sections"]["ancestry"]
+    assert {c["k"] for c in section["components"]} == {7, 12}
+    shares = [r["proportion"] for r in section["regions"]]
+    assert len(shares) == 10 and shares == sorted(shares, reverse=True)
+    assert section["regions"][0]["name"] == "Region 1"
+    html = next(folder.glob("*_personal_report.html")).read_text(encoding="utf-8")
+    assert "<h3>Regions</h3>" in html
+    markdown = next(folder.glob("*_personal_report.md")).read_text(encoding="utf-8")
+    assert "Regions:" in markdown

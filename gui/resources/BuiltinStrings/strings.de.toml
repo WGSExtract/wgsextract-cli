@@ -1885,7 +1885,8 @@
 "next.guided.ancestry.confidence" = "Gemeldetes Vertrauen: %{confidence}"  # i18n-source-hash:1d048723
 "next.guided.ancestry.continental" = "Kontinental"  # i18n-source-hash:7b1081b0
 "next.guided.ancestry.panelVersion" = "Version des Referenzpanels: %{version}"  # i18n-source-hash:147dbd02
-"next.guided.ancestry.regional" = "Regional"  # i18n-ignore
+"next.guided.ancestry.regional" = "Subkontinental"  # i18n-source-hash:07657681
+"next.guided.ancestry.regions" = "Regionen"  # i18n-source-hash:03971123
 "next.guided.ancestry.sitesAvailable" = "%{used}-Websites, die von %{available} verwendet werden, verfügbar"  # i18n-source-hash:a8e1abb1
 "next.guided.ancestry.sitesUsed" = "Verwendete %{used}-Standorte"  # i18n-source-hash:c11326cc
 "next.guided.convert.detail.an-indexed-bam-with-the-same" = "Ein indiziertes BAM mit den gleichen ausgerichteten Lesewerten."  # i18n-source-hash:cd4985a0

@@ -26,7 +26,9 @@ In the desktop app this is **Ancestral Roots**, a task page of its
 own and the first button of **BAM / CRAM: Analyze & Report: Haplogroup
 Analysis**. Genetic genealogists know this kind of tool as an admixture
 calculator, like GEDmatch's; those use other references, so their numbers
-differ. The app shows the result as a card with a bar for each component.
+differ. The app shows the result as a card with a bar for each component;
+the guided page switches between **Continental** (K=7), **Sub-continental**
+(K=12) and, with the regional view, **Regions**.
 
 ```sh
 wgsextract ancestry admixture --input me.cram
@@ -153,7 +155,9 @@ intervals as it should.
 
 The K=7 mixture shares of at least 0.5% are recorded in the
 [sample workspace](sample-workspace.md) as the `ancestry` fact, and the
-[personal report](personal-report.md) shows both views.
+[personal report](personal-report.md) shows each view, the regions largest
+first. `wgsextract ref status` lists the regional file, and
+`--verify-resource ancestry` checks it against its pin when it is installed.
 
 ## Accuracy
 

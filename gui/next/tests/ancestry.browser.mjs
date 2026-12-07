@@ -106,7 +106,7 @@ test(
       await capture(page, `${person.id}-k7`, directory);
       await page.emulateMedia({ colorScheme: "light" });
       await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
-      await page.getByText("Regional", { exact: true }).click();
+      await page.getByText("Sub-continental", { exact: true }).click();
       const northernEuropean = page.getByRole("rowheader", { name: "northern european", exact: true });
       assert.equal(await colourOf(northernEuropean.locator(".ancestry-swatch")), swatch);
       await capture(page, `${person.id}-k12`, directory);
@@ -166,7 +166,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
   await page.getByText("Synthetic preview result").waitFor();
   await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
-  assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
+  assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).count(), 0);
   await page
     .getByRole("region", { name: "Ancestral Roots (an Admixture calculator)", exact: true })
     .getByText("From a microarray:")
@@ -185,9 +185,14 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
   assert.equal(await page.getByRole("table").count(), 0);
   await page.getByRole("button", { name: "Estimate Mixture" }).click();
-  await page.getByRole("radio", { name: "Continental" }).press("ArrowRight");
-  assert.equal(await page.getByRole("radio", { name: "Regional" }).isChecked(), true);
+  await page.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
+  assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
   await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor();
+  await page.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
+  assert.equal(await page.getByRole("radio", { name: "Regions" }).isChecked(), true);
+  await page.getByRole("rowheader", { name: "region e", exact: true }).waitFor();
+  assert.equal(await page.getByRole("rowheader", { name: "version", exact: true }).count(), 0);
+  await page.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
   await capture(page, "ancestry");
 
   const library = await (await fetch(`${url}/v1/library`)).json();

@@ -316,6 +316,15 @@ class ReportAncestryComponentDocument(TypedDict):
     reference_populations: str
 
 
+class ReportAncestryRegionDocument(TypedDict):
+    name: str
+    region: str
+    proportion: Annotated[float, Constraints(minimum=0, maximum=1)]
+    lower: Annotated[float, Constraints(minimum=0, maximum=1)]
+    upper: Annotated[float, Constraints(minimum=0, maximum=1)]
+    reference_populations: str
+
+
 class ReportAncestryRequired(ReportSectionDocument):
     note: str
     components: list[ReportAncestryComponentDocument]
@@ -325,6 +334,8 @@ class ReportAncestryRequired(ReportSectionDocument):
 class ReportAncestryFields(TypedDict, total=False):
     evidence: str | None
     metrics: dict[str, object]
+    # The optional regional view (#2349): shares of named regions, largest first.
+    regions: list[ReportAncestryRegionDocument]
 
 
 class ReportAncestryDocument(ReportAncestryRequired, ReportAncestryFields):
