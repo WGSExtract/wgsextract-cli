@@ -14,8 +14,9 @@ from tests.server_helpers import TOKEN, Client, _serve
 from tests.test_server_library import _choice, _inventory
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
-from wgsextract_cli.core.mygenomes.catalog import load_entry
+from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
+from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.server import library_mygenomes, library_mygenomes_writes
 from wgsextract_cli.server.http_api import Server
@@ -374,6 +375,90 @@ def test_removing_a_person_does_not_follow_a_symlinked_entry_folder(
 
     assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
     assert (outside / GENOME_CONFIG_NAME).is_file()
+
+
+def _lab_record_in_alice(mygenomes: Path, sample: Path) -> Path:
+    """Alice's catalog records the external ``sample`` as lab; returns her folder."""
+    alice = create_entry("Alice", "genome", mygenomes)
+    add_files(alice, [catalog_file(sample, mygenomes, origin="lab")])
+    alice.save()
+    return alice.folder
+
+
+def _alice_origin(folder: Path, sample: Path) -> str | None:
+    record = load_entry(folder, "Alice").find(sample)
+    return record.origin if record is not None else None
+
+
+def _alice_online_only(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    config_inode = (folder / GENOME_CONFIG_NAME).stat().st_ino
+    monkeypatch.setattr(
+        library_mygenomes_writes,
+        "is_cloud_offline",
+        lambda info: info.st_ino == config_inode,
+    )
+
+
+def test_registration_saves_the_new_owner_before_releasing_the_old_record(
+    shared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mygenomes, browse = shared
+    sample = browse / "wgse" / "sample.bam"
+    alice = _lab_record_in_alice(mygenomes, sample)
+    bob = create_entry("Bob", "genome", mygenomes)
+    bob_id = _id(library_mygenomes.canonical_dir(bob.folder))
+    save = Entry.save
+
+    def save_failing_for_bob(entry: Entry) -> None:
+        if entry.folder.name == "Bob":
+            raise OSError("disk full")
+        save(entry)
+
+    monkeypatch.setattr(Entry, "save", save_failing_for_bob)
+    with pytest.raises(RequestError) as failed:
+        library_mygenomes_writes.register_in_mygenomes(
+            mygenomes, sample, person_id=bob_id, name="Bob"
+        )
+
+    assert (failed.value.status, failed.value.code) == (500, "catalog_save_failed")
+    assert _alice_origin(alice, sample) == "lab"
+
+
+def test_registering_to_a_new_person_checks_every_catalog_first(
+    shared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mygenomes, browse = shared
+    sample = browse / "wgse" / "sample.bam"
+    alice = _lab_record_in_alice(mygenomes, sample)
+    _alice_online_only(monkeypatch, alice)
+
+    with pytest.raises(RequestError) as refused:
+        library_mygenomes_writes.register_in_mygenomes(
+            mygenomes, sample, person_id=None, name="Carol"
+        )
+
+    assert (refused.value.status, refused.value.code) == (409, "online_only")
+    assert not (mygenomes / "Carol").exists()
+    assert _alice_origin(alice, sample) == "lab"
+
+
+def test_moving_to_a_new_person_checks_the_source_catalog_first(
+    shared: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mygenomes, browse = shared
+    sample = browse / "wgse" / "sample.bam"
+    alice = _lab_record_in_alice(mygenomes, sample)
+    _alice_online_only(monkeypatch, alice)
+    file_id = _id(library_mygenomes.canonical_dir(sample.parent) / sample.name)
+
+    with pytest.raises(RequestError) as refused:
+        library_mygenomes_writes.move_mygenomes_file_person(
+            mygenomes, file_id, new_name="Carol"
+        )
+
+    assert (refused.value.status, refused.value.code) == (409, "online_only")
+    assert not (mygenomes / "Carol").exists()
+    assert _alice_origin(alice, sample) == "lab"
 
 
 def test_shared_catalog_routes_refuse_a_remote_server(tmp_path: Path) -> None:

@@ -645,3 +645,48 @@ def test_unreadable_catalog_refuses_generated_outputs_and_remove(
     with pytest.raises(WGSExtractError, match="Failed to read"):
         remove_entry(loaded, delete_outputs=True)
     assert lab_vcf.exists()
+
+
+def test_catalog_save_refuses_to_overwrite_a_concurrent_edit(tmp_path: Path) -> None:
+    from wgsextract_cli.core.genome_library import (
+        GENOME_CONFIG_NAME,
+        GenomeConfigChanged,
+    )
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    stale = load_entry(created.folder, created.id)
+    concurrent = load_entry(created.folder, created.id)
+    concurrent.note = "set from the CLI"
+    concurrent.save()
+    edited = created.config_path.read_bytes()
+
+    stale.note = "set from the New UI"
+    with pytest.raises(GenomeConfigChanged):
+        stale.save()
+
+    assert created.config_path.read_bytes() == edited
+    assert [p.name for p in created.folder.iterdir()] == [GENOME_CONFIG_NAME]
+
+
+def test_catalog_save_failing_midway_keeps_the_previous_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import genome_library
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    before = created.config_path.read_bytes()
+
+    def failing_fsync(descriptor: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(genome_library.os, "fsync", failing_fsync)
+    created.note = "never written"
+    with pytest.raises(OSError, match="disk full"):
+        created.save()
+
+    assert created.config_path.read_bytes() == before
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]

@@ -1,10 +1,13 @@
 import contextlib
 import logging
+import os
 import re
+import stat
 import sys
 from argparse import Namespace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from uuid import uuid4
 
 import tomli_w
 
@@ -222,9 +225,60 @@ def format_genome_config(config: dict[str, Any]) -> str:
     return text
 
 
-def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
-    """Write the known path keys (or commented placeholders), keeping any other keys."""
-    config_path.write_text(format_genome_config(config), encoding="utf-8", newline="\n")
+GenomeConfigStamp = tuple[int, int, int, int]
+
+
+class GenomeConfigChanged(WGSExtractError):
+    """``genome-config.toml`` changed on disk since it was read."""
+
+
+def genome_config_stamp(config_path: Path) -> GenomeConfigStamp | None:
+    """The identity of ``config_path`` as last written, or None when missing."""
+    try:
+        info = config_path.stat()
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def write_genome_config(
+    config_path: Path,
+    config: dict[str, Any],
+    *,
+    expected_stamp: GenomeConfigStamp | None = None,
+    check_stamp: bool = False,
+) -> None:
+    """Write the known path keys (or commented placeholders), keeping any other keys.
+
+    The file is replaced atomically, so a crash or a concurrent reader never
+    sees it half written. With ``check_stamp`` the write is refused with
+    ``GenomeConfigChanged`` when the file's ``genome_config_stamp`` is no
+    longer ``expected_stamp``.
+    """
+    target = config_path.resolve() if config_path.is_symlink() else config_path
+    payload = format_genome_config(config).encode("utf-8")
+    try:
+        mode: int | None = stat.S_IMODE(target.stat().st_mode)
+    except FileNotFoundError:
+        mode = None
+    temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode is not None:
+            os.chmod(temp, mode)
+        if check_stamp and genome_config_stamp(target) != expected_stamp:
+            raise GenomeConfigChanged(
+                f"{config_path} changed on disk while saving; reload and try again."
+            )
+        os.replace(temp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
 
 
 def _set_alignment_input(

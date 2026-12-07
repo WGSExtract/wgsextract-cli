@@ -22,6 +22,8 @@ from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_KEYS,
     GENOME_CONFIG_NAME,
+    GenomeConfigStamp,
+    genome_config_stamp,
     genome_folder,
     read_genome_config,
     write_genome_config,
@@ -127,6 +129,8 @@ class Entry:
     excluded: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
     config_online_only: bool = False
+    # The catalog as read: saving refuses to overwrite a later edit.
+    config_stamp: GenomeConfigStamp | None = None
 
     @property
     def config_path(self) -> Path:
@@ -183,8 +187,14 @@ class Entry:
             raise UsageError(online_only_message(self.config_path))
         document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
-        write_genome_config(self.config_path, document)
+        write_genome_config(
+            self.config_path,
+            document,
+            expected_stamp=self.config_stamp,
+            check_stamp=True,
+        )
         self.raw = document
+        self.config_stamp = genome_config_stamp(self.config_path)
 
     def require_readable_catalog(self, action: str) -> None:
         """Fail closed before destructive or output-eligibility checks when
@@ -230,6 +240,7 @@ def entry_from_raw(
     raw: dict[str, Any],
     *,
     config_online_only: bool = False,
+    config_stamp: GenomeConfigStamp | None = None,
 ) -> Entry:
     """Build an ``Entry`` from an already-parsed ``genome-config.toml`` mapping."""
     found = raw.get("entry")
@@ -262,6 +273,7 @@ def entry_from_raw(
         excluded=[str(p) for p in excluded] if isinstance(excluded, list) else [],
         raw=raw,
         config_online_only=config_online_only,
+        config_stamp=config_stamp,
     )
 
 
@@ -272,8 +284,17 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
     config_online_only = is_cloud_offline_path(
         config_path, follow_symlinks=False
     ) or is_cloud_offline_path(config_path)
+    # Stamped before reading, so an edit in between fails the save instead
+    # of being overwritten.
+    stamp = genome_config_stamp(config_path)
     raw = {} if config_online_only else read_genome_config(config_path)
-    return entry_from_raw(folder, entry_id, raw, config_online_only=config_online_only)
+    return entry_from_raw(
+        folder,
+        entry_id,
+        raw,
+        config_online_only=config_online_only,
+        config_stamp=stamp,
+    )
 
 
 def _default_kind(entry_id: str) -> Kind:

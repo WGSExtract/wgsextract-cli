@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
@@ -85,6 +85,8 @@ def save_entry(entry: Entry) -> None:
     check_entry_writable(entry)
     try:
         entry.save()
+    except GenomeConfigChanged as error:
+        raise RequestError(409, "library_changed", str(error)) from error
     except UsageError as error:
         raise RequestError(409, "online_only", str(error)) from error
     except OSError as error:
@@ -162,20 +164,27 @@ def _registration_origin(
     return _implicit_origin(known, path)
 
 
-def _remove_file_from_other_entries(
-    known: Iterable[Entry], path: Path, *, keep_folder: Path
-) -> None:
-    keep_key = path_key(keep_folder)
-    changed: list[Entry] = []
-    for other in known:
-        if path_key(other.folder) == keep_key:
-            continue
-        if other.find(path) is not None or path.absolute().is_relative_to(other.folder):
-            check_entry_writable(other)
-            if remove_files(other, [path]):
-                changed.append(other)
-    for other in changed:
-        save_entry(other)
+def _release_from_other_entries(
+    known: Iterable[Entry], path: Path, *, keep_folder: Path | None
+) -> list[Entry]:
+    """Take ``path`` out of every entry but ``keep_folder``'s, in memory only.
+
+    Every such catalog is checked writable before any is changed. Returns
+    the changed entries, which the caller saves after the file's new owner
+    so a failed save never leaves the file without a record.
+    """
+    keep_key = path_key(keep_folder) if keep_folder is not None else None
+    owners = [
+        other
+        for other in known
+        if path_key(other.folder) != keep_key
+        and (
+            other.find(path) is not None or path.absolute().is_relative_to(other.folder)
+        )
+    ]
+    for other in owners:
+        check_entry_writable(other)
+    return [other for other in owners if remove_files(other, [path])]
 
 
 def register_in_mygenomes(
@@ -198,6 +207,7 @@ def register_in_mygenomes(
     canon_root.mkdir(parents=True, exist_ok=True)
     known = mygenomes_entries(canon_root, include_removed=True)
     origin = _registration_origin(known, selection_path, current_origin)
+    cf = catalog_file(selection_path, canon_root, origin=origin, user=True)
     target: Entry | None = None
     target_folder: Path | None = None
     if person_id is not None:
@@ -206,9 +216,12 @@ def register_in_mygenomes(
             target, target_folder = found
             check_entry_writable(target)
             target.removed = False
+    # Every catalog is checked before a new entry folder is made.
+    released = _release_from_other_entries(
+        known, selection_path, keep_folder=target_folder
+    )
     if target is None:
         target = create_entry(name, "genome", canon_root)
-        target_folder = canonical_dir(target.folder)
         if existing_note:
             target.note = existing_note
         if existing_relationship:
@@ -229,11 +242,10 @@ def register_in_mygenomes(
                 continue
         if promoted:
             add_files(target, promoted)
-    assert target_folder is not None
-    _remove_file_from_other_entries(known, selection_path, keep_folder=target_folder)
-    cf = catalog_file(selection_path, canon_root, origin=origin, user=True)
     add_files(target, [cf])
     save_entry(target)
+    for other in released:
+        save_entry(other)
     return _id(canonical_dir(target.folder)), target
 
 
@@ -645,6 +657,8 @@ def move_mygenomes_file_person(
         return None
     source, canon_path, item = found
     canon_root = canonical_dir(mygenomes_root)
+    # Checked before a new destination entry folder is made.
+    check_entry_writable(source)
     if target_person_id:
         located = _find_entry_by_person_id(
             canon_root, target_person_id, include_removed=False
@@ -677,7 +691,6 @@ def move_mygenomes_file_person(
         hidden=False,
         stats=dict(item.stats),
     )
-    check_entry_writable(source)
     check_entry_writable(dest)
     add_files(dest, [moved])
     save_entry(dest)
