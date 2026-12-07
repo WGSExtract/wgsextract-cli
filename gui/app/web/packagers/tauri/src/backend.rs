@@ -153,6 +153,9 @@ impl BackendProcess {
         command
             .current_dir(child_process_path(&launch.paths.repo_root))
             .arg(child_process_path(&launch.paths.server_script))
+            // Keep the primary desktop listener loopback-only for the Tauri webview and API token;
+            // when [remote_access] is enabled, the Node backend opens a separate all-interfaces
+            // remote listener on server.remote_port (or the next free port) and closes it on disable/shutdown.
             .args(["--port", "0", "--host", "127.0.0.1", "--bundle"])
             .arg(child_process_path(&launch.paths.bundle_root))
             // Secrets and ports go through the environment, never argv (which other users can list).

@@ -10,6 +10,7 @@
   import LinkNamesControl from "./LinkNamesControl.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
+  import RemoteAccess from "./RemoteAccess.svelte";
   import { parityText } from "./parity-text.ts";
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
@@ -342,6 +343,9 @@
     </div>
   </section>
   <Network network={settings.network} changed={(network: DesktopSettings["network"]) => changed({ network })} />
+  {#if !settings.remote}
+    <RemoteAccess />
+  {/if}
   <section class="utility-section" aria-labelledby="diagnostics-title">
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
     <div class="utility-sheet utility-pad">

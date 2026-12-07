@@ -2,6 +2,7 @@ import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
+import type { RemoteSessionInfo } from "./remote-access-api.ts";
 
 export type Theme = "system" | "light" | "dark";
 export const bytesPerMiB = 1024 ** 2;
@@ -50,6 +51,7 @@ export type DesktopSettings = {
   cliVersion?: string;
   hostName?: string;
   remote?: boolean;
+  remoteSession?: RemoteSessionInfo;
   ui: "classic" | "next";
   colorTheme?: Theme;
   useNamesInLinks?: boolean;
@@ -66,14 +68,35 @@ export function desktopToken() {
 }
 
 function headers(revision?: string) {
+  const token = desktopToken();
   return {
     "content-type": "application/json",
-    "x-gfc-token": desktopToken(),
+    ...(token ? { "x-gfc-token": token } : {}),
     ...(revision !== undefined ? { "x-wgse-workspace-revision": revision } : {}),
   };
 }
 
-export class DesktopResponseError extends Error {}
+export class HttpStatusError extends Error {
+  readonly status: number;
+  constructor(status: number, message = `HTTP ${status}`) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class DesktopResponseError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function isAuthStatusError(error: unknown): boolean {
+  return Boolean(
+    error && typeof error === "object" && "status" in error && (error as { status?: unknown }).status === 401
+  );
+}
 
 async function post(path: string, body: object, signal?: AbortSignal, revision?: string) {
   const response = await fetch(`/api/${path}`, {
@@ -85,8 +108,9 @@ async function post(path: string, body: object, signal?: AbortSignal, revision?:
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-    if (typeof body?.error === "string" && body.error.trim()) throw new DesktopResponseError(body.error);
-    throw new Error(`HTTP ${response.status}`);
+    if (typeof body?.error === "string" && body.error.trim())
+      throw new DesktopResponseError(body.error, response.status);
+    throw new HttpStatusError(response.status);
   }
   return response;
 }
