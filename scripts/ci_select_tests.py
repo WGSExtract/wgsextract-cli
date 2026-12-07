@@ -14,9 +14,13 @@ from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
     ROOT,
+    SCHEMA_SCRIPT_READERS,
     SITE_SOURCE_VALIDATORS,
+    TOOL_CONFIG_READERS,
     docs_test_targets,
+    gui_python_readers,
     is_test_filename,
+    schema_path,
     test_inputs,
 )
 
@@ -64,15 +68,6 @@ CI_TESTS = (
 )
 CI_TEST_HELPERS = frozenset({"tests/ci_certify_helpers.py"})
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
-# These helpers replaced imports from test_server.py. Their consumers still
-# import them explicitly, so the import graph can select the affected tests.
-SERVER_TEST_HELPERS = frozenset(
-    {
-        "tests/server_data.py",
-        "tests/server_helpers.py",
-        "tests/server_path_cases.py",
-    }
-)
 REMOTE_CERTIFICATION_TEST = "tests/test_ci_certify_remote.py"
 REMOTE_CERTIFICATION_INPUTS = {
     REMOTE_CERTIFICATION_TEST,
@@ -171,10 +166,10 @@ class ImportGraph:
         return files
 
     def module(self, name: str) -> set[str]:
-        if (
-            is_test_filename(f"{name.split('.', 1)[0]}.py")
-            and f"tests.{name}" in self.files
-        ):
+        # pytest's pythonpath includes tests/, so `import smoke_utils` loads
+        # tests/smoke_utils.py just as `import test_reader` loads a test module.
+        first = name.split(".", 1)[0]
+        if first not in self.files and f"tests.{first}" in self.files:
             name = f"tests.{name}"
         parts = name.split(".")
         return {
@@ -470,19 +465,22 @@ def select_tests(
             continue
         if ci_path(path):
             selected.update(test for test in CI_TESTS if test in tests)
+        schema = schema_path(path)
         if not known_only and (
             path in {"pyproject.toml", "pixi.toml", "pixi.lock"}
-            or (path.startswith("src/wgsextract_cli/") and not path.endswith(".py"))
+            or (
+                path.startswith("src/wgsextract_cli/")
+                and not path.endswith(".py")
+                and not schema
+            )
+            # Shared test modules select their importers through the graph.
             or (
                 path.startswith("tests/")
                 and path not in CI_TEST_HELPERS
-                and path not in SERVER_TEST_HELPERS
-                and not (path.startswith("tests/fakes/") and path in by_path)
                 and (
                     Path(path).name == "conftest.py"
-                    or "helper" in path
                     or path.startswith(("tests/fixtures/", "tests/data/"))
-                    or path not in tests
+                    or path not in by_path
                 )
             )
         ):
@@ -496,6 +494,14 @@ def select_tests(
             or test not in CI_TESTS
             or test in EXPLICIT_TEST_INPUTS.get(path, ())
         }
+        if path.startswith("gui/") and path.endswith(".py"):
+            readers.update(
+                test
+                for test in gui_python_readers(path, inputs)
+                if test not in CI_TESTS or ci_path(path)
+            )
+        if schema:
+            readers.update(SCHEMA_SCRIPT_READERS)
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
         reader_closures = direct_closures if ci_path(path) else closures
@@ -508,12 +514,12 @@ def select_tests(
             selected.add(path)
         if path in by_path:
             (ci_modules if ci_path(path) else changed_modules).add(by_path[path])
-        elif not known_only:
+        elif not known_only and not schema and path not in TOOL_CONFIG_READERS:
             if path.startswith("src/wgsextract_cli/") or (
                 not readers
                 and not ci_path(path)
                 and (
-                    path.endswith(".py")
+                    (path.endswith(".py") and not path.startswith("gui/"))
                     or not path.startswith(("gui/", "native/", "site/", "site_src/"))
                 )
             ):
