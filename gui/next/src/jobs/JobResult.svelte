@@ -18,6 +18,8 @@
     type SavedSource,
   } from "./api.ts";
   import { jobHref, time } from "./format.ts";
+  import { dnaTestHref } from "../routes/library/model.ts";
+  import { navigate } from "../router.ts";
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
   import JobFailure from "./JobFailure.svelte";
@@ -85,9 +87,7 @@
     job && subject ? (savedExport ? resultTitle(job, person) : subjectTitle(job, subject)) : text.result
   );
   const inputs = $derived(inputLabel(subject?.paths ?? [], job?.batch_member));
-  const newRun = $derived(
-    exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}` : job && toolHref(job.op)
-  );
+  const newRun = $derived(exportRun ? dnaTestHref(person) : job && toolHref(job.op));
   const relatedness = $derived(!demo && !__WGSE_REAL_PREVIEW__ && job && resultReader(job.op)?.relatedness);
   const savedReader = $derived(
     !__WGSE_REAL_PREVIEW__ && !relatedness && job?.status === "succeeded" && job.result
@@ -163,7 +163,7 @@
       const { path } = await api.reuseSource(savedJob.id, source.receipt, signal);
       if (!signal.aborted) {
         onNewExport(savedJob, path, person);
-        location.hash = href;
+        navigate(href);
       }
     } catch {
       if (!signal.aborted) reuseFailed = true;
@@ -185,7 +185,7 @@
       const next = await api.rerun(target, false, approval, review, allowOnlineOnly);
       if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
       reservation.markAccepted(next.id);
-      if (!signal?.aborted) location.hash = jobHref(next.id);
+      if (!signal?.aborted) navigate(jobHref(next.id));
     } catch (failure) {
       if (review && !signal?.aborted && failure instanceof JobRequestError && failure.consent) {
         download = { id: target, details: failure.consent, allowOnlineOnly };
@@ -276,7 +276,7 @@
     {@render resultHeading()}
     {#if error === "missing"}
       <StateEmpty title={text.resultMissing}>
-        {#snippet actions()}<a class="job-button" href="#jobs">
+        {#snippet actions()}<a class="job-button" href="/next/jobs">
             {message("next.ui.jobs.jobResult.open-jobs")}
           </a>{/snippet}
       </StateEmpty>
@@ -304,7 +304,7 @@
             ? text.disconnected
             : message("next.ui.jobs.jobResult.results-appear-here-when-the-job")}
         >
-          {#snippet actions()}<a class="job-button" href="#jobs">
+          {#snippet actions()}<a class="job-button" href="/next/jobs">
               {message("next.ui.jobs.jobResult.open-jobs")}
             </a>{/snippet}
         </StateNotice>
@@ -402,7 +402,7 @@
             title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
             announce="alert"
           >
-            {#snippet actions()}<a class="job-button" href="#dna-test">
+            {#snippet actions()}<a class="job-button" href="/next/dna-test">
                 {message("next.ui.jobs.jobResult.choose-an-input")}
               </a>{/snippet}
           </StateNotice>
@@ -420,7 +420,7 @@
           {:else}<p role="status">{text.rerunWaiting}</p>{/if}
         {:else if alternatePending}<p role="status">
             {message("next.ui.jobs.jobResult.check-the-alternate-output-attempt-in")}
-            <a href="#jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
+            <a href="/next/jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
             {message("next.ui.jobs.jobResult.before-running-again")}
           </p>
         {:else if rerunError}

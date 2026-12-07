@@ -30,6 +30,12 @@ export const text = {
   get personUnavailable() {
     return message("next.shell.personUnavailable");
   },
+  get linkAmbiguous() {
+    return message("next.shell.linkAmbiguous");
+  },
+  get jobAmbiguous() {
+    return message("next.jobs.resultAmbiguous");
+  },
   get useDifferentFile() {
     return message("next.shell.useDifferentFile");
   },
@@ -38,6 +44,9 @@ export const text = {
   },
   get people() {
     return message("next.shell.people");
+  },
+  get person() {
+    return message("next.library.summary.person");
   },
   get jobs() {
     return message("next.shell.jobs");

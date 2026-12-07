@@ -287,7 +287,7 @@ test("#2198: create empty person in Library and Add, then recursively scan folde
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
   // 1. Start in empty Library and create a named empty person (Bob) with relationship & note
-  await page.goto(`${previewUrl}/next/#library`);
+  await page.goto(`${previewUrl}/next/`);
   await page.getByRole("button", { name: "New person" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a person" });
   await dialog.waitFor();
@@ -302,8 +302,8 @@ test("#2198: create empty person in Library and Add, then recursively scan folde
   await libraryTable.getByRole("link", { name: "Bob", exact: true }).waitFor();
   await libraryTable.getByText("No files").waitFor();
 
-  // 2. Navigate to #add and create another empty person directly from #add
-  await page.goto(`${previewUrl}/next/#add`);
+  // 2. Navigate to /next/add and create another empty person directly from Add
+  await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Add person without files" }).click();
   const addDialog = page.getByRole("dialog", { name: "Add a person" });
   await addDialog.waitFor();
@@ -354,7 +354,7 @@ test("#2198: create empty person in Library and Add, then recursively scan folde
   await page.getByText(/Added 24 files for 2 people/).waitFor();
 
   // 5. Return to Library and confirm Alice, Bob (with files), CohortA, CohortB, and empty Elena are all listed
-  await page.goto(`${previewUrl}/next/#library`);
+  await page.goto(`${previewUrl}/next/`);
   const finalTable = page.getByRole("table", { name: "Library" });
   for (const name of ["Alice", "Bob", "CohortA", "CohortB", "Elena"]) {
     await finalTable.getByRole("link", { name, exact: true }).waitFor();
@@ -366,10 +366,10 @@ test("#2198: read-only sessions hide empty-person creation and Add folder scanni
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
 
-  await page.goto(`${previewUrl}/next/#library`);
+  await page.goto(`${previewUrl}/next/`);
   await page.getByRole("heading", { name: "Library" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "New person" }).count(), 0);
-  await page.goto(`${previewUrl}/next/#add`);
+  await page.goto(`${previewUrl}/next/add`);
   assert.equal(await page.getByRole("button", { name: "Scan a folder" }).count(), 0);
 });
 
@@ -399,7 +399,7 @@ test("#2198: Add all disables competing intake controls and aborts panel-owned r
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
-  await page.goto(`${previewUrl}/next/#add`);
+  await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Scan a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
   await page.getByRole("button", { name: "family", exact: true }).click();
@@ -420,7 +420,7 @@ test("#2198: Add all disables competing intake controls and aborts panel-owned r
   }
 
   // Tear down the view mid-import and release the held request; the aborted loop must not register more files
-  await page.goto(`${previewUrl}/next/#library`);
+  await page.goto(`${previewUrl}/next/`);
   await page.getByRole("heading", { name: "Library" }).waitFor();
   unblockRegister();
   await new Promise((resolve) => setTimeout(resolve, 250));
@@ -434,7 +434,7 @@ test("#2198: library_changed refresh reconciles proposals before retrying Add al
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
-  await page.goto(`${previewUrl}/next/#add`);
+  await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Scan a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
   await page.getByRole("button", { name: "family", exact: true }).click();
@@ -487,7 +487,7 @@ test("#2198: post-import refresh reconciles external registrations and requires 
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
-  await page.goto(`${previewUrl}/next/#add`);
+  await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Scan a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
   await page.getByRole("button", { name: "family", exact: true }).click();

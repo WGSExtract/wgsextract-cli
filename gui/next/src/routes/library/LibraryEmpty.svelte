@@ -11,12 +11,12 @@
   description={message("next.ui.routes.libraryEmpty.a-bam-cram-fastq-or-vcf")}
 >
   {#snippet actions()}
-    {#if canAdd}<a class="ui-button" data-kind="primary" href="#add">
+    {#if canAdd}<a class="ui-button" data-kind="primary" href="/next/add">
         <Plus size={16} aria-hidden="true" />{message("next.ui.routes.libraryEmpty.add-files")}
       </a>{/if}
     {#if canAdd && createPerson}<button type="button" class="ui-button" onclick={createPerson}>
         <UserPlus size={16} aria-hidden="true" />{message("next.library.personCreate.action")}
       </button>{/if}
-    <a class="ui-button" href="#references/examples">{message("next.ui.routes.libraryEmpty.try-an-example")}</a>
+    <a class="ui-button" href="/next/references/examples">{message("next.ui.routes.libraryEmpty.try-an-example")}</a>
   {/snippet}
 </StateEmpty>

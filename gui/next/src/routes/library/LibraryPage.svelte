@@ -122,7 +122,7 @@
   <aside class="notice library-notice">
     <Terminal size={19} aria-hidden="true" />
     <div><strong>{message("next.intake.attentionCount", { count: rail.attention })}</strong></div>
-    <a class="ui-button" data-size="small" href="#jobs">{message("next.intake.reviewJobs")}</a>
+    <a class="ui-button" data-size="small" href="/next/jobs">{message("next.intake.reviewJobs")}</a>
   </aside>
 {/if}
 {#if !people.length && !files.length}
@@ -251,7 +251,7 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <a href="#learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
+    <a href="/next/learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
     {message("next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not")}
   </p>
 {/if}

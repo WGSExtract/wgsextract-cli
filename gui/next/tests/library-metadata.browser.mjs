@@ -6,7 +6,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const personId = "a".repeat(32);
@@ -22,7 +22,7 @@ const singleFqId = "9".repeat(64);
 const orphanR2Id = "c".repeat(64);
 const plainVcfId = "a".repeat(64);
 const copyVcfId = "b".repeat(64);
-const personRoute = `/next/#person/${personId}`;
+const personRoute = `/next/people/alice-sample-${slugFor(personId)}`;
 
 async function startMetadataFixture(
   t,
@@ -494,11 +494,11 @@ test(
       .locator("aside.person-section a[href]")
       .evaluateAll((els) => els.map((el) => el.getAttribute("href") ?? ""));
     assert.ok(
-      taskLinks.some((href) => href.includes(cramId)),
+      taskLinks.some((href) => href.includes(slugFor(cramId))),
       `expected usable CRAM link in ${taskLinks.join(", ")}`
     );
     assert.ok(
-      taskLinks.every((href) => !href.includes(bamId)),
+      taskLinks.every((href) => !href.includes(slugFor(bamId))),
       `broken primary BAM must not appear in PersonTasks links: ${taskLinks.join(", ")}`
     );
 

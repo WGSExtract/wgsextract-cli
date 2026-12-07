@@ -48,7 +48,7 @@ test("#2009: Settings resolves config and folder access paths in every language"
   for (const locale of ["en-US", "de", "fr", "pt-BR"]) {
     await t.test(locale, async (t) => {
       const { page, url } = await settingsPage(t, { output_directory: "{{bundleWorkspace}}/out" }, locale);
-      await page.goto(`${url}/next/#settings`);
+      await page.goto(`${url}/next/settings`);
       await page.locator(`html[lang="${locale === "en-US" ? "en" : locale}"]`).waitFor();
       const configPath = page
         .getByRole("main")
@@ -99,7 +99,7 @@ test("#2009: folder choices show saved paths and only move files after confirmat
     if (!refused) values[key] = folder;
     return route.fulfill({ contentType: "application/x-ndjson", body: `${JSON.stringify(event)}\n` });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const folderGroup = page.getByRole("region", { name: "Folders" });
   const row = (title) => folderGroup.getByRole("group", { name: title, exact: true });
   const choose = (title) => row(title).getByRole("button", { name: "Choose folder…" });
@@ -197,7 +197,7 @@ test("#2009: a redacted draft stays offline until explicitly sent to GitHub", as
     opened.push(route.request().postDataJSON());
     return route.fulfill({ json: { ok: true } });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const diagnostics = page.getByRole("region", { name: "Diagnostics" });
   const report = diagnostics.getByText("Problem report", { exact: true });
   await report.waitFor();

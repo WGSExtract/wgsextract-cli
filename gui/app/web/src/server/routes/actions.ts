@@ -67,21 +67,24 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                             if (!active.detached) interrupted.abort();
                         }, { once: true });
                         const signal = AbortSignal.any([interrupted.signal, stop.signal]);
-                        const job = newJobSummary(action, actionContext, manifest);
-                        liveCards.start(bundleRoot, job.id);
+                        // A quiet action (a small edit) keeps no Run history entry.
+                        const job = action.quiet === true ? null : newJobSummary(action, actionContext, manifest);
+                        if (job) liveCards.start(bundleRoot, job.id);
                         let completed = false;
                         try {
                             await runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
                                 if (runID && event.type === "start") {
                                     active.stop ??= () => stop.abort();
-                                    await emit({ ...event, historyJobID: job.id });
+                                    await emit(job ? { ...event, historyJobID: job.id } : event);
                                     return emit({ type: "stop-available" });
                                 }
                                 // The run's saved Run history entry, so deleting the job from the Jobs list removes both.
-                                if (event.type === "start") return emit({ ...event, historyJobID: job.id });
+                                if (event.type === "start") return emit(job ? { ...event, historyJobID: job.id } : event);
                                 if (event.type !== "complete") return emit(event);
                                 completed = true;
-                                const historyCardID = await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards);
+                                const historyCardID = job
+                                    ? await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards)
+                                    : undefined;
                                 resultPaths.remember(event.result.resultDocument, bundleRoot);
                                 await rememberLastResultDocument(bundleRoot, action, event.result);
                                 return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
@@ -92,7 +95,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                                 const failure = actionFailureEvent(errorMessage(error), error, stop.signal.aborted);
                                 const outcome = failure.type === "cancelled" ? "cancelled"
                                     : disconnect.aborted || failure.type === "status-unknown" ? "unknown" : "error";
-                                await rememberJob(bundleRoot, job, outcome, manifest, liveCards);
+                                if (job) await rememberJob(bundleRoot, job, outcome, manifest, liveCards);
                             }
                             throw error;
                         }

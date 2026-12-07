@@ -32,7 +32,7 @@
   } = $props();
   const t = accessText.viewer;
   const format = $derived(viewerFormat(entry.name));
-  const indexHref = $derived(`#tools/sort-index?op=${format === "VCF" ? "vcf" : "bam"}%2Findex`);
+  const indexHref = $derived(`/next/tools/sort-index?op=${format === "VCF" ? "vcf" : "bam"}%2Findex`);
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
   let result = $state.raw<ViewerResult>();
@@ -341,15 +341,15 @@
             {#if repair}<button class="quiet" type="button" onclick={repair}>{t.repair}</button>{/if}
             <a class="ui-button" data-size="small" href={indexHref}>{t.indexTool}</a>
           {:else if problem.startsWith("reference")}
-            <a class="ui-button" data-size="small" href="#references/genomes">{t.references}</a>
+            <a class="ui-button" data-size="small" href="/next/references/genomes">{t.references}</a>
           {:else if problem === "trackMissing"}
-            <a class="ui-button" data-size="small" href="#add">{t.add}</a>
+            <a class="ui-button" data-size="small" href="/next/add">{t.add}</a>
           {:else if problem === "trackDenied"}
-            <a class="ui-button" data-size="small" href="#settings">{text.settings}</a>
+            <a class="ui-button" data-size="small" href="/next/settings">{text.settings}</a>
           {:else if problem === "headerToolMissing"}
-            <a class="ui-button" data-size="small" href="#tools/programs">{t.setupTools}</a>
+            <a class="ui-button" data-size="small" href="/next/tools/programs">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
-            <a class="ui-button" data-size="small" href="#library">{t.library}</a>
+            <a class="ui-button" data-size="small" href="/next/">{t.library}</a>
           {/if}
           {#if !remoteSession}<button class="quiet" type="button" onclick={() => load()}>{t.retry}</button>{/if}
         </div>

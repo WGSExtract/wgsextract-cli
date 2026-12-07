@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4-viewer/", import.meta.url));
@@ -18,7 +18,7 @@ test(
     page.on("request", (request) => {
       if (!request.url().startsWith(`${url}/`)) remote.push(request.url());
     });
-    await page.goto(`${url}/next/#phone`);
+    await page.goto(`${url}/next/phone`);
     const phone = page.getByRole("link", { name: "Phone access" });
     await page.getByRole("heading", { name: "Phone access" }).waitFor();
     assert.equal(await phone.getAttribute("aria-current"), "page");
@@ -71,17 +71,20 @@ test(
     );
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
     await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "trackMissing" } }));
-    await page.goto(`${url}/next/#person/local-person`);
+    await page.goto(`${url}/next/people/${slugFor("local-person")}`);
     const button = page.getByRole("button", { name: "Open moved.cram in genome viewer" });
     await button.press("Enter");
     await page
       .getByRole("alert")
       .getByText(/was moved/)
       .waitFor();
-    assert.equal(page.url(), `${url}/next/#person/local-person`);
+    assert.match(
+      page.url(),
+      new RegExp(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/next/people/local-person-[0-9a-z]{6}$`)
+    );
     assert.equal(await page.locator("main iframe").count(), 0);
     const recovery = page.locator("main").getByRole("link", { name: "Add files" });
-    assert.equal(await recovery.getAttribute("href"), "#add");
+    assert.equal(await recovery.getAttribute("href"), "/next/add");
     await page.getByRole("button", { name: "Back to Local person" }).click();
     assert.equal(await button.evaluate((element) => element === document.activeElement), true);
     await page.getByRole("heading", { name: "Local person" }).waitFor();
@@ -114,12 +117,12 @@ test(
     );
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
     await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "indexMissing" } }));
-    await page.goto(`${url}/next/#viewer`);
+    await page.goto(`${url}/next/viewer`);
     await page.getByRole("button", { name: "Open unindexed.bam in genome viewer" }).click();
     await page.getByRole("button", { name: "Review index repair" }).click();
     const dialog = page.getByRole("dialog", { name: "Review fix" });
     await dialog.getByRole("button", { name: /Review missing index/ }).waitFor();
-    assert.equal(new URL(page.url()).hash, "#viewer");
+    assert.equal(new URL(page.url()).pathname, "/next/viewer");
   }
 );
 
@@ -187,8 +190,8 @@ test("#2064: Viewer and person pages offer View for compressed VCFs only", { tim
       },
     })
   );
-  for (const route of ["viewer", "person/local-person"]) {
-    await page.goto(`${url}/next/#${route}`);
+  for (const route of ["viewer", `people/${slugFor("local-person")}`]) {
+    await page.goto(`${url}/next/${route}`);
     for (const name of compressed) {
       await page.getByRole("button", { name: `Open ${name} in genome viewer`, exact: true }).waitFor();
     }
@@ -229,11 +232,11 @@ test(
     );
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
     await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "trackMissing" } }));
-    for (const [hash, name] of [
-      ["#person/local-person", "Local person"],
-      ["#viewer", "Genome viewer"],
+    for (const [routePath, name] of [
+      [`/next/people/${slugFor("local-person")}`, "Local person"],
+      ["/next/viewer", "Genome viewer"],
     ]) {
-      const location = `${url}/next/${hash}`;
+      const location = `${url}${routePath}`;
       await page.goto(location);
       const opener = page.getByRole("button", { name: "Open reads.bam in genome viewer" });
       await opener.click();
@@ -244,10 +247,11 @@ test(
       const sidebarLink = page
         .getByRole("navigation", { name: "WGS Extract" })
         .getByRole("link", { name, exact: true });
-      if (hash === "#viewer") await sidebarLink.press("Enter");
+      const beforeClose = page.url();
+      if (routePath === "/next/viewer") await sidebarLink.press("Enter");
       else await sidebarLink.click();
       await opener.waitFor();
-      assert.equal(page.url(), location);
+      assert.equal(page.url(), beforeClose);
       assert.equal(await opener.evaluate((element) => element === document.activeElement), true);
     }
   }
@@ -283,7 +287,7 @@ function remoteSessionFixture(id = "remote-session-1") {
 }
 
 test(
-  "#2196: Settings Network links in-app to #viewer and remote desktop sessions hide remote viewer controls",
+  "#2196: Settings Network links in-app to /next/viewer and remote desktop sessions hide remote viewer controls",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -320,19 +324,19 @@ test(
     );
     await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
 
-    await page.goto(`${url}/next/#settings/network`);
+    await page.goto(`${url}/next/settings/network`);
     const viewerLink = page.getByRole("link", { name: "Open genome viewer", exact: true });
     await viewerLink.waitFor();
-    assert.equal(await viewerLink.getAttribute("href"), "#viewer");
+    assert.equal(await viewerLink.getAttribute("href"), "/next/viewer");
     await viewerLink.click();
-    assert.equal(page.url(), `${url}/next/#viewer`);
+    assert.equal(page.url(), `${url}/next/viewer`);
     await page.getByText("View files on a remote server", { exact: true }).waitFor();
 
     isRemoteClient = true;
     await page.reload();
     await page.getByText(/Open the genome viewer on the computer running the app/).waitFor();
     assert.equal(await page.getByText("View files on a remote server").count(), 0);
-    await page.goto(`${url}/next/#settings/network`);
+    await page.goto(`${url}/next/settings/network`);
     await page.getByRole("heading", { name: "Network and privacy" }).waitFor();
     assert.equal(await page.getByRole("link", { name: "Open genome viewer" }).count(), 0);
     assert.deepEqual(outside, []);
@@ -340,7 +344,7 @@ test(
 );
 
 test(
-  "#2196: #viewer remote server stays offline by default and blocks connects when Network mode is off",
+  "#2196: /next/viewer remote server stays offline by default and blocks connects when Network mode is off",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -387,7 +391,7 @@ test(
       return route.fulfill({ json: {} });
     });
 
-    await page.goto(`${url}/next/#viewer`);
+    await page.goto(`${url}/next/viewer`);
     const summary = page.getByText("View files on a remote server", { exact: true });
     await summary.waitFor();
     assert.deepEqual(calls, []);
@@ -400,7 +404,7 @@ test(
     );
     await page.getByText(/Remote viewing is turned off by your Network settings/).waitFor();
     const settingsLink = page.locator("details.remote-viewer").getByRole("link", { name: "Network settings" });
-    assert.equal(await settingsLink.getAttribute("href"), "#settings/network");
+    assert.equal(await settingsLink.getAttribute("href"), "/next/settings/network");
     const connectButton = page.getByRole("button", { name: "Connect and view remote file", exact: true });
     assert.equal(await connectButton.isDisabled(), true);
 
@@ -425,7 +429,7 @@ test(
 );
 
 test(
-  "#2196: #viewer remote server enforces consent, plaintext warning, open, session revoke and forget",
+  "#2196: /next/viewer remote server enforces consent, plaintext warning, open, session revoke and forget",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -505,7 +509,7 @@ test(
       return route.fulfill({ status: 404, json: {} });
     });
 
-    await page.goto(`${url}/next/#viewer`);
+    await page.goto(`${url}/next/viewer`);
     await page.getByText("View files on a remote server", { exact: true }).click();
     await page.getByText("No remote server configured. Remote viewing is off.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Forget server and revoke access" }).count(), 0);
@@ -653,7 +657,7 @@ async function openRemoteFixturePage(t, { track, onOpen, onClose }) {
     if (action === "open") return onOpen(route);
     return route.fulfill({ json: {} });
   });
-  await page.goto(`${url}/next/#viewer`);
+  await page.goto(`${url}/next/viewer`);
   return { page, outside };
 }
 
@@ -716,7 +720,7 @@ test(
     await openStarted;
     await page.getByText("Checking the remote files and opening the viewer…").waitFor();
 
-    // Competing viewer launch controls on #viewer must be disabled while remote open is pending.
+    // Competing viewer launch controls on /next/viewer must be disabled while remote open is pending.
     assert.equal(await trackButton.isDisabled(), true);
     assert.equal(await manualSubmit.isDisabled(), true);
 

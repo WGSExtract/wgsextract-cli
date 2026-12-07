@@ -7,6 +7,7 @@
   import AllowRemovals from "./AllowRemovals.svelte";
   import JobHistory from "./JobHistory.svelte";
   import LanguageControl from "./LanguageControl.svelte";
+  import LinkNamesControl from "./LinkNamesControl.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
   import { parityText } from "./parity-text.ts";
@@ -19,6 +20,8 @@
     changed,
     theme,
     changeTheme,
+    linkNames,
+    changeLinkNames,
     showAbout,
     focusNetwork,
   }: {
@@ -26,6 +29,8 @@
     changed: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     changeTheme: (theme: Theme) => void;
+    linkNames: boolean;
+    changeLinkNames: (next: boolean) => void;
     showAbout: () => void;
     focusNetwork?: boolean;
   } = $props();
@@ -155,7 +160,7 @@
   <section class="utility-section" aria-labelledby="analysis-tools-title">
     <h2 id="analysis-tools-title">{t.analysisTools}</h2>
     <ToolCheck revision={settings.workspaceRevision} class="utility-sheet utility-pad">
-      <a class="ui-button" data-size="small" data-kind="primary" href="#tools/programs">{t.reviewTools}</a>
+      <a class="ui-button" data-size="small" data-kind="primary" href="/next/tools/programs">{t.reviewTools}</a>
     </ToolCheck>
   </section>
   <form onsubmit={save}>
@@ -317,6 +322,7 @@
     <div class="utility-sheet utility-pad">
       <ThemeControl {theme} change={changeTheme} />
       <LanguageControl />
+      <LinkNamesControl enabled={linkNames} change={changeLinkNames} />
       <label class="utility-field" for="startup-ui">
         <span>{t.startup}</span>
         <select
@@ -340,7 +346,7 @@
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
     <div class="utility-sheet utility-pad">
       <ProblemReport {settings} />
-      <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
+      <a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a>
     </div>
   </section>
   <section class="utility-section" aria-labelledby="settings-about">

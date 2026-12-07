@@ -2,6 +2,7 @@
   import { message } from "../../locale.ts";
   import type { Person } from "../../library.ts";
   import { sampleSex, sexSource } from "../../sample-sex.ts";
+  import { toolHrefFor } from "./model.ts";
 
   let { person, editable }: { person: Person; editable: boolean } = $props();
   const fact = $derived(sampleSex(person));
@@ -11,11 +12,11 @@
       (file) => file.path && file.status !== "being_made" && file.status !== "online_only" && file.tag !== "FASTQ"
     )
   );
-  const correction = $derived(
-    new URLSearchParams({
-      person: person.id,
+  const correctionHref = $derived(
+    toolHrefFor("sample-facts", {
+      person,
+      file: choices.length === 1 ? choices[0] : undefined,
       op: "sample/set",
-      ...(choices.length === 1 ? { file: choices[0].id } : {}),
     })
   );
 </script>
@@ -23,7 +24,7 @@
 <p>
   <strong>{message("next.ui.routes.personSex.sample-sex")}</strong>
   {fact?.value ?? "Unknown"} ({sexSource(fact)}).
-  {#if editable && choices.length}<a class="ui-button" data-size="small" href={`#tools/sample-facts?${correction}`}>
+  {#if editable && choices.length}<a class="ui-button" data-size="small" href={correctionHref}>
       {message("next.ui.routes.personSex.correct-sample-sex")}
     </a>{/if}
 </p>

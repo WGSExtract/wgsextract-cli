@@ -4,7 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import test from "node:test";
-import { launchBrowser as openBrowser } from "./browser.mjs";
+import { launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const screenshotDir = fileURLToPath(new URL("../../../out/2191/", import.meta.url));
@@ -220,7 +220,7 @@ test(
       await route.fulfill({ status: 405 });
     });
 
-    await page.goto(`${url}/next/#person/${adaId}`);
+    await page.goto(`${url}/next/people/ada-lovelace-${slugFor(adaId)}`);
     await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
 
     // First GET fails transiently (503) -> shows initials without locking out recovery.
@@ -259,7 +259,7 @@ test(
     await sidebarImg.waitFor();
 
     // Library summary rows and All files headers render Avatar photos for Ada and initials for Grace.
-    await page.locator('nav.sidebar a.nav[href="#library"]').click();
+    await page.locator('nav.sidebar a.nav[href="/next/"]').click();
     const adaSummaryRow = page.locator("tr.person-summary-row", { hasText: "Ada Lovelace" });
     const graceSummaryRow = page.locator("tr.person-summary-row", { hasText: "Grace Hopper" });
     await adaSummaryRow.locator("img.avatar-img.ready").waitFor();

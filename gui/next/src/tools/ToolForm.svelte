@@ -698,7 +698,7 @@
             {formText.youCanAssignThemToA}
           </span>
         </div>
-        <a class="ui-button" data-size="small" href="#library">{formText.openLibrary}</a>
+        <a class="ui-button" data-size="small" href="/next/">{formText.openLibrary}</a>
       </div>
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
@@ -781,7 +781,7 @@
         warning={eligibility.warning}
         {plan}
         yPerson={ySource?.person}
-        yFileId={ySource?.file.id}
+        yFile={ySource?.file}
         onlineFiles={onlineOnlyFiles}
         bind:confirmedKey={confirmedOnlineKey}
       />

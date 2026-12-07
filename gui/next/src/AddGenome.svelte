@@ -93,7 +93,7 @@
           !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))
       )
   );
-  const returnTo = $derived(initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library");
+  const returnTo = $derived(initialPerson ? personHref(initialPerson) : "/next/");
   const known = $derived(
     new Map(inventory.flatMap((file) => (file.selection?.file_version ? [[file.selection.file_version, file]] : [])))
   );
@@ -374,7 +374,7 @@
   {#if createdPerson}
     <p class="add-receipt" role="status">
       {message("next.library.personCreate.createdNamed", { name: createdPerson.name })}
-      <a class="ui-button" data-size="small" href={personHref(createdPerson.id)}>
+      <a class="ui-button" data-size="small" href={personHref(createdPerson)}>
         {text.openNamedPerson(createdPerson.name)}
       </a>
     </p>
@@ -518,7 +518,7 @@
                     ? text.addSaved
                     : message("next.intake.partialPair", { file: receipts[0].file.name })}
                   {#if savedPersonId !== receipt.person_id}
-                    <a class="ui-button" data-size="small" href={personHref(receipt.person_id)}>
+                    <a class="ui-button" data-size="small" href={personHref(owner ?? receipt.person_id)}>
                       {owner ? text.openNamedPerson(owner.name) : text.openPerson}
                     </a>
                   {/if}
@@ -630,7 +630,12 @@
             </button>
           {:else if savedPersonId}
             <a class="ui-button" data-kind="quiet" href={returnTo}>{text.done}</a>
-            <a class="ui-button" data-kind="primary" bind:this={nextAction} href={personHref(savedPersonId)}>
+            <a
+              class="ui-button"
+              data-kind="primary"
+              bind:this={nextAction}
+              href={personHref(savedPerson ?? savedPersonId)}
+            >
               {savedPerson ? text.openNamedPerson(savedPerson.name) : text.openPerson}
             </a>
           {:else}

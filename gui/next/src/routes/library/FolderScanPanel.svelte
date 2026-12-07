@@ -507,11 +507,11 @@
           </button>
         {:else if importedCount > 0}
           {#if singleImportedPerson}
-            <a class="ui-button" data-kind="primary" href={personHref(singleImportedPerson.id)}>
+            <a class="ui-button" data-kind="primary" href={personHref(singleImportedPerson)}>
               {text.openNamedPerson(singleImportedPerson.name)}
             </a>
           {/if}
-          <a class="ui-button" data-kind={singleImportedPerson ? "quiet" : "primary"} href="#library">{text.done}</a>
+          <a class="ui-button" data-kind={singleImportedPerson ? "quiet" : "primary"} href="/next/">{text.done}</a>
         {/if}
       </div>
     </div>

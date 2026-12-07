@@ -1,3 +1,4 @@
+import { jobHref } from "../jobs/format.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 
 export type Parameters = Record<string, string | number | boolean>;
@@ -80,4 +81,4 @@ export async function startOperation(
   return value.id;
 }
 
-export const jobLink = (id: string) => `#jobs/${encodeURIComponent(id)}`;
+export const jobLink = (id: string) => jobHref(id);

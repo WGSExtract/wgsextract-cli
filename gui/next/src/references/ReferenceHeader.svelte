@@ -72,7 +72,7 @@
           <span class="folder-secondary">({t.dataRoot}: <code>{secondaryPath}</code>)</span>
         {/if}
       </div>
-      <a class="ui-button" data-size="small" href="#settings">{t.chooseFolder}</a>
+      <a class="ui-button" data-size="small" href="/next/settings">{t.chooseFolder}</a>
     </div>
   {/if}
 

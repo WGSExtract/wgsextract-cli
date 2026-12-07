@@ -78,6 +78,7 @@ class Server(LimitedHTTPServer):
         public_url: str | None = None,
         max_connections: int = 32,
         header_timeout_seconds: float = 10.0,
+        comparison_slot: ComparisonSlot | None = None,
     ) -> None:
         listener = parse_listener(listen, port)
         if (not listener.loopback or viewer_files) and not token.strip():
@@ -93,7 +94,9 @@ class Server(LimitedHTTPServer):
         self.library_registry = LibraryRegistry(
             manager.directory.parent / "library.json"
         )
-        self.comparison_slot = ComparisonSlot()
+        self.comparison_slot = (
+            comparison_slot if comparison_slot is not None else ComparisonSlot()
+        )
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { GenomeFile, Person } from "../library.ts";
   import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
   import { formatList } from "../locale.ts";
   import { maternalTool } from "../sample-sex.ts";
@@ -12,15 +13,15 @@
     warning,
     plan,
     yPerson,
-    yFileId,
+    yFile,
     onlineFiles,
     confirmedKey = $bindable(""),
   }: {
     blocked?: string;
     warning?: string;
     plan?: Estimate;
-    yPerson?: string;
-    yFileId?: string;
+    yPerson?: Pick<Person, "id" | "name"> | string;
+    yFile?: Pick<GenomeFile, "id" | "name"> | string;
     onlineFiles: readonly OnlineOnlyTarget[];
     confirmedKey?: string;
   } = $props();
@@ -54,7 +55,7 @@
       <strong>{formText.yDnaAnalysisIsUnavailable}</strong>
       <p>{blocked}</p>
     </div>
-    <a class="ui-button" data-size="small" href={maternalTool(yPerson, yFileId)}>
+    <a class="ui-button" data-size="small" href={maternalTool(yPerson, yFile)}>
       {formText.useMtdnaInstead}
     </a>
   </aside>
