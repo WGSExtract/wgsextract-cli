@@ -22,7 +22,7 @@ wgsextract ancestry admixture --input me.vcf.gz
 wgsextract ancestry admixture --input 23andme_raw.txt
 ```
 
-**These are proportions of reference populations, not an ethnicity.** A
+**These are mixture shares of reference populations, not an ethnicity.** A
 component is a set of allele frequencies learned from the reference samples.
 It is named after the reference groups that carry it most, but many
 present-day populations carry it. For example, the reference Europeans carry
@@ -69,7 +69,7 @@ hosts, request data and the `allow_reference_downloads` config setting.
 
 | Input | Genotypes | Notes |
 | :--- | :--- | :--- |
-| BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods | Low coverage gives wider intervals, not biased proportions. Needs its index, and the reference FASTA for a CRAM. |
+| BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods | Low coverage gives wider intervals, not biased mixture estimates. Needs its index, and the reference FASTA for a CRAM. |
 | VCF | the sample's calls (REF and the site's ALT; site- or sample-filtered (`FORMAT/FT`) and other-allele calls are unknown) | `--sample` picks one sample of a multi-sample VCF. A gVCF is read through its reference evidence (below). |
 | Microarray raw data | the genotypes at the chip's markers that are reference sites | 23andMe, AncestryDNA, FTDNA, MyHeritage and similar layouts (`.txt`, `.csv`, `.zip`, `.gz`). Uses an exact chip coordinate match, `--build`, the declared build, or GRCh37/GRCh38 position matches, in that order. |
 
@@ -82,7 +82,7 @@ A variants-only VCF omits hom-ref sites. For a whole-genome call set, a
 missing site is hom-ref, and it is filled in as `ancestry relate` does (see
 [relate.md](relate.md)). A variants-only VCF of part of the genome (one
 chromosome, an exome, a panel) is refused: from its variants alone the
-proportions would be biased. An all-sites VCF's missing sites stay unknown.
+mixture estimates would be biased. An all-sites VCF's missing sites stay unknown.
 
 With reference evidence (a gVCF given as the input, or one the VCF's caller
 published beside it, found through its result manifest; see
@@ -105,7 +105,7 @@ These rules also apply to the ancestry PCs used by `health pgs`.
 
 | File | Contents |
 | :--- | :--- |
-| `<stem>.ancestry.tsv` | For K=7 and K=12, one row per component: name, region, proportion, 95% interval and the reference populations that carry it most |
+| `<stem>.ancestry.tsv` | For K=7 and K=12, one row per component: name, region, mixture share, 95% interval and the reference populations that carry it most |
 | `<stem>.ancestry.manifest.json` | The [result manifest](result-manifest.md). Metrics: `ancestry_k7_<component>` and `ancestry_k12_<component>`, each with `_lower`/`_upper`; `ancestry_sites`, `ancestry_sites_available`, `ancestry_depth`, `ancestry_build`, `ancestry_confidence`; for a VCF or microarray file, also the sample's projection onto the reference PCA, `ancestry_pc1`…`ancestry_pc10`, and the share of the sites it used, `ancestry_pca_sites_fraction` (a site without data counts at the reference mean, pulling the PCs toward the centre) |
 
 The 95% intervals come from a block bootstrap over the sites
@@ -113,7 +113,7 @@ The 95% intervals come from a block bootstrap over the sites
 neighbouring sites are resampled, so linkage between nearby sites widens the
 intervals as it should.
 
-The K=7 proportions of at least 0.5% are recorded in the
+The K=7 mixture shares of at least 0.5% are recorded in the
 [sample workspace](sample-workspace.md) as the `ancestry` fact, and the
 [personal report](personal-report.md) shows both views.
 
@@ -150,7 +150,7 @@ never used in training) in #620:
 
 | Code | Meaning |
 | :--- | :--- |
-| `ancestry_few_sites` | Fewer than 10,000 sites have data: the proportions are rough (see their intervals) |
+| `ancestry_few_sites` | Fewer than 10,000 sites have data: the mixture estimates are rough (see their intervals) |
 
 Fewer than 2,000 sites with data is an error: a region subset, or a file
 from another species or build.
@@ -159,6 +159,6 @@ from another species or build.
 
 `ancestry relate` ([relate.md](relate.md)) places a sample in one of the five 1000
 Genomes superpopulations with somalier. That is a classification, and it
-can't describe admixture. `ancestry admixture` gives proportions, uses about ten
+can't describe admixture. `ancestry admixture` estimates mixture shares, uses about ten
 times as many sites and has more reference populations (HGDP adds the Middle
 East, Oceania, Central Asia and Indigenous Americans).

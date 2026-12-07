@@ -91,7 +91,7 @@ def operation_label(op: str) -> str:
         "ancestry/relate": "Relatedness",
         "lineage/y": "Y haplogroup",
         "lineage/mt": "mtDNA haplogroup",
-        "microarray": "DNA-test export",
+        "microarray": "Microarray export",
         "reads/sort": "Sort alignment",
         "reads/index": "Index alignment",
         "vcf/sort": "Sort VCF",

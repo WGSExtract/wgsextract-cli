@@ -65,7 +65,7 @@ test(
       ["tools", "All tools"],
       [`tools/coverage/${slugFor(personId)}/${slugFor(fileId)}`, "All tools"],
       [`ancestry/${slugFor(personId)}`, /^Ancestry and lineage/],
-      [`dna-test/${slugFor(personId)}`, /^DNA-test files/],
+      [`dna-test/${slugFor(personId)}`, /^Microarray files/],
       [`convert/${slugFor(personId)}`, /^Convert/],
       ["references/genomes", "Reference genomes"],
       ["references/data", "Reference data"],
@@ -2792,7 +2792,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   const result = page.getByRole("link", { name: "View result" });
   assert.equal(await result.getAttribute("href"), "/next/jobs/export-fixture");
   assert.equal(
-    await page.getByRole("link", { name: "DNA-test files ready" }).getAttribute("href"),
+    await page.getByRole("link", { name: "Microarray files ready" }).getAttribute("href"),
     "/next/jobs/export-fixture"
   );
   assert.equal(
@@ -2869,7 +2869,7 @@ test(
       if (name === "Alice") await page.locator("main").getByText(kit, { exact: true }).waitFor();
       else assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
       await page.getByText("No results linked to these files yet.").waitFor();
-      assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).count(), 0);
+      assert.equal(await page.getByRole("link", { name: "Microarray files ready" }).count(), 0);
       assert.equal(await page.getByRole("link", { name: "View result" }).count(), 0);
     }
   }
@@ -2899,6 +2899,7 @@ test(
       kind,
       size_bytes: 16e6,
       status: "ready",
+      origin: "lab",
       folder: "sample/input",
       location: `/fixture/sample/input/${name}`,
       ...facts,
@@ -3002,7 +3003,7 @@ test(
       await assertMainFits(page);
 
       if (role === "listitem") {
-        const kit = fileRow("genotyping.txt").getByRole("link", { name: "Estimate proportions", exact: true });
+        const kit = fileRow("genotyping.txt").getByRole("link", { name: "Estimate Mixture", exact: true });
         await kit.focus();
         assert.match(await kit.getAttribute("href"), /^\/next\/ancestry\/ada-[0-9a-z]{6}\/genotyping-txt-[0-9a-z]{6}$/);
         assert.equal(
@@ -3351,7 +3352,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor();
 });
 
-test("#2061: Review fix shows a size only when the reference needs a download", { timeout: 45_000 }, async (t) => {
+test("#2061: Review fix does not offer a download fix for missing references", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
@@ -3386,25 +3387,15 @@ test("#2061: Review fix shows a size only when the reference needs a download", 
       },
     })
   );
-  for (const [status, downloading] of [
-    ["installed", false],
-    ["unindexed", false],
-    ["missing", true],
-    ["incomplete", true],
-  ]) {
+  for (const status of ["installed", "unindexed", "missing", "incomplete"]) {
     catalogReference = status;
     await page.goto(`${url}/next/`);
-    const review = page.getByRole("button", { name: downloading ? "Review fix · 1 GB" : "Review fix", exact: true });
+    const review = page.getByRole("button", { name: "Review fix", exact: true });
     await review.click();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
-    assert.equal(await dialog.getByText(/^Listed download size:/).count(), downloading ? 1 : 0, status);
-    if (status !== "installed") {
-      assert.equal(
-        await dialog.getByRole("link", { name: "Reference data" }).getAttribute("href"),
-        "/next/references/genomes?genome=hs38"
-      );
-    }
+    assert.equal(await dialog.getByText(/^Listed download size:/).count(), 0, status);
+    assert.equal(await dialog.getByRole("link", { name: "Reference data" }).count(), 0, status);
   }
 });
 

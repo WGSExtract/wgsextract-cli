@@ -28,7 +28,15 @@ def errors(*codes: int) -> dict[str, Any]:
 
 
 def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, object]:
-    exact_requests = {"LibraryPersonUpdate", "LibraryConfirmation", "LibraryVisibility"}
+    exact_requests = {
+        "LibraryPersonUpdate",
+        "LibraryConfirmation",
+        "LibraryVisibility",
+        "LibraryOriginUpdate",
+        "LibraryFileMove",
+        "LibraryScanRequest",
+        "LibraryImportRequest",
+    }
     models = {
         model: Shape(name, additional=name not in exact_requests)
         for name, model in vars(transport).items()

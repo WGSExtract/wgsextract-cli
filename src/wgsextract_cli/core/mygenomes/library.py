@@ -46,7 +46,7 @@ def _has_data(folder: Path) -> bool:
         return False
 
 
-def entries(root: Path | None = None) -> list[Entry]:
+def entries(root: Path | None = None, *, include_removed: bool = False) -> list[Entry]:
     """Every entry: a folder with a catalog (or sample workspace), or an older
     --genome folder holding results, at most three folders deep."""
     root = root or library_root()
@@ -65,7 +65,9 @@ def entries(root: Path | None = None) -> list[Entry]:
                 child / WORKSPACE_FILE
             ).is_file()
             if marked or (child.name != SINGLETS_FOLDER and _has_data(child)):
-                found.append(load_entry(child, entry_id))
+                loaded = load_entry(child, entry_id)
+                if include_removed or not loaded.removed:
+                    found.append(loaded)
             elif depth < _MAX_DEPTH:
                 visit(child, depth + 1)
 
@@ -119,24 +121,29 @@ def _folder_files(entry: Entry) -> Iterator[Path]:
                 yield path
 
 
-def entry_files(entry: Entry) -> list[FileView]:
+def entry_files(entry: Entry, *, include_hidden: bool = False) -> list[FileView]:
     """The entry's files: lab originals first, then what was made from them;
     within each, reads, alignments, variants, raw data, sequences, others."""
     views: dict[str, FileView] = {}
+    hidden_keys: set[str] = set()
     indexes: set[str] = set()
     for f in entry.files:
+        key = path_key(f.path)
+        if f.hidden and not include_hidden:
+            hidden_keys.add(key)
+            continue
         exists = f.path.is_file()
         if exists:
             stat = f.path.stat()
             f.size = stat.st_size
-        views[path_key(f.path)] = FileView(
-            f, exists, f.path.is_relative_to(entry.folder), []
-        )
+        views[key] = FileView(f, exists, f.path.is_relative_to(entry.folder), [])
     for path in _folder_files(entry):
         key = path_key(path)
         if is_index(path):
             indexes.add(key)
-        elif key not in views and not entry.is_excluded(path):
+        elif (
+            key not in views and key not in hidden_keys and not entry.is_excluded(path)
+        ):
             role, archive = classify(path)
             # An entry the catalog made holds only outputs; an older --genome
             # folder may hold the lab's files too.

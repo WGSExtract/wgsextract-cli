@@ -31,7 +31,7 @@ from wgsextract_cli.commands._certification import (
     command_certification,
     tested,
 )
-from wgsextract_cli.core.folder_scope import FolderScope
+from wgsextract_cli.core.folder_scope import FolderScope, PathRefusal
 from wgsextract_cli.core.folder_scope import is_network_path as is_network_path
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.results import CommandResult
@@ -403,11 +403,51 @@ class PathGuard(FolderScope):
         *,
         allow_destructive: bool = False,
         allow_reference_removal: bool = False,
+        catalog_root: Path | None = None,
         pathmod: Any = os.path,
     ) -> None:
         super().__init__(roots, pathmod=pathmod)
         self.allow_destructive = allow_destructive
         self.allow_reference_removal = allow_reference_removal
+        self.catalog_root = catalog_root
+
+    def refusal(self, path: str | os.PathLike[str]) -> PathRefusal | None:
+        refusal = super().refusal(path)
+        if (
+            refusal != "outside"
+            or self.catalog_root is None
+            or self.pathmod is not os.path
+        ):
+            return refusal
+        raw = os.fspath(path)
+        if "\0" in raw or is_network_path(raw):
+            return refusal
+        text = os.path.expanduser(raw)
+        if not os.path.isabs(text):
+            return refusal
+        from .library_mygenomes import catalogued_allowed_paths
+
+        allowed = catalogued_allowed_paths(self.catalog_root)
+        if not allowed:
+            return refusal
+        lexical = os.path.normcase(os.path.normpath(os.path.abspath(text)))
+        if lexical in {os.path.normcase(item) for item in allowed}:
+            return None
+        return refusal
+
+    def allows_in_roots(self, path: str | os.PathLike[str]) -> bool:
+        """Whether ``path`` is inside ``self.roots`` (ignoring catalogued external files)."""
+        return super().refusal(path) is None
+
+    def effective_allowed(self) -> list[str]:
+        """Allowed root directories plus exact catalogued external file paths."""
+        roots = [os.fspath(root) for root in self.roots]
+        if self.catalog_root is None:
+            return roots
+        from .library_mygenomes import catalogued_allowed_paths
+
+        extra = catalogued_allowed_paths(self.catalog_root)
+        return [*roots, *sorted(extra)] if extra else roots
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)

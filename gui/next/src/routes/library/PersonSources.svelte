@@ -14,6 +14,8 @@
     files,
     review,
     unlist,
+    toggleOrigin,
+    moveFile,
     openViewer,
     preferred,
     jobs,
@@ -24,6 +26,8 @@
     files: GenomeFile[];
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
+    toggleOrigin?: (file: GenomeFile) => void;
+    moveFile?: (file: GenomeFile) => void;
     openViewer?: OpenViewer;
     preferred?: GenomeFile;
     jobs: ReadonlyMap<string, Job>;
@@ -61,6 +65,8 @@
         {openViewer}
         {review}
         {unlist}
+        {toggleOrigin}
+        {moveFile}
       />
     </li>
   {/each}

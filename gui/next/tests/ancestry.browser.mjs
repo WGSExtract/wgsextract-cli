@@ -143,16 +143,19 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.goto(`${url}/next/ancestry`);
   const source = page.getByLabel("Made from");
   await source.fill("/data/fixture.txt");
-  await page.getByText("From a kit, so less exact than from a genome").waitFor();
+  await page.getByText("From a microarray, so less exact than from a genome").waitFor();
   await page.getByText("No ancestry result loaded for this source.").waitFor();
-  await page.getByRole("region", { name: "Lineage", exact: true }).getByText("No lineage from this kit").waitFor();
+  await page
+    .getByRole("region", { name: "Lineage", exact: true })
+    .getByText("No lineage from this microarray")
+    .waitFor();
   assert.equal(await page.getByRole("button", { name: /Find .*haplogroup/ }).count(), 0);
   const [submitted] = await Promise.all([
     page.waitForResponse(
       (response) => response.url() === `${url}/v1/ops/ancestry/admixture` && response.request().method() === "POST",
       { timeout: 10_000 }
     ),
-    page.getByRole("button", { name: "Estimate ancestry proportions" }).and(page.locator(":enabled")).press("Enter"),
+    page.getByRole("button", { name: "Estimate Mixture" }).and(page.locator(":enabled")).press("Enter"),
   ]);
   assert.equal(submitted.ok(), true, await submitted.text());
   assert.equal(submitted.request().postDataJSON().download, false);
@@ -165,8 +168,8 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
   assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
   await page
-    .getByRole("region", { name: "Ancestral Roots (Admixture)", exact: true })
-    .getByText("From a kit:")
+    .getByRole("region", { name: "Ancestral Roots (an Admixture calculator)", exact: true })
+    .getByText("From a microarray:")
     .waitFor();
   await page
     .getByRole("region", { name: "Reference evidence and confidence" })
@@ -181,7 +184,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await source.fill("/data/fixture.cram");
   await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
   assert.equal(await page.getByRole("table").count(), 0);
-  await page.getByRole("button", { name: "Estimate ancestry proportions" }).click();
+  await page.getByRole("button", { name: "Estimate Mixture" }).click();
   await page.getByRole("radio", { name: "Continental" }).press("ArrowRight");
   assert.equal(await page.getByRole("radio", { name: "Regional" }).isChecked(), true);
   await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor();
@@ -345,6 +348,7 @@ test("#2091: a missing index blocks new tasks, not verified saved lineage", { ti
                 size_bytes: 300,
                 status: "ready",
                 folder: "alice",
+                origin: "lab",
                 readiness: { index: "missing" },
               },
             ],

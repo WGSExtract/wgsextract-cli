@@ -33,7 +33,12 @@ _PARTIAL_VCF = ("cnv", "sv", "indel", "chry", "chrm", "mtdna", "_y.", "_x.", "st
 
 
 def catalog_file(
-    path: Path, library: Path, *, role: str = "", user: bool = False
+    path: Path,
+    library: Path,
+    *,
+    role: str = "",
+    origin: str = "",
+    user: bool = False,
 ) -> CatalogFile:
     """A file as catalogued now: its role, origin, size and quick facts."""
     if not path.is_file():
@@ -42,11 +47,16 @@ def catalog_file(
         raise UsageError(f"{path.name} is an index; add the file it indexes instead.")
     found, archive = classify(path)
     chosen: Role = next((r for r in ROLES if r == role), found)
+    resolved_origin = (
+        origin
+        if origin in ("lab", "generated")
+        else ("generated" if generated_origin(path, library) else "lab")
+    )
     stat = path.stat()
     return CatalogFile(
         path=path.absolute(),
         role=chosen,
-        origin="generated" if generated_origin(path, library) else "lab",
+        origin=resolved_origin,  # type: ignore[arg-type]
         size=stat.st_size,
         mtime=int(stat.st_mtime),
         added=now(),
@@ -61,9 +71,13 @@ def add_files(target: Entry, files: list[CatalogFile]) -> list[CatalogFile]:
     pick its main files where none is chosen yet."""
     added = []
     for f in files:
-        if target.find(f.path) is None:
+        existing = target.find(f.path)
+        if existing is None:
             target.files.append(f)
             added.append(f)
+        elif existing.hidden:
+            existing.hidden = False
+            added.append(existing)
         if f.path.is_relative_to(target.folder):
             relative = f.path.relative_to(target.folder).as_posix()
             target.excluded = [p for p in target.excluded if p != relative]
@@ -101,7 +115,9 @@ def choose_primary(target: Entry) -> None:
     """Pick the alignment, VCF and read set ``--genome`` uses, where unset or
     gone: the lab's own, and of several the largest (the whole genome, not a
     chrY or mtDNA extract); a VCF of only CNVs, SVs or indels is passed over."""
-    usable = [f for f in target.files if not f.archive and f.path.is_file()]
+    usable = [
+        f for f in target.files if not f.hidden and not f.archive and f.path.is_file()
+    ]
     chosen = target.primary
     if "alignment" not in chosen or not chosen["alignment"].is_file():
         alignments = sorted(
@@ -132,7 +148,14 @@ def _plan_files(item: dict[str, Any], library: Path) -> list[CatalogFile]:
             continue
         path = Path(str(listed.get("path", ""))).expanduser()
         if path.is_file():
-            files.append(catalog_file(path, library, role=str(listed.get("role", ""))))
+            files.append(
+                catalog_file(
+                    path,
+                    library,
+                    role=str(listed.get("role", "")),
+                    origin=str(listed.get("origin", "")),
+                )
+            )
     return files
 
 

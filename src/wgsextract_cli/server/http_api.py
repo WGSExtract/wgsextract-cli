@@ -15,6 +15,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
@@ -70,6 +71,7 @@ class Server(LimitedHTTPServer):
         guard: PathGuard,
         *,
         browse_guard: PathGuard | None = None,
+        mygenomes_root: Path | None = None,
         listen: str = "127.0.0.1",
         allowed_hosts: frozenset[str] = frozenset(),
         allowed_origins: frozenset[str] = frozenset(),
@@ -91,8 +93,11 @@ class Server(LimitedHTTPServer):
         from .library_registry import LibraryRegistry
 
         self.library_registry = LibraryRegistry(
-            manager.directory.parent / "library.json"
+            manager.directory.parent / "library.json",
+            mygenomes_root=mygenomes_root,
         )
+        if self.loopback and token.strip() and mygenomes_root is not None:
+            self.library_registry.migrate_mygenomes()
         self.comparison_slot = (
             comparison_slot if comparison_slot is not None else ComparisonSlot()
         )

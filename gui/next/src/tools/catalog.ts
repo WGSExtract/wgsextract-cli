@@ -37,7 +37,7 @@ const entries = [
     },
     ops: ["ancestry/admixture"],
     group: "Lineage",
-    keywords: "admixture ancestral roots ancestry proportions k7 k12 hgdp populations",
+    keywords: "admixture ancestral roots ancestry mixture k7 k12 hgdp populations",
   },
   {
     slug: "annotate-vcf",

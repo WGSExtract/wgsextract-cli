@@ -132,7 +132,13 @@ def run_scan(params: MyGenomesScanParams) -> None:
     missing = [str(p) for p in params.paths if not p.exists()]
     if missing:
         raise WGSExtractError(f"Not found: {', '.join(missing)}")
-    plan = scan(list(params.paths), entries(params.library), params.library)
+    plan = scan(
+        list(params.paths),
+        entries(params.library),
+        params.library,
+        layout=params.layout,  # type: ignore[arg-type]
+        origin_mode=params.origin_mode,  # type: ignore[arg-type]
+    )
     current_result().set_details(plan)
     human_output(
         f"{len(plan['entries'])} entries and {len(plan['singlets'])} Microarray "
@@ -196,7 +202,13 @@ def run_add(params: MyGenomesAddParams) -> None:
             [{"id": made.id, "name": made.name, "created": True, "added": []}]
         )
         return
-    plan = scan(list(params.paths), entries(params.library), params.library)
+    plan = scan(
+        list(params.paths),
+        entries(params.library),
+        params.library,
+        layout=params.layout,  # type: ignore[arg-type]
+        origin_mode=params.origin_mode,  # type: ignore[arg-type]
+    )
     proposals = [*plan["entries"], *plan["singlets"]]
     if params.only:
         unknown = set(params.only) - {p["key"] for p in proposals}

@@ -140,11 +140,12 @@ class LibraryFileRequired(TypedDict):
 
 class LibraryReadiness(TypedDict, total=False):
     repairs: list[RepairHint]
-    index: Literal["present", "missing"]
+    index: Literal["present", "missing", "stale"]
     index_blocker: str
     variant_problem: str
     variant_check_pending: bool
     plain_vcf: bool
+    fastq_uncompressed: bool
     quick_compress: bool
     quick_sort: bool
     possible_source_names: list[str]
@@ -214,6 +215,7 @@ class CoverageOutcome(CoverageOutcomeRequired, total=False):
 
 class LibraryFile(LibraryFileRequired, total=False):
     generation: str
+    origin: Literal["lab", "generated"]
     build: str
     ref: str
     depth: float
@@ -346,6 +348,83 @@ class LibraryConfirmation(LibraryRevision):
 
 class LibraryVisibility(LibraryConfirmation):
     listed: bool
+
+
+class LibraryOriginUpdate(LibraryRevision):
+    origin: Literal["lab", "generated"]
+
+
+class LibraryFileMoveRequired(LibraryRevision):
+    pass
+
+
+class LibraryFileMove(LibraryFileMoveRequired, total=False):
+    person_id: str
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+
+
+class LibraryFileMoved(LibraryRevision):
+    person_id: str
+
+
+class LibraryScanRequestRequired(TypedDict):
+    path: str
+
+
+class LibraryScanRequest(LibraryScanRequestRequired, total=False):
+    layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
+    origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
+
+
+class LibraryScanFile(TypedDict):
+    path: str
+    name: str
+    role: str
+    origin: Literal["lab", "generated"]
+    size: int
+    folder: str
+    include: bool
+
+
+class LibraryScanProposalRequired(TypedDict):
+    key: str
+    kind: Literal["genome", "microarray"]
+    name: str
+    sample_id: str
+    folder: str
+    include: bool
+    lab_count: int
+    generated_count: int
+    files: list[LibraryScanFile]
+
+
+class LibraryScanProposal(LibraryScanProposalRequired, total=False):
+    existing: str
+    existing_person_id: str
+
+
+class LibraryScanResult(TypedDict):
+    schema: str
+    scanned: list[str]
+    layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
+    origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
+    entries: list[LibraryScanProposal]
+    singlets: list[LibraryScanProposal]
+
+
+class LibraryImportItem(TypedDict):
+    id: str
+    name: str
+    created: bool
+    added: list[str]
+
+
+class LibraryImportRequest(LibraryRevision):
+    plan: dict[str, object]
+
+
+class LibraryImportResult(LibraryRevision):
+    imported: list[LibraryImportItem]
 
 
 class Index(TypedDict):

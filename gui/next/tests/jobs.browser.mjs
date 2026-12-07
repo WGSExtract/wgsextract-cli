@@ -1220,11 +1220,11 @@ test(
       if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
     });
     await page.goto(`${url}/next/jobs/saved-export`);
-    const heading = page.getByRole("heading", { name: "DNA-test files for Ada are ready" });
+    const heading = page.getByRole("heading", { name: "Microarray files for Ada are ready" });
     await heading.waitFor();
     await page.reload();
     await heading.waitFor();
-    await page.getByText(/^2 DNA-test files saved locally/).waitFor();
+    await page.getByText(/^2 microarray files saved locally/).waitFor();
     const outputs = page.getByRole("region", { name: "Files made" });
     await outputs
       .getByRole("listitem")
@@ -1243,7 +1243,7 @@ test(
     await instructions.getByText(/plain-text file example_CombinedKit\.txt/).waitFor();
     await outputs.getByText("What are these files?", { exact: true }).click();
     assert.equal(
-      await outputs.getByRole("link", { name: "DNA-test exports and their limits" }).getAttribute("href"),
+      await outputs.getByRole("link", { name: "Microarray exports and their limits" }).getAttribute("href"),
       "/next/learn/files/kits"
     );
     assert.equal(await instructions.getByText("not-a-kit_MyHeritage.txt").count(), 0);
@@ -1280,7 +1280,7 @@ test(
     verified = undefined;
     await page.goto(`${url}/next/jobs/saved-export`);
     await page.getByText("Moved or deleted").waitFor();
-    await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Microarray files are ready", exact: true }).waitFor();
     assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
     assert.equal(
       await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"),
@@ -1290,7 +1290,7 @@ test(
     personSafe = false;
     await page.reload();
     await page.getByText("Moved or deleted").waitFor();
-    await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Microarray files are ready", exact: true }).waitFor();
     assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
     listed = false;
     await page.reload();

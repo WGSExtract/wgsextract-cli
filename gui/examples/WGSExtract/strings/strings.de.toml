@@ -399,6 +399,17 @@
 "sections.mygenomes.add.summary" = "Wählen Sie einen Ordner mit Laborergebnissen: WGS Extract schlägt einen Eintrag pro Person vor, gruppiert nach den Proben-IDs des Labors und nach Ordner, Microarray-Rohdaten nach dem Namen der Person. Erst beim Klick auf Hinzufügen wird etwas hinzugefügt. Labordateien bleiben, wo sie sind."  # i18n-source-hash:57c0ec79
 "controls.mygenomes.mygenomes_scan_path.label" = "Ergebnisordner"  # i18n-source-hash:b322ec54
 "controls.mygenomes.mygenomes_scan_path.tooltip" = "Ein Ordner mit Laborergebnissen, einschließlich Unterordnern. Er kann Ergebnisse mehrerer Personen enthalten."  # i18n-source-hash:53bf27c3
+"controls.mygenomes.mygenomes_scan_layout.label" = "Ordnerstruktur"  # i18n-source-hash:b831ca84
+"controls.mygenomes.mygenomes_scan_layout.tooltip" = "Wie Personen und Testpersonen im ausgewählten Ordner organisiert sind."  # i18n-source-hash:807f6fea
+"options.mygenomes.layout.auto.title" = "Automatisch erkennen (Proben-IDs und Ordner)"  # i18n-source-hash:567f8a9f
+"options.mygenomes.layout.single-tester.title" = "Einzelne Testperson (alle Dateien gehören einer Person)"  # i18n-source-hash:5bea66db
+"options.mygenomes.layout.subfolders-per-tester.title" = "Ein Unterordner pro Testperson"  # i18n-source-hash:a46831e4
+"options.mygenomes.layout.multi-tester.title" = "Mehrere Testpersonen in einem Ordner (nach Codes/Namen)"  # i18n-source-hash:74e05487
+"controls.mygenomes.mygenomes_scan_origin_mode.label" = "Original vs. Erzeugt"  # i18n-source-hash:02d4c46c
+"controls.mygenomes.mygenomes_scan_origin_mode.tooltip" = "Wie unveränderliche Labororiginale von erzeugten Ausgaben unterschieden werden."  # i18n-source-hash:4d656181
+"options.mygenomes.origin_mode.auto.title" = "Automatisch erkennen (WGSE-Ordner & Ausgabenamen)"  # i18n-source-hash:d027695c
+"options.mygenomes.origin_mode.top-lab-subfolders-generated.title" = "Oberordner = Labororiginale, Unterordner = erzeugt"  # i18n-source-hash:16ea167c
+"options.mygenomes.origin_mode.mixed.title" = "Gemischter Ordner (Originale außer WGSE-Ausgabenamen)"  # i18n-source-hash:2c3f5957
 "controls.mygenomes.mygenomes_new_name.label" = "MyGenome-Name"  # i18n-source-hash:945ad51f
 "controls.mygenomes.mygenomes_new_name.tooltip" = "Der Name eines Eintrags, der noch ohne Dateien angelegt wird."  # i18n-source-hash:b052474d
 "actions.mygenomes.mygenomes-new-entry.title" = "Leeres MyGenome anlegen"  # i18n-source-hash:c14f5216
@@ -1565,10 +1576,10 @@
 "controls.admixture.bootstrap.label" = "Bootstrap-Wiederholungen"  # i18n-source-hash:0dfea926
 "controls.admixture.bootstrap.tooltip" = "Wiederholungen für die 95-%-Intervalle (Standard 100). 0 lässt die Intervalle weg und ist schneller."  # i18n-source-hash:a96cd238
 "sections.admixture.calculator.title" = "Ancestral Roots (ein Admixture-Rechner)"  # i18n-source-hash:9617823a
-"sections.admixture.calculator.subtitle" = "Referenzanteile bei K=7 (kontinental) und K=12 (subkontinental), aus den HGDP- und 1000-Genomes-Proben in gnomAD."  # i18n-source-hash:4f25ef0a
+"sections.admixture.calculator.subtitle" = "Referenzanteile bei K=7 (kontinental) und K=12 (subkontinental), aus den HGDP- und 1000-Genomes-Proben in gnomAD."  # i18n-source-hash:9622ceae
 "actions.admixture.run.title" = "Ihre Ancestral Roots finden"  # i18n-source-hash:1fa4c551
 "actions.admixture.run.advancedTitle" = "Ancestral Roots ausführen"  # i18n-source-hash:b2f10a43
-"actions.admixture.run.tooltip" = "Ancestral Roots, ein Admixture-Rechner: schätzt, welcher Anteil Ihres Genoms am besten zu jeder von 7 kontinentalen und 12 subkontinentalen Referenzkomponenten passt, mit 95-%-Intervallen (wgsextract ancestry admixture). Die Komponenten wurden mit dem ADMIXTURE-Modell aus 3.129 HGDP- und 1000-Genomes-Proben von 80 Populationen gelernt; Ihre Anteile werden an etwa 187.000 SNPs angepasst. Dies ist die Methode der Admixture-Rechner von GEDmatch, aber mit einer anderen Referenz, daher weichen die Zahlen von deren ab. Es sind Referenzanteile, keine Ethnie. Das Ergebnis öffnet sich als Karte; die Tabelle wird als <Name>.ancestry.tsv gespeichert."  # i18n-source-hash:ed81054a
+"actions.admixture.run.tooltip" = "Ancestral Roots, ein Admixture-Rechner: schätzt, welcher Anteil Ihres Genoms am besten zu jeder von 7 kontinentalen und 12 subkontinentalen Referenzkomponenten passt, mit 95-%-Intervallen (wgsextract ancestry admixture). Die Komponenten wurden mit dem ADMIXTURE-Modell aus 3.129 HGDP- und 1000-Genomes-Proben von 80 Populationen gelernt; Ihre Anteile werden an etwa 187.000 SNPs angepasst. Dies ist die Methode der Admixture-Rechner von GEDmatch, aber mit einer anderen Referenz, daher weichen die Zahlen von deren ab. Es sind Referenzanteile, keine Ethnie. Das Ergebnis öffnet sich als Karte; die Tabelle wird als <Name>.ancestry.tsv gespeichert."  # i18n-source-hash:a9908914
 "actions.admixture.run.disabledTooltip" = "Wählen Sie die BAM/CRAM oder VCF selbst, nicht ihren Index."  # i18n-source-hash:4454f263
 "actions.library.ancestry-reference-install.tooltip" = "Die prüfsummengesicherte Ancestral-Roots-Referenz (HGDP + 1000 Genomes; etwa 16 MB, CC0, aus dem GitHub-Release dieses Projekts) in die Referenzdaten herunterladen und prüfen. Ancestral Roots benötigt sie, und polygene Scores nutzen sie für ihre abstammungsbereinigten Perzentile."  # i18n-source-hash:1de8f424
 "actions.library.ancestry-reference-delete.tooltip" = "Die installierte Ancestral-Roots-Referenz aus den Referenzdaten löschen."  # i18n-source-hash:fcb6c441
