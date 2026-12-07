@@ -1,0 +1,1980 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { parse as parseToml } from "smol-toml";
+import { dataEnvironment } from "./workspace-fixture.mjs";
+
+const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
+const { RemoteAccessStore } = await import("../dist/web/src/server/remote-access.js");
+const { buildRemoteAddresses } = await import("../dist/web/src/server/remote-addresses.js");
+const { createRemoteListener } = await import("../dist/web/src/server/remote-listener.js");
+const { hashRemotePassword, passwordFingerprint, verifyRemotePassword } = await import("../dist/web/src/server/remote-access-config.js");
+const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
+const { recordWorkspaceMove, registerUsersWorkspace, usersWorkspaceFor } = await import("../dist/web/src/server/users-workspace.js");
+const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
+
+const apiToken = "test-desktop-token-0123456789abcdefghijklmnop";
+
+function wgsManifest() {
+    return {
+        id: "wgs-extract",
+        displayName: "WGS Extract",
+        version: "1.0.0",
+        pages: [
+            {
+                id: "settings",
+                title: "Settings",
+                sections: [
+                    {
+                        id: "settings",
+                        controls: [
+                            {
+                                id: "wgs_settings",
+                                kind: "configEditor",
+                                label: "Settings",
+                                configFile: { path: "{{usersWorkspace}}/config.toml" },
+                                settings: [
+                                    { id: "keep_awake", key: "keep_awake", label: "Keep awake", value: false },
+                                    { id: "output_directory", key: "output_directory", label: "Output", kind: "path", value: "" },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+        ],
+    };
+}
+
+async function rawRequest(baseURL, target, { method = "GET", headers = {}, body } = {}) {
+    const payload = body === undefined
+        ? undefined
+        : (Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body));
+    return new Promise((resolve, reject) => {
+        const req = httpRequest(baseURL, {
+            path: target,
+            method,
+            headers: {
+                ...(payload !== undefined ? { "content-length": Buffer.byteLength(payload) } : {}),
+                ...headers,
+            },
+        }, async (response) => {
+            try {
+                const chunks = [];
+                for await (const chunk of response) chunks.push(chunk);
+                const buffer = Buffer.concat(chunks);
+                const text = buffer.toString("utf8");
+                resolve({
+                    status: response.statusCode,
+                    headers: response.headers,
+                    buffer,
+                    text,
+                    json() { return JSON.parse(text); },
+                });
+            } catch (error) {
+                reject(error);
+            }
+        });
+        req.on("error", reject);
+        if (payload !== undefined) req.write(payload);
+        req.end();
+    });
+}
+
+async function setupServer(t, {
+    allowedFiles = true,
+    expiryCheckIntervalMs,
+    remoteAccessCrypto,
+    moveWorkspace,
+    remoteListener,
+} = {}) {
+    t.mock.method(systemNetworkCost, "detect", async () => "unconstrained");
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-remote-access-"));
+    for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
+        const original = process.env[key];
+        process.env[key] = value;
+        t.after(() => {
+            if (original === undefined) delete process.env[key];
+            else process.env[key] = original;
+        });
+    }
+    t.after(async () => {
+        await rm(tempRoot, { force: true, recursive: true });
+    });
+
+    await mkdir(path.join(tempRoot, "next", "assets"), { recursive: true });
+    await mkdir(path.join(tempRoot, "web"), { recursive: true });
+    await writeFile(path.join(tempRoot, "index.html"), '<!doctype html><head><meta name="gfc-api-token" content=""></head><body>classic</body>\n');
+    await writeFile(path.join(tempRoot, "web", "viewer.html"), '<!doctype html><head><meta name="gfc-api-token" content=""></head><body>viewer</body>\n');
+    await cp(new URL("../../next/index.html", import.meta.url), path.join(tempRoot, "next", "index.html"));
+    await writeFile(path.join(tempRoot, "next", "assets", "app.js"), "console.log('next');\n");
+    await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+    await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred", ui: "next" }));
+
+    const allowedRoot = path.join(await realpath(tempRoot), "allowed");
+    await mkdir(allowedRoot, { recursive: true });
+    const reportPath = path.join(allowedRoot, "report.html");
+    const vcfPath = path.join(allowedRoot, "variants.vcf.gz");
+    const largePath = path.join(allowedRoot, "large-download.bin");
+    const outsidePath = path.join(await realpath(tempRoot), "secret.txt");
+    const linkPath = path.join(allowedRoot, "escape.txt");
+    await writeFile(reportPath, "<!doctype html><h1>QC Report</h1><script>alert(1)</script>");
+    await writeFile(vcfPath, "vcf-binary-payload-bytes");
+    await writeFile(largePath, "start");
+    await truncate(largePath, 32 * 1024 * 1024);
+    await writeFile(outsidePath, "top-secret-outside-root");
+    if (process.platform !== "win32") await symlink(outsidePath, linkPath);
+
+    const libraryId = createHash("sha256").update(vcfPath).digest("hex");
+    const largeLibraryId = createHash("sha256").update(largePath).digest("hex");
+    const onlineOnlyPath = path.join(allowedRoot, "cloud-only.vcf.gz");
+    await writeFile(onlineOnlyPath, "cloud-placeholder");
+    const onlineOnlyLibraryId = createHash("sha256").update(onlineOnlyPath).digest("hex");
+    const personId = "a".repeat(32);
+    const photoPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const photoEtag = '"remote-photo-v1"';
+    const outputs = [
+        { path: reportPath },
+        { path: vcfPath },
+        { path: outsidePath },
+        ...(process.platform !== "win32" ? [{ path: linkPath }] : []),
+    ];
+    let allowedPaths = allowedFiles ? [allowedRoot] : [];
+    const cliToken = "fake-cli-bearer-token-never-exposed";
+    const sseClients = new Set();
+    const upstreamRequests = [];
+    const upstream = createServer((req, res) => {
+        if (req.headers.authorization !== `Bearer ${cliToken}`) {
+            res.writeHead(401).end();
+            return;
+        }
+        upstreamRequests.push(`${req.method} ${req.url}`);
+        if (req.url?.startsWith(`/v1/library/people/${personId}/photo`) && (req.method === "GET" || req.method === "HEAD")) {
+            if (req.headers["if-none-match"] === photoEtag) {
+                res.writeHead(304, { etag: photoEtag }).end();
+                return;
+            }
+            res.writeHead(200, {
+                "content-type": "image/png",
+                "content-length": String(photoPng.length),
+                etag: photoEtag,
+            });
+            res.end(req.method === "HEAD" ? undefined : photoPng);
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs/qc1/events")) {
+            res.writeHead(200, {
+                "content-type": "text/event-stream",
+                "cache-control": "no-store",
+            });
+            res.write('event: status\nid: 1\ndata: {"status":"running"}\n\n');
+            sseClients.add(res);
+            res.on("close", () => sseClients.delete(res));
+            return;
+        }
+        res.setHeader("content-type", "application/json");
+        if (req.url === "/v1") {
+            res.end(JSON.stringify({ allowed_paths: allowedPaths }));
+            return;
+        }
+        if (req.url === "/v1/library") {
+            res.end(JSON.stringify({
+                people: [{ id: "p1", name: "Alice", files: [{ id: libraryId, name: "variants.vcf.gz", kind: "VCF", size_bytes: 24, status: "ready" }] }],
+                unassigned: [],
+            }));
+            return;
+        }
+        if (req.url === "/v1/library?include_unlisted=1") {
+            res.end(JSON.stringify({
+                people: [{
+                    id: "p1",
+                    name: "Alice",
+                    files: [
+                        { id: libraryId, name: "variants.vcf.gz", location: vcfPath, size_bytes: 24, status: "ready" },
+                        { id: largeLibraryId, name: "large-download.bin", location: largePath, size_bytes: 32 * 1024 * 1024, status: "ready" },
+                        { id: onlineOnlyLibraryId, name: "cloud-only.vcf.gz", location: onlineOnlyPath, size_bytes: 17, status: "online_only" },
+                    ],
+                }],
+                unassigned: [],
+            }));
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs?detail=1")) {
+            res.end(JSON.stringify({ jobs: [{ id: "qc1", op: "qc", status: "succeeded", created: "2026-12-06T00:00:00Z" }] }));
+            return;
+        }
+        if (req.url === "/v1/jobs/qc1" || req.url?.startsWith("/v1/jobs/qc1?")) {
+            res.end(JSON.stringify({ id: "qc1", op: "qc", status: "succeeded", result: { outputs } }));
+            return;
+        }
+        res.end(JSON.stringify({ ok: true }));
+    }).listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    t.after(() => {
+        for (const client of sseClients) client.destroy();
+        upstream.closeAllConnections();
+        return new Promise((resolve) => upstream.close(resolve));
+    });
+    const upstreamAddress = {
+        url: `http://127.0.0.1:${upstream.address().port}/v1`,
+        token: cliToken,
+        concurrentJobEvents: true,
+    };
+
+    let nowMs = Date.parse("2026-12-06T12:00:00.000Z");
+    const remoteAccessStore = new RemoteAccessStore({
+        storePath: () => path.join(tempRoot, "remote-sessions.json"),
+        now: () => nowMs,
+        ...(expiryCheckIntervalMs !== undefined ? { expiryCheckIntervalMs } : {}),
+    });
+    const manifest = wgsManifest();
+    const context = {
+        addDevReloadClient() {},
+        apiToken,
+        appVersion: "1.2.3",
+        bundleRoot: tempRoot,
+        defaultLocale: "en",
+        distRoot: tempRoot,
+        dynamicActions: new Map(),
+        enableDevReload: true,
+        devReloadId: "dev-reload-1",
+        hostnames: ["phone.test"],
+        jobServer: { activeAddress: () => upstreamAddress, address: async () => upstreamAddress },
+        localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+        async loadBundle() { return {}; },
+        ...(moveWorkspace ? { moveWorkspace } : { async moveWorkspace() {} }),
+        manifest,
+        maxBodyBytes: 1_048_576,
+        remoteAccessStore,
+        ...(remoteAccessCrypto ? { remoteAccessCrypto } : {}),
+        ...(remoteListener ? { remoteListener } : {}),
+        repoRoot: path.resolve(".."),
+        async runProcess() { return { exitCode: 0, stdout: "", stderr: "" }; },
+        shutdown() {},
+        sourceBundleRoot: tempRoot,
+        webRoot: tempRoot,
+    };
+
+    const handler = createRequestHandler(context);
+    const server = createServer(handler).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+        server.closeAllConnections();
+        return new Promise((resolve) => server.close(resolve));
+    });
+    const port = server.address().port;
+    const baseURL = `http://127.0.0.1:${port}`;
+    const remoteHost = `phone.test:${port}`;
+    const configFile = path.join(usersWorkspaceFor(tempRoot), "config.toml");
+
+    return {
+        baseURL,
+        port,
+        remoteHost,
+        configFile,
+        libraryId,
+        largeLibraryId,
+        onlineOnlyLibraryId,
+        personId,
+        photoPng,
+        photoEtag,
+        upstreamRequests,
+        tempRoot,
+        context,
+        handler,
+        remoteAccessStore,
+        sseClients,
+        pushJobEvent(seq, message) {
+            for (const client of sseClients) {
+                client.write(`event: progress\nid: ${seq}\ndata: ${JSON.stringify({ message })}\n\n`);
+            }
+        },
+        advanceMs(ms) { nowMs += ms; },
+        setAllowedPaths(paths) { allowedPaths = paths; },
+        desktop(target, { method = "POST", body = {}, headers = {} } = {}) {
+            return rawRequest(baseURL, target, {
+                method,
+                body: method === "POST" ? body : undefined,
+                headers: {
+                    "x-gfc-token": apiToken,
+                    ...(method === "POST" ? { "content-type": "application/json" } : {}),
+                    ...headers,
+                },
+            });
+        },
+        remote(target, { method = "GET", body, cookie, headers = {}, https = false } = {}) {
+            const scheme = https ? "https" : "http";
+            const host = https ? "phone.test" : remoteHost;
+            return rawRequest(baseURL, target, {
+                method,
+                body,
+                headers: {
+                    host,
+                    ...(https ? { "x-forwarded-proto": "https" } : {}),
+                    ...(method === "POST" ? { "content-type": "application/json", origin: `${scheme}://${host}` } : {}),
+                    ...(cookie ? { cookie } : {}),
+                    ...headers,
+                },
+            });
+        },
+    };
+}
+
+function cookiePair(setCookieHeader) {
+    const raw = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
+    return raw?.split(";", 1)[0];
+}
+
+test("#2260: remote access is off by default and refuses non-desktop clients without leaking desktop token", async (t) => {
+    const env = await setupServer(t);
+
+    // Desktop works normally and sees remote access disabled.
+    const status = await env.desktop("/api/remote-access/status", { method: "GET" });
+    assert.equal(status.status, 200);
+    assert.deepEqual(status.json(), {
+        enabled: false,
+        hasPassword: false,
+        remote: false,
+        hostName: status.json().hostName,
+        sessions: [],
+        remoteListening: false,
+        remoteUrls: [],
+    });
+    const desktopNext = await rawRequest(env.baseURL, "/next/");
+    assert.equal(desktopNext.status, 200);
+    assert.ok(desktopNext.text.includes(`<meta name="gfc-api-token" content="${apiToken}">`));
+
+    // Every non-desktop page & auth route is refused when off, and never leaks apiToken.
+    for (const target of [
+        "/",
+        "/next",
+        "/next/",
+        "/next/people/alice-abc123",
+        "/sign-in",
+        "/classic/",
+        "/index.html",
+        "/viewer",
+        "/viewer/context",
+        "/next/assets/app.js",
+        "/api/remote-access/status",
+    ]) {
+        const res = await env.remote(target);
+        assert.equal(res.status, 403, `Expected 403 for remote GET ${target}`);
+        assert.ok(!res.text.includes(apiToken), `Desktop token leaked on ${target}`);
+    }
+    const loginOff = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "secret-password" } });
+    assert.equal(loginOff.status, 403);
+    assert.equal(loginOff.json().code, "remote_access_disabled");
+});
+
+test("#2260: enabling stores scrypt hash in config.toml, login sets secure cookie flags, and wrong passwords rate-limit", async (t) => {
+    const env = await setupServer(t);
+    await mkdir(path.dirname(env.configFile), { recursive: true });
+    await writeFile(env.configFile, 'threads = 4\nkeep_awake = true\n');
+
+    // Short password rejected.
+    const shortRes = await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "short" } });
+    assert.equal(shortRes.status, 400);
+    assert.equal(shortRes.json().code, "password_too_short");
+
+    // Non-desktop cannot enable remote access even with desktop token header.
+    const remoteEnable = await env.remote("/api/remote-access/config", {
+        method: "POST",
+        body: { action: "enable", password: "correct-horse-battery" },
+        headers: { "x-gfc-token": apiToken },
+    });
+    assert.equal(remoteEnable.status, 403);
+
+    // Desktop enables remote access.
+    const enabled = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "correct-horse-battery" },
+    });
+    assert.equal(enabled.status, 200);
+    assert.deepEqual(enabled.json(), {
+        enabled: true,
+        hasPassword: true,
+        sessions: [],
+        remoteListening: false,
+        remoteUrls: [],
+    });
+
+    // Verify config.toml has scrypt hash, not plaintext, and preserves existing settings.
+    const rawToml = await readFile(env.configFile, "utf8");
+    assert.ok(!rawToml.includes("correct-horse-battery"), "Plaintext password must never be saved");
+    const parsed = parseToml(rawToml);
+    assert.equal(parsed.threads, 4);
+    assert.equal(parsed.keep_awake, true);
+    assert.equal(parsed.remote_access.enabled, true);
+    assert.match(parsed.remote_access.password_hash, /^scrypt\$ln=15,r=8,p=1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/);
+
+    // Non-desktop / redirects to /next/, and /next/* deep links + /sign-in serve page WITHOUT desktop token.
+    const rootRedirect = await env.remote("/");
+    assert.equal(rootRedirect.status, 302);
+    assert.equal(rootRedirect.headers.location, "/next/");
+    for (const pagePath of ["/next", "/next/", "/next/people/alice-abc123", "/next/jobs/qc1", "/next/settings", "/sign-in"]) {
+        const page = await env.remote(pagePath);
+        assert.equal(page.status, 200, `Expected 200 for remote GET ${pagePath}`);
+        assert.ok(!page.text.includes(apiToken), `${pagePath} must never contain desktop apiToken`);
+        assert.ok(page.text.includes('<meta name="gfc-api-token" content="">'));
+        assert.ok(page.text.includes('<meta name="wgse-remote-access" content="1">'));
+    }
+    assert.equal((await env.remote("/next/assets/missing.js")).status, 404);
+    assert.equal((await env.remote("/next/assets/not-allowed.html")).status, 404);
+
+    // CSRF / Origin / Host / Content-Type checks on login.
+    const badOrigin = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "correct-horse-battery" },
+        headers: { origin: "http://evil.example" },
+    });
+    assert.equal(badOrigin.status, 403);
+    assert.equal(badOrigin.json().code, "bad_origin");
+
+    const badHost = await rawRequest(env.baseURL, "/api/remote-access/login", {
+        method: "POST",
+        body: { password: "correct-horse-battery" },
+        headers: { host: `evil.example:${env.port}`, "content-type": "application/json" },
+    });
+    assert.equal(badHost.status, 403);
+    assert.equal(badHost.json().code, "bad_host");
+
+    const badMediaType = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: "password=correct-horse-battery",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+    });
+    assert.equal(badMediaType.status, 415);
+
+    // Wrong password rate limiting: 5 failures -> 401, 6th -> 429 with Retry-After.
+    for (let i = 0; i < 5; i += 1) {
+        const fail = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "wrong-password" } });
+        assert.equal(fail.status, 401);
+        assert.equal(fail.headers["set-cookie"], undefined);
+    }
+    const limited = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "correct-horse-battery" } });
+    assert.equal(limited.status, 429);
+    assert.equal(limited.json().code, "rate_limited");
+    assert.ok(Number(limited.headers["retry-after"]) > 0);
+
+    // Advance past the 15-minute window: login succeeds on HTTP (no Secure flag).
+    env.advanceMs(16 * 60 * 1000);
+    const httpLogin = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "correct-horse-battery" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1" },
+    });
+    assert.equal(httpLogin.status, 200);
+    assert.equal(httpLogin.json().authenticated, true);
+    assert.equal(httpLogin.json().session.device, "iPhone · Safari");
+    const httpCookie = String(httpLogin.headers["set-cookie"]);
+    assert.match(httpCookie, /^wgse_session=[a-f0-9]{32}\.[A-Za-z0-9_-]{43}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Strict$/);
+    assert.ok(!httpCookie.includes("Secure"));
+
+    // Over HTTPS (loopback reverse proxy with X-Forwarded-Proto: https), Secure flag is added.
+    const httpsBadOrigin = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        https: true,
+        body: { password: "correct-horse-battery" },
+        headers: { origin: "http://phone.test" },
+    });
+    assert.equal(httpsBadOrigin.status, 403);
+    assert.equal(httpsBadOrigin.json().code, "bad_origin");
+
+    const httpsLogin = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        https: true,
+        body: { password: "correct-horse-battery" },
+        headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0.0.0 Safari/537.36" },
+    });
+    assert.equal(httpsLogin.status, 200);
+    const httpsCookie = String(httpsLogin.headers["set-cookie"]);
+    assert.match(httpsCookie, /^wgse_session=[a-f0-9]{32}\.[A-Za-z0-9_-]{43}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Strict; Secure$/);
+
+    // Duplicate session cookie is rejected.
+    const pair = cookiePair(httpCookie);
+    const dupRes = await env.remote("/api/next/library", { cookie: `${pair}; ${pair}` });
+    assert.equal(dupRes.status, 401);
+});
+
+test("#2260: remote session can browse Library and view/download allowed results, but is refused token pages, jobs, settings, and removals", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "correct-horse-battery" } });
+    const login = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "correct-horse-battery" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" },
+    });
+    assert.equal(login.status, 200);
+    const cookie = cookiePair(login.headers["set-cookie"]);
+
+    // Allowed: status, remote-safe settings (no local paths), library, jobs read, outputs, view/download.
+    const status = await env.remote("/api/remote-access/status", { cookie });
+    assert.equal(status.status, 200);
+    assert.equal(status.json().authenticated, true);
+
+    const settings = await env.remote("/api/next/settings", { method: "POST", body: {}, cookie });
+    assert.equal(settings.status, 200);
+    assert.equal(settings.json().remote, true);
+    assert.equal(settings.json().workspace, "");
+    assert.equal(settings.json().allowedRoots, undefined);
+    assert.equal(settings.json().remoteSession.id, login.json().session.id);
+
+    const library = await env.remote("/api/next/library", { cookie });
+    assert.equal(library.status, 200);
+    assert.equal(library.json().people[0].name, "Alice");
+    assert.equal(library.json().people[0].files[0].location, undefined);
+
+    const jobs = await env.remote("/api/next/jobs", { cookie });
+    assert.equal(jobs.status, 200);
+    assert.equal(jobs.json().jobs[0].id, "qc1");
+
+    const outputsRes = await env.remote("/api/next/jobs/qc1/outputs", { cookie });
+    assert.equal(outputsRes.status, 200);
+    const outputs = outputsRes.json();
+    assert.equal(outputs.folderReceipt, undefined);
+    const [reportFile, vcfFile, outsideFile, linkFile] = outputs.files;
+    assert.equal(reportFile.viewable, true);
+    assert.equal(vcfFile.viewable, false);
+
+    // Prepare + View allowed HTML report (sandboxed CSP) and Download allowed VCF (with Range).
+    const viewPath = `/api/next/files/jobs/qc1/${reportFile.receipt}/view`;
+    const prepView = await env.remote(viewPath, { method: "POST", cookie });
+    assert.equal(prepView.status, 200);
+    const fileGrant = cookiePair(prepView.headers["set-cookie"]);
+    assert.ok(String(prepView.headers["set-cookie"]).includes("HttpOnly"));
+    assert.ok(String(prepView.headers["set-cookie"]).includes("SameSite=Strict"));
+
+    // File grant alone (without live wgse_session) MUST fail!
+    assert.equal((await env.remote(viewPath, { cookie: fileGrant })).status, 401);
+
+    const viewed = await env.remote(viewPath, { cookie: `${cookie}; ${fileGrant}` });
+    assert.equal(viewed.status, 200);
+    assert.match(String(viewed.headers["content-security-policy"]), /^sandbox; default-src 'none'/);
+    assert.match(viewed.text, /QC Report/);
+
+    const dlPath = `/api/next/files/library/${env.libraryId}/download`;
+    const prepDl = await env.remote(dlPath, { method: "POST", cookie });
+    assert.equal(prepDl.status, 200);
+    const dlGrant = cookiePair(prepDl.headers["set-cookie"]);
+    const downloaded = await env.remote(dlPath, {
+        cookie: `${cookie}; ${dlGrant}`,
+        headers: { range: "bytes=0-9" },
+    });
+    assert.equal(downloaded.status, 206);
+    assert.equal(downloaded.text, "vcf-binary");
+
+    // Outside allowed roots and symlink escapes remain refused (403).
+    assert.equal((await env.remote(`/api/next/files/jobs/qc1/${outsideFile.receipt}/download`, { cookie })).status, 403);
+    if (linkFile) {
+        assert.equal((await env.remote(`/api/next/files/jobs/qc1/${linkFile.receipt}/download`, { cookie })).status, 403);
+    }
+
+    // Refused token-bearing pages (403), and /next/ never contains desktop apiToken.
+    for (const tokenPage of ["/classic/", "/index.html", "/viewer", "/viewer/context", "/dev/reload"]) {
+        const res = await env.remote(tokenPage, { cookie });
+        assert.equal(res.status, 403, `Remote session must be refused ${tokenPage}`);
+        assert.ok(!res.text.includes(apiToken), `Desktop token leaked on ${tokenPage}`);
+    }
+    // Even over loopback, a request carrying a remote session cookie is refused token pages!
+    for (const tokenPage of ["/classic/", "/viewer"]) {
+        const loopbackWithSession = await rawRequest(env.baseURL, tokenPage, { headers: { cookie } });
+        assert.equal(loopbackWithSession.status, 403, `Loopback remote session must be refused ${tokenPage}`);
+        assert.ok(!loopbackWithSession.text.includes(apiToken));
+    }
+    // Signed-in remote devices receive the app shell for /next/* deep links without the desktop token.
+    for (const deepPath of ["/next/people/alice-abc123", "/next/jobs/qc1", "/next/settings"]) {
+        const deepRes = await env.remote(deepPath, { cookie });
+        assert.equal(deepRes.status, 200, `Expected 200 for signed-in remote GET ${deepPath}`);
+        assert.ok(!deepRes.text.includes(apiToken), `${deepPath} must never contain desktop apiToken`);
+        assert.ok(deepRes.text.includes('<meta name="wgse-remote-access" content="1">'));
+    }
+    const loopbackNextWithSession = await rawRequest(env.baseURL, "/next/", { headers: { cookie } });
+    assert.equal(loopbackNextWithSession.status, 200);
+    assert.ok(!loopbackNextWithSession.text.includes(apiToken));
+
+    // Refused job submissions (403).
+    for (const [method, target, body] of [
+        ["POST", "/v1/ops/info", { input: "/tmp/a.bam" }],
+        ["POST", "/v1/jobs/analysis-batch", { items: [] }],
+        ["POST", "/v1/jobs/qc1/rerun", {}],
+        ["POST", "/api/run/stream", { actionID: "run" }],
+    ]) {
+        const res = await env.remote(target, { method, body, cookie });
+        assert.equal(res.status, 403, `Remote session must be refused ${method} ${target}`);
+    }
+
+    // Refused removals (403).
+    const fakeHex64 = "a".repeat(64);
+    const fakeHex32 = "b".repeat(32);
+    for (const [method, target, body] of [
+        ["DELETE", "/api/next/jobs/qc1", undefined],
+        ["DELETE", "/v1/jobs/qc1", undefined],
+        ["POST", `/v1/library/people/${fakeHex32}/remove`, { version: fakeHex64, confirmed: true }],
+        ["POST", `/v1/library/files/${fakeHex64}/visibility`, { version: fakeHex64, confirmed: true, listed: false }],
+        ["DELETE", `/v1/working-copies/${fakeHex64}`, undefined],
+        ["POST", "/v1/job-history/remove", { ids: ["qc1"] }],
+        ["POST", "/api/next/references/remove", { code: "hs38" }],
+        ["POST", "/api/uninstall/stream", {}],
+        ["POST", "/v1/ops/bam/remove-source", {}],
+    ]) {
+        const res = await env.remote(target, { method, body, cookie });
+        assert.equal(res.status, 403, `Remote session must be refused removal ${method} ${target}`);
+    }
+
+    // Refused settings changes, remote-access admin, logs, and native desktop actions (403).
+    for (const [method, target, body] of [
+        ["POST", "/api/next/settings/save", { path: env.configFile, target: env.configFile, values: { keep_awake: false } }],
+        ["POST", "/api/next/settings/allowed-roots", { action: "add", folder: "/tmp", expected: [] }],
+        ["POST", "/api/config/save", { controlID: "wgs_settings", values: {} }],
+        ["POST", "/api/network-settings", { mode: "full" }],
+        ["POST", "/api/ui-preference", { ui: "classic" }],
+        ["POST", "/api/remote-access/config", { action: "disable" }],
+        ["POST", "/api/remote-access/sessions/revoke", { all: true }],
+        ["POST", `/api/next/files/jobs/qc1/${reportFile.receipt}/open`, undefined],
+        ["POST", `/api/next/files/jobs/qc1/${reportFile.receipt}/reveal`, undefined],
+        ["POST", `/api/next/files/jobs/qc1/${reportFile.receipt}/save`, undefined],
+        ["GET", "/api/next/jobs/qc1/log", undefined],
+        ["POST", "/api/path/pick", { kind: "directory" }],
+        ["POST", "/api/shutdown", {}],
+    ]) {
+        const res = await env.remote(target, { method, body, cookie });
+        assert.equal(res.status, 403, `Remote session must be refused ${method} ${target}`);
+    }
+});
+
+test("#2260: session revoke, password change, and disabling revoke active sessions and file grants", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "initial-password-1" } });
+
+    const loginA = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "initial-password-1" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" },
+    });
+    const loginB = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "initial-password-1" },
+        headers: { "user-agent": "Mozilla/5.0 (Linux; Android 15) Chrome/130.0.0.0 Mobile Safari/537.36" },
+    });
+    const cookieA = cookiePair(loginA.headers["set-cookie"]);
+    const cookieB = cookiePair(loginB.headers["set-cookie"]);
+    const idA = loginA.json().session.id;
+    const idB = loginB.json().session.id;
+
+    // Mint a file navigation grant for session A.
+    const dlPath = `/api/next/files/library/${env.libraryId}/download`;
+    const prepA = await env.remote(dlPath, { method: "POST", cookie: cookieA });
+    const grantA = cookiePair(prepA.headers["set-cookie"]);
+    assert.equal((await env.remote(dlPath, { cookie: `${cookieA}; ${grantA}` })).status, 200);
+
+    // Desktop lists both sessions (device + lastSeenAt, never secret/hash).
+    const listed = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(listed.sessions.length, 2);
+    const devices = listed.sessions.map((s) => s.device).sort();
+    assert.deepEqual(devices, ["Android · Chrome", "iPhone · Safari"]);
+    for (const session of listed.sessions) {
+        assert.ok(session.lastSeenAt);
+        assert.equal(session.secretHash, undefined);
+        assert.equal(session.passwordFingerprint, undefined);
+    }
+
+    // Revoking session A invalidates A and its file grant, while B keeps working.
+    const revokedA = await env.desktop("/api/remote-access/sessions/revoke", { body: { id: idA } });
+    assert.equal(revokedA.status, 200);
+    assert.deepEqual(revokedA.json().sessions.map((s) => s.id), [idB]);
+    assert.equal((await env.remote("/api/next/library", { cookie: cookieA })).status, 401);
+    assert.equal((await env.remote(dlPath, { cookie: `${cookieA}; ${grantA}` })).status, 401);
+    assert.equal((await env.remote("/api/next/library", { cookie: cookieB })).status, 200);
+
+    // Changing password revokes all remaining sessions (including B) and rejects old password.
+    const prepB = await env.remote(dlPath, { method: "POST", cookie: cookieB });
+    const grantB = cookiePair(prepB.headers["set-cookie"]);
+    const changed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "rotated-password-2" },
+    });
+    assert.equal(changed.status, 200);
+    assert.deepEqual(changed.json().sessions, []);
+    assert.equal((await env.remote("/api/next/library", { cookie: cookieB })).status, 401);
+    assert.equal((await env.remote(dlPath, { cookie: `${cookieB}; ${grantB}` })).status, 401);
+    assert.equal((await env.remote("/api/remote-access/login", { method: "POST", body: { password: "initial-password-1" } })).status, 401);
+
+    // New password works, and self sign-out clears cookie and revokes session.
+    const loginC = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "rotated-password-2" } });
+    assert.equal(loginC.status, 200);
+    const cookieC = cookiePair(loginC.headers["set-cookie"]);
+    const logoutC = await env.remote("/api/remote-access/logout", { method: "POST", body: {}, cookie: cookieC });
+    assert.equal(logoutC.status, 200);
+    assert.match(String(logoutC.headers["set-cookie"]), /wgse_session=;.*Max-Age=0; HttpOnly; SameSite=Strict/);
+    assert.equal((await env.remote("/api/next/library", { cookie: cookieC })).status, 401);
+
+    // Turning remote access off revokes active sessions and removes password_hash from config.toml.
+    const loginD = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "rotated-password-2" } });
+    const cookieD = cookiePair(loginD.headers["set-cookie"]);
+    assert.equal((await env.remote("/api/next/library", { cookie: cookieD })).status, 200);
+
+    const disabled = await env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    assert.equal(disabled.status, 200);
+    assert.deepEqual(disabled.json(), {
+        enabled: false,
+        hasPassword: false,
+        sessions: [],
+        remoteListening: false,
+        remoteUrls: [],
+    });
+
+    const tomlAfterDisable = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlAfterDisable.remote_access.enabled, false);
+    assert.equal(tomlAfterDisable.remote_access.password_hash, undefined);
+    assert.equal((await env.remote("/api/next/library", { cookie: cookieD })).status, 401);
+    assert.equal((await env.remote("/next/", { cookie: cookieD })).status, 403);
+    assert.equal((await env.remote("/api/remote-access/login", { method: "POST", body: { password: "rotated-password-2" } })).status, 403);
+});
+
+test("#2260: session expires after 30 days", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "thirty-day-password" } });
+    const login = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "thirty-day-password" } });
+    const cookie = cookiePair(login.headers["set-cookie"]);
+
+    env.advanceMs(29 * 24 * 60 * 60 * 1000);
+    assert.equal((await env.remote("/api/next/library", { cookie })).status, 200);
+
+    env.advanceMs(2 * 24 * 60 * 60 * 1000);
+    assert.equal((await env.remote("/api/next/library", { cookie })).status, 401);
+});
+
+test("#2260: session store awaits single load promise so startup revokeAll cannot be undone by pending read", async (t) => {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-session-race-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const storeFile = path.join(tempRoot, "remote-sessions.json");
+    const fp = passwordFingerprint("scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+
+    const writer = new RemoteAccessStore({ storePath: () => storeFile });
+    const { cookieValue } = await writer.createSession(fp, "Mozilla/5.0 (iPhone) Safari/604.1");
+    const cookieHeader = `wgse_session=${cookieValue}`;
+    assert.equal((await writer.listSessions(fp)).length, 1);
+
+    // Fresh store (simulating server startup): authenticate() starts reading disk while revokeAll() runs concurrently.
+    const reader = new RemoteAccessStore({ storePath: () => storeFile });
+    const [authResult] = await Promise.all([
+        reader.authenticate(cookieHeader, fp),
+        reader.revokeAll(),
+    ]);
+    // Regardless of whether auth read before revoke, once both settle the session MUST stay revoked on disk and in memory.
+    assert.ok(authResult === undefined || typeof authResult.id === "string");
+    assert.deepEqual(await reader.listSessions(fp), []);
+    assert.equal(await reader.authenticate(cookieHeader, fp), undefined);
+    assert.deepEqual(JSON.parse(await readFile(storeFile, "utf8")), []);
+});
+
+test("#2260: loopback reverse proxy with Forwarded / X-Forwarded-* headers is never trusted as desktop", async (t) => {
+    const env = await setupServer(t);
+    const loopbackHost = `127.0.0.1:${env.port}`;
+
+    // Remote access OFF: forwarded traffic with loopback Host must be refused and never receive apiToken.
+    for (const proxyHeaders of [
+        { host: loopbackHost, "x-forwarded-proto": "https" },
+        { host: loopbackHost, "x-forwarded-for": "192.0.2.50" },
+        { host: loopbackHost, forwarded: "for=192.0.2.50;proto=https" },
+    ]) {
+        for (const target of ["/next/", "/classic/", "/viewer", "/api/remote-access/status"]) {
+            const res = await rawRequest(env.baseURL, target, { headers: proxyHeaders });
+            assert.equal(res.status, 403, `Expected 403 for proxied ${target} with ${JSON.stringify(proxyHeaders)}`);
+            assert.ok(!res.text.includes(apiToken), `Desktop token leaked on proxied ${target}`);
+        }
+    }
+
+    // Remote access ON: proxied loopback traffic goes through remote sign-in without desktop token.
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "proxy-test-password" } });
+
+    for (const proxyHeaders of [
+        { host: loopbackHost, "x-forwarded-proto": "https" },
+        { host: loopbackHost, forwarded: "for=192.0.2.50;proto=https" },
+    ]) {
+        const nextPage = await rawRequest(env.baseURL, "/next/", { headers: proxyHeaders });
+        assert.equal(nextPage.status, 200);
+        assert.ok(!nextPage.text.includes(apiToken));
+        assert.ok(nextPage.text.includes('<meta name="gfc-api-token" content="">'));
+        assert.ok(nextPage.text.includes('<meta name="wgse-remote-access" content="1">'));
+
+        const classicPage = await rawRequest(env.baseURL, "/classic/", { headers: proxyHeaders });
+        assert.equal(classicPage.status, 403);
+        assert.ok(!classicPage.text.includes(apiToken));
+
+        const status = await rawRequest(env.baseURL, "/api/remote-access/status", { headers: proxyHeaders });
+        assert.equal(status.status, 200);
+        assert.equal(status.json().remote, true);
+        assert.equal(status.json().authenticated, false);
+
+        const adminAttempt = await rawRequest(env.baseURL, "/api/remote-access/config", {
+            method: "POST",
+            body: { action: "disable" },
+            headers: {
+                ...proxyHeaders,
+                "content-type": "application/json",
+                origin: `https://${loopbackHost}`,
+                "x-gfc-token": apiToken,
+            },
+        });
+        assert.ok(adminAttempt.status === 401 || adminAttempt.status === 403);
+
+        const login = await rawRequest(env.baseURL, "/api/remote-access/login", {
+            method: "POST",
+            body: { password: "proxy-test-password" },
+            headers: {
+                ...proxyHeaders,
+                "content-type": "application/json",
+                origin: `https://${loopbackHost}`,
+            },
+        });
+        assert.equal(login.status, 200);
+        assert.match(String(login.headers["set-cookie"]), /; Secure$/);
+    }
+});
+
+test("#2260: concurrent logins reserve rate-limit capacity synchronously for both per-IP and global limits", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "concurrent-password" } });
+
+    // Per-IP concurrent limit: fire 9 simultaneous wrong-password logins from the same client (limit 5).
+    const perIpResponses = await Promise.all(
+        Array.from({ length: 9 }, () =>
+            env.remote("/api/remote-access/login", { method: "POST", body: { password: "wrong-password" } }),
+        ),
+    );
+    const perIp401 = perIpResponses.filter((r) => r.status === 401);
+    const perIp429 = perIpResponses.filter((r) => r.status === 429);
+    assert.equal(perIp401.length, 5, "At most 5 concurrent attempts per IP may reach password verification");
+    assert.equal(perIp429.length, 4, "Remaining 4 concurrent attempts must be immediately rejected with 429");
+    for (const limited of perIp429) {
+        assert.equal(limited.json().code, "rate_limited");
+        assert.ok(Number(limited.headers["retry-after"]) > 0);
+    }
+
+    // Global concurrent limit across distinct IPs: 4 IPs x 3 concurrent requests = 12 (per-IP max 5, global max 7).
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-global-limit-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const store = new RemoteAccessStore({
+        storePath: () => path.join(tempRoot, "remote-sessions.json"),
+        maxAttempts: 5,
+        maxGlobalAttempts: 7,
+    });
+    const manifest = wgsManifest();
+    const configFile = path.join(usersWorkspaceFor(tempRoot), "config.toml");
+    await mkdir(path.dirname(configFile), { recursive: true });
+    const handler = createRequestHandler({
+        addDevReloadClient() {},
+        apiToken,
+        bundleRoot: tempRoot,
+        distRoot: tempRoot,
+        dynamicActions: new Map(),
+        enableDevReload: false,
+        hostnames: ["phone.test"],
+        jobServer: undefined,
+        localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+        async loadBundle() { return {}; },
+        manifest,
+        maxBodyBytes: 1_048_576,
+        remoteAccessStore: store,
+        repoRoot: path.resolve(".."),
+        async runProcess() { return { exitCode: 0, stdout: "", stderr: "" }; },
+        shutdown() {},
+        sourceBundleRoot: tempRoot,
+        webRoot: tempRoot,
+    });
+
+    const invokeHandler = async (remoteAddress, target, body, headers = {}) => {
+        const { Readable } = await import("node:stream");
+        const payload = JSON.stringify(body);
+        const req = Readable.from([Buffer.from(payload)]);
+        req.method = "POST";
+        req.url = target;
+        req.headers = {
+            host: "phone.test:8788",
+            origin: "http://phone.test:8788",
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(payload)),
+            ...headers,
+        };
+        req.socket = { remoteAddress, localAddress: "127.0.0.1", localPort: 8788 };
+        return new Promise((resolve) => {
+            const resHeaders = {};
+            const chunks = [];
+            const res = {
+                statusCode: 200,
+                headersSent: false,
+                writableEnded: false,
+                destroyed: false,
+                setHeader(k, v) { resHeaders[k.toLowerCase()] = v; },
+                writeHead(code, hdrs = {}) {
+                    this.statusCode = code;
+                    this.headersSent = true;
+                    for (const [k, v] of Object.entries(hdrs)) resHeaders[k.toLowerCase()] = v;
+                    return this;
+                },
+                end(chunk) {
+                    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                    this.writableEnded = true;
+                    resolve({ status: this.statusCode, headers: resHeaders, text: Buffer.concat(chunks).toString("utf8") });
+                },
+            };
+            void handler(req, res);
+        });
+    };
+
+    const enableRes = await invokeHandler("127.0.0.1", "/api/remote-access/config",
+        { action: "enable", password: "global-limit-password" },
+        { host: "127.0.0.1:8788", origin: "http://127.0.0.1:8788", "x-gfc-token": apiToken });
+    assert.equal(enableRes.status, 200);
+
+    const clients = ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"];
+    const globalResponses = await Promise.all(
+        clients.flatMap((ip) =>
+            Array.from({ length: 3 }, () => invokeHandler(ip, "/api/remote-access/login", { password: "wrong-password" })),
+        ),
+    );
+    const global401 = globalResponses.filter((r) => r.status === 401);
+    const global429 = globalResponses.filter((r) => r.status === 429);
+    assert.equal(global401.length, 7, "At most 7 concurrent attempts globally may reach password verification");
+    assert.equal(global429.length, 5, "Remaining 5 concurrent attempts must be rejected with 429");
+    for (const limited of global429) {
+        assert.equal(JSON.parse(limited.text).code, "rate_limited");
+        assert.ok(Number(limited.headers["retry-after"]) > 0);
+    }
+});
+
+test("#2260: remote listener starts on enable with scoped Host allow-list, honors server.remote_port, and stops on disable", async (t) => {
+    // Pure address discovery ordering & filtering check.
+    const discovered = buildRemoteAddresses({
+        interfaces: {
+            lo0: [{ address: "127.0.0.1", family: "IPv4", internal: true, netmask: "255.0.0.0", mac: "", cidr: null }],
+            en0: [
+                { address: "192.168.1.42", family: "IPv4", internal: false, netmask: "255.255.255.0", mac: "", cidr: null },
+                { address: "169.254.1.2", family: "IPv4", internal: false, netmask: "255.255.0.0", mac: "", cidr: null },
+                { address: "fe80::1", family: "IPv6", internal: false, netmask: "", mac: "", cidr: null, scopeid: 1 },
+            ],
+            utun3: [
+                { address: "100.64.1.10", family: "IPv4", internal: false, netmask: "255.192.0.0", mac: "", cidr: null },
+            ],
+        },
+        hostName: "studio-mac.local",
+        tailscaleDnsNames: ["studio-mac.tail1234.ts.net."],
+        tailscaleIps: ["100.64.1.10", "fd7a:115c:a1e0::1"],
+        extraAllowedHosts: ["custom.example", "*.bad.example"],
+    });
+    assert.deepEqual(discovered.targets, [
+        { host: "studio-mac.tail1234.ts.net", kind: "tailscale" },
+        { host: "100.64.1.10", kind: "tailscale" },
+        { host: "192.168.1.42", kind: "lan" },
+        { host: "studio-mac.local", kind: "hostname" },
+    ]);
+    assert.ok(discovered.hostnames.includes("studio-mac.tail1234.ts.net"));
+    assert.ok(discovered.hostnames.includes("192.168.1.42"));
+    assert.ok(discovered.hostnames.includes("studio-mac.local"));
+    assert.ok(discovered.hostnames.includes("[fd7a:115c:a1e0::1]"));
+    assert.ok(discovered.hostnames.includes("custom.example"));
+    assert.ok(!discovered.hostnames.includes("*.bad.example"));
+    assert.ok(!discovered.hostnames.includes("169.254.1.2"));
+
+    // Dual-listener integration test: desktop stays loopback-only, remote listener opens on enable & closes on disable.
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-remote-listener-"));
+    for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
+        const original = process.env[key];
+        process.env[key] = value;
+        t.after(() => {
+            if (original === undefined) delete process.env[key];
+            else process.env[key] = original;
+        });
+    }
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+
+    await mkdir(path.join(tempRoot, "next", "assets"), { recursive: true });
+    await mkdir(path.join(tempRoot, "web"), { recursive: true });
+    await writeFile(path.join(tempRoot, "index.html"), '<!doctype html><head><meta name="gfc-api-token" content=""></head><body>classic</body>\n');
+    await cp(new URL("../../next/index.html", import.meta.url), path.join(tempRoot, "next", "index.html"));
+    await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+    await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred", ui: "next" }));
+
+    const manifest = wgsManifest();
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => discovered,
+    });
+    t.after(() => remoteListener.stop());
+
+    const context = {
+        addDevReloadClient() {},
+        apiToken,
+        bundleRoot: tempRoot,
+        distRoot: tempRoot,
+        dynamicActions: new Map(),
+        enableDevReload: false,
+        hostnames: [],
+        jobServer: undefined,
+        localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+        async loadBundle() { return {}; },
+        manifest,
+        maxBodyBytes: 1_048_576,
+        remoteListener,
+        repoRoot: path.resolve(".."),
+        async runProcess() { return { exitCode: 0, stdout: "", stderr: "" }; },
+        shutdown() {},
+        sourceBundleRoot: tempRoot,
+        webRoot: tempRoot,
+    };
+    handleRequest = createRequestHandler(context);
+    const desktopServer = createServer(handleRequest).listen(0, "127.0.0.1");
+    await once(desktopServer, "listening");
+    desktopPort = desktopServer.address().port;
+    t.after(() => {
+        desktopServer.closeAllConnections();
+        return new Promise((resolve) => desktopServer.close(resolve));
+    });
+    const desktopBase = `http://127.0.0.1:${desktopPort}`;
+    const configFile = path.join(usersWorkspaceFor(tempRoot), "config.toml");
+
+    // Enable remote access: starts remote listener on a separate free port (next after desktopPort).
+    const enableRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "enable", password: "listener-test-password" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(enableRes.status, 200);
+    const enableData = enableRes.json();
+    assert.equal(enableData.enabled, true);
+    assert.equal(enableData.remoteListening, true);
+    assert.ok(Number.isInteger(enableData.remotePort) && enableData.remotePort > 0 && enableData.remotePort !== desktopPort);
+    assert.equal(enableData.remoteUrls[0].url, `http://studio-mac.tail1234.ts.net:${enableData.remotePort}/`);
+    assert.equal(enableData.remoteUrls[0].kind, "tailscale");
+
+    const remotePort = enableData.remotePort;
+    const remoteBase = `http://127.0.0.1:${remotePort}`;
+
+    // Remote listener accepts discovered machine/Tailscale Host headers and serves /next/ WITHOUT apiToken.
+    for (const allowedHost of [
+        `studio-mac.tail1234.ts.net:${remotePort}`,
+        `192.168.1.42:${remotePort}`,
+        `studio-mac.local:${remotePort}`,
+    ]) {
+        const res = await rawRequest(remoteBase, "/next/", { headers: { host: allowedHost } });
+        assert.equal(res.status, 200, `Remote listener must accept Host: ${allowedHost}`);
+        assert.ok(!res.text.includes(apiToken), "Remote listener must never embed apiToken");
+        assert.ok(res.text.includes('<meta name="wgse-remote-access" content="1">'));
+    }
+
+    // Remote listener rejects unknown Host headers.
+    const evilHost = await rawRequest(remoteBase, "/next/", { headers: { host: `evil.example:${remotePort}` } });
+    assert.equal(evilHost.status, 403);
+    assert.equal(evilHost.json().code, "bad_host");
+
+    // Remote listener NEVER treats even loopback requests as desktop.
+    const remoteLoopbackClassic = await rawRequest(remoteBase, "/classic/");
+    assert.equal(remoteLoopbackClassic.status, 403);
+    assert.ok(!remoteLoopbackClassic.text.includes(apiToken));
+    const remoteLoopbackNext = await rawRequest(remoteBase, "/next/");
+    assert.equal(remoteLoopbackNext.status, 200);
+    assert.ok(!remoteLoopbackNext.text.includes(apiToken));
+    const remoteTokenAdmin = await rawRequest(remoteBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "disable" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(remoteTokenAdmin.status, 401);
+
+    // Host allow-list scoping: desktop listener stays strictly loopback-only and REJECTS remote hostnames!
+    for (const remoteOnlyHost of [
+        `studio-mac.tail1234.ts.net:${desktopPort}`,
+        `192.168.1.42:${desktopPort}`,
+        `studio-mac.local:${desktopPort}`,
+    ]) {
+        const desktopBadHost = await rawRequest(desktopBase, "/next/", { headers: { host: remoteOnlyHost } });
+        assert.equal(desktopBadHost.status, 403, `Desktop listener must reject non-loopback Host: ${remoteOnlyHost}`);
+        assert.equal(desktopBadHost.json().code, "bad_host");
+    }
+
+    // Disabling remote access stops the remote listener.
+    const disableRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "disable" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(disableRes.status, 200);
+    assert.equal(disableRes.json().remoteListening, false);
+    assert.deepEqual(disableRes.json().remoteUrls, []);
+    await assert.rejects(() => rawRequest(remoteBase, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // Configured server.remote_port = desktopPort fails cleanly and rolls back config.toml.
+    await mkdir(path.dirname(configFile), { recursive: true });
+    await writeFile(configFile, `[server]\nremote_port = ${desktopPort}\n`);
+    const conflictRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "enable", password: "listener-test-password" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(conflictRes.status, 409);
+    assert.equal(conflictRes.json().code, "remote_port_conflict");
+    const rolledBack = parseToml(await readFile(configFile, "utf8"));
+    assert.equal(rolledBack.remote_access.enabled, false);
+
+    // Configured free server.remote_port is honored exactly.
+    const probe = createServer().listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    const chosenPort = probe.address().port;
+    await new Promise((resolve) => probe.close(resolve));
+    await writeFile(configFile, `[server]\nremote_port = ${chosenPort}\n`);
+    const customPortRes = await rawRequest(desktopBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "enable", password: "listener-test-password" },
+        headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    });
+    assert.equal(customPortRes.status, 200);
+    assert.equal(customPortRes.json().remotePort, chosenPort);
+    const customNext = await rawRequest(`http://127.0.0.1:${chosenPort}`, "/next/", {
+        headers: { host: `192.168.1.42:${chosenPort}` },
+    });
+    assert.equal(customNext.status, 200);
+    assert.ok(!customNext.text.includes(apiToken));
+
+    // Wildcard main launch (--host 0.0.0.0 / ::) also allows discovered machine hosts for non-desktop traffic
+    // when remote access is enabled, while still rejecting unknown Host headers and never leaking apiToken.
+    context.wildcardHost = true;
+    const wildcardOk = await rawRequest(desktopBase, "/next/", {
+        headers: { host: `192.168.1.42:${desktopPort}` },
+    });
+    assert.equal(wildcardOk.status, 200);
+    assert.ok(!wildcardOk.text.includes(apiToken));
+    const wildcardEvil = await rawRequest(desktopBase, "/next/", {
+        headers: { host: `evil.example:${desktopPort}` },
+    });
+    assert.equal(wildcardEvil.status, 403);
+    assert.equal(wildcardEvil.json().code, "bad_host");
+    context.wildcardHost = false;
+});
+
+function openRemoteStream(baseURL, remoteHost, target, cookie, { pauseAfterFirstChunk = false } = {}) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let settled = false;
+        let closedResolve;
+        const closed = new Promise((res) => { closedResolve = res; });
+        const req = httpRequest(baseURL, {
+            path: target,
+            method: "GET",
+            headers: { host: remoteHost, cookie },
+        }, (response) => {
+            if (response.statusCode !== 200) {
+                reject(new Error(`Expected 200 for ${target}, got ${response.statusCode}`));
+                response.resume();
+                return;
+            }
+            let closedFlag = false;
+            const markClosed = () => {
+                if (closedFlag) return;
+                closedFlag = true;
+                closedResolve();
+            };
+            response.on("close", markClosed);
+            response.on("aborted", markClosed);
+            response.on("end", markClosed);
+            response.on("error", markClosed);
+            response.socket?.on("close", markClosed);
+            response.on("data", (chunk) => {
+                chunks.push(chunk);
+                if (!settled) {
+                    settled = true;
+                    if (pauseAfterFirstChunk) response.pause();
+                    resolve({
+                        response,
+                        closed,
+                        isClosed: () => closedFlag,
+                        text: () => Buffer.concat(chunks).toString("utf8"),
+                        bytes: () => Buffer.concat(chunks).length,
+                        waitForMatch(pattern, timeoutMs = 2000) {
+                            if (pattern.test(Buffer.concat(chunks).toString("utf8"))) return Promise.resolve();
+                            return new Promise((res, rej) => {
+                                const timer = setTimeout(() => {
+                                    response.off("data", onData);
+                                    rej(new Error(`Timed out waiting for ${pattern}`));
+                                }, timeoutMs);
+                                const onData = () => {
+                                    if (pattern.test(Buffer.concat(chunks).toString("utf8"))) {
+                                        clearTimeout(timer);
+                                        response.off("data", onData);
+                                        res();
+                                    }
+                                };
+                                response.on("data", onData);
+                            });
+                        },
+                        close() {
+                            req.destroy();
+                            response.destroy();
+                        },
+                    });
+                }
+            });
+        });
+        req.on("error", (error) => {
+            if (!settled) reject(error);
+            else closedResolve();
+        });
+        req.end();
+    });
+}
+
+async function waitClosed(stream, label, timeoutMs = 2000) {
+    let timer;
+    try {
+        await Promise.race([
+            stream.closed,
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label} stream to close`)), timeoutMs);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+test("#2260/#2273: open remote job-event streams and downloads are destroyed on revokeSession, revokeAll, password change, logout, expiry, and disable", async (t) => {
+    const env = await setupServer(t, { expiryCheckIntervalMs: 20 });
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "stream-password-1" } });
+
+    const signIn = async (password, ua) => {
+        const res = await env.remote("/api/remote-access/login", {
+            method: "POST",
+            body: { password },
+            headers: { "user-agent": ua },
+        });
+        assert.equal(res.status, 200);
+        return { id: res.json().session.id, cookie: cookiePair(res.headers["set-cookie"]) };
+    };
+
+    const largeDlPath = `/api/next/files/library/${env.largeLibraryId}/download`;
+    const openPausedDownload = async (cookie) => {
+        const prep = await env.remote(largeDlPath, { method: "POST", cookie });
+        assert.equal(prep.status, 200);
+        const grant = cookiePair(prep.headers["set-cookie"]);
+        return openRemoteStream(env.baseURL, env.remoteHost, largeDlPath, `${cookie}; ${grant}`, {
+            pauseAfterFirstChunk: true,
+        });
+    };
+
+    // 1. revokeSession destroys session A's open SSE stream & paused download, while leaving session B's stream alive.
+    const sessA = await signIn("stream-password-1", "Mozilla/5.0 (iPhone) Safari/604.1");
+    const sessB = await signIn("stream-password-1", "Mozilla/5.0 (Android 15) Chrome/130.0.0.0");
+    const sseA = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessA.cookie);
+    const dlA = await openPausedDownload(sessA.cookie);
+    const sseB = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessB.cookie);
+    t.after(() => { sseA.close(); dlA.close(); sseB.close(); });
+    assert.match(sseA.text(), /"running"/);
+    assert.match(sseB.text(), /"running"/);
+    assert.ok(dlA.bytes() > 0 && dlA.bytes() < 4 * 1024 * 1024);
+
+    const revokeA = await env.desktop("/api/remote-access/sessions/revoke", { body: { id: sessA.id } });
+    assert.equal(revokeA.status, 200);
+    await waitClosed(sseA, "session A SSE after revokeSession");
+    dlA.response.resume();
+    await waitClosed(dlA, "session A download after revokeSession");
+    assert.equal(dlA.response.complete, false, "Revoked download must abort before completing");
+    assert.ok(dlA.bytes() < 32 * 1024 * 1024, "Revoked download must stop transferring remaining bytes");
+
+    // Push a new event: B must receive it, A must not.
+    env.pushJobEvent(2, "after-revoke-A");
+    await sseB.waitForMatch(/after-revoke-A/);
+    assert.ok(!sseA.text().includes("after-revoke-A"));
+
+    // 2. Password change destroys remaining open SSE stream (session B).
+    const changed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "stream-password-2" },
+    });
+    assert.equal(changed.status, 200);
+    await waitClosed(sseB, "session B SSE after password change");
+    env.pushJobEvent(3, "after-password-change");
+    assert.ok(!sseB.text().includes("after-password-change"));
+
+    // 3. revokeAll destroys open SSE stream (session C).
+    const sessC = await signIn("stream-password-2", "Mozilla/5.0 (iPad) Safari/604.1");
+    const sseC = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessC.cookie);
+    t.after(() => sseC.close());
+    assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { all: true } })).status, 200);
+    await waitClosed(sseC, "session C SSE after revokeAll");
+
+    // 4. Self-logout succeeds with 200 + clearing Set-Cookie AND destroys the session's open SSE stream.
+    const sessD = await signIn("stream-password-2", "Mozilla/5.0 (Linux) Firefox/130.0");
+    const sseD = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessD.cookie);
+    t.after(() => sseD.close());
+    const logoutD = await env.remote("/api/remote-access/logout", { method: "POST", body: {}, cookie: sessD.cookie });
+    assert.equal(logoutD.status, 200);
+    assert.match(String(logoutD.headers["set-cookie"]), /Max-Age=0/);
+    await waitClosed(sseD, "session D SSE after self-logout");
+
+    // 5. Expiry destroys open SSE stream & download automatically without any follow-up HTTP request.
+    const sessE = await signIn("stream-password-2", "Mozilla/5.0 (Macintosh) Safari/605.1");
+    const sseE = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessE.cookie);
+    const dlE = await openPausedDownload(sessE.cookie);
+    t.after(() => { sseE.close(); dlE.close(); });
+    env.advanceMs(31 * 24 * 60 * 60 * 1000);
+    await waitClosed(sseE, "session E SSE after expiry");
+    dlE.response.resume();
+    await waitClosed(dlE, "session E download after expiry");
+    assert.equal(dlE.response.complete, false, "Expired download must abort before completing");
+    assert.ok(dlE.bytes() < 32 * 1024 * 1024, "Expired download must stop transferring remaining bytes");
+
+    // 6. Disable destroys open SSE stream & download.
+    const sessF = await signIn("stream-password-2", "Mozilla/5.0 (Windows) Edge/130.0");
+    const sseF = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", sessF.cookie);
+    const dlF = await openPausedDownload(sessF.cookie);
+    t.after(() => { sseF.close(); dlF.close(); });
+    const disabled = await env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    assert.equal(disabled.status, 200);
+    await waitClosed(sseF, "session F SSE after disable");
+    dlF.response.resume();
+    await waitClosed(dlF, "session F download after disable");
+    assert.equal(dlF.response.complete, false, "Disabled download must abort before completing");
+    assert.ok(dlF.bytes() < 32 * 1024 * 1024, "Disabled download must stop transferring remaining bytes");
+});
+
+test("#2260: delayed password change overlapping disable is serialized and never re-enables remote access or listener", async (t) => {
+    let pauseNextHash = false;
+    let hashStartedResolve;
+    let releaseHashResolve;
+    const resetHashGate = () => {
+        const hashStarted = new Promise((resolve) => { hashStartedResolve = resolve; });
+        const releaseHash = new Promise((resolve) => { releaseHashResolve = resolve; });
+        return { hashStarted, releaseHash };
+    };
+    let gate = resetHashGate();
+
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+
+    const env = await setupServer(t, {
+        remoteListener,
+        remoteAccessCrypto: {
+            async hashPassword(password) {
+                if (pauseNextHash) {
+                    pauseNextHash = false;
+                    hashStartedResolve();
+                    await gate.releaseHash;
+                }
+                return hashRemotePassword(password);
+            },
+        },
+    });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const enableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "initial-password-1" },
+    });
+    assert.equal(enableRes.status, 200);
+    assert.equal(enableRes.json().remoteListening, true);
+    const remotePort = enableRes.json().remotePort;
+
+    // Overlap 1: slow change_password starts hashing; disable arrives before hashing completes.
+    pauseNextHash = true;
+    const changePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "slow-rotated-password-2" },
+    });
+    await gate.hashStarted;
+
+    let disableFinishedEarly = false;
+    const disablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "disable" },
+    }).then((res) => {
+        disableFinishedEarly = true;
+        return res;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(disableFinishedEarly, false, "Disable must wait for the in-flight transition mutex");
+
+    releaseHashResolve();
+    const [changeRes, disableRes] = await Promise.all([changePromise, disablePromise]);
+    assert.equal(changeRes.status, 200);
+    assert.equal(disableRes.status, 200);
+    assert.equal(disableRes.json().enabled, false);
+    assert.equal(disableRes.json().remoteListening, false);
+
+    // Final disk & listener state must stay disabled (change_password must NEVER overwrite disable).
+    const tomlAfter = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlAfter.remote_access.enabled, false);
+    assert.equal(tomlAfter.remote_access.password_hash, undefined);
+    const statusAfter = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusAfter.enabled, false);
+    assert.equal(statusAfter.remoteListening, false);
+    await assert.rejects(() => rawRequest(`http://127.0.0.1:${remotePort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // Overlap 2: disable starts first (holding mutex through listener stop); concurrent change_password runs after and fails 409.
+    const reEnable = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "re-enabled-password-3" },
+    });
+    assert.equal(reEnable.status, 200);
+    const origSync = remoteListener.sync.bind(remoteListener);
+    let stopStartedResolve;
+    let releaseStopResolve;
+    const stopStarted = new Promise((resolve) => { stopStartedResolve = resolve; });
+    const releaseStop = new Promise((resolve) => { releaseStopResolve = resolve; });
+    let interceptStop = true;
+    remoteListener.sync = async (opts) => {
+        if (!opts.enabled && interceptStop) {
+            interceptStop = false;
+            stopStartedResolve();
+            await releaseStop;
+        }
+        return origSync(opts);
+    };
+    const disable2Promise = env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    await stopStarted;
+    const changeAfterDisablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "late-change-password-4" },
+    });
+    releaseStopResolve();
+    const [disable2Res, changeAfterDisableRes] = await Promise.all([disable2Promise, changeAfterDisablePromise]);
+    assert.equal(disable2Res.status, 200);
+    assert.equal(changeAfterDisableRes.status, 409);
+    assert.equal(changeAfterDisableRes.json().code, "remote_access_disabled");
+    const tomlFinal = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlFinal.remote_access.enabled, false);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+});
+
+test("#2260: delayed old-password login across rotation fails without pruning new-password sessions", async (t) => {
+    let pausePassword;
+    let verifyStartedResolve;
+    let releaseVerifyResolve;
+    const resetVerifyGate = (targetPassword) => {
+        pausePassword = targetPassword;
+        const started = new Promise((resolve) => { verifyStartedResolve = resolve; });
+        const release = new Promise((resolve) => { releaseVerifyResolve = resolve; });
+        return { started, release };
+    };
+    let gate = resetVerifyGate("old-password-1");
+
+    const env = await setupServer(t, {
+        remoteAccessCrypto: {
+            async verifyPassword(password, storedHash) {
+                const ok = await verifyRemotePassword(password, storedHash);
+                if (password === pausePassword) {
+                    pausePassword = undefined;
+                    verifyStartedResolve();
+                    await gate.release;
+                }
+                return ok;
+            },
+        },
+    });
+
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "old-password-1" } });
+
+    // Client 1 starts signing in with the old password and pauses after scrypt verification.
+    const staleLoginPromise = env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "old-password-1" },
+    });
+    await gate.started;
+
+    // Desktop rotates the password, then Client 2 signs in successfully with the new password.
+    const rotateRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "new-password-2" },
+    });
+    assert.equal(rotateRes.status, 200);
+
+    const newLoginRes = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "new-password-2" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone) Safari/604.1" },
+    });
+    assert.equal(newLoginRes.status, 200);
+    const newCookie = cookiePair(newLoginRes.headers["set-cookie"]);
+    const newSessionId = newLoginRes.json().session.id;
+    assert.equal((await env.remote("/api/next/library", { cookie: newCookie })).status, 200);
+
+    // Release Client 1's stale verification: it MUST fail 401 without issuing a cookie or pruning Client 2's session.
+    releaseVerifyResolve();
+    const staleLoginRes = await staleLoginPromise;
+    assert.equal(staleLoginRes.status, 401);
+    assert.equal(staleLoginRes.json().code, "invalid_password");
+    assert.equal(staleLoginRes.headers["set-cookie"], undefined);
+
+    // Client 2's session must still be active and untouched.
+    assert.equal((await env.remote("/api/next/library", { cookie: newCookie })).status, 200);
+    const desktopStatus = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.deepEqual(desktopStatus.sessions.map((s) => s.id), [newSessionId]);
+
+    // Also test delayed login overlapping disable: must fail 403 without creating a session.
+    gate = resetVerifyGate("new-password-2");
+    const loginBeforeDisable = env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "new-password-2" },
+    });
+    await gate.started;
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "disable" } })).status, 200);
+    releaseVerifyResolve();
+    const lateDisableLogin = await loginBeforeDisable;
+    assert.equal(lateDisableLogin.status, 403);
+    assert.equal(lateDisableLogin.json().code, "remote_access_disabled");
+    assert.equal(lateDisableLogin.headers["set-cookie"], undefined);
+});
+
+test("#2260: remote-access config holds workspace-use lease and rejects stale bundle/settings target across workspace moves", async (t) => {
+    // Part A: An active workspace move blocks enabling remote access with 409 workspaceMoveInProgress.
+    let moveStartedResolve;
+    let releaseMoveResolve;
+    const moveStarted = new Promise((resolve) => { moveStartedResolve = resolve; });
+    const releaseMove = new Promise((resolve) => { releaseMoveResolve = resolve; });
+
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+
+    let pauseNextHash = false;
+    let hashStartedResolve;
+    let releaseHashResolve;
+    const resetHashGate = () => {
+        const started = new Promise((resolve) => { hashStartedResolve = resolve; });
+        const release = new Promise((resolve) => { releaseHashResolve = resolve; });
+        return { started, release };
+    };
+    let hashGate = resetHashGate();
+
+    let blockMove = true;
+    const env = await setupServer(t, {
+        remoteListener,
+        async moveWorkspace() {
+            if (blockMove) {
+                moveStartedResolve();
+                await releaseMove;
+            }
+        },
+        remoteAccessCrypto: {
+            async hashPassword(password) {
+                if (pauseNextHash) {
+                    pauseNextHash = false;
+                    hashStartedResolve();
+                    await hashGate.release;
+                }
+                return hashRemotePassword(password);
+            },
+        },
+    });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const movePromise = env.desktop("/api/workspace-location/move", { body: { folder: "/elsewhere" } });
+    await moveStarted;
+
+    const blockedEnable = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "during-move-password" },
+    });
+    assert.equal(blockedEnable.status, 409);
+    assert.equal(blockedEnable.json().error, "workspaceMoveInProgress");
+    await assert.rejects(() => readFile(env.configFile, "utf8"), /ENOENT/);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+
+    releaseMoveResolve();
+    const moveText = (await movePromise).text;
+    assert.match(moveText, /"type":"complete"/);
+    blockMove = false;
+
+    // Part B: While enable is hashing, it holds a workspace-use lease that rejects a concurrent workspace move.
+    pauseNextHash = true;
+    const enablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "holds-lease-password" },
+    });
+    await hashGate.started;
+
+    const blockedMove = await env.desktop("/api/workspace-location/move", { body: { folder: "/elsewhere" } });
+    assert.match(blockedMove.text, /"type":"error".*"workspaceMoveBusy"/);
+
+    releaseHashResolve();
+    assert.equal((await enablePromise).status, 200);
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "disable" } })).status, 200);
+
+    // Part C: If the workspace / settings target relocates mid-hash (e.g. another window moved it),
+    // enable rejects with 409 without recreating the old config.toml or starting the listener.
+    const oldUsersDir = path.join(env.tempRoot, "old-users-workspace");
+    const newUsersDir = path.join(env.tempRoot, "new-users-workspace");
+    await mkdir(oldUsersDir, { recursive: true });
+    await mkdir(newUsersDir, { recursive: true });
+    registerUsersWorkspace(env.context.bundleRoot, oldUsersDir, false);
+    const oldConfigFile = path.join(oldUsersDir, "config.toml");
+
+    hashGate = resetHashGate();
+    pauseNextHash = true;
+    const staleEnablePromise = env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "stale-workspace-password" },
+    });
+    await hashGate.started;
+
+    // Simulate the workspace moving to newUsersDir and removing the old folder while hashing is in flight.
+    await rm(oldUsersDir, { recursive: true, force: true });
+    registerUsersWorkspace(env.context.bundleRoot, newUsersDir, false);
+    await recordWorkspaceMove(env.context.manifest, newUsersDir);
+
+    releaseHashResolve();
+    const staleEnableRes = await staleEnablePromise;
+    assert.equal(staleEnableRes.status, 409);
+    await assert.rejects(() => readFile(oldConfigFile, "utf8"), /ENOENT/, "Old config.toml must not be recreated");
+    await assert.rejects(() => readFile(path.join(newUsersDir, "config.toml"), "utf8"), /ENOENT/);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+});
+
+test("#2260: disable stops remote listener even when revokeAll persistence fails", async (t) => {
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+    const env = await setupServer(t, { remoteListener });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const enableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "disable-fail-password" },
+    });
+    assert.equal(enableRes.status, 200);
+    const remotePort = enableRes.json().remotePort;
+    assert.equal(enableRes.json().remoteListening, true);
+
+    const loginRes = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "disable-fail-password" },
+    });
+    assert.equal(loginRes.status, 200);
+    const sse = await openRemoteStream(
+        env.baseURL,
+        env.remoteHost,
+        "/api/next/jobs/qc1/events",
+        cookiePair(loginRes.headers["set-cookie"]),
+    );
+    t.after(() => sse.close());
+
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let failOnce = true;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (failOnce) {
+            failOnce = false;
+            throw new Error("simulated session-revocation persist failure");
+        }
+        return origRevokeAll();
+    };
+
+    const disableRes = await env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    assert.equal(disableRes.status, 500);
+
+    // Config is disabled, active stream is closed, and the all-interfaces listener is already stopped.
+    const tomlAfter = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlAfter.remote_access.enabled, false);
+    await waitClosed(sse, "SSE stream during disable with failed revokeAll");
+    const statusAfter = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusAfter.enabled, false);
+    assert.equal(statusAfter.remoteListening, false);
+    await assert.rejects(() => rawRequest(`http://127.0.0.1:${remotePort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+});
+
+test("#2260: enable and change_password roll back listener state alongside config when a later step fails", async (t) => {
+    let desktopPort = 0;
+    let handleRequest;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => desktopPort,
+        handleRequest: (req, res) => handleRequest(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+    const env = await setupServer(t, { remoteListener });
+    desktopPort = env.port;
+    handleRequest = env.handler;
+
+    const origSync = remoteListener.sync.bind(remoteListener);
+    const syncCalls = [];
+    let lastStartedPort;
+    remoteListener.sync = async (opts) => {
+        syncCalls.push(opts);
+        const status = await origSync(opts);
+        if (opts.enabled && status.port) lastStartedPort = status.port;
+        return status;
+    };
+
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let failRevokeCount = 1;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (failRevokeCount > 0) {
+            failRevokeCount -= 1;
+            throw new Error("simulated revokeAll failure");
+        }
+        return origRevokeAll();
+    };
+
+    // Case 1: initial enable fails in revokeAll after listener started -> rolls back config AND stops listener.
+    const failedInitial = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "initial-rollback-pw" },
+    });
+    assert.equal(failedInitial.status, 500);
+    assert.ok(lastStartedPort > 0, "Listener should have started before revokeAll failed");
+    assert.deepEqual(syncCalls.map((c) => c.enabled), [true, false]);
+    const tomlInitial = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlInitial.remote_access.enabled, false);
+    assert.equal(tomlInitial.remote_access.password_hash, undefined);
+    const statusInitial = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusInitial.enabled, false);
+    assert.equal(statusInitial.remoteListening, false);
+    await assert.rejects(() => rawRequest(`http://127.0.0.1:${lastStartedPort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // Case 2: enable succeeds with allowed_hosts, then change_password & re-enable fail in revokeAll
+    // -> rolls back config AND restores previous enabled listener configuration.
+    await writeFile(env.configFile, '[server]\nallowed_hosts = ["kept.example"]\n');
+    const enabledRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "working-password-1" },
+    });
+    assert.equal(enabledRes.status, 200);
+    const activePort = enabledRes.json().remotePort;
+    const previousHash = parseToml(await readFile(env.configFile, "utf8")).remote_access.password_hash;
+
+    for (const action of ["change_password", "enable"]) {
+        syncCalls.length = 0;
+        failRevokeCount = 1;
+        const failedUpdate = await env.desktop("/api/remote-access/config", {
+            body: { action, password: `failed-${action}-password` },
+        });
+        assert.equal(failedUpdate.status, 500);
+        assert.deepEqual(
+            syncCalls.map((c) => ({ enabled: c.enabled, extraAllowedHosts: c.extraAllowedHosts })),
+            [
+                { enabled: true, extraAllowedHosts: ["kept.example"] },
+                { enabled: true, extraAllowedHosts: ["kept.example"] },
+            ],
+        );
+        const tomlRestored = parseToml(await readFile(env.configFile, "utf8"));
+        assert.equal(tomlRestored.remote_access.enabled, true);
+        assert.equal(tomlRestored.remote_access.password_hash, previousHash);
+        const statusRestored = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+        assert.equal(statusRestored.remoteListening, true);
+        assert.equal(statusRestored.remotePort, activePort);
+        assert.equal(
+            (await env.remote("/api/remote-access/login", { method: "POST", body: { password: "working-password-1" } })).status,
+            200,
+        );
+        assert.equal(
+            (await env.remote("/api/remote-access/login", { method: "POST", body: { password: `failed-${action}-password` } })).status,
+            401,
+        );
+    }
+});
+
+test("#2260: stale status session listing filters non-destructively without pruning new-password sessions or streams", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "old-status-password" } });
+
+    const origListSessions = env.remoteAccessStore.listSessions.bind(env.remoteAccessStore);
+    let pauseFirstList = true;
+    let listStartedResolve;
+    let releaseListResolve;
+    const listStarted = new Promise((resolve) => { listStartedResolve = resolve; });
+    const releaseList = new Promise((resolve) => { releaseListResolve = resolve; });
+    env.remoteAccessStore.listSessions = async (fingerprint) => {
+        if (pauseFirstList) {
+            pauseFirstList = false;
+            listStartedResolve();
+            await releaseList;
+        }
+        return origListSessions(fingerprint);
+    };
+
+    // Status request captures old-status-password's fingerprint in routes.ts before pausing in listSessions.
+    const staleStatusPromise = env.desktop("/api/remote-access/status", { method: "GET" });
+    await listStarted;
+
+    // Rotate password, sign in with the new password, and open an active SSE stream.
+    assert.equal(
+        (await env.desktop("/api/remote-access/config", {
+            body: { action: "change_password", password: "new-status-password" },
+        })).status,
+        200,
+    );
+    const newLogin = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "new-status-password" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone) Safari/604.1" },
+    });
+    assert.equal(newLogin.status, 200);
+    const newSessionId = newLogin.json().session.id;
+    const newCookie = cookiePair(newLogin.headers["set-cookie"]);
+    const sse = await openRemoteStream(env.baseURL, env.remoteHost, "/api/next/jobs/qc1/events", newCookie);
+    t.after(() => sse.close());
+
+    // Resume the stale status listing with the old fingerprint: it must return [] without deleting the new session or stream.
+    releaseListResolve();
+    const staleStatusRes = await staleStatusPromise;
+    assert.equal(staleStatusRes.status, 200);
+    assert.deepEqual(staleStatusRes.json().sessions, []);
+
+    env.pushJobEvent(42, "survived-stale-status");
+    await sse.waitForMatch(/survived-stale-status/);
+    assert.equal(sse.isClosed(), false);
+    assert.equal((await env.remote("/api/next/library", { cookie: newCookie })).status, 200);
+
+    const freshStatus = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.deepEqual(freshStatus.sessions.map((s) => s.id), [newSessionId]);
+    const persisted = JSON.parse(await readFile(path.join(env.tempRoot, "remote-sessions.json"), "utf8"));
+    assert.deepEqual(persisted.map((s) => s.id), [newSessionId]);
+});
+
+test(
+    "#2260: enabling remote access or changing password restricts config.toml to 0600 on POSIX",
+    { skip: process.platform === "win32" },
+    async (t) => {
+        const env = await setupServer(t);
+        await mkdir(path.dirname(env.configFile), { recursive: true });
+        await writeFile(env.configFile, "keep_awake = false\n", { mode: 0o644 });
+        await chmod(env.configFile, 0o644);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o644);
+
+        const enableRes = await env.desktop("/api/remote-access/config", {
+            body: { action: "enable", password: "owner-only-password-1" },
+        });
+        assert.equal(enableRes.status, 200);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o600);
+
+        // Changing password also tightens a group/world-readable config.toml back to 0600.
+        await chmod(env.configFile, 0o644);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o644);
+        const changeRes = await env.desktop("/api/remote-access/config", {
+            body: { action: "change_password", password: "owner-only-password-2" },
+        });
+        assert.equal(changeRes.status, 200);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o600);
+
+        // Creating a fresh config.toml from scratch when enabling also produces 0600.
+        await rm(env.configFile, { force: true });
+        const freshRes = await env.desktop("/api/remote-access/config", {
+            body: { action: "enable", password: "owner-only-password-3" },
+        });
+        assert.equal(freshRes.status, 200);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o600);
+    },
+);
+
+test("#2269: remote session gets 403 on all Library cluster mutating/local routes while read-only photo and online-only checks hold", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "library-cluster-secret" } });
+    const login = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "library-cluster-secret" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" },
+    });
+    assert.equal(login.status, 200);
+    const cookie = cookiePair(login.headers["set-cookie"]);
+    const person = `/v1/library/people/${env.personId}`;
+    const fileHex = "c".repeat(64);
+    const version = "d".repeat(64);
+
+    // Every new/mutating/local-only Library cluster route must refuse a signed-in remote session with 403
+    // and must never reach the upstream local CLI job server.
+    env.upstreamRequests.length = 0;
+    const refusedRoutes = [
+        // Photo upload / delete / local read routes
+        ["POST", `${person}/photo`, env.photoPng, { "content-type": "image/png" }],
+        ["POST", `${person}/photo`, { bad: true }, { "content-type": "application/json" }],
+        ["DELETE", `${person}/photo`, undefined, {}],
+        ["GET", `${person}/photo`, undefined, {}],
+        ["HEAD", `${person}/photo`, undefined, {}],
+        ["POST", `/api/next/people/${env.personId}/photo`, env.photoPng, { "content-type": "image/png" }],
+        ["POST", `/api/next/people/${env.personId}/photo`, {}, { "content-type": "application/json" }],
+        ["DELETE", `/api/next/people/${env.personId}/photo`, undefined, {}],
+        // Person creation, metadata edits, primary alignment, removal & removable-outputs preview
+        ["POST", "/v1/library/people", { version, name: "New person", relationship: "Sister", note: "" }, {}],
+        ["POST", person, { version, name: "Edited", note: "note", first_tested: "2021" }, {}],
+        ["POST", `${person}/remove`, { version, confirmed: true, delete_outputs: true }, {}],
+        ["POST", `${person}/primary`, { version, file_id: fileHex }, {}],
+        ["GET", `${person}/removable-outputs`, undefined, {}],
+        // File visibility (single & batch) and origin metadata edits
+        ["POST", `/v1/library/files/${fileHex}/visibility`, { version, confirmed: true, listed: false }, {}],
+        ["POST", "/v1/library/files/visibility", { version, confirmed: true, listed: false, file_ids: [fileHex] }, {}],
+        ["POST", "/v1/library/files/origin", { version, file_ids: [fileHex], origin: "generated" }, {}],
+        // Folder scan, registration, and suggestions
+        ["POST", "/v1/library/scan", { root: "root", path: "family" }, {}],
+        ["POST", "/v1/library/register", { files: [] }, {}],
+        ["POST", "/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }, {}],
+        ["DELETE", "/v1/library/suggest?id=example", undefined, {}],
+        // Online-only job rerun & alternate-output flags
+        ["POST", "/v1/jobs/qc1/alternate-output?allow_online_only=1", { output: "out.vcf" }, {}],
+        ["POST", "/v1/jobs/qc1/rerun", { resume: true, allowOnlineOnly: true }, {}],
+    ];
+    for (const [method, target, body, extraHeaders] of refusedRoutes) {
+        const res = await env.remote(target, { method, body, cookie, headers: extraHeaders });
+        assert.equal(res.status, 403, `Remote session must get 403 on ${method} ${target}`);
+        // Also verify a loopback request carrying only a remote session cookie gets 403.
+        const loopbackRes = await rawRequest(env.baseURL, target, {
+            method,
+            body,
+            headers: {
+                cookie,
+                ...(method === "POST" ? { "content-type": "application/json", origin: env.baseURL } : {}),
+                ...extraHeaders,
+            },
+        });
+        assert.equal(loopbackRes.status, 403, `Loopback remote session must get 403 on ${method} ${target}`);
+    }
+    assert.deepEqual(env.upstreamRequests, [], "Refused remote requests must never reach the local CLI server");
+
+    // Read-only remote avatar route requires auth (401 without session) and succeeds for a signed-in remote session.
+    const remotePhoto = `/api/next/people/${env.personId}/photo?v=1`;
+    assert.equal((await env.remote(remotePhoto)).status, 401);
+    const photoGet = await env.remote(remotePhoto, { cookie });
+    assert.equal(photoGet.status, 200);
+    assert.equal(photoGet.headers["content-type"], "image/png");
+    assert.equal(photoGet.headers["x-content-type-options"], "nosniff");
+    assert.deepEqual(photoGet.buffer, env.photoPng);
+    const photoHead = await env.remote(remotePhoto, { method: "HEAD", cookie });
+    assert.equal(photoHead.status, 200);
+    assert.equal(photoHead.buffer.length, 0);
+    const photoNotModified = await env.remote(remotePhoto, { cookie, headers: { "if-none-match": env.photoEtag } });
+    assert.equal(photoNotModified.status, 304);
+    // A stray wgse_file cookie alongside wgse_session does not break read-only photo fetches.
+    const photoWithFileCookie = await env.remote(remotePhoto, { cookie: `${cookie}; wgse_file=stale` });
+    assert.equal(photoWithFileCookie.status, 200);
+
+    // Online-only library entries still fail with 409 for remote sessions (never triggering cloud hydration).
+    const onlineOnlyPrep = await env.remote(`/api/next/files/library/${env.onlineOnlyLibraryId}/download`, {
+        method: "POST",
+        cookie,
+    });
+    assert.equal(onlineOnlyPrep.status, 409);
+    assert.match(onlineOnlyPrep.json().error, /Make cloud-only\.vcf\.gz available on this device first\./);
+});

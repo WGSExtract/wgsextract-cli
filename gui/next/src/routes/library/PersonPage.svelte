@@ -2,6 +2,7 @@
   import { onDestroy } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
@@ -70,6 +71,7 @@
     quickFix?: QuickFix;
     libraryManage?: LibraryManage;
   } = $props();
+  const { remote } = desktopLocation();
   const jobs = $derived(store.jobs);
   const copies = $derived(copyIds(person.files));
   const outputs = $derived(
@@ -318,7 +320,7 @@
   </aside>
 {/if}
 
-<div class="person-body" class:with-tasks={files.length > 0 && !readsOnly}>
+<div class="person-body" class:with-tasks={!remote() && files.length > 0 && !readsOnly}>
   <div class="person-content">
     {#if installed && savedSources.length}
       <PersonAncestry
@@ -403,15 +405,17 @@
       <PersonResults {person} {outputs} {jobs} {saved} {api} {openViewer} />
     {/if}
   </div>
-  {#if files.length}
-    <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />
-  {:else}
-    <section class="person-section">
-      <div class="person-section-head">
-        <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-        <a class="ui-button" data-size="small" href="/next/tools">{text.allTools}</a>
-      </div>
-    </section>
+  {#if !remote()}
+    {#if files.length}
+      <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />
+    {:else}
+      <section class="person-section">
+        <div class="person-section-head">
+          <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
+          <a class="ui-button" data-size="small" href="/next/tools">{text.allTools}</a>
+        </div>
+      </section>
+    {/if}
   {/if}
 </div>
 

@@ -7,6 +7,7 @@
     Database,
     Eye,
     LibraryBig,
+    LogOut,
     Plus,
     Settings,
     SlidersHorizontal,
@@ -29,6 +30,8 @@
   import { fileIssue, personHref } from "./routes/library/model.ts";
   import { currentPath } from "./router.ts";
   import { desktopToken, saveUIPreference } from "./settings/api.ts";
+  import type { RemoteSignOutControl } from "./settings/remote-access-api.ts";
+  import { signInText } from "./settings/remote-access-strings.ts";
   import { settingsText } from "./settings/strings.ts";
 
   let {
@@ -52,6 +55,8 @@
     updateVersion,
     showAbout,
     compact = false,
+    remote = false,
+    remoteSignOut,
   }: {
     people: Person[];
     route: string;
@@ -73,6 +78,8 @@
     updateVersion?: string;
     showAbout: () => void;
     compact?: boolean;
+    remote?: boolean;
+    remoteSignOut?: RemoteSignOutControl;
   } = $props();
 
   const canSwitchUI = Boolean(desktopToken());
@@ -178,25 +185,27 @@
     {/if}
   </a>
   {#if compact}{@render liveWork()}{/if}
-  <a class="nav" href="/next/tools" aria-current={tools ? "page" : undefined}>
-    <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
-  </a>
-  <a class="nav" href="/next/viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
-    <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
-  </a>
-  <a class="nav" href="/next/references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
-    <WgseIcon name="reference-genome" size={17} aria-hidden="true" />{text.referenceGenomes}
-  </a>
-  <a
-    class="nav"
-    href="/next/references/data"
-    aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
-  >
-    <Database size={17} aria-hidden="true" />{text.references}
-  </a>
-  <a class="nav" href="/next/tools/programs" aria-current={programTools ? "page" : undefined}>
-    <Wrench size={17} aria-hidden="true" />{text.programTools}
-  </a>
+  {#if !remote}
+    <a class="nav" href="/next/tools" aria-current={tools ? "page" : undefined}>
+      <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
+    </a>
+    <a class="nav" href="/next/viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
+      <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
+    </a>
+    <a class="nav" href="/next/references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
+      <WgseIcon name="reference-genome" size={17} aria-hidden="true" />{text.referenceGenomes}
+    </a>
+    <a
+      class="nav"
+      href="/next/references/data"
+      aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
+    >
+      <Database size={17} aria-hidden="true" />{text.references}
+    </a>
+    <a class="nav" href="/next/tools/programs" aria-current={programTools ? "page" : undefined}>
+      <Wrench size={17} aria-hidden="true" />{text.programTools}
+    </a>
+  {/if}
   <div class="rail-bottom">
     {#if !compact}{@render liveWork()}{/if}
     {#if updateVersion}
@@ -207,12 +216,35 @@
     <a class="nav" href="/next/learn" aria-current={learn ? "page" : undefined}>
       <BookOpen size={17} aria-hidden="true" />{text.learn}
     </a>
-    <a class="nav" href="/next/phone" aria-current={access === "phone" ? "page" : undefined}>
-      <Smartphone size={17} aria-hidden="true" />{accessText.phone.title}
-    </a>
+    {#if !remote}
+      <a class="nav" href="/next/phone" aria-current={access === "phone" ? "page" : undefined}>
+        <Smartphone size={17} aria-hidden="true" />{accessText.phone.title}
+      </a>
+    {/if}
     <a class="nav" href="/next/settings" aria-current={settings ? "page" : undefined}>
       <Settings size={17} aria-hidden="true" />{text.settings}
     </a>
+    {#if remoteSignOut}
+      <button
+        type="button"
+        class="nav rail-button"
+        disabled={remoteSignOut.busy}
+        onclick={() => remoteSignOut.signOut(false)}
+      >
+        <LogOut size={17} aria-hidden="true" />{signInText.signOut}
+      </button>
+      {#if remoteSignOut.error}
+        <p class="rail-switch-error" role="alert">{signInText.signOutFailed}</p>
+        <button
+          type="button"
+          class="nav rail-button"
+          disabled={remoteSignOut.busy}
+          onclick={() => remoteSignOut.signOut(false)}
+        >
+          {text.retry}
+        </button>
+      {/if}
+    {/if}
     {#if canSwitchUI}
       <button
         type="button"

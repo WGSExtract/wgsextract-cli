@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { statfs } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../c
 import { HttpError } from "../errors.js";
 import { withJobServerRestart } from "../job-admission-gate.js";
 import { hasActiveJobs, jobServerVersion } from "../job-server-client.js";
+import type { RemoteSessionSummary } from "../remote-access.js";
 import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
@@ -54,7 +56,10 @@ function desktopValues(values: Readonly<Record<string, unknown>>, roots: Workspa
     }));
 }
 
-export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
+export function nextSettingsRoutes(
+    context: RequestHandlerContext,
+    getRemoteSession?: (request: IncomingMessage) => RemoteSessionSummary | undefined,
+): PostRoutes {
     const rootsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
     const rootsRestartFailed = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
     const removalsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
@@ -243,6 +248,36 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         "/api/next/settings": withSettingsReady(jsonRoute(context, async (_body, request) => {
             const captured = captureBundleSnapshot(context);
             captured.assertCurrent();
+            const remoteSession = getRemoteSession?.(request);
+            if (remoteSession) {
+                const labels = (await captured.localizedBundleLoader.load(
+                    context.defaultLocale, preferredLocales(request.headers["accept-language"]),
+                )).labels;
+                const cliVersion = await localCliVersion(captured);
+                captured.assertCurrent();
+                return {
+                    path: "",
+                    target: "",
+                    values: { keep_awake: false },
+                    workspace: "",
+                    bundleWorkspace: "",
+                    workingCopyLabels: labels?.workingCopyStrings,
+                    appVersion: nonEmptyVersion(context.appVersion),
+                    ...(context.appVersionDev ? { appVersionDev: true } : {}),
+                    bundleVersion: nonEmptyVersion(captured.manifest.version),
+                    cliVersion,
+                    hostName: hostname(),
+                    remote: true,
+                    remoteSession,
+                    ui: "next" as const,
+                    network: {
+                        consent: "deferred" as const,
+                        mode: "off" as const,
+                        detectedCost: "unknown" as const,
+                        allowUpdateChecks: false,
+                    },
+                };
+            }
             const control = settingsControl(captured.manifest);
             const state = await loadBundleState(captured.bundleRoot);
             const configFilePath = configPath(control, state.configFilePaths[control.id], captured.bundleRoot);
@@ -298,9 +333,8 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             };
         })),
         "/api/next/settings/save": withSettingsReady(jsonRoute(context, async (body, request) => {
+            requireLocalDesktopRequest(request);
             const values = requestObject(body.values, "values");
-            if (["output_directory", "mygenomes_library", "reference_library", "reference_genome_library", "allow_removals"]
-                .some((key) => Object.hasOwn(values, key))) requireLocalDesktopRequest(request);
             const { path, target, captured, check } = await checkedTarget(body);
             const nextControl = controlFor(path, captured.manifest, captured.bundleRoot, captured.jobServer);
             const expected = body.expected === undefined ? undefined : requestObject(body.expected, "expected");

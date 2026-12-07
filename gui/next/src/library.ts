@@ -1,4 +1,5 @@
 import { desktopFetch, desktopJson } from "./desktop-api.ts";
+import { HttpStatusError } from "./settings/api.ts";
 import type { Progress } from "./jobs/api.ts";
 import { isRecord } from "./json.ts";
 import { syncPersonPhotoCache } from "./person-photo.ts";
@@ -113,7 +114,7 @@ function displayFile(file: WireFile): GenomeFile {
 }
 
 async function json<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error(`Library request returned ${response.status}`);
+  if (!response.ok) throw new HttpStatusError(response.status, `Library request returned ${response.status}`);
   return desktopJson<T>(response);
 }
 

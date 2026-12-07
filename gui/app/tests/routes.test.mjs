@@ -625,17 +625,22 @@ test("#2009: browser file actions only serve current opaque receipts, with range
 });
 
 test("#2009: native file actions distinguish the actual peer, not forwarded or client hints", () => {
-  function local(remoteAddress, localAddress = "127.0.0.1", host = "localhost:8788") {
+  function local(remoteAddress, localAddress = "127.0.0.1", host = "localhost:8788", extraHeaders = {}) {
     return isLocalDesktopRequest({
       socket: { remoteAddress, localAddress, localPort: 8788 },
-      headers: { host, "x-forwarded-for": "127.0.0.1", "x-wgse-remote": "false" },
+      headers: { host, "x-wgse-remote": "false", ...extraHeaders },
     });
   }
   assert.equal(local("127.0.0.1"), true);
   assert.equal(local("::ffff:127.0.0.1", "::ffff:127.0.0.1"), true);
   assert.equal(local("::1", "::1", "[::1]:8788"), true);
-  assert.equal(local("192.0.2.2"), false);
+  assert.equal(local("192.0.2.2", "127.0.0.1", "localhost:8788", { "x-forwarded-for": "127.0.0.1" }), false);
   assert.equal(local("127.0.0.1", "127.0.0.1", "review.test:8788"), false);
+  // #2260: loopback reverse-proxy traffic carrying Forwarded or X-Forwarded-* headers is never local desktop.
+  assert.equal(local("127.0.0.1", "127.0.0.1", "localhost:8788", { "x-forwarded-for": "127.0.0.1" }), false);
+  assert.equal(local("127.0.0.1", "127.0.0.1", "127.0.0.1:8788", { "x-forwarded-proto": "https" }), false);
+  assert.equal(local("127.0.0.1", "127.0.0.1", "127.0.0.1:8788", { "x-forwarded-host": "phone.test" }), false);
+  assert.equal(local("127.0.0.1", "127.0.0.1", "127.0.0.1:8788", { forwarded: "for=192.0.2.9;proto=https" }), false);
 });
 
 test("#1993: Classic is the default and opting into Next serves the real template without changing consent", async (t) => {
@@ -4005,8 +4010,8 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
     assert.match(html, new RegExp(`content="${apiToken}"`));
   }
 
-  // Phone / remote-host deep link also serves index.html via the allowed hostname.
-  const remoteRes = await new Promise((resolve, reject) => {
+  // Phone / remote-host deep link is refused while remote access is off, then serves index.html without desktop token once enabled.
+  const fetchRemoteDeepLink = () => new Promise((resolve, reject) => {
     const req = httpRequest(
       { host: "127.0.0.1", port, path: "/next/people/minoo-bassari-8dsaf2", headers: { host: `phone.local:${port}` } },
       (res) => {
@@ -4018,8 +4023,20 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
     req.on("error", reject);
     req.end();
   });
+  const remoteDisabledRes = await fetchRemoteDeepLink();
+  assert.equal(remoteDisabledRes.status, 403);
+  assert.ok(!remoteDisabledRes.body.includes(apiToken));
+
+  const enableRemote = await apiFetch(baseURL, "/api/remote-access/config", {
+    body: { action: "enable", password: "remote-deep-link-pass" },
+  });
+  assert.equal(enableRemote.status, 200);
+
+  const remoteRes = await fetchRemoteDeepLink();
   assert.equal(remoteRes.status, 200);
   assert.match(remoteRes.body, /next-app/);
+  assert.match(remoteRes.body, /wgse-remote-access/);
+  assert.ok(!remoteRes.body.includes(apiToken));
 
   const assetRes = await fetch(`${baseURL}/next/assets/app.js`);
   assert.equal(assetRes.status, 200);

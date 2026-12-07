@@ -1,0 +1,569 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
+import path from "node:path";
+import { errnoCode } from "./errors.js";
+
+export const REMOTE_SESSION_COOKIE = "wgse_session";
+export const SESSION_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
+const SESSION_LIFETIME_MS = SESSION_LIFETIME_SECONDS * 1000;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const DEFAULT_MAX_ATTEMPTS_PER_IP = 5;
+const DEFAULT_MAX_GLOBAL_ATTEMPTS = 20;
+const MAX_ACTIVE_SESSIONS = 64;
+const LAST_SEEN_PERSIST_INTERVAL_MS = 30_000;
+const DEFAULT_EXPIRY_CHECK_INTERVAL_MS = 30_000;
+
+export interface TrackedRemoteResponse {
+    readonly destroyed?: boolean;
+    readonly writableEnded?: boolean;
+    destroy?: (error?: Error) => unknown;
+    once?: (event: string, listener: () => void) => unknown;
+    off?: (event: string, listener: () => void) => unknown;
+}
+
+const SESSION_VALUE_PATTERN = /^([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/;
+const SESSION_ID_PATTERN = /^[a-f0-9]{32}$/;
+const DUMMY_HASH = Buffer.alloc(32);
+
+export interface RemoteSessionSummary {
+    id: string;
+    device: string;
+    createdAt: string;
+    lastSeenAt: string;
+    expiresAt: string;
+}
+
+interface StoredSession extends RemoteSessionSummary {
+    secretHash: string;
+    passwordFingerprint: string;
+    lastPersistedSeenMs?: number;
+}
+
+export interface RemoteAccessStoreOptions {
+    storePath?: () => string;
+    now?: () => number;
+    maxAttempts?: number;
+    maxGlobalAttempts?: number;
+    windowMs?: number;
+    expiryCheckIntervalMs?: number;
+}
+
+function hashSecret(secret: string): Buffer {
+    return createHash("sha256").update(secret).digest();
+}
+
+export function extractNamedCookies(cookieHeader: string | undefined, name: string): string[] {
+    if (!cookieHeader) return [];
+    const prefix = `${name}=`;
+    const values: string[] = [];
+    for (const part of cookieHeader.split(";")) {
+        const trimmed = part.trim();
+        if (trimmed.startsWith(prefix)) values.push(trimmed.slice(prefix.length));
+    }
+    return values;
+}
+
+export function hasSessionCookie(request: Pick<IncomingMessage, "headers">): boolean {
+    return extractNamedCookies(request.headers.cookie, REMOTE_SESSION_COOKIE).length > 0;
+}
+
+export function parseSessionCookie(cookieHeader: string | undefined): { id: string; secret: string } | "duplicate" | undefined {
+    const values = extractNamedCookies(cookieHeader, REMOTE_SESSION_COOKIE);
+    if (values.length === 0) return undefined;
+    if (values.length > 1) return "duplicate";
+    const match = SESSION_VALUE_PATTERN.exec(values[0] ?? "");
+    if (!match || !match[1] || !match[2]) return undefined;
+    return { id: match[1], secret: match[2] };
+}
+
+export function buildSessionCookie(value: string, options: { https: boolean; clear?: boolean }): string {
+    const secure = options.https ? "; Secure" : "";
+    if (options.clear) {
+        return `${REMOTE_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${secure}`;
+    }
+    return `${REMOTE_SESSION_COOKIE}=${value}; Path=/; Max-Age=${SESSION_LIFETIME_SECONDS}; HttpOnly; SameSite=Strict${secure}`;
+}
+
+export function summarizeDevice(userAgentHeader: string | string[] | undefined): string {
+    const raw = Array.isArray(userAgentHeader) ? userAgentHeader[0] : userAgentHeader;
+    const ua = (raw ?? "").slice(0, 512);
+    const os = /iPhone/i.test(ua) ? "iPhone"
+        : /iPad/i.test(ua) ? "iPad"
+        : /Android/i.test(ua) ? "Android"
+        : /Macintosh|Mac OS X/i.test(ua) ? "macOS"
+        : /Windows/i.test(ua) ? "Windows"
+        : /CrOS/i.test(ua) ? "ChromeOS"
+        : /Linux/i.test(ua) ? "Linux"
+        : "";
+    const browser = /Edg(?:A|iOS)?\//i.test(ua) ? "Edge"
+        : /FxiOS\/|Firefox\//i.test(ua) ? "Firefox"
+        : /CriOS\/|Chrome\//i.test(ua) ? "Chrome"
+        : /Safari\//i.test(ua) && !/Chrome|Chromium/i.test(ua) ? "Safari"
+        : "";
+    if (os && browser) return `${os} · ${browser}`;
+    if (os) return os;
+    if (browser) return browser;
+    return "Other device";
+}
+
+const remoteJobReadPattern = /^\/api\/next\/jobs\/[A-Za-z0-9-]+(?:\/(?:events|outputs|relatedness|report|variants))?$/;
+const remoteFileRoutePattern = /^\/api\/next\/files\/(?:jobs\/[A-Za-z0-9-]+\/[A-Za-z0-9_-]{43}|library\/[a-f0-9]{64})\/(?:view|download)$/;
+const remotePersonPhotoPattern = /^\/api\/next\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
+
+/**
+ * Strict allow-list of API routes accessible to a signed-in remote session.
+ * Remote sessions may browse the Library and view or download results within allowed folders,
+ * and may never submit/cancel jobs, change settings, or remove anything.
+ */
+export function isRemoteSessionAllowedRoute(method: string, pathname: string): boolean {
+    if (method === "GET") {
+        return pathname === "/api/remote-access/status"
+            || pathname === "/api/locales"
+            || pathname === "/api/next/library"
+            || pathname === "/api/next/jobs"
+            || remoteJobReadPattern.test(pathname)
+            || remoteFileRoutePattern.test(pathname)
+            || remotePersonPhotoPattern.test(pathname);
+    }
+    if (method === "HEAD") {
+        return remoteFileRoutePattern.test(pathname)
+            || remotePersonPhotoPattern.test(pathname);
+    }
+    if (method === "POST") {
+        return pathname === "/api/remote-access/logout"
+            || pathname === "/api/next/settings"
+            || remoteFileRoutePattern.test(pathname);
+    }
+    return false;
+}
+
+export function isValidSessionId(value: unknown): value is string {
+    return typeof value === "string" && SESSION_ID_PATTERN.test(value);
+}
+
+function toSummary(session: StoredSession): RemoteSessionSummary {
+    return {
+        id: session.id,
+        device: session.device,
+        createdAt: session.createdAt,
+        lastSeenAt: session.lastSeenAt,
+        expiresAt: session.expiresAt,
+    };
+}
+
+export class RemoteAccessStore {
+    private readonly storePath: (() => string) | undefined;
+    private readonly now: () => number;
+    private readonly maxAttempts: number;
+    private readonly maxGlobalAttempts: number;
+    private readonly windowMs: number;
+    private readonly expiryCheckIntervalMs: number;
+    private loadedPath: string | undefined;
+    private loadingPath: string | undefined;
+    private loadingPromise: Promise<void> | undefined;
+    private sessions = new Map<string, StoredSession>();
+    private activeResponses = new Map<string, Set<TrackedRemoteResponse>>();
+    private expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    private writeChain = Promise.resolve();
+    private failedByClient = new Map<string, number[]>();
+    private failedGlobal: number[] = [];
+    private inFlightByClient = new Map<string, Set<symbol>>();
+    private inFlightGlobal = new Set<symbol>();
+
+    constructor(options: RemoteAccessStoreOptions = {}) {
+        this.storePath = options.storePath;
+        this.now = options.now ?? (() => Date.now());
+        this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS_PER_IP;
+        this.maxGlobalAttempts = options.maxGlobalAttempts ?? DEFAULT_MAX_GLOBAL_ATTEMPTS;
+        this.windowMs = options.windowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS;
+        this.expiryCheckIntervalMs = options.expiryCheckIntervalMs ?? DEFAULT_EXPIRY_CHECK_INTERVAL_MS;
+    }
+
+    private async ensureLoaded(): Promise<void> {
+        const target = this.storePath?.();
+        if (!target || this.loadedPath === target) return;
+        if (this.loadingPromise && this.loadingPath === target) {
+            return this.loadingPromise;
+        }
+        const previousLoad = this.loadingPromise;
+        this.loadingPath = target;
+        const load = (async () => {
+            if (previousLoad) await previousLoad.catch(() => undefined);
+            if (this.loadedPath === target) return;
+            const loadedSessions = new Map<string, StoredSession>();
+            try {
+                const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
+                if (Array.isArray(parsed)) {
+                    for (const item of parsed) {
+                        if (isStoredSession(item)) {
+                            loadedSessions.set(item.id, item);
+                        }
+                    }
+                }
+            } catch (error) {
+                if (errnoCode(error) !== "ENOENT") {
+                    loadedSessions.clear();
+                }
+            }
+            if (this.loadingPath === target) {
+                this.sessions = loadedSessions;
+                this.loadedPath = target;
+            }
+        })();
+        const tracked = load.finally(() => {
+            if (this.loadingPromise === tracked) {
+                this.loadingPromise = undefined;
+                this.loadingPath = undefined;
+            }
+        });
+        this.loadingPromise = tracked;
+        return tracked;
+    }
+
+    private persist(): Promise<void> {
+        const target = this.storePath?.();
+        if (!target) return Promise.resolve();
+        const serialized = JSON.stringify(
+            [...this.sessions.values()].map(({ id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint }) => ({
+                id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint,
+            })),
+        );
+        const write = this.writeChain.then(async () => {
+            await mkdir(path.dirname(target), { recursive: true });
+            const temp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+            try {
+                await writeFile(temp, serialized, { encoding: "utf8", mode: 0o600 });
+                if (process.platform !== "win32") await chmod(temp, 0o600).catch(() => undefined);
+                await rename(temp, target);
+            } catch (error) {
+                await rm(temp, { force: true }).catch(() => undefined);
+                throw error;
+            }
+        });
+        this.writeChain = write.catch(() => undefined);
+        return write;
+    }
+
+    private isSessionExpired(session: StoredSession, nowMs = this.now()): boolean {
+        const expiresMs = Date.parse(session.expiresAt);
+        return !Number.isFinite(expiresMs) || expiresMs <= nowMs;
+    }
+
+    private destroyResponse(response: TrackedRemoteResponse): void {
+        if (!response.destroyed && !response.writableEnded && typeof response.destroy === "function") {
+            response.destroy();
+        }
+    }
+
+    private destroySessionResponses(sessionId: string): void {
+        const responses = this.activeResponses.get(sessionId);
+        if (!responses) return;
+        this.activeResponses.delete(sessionId);
+        for (const response of [...responses]) {
+            this.destroyResponse(response);
+        }
+        this.updateExpiryTimer();
+    }
+
+    destroyActiveResponses(): void {
+        if (this.activeResponses.size === 0) return;
+        const all = [...this.activeResponses.values()].flatMap((set) => [...set]);
+        this.activeResponses.clear();
+        for (const response of all) {
+            this.destroyResponse(response);
+        }
+        this.updateExpiryTimer();
+    }
+
+    private updateExpiryTimer(): void {
+        if (this.expiryTimer) {
+            clearTimeout(this.expiryTimer);
+            this.expiryTimer = undefined;
+        }
+        if (this.activeResponses.size === 0) return;
+        const nowMs = this.now();
+        let earliestRemaining = this.expiryCheckIntervalMs;
+        for (const sessionId of this.activeResponses.keys()) {
+            const session = this.sessions.get(sessionId);
+            if (!session) {
+                earliestRemaining = 0;
+                break;
+            }
+            const expiresMs = Date.parse(session.expiresAt);
+            const remaining = Number.isFinite(expiresMs) ? expiresMs - nowMs : 0;
+            if (remaining < earliestRemaining) {
+                earliestRemaining = remaining;
+            }
+        }
+        const delay = Math.max(1, Math.min(earliestRemaining, this.expiryCheckIntervalMs));
+        this.expiryTimer = setTimeout(() => {
+            this.expiryTimer = undefined;
+            void this.sweepExpired();
+        }, delay);
+        this.expiryTimer.unref?.();
+    }
+
+    /**
+     * Tracks an open HTTP response/stream belonging to a remote session so it is destroyed
+     * immediately when that session is revoked, expires, or remote access is rotated/disabled.
+     * Returns a release callback, or undefined if the session is no longer active.
+     */
+    trackResponse(sessionId: string, response: TrackedRemoteResponse): (() => void) | undefined {
+        const session = this.sessions.get(sessionId);
+        if (!session || this.isSessionExpired(session)) {
+            if (session) {
+                this.sessions.delete(sessionId);
+                void this.persist().catch(() => undefined);
+            }
+            this.destroySessionResponses(sessionId);
+            return undefined;
+        }
+        if (response.destroyed || response.writableEnded) {
+            return () => {};
+        }
+        let responses = this.activeResponses.get(sessionId);
+        if (!responses) {
+            responses = new Set();
+            this.activeResponses.set(sessionId, responses);
+        }
+        responses.add(response);
+        let released = false;
+        const release = () => {
+            if (released) return;
+            released = true;
+            response.off?.("close", release);
+            response.off?.("finish", release);
+            const current = this.activeResponses.get(sessionId);
+            if (current) {
+                current.delete(response);
+                if (current.size === 0) {
+                    this.activeResponses.delete(sessionId);
+                }
+            }
+            this.updateExpiryTimer();
+        };
+        response.once?.("close", release);
+        response.once?.("finish", release);
+        this.updateExpiryTimer();
+        return release;
+    }
+
+    async sweepExpired(): Promise<void> {
+        const nowMs = this.now();
+        const expiredIds: string[] = [];
+        for (const sessionId of [...this.activeResponses.keys()]) {
+            const session = this.sessions.get(sessionId);
+            if (!session || this.isSessionExpired(session, nowMs)) {
+                expiredIds.push(sessionId);
+            }
+        }
+        let removedAny = false;
+        for (const sessionId of expiredIds) {
+            if (this.sessions.delete(sessionId)) {
+                removedAny = true;
+            }
+            this.destroySessionResponses(sessionId);
+        }
+        if (removedAny) {
+            await this.persist().catch(() => undefined);
+        }
+        this.updateExpiryTimer();
+    }
+
+    private prune(currentPasswordFingerprint: string): boolean {
+        const currentMs = this.now();
+        let changed = false;
+        for (const [id, session] of this.sessions) {
+            if (this.isSessionExpired(session, currentMs) || session.passwordFingerprint !== currentPasswordFingerprint) {
+                this.sessions.delete(id);
+                this.destroySessionResponses(id);
+                changed = true;
+            }
+        }
+        for (const id of [...this.activeResponses.keys()]) {
+            if (!this.sessions.has(id)) {
+                this.destroySessionResponses(id);
+            }
+        }
+        return changed;
+    }
+
+    async listSessions(currentPasswordFingerprint: string): Promise<RemoteSessionSummary[]> {
+        await this.ensureLoaded();
+        const currentMs = this.now();
+        return [...this.sessions.values()]
+            .filter((session) => (
+                !this.isSessionExpired(session, currentMs)
+                && session.passwordFingerprint === currentPasswordFingerprint
+            ))
+            .sort((left, right) => right.lastSeenAt.localeCompare(left.lastSeenAt))
+            .map(toSummary);
+    }
+
+    async createSession(
+        currentPasswordFingerprint: string,
+        userAgent: string | string[] | undefined,
+    ): Promise<{ session: RemoteSessionSummary; cookieValue: string }> {
+        await this.ensureLoaded();
+        this.prune(currentPasswordFingerprint);
+        if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
+            const oldest = [...this.sessions.values()].sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt))[0];
+            if (oldest) {
+                this.sessions.delete(oldest.id);
+                this.destroySessionResponses(oldest.id);
+            }
+        }
+        const nowMs = this.now();
+        const id = randomBytes(16).toString("hex");
+        const secret = randomBytes(32).toString("base64url");
+        const nowIso = new Date(nowMs).toISOString();
+        const stored: StoredSession = {
+            id,
+            device: summarizeDevice(userAgent),
+            createdAt: nowIso,
+            lastSeenAt: nowIso,
+            expiresAt: new Date(nowMs + SESSION_LIFETIME_MS).toISOString(),
+            secretHash: hashSecret(secret).toString("hex"),
+            passwordFingerprint: currentPasswordFingerprint,
+            lastPersistedSeenMs: nowMs,
+        };
+        this.sessions.set(id, stored);
+        await this.persist();
+        return { session: toSummary(stored), cookieValue: `${id}.${secret}` };
+    }
+
+    async authenticate(
+        cookieHeader: string | undefined,
+        currentPasswordFingerprint: string,
+    ): Promise<RemoteSessionSummary | undefined> {
+        const parsed = parseSessionCookie(cookieHeader);
+        if (!parsed || parsed === "duplicate") return undefined;
+        await this.ensureLoaded();
+        const candidate = this.sessions.get(parsed.id);
+        const suppliedHash = hashSecret(parsed.secret);
+        const storedHash = candidate ? Buffer.from(candidate.secretHash, "hex") : DUMMY_HASH;
+        const hashMatches = storedHash.length === suppliedHash.length && timingSafeEqual(suppliedHash, storedHash);
+        if (!candidate || !hashMatches) return undefined;
+        const nowMs = this.now();
+        if (this.isSessionExpired(candidate, nowMs) || candidate.passwordFingerprint !== currentPasswordFingerprint) {
+            this.sessions.delete(candidate.id);
+            this.destroySessionResponses(candidate.id);
+            await this.persist();
+            return undefined;
+        }
+        candidate.lastSeenAt = new Date(nowMs).toISOString();
+        if (candidate.lastPersistedSeenMs === undefined || nowMs - candidate.lastPersistedSeenMs >= LAST_SEEN_PERSIST_INTERVAL_MS) {
+            candidate.lastPersistedSeenMs = nowMs;
+            await this.persist();
+        }
+        return toSummary(candidate);
+    }
+
+    async revokeSession(id: string): Promise<boolean> {
+        this.destroySessionResponses(id);
+        await this.ensureLoaded();
+        const removed = this.sessions.delete(id);
+        this.destroySessionResponses(id);
+        if (removed) await this.persist();
+        return removed;
+    }
+
+    async revokeAll(): Promise<void> {
+        this.destroyActiveResponses();
+        await this.ensureLoaded();
+        const hadSessions = this.sessions.size > 0;
+        this.sessions.clear();
+        this.destroyActiveResponses();
+        if (hadSessions) await this.persist();
+    }
+
+    checkRateLimit(clientKey: string): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+        const nowMs = this.now();
+        const cutoff = nowMs - this.windowMs;
+        this.failedGlobal = this.failedGlobal.filter((ts) => ts > cutoff);
+        const recent = (this.failedByClient.get(clientKey) ?? []).filter((ts) => ts > cutoff);
+        if (recent.length > 0) this.failedByClient.set(clientKey, recent);
+        else this.failedByClient.delete(clientKey);
+        const clientInFlight = this.inFlightByClient.get(clientKey)?.size ?? 0;
+        if (recent.length + clientInFlight >= this.maxAttempts) {
+            const oldest = recent[0];
+            const retryAfterSeconds = oldest !== undefined
+                ? Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000))
+                : 1;
+            return { allowed: false, retryAfterSeconds };
+        }
+        if (this.failedGlobal.length + this.inFlightGlobal.size >= this.maxGlobalAttempts) {
+            const oldest = this.failedGlobal[0];
+            const retryAfterSeconds = oldest !== undefined
+                ? Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000))
+                : 1;
+            return { allowed: false, retryAfterSeconds };
+        }
+        return { allowed: true };
+    }
+
+    /**
+     * Synchronously reserves per-IP and global rate-limit capacity before any async body read
+     * or scrypt verification so concurrent requests cannot bypass either limit.
+     */
+    reserveLoginAttempt(clientKey: string):
+        | { allowed: true; finalize: (outcome: "succeeded" | "failed" | "aborted") => void }
+        | { allowed: false; retryAfterSeconds: number } {
+        const check = this.checkRateLimit(clientKey);
+        if (!check.allowed) return check;
+        const token = Symbol("login-attempt");
+        this.inFlightGlobal.add(token);
+        let clientTokens = this.inFlightByClient.get(clientKey);
+        if (!clientTokens) {
+            clientTokens = new Set();
+            this.inFlightByClient.set(clientKey, clientTokens);
+        }
+        clientTokens.add(token);
+        let settled = false;
+        return {
+            allowed: true,
+            finalize: (outcome) => {
+                if (settled) return;
+                settled = true;
+                this.inFlightGlobal.delete(token);
+                const tokens = this.inFlightByClient.get(clientKey);
+                if (tokens) {
+                    tokens.delete(token);
+                    if (tokens.size === 0) this.inFlightByClient.delete(clientKey);
+                }
+                if (outcome === "failed") {
+                    this.recordFailedAttempt(clientKey);
+                } else if (outcome === "succeeded") {
+                    this.clearRateLimit(clientKey);
+                }
+            },
+        };
+    }
+
+    recordFailedAttempt(clientKey: string): void {
+        const nowMs = this.now();
+        const cutoff = nowMs - this.windowMs;
+        const recent = (this.failedByClient.get(clientKey) ?? []).filter((ts) => ts > cutoff);
+        recent.push(nowMs);
+        this.failedByClient.set(clientKey, recent);
+        this.failedGlobal = this.failedGlobal.filter((ts) => ts > cutoff);
+        this.failedGlobal.push(nowMs);
+    }
+
+    clearRateLimit(clientKey: string): void {
+        this.failedByClient.delete(clientKey);
+    }
+}
+
+function isStoredSession(value: unknown): value is StoredSession {
+    if (!value || typeof value !== "object") return false;
+    const item = value as Record<string, unknown>;
+    return typeof item.id === "string" && SESSION_ID_PATTERN.test(item.id)
+        && typeof item.device === "string"
+        && typeof item.createdAt === "string"
+        && typeof item.lastSeenAt === "string"
+        && typeof item.expiresAt === "string"
+        && typeof item.secretHash === "string" && /^[a-f0-9]{64}$/.test(item.secretHash)
+        && typeof item.passwordFingerprint === "string" && /^[a-f0-9]{64}$/.test(item.passwordFingerprint);
+}
