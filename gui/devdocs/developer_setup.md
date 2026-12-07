@@ -262,7 +262,15 @@ npm run test:browser:webkit
 ```
 
 Both npm scripts run the same tests serially against a local preview with
-synthetic data. If Linux browser libraries are missing, use a Playwright-supported
+synthetic data. GUI CI splits the Chromium run across two runners with Node's
+`--test-shard`. To reproduce one shard, pass the option before the file
+pattern, because Node ignores it after the pattern:
+
+```sh
+node --test --test-concurrency=1 --test-shard=1/2 "tests/*.browser.mjs"
+```
+
+If Linux browser libraries are missing, use a Playwright-supported
 host such as Ubuntu 24.04; on a hosted Ubuntu runner, provision WebKit with
 `npx playwright install --with-deps webkit`. Playwright WebKit can catch
 engine-specific UI issues, but it does not replace testing the packaged Tauri
