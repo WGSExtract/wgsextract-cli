@@ -398,10 +398,27 @@ FINDING_COLUMNS: tuple[Column, ...] = (
 )
 
 
-_POSIX_PATH = re.compile(r"""(?<![\w.~:/-])/(?:[^\s/:'"<>|]+/)+([^\s/:'"<>|]*)""")
-_WINDOWS_PATH = re.compile(
-    r"""(?<![\w])[A-Za-z]:[\\/](?:[^\s\\/:'"<>|]+[\\/])*([^\s\\/:'"<>|]*)"""
-)
+# Match absolute paths with a single trailing quantifier (no nested groups,
+# Python 3.10-compatible) and strip directory prefixes in the callbacks.
+_POSIX_PATH = re.compile(r"""(?<![\w.~:/-])/[^\s/:'"<>|][^\s:'"<>|]*""")
+_WINDOWS_PATH = re.compile(r"""(?<![\w])[A-Za-z]:[\\/][^\s:'"<>|]*""")
+
+
+def _scrub_windows_path(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    sep = max(raw.rfind("/"), raw.rfind("\\"))
+    return raw[sep + 1 :] or "…"
+
+
+def _scrub_posix_path(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    sep = raw.rfind("/")
+    return raw if sep == 0 else (raw[sep + 1 :] or "…")
+
+
+def _scrub_absolute_paths(text: str) -> str:
+    text = _WINDOWS_PATH.sub(_scrub_windows_path, text)
+    return _POSIX_PATH.sub(_scrub_posix_path, text)
 
 
 def _path_scrubber(ctx: _Context) -> Callable[[str], str]:
@@ -431,8 +448,7 @@ def _path_scrubber(ctx: _Context) -> Callable[[str], str]:
             lead = "" if rel == "." else f"{rel}/"
             for sep in ("/", "\\"):
                 text = text.replace(folder + sep, lead)
-        text = _WINDOWS_PATH.sub(lambda m: m.group(1) or "…", text)
-        return _POSIX_PATH.sub(lambda m: m.group(1) or "…", text)
+        return _scrub_absolute_paths(text)
 
     return scrub
 
