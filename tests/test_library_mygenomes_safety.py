@@ -18,6 +18,7 @@ from wgsextract_cli.core.mygenomes.catalog import load_entry
 from wgsextract_cli.server import library_mygenomes_writes
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.library_registry import Registry
 from wgsextract_cli.server.operations import PathGuard
 
 
@@ -124,6 +125,122 @@ def test_registering_to_another_person_keeps_catalogued_lab_origin(
     assert [item["origin"] for item in people["Bob"]["files"]] == ["lab"]
     bob = load_entry(mygenomes / "Bob", "Bob")
     record = bob.find(sample)
+    assert record is not None and record.origin == "lab"
+
+
+def _people(client: Client) -> dict[str, dict[str, Any]]:
+    return {person["name"]: person for person in _inventory(client)["people"]}
+
+
+def _assert_registered_lab_stays_protected(
+    client: Client, receipt: dict[str, Any], sample: Path, catalog: Path
+) -> None:
+    """``sample``, registered to Bob, stays lab in his catalog and in removals."""
+    [listed] = _people(client)["Bob"]["files"]
+    assert listed["origin"] == "lab"
+    bob = load_entry(catalog, "Bob")
+    record = bob.find(sample)
+    assert record is not None and record.origin == "lab"
+    person_id = receipt["person_id"]
+    status, preview = client.request(
+        "GET", f"/library/people/{person_id}/removable-outputs"
+    )
+    assert status == 200
+    assert preview["files"] == []
+    status, refused = client.request(
+        "POST",
+        f"/library/people/{person_id}/remove",
+        {
+            "version": preview["version"],
+            "confirmed": True,
+            "delete_outputs": True,
+            "delete_file_ids": [listed["id"]],
+        },
+    )
+    assert (status, refused["error"]["code"]) == (403, "lab_file_protected")
+    assert sample.is_file()
+
+
+def test_registering_a_legacy_folder_lab_file_keeps_it_lab(tmp_path: Path) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    sample = mygenomes / "Jane" / "Jane.bam"
+    sample.parent.mkdir(parents=True)
+    sample.write_bytes(b"jane-bam")
+    with _serve(
+        tmp_path,
+        [mygenomes],
+        browse_roots=[mygenomes],
+        mygenomes_root=mygenomes,
+        allow_destructive=True,
+    ) as client:
+        [jane_file] = _people(client)["Jane"]["files"]
+        assert jane_file["origin"] == "lab"
+        root = client.request("GET", "/browse")[1]["entries"][0]["root"]
+
+        receipt = _register(client, root, "Jane/Jane.bam", "Bob")
+
+        _assert_registered_lab_stays_protected(
+            client, receipt, sample, mygenomes / "Bob"
+        )
+
+
+def test_registering_a_registry_only_lab_mark_keeps_it_lab(
+    tmp_path: Path, shared: tuple[Path, Path]
+) -> None:
+    mygenomes, browse = shared
+    sample = browse / "wgse" / "sample.bam"
+    with _serve(
+        tmp_path,
+        [mygenomes, browse],
+        browse_roots=[browse],
+        mygenomes_root=mygenomes,
+        allow_destructive=True,
+    ) as client:
+        # The browse root is a folder person with no catalog of its own.
+        [scanned] = _people(client)["Browse"]["files"]
+        assert scanned["origin"] == "generated"
+        status, _ = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": _inventory(client)["version"],
+                "file_ids": [scanned["id"]],
+                "origin": "lab",
+            },
+        )
+        assert status == 200
+        assert not list(tmp_path.rglob(GENOME_CONFIG_NAME))
+        root = client.request("GET", "/browse")[1]["entries"][0]["root"]
+
+        receipt = _register(client, root, "wgse/sample.bam", "Bob")
+
+        _assert_registered_lab_stays_protected(
+            client, receipt, sample, mygenomes / "Bob"
+        )
+
+
+def test_migrating_a_registry_only_lab_mark_keeps_it_lab(
+    shared: tuple[Path, Path],
+) -> None:
+    mygenomes, browse = shared
+    sample = browse / "wgse" / "sample.bam"
+    file_id = "f" * 64
+    registry = Registry(
+        assignments={
+            file_id: {
+                "person": "p" * 32,
+                "name": "Bob",
+                "fingerprint": "unused",
+                "location": str(sample),
+            }
+        },
+        origins={file_id: "lab"},
+    )
+
+    assert library_mygenomes_writes.migrate_registry_to_mygenomes(mygenomes, registry)
+
+    assert registry.assignments == {}
+    record = load_entry(mygenomes / "Bob", "Bob").find(sample)
     assert record is not None and record.origin == "lab"
 
 

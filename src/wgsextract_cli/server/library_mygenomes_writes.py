@@ -19,6 +19,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
     create_entry,
     path_key,
 )
+from wgsextract_cli.core.mygenomes.files import Origin, generated_origin
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.library import entry_files
 from wgsextract_cli.core.mygenomes.plan import (
@@ -32,6 +33,7 @@ from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id, _linked
+from .library_catalog_sync import effective_origin
 from .library_mygenomes import canonical_dir, canonical_file
 from .operations import PathGuard, RequestError
 
@@ -122,6 +124,44 @@ def _catalogued_origin(entries: Iterable[Entry], path: Path) -> str | None:
     return found
 
 
+def _implicit_origin(entries: Iterable[Entry], path: Path) -> Origin:
+    """The origin ``effective_origin`` gives an uncatalogued file from ``entries``.
+
+    A file an entry excludes stays lab, and a file in an older ``--genome``
+    folder is lab unless that entry was made here or the file sits in a WGS
+    Extract output folder. Being inside the My Genomes library alone never
+    makes a file generated.
+    """
+    known = list(entries)
+    absolute = path.absolute()
+    if any(other.is_excluded(absolute) for other in known):
+        return "lab"
+    enclosing = [other for other in known if absolute.is_relative_to(other.folder)]
+    if enclosing:
+        nearest = max(enclosing, key=lambda other: len(other.folder.parts))
+        if nearest.created:
+            return "generated"
+    return "generated" if generated_origin(absolute) else "lab"
+
+
+def _registration_origin(
+    entries: Iterable[Entry], path: Path, current: Origin | None
+) -> Origin:
+    """The origin to record when cataloguing ``path`` for a person.
+
+    An explicit catalog record and the file's current effective origin both
+    count, and ``lab`` from either wins. With neither, the effective rules of
+    the known entries decide (``_implicit_origin``).
+    """
+    known = list(entries)
+    catalogued = _catalogued_origin(known, path)
+    if "lab" in (catalogued, current):
+        return "lab"
+    if catalogued == "generated" or current == "generated":
+        return "generated"
+    return _implicit_origin(known, path)
+
+
 def _remove_file_from_other_entries(
     known: Iterable[Entry], path: Path, *, keep_folder: Path
 ) -> None:
@@ -144,15 +184,20 @@ def register_in_mygenomes(
     *,
     person_id: str | None,
     name: str,
-    existing_files: Iterable[Path] = (),
+    current_origin: Origin | None = None,
+    existing_files: Iterable[tuple[Path, Origin | None]] = (),
     existing_note: str = "",
     existing_relationship: str = "",
 ) -> tuple[str, Entry]:
-    """Persist a New UI file assignment directly into ``mygenomes_root``."""
+    """Persist a New UI file assignment directly into ``mygenomes_root``.
+
+    ``current_origin`` and each existing file's origin are the files' current
+    effective origins; the recorded origin never downgrades one that is lab.
+    """
     canon_root = canonical_dir(mygenomes_root)
     canon_root.mkdir(parents=True, exist_ok=True)
     known = mygenomes_entries(canon_root, include_removed=True)
-    prior_origin = _catalogued_origin(known, selection_path)
+    origin = _registration_origin(known, selection_path, current_origin)
     target: Entry | None = None
     target_folder: Path | None = None
     if person_id is not None:
@@ -169,21 +214,24 @@ def register_in_mygenomes(
         if existing_relationship:
             target.relationship = existing_relationship
         promoted: list[CatalogFile] = []
-        for path in existing_files:
+        for path, path_origin in existing_files:
             if path_key(path) == path_key(selection_path):
                 continue
             try:
-                promoted.append(catalog_file(path, canon_root, user=False))
+                promoted.append(
+                    catalog_file(
+                        path,
+                        canon_root,
+                        origin=_registration_origin(known, path, path_origin),
+                    )
+                )
             except Exception:
                 continue
         if promoted:
             add_files(target, promoted)
     assert target_folder is not None
     _remove_file_from_other_entries(known, selection_path, keep_folder=target_folder)
-    cf = catalog_file(selection_path, canon_root, user=True)
-    if prior_origin in ("lab", "generated"):
-        # Keep catalog provenance: a lab original stays protected when moved.
-        cf.origin = prior_origin  # type: ignore[assignment]
+    cf = catalog_file(selection_path, canon_root, origin=origin, user=True)
     add_files(target, [cf])
     save_entry(target)
     return _id(canonical_dir(target.folder)), target
@@ -398,6 +446,7 @@ def migrate_registry_to_mygenomes(mygenomes_root: Path, registry: Registry) -> b
                     item["path"],
                     person_id=target_person_id,
                     name=name,
+                    current_origin=registry.origins.get(file_id),
                     existing_note=note,
                     existing_relationship=relationship,
                 )
@@ -460,6 +509,16 @@ def apply_mygenomes_edit(
     return True
 
 
+def current_file_origin(
+    file_id: str, path: Path, registry: Registry, scanned: ResolvedScan
+) -> Origin:
+    """A file's current effective origin, where any lab mark wins."""
+    record = scanned.files.get(file_id)
+    if record is not None and record[0].get("origin") == "lab":
+        return "lab"
+    return effective_origin(file_id, path, registry.origins, scanned.all_overlays())
+
+
 def apply_mygenomes_registration(
     mygenomes_root: Path,
     selection_path: Path,
@@ -473,7 +532,12 @@ def apply_mygenomes_registration(
     """Write a file registration to ``genome-config.toml`` and update ``scanned``."""
     existing_files = (
         [
-            scanned.locations[item["id"]]
+            (
+                scanned.locations[item["id"]],
+                current_file_origin(
+                    item["id"], scanned.locations[item["id"]], registry, scanned
+                ),
+            )
             for item in existing_person["files"]
             if item["id"] in scanned.locations
         ]
@@ -485,6 +549,7 @@ def apply_mygenomes_registration(
         selection_path,
         person_id=old_person_id,
         name=name,
+        current_origin=current_file_origin(file_id, selection_path, registry, scanned),
         existing_files=existing_files,
         existing_note=existing_person.get("note", "") if existing_person else "",
         existing_relationship=existing_person.get("relationship", "")
