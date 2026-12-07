@@ -28,6 +28,7 @@ from wgsextract_cli.core.microarray.raw_parse import (
     normalize_strand_for_ref,
     parse_raw_file,
 )
+from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
 
 INLINE_MISMATCH_LIMIT = 100
@@ -599,8 +600,9 @@ def compare_raw_files(
     compared_on: str | None = None,
 ) -> RawCompareSummary:
     """Compare two consumer microarray RAW files and compute concordance statistics."""
-    parsed1 = parse_raw_file(path1, template_roots=template_roots)
-    parsed2 = parse_raw_file(path2, template_roots=template_roots)
+    with template_id_cache():
+        parsed1 = parse_raw_file(path1, template_roots=template_roots)
+        parsed2 = parse_raw_file(path2, template_roots=template_roots)
 
     b1 = build_key(parsed1.build)
     b2 = build_key(parsed2.build)
