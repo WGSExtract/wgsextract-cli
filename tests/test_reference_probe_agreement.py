@@ -196,9 +196,10 @@ def _make_layout(
     if layout.ref_mode == "fasta" and not layout.fastas:
         layout.ref_mode = "library"
     if rng.random() < 0.15:
-        # Exactly at the bound, one past it, or far past it, listed before
+        # A folder holding a FASTA, which a truncated listing could hide:
+        # exactly at the bound, one past it, or far past it, listed before
         # the FASTAs where a folder lists in creation order.
-        folder = rng.choice(folders)
+        folder = rng.choice([f.path.parent for f in layout.fastas] or folders)
         total = rng.choice([0, 1, _BOUNDS.max_entries]) + _BOUNDS.max_entries
         planned = len(list(folder.iterdir())) + sum(
             1 + (f.fai != "missing") + (f.dictionary != "missing")
@@ -211,12 +212,6 @@ def _make_layout(
             layout.crowded = folder
     for fasta in layout.fastas:
         contigs, m5 = _GENOMES[fasta.genome]
-        description = _DESCRIPTIONS.get(fasta.genome, "") if rng.random() < 0.5 else ""
-        fasta.path.write_text(f">chr1 {description}\nACGT\n", encoding="utf-8")
-        if fasta.online:
-            info = fasta.path.stat()
-            layout.offline.add((info.st_dev, info.st_ino))
-            layout.forbidden.add(fasta.path)
         _write_index(
             Path(f"{fasta.path}.fai"),
             "".join(f"{n}\t{ln}\t6\t60\t61\n" for n, ln in contigs.items()),
@@ -232,6 +227,14 @@ def _make_layout(
             fasta.dictionary,
             layout,
         )
+        # After its indexes: a folder one entry past the bound then lists it
+        # last, where a folder lists in creation order.
+        description = _DESCRIPTIONS.get(fasta.genome, "") if rng.random() < 0.5 else ""
+        fasta.path.write_text(f">chr1 {description}\nACGT\n", encoding="utf-8")
+        if fasta.online:
+            info = fasta.path.stat()
+            layout.offline.add((info.st_dev, info.st_ino))
+            layout.forbidden.add(fasta.path)
     return layout, sample
 
 
