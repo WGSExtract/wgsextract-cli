@@ -22,7 +22,7 @@
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
-  import { createJobsStore } from "./jobs/store.svelte.ts";
+  import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
@@ -159,7 +159,7 @@
   const jobsApi = createJobsApi(demo, desktopToken, () => {
     if (remoteSession) remoteSignOut?.signOut(true);
   });
-  const jobs = createJobsStore(jobsApi);
+  const jobs = provideJobsStore(createJobsStore(jobsApi));
   const refreshJobs = () => void jobs.refresh();
   const resolved = $derived(
     resolveAppRoute({

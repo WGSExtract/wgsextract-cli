@@ -279,6 +279,17 @@ test(
     assert.equal(await dataNameHeader.getAttribute("aria-sort"), "none");
     assert.deepEqual(await dataNames(), defaultData);
 
+    const dataSizeHeader = dataTable.getByRole("columnheader", { name: "Size" });
+    await dataSizeHeader.getByRole("button", { name: "Size", exact: true }).click();
+    assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "ascending");
+    assert.match((await dataNames())[0], /Cytobands/);
+    await dataSizeHeader.getByRole("button", { name: "Size", exact: true }).click();
+    assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "descending");
+    assert.equal((await dataNames())[0], "VEP cache");
+    await page.getByRole("button", { name: "Reset order", exact: true }).click();
+    assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "none");
+    assert.deepEqual(await dataNames(), defaultData);
+
     const dataSearch = page.getByRole("searchbox", { name: "Filter reference data", exact: true });
     await dataSearch.fill("dbsnp grch38");
     await page

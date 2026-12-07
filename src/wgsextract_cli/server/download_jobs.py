@@ -14,6 +14,7 @@ _INSTALLERS = frozenset(
         "ref/aadr",
         "ref/alphamissense",
         "ref/ancestry",
+        "ref/bootstrap",
         "ref/cadd",
         "ref/clinvar",
         "ref/dbsnp",

@@ -53,6 +53,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "ref/library-delete": {"genome": "hs38", "ref": _DATA},
     "ref/library-list": {"ref": _DATA},
     "ref/acmg-data": {"ref": _DATA},
+    "ref/bootstrap": {"ref": _DATA},
     "ref/imputation": {"ref": _DATA},
     "ref/regulatory": {"ref": _DATA},
     "ref/gtex": {"ref": _DATA},

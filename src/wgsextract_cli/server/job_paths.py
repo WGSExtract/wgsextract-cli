@@ -31,6 +31,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     sequence_signature,
 )
+from wgsextract_cli.core.ref_library.bounded import MAX_INDEX_BYTES
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.utils import UsageError
@@ -236,6 +237,7 @@ def online_only_input_entries(
                             md5_sig=md5_sig,
                             build=build,
                             input_path=candidate_input,
+                            max_index_bytes=MAX_INDEX_BYTES,
                         )
                         if worker_ref is not None:
                             resolved_refs.append(worker_ref)

@@ -271,3 +271,163 @@ def test_deleting_what_is_not_installed_succeeds(tmp_path):
     run_wgsextract("ref", "aadr", "--delete", "--ref", str(reflib))
     assert api.vep.delete(api.VepDeleteParams(ref=reflib)).status == "ok"
     assert sorted(reflib.iterdir()) == []
+
+
+def test_2194_extended_annotation_deletes_scope_to_resource_and_build(tmp_path):
+    reflib = tmp_path / "reference"
+    downloads = reflib / "downloads"
+    _touch(
+        downloads / "clinvar_hg38.vcf.gz",
+        downloads / "clinvar_hg38.vcf.gz.tbi",
+        downloads / "revel_hg19.tsv.gz",
+        downloads / "revel_hg19.tsv.gz.tbi",
+        downloads / "gnomad_hg38.tsv.gz",
+        downloads / "gnomad_hg38.tsv.gz.tbi",
+        downloads / ".gnomad_hg38_parts_v4" / "chr1.tsv.gz",
+        downloads / "cadd_hg38.tsv.gz",
+        downloads / "cadd_hg38.tsv.gz.tbi",
+        downloads / "cadd_indel_hg38.tsv.gz",
+        downloads / "cadd_indel_hg38.tsv.gz.tbi",
+        downloads / "cadd_hg19.tsv.gz",
+        downloads / "cadd_hg19.tsv.gz.tbi",
+        downloads / "gerp_hg38.bw",
+        downloads / "gerp_hg19.bw",
+        downloads / "phylop_hg38.bw",
+        downloads / "phylop_hg19.bw",
+    )
+
+    api.ref.clinvar(api.RefClinvarParams(ref=reflib, delete=True))
+    assert not (downloads / "clinvar_hg38.vcf.gz").exists()
+
+    api.ref.revel(api.RefRevelParams(ref=reflib, delete=True))
+    assert not (downloads / "revel_hg19.tsv.gz").exists()
+
+    with pytest.raises(UsageError, match="--download and --delete"):
+        api.RefGnomadParams(ref=reflib, download=True, delete=True)
+    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="4.1", delete=True))
+    assert not (downloads / "gnomad_hg38.tsv.gz").exists()
+    assert not (downloads / ".gnomad_hg38_parts_v4").exists()
+
+    # Build-specific deletes leave the other build intact.
+    api.ref.cadd(api.RefCaddParams(ref=reflib, build="hg38", delete=True))
+    assert not (downloads / "cadd_hg38.tsv.gz").exists()
+    assert not (downloads / "cadd_indel_hg38.tsv.gz").exists()
+    assert (downloads / "cadd_hg19.tsv.gz").is_file()
+
+    api.ref.gerp(api.RefGerpParams(ref=reflib, build="hg38", delete=True))
+    assert not (downloads / "gerp_hg38.bw").exists()
+    assert (downloads / "gerp_hg19.bw").is_file()
+
+    api.ref.phylop(api.RefPhylopParams(ref=reflib, build="hg19", delete=True))
+    assert not (downloads / "phylop_hg19.bw").exists()
+    assert (downloads / "phylop_hg38.bw").is_file()
+
+
+def test_2194_annotation_delete_removes_partial_only_downloads_and_preserves_build(
+    tmp_path: Path,
+) -> None:
+    reflib = tmp_path / "reference"
+    downloads = reflib / "downloads"
+    hg38_partials = [
+        downloads / "cadd_hg38.tsv.gz.partial",
+        downloads / "cadd_hg38.tsv.gz.partial.segments",
+        downloads / "cadd_hg38.tsv.gz.partial.source",
+        downloads / "cadd_indel_hg38.tsv.gz.partial",
+        downloads / "cadd_hg38.tsv.gz.tbi.partial",
+    ]
+    hg19_partials = [
+        downloads / "cadd_hg19.tsv.gz.partial",
+        downloads / "cadd_hg19.tsv.gz.partial.source",
+    ]
+    _touch(*hg38_partials, *hg19_partials)
+
+    api.ref.cadd(api.RefCaddParams(ref=reflib, build="hg38", delete=True))
+
+    for path in hg38_partials:
+        assert not path.exists(), path
+    for path in hg19_partials:
+        assert path.is_file(), path
+
+
+@pytest.mark.parametrize("subdir", ["downloads", "ref"])
+def test_2194_annotation_delete_never_follows_symlinked_dirs_outside_scope(
+    tmp_path: Path, subdir: str
+) -> None:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.ref_library.removal import (
+        annotation_resource_paths,
+        gnomad_staging_dirs,
+    )
+
+    library = tmp_path / "library"
+    outside = tmp_path / "outside"
+    library.mkdir()
+    outside_files = [
+        outside / "clinvar_hg38.vcf.gz",
+        outside / "clinvar_hg38.vcf.gz.tbi",
+        outside / "cadd_hg38.tsv.gz.partial",
+        outside / "gnomad_hg38.vcf.bgz",
+        outside / "gnomad_hg38.tsv.gz",
+        outside / "pharmgkb_hg38.tsv.gz",
+        outside / "dbsnp_common_hg38.vcf.gz",
+        outside / ".gnomad_hg38_parts_v4" / "chr1.tsv.gz",
+    ]
+    _touch(*outside_files)
+    (library / subdir).symlink_to(outside, target_is_directory=True)
+
+    with read_scope.limited_to_folders([library]):
+        assert annotation_resource_paths(str(library), "clinvar") == []
+        assert annotation_resource_paths(str(library), "cadd", build="hg38") == []
+        assert gnomad_staging_dirs(str(library)) == []
+
+        api.ref.clinvar(api.RefClinvarParams(ref=library, delete=True))
+        api.ref.cadd(api.RefCaddParams(ref=library, build="hg38", delete=True))
+        api.ref.gnomad(api.RefGnomadParams(ref=library, release="2.1.1", delete=True))
+        api.ref.gnomad(api.RefGnomadParams(ref=library, release="4.1", delete=True))
+        api.ref.pharmgkb(api.RefPharmgkbParams(ref=library, delete=True))
+        api.ref.dbsnp(api.RefDbsnpParams(ref=library, delete=True))
+
+    for path in outside_files:
+        assert path.is_file(), path
+
+
+def test_2194_gnomad_delete_scopes_to_selected_release(tmp_path: Path) -> None:
+    reflib = tmp_path / "reference"
+    downloads = reflib / "downloads"
+    v211_files = [
+        downloads / "gnomad_hg38.vcf.bgz",
+        downloads / "gnomad_hg38.vcf.bgz.tbi",
+        downloads / "gnomad_hg19.vcf.bgz",
+        downloads / "gnomad_hg19.vcf.bgz.tbi",
+        downloads / "gnomad_hg19.vcf.bgz.partial",
+        downloads / "gnomad_hg38.vcf.gz",
+        downloads / "gnomad_hg38.vcf.gz.tbi",
+        downloads / "gnomad_hg19.vcf.gz",
+        downloads / "gnomad_hg19.vcf.gz.tbi",
+        downloads / "gnomad_hg19.vcf.gz.partial",
+        downloads / "gnomad_hg19.vcf.gz.download.json",
+    ]
+    v41_files = [
+        downloads / "gnomad_hg38.tsv.gz",
+        downloads / "gnomad_hg38.tsv.gz.tbi",
+        downloads / "gnomad_hg38.tsv.gz.partial",
+        downloads / "gnomad_hg38.tsv.gz.partial.tbi",
+        downloads / ".gnomad_hg38_parts_v4" / "chr1.tsv.gz",
+    ]
+    _touch(*v211_files, *v41_files)
+
+    # Deleting 4.1 removes the v4.1 table, partials and staging, keeping v2.1.1 intact.
+    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="4.1", delete=True))
+    for path in v41_files:
+        assert not path.exists(), path
+    assert not (downloads / ".gnomad_hg38_parts_v4").exists()
+    for path in v211_files:
+        assert path.is_file(), path
+
+    # Re-create 4.1 and delete 2.1.1 (default): removes v2.1.1, keeping v4.1 intact.
+    _touch(*v41_files)
+    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="2.1.1", delete=True))
+    for path in v211_files:
+        assert not path.exists(), path
+    for path in v41_files:
+        assert path.is_file(), path

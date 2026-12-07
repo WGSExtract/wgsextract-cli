@@ -46,6 +46,12 @@ _DOWNLOAD_LEFTOVERS = (".partial", ".partial.segments", ".partial.source")
 # The files `ref status` finds for each deletable annotation resource:
 # <key>*<extension> in the library or its downloads/ (or older ref/) folder.
 _RESOURCE_EXTENSIONS = {
+    "clinvar": (".vcf.gz",),
+    "revel": (".tsv.gz",),
+    "gnomad": (".tsv.gz", ".vcf.bgz", ".vcf.gz"),
+    "cadd": (".tsv.gz",),
+    "gerp": (".bw",),
+    "phylop": (".bw", ".tsv.gz"),
     "spliceai": (".vcf.gz", ".vcf.bgz"),
     "alphamissense": (".tsv.gz", ".vcf.gz", ".vcf.bgz"),
     "pharmgkb": (".tsv.gz", ".vcf.gz", ".vcf.bgz"),
@@ -68,8 +74,20 @@ def _with_sidecars(path: Path) -> Iterator[Path]:
     for suffix in (*_INDEXES, *_DOWNLOAD_LEFTOVERS):
         yield Path(f"{path}{suffix}")
     for suffix in _INDEXES:
+        yield Path(f"{path}.partial{suffix}")
         yield manifest_path(Path(f"{path}{suffix}"))
+        for leftover in _DOWNLOAD_LEFTOVERS:
+            yield Path(f"{path}{suffix}{leftover}")
     yield from _manifests(path)
+
+
+def _discovery_dirs(reflib: str) -> list[Path]:
+    """Library root and download dirs inside ``read_scope``."""
+    return [
+        p
+        for p in (Path(reflib), *download_dirs(reflib))
+        if read_scope.may_follow(p) and p.is_dir()
+    ]
 
 
 def aadr_paths(reflib: str) -> list[Path]:
@@ -90,17 +108,30 @@ def ybrowse_paths(reflib: str) -> list[Path]:
     ]
 
 
-def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
+def annotation_resource_paths(
+    reflib: str, key: str, build: str | None = None
+) -> list[Path]:
     from wgsextract_cli.core.annotation_resources import annotation_source_key
 
     extensions = _RESOURCE_EXTENSIONS[key]
-    directories = [p for p in (Path(reflib), *download_dirs(reflib)) if p.is_dir()]
+    stem = f"{key}*_{build}" if build else f"{key}*"
+    directories = _discovery_dirs(reflib)
+    suffixes = (
+        "",
+        ".download.json",
+        *_DOWNLOAD_LEFTOVERS,
+        *(
+            f"{index}{extra}"
+            for index in _INDEXES
+            for extra in ("", ".download.json", *_DOWNLOAD_LEFTOVERS)
+        ),
+    )
     found = {
-        directory / path.name.removesuffix(".download.json")
+        directory / path.name.removesuffix(suffix)
         for directory in directories
         for extension in extensions
-        for pattern in (f"{key}*{extension}", f"{key}*{extension}.download.json")
-        for path in directory.glob(pattern)
+        for suffix in suffixes
+        for path in directory.glob(f"{stem}{extension}{suffix}")
         if path.is_file() or path.is_symlink()
     }
     paths = [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
@@ -111,7 +142,7 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
         for path in sorted(
             directory.glob(
                 manifest_path(
-                    annotation_source_key(directory / f"{key}*{extension}")
+                    annotation_source_key(directory / f"{stem}{extension}")
                 ).name
             )
         )
@@ -131,11 +162,72 @@ def annotation_resource_paths(reflib: str, key: str) -> list[Path]:
     return [path for path in paths if not path.is_dir() or path.is_symlink()]
 
 
+def gnomad_staging_dirs(reflib: str) -> list[Path]:
+    """Interrupted gnomAD v4.1 per-contig staging folders (never follow symlinks)."""
+    directories = _discovery_dirs(reflib)
+    return [
+        path
+        for directory in directories
+        for path in sorted(directory.glob(".gnomad_hg38_parts*"))
+        if read_scope.may_follow(path) and path.is_dir() and not path.is_symlink()
+    ]
+
+
+def gnomad_release_paths(reflib: str, release: str) -> list[Path]:
+    """Installed files and leftovers for one gnomAD release, inside ``read_scope``."""
+    from wgsextract_cli.core.annotation_resources import annotation_source_key
+    from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE
+
+    patterns: tuple[str, ...]
+    if release == "2.1.1":
+        patterns = ("gnomad_*.vcf.bgz", "gnomad_*.vcf.gz")
+    elif release == "4.1":
+        patterns = (GNOMAD_AF_TABLE,)
+    else:
+        raise UsageError(f"Unsupported gnomAD release: {release!r}.")
+
+    directories = _discovery_dirs(reflib)
+    suffixes = (
+        "",
+        ".download.json",
+        *_DOWNLOAD_LEFTOVERS,
+        *(f".partial{index}" for index in _INDEXES),
+        *(
+            f"{index}{extra}"
+            for index in _INDEXES
+            for extra in ("", ".download.json", *_DOWNLOAD_LEFTOVERS)
+        ),
+    )
+    found = {
+        directory / path.name.removesuffix(suffix)
+        for directory in directories
+        for pattern in patterns
+        for suffix in suffixes
+        for path in directory.glob(f"{pattern}{suffix}")
+        if path.is_file() or path.is_symlink()
+    }
+    paths = [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
+    paths.extend(
+        path
+        for directory in directories
+        for pattern in patterns
+        for path in sorted(
+            directory.glob(
+                manifest_path(annotation_source_key(directory / pattern)).name
+            )
+        )
+    )
+    file_paths = [path for path in paths if not path.is_dir() or path.is_symlink()]
+    if release == "4.1":
+        file_paths.extend(gnomad_staging_dirs(reflib))
+    return file_paths
+
+
 def remove_pharmgkb(reflib: str) -> list[Path]:
     from wgsextract_cli.core.pharmgkb import download_lock_path
 
     directory = downloads_dir(reflib)
-    if directory.is_dir():
+    if read_scope.may_follow(directory) and directory.is_dir():
         with exclusive_lock(download_lock_path(directory), timeout=1):
             return remove(annotation_resource_paths(reflib, "pharmgkb"))
     return remove(annotation_resource_paths(reflib, "pharmgkb"))
@@ -143,7 +235,9 @@ def remove_pharmgkb(reflib: str) -> list[Path]:
 
 def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:
     """dbSNP common rsID VCFs, tabix indexes, SQLite lookup DBs and leftovers."""
-    directories = (Path(reflib), *download_dirs(reflib))
+    directories = [
+        d for d in (Path(reflib), *download_dirs(reflib)) if read_scope.may_follow(d)
+    ]
     paths: list[Path] = []
     for directory in directories:
         for build in builds:
@@ -164,7 +258,7 @@ def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[P
 def remove_dbsnp(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:
     """Delete installed dbSNP resources after coordinating with active installers."""
     build_list = tuple(builds)
-    directories = [d for d in (Path(reflib), *download_dirs(reflib)) if d.is_dir()]
+    directories = _discovery_dirs(reflib)
     locks = [
         directory / f"dbsnp_common_{build}.vcf.gz.lock"
         for directory in directories
@@ -189,11 +283,15 @@ def microarray_target_paths(reflib: str) -> list[Path]:
     """The genome-wide targets `microarray` builds (and older bootstraps
     shipped): All_SNPs_<build>_ref.tab.gz wherever `ref status` looks."""
     names = [n for n in annotation_vcf_names("") if n.startswith("All_SNPs_")]
-    directories = (
-        Path(reflib),
-        *download_dirs(reflib),
-        Path(reflib, "microarray"),
-        Path(reflib, "genomes", "microarray"),
+    directories = tuple(
+        d
+        for d in (
+            Path(reflib),
+            *download_dirs(reflib),
+            Path(reflib, "microarray"),
+            Path(reflib, "genomes", "microarray"),
+        )
+        if read_scope.may_follow(d)
     )
     return [
         sidecar

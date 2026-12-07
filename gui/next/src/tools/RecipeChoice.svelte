@@ -2,6 +2,7 @@
   import { message } from "../locale.ts";
   import { ArrowDown, ArrowUp, Plus, X } from "@lucide/svelte";
   import Segmented from "../components/Segmented.svelte";
+  import MicroarrayFormatMatrix from "../guided/MicroarrayFormatMatrix.svelte";
   import OrderValues from "./OrderValues.svelte";
   import type { RecipeField } from "./recipe-types.ts";
   import { listValue, offeredChoices } from "./recipes.ts";
@@ -107,6 +108,19 @@
   <datalist id={`${id}-choices`}>
     {#each choices as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
   </datalist>
+{:else if presentation.control === "checklist" && presentation.matrix === "microarray"}
+  <MicroarrayFormatMatrix
+    {id}
+    labelledBy={`${id}-label`}
+    describedBy={description}
+    selected={list.values}
+    {disabled}
+    {invalid}
+    editList={presentation.editList}
+    rawValue={typeof value === "string" ? value : list.values.join(list.separator)}
+    onchange={setList}
+    onRawChange={update}
+  />
 {:else if presentation.control === "checklist"}
   <div class="recipe-checklist" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
     {#each choices as item, index (item.value)}

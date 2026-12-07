@@ -5,6 +5,7 @@ import { formatList, message } from "../../locale.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
 import { fileLinkSlug, jobLinkSlug, personLinkSlug, routeHref } from "../../router.ts";
 import { text } from "../../strings.ts";
+import { compatibleFile } from "../../tools/context.ts";
 import { parentPath, readGroups } from "./read-pairs.ts";
 
 export type PersonRef = Pick<Person, "id" | "name"> | string;
@@ -143,6 +144,26 @@ export function buildName(build: string | null | undefined) {
 
 export function canMakeDna(file: GenomeFile) {
   return file.status === "ready" && !file.compressed_copy_id && !fileIssue(file) && acceptsDna(file.name);
+}
+
+export function canMakeDfasta(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !fileIssue(file) &&
+    !referenceIssue(file) &&
+    compatibleFile(file, "raw/to-fasta", "input")
+  );
+}
+
+export function canMakeYfull(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !fileIssue(file) &&
+    (file.tag === "BAM" || !referenceIssue(file)) &&
+    compatibleFile(file, "extract/y-mt-extract", "input")
+  );
 }
 
 export function buildReference(file: GenomeFile) {

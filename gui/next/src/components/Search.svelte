@@ -2,100 +2,14 @@
   import { Search, X } from "@lucide/svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { navigate } from "../router.ts";
-  import { catalog } from "../tools/catalog.ts";
-  import { compatibleFile } from "../tools/context.ts";
-  import { accessText } from "../routes/access/text.ts";
+  import { searchEntries } from "../search.ts";
   import { text } from "../strings.ts";
-  import { personHref, toolHrefFor } from "../routes/library/model.ts";
 
   let { people, unassigned, canAdd }: { people: Person[]; unassigned: GenomeFile[]; canAdd: boolean } = $props();
   let dialog: HTMLDialogElement;
   let query = $state("");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  const fileInfoOps = catalog.find(({ slug }) => slug === "file-info")?.ops ?? [];
-  const staticPages = $derived(
-    [
-      [text.library, "/next/"],
-      [text.jobs, "/next/jobs"],
-      [text.allTools, "/next/tools"],
-      [accessText.viewer.title, "/next/viewer"],
-      [text.referenceGenomes, "/next/references/genomes"],
-      [text.references, "/next/references/data"],
-      [text.programTools, "/next/tools/programs"],
-      [text.learn, "/next/learn"],
-      [accessText.phone.title, "/next/phone"],
-      [text.settings, "/next/settings"],
-      ...(canAdd ? [[text.add, "/next/add"]] : []),
-    ].map(([name, href]) => ({ key: href, name, href, detail: undefined as string | undefined }))
-  );
-
-  function matchesTerm(term: string, name: string, detail?: string, keywords?: string): boolean {
-    return `${name} ${detail ?? ""} ${keywords ?? ""}`.toLocaleLowerCase().includes(term);
-  }
-
-  function fileHref(file: GenomeFile, person?: Person): string {
-    const inspect = fileInfoOps.some((op) => compatibleFile(file, op, "input"));
-    return inspect ? toolHrefFor("file-info", { person, file }) : person ? personHref(person) : "/next/";
-  }
-
-  const results = $derived.by(() => {
-    const limit = 30;
-    const term = query.trim().toLocaleLowerCase();
-    const shown: { key: string; name: string; detail?: string; href: string }[] = [];
-    if (!term) {
-      for (const person of people) {
-        if (shown.length >= limit) return shown;
-        shown.push({
-          key: `person:${person.id}`,
-          name: person.name,
-          detail: person.relationship,
-          href: personHref(person),
-        });
-      }
-      for (const page of staticPages) {
-        if (shown.length >= limit) return shown;
-        shown.push(page);
-      }
-      return shown;
-    }
-    for (const person of people) {
-      if (shown.length >= limit) return shown;
-      if (matchesTerm(term, person.name, person.relationship)) {
-        shown.push({
-          key: `person:${person.id}`,
-          name: person.name,
-          detail: person.relationship,
-          href: personHref(person),
-        });
-      }
-    }
-    for (const page of staticPages) {
-      if (shown.length >= limit) return shown;
-      if (matchesTerm(term, page.name, page.detail)) shown.push(page);
-    }
-    for (const person of people) {
-      for (const file of person.files) {
-        if (shown.length >= limit) return shown;
-        if (matchesTerm(term, file.name, person.name)) {
-          shown.push({ key: `file:${file.id}`, name: file.name, detail: person.name, href: fileHref(file, person) });
-        }
-      }
-    }
-    for (const file of unassigned) {
-      if (shown.length >= limit) return shown;
-      const detail = text.unassigned;
-      if (matchesTerm(term, file.name, detail)) {
-        shown.push({ key: `file:${file.id}`, name: file.name, detail, href: fileHref(file) });
-      }
-    }
-    for (const { slug, label, group, keywords } of catalog) {
-      if (shown.length >= limit) return shown;
-      if (matchesTerm(term, label, group, keywords)) {
-        shown.push({ key: `tool:${slug}`, name: label, detail: group, href: `/next/tools/${slug}` });
-      }
-    }
-    return shown;
-  });
+  const results = $derived(searchEntries(query, people, unassigned, canAdd));
 
   function open() {
     if (dialog.open) return;

@@ -58,7 +58,12 @@ from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, missing_analysis_data
-from .reference_probe import local_reference, reference_incompatible
+from .preflight_yfull import yfull_diagnostics
+from .reference_probe import (
+    cram_source_reference,
+    local_reference,
+    reference_incompatible,
+)
 from .repair_hints import (
     bgzf_hint,
     fasta_index_hint,
@@ -86,7 +91,13 @@ _CALLERS = frozenset(
 )
 _INDEX_IF_REGION = _CALLERS | {"reads/sort", "bam/to-cram", "bam/to-bam", "vep/run"}
 _ALIGNMENT_INDEX = frozenset(
-    {"info/coverage-sample", "extract/custom", "vcf/clair3", "vcf/impute"}
+    {
+        "info/coverage-sample",
+        "extract/custom",
+        "extract/y-mt-extract",
+        "vcf/clair3",
+        "vcf/impute",
+    }
 )
 _VARIANT_INDEX = frozenset({"vcf/annotate", "vcf/merge", "vep/run"})
 _COORDINATE = _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray", "vep/run"}
@@ -470,6 +481,22 @@ def _check_one(
             prerequisites.add(
                 Asset(genome.code, genome.urls) if genome else Asset("Reference FASTA")
             )
+    if name == "extract/y-mt-extract" and alignment:
+        rows.extend(
+            yfull_diagnostics(
+                path,
+                field,
+                kind,
+                header,
+                lengths,
+                build,
+                params,
+                values,
+                guard,
+                prerequisites,
+                rows,
+            )
+        )
     missing = missing_analysis_data(params, build)
     if missing:
         prerequisites.update(missing)
@@ -712,14 +739,29 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
-    reference, reference_lengths, dictionary = local_reference(
-        specified,
-        path,
-        lengths,
-        sequences,
-        guard,
-        allow_subset=reference_subset,
-    )
+    uninspectable_index: Path | None = None
+    if name == "extract/y-mt-extract" and kind == "cram":
+        probe = cram_source_reference(
+            specified,
+            lengths,
+            sequences,
+            guard,
+        )
+        reference, reference_lengths, dictionary = (
+            probe.fasta,
+            probe.lengths,
+            probe.dictionary,
+        )
+        uninspectable_index = probe.uninspectable_index
+    else:
+        reference, reference_lengths, dictionary = local_reference(
+            specified,
+            path,
+            lengths,
+            sequences,
+            guard,
+            allow_subset=reference_subset,
+        )
     if reference is None:
         if (
             required
@@ -727,11 +769,15 @@ def _reference_diagnostics(
             or name in _CALLERS | {"bam/to-cram", "microarray"}
             or (alignment and name == "vep/run")
         ):
-            message = (
-                "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
-                if kind == "cram"
-                else "No matching local FASTA was confirmed."
-            )
+            if uninspectable_index is not None:
+                message = (
+                    f"Reference index {uninspectable_index.name} is too large or "
+                    "unreadable to inspect; no matching local FASTA was confirmed."
+                )
+            elif kind == "cram":
+                message = "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
+            else:
+                message = "No matching local FASTA was confirmed."
             root = (
                 specified
                 if specified and specified.is_dir()
@@ -753,7 +799,9 @@ def _reference_diagnostics(
                     message,
                     path=path,
                     repair=repair or repair_hint("ref/library-list", path),
-                    severity="error" if required else "warning",
+                    severity="error"
+                    if (required or uninspectable_index is not None)
+                    else "warning",
                 )
             )
         return rows

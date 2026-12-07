@@ -1,6 +1,8 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { desktopLocation } from "../desktop-location.ts";
+  import { lineageKindForOp } from "../../../app/shared/lineage-links.ts";
+  import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { tick } from "svelte";
@@ -315,7 +317,7 @@
         {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
           {#key id}<JobCoverage {id} {api} />{/key}
         {/if}
-        {#if job.status === "succeeded" && job.op === "lineage/y" && typeof job.result.metrics?.haplogroup === "string"}
+        {#if job.status === "succeeded" && lineageKindForOp(job.op) === "y" && typeof job.result.metrics?.haplogroup === "string"}
           {@const historic = historicYResultNotice(job, person, sourceFile)}
           <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-y-haplogroup")}>
             <h2>{message("next.ui.jobs.jobResult.saved-y-haplogroup")}</h2>
@@ -326,6 +328,13 @@
               metrics={job.result.metrics}
               mode="inline"
             />
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
+          </section>
+        {:else if job.status === "succeeded" && lineageKindForOp(job.op) === "mt" && typeof job.result.metrics?.haplogroup === "string" && job.result.metrics.haplogroup.trim()}
+          <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-mt-haplogroup")}>
+            <h2>{message("next.ui.jobs.jobResult.saved-mt-haplogroup")}</h2>
+            <p><strong class="lineage-mt"><bdi>{job.result.metrics.haplogroup}</bdi></strong></p>
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
           </section>
         {/if}
         {#if savedReader}<p>

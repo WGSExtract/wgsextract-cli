@@ -4,8 +4,7 @@ import { message } from "../locale.ts";
 import { ApiError, type Diagnostic } from "./api.ts";
 import { sourcePath } from "./context.ts";
 import { formText } from "./form-text.ts";
-import type { PickedSource, SourceRule } from "./multi-sources.ts";
-import type { RegionMode } from "./recipes.ts";
+import type { PickedSource } from "./multi-sources.ts";
 import { fieldType, groupedFields, pathField, type Draft, type InputSchema, type Params } from "./schema.ts";
 
 export interface OnlineOnlyTarget {
@@ -70,45 +69,6 @@ export function onlineOnlyInputs(options: {
     }
   }
   return result;
-}
-
-export function activeToolDrafts(options: {
-  drafts: Record<string, Draft>;
-  inactive: readonly string[];
-  hasMate: boolean;
-  paired: boolean;
-  modeOptions?: readonly { value: string }[];
-  modeValue?: string;
-  multi?: SourceRule;
-  multiSelected: readonly PickedSource[];
-  pedigreeRecords?: readonly string[];
-  regionChooser: boolean;
-  regionGene: boolean;
-  panelScopeName?: string;
-  regionMode: RegionMode;
-  regionValue?: Draft;
-}) {
-  const { drafts, inactive, hasMate, paired, modeOptions, modeValue, multi, multiSelected, pedigreeRecords } = options;
-  const values = Object.fromEntries(Object.entries(drafts).filter(([name]) => !inactive.includes(name)));
-  if (hasMate && !paired) delete values.r2;
-  for (const { value } of modeOptions ?? []) if (value !== modeValue) delete values[value];
-  if (multi) {
-    const paths = multiSelected.map(({ path }) => path);
-    if (multi.primary) values[multi.primary] = paths.shift() ?? "";
-    values[multi.field] = paths.join("\n");
-  }
-  if (pedigreeRecords) {
-    delete values.ped;
-    values.pedigree_records = pedigreeRecords.join("\n");
-  }
-  if (!options.regionChooser) return values;
-  delete values.region;
-  if (options.regionGene) delete values.gene;
-  if (options.panelScopeName) delete values[options.panelScopeName];
-  if (options.regionMode === "bed") values.bed = drafts.bed ?? "";
-  else if (options.regionMode === "gene") values.gene = drafts.gene ?? "";
-  else if (options.regionMode !== "whole") values.region = options.regionValue ?? "";
-  return values;
 }
 
 export function forceOffline(op: string, schema: InputSchema, params: Params) {

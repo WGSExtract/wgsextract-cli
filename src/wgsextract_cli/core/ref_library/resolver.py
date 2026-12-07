@@ -201,10 +201,11 @@ def resolve_metadata_reference(
     md5_sig: str | None = None,
     build: str | None = None,
     input_path: PathInput | None = None,
+    max_index_bytes: int | None = None,
 ) -> Path | None:
     """Resolve a reference FASTA with ``ReferenceLibrary``'s precedence using
-    metadata and local indexes only (never invoking tools or opening online-only
-    files)."""
+    metadata and local indexes only (never invoking tools, opening online-only
+    files or indexes larger than ``max_index_bytes``)."""
     root_expanded = expand_path(root_path) if root_path is not None else None
     input_expanded = expand_path(input_path) if input_path is not None else None
     library = library_roots(root_expanded)
@@ -214,7 +215,9 @@ def resolve_metadata_reference(
         return Path(library.fasta) if read_scope.may_follow(library.fasta) else None
     if md5_sig and md5_sig != _UNKNOWN_SIGNATURE:
         matched = find_fasta_by_signature(
-            reference_search_dirs(library.root, input_expanded), md5_sig
+            reference_search_dirs(library.root, input_expanded),
+            md5_sig,
+            max_index_bytes=max_index_bytes,
         )
         if matched:
             return Path(matched)

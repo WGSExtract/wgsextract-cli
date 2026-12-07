@@ -299,9 +299,13 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
 
 
 def read_fai_lengths(
-    fasta: PathInput, *, allow_online_only: bool = False
+    fasta: PathInput,
+    *,
+    allow_online_only: bool = False,
+    max_index_bytes: int | None = None,
 ) -> dict[str, int]:
-    """Contig lengths from the FASTA's .fai index; empty if it is missing or unreadable."""
+    """Contig lengths from the FASTA's .fai index; empty if it is missing,
+    unreadable or larger than ``max_index_bytes``."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
     permitted = allow_online_only or execution_context.current().allow_online_only
@@ -310,6 +314,8 @@ def read_fai_lengths(
     ):
         return lengths
     try:
+        if max_index_bytes is not None and index.stat().st_size > max_index_bytes:
+            return lengths
         with index.open(encoding="utf-8") as fai:
             for line in fai:
                 cols = line.split("\t")
@@ -419,18 +425,24 @@ def verify_sequence_signature(
     return signature
 
 
-def fasta_signature(fasta: PathInput) -> str | None:
-    lengths = read_fai_lengths(fasta)
+def fasta_signature(
+    fasta: PathInput, *, max_index_bytes: int | None = None
+) -> str | None:
+    lengths = read_fai_lengths(fasta, max_index_bytes=max_index_bytes)
     return sequence_signature(lengths) if lengths else None
 
 
 def find_fasta_by_signature(
-    directories: Iterable[PathInput], signature: str
+    directories: Iterable[PathInput],
+    signature: str,
+    *,
+    max_index_bytes: int | None = None,
 ) -> str | None:
-    """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM signature."""
+    """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM
+    signature, skipping indexes larger than ``max_index_bytes``."""
     for directory in directories:
         for candidate in reference_fasta_candidates(directory):
-            if fasta_signature(candidate) == signature:
+            if fasta_signature(candidate, max_index_bytes=max_index_bytes) == signature:
                 return candidate
     return None
 

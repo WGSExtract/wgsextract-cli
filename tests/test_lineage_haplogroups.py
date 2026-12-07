@@ -405,6 +405,7 @@ def test_y_haplogroup_from_vcf_uses_native_markers_only_on_chry(
         in output
     )
     assert ("https://www.yfull.com/tree/M-leaf/" in output) is tree_links
+    assert ("https://hras.yseq.net/?dna_type=y&hg=M-leaf" in output) is tree_links
     assert (
         "https://discover.familytreedna.com/y-dna/M-leaf/tree" in output
     ) is tree_links
@@ -465,6 +466,7 @@ def test_mitochondrial_tree_links_are_opt_in(tmp_path, capsys):
     _print_haplogrep_result(str(output), None, tree_links=True)
     text = capsys.readouterr().out
     assert "https://www.yfull.com/mtree/H1c/" in text
+    assert "https://hras.yseq.net/?dna_type=mt&hg=H1c" in text
     assert "https://discover.familytreedna.com/mtdna/H1c/tree" in text
 
 

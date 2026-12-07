@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { GenomeFile, Library } from "../src/library.ts";
-import { activeToolDrafts, onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
+import { activeToolDrafts } from "../src/tools/form-validation.ts";
+import { onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
 import type { InputSchema } from "../src/tools/schema.ts";
 
 const file = (name: string, extra: Partial<GenomeFile> = {}): GenomeFile => ({
@@ -42,8 +43,12 @@ test("#2223: onlineOnlyInputs detects online-only R2 mate when paired and ignore
     hasMate: true,
     paired: true,
     multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
     regionChooser: false,
     regionGene: false,
+    hasPanelScope: false,
     regionMode: "whole",
   });
   assert.deepEqual(onlineOnlyInputs({ schema: alignSchema, values: pairedValues, library, multi: [] }), [
@@ -56,8 +61,12 @@ test("#2223: onlineOnlyInputs detects online-only R2 mate when paired and ignore
     hasMate: true,
     paired: false,
     multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
     regionChooser: false,
     regionGene: false,
+    hasPanelScope: false,
     regionMode: "whole",
   });
   assert.deepEqual(onlineOnlyInputs({ schema: alignSchema, values: singleValues, library, multi: [] }), []);
