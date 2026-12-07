@@ -1321,3 +1321,95 @@ test(
     assert.deepEqual(attempts, [attempts[0], attempts[0]]);
   }
 );
+
+test(
+  "#2238: overlapping microarray inventory refresh blocks ToolForm replay when a slow read reports AADR 2M missing",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let holdSlowRead = false;
+    let slowReadStartedResolve;
+    const slowReadStarted = new Promise((resolve) => {
+      slowReadStartedResolve = resolve;
+    });
+    let releaseSlowRead;
+    let referencesCount = 0;
+    const jobList = [];
+    const attempts = [];
+    await page.route("**/api/next/references", async (route) => {
+      referencesCount += 1;
+      if (holdSlowRead) {
+        holdSlowRead = false;
+        slowReadStartedResolve();
+        await new Promise((resolve) => {
+          releaseSlowRead = resolve;
+        });
+      }
+      return route.fulfill({ json: microarrayReferencesFixture(aadrState) });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } })
+    );
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip
+      .getByRole("button", { name: "Make microarray files", exact: true })
+      .and(page.locator(":enabled"))
+      .click();
+    const resend = strip.getByRole("button", { name: "Resend with the same job ID", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Start a slow background inventory read that will report AADR 2M missing, then click Replay before it settles.
+    holdSlowRead = true;
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-delete-overlap-2238",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await slowReadStarted;
+    const countAtClick = referencesCount;
+    await resend.click();
+    assert.equal(attempts.length, 1);
+
+    // Releasing the slow read must block replay rather than launching against cached AADR availability.
+    releaseSlowRead();
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+    assert.ok(referencesCount >= countAtClick + 1);
+  }
+);

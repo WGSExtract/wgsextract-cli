@@ -56,7 +56,7 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
   let error = $state("");
   let jobId = $state<string>();
   let stopWatch: (() => void) | undefined;
-  let loading = false;
+  let activeRefresh: Promise<void> | undefined;
   let reloadQueued = false;
   let notifyQueued = false;
   let initialized = false;
@@ -75,45 +75,58 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
   const downloadsAvailable = $derived(inventory?.downloadsAvailable === true);
   const resourceRevision = $derived(store ? referenceResourceRevision(store.snapshot) : "");
 
-  async function refresh(notify = false) {
-    if (loading) {
+  function refresh(notify = false): Promise<void> {
+    if (controller.signal.aborted) return Promise.resolve();
+    if (activeRefresh) {
       reloadQueued = true;
       notifyQueued = notifyQueued || notify;
-      return;
+      return activeRefresh;
     }
-    loading = true;
-    let updated = false;
-    let stateChanged = false;
-    const previousSignature = resourceStateSignature(inventory);
-    try {
-      const result = await readReferences(controller.signal);
-      if (!controller.signal.aborted) {
-        inventory = result;
-        updated = true;
-        const nextSignature = resourceStateSignature(result);
-        stateChanged = previousSignature !== undefined && nextSignature !== previousSignature;
-        if (result.status.managedResources?.shared?.aadr === "installed") {
-          stopWatch?.();
-          stopWatch = undefined;
-          status = "";
-          error = "";
-          jobId = undefined;
+    let active = true;
+    const run = (async () => {
+      let currentNotify = notify;
+      let pendingNotify = false;
+      let anyUpdated = false;
+      try {
+        while (!controller.signal.aborted) {
+          let stateChanged = false;
+          const previousSignature = resourceStateSignature(inventory);
+          try {
+            const result = await readReferences(controller.signal);
+            if (!controller.signal.aborted) {
+              inventory = result;
+              anyUpdated = true;
+              const nextSignature = resourceStateSignature(result);
+              stateChanged = previousSignature !== undefined && nextSignature !== previousSignature;
+              if (result.status.managedResources?.shared?.aadr === "installed") {
+                stopWatch?.();
+                stopWatch = undefined;
+                status = "";
+                error = "";
+                jobId = undefined;
+              }
+            }
+          } catch {
+            // Standalone previews without /api/next/references keep safe offline defaults.
+          }
+          pendingNotify = pendingNotify || currentNotify || stateChanged;
+          if (!reloadQueued || controller.signal.aborted) break;
+          currentNotify = notifyQueued;
+          reloadQueued = false;
+          notifyQueued = false;
         }
-      }
-    } catch {
-      // Standalone previews without /api/next/references keep safe offline defaults.
-    } finally {
-      loading = false;
-      const shouldNotify = notify || stateChanged;
-      if (reloadQueued && !controller.signal.aborted) {
-        const nextNotify = shouldNotify || notifyQueued;
+      } finally {
+        active = false;
+        activeRefresh = undefined;
         reloadQueued = false;
         notifyQueued = false;
-        void refresh(nextNotify);
-      } else if (shouldNotify && updated && !controller.signal.aborted) {
+      }
+      if (pendingNotify && anyUpdated && !controller.signal.aborted) {
         onResourceUpdate?.();
       }
-    }
+    })();
+    if (active) activeRefresh = run;
+    return run;
   }
 
   $effect(() => {

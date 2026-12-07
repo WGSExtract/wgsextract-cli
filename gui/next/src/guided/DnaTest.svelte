@@ -236,10 +236,10 @@
     resending = true;
     try {
       await resources.refresh();
-      if (submissions.get(source) !== attempt || available !== "ready") return;
+      if (input.trim() !== source || submissions.get(source) !== attempt || available !== "ready") return;
       if (microarrayResourceError(attempt.params.formats, { aadr2mInstalled: resources.aadr2mInstalled })) return;
       if (!(await preflight.verify())) return;
-      if (submissions.get(source) !== attempt || available !== "ready") return;
+      if (input.trim() !== source || submissions.get(source) !== attempt || available !== "ready") return;
     } finally {
       resending = false;
     }

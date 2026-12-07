@@ -915,3 +915,189 @@ test(
     assert.deepEqual(attempts, [attempts[0], attempts[0]]);
   }
 );
+
+test(
+  "#2238: switching source during Resend export refresh aborts resending the previous source and keeps its saved attempt",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let holdNextRefresh = false;
+    let refreshStartedResolve;
+    const refreshStarted = new Promise((resolve) => {
+      refreshStartedResolve = resolve;
+    });
+    let releaseRefresh;
+    let sourceAReady = true;
+    const attempts = [];
+    const estimates = [];
+
+    await page.route("**/api/next/references", async (route) => {
+      if (holdNextRefresh) {
+        holdNextRefresh = false;
+        refreshStartedResolve();
+        await new Promise((resolve) => {
+          releaseRefresh = resolve;
+        });
+      }
+      return route.fulfill({ json: microarrayReferenceInventory("installed") });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops/microarray", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      const input = body?.params?.input;
+      const ready = input === "/data/source-a.vcf.gz" ? sourceAReady : true;
+      estimates.push({ input, ready });
+      return route.fulfill({
+        json: {
+          ready,
+          diagnostics: ready ? [] : [{ severity: "error", message: "Source A is missing" }],
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/dna-test`);
+    const sourceInput = page.getByRole("textbox", { name: "Made from" });
+    await sourceInput.fill("/data/source-a.vcf.gz");
+    const makeFiles = page.getByRole("button", { name: "Make the files" });
+    await makeFiles.and(page.locator(":enabled")).click();
+    const findJob = page.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    await findJob.click();
+    const resend = page.getByRole("button", { name: "Resend export" });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Make source A unready while source B stays ready, then hold the refresh started by Resend export.
+    sourceAReady = false;
+    holdNextRefresh = true;
+    const refreshDone = page.waitForResponse("**/api/next/references");
+    await resend.click();
+    await refreshStarted;
+    assert.equal(await resend.isDisabled(), true);
+
+    // Switch to valid source B before resources.refresh() resolves.
+    await sourceInput.fill("/data/source-b.vcf.gz");
+    releaseRefresh();
+    await refreshDone;
+    await makeFiles.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Switching back to source A still has its saved resend attempt and checks A's own readiness.
+    await sourceInput.fill("/data/source-a.vcf.gz");
+    await resend.waitFor();
+    await page.getByText("Source A is missing").waitFor();
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+    assert.equal(
+      estimates.some((entry) => entry.input === "/data/source-a.vcf.gz" && entry.ready === false),
+      true
+    );
+  }
+);
+
+test(
+  "#2238: overlapping microarray inventory refresh blocks Resend export until in-flight and queued reads finish",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let holdSlowRead = false;
+    let slowReadStartedResolve;
+    const slowReadStarted = new Promise((resolve) => {
+      slowReadStartedResolve = resolve;
+    });
+    let releaseSlowRead;
+    let referencesCount = 0;
+    const jobList = [];
+    const attempts = [];
+
+    await page.route("**/api/next/references", async (route) => {
+      referencesCount += 1;
+      if (holdSlowRead) {
+        holdSlowRead = false;
+        const staleState = aadrState;
+        slowReadStartedResolve();
+        await new Promise((resolve) => {
+          releaseSlowRead = resolve;
+        });
+        return route.fulfill({ json: microarrayReferenceInventory(staleState) });
+      }
+      return route.fulfill({ json: microarrayReferenceInventory(aadrState) });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops/microarray", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+
+    await page.goto(`${url}/next/dna-test`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-overlap.vcf.gz");
+    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+
+    await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).click();
+    const findJob = page.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    await findJob.click();
+    const resend = page.getByRole("button", { name: "Resend export" });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Start a slow background read that will return stale "installed", then remove AADR 2M before clicking Resend.
+    holdSlowRead = true;
+    jobList.push({
+      id: "aadr-bg-refresh-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await slowReadStarted;
+    aadrState = "missing";
+    const countAtClick = referencesCount;
+    await resend.click();
+    assert.equal(attempts.length, 1);
+
+    // Releasing the slow stale read must still await the queued read that reports AADR 2M missing.
+    releaseSlowRead();
+    const formatsError = page.locator("#dna-test-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+    assert.ok(referencesCount >= countAtClick + 1);
+  }
+);
