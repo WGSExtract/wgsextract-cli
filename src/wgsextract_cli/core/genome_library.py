@@ -346,9 +346,21 @@ def write_genome_config(
         # file. Each try takes the lock afresh, so none is held while waiting.
         retry_windows_file_in_use(publish)
     except BaseException:
-        with contextlib.suppress(OSError):
-            temp.unlink()
+        _discard_staged_config(temp)
         raise
+
+
+def _discard_staged_config(temp: Path) -> None:
+    """Delete a staged copy that wasn't published. It has the catalog's mode,
+    and Windows refuses to delete a read-only file, so that is cleared first."""
+    try:
+        temp.unlink(missing_ok=True)
+    except PermissionError:
+        with contextlib.suppress(OSError):
+            os.chmod(temp, stat.S_IREAD | stat.S_IWRITE)
+            temp.unlink()
+    except OSError:
+        pass
 
 
 def _set_alignment_input(

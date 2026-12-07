@@ -250,3 +250,32 @@ def test_2275_genome_discovery_keeps_a_catalog_saved_while_it_scanned(
     assert "another run changed it meanwhile" in caplog.text
     saved = load_entry(folder, "Jane").find(lab_vcf)
     assert saved is not None and saved.origin == "lab"
+
+
+def test_2275_a_read_only_catalog_that_cant_be_replaced_leaves_no_staged_copy(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jane = create_entry("Jane", "genome", library)
+    before = jane.config_path.read_bytes()
+    jane.config_path.chmod(stat.S_IREAD)
+    real_unlink = Path.unlink
+
+    def refused_replace(source: Any, target: Any) -> None:
+        raise PermissionError(13, "Access is denied", str(target))
+
+    def windows_unlink(self: Path, missing_ok: bool = False) -> None:
+        # Windows won't delete a read-only file.
+        if self.exists() and not self.stat().st_mode & stat.S_IWRITE:
+            raise PermissionError(13, "Access is denied", str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(genome_library.os, "replace", refused_replace)
+    monkeypatch.setattr(Path, "unlink", windows_unlink)
+    jane.note = "unsaved"
+    try:
+        with pytest.raises(PermissionError):
+            jane.save()
+        assert [p.name for p in jane.folder.iterdir()] == [GENOME_CONFIG_NAME]
+        assert jane.config_path.read_bytes() == before
+    finally:
+        jane.config_path.chmod(stat.S_IREAD | stat.S_IWRITE)
