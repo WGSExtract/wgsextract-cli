@@ -210,7 +210,7 @@ def own_identity(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[str
             patch.setattr(sys, "platform", "darwin")
         else:
             missing = str(tmp_path / "machine-id")
-            patch.setattr(file_lock, "_MACHINE_ID_FILES", (missing,))
+            patch.setattr(file_lock, "MACHINE_ID_FILES", (missing,))
         yield request.param
     file_lock._process_identity.cache_clear()
 

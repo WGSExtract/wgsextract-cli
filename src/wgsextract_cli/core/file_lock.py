@@ -127,11 +127,11 @@ def exclusive_lock(
 
 
 # Where Linux keeps the ID it gives this installation; containers may lack both.
-_MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
+MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
 
 
 def _machine_id() -> str | None:
-    for source in _MACHINE_ID_FILES:
+    for source in MACHINE_ID_FILES:
         try:
             text = Path(source).read_text(encoding="utf-8", errors="replace")
         except OSError:
