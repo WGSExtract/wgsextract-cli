@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -2133,11 +2133,54 @@ test("#2273: a store that reloads its file keeps pending revocations out until a
     assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
 });
 
+let activeStoreFileIoPatch;
+
 /** Fails or holds renames onto one store file and holds one read of it, so a test can order a load against a write. */
 function controlStoreFileIo(t, file) {
-    const require = createRequire(import.meta.url);
-    const fsPromises = require("node:fs/promises");
-    const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+    if (!activeStoreFileIoPatch) {
+        const require = createRequire(import.meta.url);
+        const fsPromises = require("node:fs/promises");
+        const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+        const active = [];
+        fsPromises.rename = async (from, to) => {
+            const target = String(to);
+            for (const entry of [...active].reverse()) {
+                if (entry.file !== target || !active.includes(entry)) continue;
+                if (entry.control.failRenames) {
+                    throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+                }
+                const hold = entry.takeRenameHold();
+                if (hold) {
+                    hold.didReach = true;
+                    hold.reached.resolve();
+                    await hold.released.promise;
+                }
+            }
+            return originalRename(from, to);
+        };
+        fsPromises.readFile = async (target, options) => {
+            const targetPath = String(target);
+            const hold = [...active].reverse()
+                .find((entry) => entry.file === targetPath && entry.hasReadHold())
+                ?.takeReadHold();
+            if (!hold) return originalReadFile(target, options);
+            // Take the contents when the read starts, as a read that opened the file before a rename would.
+            hold.contents = readFileSync(target, options);
+            hold.reached.resolve();
+            await hold.released.promise;
+            return hold.contents;
+        };
+        syncBuiltinESMExports();
+        activeStoreFileIoPatch = {
+            active,
+            restore() {
+                fsPromises.rename = originalRename;
+                fsPromises.readFile = originalReadFile;
+                syncBuiltinESMExports();
+            },
+        };
+    }
+    const patch = activeStoreFileIoPatch;
     let renameHold;
     let readHold;
     const control = {
@@ -2161,37 +2204,55 @@ function controlStoreFileIo(t, file) {
             };
         },
     };
-    fsPromises.rename = async (from, to) => {
-        if (String(to) === file) {
-            if (control.failRenames) throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+    const entry = {
+        file,
+        control,
+        takeRenameHold() {
             const hold = renameHold;
             renameHold = undefined;
-            if (hold) {
-                hold.didReach = true;
-                hold.reached.resolve();
-                await hold.released.promise;
-            }
-        }
-        return originalRename(from, to);
+            return hold;
+        },
+        hasReadHold: () => Boolean(readHold),
+        takeReadHold() {
+            const hold = readHold;
+            readHold = undefined;
+            return hold;
+        },
     };
-    fsPromises.readFile = async (target, options) => {
-        const hold = String(target) === file ? readHold : undefined;
-        if (!hold) return originalReadFile(target, options);
-        readHold = undefined;
-        // Take the contents when the read starts, as a read that opened the file before a rename would.
-        hold.contents = readFileSync(target, options);
-        hold.reached.resolve();
-        await hold.released.promise;
-        return hold.contents;
-    };
-    syncBuiltinESMExports();
+    patch.active.push(entry);
     t.after(() => {
-        fsPromises.rename = originalRename;
-        fsPromises.readFile = originalReadFile;
-        syncBuiltinESMExports();
+        const index = patch.active.indexOf(entry);
+        if (index !== -1) patch.active.splice(index, 1);
+        if (patch.active.length === 0 && activeStoreFileIoPatch === patch) {
+            activeStoreFileIoPatch = undefined;
+            patch.restore();
+        }
     });
     return control;
 }
+
+test("nested controlStoreFileIo controls restore original fs.promises.readFile and rename", async (t) => {
+    const require = createRequire(import.meta.url);
+    const fsPromises = require("node:fs/promises");
+    const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+
+    await t.test("two controls in the same test and a nested subtest", async (subtest) => {
+        controlStoreFileIo(subtest, "/tmp/first-store.json");
+        controlStoreFileIo(subtest, "/tmp/second-store.json");
+        assert.notEqual(fsPromises.readFile, originalReadFile);
+        assert.notEqual(fsPromises.rename, originalRename);
+        await subtest.test("inner control cleans up without restoring outer patch", (nested) => {
+            controlStoreFileIo(nested, "/tmp/third-store.json");
+        });
+        assert.notEqual(fsPromises.readFile, originalReadFile);
+        assert.notEqual(fsPromises.rename, originalRename);
+    });
+
+    assert.equal(fsPromises.readFile, originalReadFile);
+    assert.equal(fsPromises.rename, originalRename);
+    assert.equal(readFile, originalReadFile);
+    assert.equal(rename, originalRename);
+});
 
 test("#2334: a store reload that overlaps a revocation retry to the same file can't reinstate the revoked session", async (t) => {
     const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-overlapping-load-"));
