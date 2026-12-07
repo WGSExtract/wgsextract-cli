@@ -26,7 +26,7 @@ const personRoute = `/next/people/alice-sample-${slugFor(personId)}`;
 
 async function startMetadataFixture(
   t,
-  { destructiveAllowed = true, extraFiles = [], cramPrimary = true, bamOverrides = {} } = {}
+  { destructiveAllowed = true, extraFiles = [], cramPrimary = true, bamOverrides = {}, catalogUnreadable = false } = {}
 ) {
   const token = randomBytes(16).toString("hex");
   const password = randomBytes(32).toString("hex");
@@ -40,6 +40,7 @@ async function startMetadataFixture(
       note: "Initial note",
       relationship: "Self",
       first_tested: "2020",
+      ...(catalogUnreadable ? { catalog_unreadable: true } : {}),
       files: [
         {
           id: cramId,
@@ -361,7 +362,10 @@ test(
   "#2199: person removal disables output deletion when server destructive gate is off and LAN preview blocks new routes",
   { timeout: 60_000 },
   async (t) => {
-    const { discovery, review, password } = await startMetadataFixture(t, { destructiveAllowed: false });
+    const { discovery, review, password } = await startMetadataFixture(t, {
+      destructiveAllowed: false,
+      catalogUnreadable: true,
+    });
     // Read-only LAN preview must block all new library metadata routes.
     const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
     const lanUrl = await startPreview(
@@ -383,6 +387,8 @@ test(
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.goto(`${url}${personRoute}`);
+    // A person whose shared genome-config.toml can't be read carries a warning.
+    await page.getByText("This person’s genome-config.toml can’t be read.", { exact: false }).waitFor();
     await page.getByRole("button", { name: "Rename, notes, remove" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Remove from library…" }).click();
