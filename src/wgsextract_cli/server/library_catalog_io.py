@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import stat
 import sys
@@ -361,8 +362,12 @@ def save_catalog(prepared: PreparedCatalogSave) -> None:
             config_path = prepared.root.joinpath(
                 *prepared.folder_parts, GENOME_CONFIG_NAME
             )
+            committed = False
 
             def publish() -> None:
+                nonlocal committed
+                if committed:
+                    return
                 # The lock the CLI takes too: no other save of this catalog
                 # can pass its stamp check before this one replaces it. It is
                 # made in the folder opened above, never at a path that may
@@ -373,13 +378,22 @@ def save_catalog(prepared: PreparedCatalogSave) -> None:
                     )
                     _check_expected_stamp(current, expected)
                     _replace_into_config(parent, tmp_name)
+                    committed = True
 
             try:
                 retry_windows_file_in_use(publish)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    _unlink_in_parent(parent, tmp_name)
-                raise
+            except BaseException as error:
+                if not committed:
+                    with contextlib.suppress(OSError):
+                        _unlink_in_parent(parent, tmp_name)
+                    raise
+                if not isinstance(error, Exception):
+                    raise
+                # Saved: only removing the lock failed, which the next save
+                # reclaims. Reporting a failure would undo what depends on it.
+                logging.warning(
+                    f"Saved {config_path}, but couldn't remove its lock: {error}"
+                )
         except OSError as error:
             raise RequestError(
                 500,
