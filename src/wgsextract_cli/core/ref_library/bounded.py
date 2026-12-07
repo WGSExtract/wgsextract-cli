@@ -165,7 +165,10 @@ def resolve_bounded_cram_source(
     if expanded is not None and not read_scope.may_follow(expanded):
         return unconfirmed
     if expanded is not None and expanded.is_file():
-        return ProbedReference(expanded, *local_metadata(expanded))
+        ref_lengths, dictionary, uninspectable = local_metadata(expanded)
+        if uninspectable is not None:
+            return unconfirmed._replace(unconfirmed=uninspectable)
+        return ProbedReference(expanded, ref_lengths, dictionary)
     lengths = sequence_lengths(header)
     if not lengths:
         return unconfirmed

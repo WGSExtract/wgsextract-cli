@@ -37,7 +37,11 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.server.job_paths import prepare_submission
 from wgsextract_cli.server.operations import PathGuard, RequestError, operations
-from wgsextract_cli.server.reference_probe import local_reference, unconfirmed_message
+from wgsextract_cli.server.reference_probe import (
+    cram_source_reference,
+    local_reference,
+    unconfirmed_message,
+)
 
 
 def test_2291_an_unstattable_dict_counts_as_missing_in_execution(
@@ -191,6 +195,13 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
             operation="vcf/call",
         )
         assert reference == (None, {}, [], dict_path)
+    # Nor for an explicit CRAM --ref: preflight_yfull checks only a null FASTA.
+    assert cram_source_reference(fasta, header, PathGuard([tmp_path])) == (
+        None,
+        {},
+        [],
+        dict_path,
+    )
 
 
 @needs_tools("bcftools")
