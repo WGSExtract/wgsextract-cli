@@ -13,8 +13,8 @@ const MAX_KEY_CACHE = 2048;
 
 const keyCache = new Map<string, string>();
 
-function computeKey(id: string): string {
-  return BigInt(`0x${sha256Hex(id)}`)
+function computeKey(id: string, hash: (value: string) => string = sha256Hex): string {
+  return BigInt(`0x${hash(id)}`)
     .toString(36)
     .padStart(FULL_KEY_WIDTH, "0");
 }
@@ -40,11 +40,15 @@ export function idKey(id: string): string {
 }
 
 /** Precomputes an id -> full base36 key map, reusing prior entries without thrashing the bounded fallback cache. */
-export function buildKeyMap(ids: Iterable<string>, previous?: ReadonlyMap<string, string>): Map<string, string> {
+export function buildKeyMap(
+  ids: Iterable<string>,
+  previous?: ReadonlyMap<string, string>,
+  hash?: (value: string) => string
+): Map<string, string> {
   const keys = new Map<string, string>();
   for (const id of ids) {
     if (keys.has(id)) continue;
-    keys.set(id, previous?.get(id) ?? keyCache.get(id) ?? computeKey(id));
+    keys.set(id, previous?.get(id) ?? keyCache.get(id) ?? computeKey(id, hash));
   }
   return keys;
 }
@@ -171,6 +175,24 @@ export function resolveBySlug<T extends { id: string; name?: string }>(
   if (matches.length === 1) return { status: "matched", item: matches[0] };
   if (matches.length > 1) return { status: "ambiguous" };
   return { status: "not_found" };
+}
+
+/** Resolves multiple segments against one item list, reusing a precomputed key map or building one once for the snapshot. */
+export function resolveManyBySlug<T extends { id: string; name?: string }>(
+  items: readonly T[],
+  segments: readonly string[],
+  keys?: ReadonlyMap<string, string>,
+  hash?: (value: string) => string
+): { item: string; lookup: SlugResolution<T> }[] {
+  const resolvedKeys =
+    keys && items.every((entry) => keys.has(entry.id))
+      ? keys
+      : buildKeyMap(
+          items.map((entry) => entry.id),
+          keys,
+          hash
+        );
+  return segments.map((item) => ({ item, lookup: resolveBySlug(items, item, resolvedKeys) }));
 }
 
 /** Returns the uniquely matched item for a path segment, or undefined when missing or ambiguous. */

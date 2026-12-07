@@ -6,11 +6,14 @@ import { toolHrefFor } from "../src/routes/library/model.ts";
 import { dependencyTarget } from "../src/settings/dependency-route.ts";
 import { sha256Hex } from "../src/sha256.ts";
 import {
+  buildKeyMap,
+  buildSuffixMap,
   clearJobIdCache,
   entitySlug,
   extractSuffix,
   fileSlug,
   findBySlug,
+  formatEntitySlug,
   idKey,
   idSuffix,
   isShortJobSlug,
@@ -20,6 +23,7 @@ import {
   resolveJob,
   resolveJobId,
   resolveJobRoute,
+  resolveManyBySlug,
   shortJobId,
   slugifyName,
 } from "../src/slugs.ts";
@@ -30,6 +34,7 @@ import {
   jobLinkSlug,
   parseRoute,
   personLinkSlug,
+  routeFileKeys,
   routeFromLocation,
   routeHref,
   setUseNamesInLinks,
@@ -603,4 +608,64 @@ test("#2190: syncRouteEntities precomputes unique suffixes beyond the 2048 fallb
   assert.equal(seen.size, people.length);
   assert.equal(fileLinkSlug(people[0].files[0]), idSuffix(people[0].files[0].id));
   assert.equal(fileLinkSlug(people[2199].files[0]), idSuffix(people[2199].files[0].id));
+});
+
+test("#2279: multi-source lookups reuse one precomputed file-key map instead of rehashing per source", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  // Exceed the 2,048-entry fallback keyCache so per-source scanning would thrash without a shared map.
+  const files = Array.from({ length: 2200 }, (_, i) => ({
+    id: `tool-source-file-${i}`,
+    name: `sample-${i}.vcf.gz`,
+  }));
+  const expectedKeys = buildKeyMap(files.map((entry) => entry.id));
+  const expectedSuffixes = buildSuffixMap(expectedKeys);
+  const targets = [files[0], files[733], files[1500], files[2199]];
+  const sourceSlugs = targets.map((entry) => formatEntitySlug(expectedSuffixes.get(entry.id) ?? "", entry.name, true));
+
+  let hashCalls = 0;
+  const countingHash = (value: string) => {
+    hashCalls += 1;
+    return sha256Hex(value);
+  };
+
+  // Without a prior routing map, resolving N=4 sources hashes each file once, not N times.
+  const coldResults = resolveManyBySlug(files, sourceSlugs, undefined, countingHash);
+  assert.equal(hashCalls, files.length);
+  assert.deepEqual(
+    coldResults.map(({ lookup }) => (lookup.status === "matched" ? lookup.item.id : undefined)),
+    targets.map((entry) => entry.id)
+  );
+
+  // With the shared routing map synced, multi-source resolution performs zero extra hashes.
+  syncRouteEntities([{ id: "large-owner", name: "Large Owner", files }], []);
+  hashCalls = 0;
+  const syncedResults = resolveManyBySlug(files, sourceSlugs, routeFileKeys(), countingHash);
+  assert.equal(hashCalls, 0);
+  assert.deepEqual(
+    syncedResults.map(({ lookup }) => (lookup.status === "matched" ? lookup.item.id : undefined)),
+    targets.map((entry) => entry.id)
+  );
+
+  // Adding one unsynced file reuses the routing map for existing files and hashes only the new file.
+  const added = { id: "tool-source-file-added", name: "added.vcf.gz" };
+  const addedSlug = formatEntitySlug(
+    buildSuffixMap(buildKeyMap([...files.map((entry) => entry.id), added.id], expectedKeys)).get(added.id) ?? "",
+    added.name,
+    true
+  );
+  hashCalls = 0;
+  const partialResults = resolveManyBySlug(
+    [...files, added],
+    [...sourceSlugs, addedSlug],
+    routeFileKeys(),
+    countingHash
+  );
+  assert.equal(hashCalls, 1);
+  assert.deepEqual(
+    partialResults.map(({ lookup }) => (lookup.status === "matched" ? lookup.item.id : undefined)),
+    [...targets.map((entry) => entry.id), added.id]
+  );
 });
