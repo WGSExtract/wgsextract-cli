@@ -1097,7 +1097,7 @@ def test_2223_preflight_y_lineage_skips_online_only_vcf_with_local_workspace(
     try:
         result = estimate(
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "params": {"input": str(vcf), "outdir": str(tmp_path / "out")},
             },
             guard,

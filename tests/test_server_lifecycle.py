@@ -190,7 +190,7 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
     existing.write_text("original data", encoding="utf-8")
     interrupted = Job(
         id="interrupted-sort",
-        op="bam/sort",
+        op="reads/sort",
         kind="job",
         params={
             "input": str(bam),
@@ -297,13 +297,13 @@ def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
         "native_aligners": "off",
     }
     with _serve(tmp_path, [work, data]) as client:
-        status, first = client.request("POST", "/ops/realign?wait=30", params)
+        status, first = client.request("POST", "/ops/reads/realign?wait=30", params)
         assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
     alignment = next(work.glob("*_aligned.bam"))
     modified = alignment.stat().st_mtime_ns
     interrupted = Job(
         id="interrupted-realign",
-        op="realign",
+        op="reads/realign",
         kind="job",
         params={**params, "restart": True, "force_steps": ["align"]},
         status="running",
@@ -467,7 +467,7 @@ def test_serve_command_publishes_its_address_and_cleans_up(
             assert fasta.is_file()
         status, result = client.request(
             "POST",
-            "/ops/bam/unindex",
+            "/ops/reads/unindex",
             {"input": str(work / "sample.bam")},
             token=info["token"],
         )
@@ -841,7 +841,7 @@ def test_2195_destructive_job_reruns_require_fresh_confirmation(tmp_path: Path) 
 
     with _serve(tmp_path, [work], allow_destructive=True) as client:
         status, unindex = client.request(
-            "POST", "/ops/bam/unindex?wait=20", {"input": str(bam)}
+            "POST", "/ops/reads/unindex?wait=20", {"input": str(bam)}
         )
         assert status == 200 and unindex["status"] == "succeeded", unindex
         assert unindex["destructive"] is True
@@ -941,7 +941,7 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
         status, est = client.request(
             "POST",
             "/estimate",
-            {"op": "bam/unindex", "params": {"input": str(cram_as_bam)}},
+            {"op": "reads/unindex", "params": {"input": str(cram_as_bam)}},
         )
         assert status == 200 and est["ready"] is True
         assert est["removal_targets"] == [
@@ -954,7 +954,7 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
         status, aln_est = client.request(
             "POST",
             "/estimate",
-            {"op": "bam/unindex", "params": {"input": str(cram_as_aln)}},
+            {"op": "reads/unindex", "params": {"input": str(cram_as_aln)}},
         )
         assert status == 200 and aln_est["ready"] is True
         assert aln_est["removal_targets"] == [
@@ -963,9 +963,9 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
             "renamed.aln.bai",
             "renamed.aln.csi",
         ]
-        # Executing bam/unindex removes the disclosed CRAM short index and leaves renamed.bai.
+        # Executing reads/unindex removes the disclosed CRAM short index and leaves renamed.bai.
         status, done = client.request(
-            "POST", "/ops/bam/unindex?wait=20", {"input": str(cram_as_aln)}
+            "POST", "/ops/reads/unindex?wait=20", {"input": str(cram_as_aln)}
         )
         assert status == 200 and done["status"] == "succeeded", done
         assert not short_crai.exists()
@@ -974,7 +974,7 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
         status, bam_est = client.request(
             "POST",
             "/estimate",
-            {"op": "bam/unindex", "params": {"input": str(bam_as_cram)}},
+            {"op": "reads/unindex", "params": {"input": str(bam_as_cram)}},
         )
         assert status == 200 and bam_est["ready"] is True
         assert bam_est["removal_targets"] == [

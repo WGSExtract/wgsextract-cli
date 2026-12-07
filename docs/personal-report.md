@@ -49,7 +49,7 @@ no other alignment (a VCF from a lab, say) are included too. A per-file
 override does not make an ordinary folder single-sample. Without `--input`, a
 plain folder holding results of several samples is an error (exit 2) naming
 their input paths; choose one with `--input`. Matching filenames in different
-folders do not identify the same sample, and `qc relate` comparisons do not
+folders do not identify the same sample, and `ancestry relate` comparisons do not
 link samples for reporting.
 
 Use `--sample` to identify the person in a joint VCF. BAM or CRAM results
@@ -70,24 +70,24 @@ sample name.
 | Section | Source runs | Findings |
 | --- | --- | --- |
 | Sample overview | workspace facts (sex, platform, build, coverage, depth by target, read length, each with its method and confidence); `info --detailed` (QC metrics, plus sex, coverage and read length with confidence "not recorded" when the folder has no workspace) | none: facts and QC tables |
-| Lineage | `lineage y-haplogroup`, `lineage mt-haplogroup` | the Y and mtDNA haplogroups, with tree links (YFull, FTDNA). Y-DNA is not asked for when the recorded sex is Female. |
-| Ancestral Roots (an admixture calculator) | `qc ancestry` | the K=7 and K=12 reference mixture shares with their 95% intervals and the reference populations that carry each component most, worded as reference mixture shares, not ethnicities ([ancestry.md](ancestry.md)) |
-| Pharmacogenomics | `vcf pharmcat`, `typing cyp2d6` (Cyrius), `typing hla` (T1K) | one per PharmCAT gene (diplotype and phenotype); the CYP2D6 diplotype; the HLA-A and HLA-B alleles |
+| Lineage | `lineage y`, `lineage mt` | the Y and mtDNA haplogroups, with tree links (YFull, FTDNA). Y-DNA is not asked for when the recorded sex is Female. |
+| Ancestral Roots (an admixture calculator) | `ancestry admixture` | the K=7 and K=12 reference mixture shares with their 95% intervals and the reference populations that carry each component most, worded as reference mixture shares, not ethnicities ([ancestry.md](ancestry.md)) |
+| Pharmacogenomics | `health pgx`, `health cyp2d6` (Cyrius), `health hla` (T1K) | one per PharmCAT gene (diplotype and phenotype); the CYP2D6 diplotype; the HLA-A and HLA-B alleles |
 | Medication review (only with `--pgx-context`) | the pharmacogenomics runs above, the CPIC database | for each listed medication, CPIC's guidance or why none is given; each gene's genetic and medication-adjusted phenotype. See [below](#medication-review-cpic-not-a-prescription) |
-| Carrier screening by copy number | `typing smn` (SMNCopyNumberCaller) | SMA carrier status from the SMN1 copy number, with SMN2 and g.27134T>G; two SMN1 copies carry the silent (2+0) carrier caveat |
-| Repeat Expansions | `typing str` (ExpansionHunter, LongTR or STRkit) | Flagged and unconfirmed repeat sizes, counts of flagged, unconfirmed and normal calls, and caller and coverage caveats |
+| Carrier screening by copy number | `health smn` (SMNCopyNumberCaller) | SMA carrier status from the SMN1 copy number, with SMN2 and g.27134T>G; two SMN1 copies carry the silent (2+0) carrier caveat |
+| Repeat Expansions | `health repeats` (ExpansionHunter, LongTR or STRkit) | Flagged and unconfirmed repeat sizes, counts of flagged, unconfirmed and normal calls, and caller and coverage caveats |
 | ClinVar | `vcf clinvar` | each carried ClinVar pathogenic or likely-pathogenic call in a gene of the gene list (default ACMG SF v3.3), and per gene the calls by zygosity, with recessive genes marked carrier or (possibly) biallelic |
-| Exon callability | `vcf callability` | none: per gene of its gene list, whether every coding exon was read (callable, partial, not readable, not run) and what the ClinVar section's silence means: reported, not reported (every coding exon read; never a negative result), not readable or not run, with the exons not read. See [exon-callability.md](exon-callability.md) |
-| Mitochondrial DNA: heteroplasmy at reviewed variants | `lineage mt-haplogroup --contamination` on a BAM or CRAM (mutserve) | each reviewed mtDNA variant (ClinVar expert-panel pathogenic SNVs, CPIC's MT-RNR1 aminoglycoside-risk alleles) found homoplasmic, heteroplasmic or with weak evidence, with its level; every reviewed variant's state in `sites`. See [below](#mitochondrial-dna-heteroplasmy-at-reviewed-variants) |
-| Automated ACMG classes (research only) | `vcf acmg`, only when it ran | the carried P/LP calls in a gene of the gene list, from fastVEP's automated classes; counts of the carried alleles' classes. See [below](#automated-acmg-classes-research-only) |
-| Gene panel audit (research only) | latest successful [`panel audit --research-panel`](panel.md#audit-a-sample) for this sample | total qualifying allele copies by group, the matched null p-value with the copy and eligible gene counts used for that comparison (when available), and links to the audit's local genotype and watchlist evidence. Use a different audit output directory to keep results for a second panel. The report does not rerun the audit. |
+| Exon callability | `health callability` | none: per gene of its gene list, whether every coding exon was read (callable, partial, not readable, not run) and what the ClinVar section's silence means: reported, not reported (every coding exon read; never a negative result), not readable or not run, with the exons not read. See [exon-callability.md](exon-callability.md) |
+| Mitochondrial DNA: heteroplasmy at reviewed variants | `lineage mt --contamination` on a BAM or CRAM (mutserve) | each reviewed mtDNA variant (ClinVar expert-panel pathogenic SNVs, CPIC's MT-RNR1 aminoglycoside-risk alleles) found homoplasmic, heteroplasmic or with weak evidence, with its level; every reviewed variant's state in `sites`. See [below](#mitochondrial-dna-heteroplasmy-at-reviewed-variants) |
+| Automated ACMG classes (research only) | `health acmg`, only when it ran | the carried P/LP calls in a gene of the gene list, from fastVEP's automated classes; counts of the carried alleles' classes. See [below](#automated-acmg-classes-research-only) |
+| Gene panel audit (research only) | latest successful [`health panel audit --research-panel`](panel.md#audit-a-sample) for this sample | total qualifying allele copies by group, the matched null p-value with the copy and eligible gene counts used for that comparison (when available), and links to the audit's local genotype and watchlist evidence. Use a different audit output directory to keep results for a second panel. The report does not rerun the audit. |
 | Rare structural variants | `vcf sv-freq` | each carried PASS SV whose matching gnomAD SV has AF below 0.1% (`--rare-af`), labelled "rare (AF < 0.001)", rarest first (up to 100; the rest in `sv_freq.tsv`), and counts of common, low-frequency, rare and novel SVs. Confidence is `not_assessed`: the frequency comes from the gnomAD match, not the call's read support |
 | Microarray export | `microarray` | none: the files produced, with sites, called sites and no-call rate |
 
 Warnings the source runs recorded (low coverage, high no-call rates, ...) are
 shown with their section.
 
-Repeat Expansions uses the latest successful `typing str` result for this
+Repeat Expansions uses the latest successful `health repeats` result for this
 sample. It does not run a repeat caller or read the alignment. A targeted
 `--loci` run only describes the selected loci; counts say nothing about the
 rest of the catalog. A locus can be both unconfirmed and flagged when clipped
@@ -105,7 +105,7 @@ The evidence file and source manifest retain the result's provenance.
 Called haploid results, such as G6PD with no second allele, retain their single
 allele and known phenotype; an explicit `Unknown` allele remains a no-call.
 
-`vcf pharmcat` consumes outside calls only when explicitly passed with
+`health pgx` consumes outside calls only when explicitly passed with
 `--outside-call`. Each invocation uses an isolated pipeline output directory;
 same-basename outside-call files left in the final output folder are not
 inputs. All requested outside-call files and their fingerprints are recorded
@@ -145,7 +145,7 @@ Its `advisory.status` says how far the evidence goes:
 | `withheld` | The call is weak (`low` or `not_assessed` evidence, a no-call) or ambiguous, and its possible results lead to different recommendations. Nothing is recommended. |
 | `context_needed` | CPIC's guidance differs by patient group or indication (clopidogrel, carbamazepine, phenytoin, ...); add `population`. |
 | `insufficient_evidence` | No CPIC recommendation applies: the drug isn't in CPIC, its gene pairs carry no prescribing guidance (CPIC level C/D), its guidance is an algorithm outside the recommendation table (warfarin), CPIC has none for this result, or none for the given population. |
-| `not_assessed` | A gene the guidance needs has no result; run `vcf pharmcat` (with the CYP2D6 or HLA outside calls). |
+| `not_assessed` | A gene the guidance needs has no result; run `health pgx` (with the CYP2D6 or HLA outside calls). |
 
 The gate uses the evidence of the calls the guidance rests on, from the
 pharmacogenomics section before ambiguity lowers its label: a call needs
@@ -302,7 +302,7 @@ only biallelic statuses, which more calls can't change.
 > laboratory before acting on it.
 
 This section reads the mutserve calls and per-position read table that
-`lineage mt-haplogroup --contamination` keeps for a BAM or CRAM
+`lineage mt --contamination` keeps for a BAM or CRAM
 ([lineage.md](lineage.md#mtdna-heteroplasmy-evidence)). Without them (no run,
 a run without `--contamination`, or a VCF input) the section is **not run**
 and names the command. It keeps three things apart:
@@ -376,7 +376,7 @@ in the evidence file. A finding's note gives the clinician-review context.
 > family and functional evidence a classification needs, and a VUS can mean
 > that nothing was checked.
 
-This section appears only when [`vcf acmg`](acmg.md) ran for the sample. It
+This section appears only when [`health acmg`](acmg.md) ran for the sample. It
 is opt-in research: a report without it never asks for it. The disclaimer
 heads the section, and each of its findings carries "Research use only; not
 a diagnosis." instead of the technical-result disclaimer.
@@ -423,7 +423,7 @@ reason codes. The JSON document explains each code in `confidence_reasons`.
   rests on coverage alone) is `not_assessed`, and so is a gene judged only
   from a manifest that lists some of the calls (`calls_truncated`, when the
   confidence table is missing).
-- **HLA-A and HLA-B (T1K)**: `low` when `typing hla` made no confident call;
+- **HLA-A and HLA-B (T1K)**: `low` when `health hla` made no confident call;
   `high` when T1K's quality is above 0 for each allele (its own threshold) and
   the names it tied agree; `moderate` when the T1K genotypes file is missing;
   `not_assessed` (with an `evidence_mismatch` warning) when the file no longer
@@ -437,7 +437,7 @@ reason codes. The JSON document explains each code in `confidence_reasons`.
   `confidence_high_depth` settings (`low` below the minimum, `moderate`
   below the high threshold, `high` above it).
 - **SMA carrier status (SMNCopyNumberCaller)**: `low` when there is no SMN1
-  call (including below 30x, where `typing smn` withholds calls), the
+  call (including below 30x, where `health smn` withholds calls), the
   carrier/affected status is uncertain, the caller's filter isn't PASS, the
   input's aligner isn't bwa-like (`aligner_not_calibrated`), or coverage is
   uneven (MAD above 0.11); `moderate` when the depth is unknown; otherwise
@@ -585,7 +585,7 @@ existing helper paths. `context.py` collects manifests and workspace evidence
 and provides shared finding/confidence support. `overview.py` builds sample,
 lineage, ancestry and microarray summaries; `genotyping.py` builds PGx and
 carrier sections; `clinical.py` handles ClinVar and per-gene call interpretation;
-`callability.py` reads `vcf callability` and combines it with the ClinVar section;
+`callability.py` reads `health callability` and combines it with the ClinVar section;
 `callability_rendering.py` formats the exon-by-gene table and evidence links;
 `mitochondrial.py` reads mtDNA heteroplasmy evidence through
 `core/mt_heteroplasmy.py`;

@@ -53,7 +53,7 @@ def two_field(allele: str) -> str:
 
 
 def reported_diplotype(call: HlaCall | None) -> str | None:
-    """The diplotype `typing hla` reports: full resolution where T1K's tied
+    """The diplotype `health hla` reports: full resolution where T1K's tied
     names agree, else two fields as for PharmCAT."""
     if call is None:
         return None

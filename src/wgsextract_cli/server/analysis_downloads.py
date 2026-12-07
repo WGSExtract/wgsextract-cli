@@ -3,14 +3,14 @@
 from pathlib import Path
 
 from wgsextract_cli.api._params import Params, with_config_defaults
-from wgsextract_cli.api._specs.qc import QcAncestryParams
-from wgsextract_cli.api._specs.score import ScorePgsParams
+from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+from wgsextract_cli.api._specs.health import HealthPgsParams
 
 
 def can_review(op: str, values: dict[str, object]) -> bool:
-    if op == "qc/ancestry":
+    if op == "ancestry/admixture":
         return True
-    return op == "score/pgs" and bool(
+    return op == "health/pgs" and bool(
         values.get("build") == "GRCh38"
         or (
             not values.get("scoring_file")
@@ -20,7 +20,7 @@ def can_review(op: str, values: dict[str, object]) -> bool:
 
 
 def analysis_files(params: Params) -> list[tuple[str, Path]]:
-    if isinstance(params, QcAncestryParams):
+    if isinstance(params, AncestryAdmixtureParams):
         from wgsextract_cli.core import ancestry_reference
 
         params = with_config_defaults(params)
@@ -28,7 +28,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
             str(params.ref) if params.ref else None
         )
         return [(ancestry_reference.URL, ancestry_reference.path(library))]
-    if not isinstance(params, ScorePgsParams):
+    if not isinstance(params, HealthPgsParams):
         return []
     from wgsextract_cli.core import ancestry_reference, pgs, pgs_reference
 

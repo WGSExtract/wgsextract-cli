@@ -34,15 +34,15 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
 const guideOps = new Set([
   "/v1/ops/microarray",
-  "/v1/ops/qc/ancestry",
-  "/v1/ops/lineage/y-haplogroup",
-  "/v1/ops/lineage/mt-haplogroup",
+  "/v1/ops/ancestry/admixture",
+  "/v1/ops/lineage/y",
+  "/v1/ops/lineage/mt",
   "/v1/ops/bam/to-cram",
   "/v1/ops/bam/to-bam",
-  "/v1/ops/bam/sort",
+  "/v1/ops/reads/sort",
   "/v1/ops/bam/unalign",
   "/v1/ops/bam/to-ubam",
-  "/v1/ops/extract/bam-subset",
+  "/v1/ops/reads/subset",
 ]);
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
 if (values["warm-cache"] && values.api !== "mock") throw new Error("--warm-cache requires mock mode");

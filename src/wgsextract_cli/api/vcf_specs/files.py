@@ -9,9 +9,6 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import Params, param
 from wgsextract_cli.api._shared import (
-    check_confidence,
-    confidence_depth_param,
-    confidence_gq_param,
     memory_param,
     optional_input_param,
     outdir_param,
@@ -481,7 +478,7 @@ class VcfTableParams(_VcfSliceParams):
     )
     pharmcat_json: Path | None = param(
         None,
-        help="PharmCAT's <stem>.phenotype.json (from 'vcf pharmcat'), to add its "
+        help="PharmCAT's <stem>.phenotype.json (from 'health pgx'), to add its "
         "diplotype and phenotype to rows in those genes.",
         metavar="FILE",
         path="file",
@@ -496,96 +493,6 @@ class VcfTableParams(_VcfSliceParams):
         choices=FORMATS,
         cli_type=table_format_type(),
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class VcfCallabilityParams(_VcfFileParams):
-    """Which coding exons of a gene list the sample's reference evidence (a
-    gVCF) could read, as ``exon_callability.tsv`` (one row per exon) and
-    ``exon_callability.json`` (per gene, with the sources and thresholds).
-    The input is a gVCF, or a VCF whose caller also wrote one
-    (``--reference-evidence gvcf``). A technical result, not a clinical test:
-    see docs/exon-callability.md."""
-
-    COMMAND = "vcf callability"
-
-    vcf_input: Path | None = _vcf_input_param(
-        "Input gVCF, or a VCF whose caller wrote one (--reference-evidence gvcf)."
-    )
-    sample: str | None = param(
-        None, help="VCF sample name.", sample_role="input_selector"
-    )
-    gene_list: str | None = param(
-        None,
-        help="Built-in ACMG list, gene TSV or BED (default: config report_gene_list, else acmg-sf-3.3).",
-        metavar="LIST",
-        config_key="report_gene_list",
-        may_name_file=True,
-    )
-    genes: tuple[str, ...] = param(
-        (), help="Comma-separated gene symbols (repeatable).", action="append"
-    )
-    gene_file: Path | None = param(
-        None,
-        help="Gene symbols, separated by whitespace or commas; # starts a comment.",
-        path="file",
-        metavar="FILE",
-    )
-    panel: Path | None = param(
-        None,
-        help="Genes in a wgsextract.panel/1 file (TOML or JSON).",
-        path="file",
-        metavar="FILE",
-    )
-    exons: Path | None = param(
-        None,
-        help="Exon model TSV override (default: bundled exons or GRCh38 MANE).",
-        metavar="FILE",
-        path="file",
-    )
-    ref: Path | None = param(
-        None,
-        help="Reference library folder (default: config reference_library).",
-        path="directory",
-        shared=True,
-    )
-    download: bool = param(
-        False,
-        help="Fetch missing GRCh38 MANE exons from WGSExtract GitHub; sends no sample data.",
-        action="store_true",
-    )
-    flank: int = param(
-        2,
-        help="Intronic bases assessed on each side of a coding exon, 0-50 "
-        "(default 2: the splice-site dinucleotides)",
-        minimum=0,
-    )
-    confidence_depth: tuple[float, float] | None = confidence_depth_param()
-    confidence_gq: tuple[float, float] | None = confidence_gq_param()
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "genes", tuple(self.genes or ()))
-        super().__post_init__()
-        if not 0 <= self.flank <= 50:
-            raise UsageError("--flank must be between 0 and 50.")
-        check_confidence(self)
-
-    @property
-    def has_gene_selection(self) -> bool:
-        return bool(self.genes or self.gene_file or self.panel)
-
-    def preflight(self) -> None:
-        if self.has_gene_selection and self.explicitly_set("gene_list"):
-            raise UsageError(
-                "Use --gene-list or --genes, --gene-file and --panel, not both."
-            )
-
-    def write_folders(self) -> Iterator[Path]:
-        yield from super().write_folders()
-        if self.download and self.exons is None:
-            from wgsextract_cli.core.panel_reference import MANE_NAME, panel_asset_path
-
-            yield panel_asset_path(self.ref, MANE_NAME).parent
 
 
 @dataclass(frozen=True, kw_only=True)

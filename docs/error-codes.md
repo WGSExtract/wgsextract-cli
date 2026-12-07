@@ -151,7 +151,7 @@ is available. Check the destination's space and permissions before retrying.
 
 ## Runs of homozygosity
 
-[`qc roh`](roh.md) looks for stretches where the two copies of a chromosome
+[`ancestry roh`](roh.md) looks for stretches where the two copies of a chromosome
 match. It needs a sample VCF and local population frequencies on the same
 reference build.
 
@@ -163,7 +163,7 @@ For a provider VCF, see [preparing a VCF](variants.md#preparing-a-vcf-from-a-pro
 ### `roh_gvcf`
 
 Use the caller's ordinary variants VCF instead of its gVCF. Reference blocks
-in a gVCF aren't markers that `qc roh` can use.
+in a gVCF aren't markers that `ancestry roh` can use.
 
 ### `roh_no_gq`
 
@@ -246,7 +246,7 @@ when boundaries matter. See [markers and model](roh.md#markers-and-model).
 
 ### `panel_invalid`
 
-Fix the fields listed in the error, then run `wgsextract panel check` before
+Fix the fields listed in the error, then run `wgsextract health panel check` before
 auditing a sample. Check the [panel format and examples](panel.md) if a field
 or rule is unfamiliar.
 

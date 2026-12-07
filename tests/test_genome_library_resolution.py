@@ -10,6 +10,8 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
 from wgsextract_cli.cli.parser import build_parser, parse_args
+from wgsextract_cli.commands.vcf.basic import resolve_vcf_input
+from wgsextract_cli.core import exon_callability
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
@@ -347,7 +349,12 @@ def test_explicit_r2_finds_its_r1(library):
     genome = _genome(library, "ken", "ken_1.fastq", "ken_2.fastq")
 
     args = _select(
-        "ken", {"r2"}, command="align", r1=None, r2=str(genome / "ken_2.fastq")
+        "ken",
+        {"r2"},
+        command="reads",
+        reads_cmd="align",
+        r1=None,
+        r2=str(genome / "ken_2.fastq"),
     )
 
     assert args.r1 == str(genome / "ken_1.fastq")
@@ -359,7 +366,7 @@ def test_configured_reads_are_used(library):
         'fastq_r1 = "b_R1.fq"\nfastq_r2 = "b_R2.fq"\n', encoding="utf-8"
     )
 
-    args = _select("ken", command="align", r1=None, r2=None)
+    args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
     assert (args.r1, args.r2) == (str(genome / "b_R1.fq"), str(genome / "b_R2.fq"))
 
@@ -368,7 +375,7 @@ def test_configured_r1_finds_its_r2(library):
     genome = _genome(library, "ken", "a_R1.fq", "a_R2.fq", "b_R1.fq", "b_R2.fq")
     (genome / GENOME_CONFIG_NAME).write_text('fastq_r1 = "b_R1.fq"\n', encoding="utf-8")
 
-    args = _select("ken", command="align", r1=None, r2=None)
+    args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
     assert (args.r1, args.r2) == (str(genome / "b_R1.fq"), str(genome / "b_R2.fq"))
 
@@ -377,13 +384,13 @@ def test_several_pacbio_read_bams_are_ambiguous(library):
     _genome(library, "ken", "a.ccs.bam", "b.subreads.bam")
 
     with pytest.raises(WGSExtractError, match="Ambiguous PacBio read BAM"):
-        _select("ken", command="align", r1=None, r2=None)
+        _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
 
 def test_a_genome_without_reads_leaves_align_inputs_alone(library):
     _genome(library, "ken", "ken.bam")
 
-    args = _select("ken", command="align", r1=None, r2=None)
+    args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
     assert (args.r1, args.r2) == (None, None)
 
@@ -487,6 +494,225 @@ def test_a_read_only_genome_folder_still_resolves(library):
         genome.chmod(0o755)
 
     assert args.input == str(genome / "ken.bam")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["health", "pgx", "--genome", "ken", "--vcf-input", "sample.vcf"],
+        [
+            "health",
+            "pgx",
+            "--genome",
+            "ken",
+            "--vcf-input",
+            "sample.vcf",
+            "--alignment",
+            "sample.bam",
+        ],
+        [
+            "health",
+            "acmg",
+            "--genome",
+            "ken",
+            "--vcf-input",
+            "sample.vcf",
+            "--research-acmg",
+        ],
+        ["health", "callability", "--genome", "ken", "--vcf-input", "sample.vcf"],
+        [
+            "health",
+            "panel",
+            "audit",
+            "--genome",
+            "ken",
+            "--panel",
+            "panel.toml",
+            "--vcf-input",
+            "sample.vcf",
+            "--research-panel",
+        ],
+    ],
+)
+@pytest.mark.parametrize(
+    "genome_files",
+    [
+        ("ken.vcf.gz",),
+        ("ken.bam", "a.vcf.gz", "b.vcf.gz"),
+    ],
+)
+def test_health_vcf_commands_keep_explicit_vcf_override(library, argv, genome_files):
+    genome = _genome(library, "ken", *genome_files)
+
+    args, explicit = parse_args(*build_parser(), argv)
+    apply_genome_selection(args, explicit)
+    assert args.input is None
+    assert args.vcf_input == "sample.vcf"
+    resolve_vcf_input(args)
+
+    assert args.vcf_input == "sample.vcf"
+    assert args.input is None
+    assert args.outdir == str(genome)
+    assert args.genome_dir == str(genome)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["health", "pgx", "--genome", "ken", "--input", "sample.vcf"],
+        [
+            "health",
+            "acmg",
+            "--genome",
+            "ken",
+            "--input",
+            "sample.vcf",
+            "--research-acmg",
+        ],
+        ["health", "callability", "--genome", "ken", "--input", "sample.vcf"],
+    ],
+)
+def test_health_vcf_commands_keep_explicit_input_override_on_vcf_only_genome(
+    library, argv
+):
+    genome = _genome(library, "ken", "a.vcf.gz", "b.vcf.gz")
+    settings["default_input_vcf"] = str(genome / "a.vcf.gz")
+
+    args, explicit = parse_args(*build_parser(), argv)
+    apply_genome_selection(args, explicit)
+    resolve_vcf_input(args)
+
+    assert args.input == "sample.vcf"
+    assert args.vcf_input is None
+    assert args.outdir == str(genome)
+    assert args.genome_dir == str(genome)
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_inputs"),
+    [
+        (
+            ["ancestry", "relate", "--genome", "ken", "a.vcf", "b.vcf"],
+            ["a.vcf", "b.vcf"],
+        ),
+        (
+            ["reads", "merge", "--genome", "ken", "run1.bam", "run2.bam"],
+            ["run1.bam", "run2.bam"],
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "genome_files",
+    [
+        ("ken.vcf.gz",),
+        ("run1.bam", "run2.bam"),
+        ("ken.bam",),
+    ],
+)
+def test_multi_input_commands_skip_genome_alignment_resolution(
+    library, argv, expected_inputs, genome_files
+):
+    genome = _genome(library, "ken", *genome_files)
+
+    args, explicit = parse_args(*build_parser(), argv)
+    apply_genome_selection(args, explicit)
+
+    assert args.inputs == expected_inputs
+    assert args.input is None
+    assert args.outdir == str(genome)
+    assert args.genome_dir == str(genome)
+
+
+@pytest.mark.parametrize(
+    "genome_files",
+    [
+        ("ken.vcf.gz",),
+        ("ken_R1.fq.gz", "ken_R2.fq.gz"),
+    ],
+)
+def test_reads_archive_skips_genome_alignment_resolution(library, genome_files):
+    genome = _genome(library, "ken", *genome_files)
+
+    args, explicit = parse_args(
+        *build_parser(),
+        [
+            "reads",
+            "archive",
+            "--genome",
+            "ken",
+            "--r1",
+            "sample_R1.fq.gz",
+            "--output",
+            "sample.wgfq",
+        ],
+    )
+    apply_genome_selection(args, explicit)
+
+    assert args.r1 == "sample_R1.fq.gz"
+    assert args.r2 is None
+    assert args.input is None
+    assert args.genome_dir == str(genome)
+
+
+@needs_htslib
+def test_health_callability_dispatches_explicit_vcf_on_vcf_only_genome(
+    tmp_path, capsys
+):
+    genome = tmp_path / "genomes" / "ken"
+    genome.mkdir(parents=True)
+    _indexed_vcf(genome / "ken.vcf", 10)
+    explicit_gvcf = tmp_path / "sample.g.vcf"
+    explicit_gvcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr7,length=1000>\n"
+        '##ALT=<ID=NON_REF,Description="Reference block">\n'
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "chr7\t100\t.\tA\t<NON_REF>\t.\t.\tEND=300\tGT:DP:GQ\t0/0:30:99\n",
+        encoding="utf-8",
+    )
+    explicit_path = bgzip_index(explicit_gvcf)
+    exons = tmp_path / "exons.tsv"
+    exons.write_text(
+        "# Test exons.\n"
+        "#contig\tchr7\t1000\n" + "\t".join(exon_callability.MODEL_COLUMNS) + "\n"
+        "GENE1\tNM_1.1\tMANE Select\t+\t1\t1\tchr7\t120\t220\t120\t220\t\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"mygenomes_library = {json.dumps(str(genome.parent))}\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+
+    main(
+        [
+            "--config",
+            str(config),
+            "health",
+            "callability",
+            "--genome",
+            "ken",
+            "--vcf-input",
+            explicit_path,
+            "--genes",
+            "GENE1",
+            "--exons",
+            str(exons),
+            "--outdir",
+            str(out),
+            "--json",
+        ]
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert [
+        (Path(entry["path"]).resolve(), entry["role"]) for entry in result["inputs"]
+    ] == [(Path(explicit_path).resolve(), "vcf_input")]
 
 
 @pytest.mark.parametrize(

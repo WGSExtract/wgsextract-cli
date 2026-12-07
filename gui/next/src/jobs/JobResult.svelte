@@ -315,7 +315,7 @@
         {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
           {#key id}<JobCoverage {id} {api} />{/key}
         {/if}
-        {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
+        {#if job.status === "succeeded" && job.op === "lineage/y" && typeof job.result.metrics?.haplogroup === "string"}
           {@const historic = historicYResultNotice(job, person, sourceFile)}
           <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-y-haplogroup")}>
             <h2>{message("next.ui.jobs.jobResult.saved-y-haplogroup")}</h2>

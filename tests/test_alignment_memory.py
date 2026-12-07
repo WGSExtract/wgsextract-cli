@@ -400,10 +400,10 @@ def test_tiny_minimap2_alignment_with_many_threads_does_not_warn(tmp_path, monke
     # allocation failures). Upstream minimap2: a GPU backend's buffers would
     # not fit in 2 GiB.
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 2 * GIB)
-    result = results.CommandResult("align")
+    result = results.CommandResult("reads align")
     with results.collecting(result):
         run_wgsextract(
-            "align", "--r1", str(reads), "--ref", str(ref), "--platform", "hifi",
+            "reads", "align", "--r1", str(reads), "--ref", str(ref), "--platform", "hifi",
             "--aligner", "minimap2", "--threads", "8", "--memory", "512M",
             "--native-aligners", "off", "--outdir", str(tmp_path / "out"),
         )  # fmt: skip
@@ -434,7 +434,7 @@ def _align_logged(
     log = tmp_path / "run.log"
     try:
         main([
-            "align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref),
+            "reads", "align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref),
             "--aligner", "bwa", "--native-aligners", "off",
             "--outdir", str(tmp_path / "out"), "--log-file", str(log), *options,
         ])  # fmt: skip
@@ -560,7 +560,7 @@ def test_1232_sub_mib_per_thread_budget_allows_collation_but_not_sort(tmp_path, 
         "G",
     ]
     with pytest.raises(api.CommandFailed, match=r"minimum.*1 MiB.*--threads"):
-        api.bam.sort(api.BamSortParams(**options))
+        api.reads.sort(api.ReadsSortParams(**options))
     assert not list(tmp_path.glob("*_sorted.bam"))
 
 

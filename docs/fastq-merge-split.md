@@ -5,7 +5,7 @@ Nucleus Genomics sends a NovaSeq X sample as 16 files, an R1/R2 pair per lane
 (`sample_S16_L001_R1_001.fastq.gz` to `_L008_R2_001`). A 30x genome is often
 sequenced on more than one run (flowcell). Some files are interleaved, and some
 vendors merge runs into one file: DANTE has merged a WGS and an exome run, and
-even two samples. `fastq merge` and `fastq split` handle both directions, and
+even two samples. `fastq merge` and `reads split` handle both directions, and
 neither changes its inputs. In the app they are **Merge FASTQs** and **Split
 FASTQ** under **FASTQ Management** on **FASTQ: Extract & Transform**, working from
 **FASTQ R1**.
@@ -47,7 +47,7 @@ result manifest.
 
 ## Split
 
-`fastq split --input <file>` reads every record and sends it where its own name
+`reads split --input <file>` reads every record and sends it where its own name
 says:
 
 - `--split-pairs` splits an interleaved file into R1 and R2, by each read's

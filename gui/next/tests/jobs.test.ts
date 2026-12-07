@@ -155,14 +155,14 @@ test("#2009: only later, matching successes resolve independent attempts", () =>
   const created = "2026-01-01T04:20:00Z";
   const later = "2026-01-01T04:25:00Z";
   const jobs: Job[] = [
-    { id: "resolved", op: "score/pgs", status: "failed", created, analysis_key: "height" },
-    { id: "different-score", op: "score/pgs", status: "failed", created, analysis_key: "bmi" },
-    { id: "newer-failure", op: "score/pgs", status: "failed", created: later, analysis_key: "height" },
-    { id: "success", op: "score/pgs", status: "succeeded", created: later, analysis_key: "height" },
-    { id: "dismissed", op: "bam/index", status: "failed", created },
-    { id: "ancestor", op: "bam/index", status: "failed", created },
-    { id: "retry", op: "bam/index", status: "failed", created, rerun_of: "ancestor" },
-    { id: "success-after-retry", op: "bam/index", status: "succeeded", created: later, rerun_of: "retry" },
+    { id: "resolved", op: "health/pgs", status: "failed", created, analysis_key: "height" },
+    { id: "different-score", op: "health/pgs", status: "failed", created, analysis_key: "bmi" },
+    { id: "newer-failure", op: "health/pgs", status: "failed", created: later, analysis_key: "height" },
+    { id: "success", op: "health/pgs", status: "succeeded", created: later, analysis_key: "height" },
+    { id: "dismissed", op: "reads/index", status: "failed", created },
+    { id: "ancestor", op: "reads/index", status: "failed", created },
+    { id: "retry", op: "reads/index", status: "failed", created, rerun_of: "ancestor" },
+    { id: "success-after-retry", op: "reads/index", status: "succeeded", created: later, rerun_of: "retry" },
   ];
   const { attention, history, resolved } = groupJobs(jobs, new Set(["dismissed"]));
   assert.deepEqual(
@@ -246,15 +246,15 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   };
   assert.equal(needsPublicData(cancelledMicroarray), true);
   assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
-  assert.equal(publicDataHref({ op: "score/pgs" }), "/next/references/data");
+  assert.equal(publicDataHref({ op: "health/pgs" }), "/next/references/data");
   assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
   assert.equal(publicDataHref({ op: "ref/library" }), "/next/references/genomes");
   assert.equal(
     publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
     "/next/references/genomes"
   );
-  assert.equal(offlineRefHref("align"), "/next/references/genomes");
-  assert.equal(offlineRefHref("realign"), "/next/references/genomes");
+  assert.equal(offlineRefHref("reads/align"), "/next/references/genomes");
+  assert.equal(offlineRefHref("reads/realign"), "/next/references/genomes");
   assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
   assert.equal(offlineRefHref("vep/run"), "/next/references/data");
   assert.equal(offlineRefHref("microarray"), "/next/references/data");

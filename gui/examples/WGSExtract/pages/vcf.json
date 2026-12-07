@@ -924,7 +924,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "health",
               "acmg",
               "--vcf-input",
               "{{vcf_path}}"
@@ -1002,8 +1002,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
-              "pharmcat",
+              "health",
+              "pgx",
               "--vcf-input",
               "{{vcf_path}}"
             ],

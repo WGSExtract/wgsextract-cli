@@ -115,7 +115,7 @@ export function forceOffline(op: string, schema: InputSchema, params: Params) {
   if (Object.hasOwn(schema.properties, "network")) params.network = "off";
   if (Object.hasOwn(schema.properties, "allow_large_download")) params.allow_large_download = false;
   if (Object.hasOwn(schema.properties, "download")) params.download = false;
-  if (op === "vcf/acmg" && schema.properties.site_data?.enum?.includes("library") && params.site_data !== "auto")
+  if (op === "health/acmg" && schema.properties.site_data?.enum?.includes("library") && params.site_data !== "auto")
     params.site_data = "library";
 }
 

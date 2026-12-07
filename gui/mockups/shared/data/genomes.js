@@ -139,7 +139,7 @@
     },
   ];
 
-  /* Continental components of `qc ancestry` (HGDP+1KG, K=7), in chart order */
+  /* Continental components of `ancestry admixture` (HGDP+1KG, K=7), in chart order */
   window.WGSM.data.ancestryK7 = [
     "European",
     "Middle Eastern",

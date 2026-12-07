@@ -99,9 +99,7 @@ def test_an_exome_is_deep_on_its_targets_and_shallow_elsewhere(
 def test_bam_subset_wes_keeps_the_reads_in_the_exome(tmp_path, library, numeric):
     sample = _exome_sample(tmp_path, numeric=numeric)
     out = tmp_path / "out"
-    run_wgsextract(
-        "extract", "bam-subset", "--input", sample, "--outdir", str(out), "--wes"
-    )
+    run_wgsextract("reads", "subset", "--input", sample, "--outdir", str(out), "--wes")
     stem = Path(sample).stem
     assert _names(out / f"{stem}_WES.bam") == {f"on{i}" for i in range(ON_TARGET)}
     assert Path(f"{out / stem}_WES.bam.bai").is_file()
@@ -112,8 +110,8 @@ def test_bam_subset_wes_with_a_fraction_samples_the_exome_reads(tmp_path, librar
     sample = _exome_sample(tmp_path)
     out = tmp_path / "out"
     run_wgsextract(
-        "extract",
-        "bam-subset",
+        "reads",
+        "subset",
         "--input",
         sample,
         "--outdir",
@@ -136,7 +134,7 @@ def test_bam_subset_wes_with_a_fraction_samples_the_exome_reads(tmp_path, librar
 )
 def test_bam_subset_needs_a_fraction_or_the_exome(tmp_path, argv, message):
     with pytest.raises(UsageError, match=message):
-        run_wgsextract("extract", "bam-subset", "--input", str(tmp_path), *argv)
+        run_wgsextract("reads", "subset", "--input", str(tmp_path), *argv)
 
 
 @needs_tools("samtools")

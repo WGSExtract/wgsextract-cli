@@ -266,7 +266,7 @@ def inspect_submission(
         for item in diagnostics
     )
     if (
-        name == "qc/relate"
+        name == "ancestry/relate"
         and values.get("require_pair")
         and not has_online_only_inputs
         and not any(item["severity"] == "error" for item in diagnostics)
@@ -395,7 +395,7 @@ def estimate(
 
 
 def _removal_targets(name: str, checked: dict[str, list[Path]]) -> list[str]:
-    if name == "bam/unindex" and (sources := checked.get("input")):
+    if name == "reads/unindex" and (sources := checked.get("input")):
         return [path.name for path in alignment_unindex_candidates(sources[0])]
     if name == "vcf/unindex" and (
         sources := checked.get("vcf_input") or checked.get("input")

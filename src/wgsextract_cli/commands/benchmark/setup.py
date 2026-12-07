@@ -188,6 +188,7 @@ def _run_core_benchmark_setup_steps(
             name="FASTQ alignment to BAM",
             slug="04-fastq-align",
             command_args=[
+                "reads",
                 "align",
                 "--r1",
                 str(align_r1),

@@ -51,9 +51,7 @@
           const result = headline ? job : saved;
           const metrics = result?.result?.metrics;
           const yCall =
-            job?.op === "lineage/y-haplogroup" && typeof metrics?.haplogroup === "string"
-              ? metrics.haplogroup
-              : undefined;
+            job?.op === "lineage/y" && typeof metrics?.haplogroup === "string" ? metrics.haplogroup : undefined;
           reports.set(jobId, { headline: headline ?? resultHeadline(saved), yCall, job: result });
         }
       }

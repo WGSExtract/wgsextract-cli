@@ -104,7 +104,7 @@ def test_2223_y_lineage_preflight_skips_sex_probe_when_index_is_online_only(
     try:
         result = estimate(
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "params": {"input": str(bam), "outdir": str(tmp_path / "out")},
             },
             guard,
@@ -149,7 +149,7 @@ def test_2223_y_lineage_preflight_skips_sex_probe_for_cram_with_online_only_ref_
     try:
         estimate(
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "params": {
                     "input": str(cram),
                     "ref": str(ref),
@@ -193,7 +193,7 @@ def test_2223_preflight_relate_require_pair_does_not_block_with_online_only_vcf(
     try:
         result = estimate(
             {
-                "op": "qc/relate",
+                "op": "ancestry/relate",
                 "params": {
                     "inputs": [str(local_vcf), str(cloud_vcf)],
                     "require_pair": True,

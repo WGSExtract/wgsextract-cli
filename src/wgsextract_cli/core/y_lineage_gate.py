@@ -23,9 +23,7 @@ from wgsextract_cli.core.sample_workspace_format import read_workspace
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_samples import vcf_sample_index
 
-Y_LINEAGE_COMMANDS = frozenset(
-    {"lineage y-haplogroup", "lineage y-str", "lineage y-private"}
-)
+Y_LINEAGE_COMMANDS = frozenset({"lineage y", "lineage y-str", "lineage y-private"})
 MAX_INHERITED_WORKSPACE_BYTES = 1 << 20
 
 

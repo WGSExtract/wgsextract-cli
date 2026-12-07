@@ -22,7 +22,7 @@ NCBI RefSeq annotation and UCSC refGene are public data without use
 restrictions. The outputs, build_info.json and SHA256SUMS are the assets of the
 GitHub release ``report-gene-lists-v<N>``; --write-manifest pins them in
 src/wgsextract_cli/assets/report/gene_lists.json under --release, with each
-list's symbols and categories (so ``panel bed`` presets work offline).
+list's symbols and categories (so ``health panel bed`` presets work offline).
 """
 
 from __future__ import annotations

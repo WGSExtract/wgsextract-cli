@@ -1,4 +1,4 @@
-"""Regression tests for online-only panel/audit submission and recursive folder scan (#2253)."""
+"""Regression tests for online-only health/panel/audit submission and recursive folder scan (#2253)."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ def _validate_scan_response(payload: dict[str, Any]) -> None:
 def test_2253_panel_audit_submission_and_estimate_check_online_only_before_implied_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2253: panel/audit with calibration on must never open an online-only panel."""
+    """#2253: health/panel/audit with calibration on must never open an online-only panel."""
     allowed = tmp_path / "allowed"
     allowed.mkdir()
     outside_ref = tmp_path / "outside_ref"
@@ -124,7 +124,9 @@ def test_2253_panel_audit_submission_and_estimate_check_online_only_before_impli
         "outdir": str(outdir),
     }
     try:
-        result = estimate({"op": "panel/audit", "params": payload}, guard, manager)
+        result = estimate(
+            {"op": "health/panel/audit", "params": payload}, guard, manager
+        )
         assert any(
             d["code"] == "input_online_only"
             and d["field"] == "panel"
@@ -134,7 +136,7 @@ def test_2253_panel_audit_submission_and_estimate_check_online_only_before_impli
         )
 
         with pytest.raises(RequestError) as exc_info:
-            manager.submit(find("panel/audit"), payload, guard=guard)
+            manager.submit(find("health/panel/audit"), payload, guard=guard)
         assert exc_info.value.status == 409
         assert exc_info.value.code == "file_online_only"
         assert panel.name in str(exc_info.value)
@@ -172,7 +174,7 @@ def test_2253_panel_audit_approved_submission_and_guard_do_not_read_online_only_
     attempts = _forbid_reads(monkeypatch, {panel, outside_panel})
 
     guard = PathGuard([allowed])
-    op = find("panel/audit")
+    op = find("health/panel/audit")
     base_request = {
         "vcf_input": str(vcf),
         "panel": str(panel),

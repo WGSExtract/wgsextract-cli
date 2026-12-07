@@ -78,7 +78,8 @@ def _on(*contigs: str) -> set[str]:
 
 
 def _extract(cmd: str, bam: str, outdir: Path, *extra: str) -> None:
-    run_wgsextract("extract", cmd, "--input", bam, "--outdir", str(outdir), *extra)
+    group = "reads" if cmd == "subset" else "extract"
+    run_wgsextract(group, cmd, "--input", bam, "--outdir", str(outdir), *extra)
 
 
 @pytest.mark.parametrize(
@@ -264,7 +265,7 @@ def test_custom_warns_when_the_region_has_no_reads(genome, tmp_path, caplog):
     ("region", "pool"), [([], _on(*CONTIGS)), (["-r", "chrM"], _on("chrM"))]
 )
 def test_bam_subset_keeps_a_fraction_of_the_reads(genome, tmp_path, region, pool):
-    _extract("bam-subset", genome["male"], tmp_path, "--fraction", "0.5", *region)
+    _extract("subset", genome["male"], tmp_path, "--fraction", "0.5", *region)
     kept = _names(tmp_path / "male_subset.bam") - {"unmapped_1", "unmapped_2"}
     assert kept < pool and 0 < len(kept) < len(pool)
 
@@ -312,7 +313,7 @@ def test_calling_requires_a_reference(genome, tmp_path, cmd):
         ("ydna-bam", [], "Y BAM extraction failed"),
         ("y-mt-extract", [], "Y\\+MT extraction failed"),
         ("custom", ["-r", "chr1:1-100"], "Custom extraction failed"),
-        ("bam-subset", ["-f", "0.5", "-r", "chr1"], "BAM subsetting failed"),
+        ("subset", ["-f", "0.5", "-r", "chr1"], "BAM subsetting failed"),
         ("mito-vcf", ["--ref", None], "Mito VCF extraction failed"),
         ("mito-fasta", ["--ref", None], "Mito FASTA extraction failed"),
         ("ydna-vcf", ["--ref", None], "Y VCF extraction failed"),

@@ -65,7 +65,7 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
     info = ctx.latest_vcf(_command("info"))
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
-    repeat_run = ctx.latest(_command("typing str"))
+    repeat_run = ctx.latest(_command("health repeats"))
     repeat_run = (
         repeat_run if repeat_run is not None and repeat_run.status == "ok" else None
     )
@@ -171,8 +171,8 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
 
 
 def _lineage(ctx: _Context) -> ReportSectionDocument:
-    y = ctx.latest_vcf(_command("lineage y-haplogroup"))
-    mt = ctx.latest_vcf(_command("lineage mt-haplogroup"))
+    y = ctx.latest_vcf(_command("lineage y"))
+    mt = ctx.latest_vcf(_command("lineage mt"))
     section = _section("lineage", [y, mt], ctx)
     from wgsextract_cli.core.lineage_links import tree_links
 
@@ -182,7 +182,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
         (y, "Y-DNA haplogroup", False, "chrY"),
         (mt, "mtDNA haplogroup", True, "chrM"),
     ):
-        command = "lineage mt-haplogroup" if mitochondrial else "lineage y-haplogroup"
+        command = "lineage mt" if mitochondrial else "lineage y"
         if source is None or source.status != "ok":
             if not mitochondrial and female:
                 continue
@@ -236,7 +236,7 @@ ANCESTRY_NOTE = (
 
 
 def _ancestry(ctx: _Context) -> ReportAncestryDocument:
-    source = ctx.latest_vcf(_command("qc ancestry"))
+    source = ctx.latest_vcf(_command("ancestry admixture"))
     section: ReportAncestryDocument = {
         **_section("ancestry", [source], ctx),
         **ReportAncestryFields(),
@@ -246,8 +246,8 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
     if source is None or source.status != "ok":
         _missing(
             section,
-            "Ancestral Roots (qc ancestry)",
-            ctx.command_for("qc ancestry", ctx.alignment or ctx.vcf, "cram"),
+            "Ancestral Roots (ancestry admixture)",
+            ctx.command_for("ancestry admixture", ctx.alignment or ctx.vcf, "cram"),
         )
         return section
     table = source.output("ancestry_table")

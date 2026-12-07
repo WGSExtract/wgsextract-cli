@@ -1,4 +1,4 @@
-"""``ref acmg-data``: download the sources of ``vcf acmg``'s fastVEP databases
+"""``ref acmg-data``: download the sources of ``health acmg``'s fastVEP databases
 from their publishers and build the databases (issue 629).
 
 Each download is checked against the checksum its publisher gives where there

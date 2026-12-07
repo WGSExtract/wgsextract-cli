@@ -32,7 +32,7 @@
   } = $props();
   const t = accessText.viewer;
   const format = $derived(viewerFormat(entry.name));
-  const indexHref = $derived(`/next/tools/sort-index?op=${format === "VCF" ? "vcf" : "bam"}%2Findex`);
+  const indexHref = $derived(`/next/tools/sort-index?op=${format === "VCF" ? "vcf" : "reads"}%2Findex`);
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
   let result = $state.raw<ViewerResult>();

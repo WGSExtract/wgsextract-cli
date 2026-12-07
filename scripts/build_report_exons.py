@@ -1,4 +1,4 @@
-"""Build the bundled exon models of `vcf callability` (assets/report/exons_<build>.tsv.gz).
+"""Build the bundled exon models of `health callability` (assets/report/exons_<build>.tsv.gz).
 
 Usage (from the repository root):
 
@@ -49,7 +49,7 @@ GIAB = (
     "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/"
     "genome-stratifications/v3.6"
 )
-# The most flanking sequence `vcf callability --flank` may assess, so the
+# The most flanking sequence `health callability --flank` may assess, so the
 # limitation intervals cover it.
 MAX_FLANK = 50
 

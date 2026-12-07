@@ -146,9 +146,13 @@ def _failure(result: dict) -> str:
     # A 4 GiB input: a coordinate sort spills 2x and writes 1x; a name sort
     # (collate) spills 2.45x, and its FASTQs are about the input's size.
     [
-        (["sort", "--memory", "1M"], 8, 4),
-        (["unalign", "--r1", "a.fq.gz", "--r2", "b.fq.gz", "--memory", "1G"], 9, 4),
-        (["to-ubam", "--memory", "1M"], 9, 4),
+        (["reads", "sort", "--memory", "1M"], 8, 4),
+        (
+            ["bam", "unalign", "--r1", "a.fq.gz", "--r2", "b.fq.gz", "--memory", "1G"],
+            9,
+            4,
+        ),
+        (["bam", "to-ubam", "--memory", "1M"], 9, 4),
     ],
     ids=["coordinate", "name", "ubam"],
 )
@@ -162,7 +166,7 @@ def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
     # Room for exactly one budget per volume; a shared one would need the sum.
     volumes.free[scratch] = spill_gb - (short == "scratch")
     volumes.free[output] = final_gb - (short == "output")
-    argv = ["bam", *command, "--input", bam, "--outdir", str(output)]
+    argv = [*command, "--input", bam, "--outdir", str(output)]
     with _files_seen_under(scratch, output) as seen:
         result = _wgsextract(capsys, *argv, "--tmp-dir", str(scratch),
                              "--threads", "1")  # fmt: skip
@@ -220,7 +224,7 @@ def test_realign_budgets_output_and_staging_volumes_separately(
     volumes.sizes[Path(bam)] = 4 * GIB
     volumes.free[output] = budgets[0] - (short == "output")
     volumes.free[scratch] = budgets[1] - (short == "scratch")
-    argv = ["realign", "--input", bam, "--ref", ref, "--outdir", str(output)]
+    argv = ["reads", "realign", "--input", bam, "--ref", ref, "--outdir", str(output)]
     with _files_seen_under(scratch, output) as seen:
         result = _wgsextract(capsys, *argv, *options, "--tmp-dir", str(scratch),
                              "--threads", "1", "--memory", "1G")  # fmt: skip
@@ -290,7 +294,7 @@ def test_small_long_read_realign_fits_under_a_gib_of_free_space(
         volumes.sizes[cram] = 100 * 10**9
         r1 = ["--r1", str(fastq), "--platform", "ont"]
     result = _wgsextract(
-        capsys, "realign", "--input", str(cram), "--ref", ref, *r1,
+        capsys, "reads", "realign", "--input", str(cram), "--ref", ref, *r1,
         "--outdir", str(output), "--format", "CRAM", "--tmp-dir", str(scratch),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
@@ -324,7 +328,7 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     volumes.free[output] = budgets[0] - (short == "output")
     volumes.free[scratch] = budgets[1] - (short == "scratch")
     result = _wgsextract(
-        capsys, "realign", "--input", str(cram), "--ref", ref, "--input-ref", str(decoding),
+        capsys, "reads", "realign", "--input", str(cram), "--ref", ref, "--input-ref", str(decoding),
         "--outdir", str(output), "--format", "CRAM", "--tmp-dir", str(scratch),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
@@ -378,7 +382,7 @@ def test_tmp_dir_overrides_the_configured_one_for_one_run(
     if failure:
         # The sort spills, then can't write its output.
         sorted_file.mkdir()
-    argv = ["bam", "sort", "--input", source, "--ref", ref, "--outdir", str(output),
+    argv = ["reads", "sort", "--input", source, "--ref", ref, "--outdir", str(output),
             "--memory", "1M", "--threads", "1", "--config", str(config)]  # fmt: skip
     assert "gone" in _failure(_wgsextract(capsys, *argv))
     log = tmp_path / "sort.log"

@@ -5,8 +5,8 @@ of alleles, not an absolute disease risk. Do not change treatment or screening
 based on it. Clinical disease scores carry this warning too.
 
 ```bash
-wgsextract score pgs --input sample.vcf.gz --build GRCh38 --trait height --download
-wgsextract score pgs --input sample.vcf.gz --build GRCh38 --pgs-id PGS000018 --download --json
+wgsextract health pgs --input sample.vcf.gz --build GRCh38 --trait height --download
+wgsextract health pgs --input sample.vcf.gz --build GRCh38 --pgs-id PGS000018 --download --json
 ```
 
 Genotypes stay on your machine. Only with `--download` is the score ID/build sent to the
@@ -66,7 +66,7 @@ records correctly; off-target calls are not stored.
 Your own additive scoring TSV (optionally gzipped) overrides Catalog selection:
 
 ```bash
-wgsextract score pgs --input sample.vcf.gz --build GRCh38 \
+wgsextract health pgs --input sample.vcf.gz --build GRCh38 \
   --scoring-file my_score.txt --min-match 0.9 --outdir scores
 ```
 
@@ -156,17 +156,17 @@ compression and variant-file extensions are not part of the output name.
 The JSON and manifest details include score sum, matched/total counts,
 match rate and reason counts, build, sample, scoring-file SHA-256, licence,
 citation and research warning. `--json` prints the usual result-manifest
-document for scripts; the typed API is `api.score.pgs(api.ScorePgsParams(...))`.
+document for scripts; the typed API is `api.health.pgs(api.HealthPgsParams(...))`.
 
 ### Ancestry-adjusted percentiles
 
-For the curated scores on **GRCh38**, `score pgs` also places the score
+For the curated scores on **GRCh38**, `health pgs` also places the score
 against the HGDP+1KG reference samples, adjusted for the sample's genetic
 ancestry, the way the PGS Catalog Calculator (`pgsc_calc`, its
 `pgscatalog.calc` 0.3.1 ancestry step) does:
 
 1. **The reference.** The unrelated HGDP and 1000 Genomes samples the
-   [`qc ancestry`](ancestry.md) PCA was trained on (gnomAD v3.1 HGDP+1KG, CC0)
+   [`ancestry admixture`](ancestry.md) PCA was trained on (gnomAD v3.1 HGDP+1KG, CC0)
    were scored with the same variant rules as your sample, on pgsc_calc's own
    HGDP+1kGP reference genotypes. That panel lacks 149 of the 3,129 samples,
    all 28 Oceanians among them (gnomAD's sample QC), so 2,980 remain: AFR 605,
@@ -180,8 +180,8 @@ ancestry, the way the PGS Catalog Calculator (`pgsc_calc`, its
    tied to the SHA-256 of the Catalog file it was built from; if the Catalog
    changes that file, or you supply your own, there is no percentile.
 2. **Your ancestry.** Your genotypes at the ~187,000 ancestry sites are
-   projected onto the reference's 10 principal components (the `qc ancestry`
-   PCA; `qc ancestry` reports the same `ancestry_pc1`…`ancestry_pc10`).
+   projected onto the reference's 10 principal components (the `ancestry admixture`
+   PCA; `ancestry admixture` reports the same `ancestry_pc1`…`ancestry_pc10`).
    Site- or sample-filtered calls are left out. With reference evidence (a
    gVCF input, or the gVCF the VCF's caller published), an absent site is
    homozygous reference only where the gVCF calls it callable reference;
@@ -247,7 +247,7 @@ manifest's metrics add `percentile` and `z_adjusted`; the TSV adds
 copies ten of them unchanged):
 
 - **Same rules as your sample.** For 3 reference samples and all 11 scores,
-  `score pgs`'s own scorer, run on their genotypes exported as a VCF, gives
+  `health pgs`'s own scorer, run on their genotypes exported as a VCF, gives
   the reference sums to 2.7e-6 (plink2's printed precision).
 - **Same adjustment as pgscatalog.calc 0.3.1.** Given the same reference,
   PCs and scores, `compare_ancestry` (Mahalanobis) and `pgs_adjust` agree on
@@ -267,7 +267,7 @@ The same build reproduces version 1's height sums exactly, and the same
 checks hold:
 
 - **Coverage.** 1,202,909 of its 1,217,710 rows (98.8%) are calibration rows.
-- **Same rules as your sample.** `score pgs`'s scorer gives the reference
+- **Same rules as your sample.** `health pgs`'s scorer gives the reference
   sums of 3 reference samples to 3.9e-6.
 - **Same adjustment as pgscatalog.calc 0.3.1.** It agrees on the most similar
   region for all 962 out-of-training samples, on Z_norm1 and Z_norm2 within

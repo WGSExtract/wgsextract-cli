@@ -1,0 +1,86 @@
+"""Parameter declarations for the reads API and command runners."""
+
+from .align import (
+    _FORMAT_DOC as _FORMAT_DOC,
+)
+from .align import (
+    ALIGNERS as ALIGNERS,
+)
+from .align import (
+    DORADO_MODELS as DORADO_MODELS,
+)
+from .align import (
+    GPU_HELP as GPU_HELP,
+)
+from .align import (
+    NATIVE_ALIGNER_SETTINGS as NATIVE_ALIGNER_SETTINGS,
+)
+from .align import (
+    PLATFORMS as PLATFORMS,
+)
+from .align import (
+    PRESETS as PRESETS,
+)
+from .align import (
+    REALIGN_STEPS as REALIGN_STEPS,
+)
+from .align import (
+    SHARED_CLI_HELP as SHARED_CLI_HELP,
+)
+from .align import (
+    ReadsAlignParams as ReadsAlignParams,
+)
+from .align import (
+    ReadsBasecallParams as ReadsBasecallParams,
+)
+from .align import (
+    ReadsRealignParams as ReadsRealignParams,
+)
+from .align import (
+    _dense_suffix_array_param as _dense_suffix_array_param,
+)
+from .align import (
+    _fast_param as _fast_param,
+)
+from .align import (
+    _native_aligners_param as _native_aligners_param,
+)
+from .align import (
+    _output_profile_param as _output_profile_param,
+)
+from .align import (
+    _prefer_native_gpu_param as _prefer_native_gpu_param,
+)
+from .align import (
+    models_directory as models_directory,
+)
+from .files import (
+    ReadsArchiveParams as ReadsArchiveParams,
+)
+from .files import (
+    ReadsIndexParams as ReadsIndexParams,
+)
+from .files import (
+    ReadsMergeParams as ReadsMergeParams,
+)
+from .files import (
+    ReadsRepairParams as ReadsRepairParams,
+)
+from .files import (
+    ReadsRestoreParams as ReadsRestoreParams,
+)
+from .files import (
+    ReadsSortParams as ReadsSortParams,
+)
+from .files import (
+    ReadsSplitParams as ReadsSplitParams,
+)
+from .files import (
+    ReadsSubsetParams as ReadsSubsetParams,
+)
+from .files import (
+    ReadsUnindexParams as ReadsUnindexParams,
+)
+from .files import (
+    ReadsUnsortParams as ReadsUnsortParams,
+)

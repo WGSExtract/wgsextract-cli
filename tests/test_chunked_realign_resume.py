@@ -77,7 +77,7 @@ def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
         (workdir / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
     with caplog.at_level("INFO"):
-        run_wgsextract("realign", *argv)
+        run_wgsextract("reads", "realign", *argv)
     assert "Resuming the chunked alignment: 2 of " in caplog.text
     whole = tmp_path / "whole"
     _realign(ont["cram"], ont["ref"], whole, "--chunk-size", "0", "--format", fmt)

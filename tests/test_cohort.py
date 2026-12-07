@@ -500,7 +500,7 @@ def test_1288_cohort_api_bed_parquet_and_opt_in(cohort, tmp_path):
     ancestry.write_text(
         json.dumps(
             {
-                "command": "qc ancestry",
+                "command": "ancestry admixture",
                 "status": "ok",
                 "inputs": [
                     {"role": "input", "fingerprint": fingerprint(source)},
@@ -603,7 +603,7 @@ def test_1288_cohort_refuses_unverifiable_bindings(cohort, tmp_path, problem, ex
         path.write_text(
             json.dumps(
                 {
-                    "command": "qc ancestry",
+                    "command": "ancestry admixture",
                     "status": "ok",
                     "inputs": [
                         {
@@ -725,7 +725,7 @@ def test_1442_cohort_warns_only_for_assessed_relatedness(
     relate.write_text(
         json.dumps(
             {
-                "command": "qc relate",
+                "command": "ancestry relate",
                 "status": "ok",
                 "inputs": [
                     {"role": "input", "path": str(alias), "fingerprint": fingerprint(p)}
@@ -771,3 +771,159 @@ def test_1442_cohort_warns_only_for_assessed_relatedness(
         else:
             assert not matches
     assert "secret-" not in result.to_json()
+
+
+def test_2181_cohort_upgrade_migration_preserves_ancestry_and_relatedness_bindings(
+    cohort, tmp_path
+):
+    """Migrating pre-upgrade ancestry and relatedness manifests updates matching
+    SHA-256 bindings in wgsextract.cohort/1 documents without weakening checksum
+    validation."""
+    from wgsextract_cli.core.command_migration import (
+        RENAMED_COMMANDS,
+        migrate_paths,
+    )
+    from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
+
+    old_ancestry = next(
+        old for old, new in RENAMED_COMMANDS.items() if new == "ancestry admixture"
+    )
+    old_relate = next(
+        old for old, new in RENAMED_COMMANDS.items() if new == "ancestry relate"
+    )
+
+    manifest, document = cohort
+    person_a, person_b = document["participants"][:2]
+    vcf_a = tmp_path / person_a["variants"]["path"]
+    vcf_b = tmp_path / person_b["variants"]["path"]
+
+    ancestry = tmp_path / "secret-ancestry.manifest.json"
+    ancestry.write_text(
+        json.dumps(
+            {
+                "schema": RESULT_SCHEMA,
+                "command": old_ancestry,
+                "status": "ok",
+                "inputs": [
+                    {"role": "input", "fingerprint": fingerprint(vcf_a)},
+                    {
+                        "role": "ancestry_reference",
+                        "fingerprint": "wgse-fp1:" + "a" * 64,
+                    },
+                ],
+                "metrics": {
+                    "ancestry_build": "hg38",
+                    "ancestry_reference_version": "v-test",
+                    "ancestry_pca_sites_fraction": 0.8,
+                    **{f"ancestry_pc{i}": i / 10 for i in range(1, 11)},
+                },
+            }
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    person_a["ancestry"] = _binding(ancestry)
+
+    samples = tmp_path / "secret-relate.samples.tsv"
+    samples.write_text(
+        "input\tsample\tsex\tsex_confidence\tcalled_sites_only\n"
+        f"{vcf_a}\t{person_a['sample']}\tUnknown\tlow\tfalse\n"
+        f"{vcf_b}\t{person_b['sample']}\tUnknown\tlow\tfalse\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    pairs = tmp_path / "secret-relate.pairs.tsv"
+    pairs.write_text(
+        "sample_a\tsample_b\trelationship\trelatedness\tflagged\n"
+        f"{person_a['sample']}\t{person_b['sample']}\tunrelated\t0.0\tfalse\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    relate = tmp_path / "secret-relate.manifest.json"
+    relate.write_text(
+        json.dumps(
+            {
+                "schema": RESULT_SCHEMA,
+                "command": old_relate,
+                "status": "ok",
+                "inputs": [
+                    {
+                        "role": "input",
+                        "path": str(vcf_a),
+                        "fingerprint": fingerprint(vcf_a),
+                    },
+                    {
+                        "role": "input",
+                        "path": str(vcf_b),
+                        "fingerprint": fingerprint(vcf_b),
+                    },
+                ],
+                "outputs": [
+                    {"role": "relate_samples", "fingerprint": fingerprint(samples)},
+                    {"role": "relate_pairs", "fingerprint": fingerprint(pairs)},
+                ],
+            }
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    document["relatedness"] = {
+        "result": _binding(relate),
+        "samples": _binding(samples),
+        "pairs": _binding(pairs),
+    }
+    manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
+
+    # Tampered cohort document with mismatched SHA-256s must NOT be silently fixed.
+    tampered_manifest = tmp_path / "secret-tampered-cohort.json"
+    tampered_doc = json.loads(json.dumps(document))
+    tampered_doc["participants"][0]["ancestry"]["sha256"] = "0" * 64
+    tampered_doc["relatedness"]["result"]["sha256"] = "f" * 64
+    tampered_manifest.write_text(
+        json.dumps(tampered_doc), encoding="utf-8", newline="\n"
+    )
+
+    # Pre-migration, retired commands are rejected.
+    before = summarize(
+        CohortSummarizeParams(cohort_manifest=manifest, outdir=tmp_path / "before"),
+        check=False,
+    )
+    assert before.exit_code != 0
+
+    # Migrate manifests and dependent cohort bindings.
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 3
+    assert (
+        json.loads(ancestry.read_text(encoding="utf-8"))["command"]
+        == "ancestry admixture"
+    )
+    assert (
+        json.loads(relate.read_text(encoding="utf-8"))["command"] == "ancestry relate"
+    )
+
+    # Valid cohort now passes full SHA-256 verification and joins both QC inputs.
+    after = summarize(
+        CohortSummarizeParams(
+            cohort_manifest=manifest,
+            outdir=tmp_path / "after",
+            include_identifiers=True,
+        )
+    )
+    assert after.exit_code == 0
+    assert after.metrics["ancestry_available"] == 1
+    assert any(w.code == "cohort_relatedness_unassessed" for w in after.warnings)
+
+    # Tampered cohort still has both bad digests untouched and fails checksum validation.
+    tampered_after = json.loads(tampered_manifest.read_text(encoding="utf-8"))
+    assert tampered_after["participants"][0]["ancestry"]["sha256"] == "0" * 64
+    assert tampered_after["relatedness"]["result"]["sha256"] == "f" * 64
+    rejected = summarize(
+        CohortSummarizeParams(
+            cohort_manifest=tampered_manifest,
+            outdir=tmp_path / "rejected",
+        ),
+        check=False,
+    )
+    assert rejected.exit_code != 0
+    assert rejected.error is not None
+    assert "sha-256 mismatch" in rejected.error.message.lower()

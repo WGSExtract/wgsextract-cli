@@ -142,8 +142,8 @@
       "properties": {
         "op": {
           "enum": [
-            "bam/index",
-            "bam/sort",
+            "reads/index",
+            "reads/sort",
             "vcf/index",
             "vcf/bgzf",
             "vcf/sort",
@@ -180,8 +180,8 @@
       "properties": {
         "op": {
           "enum": [
-            "bam/index",
-            "bam/sort",
+            "reads/index",
+            "reads/sort",
             "vcf/index",
             "vcf/bgzf",
             "vcf/sort",
@@ -236,8 +236,8 @@
         },
         "repair_op": {
           "enum": [
-            "bam/index",
-            "bam/sort",
+            "reads/index",
+            "reads/sort",
             "vcf/index",
             "vcf/bgzf",
             "vcf/sort",
@@ -2421,8 +2421,8 @@
         },
         "repair_op": {
           "enum": [
-            "bam/index",
-            "bam/sort",
+            "reads/index",
+            "reads/sort",
             "vcf/index",
             "vcf/bgzf",
             "vcf/sort",

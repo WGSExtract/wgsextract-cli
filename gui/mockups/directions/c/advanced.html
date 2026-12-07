@@ -103,11 +103,11 @@
       <div class="card">
         <div class="card__header"><h2 class="card__title">Command</h2><button class="btn btn--sm btn--ghost" type="button" data-toast="Copied"><i data-icon="copy"></i>Copy</button></div>
         <div class="seg" data-seg="cmdview" role="group" aria-label="Show as"><button class="seg__btn" type="button" value="cli" aria-pressed="true">CLI</button><button class="seg__btn" type="button" value="api">API</button></div>
-        <pre class="xsmall" data-when="cmdview:cli" style="margin: 0; white-space: pre-wrap; overflow-wrap: anywhere"><code>wgsextract realign \
+        <pre class="xsmall" data-when="cmdview:cli" style="margin: 0; white-space: pre-wrap; overflow-wrap: anywhere"><code>wgsextract reads realign \
   --input /Volumes/Genomes/HG003/HG003.hs37d5.38x.bam \
   --ref hs38 --format CRAM --sample HG003 \
   --threads 12 --memory 2G</code></pre>
-        <pre class="xsmall" data-when="cmdview:api" hidden style="margin: 0; white-space: pre-wrap; overflow-wrap: anywhere"><code>POST /v1/ops/realign
+        <pre class="xsmall" data-when="cmdview:api" hidden style="margin: 0; white-space: pre-wrap; overflow-wrap: anywhere"><code>POST /v1/ops/reads/realign
 {"input": "/Volumes/Genomes/HG003/HG003.hs37d5.38x.bam",
  "ref": "…/reference/genomes/hs38.fa.gz",
  "format": "CRAM", "sample": "HG003",

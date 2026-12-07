@@ -23,7 +23,7 @@ test("#2102: archived lineage prefers an attributable result and distinguishes a
     status: "ready",
     y_sex_evidence: { value: "Female", method: "chrX/chrY depth", confidence: "medium", declared: false },
   };
-  const job = { op: "lineage/y-haplogroup", result: { metrics: { haplogroup: "R1b-L21" } } };
+  const job = { op: "lineage/y", result: { metrics: { haplogroup: "R1b-L21" } } };
   const questionable = { job, file };
   const forced = { job: { ...job, params: { force: true } }, file };
   assert.match(historicYResultNotice(job, person, file) ?? "", /Not meaningful/);

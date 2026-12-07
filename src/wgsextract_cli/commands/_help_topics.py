@@ -50,9 +50,9 @@ any VCF or annotation used with it must all be the same build.
   T2T / CHM13     the first complete, gap-free human genome
 
 'info' reports a file's build. To move a BAM/CRAM to another build, re-map
-its reads with 'realign' (--ref names the build to move to):
+its reads with 'reads realign' (--ref names the build to move to):
   wgsextract info --input sample.cram
-  wgsextract realign --input sample_hg19.bam --ref hs38.fa
+  wgsextract reads realign --input sample_hg19.bam --ref hs38.fa
 """,
     ),
     "mygenomes-library": HelpTopic(

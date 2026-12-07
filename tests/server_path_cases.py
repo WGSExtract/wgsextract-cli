@@ -15,8 +15,8 @@ _PANEL_CNV_PATHS = {
 # Requests each operation accepts with every path inside _DATA, beyond its
 # required fields; a field's companions are what it needs beside it.
 _BASE_REQUESTS: dict[str, dict[str, Any]] = {
-    "align": {"r1": "C:/data/r1.fq"},
-    "realign": {"input": "C:/data/a.bam"},
+    "reads/align": {"r1": "C:/data/r1.fq"},
+    "reads/realign": {"input": "C:/data/a.bam"},
     "pet-align": {"r1": _FILE},
     "qc/fastp": {"r1": _FILE},
     "analyze/batch-gen": {"output": _DATA + r"\batch.csv"},
@@ -25,9 +25,9 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "bam/to-ubam": {"input": _FILE},
     # Each needs one thing to do.
     "fastq/merge": {"input": _FILE, "merge_lanes": True},
-    "fastq/split": {"input": _FILE, "split_pairs": True},
+    "reads/split": {"input": _FILE, "split_pairs": True},
     "extract/custom": {"region": "chrM"},
-    "extract/bam-subset": {"fraction": 0.5},
+    "reads/subset": {"fraction": 0.5},
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},
     "info/calculate-coverage": {"input": _FILE},
@@ -38,8 +38,8 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "vcf/impute": {"input": _FILE, "ref": _DATA},
     "vcf/regulatory": {"ref": _DATA},
     "vcf/gtex": {"ref": _DATA},
-    "panel/audit": {"research_panel": True},
-    "panel/bed": {"genes": ["BRCA1"]},
+    "health/panel/audit": {"research_panel": True},
+    "health/panel/bed": {"genes": ["BRCA1"]},
     "qc/vcf": {"input": _FILE},
     # The My Genomes library defaults to one in the home folder; add and set
     # each need one thing to do.
@@ -67,8 +67,8 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "vep/delete": {"vep_cache": _DATA},
 }
 _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
-    ("basecall", "regions_bed"): {"alignment": _FILE, "regions_bed": _FILE},
-    ("basecall", "alignment"): {"alignment": _FILE, "regions_bed": _FILE},
+    ("reads/basecall", "regions_bed"): {"alignment": _FILE, "regions_bed": _FILE},
+    ("reads/basecall", "alignment"): {"alignment": _FILE, "regions_bed": _FILE},
     ("bam/to-ubam", "r1"): {"input": None, "r1": _FILE},
     ("bam/to-ubam", "r2"): {"input": None, "r1": _FILE},
     ("methylation/regions", "phase_blocks"): {
@@ -77,8 +77,8 @@ _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
         "phase_blocks": _DATA + r"\phased.blocks.tsv",
     },
     ("vcf/impute", "vcf_input"): {"input": None, "vcf_input": _FILE},
-    ("panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
-    ("panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
+    ("health/panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
+    ("health/panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
     ("ref/recheck", "save_answers"): {"online": True},
 }
 
@@ -135,20 +135,21 @@ _IN = r"C:\data\a.bam"
 _ALIGN_REQUESTS = {
     # Windows accepts slash separators. On POSIX, the native API otherwise
     # sees the backslashes as part of the read-group file name.
-    "align": {"r1": "C:/data/r1.fq", "ref": r"C:\data\ref.fa"},
-    "realign": {"input": "C:/data/a.bam", "ref": r"C:\data\ref.fa"},
+    "reads/align": {"r1": "C:/data/r1.fq", "ref": r"C:\data\ref.fa"},
+    "reads/realign": {"input": "C:/data/a.bam", "ref": r"C:\data\ref.fa"},
 }
 
 
 _VCF_FILE_OPS = (
-    "annotate", "filter", "table", "to-fasta", "trio", "clinvar", "revel",
-    "phylop", "cadd", "gerp", "gnomad", "spliceai", "alphamissense", "pharmgkb",
-    "pharmcat", "regulatory", "gtex", "chain-annotate",
+    "vcf/annotate", "vcf/filter", "vcf/table", "vcf/to-fasta", "vcf/trio",
+    "vcf/clinvar", "vcf/revel", "vcf/phylop", "vcf/cadd", "vcf/gerp",
+    "vcf/gnomad", "vcf/spliceai", "vcf/alphamissense", "vcf/pharmgkb",
+    "health/pgx", "vcf/regulatory", "vcf/gtex", "vcf/chain-annotate",
 )  # fmt: skip
 _VCF_PATHS = [
-    (f"vcf/{name}", item)
-    for name in _VCF_FILE_OPS
-    for item in find(f"vcf/{name}").fields()
+    (op, item)
+    for op in _VCF_FILE_OPS
+    for item in find(op).fields()
     if item.spec.path and not item.spec.local_only
 ]
 
@@ -189,7 +190,7 @@ _CALLER_PATHS = [
 
 _REPAIR_PATHS = [
     (op, item)
-    for op in ("repair/ftdna-bam", "repair/ftdna-vcf")
+    for op in ("reads/repair", "repair/ftdna-vcf")
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]
@@ -218,11 +219,11 @@ _EXAMPLE_PATHS = [
 _TYPING_PATHS = [
     (op, item)
     for op in (
-        "typing/cyp2d6",
-        "typing/hla",
-        "typing/smn",
-        "typing/str",
-        "typing/target-cnv",
+        "health/cyp2d6",
+        "health/hla",
+        "health/smn",
+        "health/repeats",
+        "health/target-cnv",
     )
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file

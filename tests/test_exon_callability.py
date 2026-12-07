@@ -1,4 +1,4 @@
-"""Exon callability (#1177): `vcf callability` and the report's not-reported /
+"""Exon callability (#1177): `health callability` and the report's not-reported /
 not-readable / not-run results, on real samtools and bcftools output."""
 
 import csv
@@ -122,8 +122,8 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _callability(folder: Path, **params: object) -> api.Result:
-    return api.vcf.callability(
-        api.VcfCallabilityParams(
+    return api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=folder / "snps.vcf.gz",
             gene_list=str(folder / "genes.tsv"),
             exons=folder / "exons.tsv",
@@ -241,8 +241,8 @@ def test_1177_refuses_an_exon_model_of_another_build(
     sample: Path, tmp_path: Path
 ) -> None:
     other = _model(tmp_path / "other.tsv", length=LENGTH + 1)
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(
+    result = api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=sample / "snps.vcf.gz", gene_list=str(sample / "genes.tsv"),
             exons=other, outdir=tmp_path,
         ),
@@ -250,8 +250,8 @@ def test_1177_refuses_an_exon_model_of_another_build(
     )  # fmt: skip
     assert result.exit_code != 0
     assert "another build" in _error(result)
-    bundled = api.vcf.callability(
-        api.VcfCallabilityParams(vcf_input=sample / "snps.vcf.gz", outdir=tmp_path),
+    bundled = api.health.callability(
+        api.HealthCallabilityParams(vcf_input=sample / "snps.vcf.gz", outdir=tmp_path),
         check=False,
     )
     assert bundled.exit_code != 0
@@ -271,8 +271,8 @@ def test_1177_a_vcf_without_reference_evidence_says_how_to_get_it(
         encoding="utf-8",
         newline="\n",
     )
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(vcf_input=Path(bgzip_index(vcf)), outdir=tmp_path),
+    result = api.health.callability(
+        api.HealthCallabilityParams(vcf_input=Path(bgzip_index(vcf)), outdir=tmp_path),
         check=False,
     )
     assert result.exit_code != 0
@@ -306,8 +306,8 @@ def test_1177_an_exon_model_missing_an_exon_is_refused(
         + "\n",
         encoding="utf-8",
     )
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(
+    result = api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=sample / "snps.vcf.gz", gene_list=str(sample / "genes.tsv"),
             exons=model, outdir=tmp_path,
         ),
@@ -340,8 +340,8 @@ def test_1357_structural_variant_end_is_not_reference_evidence(tmp_path: Path) -
         + "chr7\t1\t.\tA\t<DEL>\t50\tPASS\tEND=6000\tGT\t0/1\n"
     )
     structural.write_text(text, encoding="utf-8", newline="\n")
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(
+    result = api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=Path(bgzip_index(structural)), exons=_model(tmp_path / "exons.tsv"),
             gene_list=str(_genes(tmp_path)), outdir=tmp_path,
         ),
@@ -373,8 +373,8 @@ def test_1357_invalid_cds_bounds_do_not_hide_unread_exon(
             row[ec.MODEL_COLUMNS.index("cds_end")] = bounds[1]
             lines[i] = "\t".join(row)
     model.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(
+    result = api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=sample / "snps.vcf.gz", exons=model,
             gene_list=str(sample / "genes.tsv"), outdir=tmp_path,
         ),
@@ -414,8 +414,8 @@ def test_1357_unresolved_or_low_quality_alt_is_not_readable(
             "chr7\t500\t.\tA\tG,<NON_REF>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\nchr7\t501",
         )
     gvcf.write_text(text, encoding="utf-8", newline="\n")
-    api.vcf.callability(
-        api.VcfCallabilityParams(
+    api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
             gene_list=str(_genes(tmp_path)), outdir=tmp_path,
         )
@@ -438,8 +438,8 @@ def test_1357_multisample_gvcf_does_not_silently_assess_first_sample(
         "\t0/0:5:30\n", "\t0/0:5:30\t./.:.:.\n"
     )
     gvcf.write_text(text, encoding="utf-8", newline="\n")
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(
+    result = api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
             gene_list=str(_genes(tmp_path)), outdir=tmp_path,
         ),
@@ -470,8 +470,8 @@ def test_1357_passing_alt_does_not_mask_overlapping_failed_call(
         "chr7\t501\t.\tA\t<NON_REF>\t.\t.\tEND=1000\tGT:GQ:MIN_DP\t0/0:50:30",
     )
     gvcf.write_text(text, encoding="utf-8", newline="\n")
-    api.vcf.callability(
-        api.VcfCallabilityParams(
+    api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
             gene_list=str(_genes(tmp_path)), outdir=tmp_path,
         )
@@ -485,8 +485,8 @@ def test_1177_low_genotype_quality_blocks_are_not_read(tmp_path: Path) -> None:
     """A GQ gVCF (GATK-style blocks): depth 30 everywhere, but GQ 5 from 1001."""
     gvcf = tmp_path / "sample.g.vcf"
     gvcf.write_text(_GQ_GVCF, encoding="utf-8", newline="\n")
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(
+    result = api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
             gene_list=str(_genes(tmp_path)), outdir=tmp_path,
         )
@@ -550,7 +550,7 @@ def test_1177_report_separates_not_reported_not_readable_and_not_run(
     assert section["counts"]["result_not_reported"] == 1
     assert section["all_exons"] == "exon_callability.tsv"
     assert section["evidence"] == "bcftools.g.vcf.gz"
-    assert section["sources"][0]["command"] == "vcf callability"
+    assert section["sources"][0]["command"] == "health callability"
     assert "does not rule out disease" in section["note"]
     markdown = (tmp_path / "S_personal_report.md").read_text(encoding="utf-8")
     html = (tmp_path / "S_personal_report.html").read_text(encoding="utf-8")
@@ -716,7 +716,7 @@ def test_1177_report_without_a_callability_run_says_how_to_run_it(
     assert section["status"] == "not_run"
     commands = [m["command"] for m in section["missing"]]
     assert commands[0].endswith("--reference-evidence gvcf")
-    assert commands[-1].startswith("wgsextract vcf callability")
+    assert commands[-1].startswith("wgsextract health callability")
 
 
 def test_1177_bundled_models_cover_every_built_in_gene_and_flag_pms2_paralog_exons() -> (
@@ -753,8 +753,8 @@ def test_1177_a_grch37_gvcf_is_assessed_with_the_hg19_model(tmp_path: Path) -> N
         encoding="utf-8",
         newline="\n",
     )
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(vcf_input=Path(bgzip_index(gvcf)), outdir=tmp_path)
+    result = api.health.callability(
+        api.HealthCallabilityParams(vcf_input=Path(bgzip_index(gvcf)), outdir=tmp_path)
     )
     document = json.loads((tmp_path / "exon_callability.json").read_text(encoding="utf-8"))  # fmt: skip
     assert document["build"] == "hg19"
@@ -782,8 +782,8 @@ def test_1285_pms2_names_specialist_but_remains_unreadable(tmp_path: Path) -> No
     )
     genes = tmp_path / "genes.tsv"
     genes.write_text("gene\nPMS2\n", encoding="utf-8")
-    api.vcf.callability(
-        api.VcfCallabilityParams(
+    api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=Path(bgzip_index(gvcf)), gene_list=str(genes), outdir=tmp_path
         )
     )
@@ -792,7 +792,7 @@ def test_1285_pms2_names_specialist_but_remains_unreadable(tmp_path: Path) -> No
     assert exon["status"] == "specialist_required"
     assert int(exon["callable_reference_bases"]) > 0
     assert exon["readable_bases"] == "0"
-    assert exon["specialist"] == "typing paraphase --genes pms2"
+    assert exon["specialist"] == "health paralogs --genes pms2"
     assert rows["PMS2", 6]["specialist"] == ""
     gene = json.loads((tmp_path / "exon_callability.json").read_text(encoding="utf-8"))["genes"][0]  # fmt: skip
     assert gene["specialist"] == exon["specialist"]

@@ -109,8 +109,8 @@
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(operation && sourceRule(op, operation.params));
-  const familyOption = $derived(op === "qc/relate" && operation?.params.properties.pedigree_records);
-  const requirePair = $derived(op === "qc/relate" && operation?.params.properties.require_pair);
+  const familyOption = $derived(op === "ancestry/relate" && operation?.params.properties.pedigree_records);
+  const requirePair = $derived(op === "ancestry/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
   const inactive = $derived(inactiveFields(op, drafts));
   const hiddenFields = $derived(
@@ -143,13 +143,10 @@
       : []
   );
   const trio = $derived(rows.filter(({ name }) => recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name)));
-  const sourceRows = $derived(
-    op === "vcf/trio"
-      ? []
-      : rows.filter(({ name }) => primary.some((field) => field.name === name) || (op === "align" && name === "r2"))
-  );
+  const isSource = (name: string) => primary.some((f) => f.name === name) || (op === "reads/align" && name === "r2");
+  const sourceRows = $derived(op === "vcf/trio" ? [] : rows.filter(({ name }) => isSource(name)));
   const sourceFields = $derived(new Set([...sourceRows, ...trio].map(({ name }) => name)));
-  const mate = $derived(op === "align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
+  const mate = $derived(op === "reads/align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
   const choices = $derived(
     libraryChoices(library, person).flatMap((entry) => {
       const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
@@ -233,7 +230,9 @@
   );
   const combined = $derived(op === scoresOp && slug === "scores");
   const offlineData = $derived(
-    op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
+    op.startsWith("vep/") ||
+      op.startsWith("vcf/") ||
+      ["reads/align", "reads/realign", "health/callability"].includes(op)
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const toolState = $derived(
@@ -691,7 +690,7 @@
       <LibraryPedigree rows={family} enabled={useLibraryPed} disabled={inputsLocked} change={choosePedigree} />
     {/if}
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
-    {#if op === "align" && source && !source.person}
+    {#if op === "reads/align" && source && !source.person}
       <div class="notice tool-caveat unassigned">
         <div>
           <strong>{formText.theseReadsAreUnassigned}</strong><span>

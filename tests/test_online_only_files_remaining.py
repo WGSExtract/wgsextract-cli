@@ -695,14 +695,14 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
 
 
 # ---------------------------------------------------------------------------
-# Item 9: preflight.py:189 qc/roh af_file warning, field mapping & dedup
+# Item 9: preflight.py:189 ancestry/roh af_file warning, field mapping & dedup
 # ---------------------------------------------------------------------------
 
 
-def test_2253_qc_roh_online_only_af_file_gets_preflight_warning_and_dedup(
+def test_2253_ancestry_roh_online_only_af_file_gets_preflight_warning_and_dedup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2253: an online-only qc/roh af_file (and companion index) outside the Library
+    """#2253: an online-only ancestry/roh af_file (and companion index) outside the Library
     must appear in preflight input_online_only diagnostics mapped to af_file, without
     duplicates and without reading either file."""
     vcf = tmp_path / "sample.vcf"
@@ -742,7 +742,7 @@ def test_2253_qc_roh_online_only_af_file_gets_preflight_warning_and_dedup(
             "af_file": str(af_file),
             "outdir": str(outdir),
         }
-        est = estimate({"op": "qc/roh", "params": params}, guard, manager)
+        est = estimate({"op": "ancestry/roh", "params": params}, guard, manager)
         online_diags = [
             d for d in est["diagnostics"] if d["code"] == "input_online_only"
         ]
@@ -755,7 +755,7 @@ def test_2253_qc_roh_online_only_af_file_gets_preflight_warning_and_dedup(
                 assert d["field"] == "af_file"
                 assert d["severity"] == "warning"
 
-        op = find("qc/roh")
+        op = find("ancestry/roh")
         with pytest.raises(RequestError) as exc_info:
             manager.submit(op, params, guard=guard)
         assert exc_info.value.status == 409

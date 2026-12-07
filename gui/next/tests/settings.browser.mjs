@@ -73,7 +73,7 @@ test("#2009: a blocked download opens Network and privacy without changing conse
         jobs: [
           {
             id: "offline",
-            op: "score/pgs",
+            op: "health/pgs",
             kind: "job",
             created: "2026-01-01",
             status: "failed",
@@ -235,11 +235,11 @@ test(
     const license = { name: "Fixture Public License", terms: "Research use only", url: "https://example.org/license" };
     let installed = false;
     const actions = [];
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "basecall", kind: "job" }] } }));
-    await page.route("**/v1/ops/basecall", (route) =>
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "reads/basecall", kind: "job" }] } }));
+    await page.route("**/v1/ops/reads/basecall", (route) =>
       route.fulfill({
         json: {
-          op: "basecall",
+          op: "reads/basecall",
           kind: "job",
           params: { required: ["input"], properties: { input: { type: "string", format: "path" } } },
         },

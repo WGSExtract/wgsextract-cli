@@ -1,24 +1,24 @@
 import { recipe, region } from "./recipe-shared.ts";
 
 export const sortIndexRecipes = {
-  "bam/sort": recipe(
+  "reads/sort": recipe(
     "next.data.run.bam-sort.action",
     "next.data.run.bam-sort.output",
     "next.data.run.bam-sort.lesson",
     region,
     "gene"
   ),
-  "bam/index": recipe(
+  "reads/index": recipe(
     "next.data.run.bam-index.action",
     "next.data.run.bam-index.output",
     "next.data.run.bam-index.lesson"
   ),
-  "bam/unsort": recipe(
+  "reads/unsort": recipe(
     "next.data.run.bam-unsort.action",
     "next.data.run.bam-unsort.output",
     "next.data.run.bam-unsort.lesson"
   ),
-  "bam/unindex": recipe(
+  "reads/unindex": recipe(
     "next.data.run.bam-unindex.action",
     "next.data.run.bam-unindex.output",
     "next.data.run.bam-unindex.lesson"

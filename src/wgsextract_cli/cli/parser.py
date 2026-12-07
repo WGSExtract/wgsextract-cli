@@ -78,7 +78,7 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 # Apple Silicon: bcftools calls variants with wgse-mimalloc when installed: "auto" or "off"
 # mimalloc = "auto"
 
-# --- Y haplogroup trees (lineage y-haplogroup) ---
+# --- Y haplogroup trees (lineage y) ---
 # y_tree = "yfull"  # or yfull_v10, ftdna, isogg, or a [y_trees] id (end of file)
 
 # --- Variant Processing ---

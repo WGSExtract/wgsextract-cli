@@ -31,8 +31,8 @@ W "info" @("info", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "
 W "info_cram" @("info", "--input", $CRAM, "--ref", $REF, "--outdir", (Join-Path $Out "info_cram"))
 W "mt_bam" @("extract", "mt-bam", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_bam"))
 W "mito_vcf" @("extract", "mito-vcf", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mito_vcf"))
-W "mt_haplo" @("lineage", "mt-haplogroup", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_haplo"))
-W "y_haplo" @("lineage", "y-haplogroup", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "y_haplo"))
+W "mt_haplo" @("lineage", "mt", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_haplo"))
+W "y_haplo" @("lineage", "y", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "y_haplo"))
 # Evidence includes predictions, not the downloaded reference-table cache.
 foreach ($Cache in @("reference/yleaf", "reference/haplogrep3")) {
     $CachePath = Join-Path $Out $Cache
@@ -46,7 +46,7 @@ W "snp" @("vcf", "snp", "--input", $BAM, "--ref", $REF, "--region", "20", "--plo
 W "sample_sex" @("sample", "set", "--input", $BAM, "--sex", "Male")
 # The 5x fixture uses the real confidence defaults; explain weak-site no-calls.
 W "microarray" @("microarray", "--input", $BAM, "--ref", $REF, "--ref-vcf-tab", $TARGETS, "--ploidy-file", (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt"), "--formats", "23andme_v5", "--call-reasons", "--outdir", (Join-Path $Out "microarray"))
-W "align" @("align", "--r1", $R1, "--r2", $R2, "--ref", $REF, "--outdir", (Join-Path $Out "align"))
+W "align" @("reads", "align", "--r1", $R1, "--r2", $R2, "--ref", $REF, "--outdir", (Join-Path $Out "align"))
 W "gatk" @("vcf", "gatk", "--input", $BAM, "--ref", $REF, "--region", "20:1-200000", "--outdir", (Join-Path $Out "gatk"))
 W "must_fail" @("info", "--input", (Join-Path $Data "does-not-exist.bam"), "--outdir", (Join-Path $Out "must_fail"))
 Write-Host "workload finished"

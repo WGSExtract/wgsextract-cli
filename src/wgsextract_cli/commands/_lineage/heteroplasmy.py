@@ -1,6 +1,6 @@
 """Keep mutserve's mtDNA heteroplasmy evidence for ``report`` (#1175).
 
-``lineage mt-haplogroup --contamination`` on a BAM/CRAM calls chrM with
+``lineage mt --contamination`` on a BAM/CRAM calls chrM with
 mutserve. Its calls (VCF, with each call's level) and its per-position read
 table (``--write-raw``: depth and base fractions on each strand) are kept,
 unchanged, in the coordinates of the mtDNA reference the reads were called

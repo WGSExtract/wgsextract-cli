@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from .job_paths import Submission
 
 PATH = "/v1/jobs/analysis-batch"
-OPERATIONS = ("lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray")
+OPERATIONS = ("lineage/mt", "lineage/y", "microarray")
 MAX_JOBS = 128
 
 

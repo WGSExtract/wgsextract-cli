@@ -138,6 +138,7 @@ class JobManager:
         allow_large_download: bool = False,
         ephemeral: bool = False,
         remove_discovery: Callable[[], None] | None = None,
+        owner_lock_timeout: float = 0.0,
     ) -> None:
         from wgsextract_cli.core.working_copies import working_copy_overrides
 
@@ -192,7 +193,8 @@ class JobManager:
             directory.chmod(0o700)
         self._owner = contextlib.ExitStack()
         try:
-            self._owner.enter_context(exclusive_lock(directory / "owner", timeout=0))
+            lock = exclusive_lock(directory / "owner", timeout=owner_lock_timeout)
+            self._owner.enter_context(lock)
         except WGSExtractError:
             raise WGSExtractError(
                 f"Another wgsextract server is using {directory}; stop it first."
@@ -374,9 +376,7 @@ class JobManager:
             )
 
     def _effective_allowed(self) -> list[str] | None:
-        if self.allowed is None:
-            return None
-        if self.catalog_root is None:
+        if self.allowed is None or self.catalog_root is None:
             return self.allowed
         from .library_mygenomes import catalogued_allowed_paths
 

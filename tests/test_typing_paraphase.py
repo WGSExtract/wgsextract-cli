@@ -16,7 +16,7 @@ from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract, sam_to_bam
 from tests.test_pharmcat import SNPS, _release, _vcf
-from wgsextract_cli.api import TypingParaphaseParams, genotyping
+from wgsextract_cli.api import HealthParalogsParams, health
 from wgsextract_cli.core.results import CommandResult
 
 pytestmark = [
@@ -143,8 +143,8 @@ def _run(
     genes: str = "SMN1,PMS2,STRC",
     executable: Path | None = None,
 ) -> CommandResult:
-    return genotyping.paraphase(
-        TypingParaphaseParams(
+    return health.paralogs(
+        HealthParalogsParams(
             input=bam, ref=ref, genes=genes, threads=1, outdir=outdir,
             pacbio_licensed_executable=executable,
         ),
@@ -272,7 +272,7 @@ def test_1883_paraphase_outside_call_reaches_pharmcat(
     vcf = _vcf(tmp_path / "sample.vcf.gz", SNPS)
     pgx = tmp_path / "pgx"
     run_wgsextract(
-        "vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir", str(release),
+        "health", "pgx", "--vcf-input", vcf, "--pharmcat-dir", str(release),
         "--outdir", str(pgx), "--outside-call", str(outside),
     )  # fmt: skip
     assert (pgx / "sample.outside.tsv").read_bytes() == expected

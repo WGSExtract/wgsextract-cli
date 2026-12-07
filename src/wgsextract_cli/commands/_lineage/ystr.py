@@ -90,7 +90,7 @@ def run_y_str(params: YStrParams) -> None:
     if not is_cram and not input_file.lower().endswith(".bam"):
         raise WGSExtractError(
             "Y-STR calling needs reads: pass an indexed BAM or CRAM. "
-            "Align FASTQ with `wgsextract align` first."
+            "Align FASTQ with `wgsextract reads align` first."
         )
     lib = resolve_y_lineage_reference(params.input, params.ref)
     check_y_lineage(

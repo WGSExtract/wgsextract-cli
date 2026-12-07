@@ -4,7 +4,7 @@ A ClinVar "pathogenic" match or an allele missing from gnomAD is only as good
 as the variant call under it. A 30x genome still has stretches at 5x, collapsed
 duplications where reads map ambiguously, and strand-specific artifacts, and
 the rarest variants in any genome are disproportionately calling errors. So
-`vcf clinvar`, `vcf gnomad --max-af`, `vcf pharmcat` and the `analyze`
+`vcf clinvar`, `vcf gnomad --max-af`, `health pgx` and the `analyze`
 SNP/indel discovery report label every call they report. (Structural-variant
 and CNV calls are not labelled: these rules read short-variant evidence.)
 
@@ -380,7 +380,7 @@ above. Regional results are not whole-genome qualification.
 **Illumina:** HG002 v4.2.1 [GIAB](https://www.nist.gov/programs-projects/genome-bottle)
 truth on chr20, confident regions, `rtg vcfeval` with matching genotypes.
 Google's 35x NovaSeq PCR-free HG002 chr20 reads were aligned to hs38DH with
-`align`. Callers used `-r chr20`, 8 threads (DeepVariant 4), on a 4-core
+`reads align`. Callers used `-r chr20`, 8 threads (DeepVariant 4), on a 4-core
 Ryzen 5350GE.
 
 | Caller | SNP precision | SNP recall | SNP F1 | Indel precision | Indel recall | Indel F1 | Time |

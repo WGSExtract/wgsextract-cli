@@ -10,7 +10,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
-from wgsextract_cli.api.align import RealignParams, realign
+from wgsextract_cli.api.reads import ReadsRealignParams, realign
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -76,7 +76,7 @@ def _pacbio_bam(tmp_path, genome, *, kind="aligned", read_type="CCS", paired=Fal
 
 def _realign(source, ref, out, *extra):
     run_wgsextract(
-        "realign", "--input", str(source), "--ref", str(ref), "--outdir", str(out),
+        "reads", "realign", "--input", str(source), "--ref", str(ref), "--outdir", str(out),
         "--threads", "1", "--memory", "256M", "--no-preflight", *extra,
     )  # fmt: skip
 
@@ -98,7 +98,7 @@ def test_1651_bonefish_realign_writes_indexed_cram_with_modification_tags(
     source, reads = _pacbio_bam(tmp_path, genome, kind="cram")
     out = tmp_path / "out"
     result = realign(
-        RealignParams(
+        ReadsRealignParams(
             input=Path(source),
             ref=ref,
             outdir=out,
@@ -171,7 +171,7 @@ def test_1651_bonefish_realign_supplied_fastq_keys_resume_on_inferred_reference(
             tmp_path / f"{contig}.bam",
         )
         run_wgsextract(
-            "realign", "--input", source, "--outdir", str(out), "--r1",
+            "reads", "realign", "--input", source, "--outdir", str(out), "--r1",
             str(reads), "--aligner", "bonefish", "--platform", "hifi",
             "--threads", "1", "--memory", "256M", "--no-preflight",
         )  # fmt: skip
@@ -262,7 +262,7 @@ def test_pacbio_movie_named_input_keeps_its_fastq_and_resumes(tmp_path, genome_r
 
     before = sorted(p.name for p in out.iterdir())
     main(
-        ["realign", "--input", str(movie), "--ref", str(ref), "--outdir", str(out),
+        ["reads", "realign", "--input", str(movie), "--ref", str(ref), "--outdir", str(out),
          "--keep-fastq", "--dry-run", "--config", str(tmp_path / "config.toml")]
     )  # fmt: skip
     assert sorted(p.name for p in out.iterdir()) == before
@@ -309,7 +309,7 @@ def test_align_maps_a_pacbio_unaligned_bam_with_minimap2(tmp_path, genome_ref):
     genome, ref = genome_ref
     source, reads = _pacbio_bam(tmp_path, genome, kind="ubam")
     run_wgsextract(
-        "align", "--r1", source, "--ref", str(ref), "--platform", "hifi",
+        "reads", "align", "--r1", source, "--ref", str(ref), "--platform", "hifi",
         "--aligner", "minimap2", "--outdir", str(tmp_path / "out"),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip

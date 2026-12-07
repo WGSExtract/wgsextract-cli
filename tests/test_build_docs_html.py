@@ -48,7 +48,9 @@ def test_linkify_doc_refs_rewrites_inline_markdown_references() -> None:
 
 
 def test_download_required_error_includes_rendered_wgse_bio_privacy_url() -> None:
-    with bound(result=CommandResult(command="qc ancestry"), allow_downloads=False):
+    with bound(
+        result=CommandResult(command="ancestry admixture"), allow_downloads=False
+    ):
         try:
             require_download("HGDP+1KG ancestry reference")
         except DownloadRequired as error:

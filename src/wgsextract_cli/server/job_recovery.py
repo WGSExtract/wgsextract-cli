@@ -12,7 +12,7 @@ from .jobs import JobManager
 from .operations import PathGuard, RequestError, find
 from .transport import Estimate, Job
 
-_REDIRECTABLE = frozenset({"align", "realign", "bam/sort", "microarray"})
+_REDIRECTABLE = frozenset({"reads/align", "reads/realign", "reads/sort", "microarray"})
 _RESET = frozenset(
     {
         "network",

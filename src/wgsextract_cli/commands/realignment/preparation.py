@@ -117,7 +117,7 @@ def _refuse_unpaired_reads(path: str, cram_opt: list[str]) -> None:
             "nor second of a pair. realign extracts paired reads and would drop "
             "them. Extract all reads with 'wgsextract bam unalign --r1 R1.fastq.gz "
             "--r2 R2.fastq.gz --se SE.fastq.gz' and align SE.fastq.gz (and any "
-            "pairs) with 'wgsextract align', or pass --platform for ONT, PacBio "
+            "pairs) with 'wgsextract reads align', or pass --platform for ONT, PacBio "
             "or Ultima reads."
         )
 
@@ -167,7 +167,7 @@ def _check_long_read_options(job: RealignJob) -> None:
         raise UsageError(
             "realign aligns PacBio reads with minimap2, streaming each read's "
             "primary record with its MM/ML tags. pbmm2 reads a PacBio BAM "
-            "itself, primary records only: run 'wgsextract align --r1 "
+            "itself, primary records only: run 'wgsextract reads align --r1 "
             "<BAM> --aligner pbmm2' (convert a CRAM with 'wgsextract bam "
             "to-bam' first)."
         )

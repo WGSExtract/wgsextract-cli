@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wgsextract:schema:paraphase:1",
   "title": "wgsextract.paraphase/1",
-  "description": "Normalized copy number and haplotype calls from typing paraphase.",
+  "description": "Normalized copy number and haplotype calls from health paralogs.",
   "type": "object",
   "properties": {
     "schema": {

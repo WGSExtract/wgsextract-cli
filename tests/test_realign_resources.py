@@ -52,7 +52,7 @@ from tests.test_realign import (
 from tests.test_realign import (
     source as source,
 )
-from wgsextract_cli.api.align import realign as realign_api
+from wgsextract_cli.api.reads import realign as realign_api
 from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
@@ -239,7 +239,7 @@ def test_1728_realign_dry_run_sizes_a_different_fastq_input(tmp_path, genome_and
 def test_1728_realign_dry_run_shows_chunk_and_assembly_space(tmp_path, ont, capsys):
     source, ref = ont["bam"], ont["ref"]
     main([
-        "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path),
+        "reads", "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path),
         "--platform", "ont", "--dry-run", "--json",
         "--chunk-size", _chunk_size(source), "--format", "CRAM",
     ])  # fmt: skip
@@ -261,7 +261,7 @@ def test_1728_realign_dry_run_shows_chunk_and_assembly_space(tmp_path, ont, caps
 def test_1728_realign_dry_run_does_not_query_remote_alignment(tmp_path, ont, capsys):
     with serving(Path(ont["bam"]).read_bytes()) as server:
         main([
-            "realign", "--input", server.url_for("x.bam"), "--ref", ont["ref"],
+            "reads", "realign", "--input", server.url_for("x.bam"), "--ref", ont["ref"],
             "--outdir", str(tmp_path), "--platform", "ont", "--dry-run", "--json",
         ])  # fmt: skip
         assert not server.requests

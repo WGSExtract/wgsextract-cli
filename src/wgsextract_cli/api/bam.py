@@ -1,6 +1,6 @@
-"""``bam``: sort, index, convert, merge and unalign BAM/CRAM files.
+"""``bam``: convert, identify and unalign BAM/CRAM files.
 
-Outputs are named after the input (``sample.bam`` gives ``sample_sorted.bam``)
+Outputs are named after the input (``sample.bam`` gives ``sample.cram``)
 and written to ``outdir``, else beside the input. A CRAM is read with the
 matching reference: ``ref``, else the one the input's header names in the
 reference library."""
@@ -31,72 +31,15 @@ from ._specs.bam import _INPUT_DOC as _INPUT_DOC
 from ._specs.bam import MIMALLOC_SETTINGS as MIMALLOC_SETTINGS
 from ._specs.bam import UBAM_PLATFORMS as UBAM_PLATFORMS
 from ._specs.bam import BamIdentifyParams as BamIdentifyParams
-from ._specs.bam import BamIndexParams as BamIndexParams
-from ._specs.bam import BamMergeParams as BamMergeParams
-from ._specs.bam import BamSortParams as BamSortParams
 from ._specs.bam import BamToBamParams as BamToBamParams
 from ._specs.bam import BamToCramParams as BamToCramParams
 from ._specs.bam import BamToUbamParams as BamToUbamParams
 from ._specs.bam import BamUnalignParams as BamUnalignParams
-from ._specs.bam import BamUnindexParams as BamUnindexParams
-from ._specs.bam import BamUnsortParams as BamUnsortParams
 from ._specs.bam import _ConvertParams as _ConvertParams
 from ._specs.bam import _fastq_param as _fastq_param
 from ._specs.bam import _gene_param as _gene_param
 from ._specs.bam import _InputParams as _InputParams
 from ._specs.bam import _region_param as _region_param
-
-
-def sort(
-    params: BamSortParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Coordinate-sort and index (output role ``sorted_alignment``)."""
-    from wgsextract_cli.commands.bam import run_sort
-
-    return execute(params, run_sort, progress=progress, cancel=cancel, check=check)
-
-
-def index(
-    params: BamIndexParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Index the input (output role ``alignment_index``)."""
-    from wgsextract_cli.commands.bam import run_index
-
-    return execute(params, run_index, progress=progress, cancel=cancel, check=check)
-
-
-def unindex(
-    params: BamUnindexParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Delete the input's indexes (the ``removed_indexes`` metric counts them)."""
-    from wgsextract_cli.commands.bam import run_unindex
-
-    return execute(params, run_unindex, progress=progress, cancel=cancel, check=check)
-
-
-def unsort(
-    params: BamUnsortParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Write the name-sorted copy (output role ``unsorted_alignment``)."""
-    from wgsextract_cli.commands.bam import run_unsort
-
-    return execute(params, run_unsort, progress=progress, cancel=cancel, check=check)
 
 
 def to_cram(
@@ -152,20 +95,6 @@ def identify(
     return execute(params, run_identify, progress=progress, cancel=cancel, check=check)
 
 
-def merge(
-    params: BamMergeParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Merge the inputs (output role ``merged_alignment``; the
-    ``merged_inputs`` metric counts them)."""
-    from wgsextract_cli.commands._bam_merge import run_merge
-
-    return execute(params, run_merge, progress=progress, cancel=cancel, check=check)
-
-
 def to_ubam(
     params: BamToUbamParams,
     *,
@@ -182,23 +111,13 @@ def to_ubam(
 __all__ = [
     "UBAM_PLATFORMS",
     "BamIdentifyParams",
-    "BamIndexParams",
-    "BamMergeParams",
-    "BamSortParams",
     "BamToBamParams",
     "BamToCramParams",
     "BamToUbamParams",
     "BamUnalignParams",
-    "BamUnindexParams",
-    "BamUnsortParams",
     "identify",
-    "index",
-    "merge",
-    "sort",
     "to_bam",
     "to_cram",
     "to_ubam",
     "unalign",
-    "unindex",
-    "unsort",
 ]

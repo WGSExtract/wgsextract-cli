@@ -1,4 +1,4 @@
-"""`qc ancestry` (#620): admixture-style proportions from reads, calls or a
+"""`ancestry admixture` (#620): admixture-style proportions from reads, calls or a
 microarray file, against the pinned ancestry reference."""
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def _genome(tmp_path: Path) -> Path:
 
 
 def _run(fixture: dict, input: Path, **kwargs):
-    params = api.QcAncestryParams(
+    params = api.AncestryAdmixtureParams(
         input=input,
         ref=kwargs.pop("ref", fixture["fasta"]),
         build=kwargs.pop("build", "hg38"),
@@ -67,7 +67,7 @@ def _run(fixture: dict, input: Path, **kwargs):
         threads=2,
         **kwargs,
     )
-    return api.qc.ancestry(params, check=False)
+    return api.ancestry.admixture(params, check=False)
 
 
 def _k7(table: Path) -> dict[str, tuple[float, float, float]]:
@@ -200,8 +200,8 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     # Named as the app names the task, with the CLI command in the footer.
     assert "<h1>Ancestral Roots</h1>" in card
     assert "<title>Ancestral Roots · WGS Extract</title>" in card
-    assert "<code>wgsextract qc ancestry</code>" in card
-    assert "<h1><code>qc ancestry</code></h1>" not in card
+    assert "<code>wgsextract ancestry admixture</code>" in card
+    assert "<h1><code>ancestry admixture</code></h1>" not in card
     assert "<h2>About these numbers</h2>" in card
     assert "<h2>K=7 (continental)</h2>" in card
     assert "<h2>K=12 (sub-continental)</h2>" in card
@@ -260,7 +260,7 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
         params = {"input": str(source), **({"sample": who} if explicit else {})}
         job = Job(
             job_id,
-            "qc/ancestry",
+            "ancestry/admixture",
             "job",
             params,
             status="succeeded",
@@ -272,12 +272,12 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
     report.write_text("Sample\tHaplogroup\nAlice\tH1\nBob\tJ1\n", encoding="utf-8")
     legacy = Job(
         "legacy-mt",
-        "lineage/mt-haplogroup",
+        "lineage/mt",
         "job",
         {"input": str(shared)},
         status="succeeded",
         result=CommandResult(
-            command="lineage mt-haplogroup",
+            command="lineage mt",
             inputs=[FileRecord.describe(shared, "input")],
             outputs=[FileRecord.describe(report, "haplogroup_report")],
             metrics={"haplogroup": "H1"},
@@ -339,7 +339,7 @@ def test_1992_guided_ancestry_job_exposes_an_unusable_local_panel(
     with _serve(tmp_path, [tmp_path, sample["reflib"]]) as client:
         status, queued = client.request(
             "POST",
-            "/ops/qc/ancestry",
+            "/ops/ancestry/admixture",
             {
                 "input": str(raw),
                 "ref": str(sample["fasta"]),

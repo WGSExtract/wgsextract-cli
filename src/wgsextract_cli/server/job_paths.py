@@ -191,7 +191,7 @@ def online_only_input_entries(
                     for ext in (".tbi", ".csi"):
                         record(field.name, Path(f"{path}{ext}"))
 
-        ref_field = "input_ref" if op_name == "realign" else "ref"
+        ref_field = "input_ref" if op_name == "reads/realign" else "ref"
         if ref_field in field_names and ref_field not in skipped and genomic_inputs:
             specified = getattr(params, ref_field, None)
             if specified is None or (
@@ -203,7 +203,7 @@ def online_only_input_entries(
                     alignment = kind in {"bam", "cram"}
                     if (
                         (kind == "bam" and op_name == "bam/to-bam")
-                        or (op_name == "realign" and kind != "cram")
+                        or (op_name == "reads/realign" and kind != "cram")
                         or (
                             not alignment
                             and op_name in {"vcf/annotate", "vep/run", "vcf/impute"}

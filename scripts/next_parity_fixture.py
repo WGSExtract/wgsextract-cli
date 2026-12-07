@@ -178,9 +178,9 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
     )
     failed = Job(
         "parity-failed",
-        "bam/index",
+        "reads/index",
         "job",
-        saved_params("bam/index", {"input": str(paths["nebula"])}),
+        saved_params("reads/index", {"input": str(paths["nebula"])}),
         status="failed",
         created=CREATED,
         started=CREATED,
@@ -193,10 +193,10 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
     )
     alignment = Job(
         "parity-realign",
-        "realign",
+        "reads/realign",
         "job",
         saved_params(
-            "realign",
+            "reads/realign",
             {
                 "input": str(paths["father"]),
                 "outdir": str(paths["aligned"].parent),
@@ -223,28 +223,28 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
     results = (
         (
             "son-y",
-            "lineage/y-haplogroup",
+            "lineage/y",
             paths["son"],
             "Reginald",
             {"haplogroup": "J-ZS241"},
         ),
         (
             "son-mt",
-            "lineage/mt-haplogroup",
+            "lineage/mt",
             paths["son"],
             "Reginald",
             {"haplogroup": "K1a1b1a"},
         ),
         (
             "son-ancestry",
-            "qc/ancestry",
+            "ancestry/admixture",
             paths["son"],
             "Reginald",
             {"ancestry_k7_europe": 0.9, "ancestry_k7_west_asia": 0.1},
         ),
         (
             "alex-ancestry",
-            "qc/ancestry",
+            "ancestry/admixture",
             alex,
             None,
             {"ancestry_k7_europe": 0.8, "ancestry_k7_americas": 0.2},

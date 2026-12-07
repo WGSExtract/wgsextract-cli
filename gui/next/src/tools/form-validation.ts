@@ -61,7 +61,7 @@ export function prepareToolCheck(context: ToolCheckContext) {
   if (multi && multiSelected.length < multi.minimum && !jointVcf) {
     if (multi.primary) delete problems[multi.primary];
     problems[multi.field] =
-      op === "qc/relate"
+      op === "ancestry/relate"
         ? formText.selectAtLeastTwoSamplesOr
         : multi.minimum === 1
           ? formText.selectAtLeastOneFileOr
@@ -150,7 +150,7 @@ export function applyDraftUpdate(options: {
     drafts.pairs = "";
     delete errors.pairs;
   }
-  if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
+  if (op === "reads/align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
     drafts.r2 = "";
     delete errors.r2;
     notice = formText.readWasClearedWhenYouChanged;

@@ -115,19 +115,19 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
     ("op", "kind", "message", "reason"),
     [
         (
-            "qc/relate",
+            "ancestry/relate",
             "missing_dependency",
             "Missing required optional tool(s): somalier. Run: /fixture/pixi install",
             "missing_tool",
         ),
         (
-            "lineage/y-haplogroup",
+            "lineage/y",
             "failure",
             "Yleaf could not predict: no Y-chromosome markers matched.",
             "no_y_markers",
         ),
         (
-            "score/pgs",
+            "health/pgs",
             "failure",
             "The worker exited (-15) without a result.",
             "interrupted",
@@ -230,7 +230,7 @@ def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
     with _serve(tmp_path, [tmp_path]) as client:
         status, queued = client.request(
             "POST",
-            "/ops/lineage/y-haplogroup",
+            "/ops/lineage/y",
             {
                 "input": bgzip_index(vcf),
                 "outdir": str(tmp_path / "output"),
@@ -301,7 +301,7 @@ def validate(value: object, name: str) -> None:
 @pytest.mark.parametrize(
     ("problem", "code", "repair"),
     [
-        ("index", "index_missing", "bam/index"),
+        ("index", "index_missing", "reads/index"),
         ("reference", "reference_missing", "ref/library-list"),
     ],
 )
@@ -446,7 +446,7 @@ def test_2006_served_realign_schema_groups_fields_without_changing_validation(
     tmp_path: Path,
 ) -> None:
     with _serve(tmp_path, [tmp_path]) as client:
-        status, payload = client.request("GET", "/ops/realign")
+        status, payload = client.request("GET", "/ops/reads/realign")
     assert status == 200
     schema = payload["params"]
     assert [group["id"] for group in schema["x-ui-groups"]][:3] == [
@@ -466,8 +466,8 @@ def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
     with _serve(tmp_path, [tmp_path]) as client:
         for op, field, kind in (
             ("analyze/batch-gen", "directory", "directory"),
-            ("vcf/callability", "ref", "directory"),
-            ("align", "r1", "file"),
+            ("health/callability", "ref", "directory"),
+            ("reads/align", "r1", "file"),
         ):
             status, payload = client.request("GET", f"/ops/{op}")
             assert status == 200
@@ -545,7 +545,7 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
     )
     out = allowed / "new-output"
     params = {"input": str(reads), "outdir": str(out), "threads": 1}
-    body = {"op": "bam/sort", "params": params}
+    body = {"op": "reads/sort", "params": params}
     with _serve(tmp_path, [allowed]) as client:
         assert client.request("POST", "/estimate", body, token=None)[0] == 401
         status, estimate = client.request("POST", "/estimate", body)
@@ -558,14 +558,14 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         assert estimate["disk"][0]["paths"] == [str(out)]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not out.exists()
-        status, job = client.request("POST", "/ops/bam/sort?wait=60", params)
+        status, job = client.request("POST", "/ops/reads/sort?wait=60", params)
         assert (status, job["status"]) == (200, "succeeded"), job
         assert (out / "sample_sorted.bam").is_file()
         params["input"] = str(tmp_path / "outside.bam")
         assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
             "path_not_allowed"
         )
-        body["op"] = "bam/unindex"
+        body["op"] = "reads/unindex"
         body["params"] = {"input": str(reads)}
         assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
             "destructive"
@@ -578,7 +578,7 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
     [
         "info/coverage-sample",
         "vcf/snp",
-        "lineage/y-haplogroup",
+        "lineage/y",
         "example-genome/download",
         "microarray",
     ],
@@ -611,7 +611,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
     reload_settings()
     params: dict[str, Any] = {"input": str(bam), "network": "full"}
     destination_field, destination = "outdir", out
-    if op == "lineage/y-haplogroup":
+    if op == "lineage/y":
         assets = make_data(allowed / "lineage")
         params.update(
             tree_file=str(assets / "tree.json"),
@@ -729,7 +729,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         )
         assert conversion["temp_bytes"] == 0
         assert conversion["memory_bytes"] > 0 and conversion["threads"] == 2
-        index = estimate("bam/index", input=str(bam))
+        index = estimate("reads/index", input=str(bam))
         assert index["output_bytes"] > 0 and index["memory_bytes"] is None
 
         call = estimate("vcf/call", **reads, types="snp,indel")
@@ -825,9 +825,7 @@ def test_929_job_projections_preserve_omission_and_extension_data(full: bool) ->
 
 
 def test_2102_compact_y_job_keeps_force_without_other_job_parameters() -> None:
-    job = Job(
-        "example", "lineage/y-haplogroup", "job", {"input": "sample.bam", "force": True}
-    )
+    job = Job("example", "lineage/y", "job", {"input": "sample.bam", "force": True})
     for saved in (job, job.snapshot()):
         compact = saved.view()
         validate(compact, "Job")
@@ -884,7 +882,7 @@ def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
 ) -> None:
     job = Job(
         id="finished-example",
-        op="bam/sort",
+        op="reads/sort",
         kind="job",
         params={"input": str(tmp_path / "input.bam"), "ref": str(tmp_path / "ref.fa")},
         status="succeeded",

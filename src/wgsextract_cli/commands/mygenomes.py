@@ -10,6 +10,7 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesAddParams,
     MyGenomesImportParams,
     MyGenomesListParams,
+    MyGenomesMigrateParams,
     MyGenomesRemoveParams,
     MyGenomesScanParams,
     MyGenomesSetParams,
@@ -327,11 +328,36 @@ def run_set(params: MyGenomesSetParams) -> None:
     human_output(f"Updated {target.id}: {details['name']}")
 
 
+def run_migrate(params: MyGenomesMigrateParams) -> None:
+    from wgsextract_cli.core.command_migration import migrate_workspace
+
+    summary_result = migrate_workspace(
+        params.paths,
+        library=params.mygenomes_library,
+    )
+    current_result().set_details(summary_result.to_dict())
+    message = (
+        f"Command-name migration (v{summary_result.version}): "
+        f"scanned {summary_result.scanned} JSON file(s), "
+        f"rewrote {summary_result.rewritten}, "
+        f"left {summary_result.unchanged} unchanged, "
+        f"skipped {summary_result.skipped}."
+    )
+    if summary_result.skipped_roots:
+        skipped_list = ", ".join(summary_result.skipped_roots)
+        message += (
+            f" Skipped {len(summary_result.skipped_roots)} locked folder(s): "
+            f"{skipped_list} (stop the running server and re-run to migrate it)."
+        )
+    human_output(message)
+
+
 __all__ = [
     "register",
     "run_add",
     "run_import",
     "run_list",
+    "run_migrate",
     "run_remove",
     "run_scan",
     "run_set",

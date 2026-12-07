@@ -156,7 +156,7 @@
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);
   const fixes = $derived(files.filter(fileIssue));
-  const realign = $derived(work?.op === "realign" && active(work) ? work : undefined);
+  const realign = $derived(work?.op === "reads/realign" && active(work) ? work : undefined);
   const realignSource = $derived(realign && files.find((file) => file.active_job === realign.id));
   const verifiedOutputs = $derived(new Set(derivedFiles(person, person.files).map(({ id }) => id)));
   const alignments = $derived(
@@ -165,7 +165,7 @@
         isAlignment(file) &&
         verifiedOutputs.has(file.id) &&
         file.job &&
-        jobs.get(file.job)?.op === "realign" &&
+        jobs.get(file.job)?.op === "reads/realign" &&
         jobs.get(file.job)?.status === "succeeded"
     )
   );

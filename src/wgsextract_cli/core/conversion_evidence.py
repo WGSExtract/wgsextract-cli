@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 CONVERSION_OPS = frozenset(
-    {"bam/to-bam", "bam/to-cram", "bam/unalign", "bam/to-ubam", "extract/bam-subset"}
+    {"bam/to-bam", "bam/to-cram", "bam/unalign", "bam/to-ubam", "reads/subset"}
 )
 _ARTIFACT_ROLES = {
     "alignment",
