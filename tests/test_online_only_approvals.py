@@ -453,3 +453,40 @@ def test_2351_alignment_discloses_and_then_accepts_an_explicit_refs_aligner_inde
 
     assert disclosed == (bwt,)
     assert refused is None
+
+
+@pytest.mark.parametrize("aligner", ["minimap2", "bonefish"])
+def test_2351_long_read_realign_refuses_an_undisclosed_online_only_library_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, aligner: str
+) -> None:
+    """reads realign of ONT reads with no ref maps to the library FASTA the
+    input's signature matches; admission doesn't name it, so a server job
+    stops, before extracting the reads, when it is online-only."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    _write_download_manifest(fasta)
+    bam = _write_bam_with_m5(
+        tmp_path / "sample.bam", "chr1", _HG38_CHR1, hashlib.md5(b"A" * 50).hexdigest()
+    )
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+    pipelines: list[object] = []
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.realignment.long_reads.run_pipeline",
+        lambda commands, **_kwargs: pipelines.append(commands),
+    )
+
+    with execution_context.bound(server_job=True):
+        result = api.reads.realign(
+            api.ReadsRealignParams(
+                input=bam, platform="ont", aligner=aligner, outdir=tmp_path / "out"
+            ),
+            check=False,
+        )
+
+    assert result.error is not None
+    assert "hg38.fa is online-only" in result.error.message
+    assert attempts == []
+    assert pipelines == []
