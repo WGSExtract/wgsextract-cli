@@ -1456,9 +1456,8 @@ function configSaveSwitchScenario(switchOutcome, setFetch) {
         assert.deepEqual(order, [...order].sort(), "an older save must never be committed after a newer one");
         if (switchOutcome === "fails") {
           for (const [name, value] of [["saveX", "/a/x"], ["saveY", "/a/y"]]) {
-            if (outcomes[name].value) {
-              assert.ok(server.committed.some((entry) => entry.value === value), `${name} reported a save it never committed`);
-            }
+            assert.equal(outcomes[name].value, true, `${name} must return true when the bundle switch fails`);
+            assert.ok(server.committed.some((entry) => entry.value === value), `${name} never committed ${value}`);
           }
           assert.equal(state.configFilePaths.settings, "/bundle-a/config.toml");
         } else {

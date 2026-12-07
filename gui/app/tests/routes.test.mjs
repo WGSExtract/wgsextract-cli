@@ -1872,59 +1872,113 @@ test("#2197: remote/non-loopback requests cannot change allowed roots or invoke 
   assert.deepEqual((await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json()).allowedRoots, []);
 });
 
-test("#2197: an allowed-roots restart queues behind an in-flight job submission and then defers", async (t) => {
+test("#2197: job admission gate serializes submissions against allowed-roots restarts", async (t) => {
   const { withJobSubmission } = await import("../dist/web/src/server/job-admission-gate.js");
-  const cliToken = "tok-gen-1";
-  const listedJobs = [];
+  let activeGeneration = 1;
+  let listedJobs = [];
   const jobsChecks = [];
-  const submissionEntered = Promise.withResolvers();
-  let heldSubmission;
+  const submittedTo = [];
+  let submissionInFlight = false;
+  let holdSubmission;
+  let submissionEntered;
+  let holdJobsCheck;
+  let jobsCheckEntered;
 
-  const upstream = createServer((request, response) => {
-    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
-    response.setHeader("content-type", "application/json");
-    if (request.method === "GET" && request.url === "/v1/jobs") {
-      jobsChecks.push({ submissionHeld: heldSubmission !== undefined });
-      return response.end(JSON.stringify({ jobs: listedJobs }));
-    }
-    if (request.method === "POST" && request.url === "/v1/ops/quick") {
-      heldSubmission = Promise.withResolvers();
-      submissionEntered.resolve();
-      void heldSubmission.promise.then(() => {
-        heldSubmission = undefined;
-        listedJobs.push({ id: "job-1", status: "running" });
-        response.writeHead(202).end(JSON.stringify({ id: "job-1", status: "running" }));
-      });
-      return;
-    }
-    response.writeHead(404).end("{}");
-  });
-  t.after(() => upstream.close());
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  const current = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken };
+  const startUpstream = async (generation, token) => {
+    const srv = createServer((request, response) => {
+      if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+      response.setHeader("content-type", "application/json");
+      if (request.method === "GET" && request.url === "/v1/jobs") {
+        jobsChecks.push({ generation, submissionHeld: submissionInFlight });
+        jobsCheckEntered?.();
+        const respond = () => response.end(JSON.stringify({ jobs: listedJobs }));
+        if (holdJobsCheck) void holdJobsCheck.promise.then(respond);
+        else respond();
+        return;
+      }
+      if (request.method === "POST" && request.url === "/v1/ops/quick") {
+        submittedTo.push(generation);
+        submissionEntered?.();
+        const respond = () => {
+          submissionInFlight = false;
+          listedJobs.push({ id: `job-gen-${generation}-${submittedTo.length}`, status: "running" });
+          response.writeHead(202).end(JSON.stringify({ id: listedJobs.at(-1).id, status: "running" }));
+        };
+        if (holdSubmission) {
+          submissionInFlight = true;
+          void holdSubmission.promise.then(respond);
+        } else {
+          respond();
+        }
+        return;
+      }
+      response.writeHead(404).end("{}");
+    });
+    t.after(() => {
+      holdSubmission?.resolve();
+      holdJobsCheck?.resolve();
+      srv.closeAllConnections?.();
+      srv.close();
+    });
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    return { url: `http://127.0.0.1:${srv.address().port}/v1`, token };
+  };
+
+  const gen1 = await startUpstream(1, "tok-gen-1");
+  const gen2 = await startUpstream(2, "tok-gen-2");
+  let current = gen1;
   let activeAddressReads = 0;
+  let addressCalls = 0;
   let stopCount = 0;
   const jobServer = {
     activeAddress: () => {
       activeAddressReads += 1;
       return current;
     },
-    stop: async () => {
+    stop: async (onlyAddress) => {
+      if (onlyAddress && current !== onlyAddress) return;
       stopCount += 1;
+      current = undefined;
     },
-    address: async () => current,
+    address: async () => {
+      addressCalls += 1;
+      if (!current) {
+        activeGeneration = 2;
+        current = gen2;
+      }
+      return current;
+    },
   };
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
-  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const { baseURL, context, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  let onWorkspaceChecked;
+  let workspaceMoveRevision = context.workspaceMoveRevision;
+  Object.defineProperty(context, "workspaceMoveRevision", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      onWorkspaceChecked?.();
+      return workspaceMoveRevision;
+    },
+    set(value) {
+      workspaceMoveRevision = value;
+    },
+  });
   const folder = path.join(tempRoot, "raced-folder");
   await mkdir(folder);
   const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
 
-  const submit = apiFetch(baseURL, "/v1/ops/quick", { body: { sample: "a" } });
-  await submissionEntered.promise;
+  // Race A (submission-first): an allowed-roots restart queues behind an in-flight job submission,
+  // then sees the new running job during its idle check and defers without stopping gen 1.
+  holdSubmission = Promise.withResolvers();
+  const inFlightEntered = Promise.withResolvers();
+  submissionEntered = inFlightEntered.resolve;
+
+  const submitA = apiFetch(baseURL, "/v1/ops/quick", { body: { sample: "a" } });
+  await inFlightEntered.promise;
   const readsBefore = activeAddressReads;
-  const roots = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+  const rootsA = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
     body: { action: "add", folder, expected: initial.allowedRoots, path: initial.path, target: initial.target },
   });
   // A zero-wait probe submission is refused exactly while a restart is queued or running. Wait, in
@@ -1938,13 +1992,57 @@ test("#2197: an allowed-roots restart queues behind an in-flight job submission 
   assert.equal(activeAddressReads, readsBefore, "the restart must not start while a submission is in flight");
   assert.deepEqual(jobsChecks, []);
 
-  heldSubmission.resolve();
-  const [submitResponse, rootsResponse] = await Promise.all([submit, roots]);
-  assert.equal(submitResponse.status, 202);
-  assert.equal(rootsResponse.status, 200);
-  assert.equal((await rootsResponse.json()).rootsRestartRequired, true);
-  assert.deepEqual(jobsChecks, [{ submissionHeld: false }]);
+  const releaseA = holdSubmission;
+  holdSubmission = undefined;
+  submissionEntered = undefined;
+  releaseA.resolve();
+  const [submitARes, rootsARes] = await Promise.all([submitA, rootsA]);
+  assert.equal(submitARes.status, 202);
+  assert.equal(rootsARes.status, 200);
+  assert.equal((await rootsARes.json()).rootsRestartRequired, true);
+  assert.deepEqual(jobsChecks, [{ generation: 1, submissionHeld: false }]);
   assert.equal(stopCount, 0, "the server must not stop after the in-flight submission created a running job");
+  assert.deepEqual(submittedTo, [1]);
+
+  // Race B (restart-first): a restart holds the gate mid idle-check when a submission arrives.
+  // The submission must wait for the restart and capture the replacement server (gen 2), not gen 1.
+  listedJobs = [];
+  holdJobsCheck = Promise.withResolvers();
+  const checkEntered = Promise.withResolvers();
+  jobsCheckEntered = checkEntered.resolve;
+
+  const applyB = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { action: "apply", path: initial.path, target: initial.target },
+  });
+  await checkEntered.promise;
+  const addressCallsBefore = addressCalls;
+  // assertCurrentWorkspace reads context.workspaceMoveRevision right before serveJobServerBridge
+  // enters withJobSubmission; waiting for that read plus two event-loop turns puts submitB at the
+  // admission gate (or already past an ungated address capture) without any sleep.
+  const submitAtGate = Promise.withResolvers();
+  onWorkspaceChecked = submitAtGate.resolve;
+  const submitB = apiFetch(baseURL, "/v1/ops/quick", { body: { sample: "b" } });
+  await submitAtGate.promise;
+  onWorkspaceChecked = undefined;
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  const addressCallsDuringRestart = addressCalls - addressCallsBefore;
+  const submittedDuringRestart = [...submittedTo];
+
+  const releaseJobsCheck = holdJobsCheck;
+  holdJobsCheck = undefined;
+  jobsCheckEntered = undefined;
+  releaseJobsCheck.resolve();
+
+  const [applyBRes, submitBRes] = await Promise.all([applyB, submitB]);
+  assert.deepEqual(submittedDuringRestart, [1], "submission must wait while restart holds the gate");
+  assert.equal(applyBRes.status, 200);
+  assert.equal((await applyBRes.json()).rootsRestartRequired, false);
+  assert.equal(submitBRes.status, 202);
+  assert.equal(stopCount, 1);
+  assert.equal(activeGeneration, 2);
+  assert.deepEqual(submittedTo, [1, 2], "waiting submission must land on the replacement server (generation 2)");
+  assert.equal(addressCallsDuringRestart, 0, "submission must not capture the server address before the restart gate opens");
 });
 
 test("#2197: failed replacement start or stop timeout reports restart failure and keeps rootsRestartRequired set", async (t) => {
