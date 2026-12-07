@@ -65,6 +65,33 @@ def _guarded(guard: PathGuard | None) -> AbstractContextManager[None]:
 # Operations whose worker passes a VCF input's signature to ReferenceLibrary
 # (commands/microarray.py); every worker passes a BAM or CRAM's.
 _VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
+# Operations whose worker selects its FASTA with base_args(), whose
+# resolve_reference() passes no input path: nothing beside the input, no build
+# from its header or name. (cram_source_reference confirms y-mt-extract's CRAM.)
+_BASE_ARGS_OPERATIONS = frozenset(
+    {
+        "bam/to-bam",
+        "bam/to-cram",
+        "bam/unalign",
+        "reads/sort",
+        "reads/subset",
+        "reads/unsort",
+        *(
+            f"extract/{name}"
+            for name in (
+                "custom",
+                "mito-fasta",
+                "mito-vcf",
+                "mt-bam",
+                "region",
+                "unmapped",
+                "y-mt-extract",
+                "ydna-bam",
+                "ydna-vcf",
+            )
+        ),
+    }
+)
 
 
 def local_reference(
@@ -85,7 +112,10 @@ def local_reference(
     md5_sig = calculate_bam_md5("", header=header) if signature else None
     with _guarded(guard):
         fasta, unconfirmed = resolve_metadata_reference(
-            specified, md5_sig=md5_sig, header=header, input_path=input_path
+            specified,
+            md5_sig=md5_sig,
+            header=header,
+            input_path=None if operation in _BASE_ARGS_OPERATIONS else input_path,
         )
         if unconfirmed is not None:
             return ProbedReference(None, {}, [], unconfirmed)

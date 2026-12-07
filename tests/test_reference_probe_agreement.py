@@ -40,6 +40,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.ref_library.bounded import ProbedReference
+from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
@@ -352,6 +353,7 @@ def _seed_problems(
     guard = PathGuard([root])
     with _preflight_bounds(layout.forbidden):
         generic = local_reference(ref, bam, header, guard, operation="vcf/call")
+        base = local_reference(ref, bam, header, guard, operation="bam/to-cram")
         cram = cram_source_reference(ref, header, guard)
     # The worker: a command's ReferenceLibrary, and base_args()'s -T FASTA
     # (or the explicit --ref it refuses).
@@ -372,8 +374,18 @@ def _seed_problems(
     problems = _shared_problems(layout, generic, worker)
     if layout.ref_mode == "unconfigured" and source:
         problems.append(f"base_args() used the default library: {source}")
-    if (generic.unconfirmed or cram.unconfirmed) and not layout.bounded:
-        problems.append(f"unconfirmed without a bound: {generic} {cram}")
+    # base_args() drops a FASTA whose .fai contradicts the input; preflight
+    # reports that FASTA's mismatch instead.
+    lengths = sequence_lengths(header)
+    dropped = source is None and any(
+        base.lengths.get(name, length) != length for name, length in lengths.items()
+    )
+    if str(base.fasta or "") != (source or "") and not (base.unconfirmed or dropped):
+        problems.append(f"base_args() preflight {base.fasta}, worker -T {source}")
+    if (generic.unconfirmed or base.unconfirmed or cram.unconfirmed) and not (
+        layout.bounded
+    ):
+        problems.append(f"unconfirmed without a bound: {generic} {base} {cram}")
     if cram.fasta is not None:
         if str(cram.fasta) != (source or ""):
             problems.append(f"CRAM preflight {cram.fasta}, worker -T {source}")

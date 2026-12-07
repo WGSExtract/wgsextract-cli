@@ -147,7 +147,7 @@ def test_2291_probe_reads_no_sample_facts_through_a_link_outside_the_allowed_fol
         bam,
         "@SQ\tSN:chr1\tLN:248956422\n",
         PathGuard([allowed]),
-        operation="bam/to-cram",
+        operation="vcf/call",
     )
 
     # A command would read the linked facts, so the FASTA stays unconfirmed.
@@ -273,3 +273,31 @@ def test_2291_a_vcf_whose_build_needs_its_records_leaves_a_guessed_fasta_unconfi
     assert worker == str(genomes / REF_GENOME_FILENAMES["hg19"])
     assert preflight == (None, {}, [], vcf)
     assert "needs the VCF's records" in unconfirmed_message(vcf)
+
+
+def test_2291_base_args_preflight_ignores_a_fasta_only_beside_the_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    lengths = {"chr1": 248956422, "chrY": 57227415}
+    beside = inputs / "shipped.fa"
+    beside.write_text(">chr1\nACGT\n", encoding="utf-8")
+    Path(f"{beside}.fai").write_text(
+        "".join(f"{name}\t{length}\t6\t60\t61\n" for name, length in lengths.items()),
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    bam = inputs / "sample.bam"
+    header = "".join(f"@SQ\tSN:{n}\tLN:{ln}\n" for n, ln in lengths.items())
+    guard = PathGuard([tmp_path])
+
+    # A command's ReferenceLibrary searches beside its input; base_args()
+    # (bam/to-cram's -T) doesn't, so it finds no FASTA.
+    caller = local_reference(None, bam, header, guard, operation="vcf/call")
+    to_cram = local_reference(None, bam, header, guard, operation="bam/to-cram")
+
+    assert caller.fasta == beside
+    assert to_cram == (None, {}, [], None)
