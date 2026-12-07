@@ -68,7 +68,7 @@ Sarek's germline outputs, and what to do with them here:
 | `variant_calling/<tool>/<sample>/<sample>.<tool>.vcf.gz` | `microarray --input ...`, `lineage ...`, `vcf annotate`/`vcf clinvar`, `vcf to-fasta` |
 | `variant_calling/deepvariant/<sample>/<sample>.deepvariant.g.vcf.gz`, `.../haplotypecaller/<sample>/<sample>.haplotypecaller.g.vcf.gz` (gVCF) | `microarray --input ...` (see [Bringing VCFs back](#bringing-vcfs-back)) |
 | `variant_calling/haplotypecaller/joint_variant_calling/joint_germline.vcf.gz` (multi-sample) | `microarray --input ... --sample P1_N`, `vcf to-fasta --sample P1_N` |
-| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `extract`, `typing` and `info`. Use sarek's reference (`--ref`). |
+| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `extract`, `health` and `info`. Use sarek's reference (`--ref`). |
 | `multiqc/multiqc_data/` and the report | Combine with ours; see [MultiQC](#multiqc) below. |
 
 ## wf-human-variation (Oxford Nanopore)

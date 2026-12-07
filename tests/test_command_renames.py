@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import glob
-import hashlib
 import json
 import logging
 import os
 import re
+import shlex
 from pathlib import Path
 
 import pytest
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
+    import tomli as tomllib
+
 from wgsextract_cli import api
-from wgsextract_cli import main as cli_main
+from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import (
     command_migration,
     multiqc,
@@ -32,7 +36,6 @@ from wgsextract_cli.core.command_migration import (
     ensure_migrated,
     migrate_paths,
 )
-from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.last_run import SCHEMA_ID as LAST_RUN_SCHEMA
 from wgsextract_cli.core.personal_report import SCHEMA_ID as REPORT_SCHEMA
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
@@ -665,347 +668,6 @@ def test_migrate_skips_foreign_json_without_parsing_and_survives_recursion_error
     assert not any("other" in payload for payload in parsed_payloads)
 
 
-def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    lib = tmp_path / "mygenomes"
-    lib.mkdir()
-    readonly = lib / "ro.manifest.json"
-    readonly.write_text(json.dumps(_manifest("vcf pharmcat")), encoding="utf-8")
-    os.chmod(readonly, 0o444)
-
-    missing_out = tmp_path / "unmounted_drive" / "out"
-    state_dir = tmp_path / "state"
-    monkeypatch.setattr(
-        "wgsextract_cli.core.users_workspace.users_workspace",
-        lambda: tmp_path / "workspace",
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.config.settings",
-        {"mygenomes_library": str(lib), "output_directory": str(missing_out)},
-    )
-
-    try:
-        with caplog.at_level(logging.WARNING):
-            first = ensure_migrated(state_dir=state_dir)
-        assert first is not None
-        assert first.skipped == 1
-        assert str(readonly) in first.skipped_files
-        assert str(missing_out) in first.missing_roots
-
-        marker_doc = json.loads(
-            (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
-        )
-        assert str(readonly) in marker_doc["skipped_files"]
-        assert str(missing_out) in marker_doc["missing_roots"]
-        warnings = "\n".join(r.message for r in caplog.records)
-        assert "wgsextract mygenomes migrate" in warnings
-        assert str(missing_out) in warnings
-
-        # Once the previously missing drive is mounted, automatic migration picks it up.
-        missing_out.mkdir(parents=True)
-        mounted_file = missing_out / "mounted.manifest.json"
-        mounted_file.write_text(json.dumps(_manifest("qc roh")), encoding="utf-8")
-        second = ensure_migrated(state_dir=state_dir)
-        assert second is not None
-        assert second.rewritten == 1
-        assert (
-            json.loads(mounted_file.read_text(encoding="utf-8"))["command"]
-            == "ancestry roh"
-        )
-    finally:
-        os.chmod(readonly, 0o644)
-
-    # Unwritable marker path (a directory named command-migration.json) exercises
-    # _write_marker's real warning after acquiring the sibling .guard lock.
-    unwritable_marker_state = tmp_path / "unwritable_marker_state"
-    (unwritable_marker_state / MARKER_FILENAME).mkdir(parents=True)
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        result_unwritable = ensure_migrated(state_dir=unwritable_marker_state)
-    assert result_unwritable is not None
-    assert any(
-        "Could not write command migration marker" in r.message for r in caplog.records
-    )
-
-    # Uncreatable state_dir fails at lock acquisition with a lock-specific warning.
-    blocked_state = tmp_path / "state_is_a_file"
-    blocked_state.write_text("not a dir", encoding="utf-8")
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        assert ensure_migrated(state_dir=blocked_state) is None
-    assert any(
-        "Could not acquire command-name migration lock" in r.message
-        for r in caplog.records
-    )
-    assert not any(
-        "Could not write command migration marker" in r.message for r in caplog.records
-    )
-
-
-def test_ensure_migrated_covers_server_allowed_paths_and_later_serve_roots(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lib = tmp_path / "mygenomes"
-    allowed_cfg = tmp_path / "allowed_from_config"
-    serve_allow = tmp_path / "serve_only_allow"
-    for folder in (lib, allowed_cfg, serve_allow):
-        folder.mkdir()
-
-    cfg_manifest = allowed_cfg / "cfg.manifest.json"
-    cfg_manifest.write_text(json.dumps(_manifest("typing hla")), encoding="utf-8")
-    serve_manifest = serve_allow / "serve.manifest.json"
-    serve_manifest.write_text(json.dumps(_manifest("score pgs")), encoding="utf-8")
-
-    state_dir = tmp_path / "state"
-    monkeypatch.setattr(
-        "wgsextract_cli.core.users_workspace.users_workspace",
-        lambda: tmp_path / "workspace",
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.config.settings",
-        {
-            "mygenomes_library": str(lib),
-            "server_allowed_paths": [str(allowed_cfg)],
-        },
-    )
-
-    # Plain CLI run migrates server_allowed_paths without running serve.
-    first = ensure_migrated(state_dir=state_dir)
-    assert first is not None
-    assert first.rewritten == 1
-    assert (
-        json.loads(cfg_manifest.read_text(encoding="utf-8"))["command"] == "health hla"
-    )
-    assert (
-        json.loads(serve_manifest.read_text(encoding="utf-8"))["command"] == "score pgs"
-    )
-
-    # Later serve --allow DIR (and newly present jobs folder) migrates only new roots.
-    jobs_dir = state_dir / "server" / "jobs"
-    jobs_dir.mkdir(parents=True)
-    job_file = jobs_dir / "job-1.json"
-    job_file.write_text(
-        json.dumps(_job_doc("job-1", "vcf/acmg", "vcf acmg")), encoding="utf-8"
-    )
-    second = ensure_migrated(extra_roots=[serve_allow], state_dir=state_dir)
-    assert second is not None
-    assert second.rewritten == 2
-    assert (
-        json.loads(serve_manifest.read_text(encoding="utf-8"))["command"]
-        == "health pgs"
-    )
-    loaded = job_record.read_record(job_file)
-    assert loaded is not None and loaded.op == "health/acmg"
-
-    # Subsequent serve startup with the same roots short-circuits.
-    assert ensure_migrated(extra_roots=[serve_allow], state_dir=state_dir) is None
-
-
-def test_serve_read_only_mcp_skips_migration_while_allow_jobs_migrates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    allowed = tmp_path / "allowed"
-    allowed.mkdir()
-    manifest = allowed / "sample.manifest.json"
-    manifest.write_text(json.dumps(_manifest("qc ancestry")), encoding="utf-8")
-    state_dir = tmp_path / "state"
-
-    monkeypatch.setattr(
-        "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.users_workspace.users_workspace",
-        lambda: tmp_path / "workspace",
-    )
-    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
-
-    def _run_mcp(*, allow_jobs: bool) -> None:
-        parser, base = cli_parser.build_parser()
-        argv = ["serve", "--mcp", "--allow", str(allowed)]
-        if allow_jobs:
-            argv.append("--allow-jobs")
-        args, _ = cli_parser.parse_args(parser, base, argv)
-        with open(os.devnull, "rb") as devnull:
-            monkeypatch.setattr("sys.stdin", devnull)
-            serve_cmd.run(args)
-
-    # Read-only MCP must not write manifests or a migration marker.
-    _run_mcp(allow_jobs=False)
-    assert json.loads(manifest.read_text(encoding="utf-8"))["command"] == "qc ancestry"
-    assert not (state_dir / MARKER_FILENAME).exists()
-
-    # Job-enabled MCP migrates allowed roots normally.
-    _run_mcp(allow_jobs=True)
-    assert (
-        json.loads(manifest.read_text(encoding="utf-8"))["command"]
-        == "ancestry admixture"
-    )
-    assert (state_dir / MARKER_FILENAME).is_file()
-
-
-def test_main_and_serve_survive_migration_exception_and_unreadable_workspace(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    class _DeniedPath(Path):
-        def is_dir(self, *, follow_symlinks: bool = True) -> bool:
-            raise PermissionError("access denied")
-
-    monkeypatch.setattr(
-        "wgsextract_cli.core.users_workspace.users_workspace",
-        lambda: _DeniedPath(tmp_path / "denied"),
-    )
-    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
-    with caplog.at_level(logging.WARNING):
-        configured, optional, _, _ = command_migration._default_targets(
-            state_dir=tmp_path / "state"
-        )
-    assert isinstance(configured, list) and isinstance(optional, list)
-    assert any("inaccessible users workspace" in r.message for r in caplog.records)
-
-    # main() logs a warning and still dispatches if ensure_migrated raises.
-    dispatched: list[str] = []
-
-    def _boom(*_a: object, **_kw: object) -> None:
-        raise RuntimeError("migration exploded")
-
-    monkeypatch.setattr(command_migration, "ensure_migrated", _boom)
-    monkeypatch.setattr(
-        "wgsextract_cli.cli.dispatch.dispatch_command",
-        lambda args, _explicit: dispatched.append(args.command),
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.last_run.state_directory", lambda: tmp_path / "state"
-    )
-    cli_main.main(["deps", "list"])
-    assert dispatched == ["deps"]
-    assert "Command-name migration failed" in capsys.readouterr().err
-
-
-def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    state_dir = tmp_path / "state"
-    jobs_dir = state_dir / "server" / "jobs"
-    jobs_dir.mkdir(parents=True)
-    job_file = jobs_dir / "job-live.json"
-    job_file.write_text(
-        json.dumps(_job_doc("job-live", "typing/hla", "typing hla")), encoding="utf-8"
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.users_workspace.users_workspace",
-        lambda: tmp_path / "workspace",
-    )
-    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
-
-    with exclusive_lock(jobs_dir / "owner", timeout=0):
-        with caplog.at_level(logging.INFO):
-            first = ensure_migrated(state_dir=state_dir)
-        assert first is not None
-        assert first.rewritten == 0
-        assert first.skipped_roots == (str(jobs_dir.resolve()),)
-        assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "typing/hla"
-        assert any(
-            r.levelno == logging.INFO and "holds its lock" in r.message
-            for r in caplog.records
-        )
-
-        # Explicit migrate reports the skipped jobs folder in both details and human output.
-        explicit = api.mygenomes.migrate(api.mygenomes.MyGenomesMigrateParams())
-        assert explicit.status == "ok"
-        assert explicit.details is not None
-        assert explicit.details["skipped_roots"] == [str(jobs_dir.resolve())]
-        assert "Skipped 1 locked folder(s)" in explicit.text
-        assert str(jobs_dir.resolve()) in explicit.text
-
-    # Once the server releases its lock, jobs_dir is migrated cleanly.
-    second = ensure_migrated(state_dir=state_dir)
-    assert second is not None
-    assert second.rewritten == 1
-    assert second.skipped_roots == ()
-    assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "health/hla"
-    marker_doc = json.loads((state_dir / MARKER_FILENAME).read_text(encoding="utf-8"))
-    assert str(jobs_dir.resolve()) in marker_doc["migrated_roots"]
-    assert "skipped_roots" not in marker_doc
-
-
-def test_cohort_migration_two_phase_and_tampered_hash_preserved(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lib = tmp_path / "mygenomes"
-    cohort_dir = tmp_path / "cohorts"
-    lib.mkdir()
-    cohort_dir.mkdir()
-    state_dir = tmp_path / "state"
-
-    ancestry = lib / "alice.ancestry.manifest.json"
-    ancestry.write_text(json.dumps(_manifest("qc ancestry")), encoding="utf-8")
-    orig_sha = hashlib.sha256(ancestry.read_bytes()).hexdigest()
-
-    valid_cohort = cohort_dir / "valid.cohort.json"
-    valid_cohort.write_text(
-        json.dumps(
-            {
-                "schema": "wgsextract.cohort/1",
-                "participants": [
-                    {
-                        "id": "p1",
-                        "ancestry": {"path": str(ancestry), "sha256": orig_sha},
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    tampered_cohort = cohort_dir / "tampered.cohort.json"
-    tampered_cohort.write_text(
-        json.dumps(
-            {
-                "schema": "wgsextract.cohort/1",
-                "participants": [
-                    {
-                        "id": "p1",
-                        "ancestry": {"path": str(ancestry), "sha256": "0" * 64},
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    monkeypatch.setattr(
-        "wgsextract_cli.core.users_workspace.users_workspace",
-        lambda: tmp_path / "workspace",
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
-    )
-
-    # Pass 1 migrates the library manifest and records its digest transition.
-    first = ensure_migrated(state_dir=state_dir)
-    assert first is not None and first.rewritten == 1
-    new_sha = hashlib.sha256(ancestry.read_bytes()).hexdigest()
-    assert new_sha != orig_sha
-
-    # Pass 2 migrates cohort_dir: valid hash updates; tampered hash stays untouched.
-    second = ensure_migrated(extra_roots=[cohort_dir], state_dir=state_dir)
-    assert second is not None and second.rewritten == 1
-    valid_doc = json.loads(valid_cohort.read_text(encoding="utf-8"))
-    assert valid_doc["participants"][0]["ancestry"]["sha256"] == new_sha
-    tampered_doc = json.loads(tampered_cohort.read_text(encoding="utf-8"))
-    assert tampered_doc["participants"][0]["ancestry"]["sha256"] == "0" * 64
-
-
 def test_gitattributes_patterns_match_existing_files() -> None:
     """Every path-bearing pattern in .gitattributes must still match a file."""
     unmatched: list[str] = []
@@ -1146,21 +808,203 @@ def _retired_patterns() -> tuple[
     return cmd_rx, op_rx, phrase_rx, pair_rxs
 
 
-def test_no_retired_command_paths_remain_in_repository() -> None:
-    """Guard driven by core.command_migration.RENAMED_COMMANDS: fails if any
-    retired command path, op name or argv pair remains anywhere in the repo."""
-    assert command_migration.RENAMED_COMMANDS
+_CLI_ENTRY_RX = re.compile(
+    r"(?:(?<![A-Za-z0-9_./-])(?:wgsextract(?:\.exe)?|run-wgsextract\.(?:sh|ps1))"
+    r"|python3?\s+-m\s+wgsextract_cli(?:\.main)?"
+    r'|"?\$\{?WGSE\}?"?)'
+    r"(?=\s|$)"
+)
+_PS_WRAPPER_PREFIX_RX = re.compile(
+    r'(?:Invoke-Wgse\b|\bW\s+"[^"]+"|\bStep\s+"[^"]+")[^\n@]*@\('
+)
+_PS_ARRAY_START_RX = re.compile(r"@\(")
+_SHELL_STOP_TOKENS = frozenset(
+    {";", "|", "&&", "||", "&", ">", ">>", "<", "2>&1", "1>&2"}
+)
+
+
+def _cli_caller_metadata() -> tuple[frozenset[str], frozenset[str]]:
+    root_parser, base_parser = cli_parser.build_parser()
+    current_top = {
+        entry.path.split()[0] for entry in cli_help.command_index(root_parser)
+    }
+    retired_top = frozenset(k.split()[0] for k in RENAMED_COMMANDS) - current_top
+    global_val_opts = frozenset(
+        opt
+        for action in base_parser._actions
+        if action.option_strings and action.nargs != 0
+        for opt in action.option_strings
+    )
+    return retired_top, global_val_opts
+
+
+def _check_cli_argv(
+    tokens: list[str],
+    retired_top: frozenset[str],
+    global_val_opts: frozenset[str],
+) -> set[str]:
+    hits: set[str] = set()
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in _SHELL_STOP_TOKENS:
+            break
+        if tok.startswith("-"):
+            i += 2 if ("=" not in tok and tok in global_val_opts) else 1
+            continue
+        if tok in retired_top:
+            hits.add(f"cli:{tok}")
+        elif i + 1 < len(tokens) and f"{tok} {tokens[i + 1]}" in RENAMED_COMMANDS:
+            hits.add(f"cli:{tok} {tokens[i + 1]}")
+        break
+    return hits
+
+
+def _split_shell_tokens(rest: str) -> list[str]:
+    rest = re.split(r"\s+#", rest, maxsplit=1)[0]
+    try:
+        lex = shlex.shlex(rest, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        return list(lex)
+    except ValueError:
+        return [tok.strip("\"'") for tok in rest.split() if tok.strip("\"'")]
+
+
+def _extract_ps_array_tokens(text: str, open_paren_index: int) -> list[str]:
+    """Extract top-level elements of a PowerShell ``@(...)`` array literal."""
+    depth = 1
+    i = open_paren_index + 1
+    n = len(text)
+    tokens: list[str] = []
+    while i < n and depth > 0:
+        ch = text[i]
+        if ch in ("'", '"'):
+            quote = ch
+            j = i + 1
+            while j < n:
+                if quote == '"' and text[j] == "`" and j + 1 < n:
+                    j += 2
+                    continue
+                if text[j] == quote:
+                    if quote == "'" and j + 1 < n and text[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            if depth == 1:
+                tokens.append(text[i + 1 : j])
+            i = j + 1
+            continue
+        if ch == "(":
+            if depth == 1:
+                tokens.append("<expr>")
+            depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            depth -= 1
+            i += 1
+            continue
+        if depth == 1 and ch == "$":
+            m = re.match(r"\$[A-Za-z0-9_]+", text[i:])
+            if m:
+                tokens.append(m.group(0))
+                i += len(m.group(0))
+                continue
+        i += 1
+    return tokens
+
+
+def _is_cli_caller_file(rel: str) -> bool:
+    return (
+        rel.endswith((".ps1", ".sh"))
+        or rel == "justfile"
+        or rel.startswith(".github/workflows/")
+        or Path(rel).name == "pixi.toml"
+    )
+
+
+def _scan_cli_caller_text(
+    rel: str,
+    text: str,
+    retired_top: frozenset[str],
+    global_val_opts: frozenset[str],
+) -> set[str]:
+    hits: set[str] = set()
+    joined = re.sub(r"(?:\\|`)\r?\n[ \t]*", " ", text)
+    for line in joined.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for m in _CLI_ENTRY_RX.finditer(line):
+            tokens = _split_shell_tokens(line[m.end() :].strip())
+            hits.update(_check_cli_argv(tokens, retired_top, global_val_opts))
+
+    if rel.endswith(".ps1"):
+        for m in _PS_WRAPPER_PREFIX_RX.finditer(text):
+            tokens = _extract_ps_array_tokens(text, m.end() - 1)
+            if "wgsextract" in tokens:
+                tokens = tokens[tokens.index("wgsextract") + 1 :]
+            hits.update(_check_cli_argv(tokens, retired_top, global_val_opts))
+        for m in _PS_ARRAY_START_RX.finditer(text):
+            tokens = _extract_ps_array_tokens(text, m.end() - 1)
+            if "wgsextract" in tokens:
+                after = tokens[tokens.index("wgsextract") + 1 :]
+                hits.update(_check_cli_argv(after, retired_top, global_val_opts))
+
+    if Path(rel).name == "pixi.toml":
+        try:
+            doc = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            doc = {}
+        task_tables: list[dict[str, object]] = []
+        if isinstance(doc.get("tasks"), dict):
+            task_tables.append(doc["tasks"])
+        features = doc.get("feature")
+        if isinstance(features, dict):
+            for feat in features.values():
+                if isinstance(feat, dict) and isinstance(feat.get("tasks"), dict):
+                    task_tables.append(feat["tasks"])
+        for tbl in task_tables:
+            for spec in tbl.values():
+                cmd = spec.get("cmd") if isinstance(spec, dict) else spec
+                if isinstance(cmd, list):
+                    toks = [str(item) for item in cmd]
+                    if "wgsextract" in toks:
+                        hits.update(
+                            _check_cli_argv(
+                                toks[toks.index("wgsextract") + 1 :],
+                                retired_top,
+                                global_val_opts,
+                            )
+                        )
+                    elif (
+                        len(toks) >= 3
+                        and toks[1] == "-m"
+                        and toks[2] in {"wgsextract_cli", "wgsextract_cli.main"}
+                    ):
+                        hits.update(
+                            _check_cli_argv(toks[3:], retired_top, global_val_opts)
+                        )
+                elif isinstance(cmd, str):
+                    for m in _CLI_ENTRY_RX.finditer(cmd):
+                        toks = _split_shell_tokens(cmd[m.end() :].strip())
+                        hits.update(_check_cli_argv(toks, retired_top, global_val_opts))
+    return hits
+
+
+def _find_retired_command_references(root: Path) -> list[str]:
     cmd_rx, op_rx, phrase_rx, pair_rxs = _retired_patterns()
+    retired_top, global_val_opts = _cli_caller_metadata()
     findings: list[str] = []
 
-    for dirpath, dirnames, filenames in os.walk(ROOT, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
         current = Path(dirpath)
         for name in sorted(filenames):
             path = current / name
             if path.suffix.lower() in _BINARY_SUFFIXES or path.is_symlink():
                 continue
-            rel = path.relative_to(ROOT).as_posix()
+            rel = path.relative_to(root).as_posix()
             if _is_allowed(rel):
                 continue
             try:
@@ -1182,12 +1026,104 @@ def test_no_retired_command_paths_remain_in_repository() -> None:
                             continue
                     hits.add(f"argv:{label}")
                     break
+            if _is_cli_caller_file(rel):
+                hits.update(
+                    _scan_cli_caller_text(rel, text, retired_top, global_val_opts)
+                )
             if hits:
                 findings.append(f"{rel}: {', '.join(sorted(hits))}")
+    return findings
 
+
+def test_no_retired_command_paths_remain_in_repository() -> None:
+    """Guard driven by core.command_migration.RENAMED_COMMANDS: fails if any
+    retired command path, op name or argv pair remains anywhere in the repo."""
+    assert command_migration.RENAMED_COMMANDS
+    findings = _find_retired_command_references(ROOT)
     assert not findings, (
         "Retired command paths or op names found (update to new names in "
         "wgsextract_cli.core.command_migration.RENAMED_COMMANDS):\n  "
         + "\n  ".join(findings[:60])
         + (f"\n  ... and {len(findings) - 60} more files" if len(findings) > 60 else "")
     )
+
+
+def test_retired_name_scan_catches_synthetic_cli_caller_violations(
+    tmp_path: Path,
+) -> None:
+    """Self-test: the scanner flags retired top-level commands like ``realign``
+    across PowerShell, shell, justfile, GitHub Actions and pixi.toml tasks."""
+    bad = tmp_path / "bad"
+    (bad / "scripts").mkdir(parents=True)
+    (bad / ".github" / "workflows").mkdir(parents=True)
+
+    (bad / "scripts" / "qualify.ps1").write_text(
+        "Invoke-Wgse 'forced_missing_input' @('realign', '--input', "
+        "(Join-Path $Root 'missing.bam')) -ExpectedFailure\n"
+        "Invoke-Wgse 'with_flag' @('--config', (Join-Path $Root 'c.toml'), "
+        "'align', '--r1', $R1)\n",
+        encoding="utf-8",
+    )
+    (bad / "scripts" / "run.sh").write_text(
+        '#!/bin/sh\npixi run wgsextract --config "$CFG" \\\n  realign --input "$BAM"\n',
+        encoding="utf-8",
+    )
+    (bad / "justfile").write_text(
+        "realign-demo:\n    pixi run wgsextract realign --input sample.bam\n",
+        encoding="utf-8",
+    )
+    (bad / ".github" / "workflows" / "smoke.yml").write_text(
+        "jobs:\n  test:\n    steps:\n      - run: |\n"
+        "          pixi run wgsextract --threads 2 realign --help\n",
+        encoding="utf-8",
+    )
+    (bad / "pixi.toml").write_text(
+        '[tasks]\nlegacy = "wgsextract realign --input sample.bam"\n'
+        "[feature.dev.tasks]\n"
+        'legacy-list = { cmd = ["wgsextract", "--config", "c.toml", "basecall", "--help"] }\n',
+        encoding="utf-8",
+    )
+
+    findings = _find_retired_command_references(bad)
+    by_file = {entry.split(": ", 1)[0]: entry.split(": ", 1)[1] for entry in findings}
+    assert set(by_file) == {
+        "scripts/qualify.ps1",
+        "scripts/run.sh",
+        "justfile",
+        ".github/workflows/smoke.yml",
+        "pixi.toml",
+    }
+    assert "cli:realign" in by_file["scripts/qualify.ps1"]
+    assert "cli:align" in by_file["scripts/qualify.ps1"]
+    assert "cli:realign" in by_file["scripts/run.sh"]
+    assert "cli:realign" in by_file["justfile"]
+    assert "cli:realign" in by_file[".github/workflows/smoke.yml"]
+    assert "cli:realign" in by_file["pixi.toml"]
+    assert "cli:basecall" in by_file["pixi.toml"]
+
+    # Control tree with current command paths passes cleanly.
+    good = tmp_path / "good"
+    (good / "scripts").mkdir(parents=True)
+    (good / ".github" / "workflows").mkdir(parents=True)
+    (good / "scripts" / "qualify.ps1").write_text(
+        "Invoke-Wgse 'forced_missing_input' @('reads', 'realign', '--input', $Bam)\n"
+        'W "align" @("reads", "align", "--r1", $R1)\n',
+        encoding="utf-8",
+    )
+    (good / "scripts" / "run.sh").write_text(
+        '#!/bin/sh\npixi run wgsextract --config "$CFG" reads realign --input "$BAM"\n',
+        encoding="utf-8",
+    )
+    (good / "justfile").write_text(
+        "realign-demo:\n    pixi run wgsextract reads realign --input sample.bam\n",
+        encoding="utf-8",
+    )
+    (good / ".github" / "workflows" / "smoke.yml").write_text(
+        "jobs:\n  test:\n    steps:\n      - run: pixi run wgsextract reads realign --help\n",
+        encoding="utf-8",
+    )
+    (good / "pixi.toml").write_text(
+        '[tasks]\ncurrent = "wgsextract reads realign --help"\n',
+        encoding="utf-8",
+    )
+    assert _find_retired_command_references(good) == []

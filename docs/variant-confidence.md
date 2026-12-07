@@ -380,7 +380,7 @@ above. Regional results are not whole-genome qualification.
 **Illumina:** HG002 v4.2.1 [GIAB](https://www.nist.gov/programs-projects/genome-bottle)
 truth on chr20, confident regions, `rtg vcfeval` with matching genotypes.
 Google's 35x NovaSeq PCR-free HG002 chr20 reads were aligned to hs38DH with
-`align`. Callers used `-r chr20`, 8 threads (DeepVariant 4), on a 4-core
+`reads align`. Callers used `-r chr20`, 8 threads (DeepVariant 4), on a 4-core
 Ryzen 5350GE.
 
 | Caller | SNP precision | SNP recall | SNP F1 | Indel precision | Indel recall | Indel F1 | Time |

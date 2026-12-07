@@ -278,7 +278,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `aligner_not_calibrated` | `health smn` | The @PG aligner isn't bwa-like (BWA, DRAGEN, Isaac), which SMNCopyNumberCaller is calibrated on (`aligner`). |
 | `possible_silent_carrier` | `health smn` | Two SMN1 copies with g.27134T>G, associated with a 2+0 silent carrier (`g27134tg_copy_number`). |
 | `uneven_coverage`, `status_uncertain` | `health smn` | Coverage MAD above 0.11 (`coverage_mad`); the caller couldn't settle carrier/affected status. |
-| `sex_unknown` | `info --detailed`, `typing repeats` | The sex could not be inferred from X/Y coverage. |
+| `sex_unknown` | `info --detailed`, `health repeats` | The sex could not be inferred from X/Y coverage. |
 | `long_reads` | `info --detailed` | Long-read data; the short-read tools give poor results. |
 | `short_read_n50` | `info` | Long reads' N50 is under 3 kb, which suggests degraded DNA or a failed library (`read_n50`, `exact`, `threshold`). |
 | `low_mapped_read_fraction` | `info --detailed` | Under 95% of long reads map: contamination, a failed library or the wrong reference (`mapped_read_pct`, `threshold`). |
@@ -324,10 +324,10 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `read_name_collision`, `sample_name_assumed` | `reads merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
 | `mod_tags_partial`, `mod_models_differ` | `reads merge` | Only some runs carry MM/ML tags (`inputs` lists those without), or the runs' basecalls name different modified-base models (`models`). |
 | `few_modification_tags`, `opposite_strand_modifications`, `pacbio_5hmc_limited`, `unknown_platform` | `methylation` | The input's MM/ML modification tags are sparse, strand-mixed, or from a platform with limited calls. |
-| `genotype_ambiguous`, `high_copy_number`, `no_call` | `typing` | A star-allele or HLA call is ambiguous, has extra copies, or failed (`gene`). For CYP2D6, an ambiguous call (`filter`, `call_info`, `candidates`) or Cyrius's `LowQ_high_CN` (about 6 or more CYP2D6 copies; `cyp2d6_cyp2d7_copies`) writes no PharmCAT outside call. |
+| `genotype_ambiguous`, `high_copy_number`, `no_call` | `health` | A star-allele or HLA call is ambiguous, has extra copies, or failed (`gene`). For CYP2D6, an ambiguous call (`filter`, `call_info`, `candidates`) or Cyrius's `LowQ_high_CN` (about 6 or more CYP2D6 copies; `cyp2d6_cyp2d7_copies`) writes no PharmCAT outside call. |
 | `paraphase_ont_experimental` | `health paralogs` | The input read groups are ONT; these calls are experimental and unvalidated. |
 | `paraphase_cyp2d6_outside_call_omitted` | `health paralogs` | No CYP2D6 PharmCAT outside call was written: the HiFi star diplotype was inconsistent or unresolved, ONT was experimental, or another tool's file was in the way. |
-| `repeat_outside_normal_range` | `typing repeats` | A repeat length is outside its normal range (`locus`). |
+| `repeat_outside_normal_range` | `health repeats` | A repeat length is outside its normal range (`locus`). |
 | `repeat_unconfirmed`, `repeat_unavailable` | `health repeats` | A low-support allele alone changes the grade, all called alleles have low support, or missing expected copies leave the call unresolved; the build's catalog lacks the repeat (NOTCH2NLC on hg19) (`locus`). |
 | `repeat_clipped_reads` | `health repeats` | Reads clipped at an unclassified locus may indicate an unsized expansion; the locus has no disease thresholds (`locus`). |
 | `primary_overwrite` | any | An output of a lab primary kind (BAM, CRAM, FASTQ, VCF, microarray file) was written into the folder of an input, outside the output folder, where it could replace a file from the lab (`path`). |
@@ -379,7 +379,7 @@ How refusals are classified:
   Linux x86-64, and `--aligner pbmm2` on Windows. Choosing different options
   fixes the run.
 - **The command or input is unsupported here → 1.** A command with no native
-  build on this platform (for example `vep`, `typing`, `vcf deepvariant` or
+  build on this platform (for example `vep`, `health` typing commands, `vcf deepvariant` or
   `vcf sv` on Windows), or an input that needs one (Ultima reads needing
   GATK, or `vcf deepvariant --gpu` on reads it detects as Ultima). No choice
   of options would help.
@@ -423,7 +423,7 @@ These commands record full manifests: `info` (including `--detailed`),
 `reads align`, `reads realign`, every `vcf` subcommand, every `extract` subcommand,
 `lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,
-`microarray`, every `bam`, `qc`, `ref`, `vep` and `typing` subcommand,
+`microarray`, every `bam`, `qc`, `ref`, `vep` and `health` subcommand,
 `analyze`, `pet`, `methylation`, `repair`, `benchmark`, `example-genome
 download`, `sign` and `report`.
 
@@ -487,7 +487,7 @@ Other commands' metrics:
   `info --detailed`; plus `sex` and `significant_variants`.
 - `methylation` records sites, median coverage and weighted percent modified
   per modification (and, with `--format parquet`, the `rows` of the
-  `bedmethyl_table`); `typing` the called genotypes (`cyp2d6_genotype` with
+  `bedmethyl_table`); `health` subcommands record called genotypes (`cyp2d6_genotype` with
   `cyp2d6_call_status`, Cyrius's `cyp2d6_call_info` and candidate
   `cyp2d6_raw_star_alleles`, and `cyp2d6_cyp2d7_copy_number`, Cyrius's
   combined CYP2D6+CYP2D7 copy number; one diplotype per HLA gene, flagged repeats, SMN1/SMN2 copy numbers with

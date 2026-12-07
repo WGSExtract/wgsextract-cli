@@ -222,7 +222,7 @@ lock with a staged prefix, and rebuild after interruption rather than trusting
 partial files. See [hardware-specific index requirements](../hardware.md#cpu-aligners)
 for native versions that do not need `.0123`.
 
-`align` always validates and publishes atomically, even with `--no-atomic-output`,
+`reads align` always validates and publishes atomically, even with `--no-atomic-output`,
 so validation failure preserves previous alignments. `vcf to-fasta` also stages
 its FASTA, indexes, and requested chain beside their destinations; if generation
 or indexing fails, the previous files are unchanged. A hidden lock file stays

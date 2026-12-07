@@ -169,7 +169,7 @@ UG 100 reads (including MyHeritage and Nebula/DNA360 WGS) are single-end,
 Detection uses the read group or `--platform ultima`; choose explicitly for
 FASTQs whose names SRA replaces.
 
-- `align`/`realign` use BWA-MEM `-Y`, as Ultima/Broad do, retaining flow-order
+- `reads align`/`reads realign` use BWA-MEM `-Y`, as Ultima/Broad do, retaining flow-order
   read groups. Flow tags reverse when reads change strand (`samtools reset`
   does not do that). Realign streams BAM/CRAM to BWA without FASTQs.
 - GATK `MarkDuplicates --FLOW_MODE` requires matching single-end starts and

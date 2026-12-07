@@ -142,7 +142,7 @@ at = "2026-11-04T22:31:02+00:00"
   outside the generic fingerprint's three windows.
 - `fingerprint`: the file's [content fingerprint](result-manifest.md) when its
   facts were detected. If the file is replaced or changed (for example by
-  `realign` into the same name), its facts no longer match and are detected
+  `reads realign` into the same name), its facts no longer match and are detected
   again on next use. A fact from an older detector version is also detected
   again.
 - `[outputs]`: the [result manifests](result-manifest.md) that `--genome` runs
@@ -151,7 +151,7 @@ at = "2026-11-04T22:31:02+00:00"
 | Fact | Detected by | Used by |
 | :--- | :--- | :--- |
 | `sex` | `info --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y`, `extract ydna`, chrX/chrY ploidy in `vcf snp`/`indel`, `microarray` and `vep`, `health repeats`, `vcf trio` (proband) |
-| `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `vcf snp`, `vcf deepvariant`, `vcf sv`, `methylation`, `align` |
+| `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `vcf snp`, `vcf deepvariant`, `vcf sv`, `methylation`, `reads align` |
 | `build` | header contig MD5s or lengths | reference resolution for every command |
 | `target_depths` | `info --detailed`, else a read count on first use | the low-depth warning of `vcf snp`/`indel`, `microarray` and `lineage` |
 | `read_length`, `mean_coverage` | `info` | `target_depths`; shown by `sample show` |
