@@ -255,3 +255,52 @@ class RawInfoParams(Params):
                 yield name, absolute_path(path)
         if self.verify_md5:
             yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RawCompareParams(Params):
+    """Compare two diploid consensus FASTA files (``.dfna`` / ``.dfna.gz``) or
+    compare a ``.dfna`` file against a consumer microarray RAW file.
+    """
+
+    COMMAND = "raw compare"
+
+    input: Path = input_param(
+        "First file to compare (.dfna/.dfna.gz, or microarray RAW when --input2 is .dfna)."
+    )
+    input2: Path = param(
+        help="Second file to compare (.dfna/.dfna.gz or consumer microarray RAW).",
+        path="file",
+    )
+    region: str | None = param(
+        None,
+        help=SHARED_CLI_HELP["arg_region"],
+        flags=("-r", "--region"),
+    )
+    ref: Path | None = ref_param()
+    max_mismatches: int = param(
+        100_000,
+        help="Maximum discordant rows to write to the mismatches TSV (default: 100000).",
+        minimum=0,
+    )
+    html: bool = param(
+        True,
+        help="Write a standalone HTML comparison report (default: on).",
+        action="boolean_optional",
+    )
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.max_mismatches < 0:
+            raise UsageError("--max-mismatches must be >= 0.")
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        for name, path in (
+            ("input", self.input),
+            ("input2", self.input2),
+            ("ref", self.ref),
+            ("outdir", self.outdir),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
