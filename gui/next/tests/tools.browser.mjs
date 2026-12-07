@@ -850,7 +850,7 @@ test(
       ["Y chromosome", "y-chromosome"],
       ["Mitochondrial DNA", "mtdna"],
       ["Y haplogroup", "haplogroup"],
-      ["Ancestral Roots (Admixture)", "ancestry"],
+      ["Ancestral Roots (an Admixture calculator)", "ancestry"],
       ["Relatedness", "relatives"],
       ["Personal report", "person-genome"],
     ];

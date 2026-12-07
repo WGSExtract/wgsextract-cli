@@ -168,7 +168,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
   assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
   await page
-    .getByRole("region", { name: "Ancestral Roots (Admixture)", exact: true })
+    .getByRole("region", { name: "Ancestral Roots (an Admixture calculator)", exact: true })
     .getByText("From a microarray:")
     .waitFor();
   await page
