@@ -26,6 +26,10 @@
             {
               "id": "vcf_path",
               "title": "sidebar.groups.vcf"
+            },
+            {
+              "id": "dfasta_path",
+              "title": "options.dna-test-files.source.dfasta.title"
             }
           ]
         },
@@ -53,6 +57,20 @@
             {
               "placeholder": "microarray_input_source",
               "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "dfasta_path",
+          "label": "controls.dna-test-files.dfasta_path.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.dna-test-files.dfasta_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "microarray_input_source",
+              "equals": "dfasta_path"
             }
           ]
         },

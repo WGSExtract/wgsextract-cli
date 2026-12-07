@@ -1,8 +1,9 @@
 export const isVcf = (path: string) => /\.vcf(?:\.(?:gz|bgz))?$/i.test(path.trim());
+const isDfastaPath = (path: string) => /\.dfna(?:\.(?:gz|bgz))?$/i.test(path.trim());
 
 export function ancestrySource(path: string) {
   const value = path.trim();
-  if (isVcf(value) || /\.(?:bam|cram|bcf)$/i.test(value)) return "genome";
+  if (isVcf(value) || isDfastaPath(value) || /\.(?:bam|cram|bcf)$/i.test(value)) return "genome";
   if (/\.(?:(?:txt|csv|tsv|raw)(?:\.gz)?|zip)$/i.test(value)) return "kit";
 }
 

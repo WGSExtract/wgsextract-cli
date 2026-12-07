@@ -109,6 +109,123 @@
           }
         }
       ]
+    },
+    {
+      "id": "dfasta-info",
+      "title": "sections.cli.dfasta-info.title",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "dfasta_info_file",
+          "label": "controls.cli.dfasta_info_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfasta_info_file.tooltip"
+        }
+      ],
+      "actions": [
+        {
+          "id": "raw-info",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.raw-info.title",
+          "tooltip": "actions.cli.raw-info.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "info",
+              "--input",
+              "{{dfasta_info_file}}"
+            ]
+          }
+        },
+        {
+          "id": "raw-info-detailed",
+          "resultCard": true,
+          "title": "actions.cli.raw-info-detailed.title",
+          "tooltip": "actions.cli.raw-info-detailed.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "info",
+              "--input",
+              "{{dfasta_info_file}}",
+              "--detailed"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "dfasta-compare",
+      "title": "sections.cli.dfasta-compare.title",
+      "iconName": "fasta",
+      "textIcon": "⚖️",
+      "controls": [
+        {
+          "id": "dfasta_compare_file1",
+          "label": "controls.cli.dfasta_compare_file1.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfasta_compare_file1.tooltip"
+        },
+        {
+          "id": "dfasta_compare_file2",
+          "label": "controls.cli.dfasta_compare_file2.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfasta_compare_file2.tooltip"
+        },
+        {
+          "id": "dfasta_compare_region",
+          "label": "controls.cli.dfasta_compare_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfasta_compare_region.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "raw-compare",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.raw-compare.title",
+          "tooltip": "actions.cli.raw-compare.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "compare",
+              "--input",
+              "{{dfasta_compare_file1}}",
+              "--input2",
+              "{{dfasta_compare_file2}}"
+            ],
+            "optionalArguments": [
+              [
+                "--region",
+                "{{dfasta_compare_region}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
     }
   ]
 }

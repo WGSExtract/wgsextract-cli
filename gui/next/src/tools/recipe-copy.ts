@@ -235,6 +235,19 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
   "raw/from-fasta": {
     sample: ["next.data.recipe.output-vcf-sample-name", "next.data.recipe.name-the-genotype-column-written-to"],
   },
+  "raw/info": {
+    detailed: ["next.data.recipe.include-detailed-file-facts", "next.data.recipe.raw-info-detailed-help"],
+    verify_md5: ["next.data.recipe.raw-info-verify-md5", "next.data.recipe.raw-info-verify-md5-help"],
+  },
+  "raw/compare": {
+    input: ["next.data.recipe.raw-compare-input", "next.data.recipe.raw-compare-input-help"],
+    input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],
+  },
+  "raw/phase": {
+    input: ["next.data.recipe.child", "next.data.recipe.raw-phase-child-help"],
+    mother: ["next.data.recipe.mother", "next.data.recipe.raw-phase-mother-help"],
+    father: ["next.data.recipe.father", "next.data.recipe.raw-phase-father-help"],
+  },
   "ref/index": { ref: ["next.data.recipe.reference-fasta", "next.data.recipe.choose-the-fasta-file-to-index"] },
   "sample/set": {
     sex: ["next.data.recipe.sample-sex", "next.data.recipe.set-this-fact-for-the-sample"],

@@ -196,22 +196,40 @@ const entries = [
     keywords: "google deep learning",
   },
   {
+    slug: "dfasta-compare",
+    get label() {
+      return message("next.data.catalog.compare-dfasta");
+    },
+    ops: ["raw/compare"],
+    group: "Quality",
+    keywords: "dfasta dfna compare microarray concordance differences",
+  },
+  {
+    slug: "dfasta-phase",
+    get label() {
+      return message("next.data.catalog.trio-phase-dfasta");
+    },
+    ops: ["raw/phase"],
+    group: "Extract",
+    keywords: "dfasta dfna hfna trio duo phase mendelian haploid parents",
+  },
+  {
     slug: "diploid-consensus",
     get label() {
       return message("next.data.catalog.diploid-consensus-fasta-dfna");
     },
     ops: ["raw/to-fasta", "raw/from-fasta"],
     group: "Extract",
-    keywords: "generate dfasta dfna diploid consensus fasta raw to-fasta",
+    keywords: "generate dfasta dfna diploid consensus fasta raw to-fasta from-fasta gvcf",
   },
   {
     slug: "file-info",
     get label() {
       return message("next.data.catalog.file-info-reference");
     },
-    ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip"],
+    ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip", "raw/info"],
     group: "Quality",
-    keywords: "analyze & report identify integrity header md5",
+    keywords: "analyze & report identify integrity header md5 dfasta dfna",
   },
   {
     slug: "filter-vcf",
@@ -651,6 +669,7 @@ const pageOrder: Record<string, string[]> = {
     "variantqc",
     "granite-qc",
     "compare-raw",
+    "dfasta-compare",
     "reference-n-counts",
     "gene",
     "file-info",
@@ -677,6 +696,7 @@ const pageOrder: Record<string, string[]> = {
   Extract: [
     "microarray",
     "diploid-consensus",
+    "dfasta-phase",
     "yfull",
     "mtdna",
     "y-chromosome",
@@ -722,6 +742,9 @@ export const operationLabels: Record<string, string> = {
   },
   get "info/chip"() {
     return message("next.data.catalog.dna-test-chip-facts");
+  },
+  get "raw/info"() {
+    return message("next.data.catalog.dfasta-file-facts");
   },
   get "reads/sort"() {
     return message("next.data.catalog.coordinate-sort-and-index");

@@ -24,6 +24,8 @@ from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.builds import build_from_path
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.paths import file_generation
+from wgsextract_cli.core.raw._io import peek_dfna_header
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
@@ -52,6 +54,7 @@ from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, missing_analysis_data
+from .preflight_dfasta import check_dfasta
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
     cram_source_reference,
@@ -103,7 +106,9 @@ _REFERENCE = _CALLERS | {
     "vcf/impute",
     "vep/run",
 }
-_SAME_BUILD = frozenset({"vcf/merge", "vcf/trio", "vcf/annotate"})
+_SAME_BUILD = frozenset(
+    {"vcf/merge", "vcf/trio", "vcf/annotate", "raw/compare", "raw/phase"}
+)
 _REFERENCE_FIELDS = frozenset({"ref", "input_ref"})
 _MAX_INDEX_BYTES = 8 << 20
 _MAX_ARTIFACTS = 12
@@ -200,6 +205,8 @@ def check_inputs(
 
 
 def _kind(path: Path) -> str | None:
+    if is_dfasta_path(path):
+        return "dfasta"
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
         return suffix[1:]
@@ -225,6 +232,9 @@ def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
                     count += bool(sketch_sample(path))
                 except WGSExtractError:
                     continue
+            elif kind == "dfasta":
+                if peek_dfna_header(path) is not None:
+                    count += 1
             elif kind:
                 header = (
                     read_cram_header(path)
@@ -254,6 +264,19 @@ def _check_one(
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
+    if kind == "dfasta":
+        return check_dfasta(
+            name,
+            field,
+            path,
+            params,
+            values,
+            guard,
+            prerequisites,
+            make_diagnostic=diagnostic,
+            reference_check=_reference_diagnostics,
+            append_missing_data=_append_missing_analysis_data,
+        )
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
     probe = probe_vcf_header(path) if kind == "vcf" else None
@@ -491,30 +514,45 @@ def _check_one(
                 rows,
             )
         )
-    missing = missing_analysis_data(params, build)
-    if missing:
-        prerequisites.update(missing)
-        names = ", ".join(asset.describe() for asset in missing)
-        can_download = values.get("download") and (
-            values.get("network") == "full"
-            or (values.get("network") == "low" and values.get("allow_large_download"))
-        )
-        if values.get("download") and not can_download:
-            hint = "The effective network policy blocks bulk downloads."
-        else:
-            hint = (
-                "Install it first, or explicitly allow public data downloads with "
-                f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
-            )
-        rows.append(
-            diagnostic(
-                "analysis_data_missing",
-                field,
-                f"Missing local analysis data: {names}. {hint}",
-                severity="warning" if can_download else "error",
-            )
-        )
+    _append_missing_analysis_data(
+        rows, name, field, params, values, build, prerequisites
+    )
     return rows, build, lengths
+
+
+def _append_missing_analysis_data(
+    rows: list[Diagnostic],
+    name: str,
+    field: str,
+    params: Params,
+    values: Mapping[str, Any],
+    build: str | None,
+    prerequisites: set[Asset],
+) -> None:
+    missing = missing_analysis_data(params, build)
+    if not missing:
+        return
+    prerequisites.update(missing)
+    names = ", ".join(asset.describe() for asset in missing)
+    can_download = values.get("download") and (
+        values.get("network") == "full"
+        or (values.get("network") == "low" and values.get("allow_large_download"))
+    )
+    if values.get("download") and not can_download:
+        hint = "The effective network policy blocks bulk downloads."
+    else:
+        hint = (
+            "Install it first, or explicitly allow public data downloads with "
+            f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
+        )
+    rows.append(
+        diagnostic(
+            "analysis_data_missing",
+            field,
+            f"Missing local analysis data: {names}. {hint}",
+            severity="warning" if can_download else "error",
+        )
+    )
 
 
 def alignment_sort_order(header: str) -> str | None:

@@ -16,7 +16,9 @@
     dnaTestHref,
     fileIssue,
     guidedFileHref,
+    isDfasta,
     toolFileHref,
+    toolHrefFor,
   } from "./model.ts";
 
   let {
@@ -41,6 +43,7 @@
     !alignments.length && person.files.some((file) => (file.tag === "BAM" || file.tag === "CRAM") && fileIssue(file))
   );
   const calls = $derived(sources.filter((file) => file.tag === "VCF" || file.tag === "gVCF"));
+  const dfastaSources = $derived(sources.filter(isDfasta));
   const dfastaFiles = $derived(person.files.filter(canMakeDfasta));
   const dfastaInputs = $derived(preferred && canMakeDfasta(preferred) ? [preferred] : dfastaFiles);
   const yfullFiles = $derived(person.files.filter(canMakeYfull));
@@ -51,8 +54,9 @@
       .map((file) => (file.job ? jobs.get(file.job) : undefined))
       .find((job) => job?.op === "microarray" && job.status === "succeeded")
   );
-  const callsOnly = $derived(calls.length > 0 && !alignments.length);
-  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0]).blocked);
+  const callsOnly = $derived(calls.length > 0 && !alignments.length && !dfastaSources.length);
+  const dfastaOnly = $derived(dfastaSources.length > 0 && !alignments.length && !calls.length);
+  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0] ?? dfastaSources[0]).blocked);
 </script>
 
 {#snippet taskIcon(icon: WgseIconName | typeof Table2)}
@@ -84,9 +88,11 @@
     <h2>
       {callsOnly
         ? "Do with this VCF"
-        : reads.length && !sources.length && !blockedAlignment
-          ? "What you can do"
-          : text.doWithGenome}
+        : dfastaOnly
+          ? message("next.personTasks.doWithDfasta")
+          : reads.length && !sources.length && !blockedAlignment
+            ? "What you can do"
+            : text.doWithGenome}
     </h2>
   </div>
   <div class="sheet sheet-rows person-options">
@@ -99,6 +105,40 @@
         exports ? "Make another export" : text.dnaTest,
         transition ? "Use a currently available file" : "Make microarray formats for genotyping services",
         "microarray"
+      )}
+    {/if}
+    {#if dfastaSources.length}
+      {@render item(
+        toolHrefFor("file-info", {
+          person,
+          file: dfastaSources.length === 1 ? dfastaSources[0] : undefined,
+          op: "raw/info",
+        }),
+        message("next.personTasks.dfastaInfo"),
+        message("next.personTasks.dfastaInfoNote"),
+        "dfasta"
+      )}
+      {@render item(
+        toolFileHref("dfasta-compare", person, dfastaSources),
+        message("next.personTasks.dfastaCompare"),
+        message("next.personTasks.dfastaCompareNote"),
+        "dfasta"
+      )}
+      {@render item(
+        toolFileHref("dfasta-phase", person, dfastaSources),
+        message("next.personTasks.dfastaPhase"),
+        message("next.personTasks.dfastaPhaseNote"),
+        "dfasta"
+      )}
+      {@render item(
+        toolHrefFor("diploid-consensus", {
+          person,
+          file: dfastaSources.length === 1 ? dfastaSources[0] : undefined,
+          op: "raw/from-fasta",
+        }),
+        message("next.personTasks.dfastaToGvcf"),
+        message("next.personTasks.dfastaToGvcfNote"),
+        "vcf"
       )}
     {/if}
     {#if dfastaFiles.length}
@@ -162,15 +202,35 @@
         yBlocked ? "mtDNA lineage and reference populations" : "Lineage and reference populations",
         "ancestry"
       )}
-      {#if yBlocked && (alignments.length || calls.length)}
+      {#if yBlocked && (alignments.length || calls.length || dfastaSources.length)}
         {@render afterFix("Y-DNA unavailable", yBlocked, "y-chromosome")}
         {@render item(
-          toolFileHref("mt-haplogroup", person, [...alignmentInputs, ...calls]),
+          toolFileHref("mt-haplogroup", person, [...alignmentInputs, ...calls, ...dfastaSources]),
           "Find mtDNA haplogroup",
           "Use mitochondrial DNA instead",
           "mtdna"
         )}
       {/if}
+    {/if}
+    {#if dfastaOnly}
+      {@render item(
+        toolFileHref("pharmacogenomics", person, dfastaSources),
+        "Medicines and genes",
+        "Open the pharmacogenomics tool",
+        Pill
+      )}
+      {@render item(
+        toolFileHref("pgs", person, dfastaSources),
+        message("next.personTasks.dfastaPgs"),
+        message("next.personTasks.dfastaPgsNote"),
+        HeartPulse
+      )}
+      {@render item(
+        toolFileHref("relatedness", person, dfastaSources),
+        "Compare with family",
+        "Start a relatedness comparison",
+        "relatives"
+      )}
     {/if}
     {#if callsOnly}
       {@render item(

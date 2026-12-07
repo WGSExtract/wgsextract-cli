@@ -76,6 +76,7 @@ test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and
   );
   assert.match(third.reason, /Only microarray files/);
   assert.equal(acceptsPath(relate, "/outside/example.somalier"), true);
+  assert.equal(acceptsPath(relate, "/outside/example.dfna.gz"), true);
   assert.equal(acceptsPath(relate, "/outside/example.zip"), false);
   assert.equal(acceptsPath(relate, "/outside/blocks.g.vcf.gz"), false);
   assert.equal(acceptsPath(relate, "https://example.test/reads.bam"), false);

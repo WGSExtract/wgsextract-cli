@@ -39,6 +39,7 @@ from .transport import Capabilities, Diagnostic, Estimate
 _INPUTS = frozenset(
     {
         "input",
+        "input2",
         "inputs",
         "r1",
         "r2",
