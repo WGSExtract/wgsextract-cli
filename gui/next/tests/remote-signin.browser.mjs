@@ -594,6 +594,17 @@ test(
           json: { error: "Password must be at most 256 characters.", code: "password_too_long" },
         });
       }
+      if (body.password === "rolled-back-off-pw") {
+        enabled = false;
+        remoteListening = false;
+        return route.fulfill({
+          status: 500,
+          json: {
+            error: "Could not update remote access, so it was turned off.",
+            code: "remote_access_rolled_back_off",
+          },
+        });
+      }
       if (body.password === "double-failure-pw") {
         // The rollback could not be written: config.toml still says on, but the listener is stopped.
         enabled = true;
@@ -655,20 +666,103 @@ test(
     await page.clock.fastForward(10_000);
     await section.getByRole("button", { name: "Sign out iPhone · Safari" }).waitFor();
 
-    // A double failure leaves config.toml on with the listener stopped: Settings shows that state after the error.
+    // A double failure leaves config.toml on with the listener stopped: Settings says so and asks to turn it off.
     await section.getByRole("button", { name: "Change password" }).click();
     await section.getByLabel("New password", { exact: true }).fill("double-failure-pw");
     await confirmInput.fill("double-failure-pw");
     await section.getByRole("button", { name: "Save password" }).click();
     await section
       .getByRole("alert")
-      .getByText(/Could not update remote access settings/)
+      .getByText(
+        "Could not update remote access or turn it off. config.toml still has remote access on with the password you just entered, and the app will accept that password the next time it starts. Turn remote access off."
+      )
       .waitFor();
+    assert.equal(await section.getByText(/Could not update remote access settings/).count(), 0);
     await section
       .getByRole("alert")
       .getByText(/Could not start the remote access listener/)
       .waitFor();
     assert.equal(await toggle.isChecked(), true);
     assert.equal(await section.getByText("http://192.168.1.42:8788/").count(), 0);
+
+    // When the rollback could only turn remote access off, Settings says it is off now. The form stays open after an error.
+    await section.getByLabel("New password", { exact: true }).fill("rolled-back-off-pw");
+    await confirmInput.fill("rolled-back-off-pw");
+    await section.getByRole("button", { name: "Save password" }).click();
+    await section
+      .getByRole("alert")
+      .getByText("Could not update remote access, so it was turned off. Turn it on again to use it.")
+      .waitFor();
+    assert.equal(await toggle.isChecked(), false);
+  }
+);
+
+test(
+  "#2273: desktop Settings keeps a sign-out that couldn't be saved visible and retryable with no devices left",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await routeDesktopSettingsPage(page);
+
+    let sessions = [
+      {
+        id: "f".repeat(32),
+        device: "iPad · Safari",
+        createdAt: "2026-12-06T12:00:00.000Z",
+        lastSeenAt: "2026-12-06T12:10:00.000Z",
+        expiresAt: "2027-01-05T12:00:00.000Z",
+      },
+    ];
+    let pendingRevocations = false;
+    let failRevokes = 1;
+    const revokeCalls = [];
+    await page.route("**/api/remote-access/status", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          hasPassword: true,
+          remote: false,
+          hostName: "studio-mac",
+          sessions,
+          pendingRevocations,
+          remoteListening: true,
+          remotePort: 8788,
+          remoteUrls: [{ url: "http://192.168.1.42:8788/", kind: "lan" }],
+        },
+      })
+    );
+    await page.route("**/api/remote-access/sessions/revoke", (route) => {
+      const body = route.request().postDataJSON();
+      revokeCalls.push(body);
+      // The server signs the device out in memory, but saving that fails: it stays pending.
+      sessions = body.all ? [] : sessions.filter((s) => s.id !== body.id);
+      if (failRevokes > 0) {
+        failRevokes -= 1;
+        pendingRevocations = true;
+        return route.fulfill({ status: 500, json: { error: "EIO" } });
+      }
+      pendingRevocations = false;
+      return route.fulfill({ json: { sessions, pendingRevocations } });
+    });
+
+    await page.goto(`${url}/next/settings`);
+    const section = page.getByRole("region", { name: "Remote access" });
+    await section.getByRole("button", { name: "Sign out iPad · Safari" }).click();
+    await section
+      .getByRole("alert")
+      .getByText(/Could not update remote access settings/)
+      .waitFor();
+    const pendingWarning = section.getByRole("alert").getByText(/A sign-out made here could not be saved/);
+    await pendingWarning.waitFor();
+    await section.getByText("No other devices are signed in.").waitFor();
+
+    // The live list is empty, but Sign out all devices stays available to retry the save.
+    await section.getByRole("button", { name: "Sign out all devices" }).click();
+    await section.getByRole("status").getByText("All signed-in devices have been signed out.").waitFor();
+    assert.equal(await pendingWarning.count(), 0);
+    assert.equal(await section.getByRole("button", { name: "Sign out all devices" }).count(), 0);
+    assert.deepEqual(revokeCalls, [{ id: "f".repeat(32) }, { all: true }]);
   }
 );

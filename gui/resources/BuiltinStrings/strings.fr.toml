@@ -3834,6 +3834,10 @@
 "next.settings.remoteAccess.passwordMismatch" = "Les deux mots de passe ne correspondent pas."  # i18n-source-hash:d9ae819c
 "next.settings.remoteAccess.passwordTooLong" = "Saisissez un mot de passe d’au plus %{max} caractères."  # i18n-source-hash:62130d88
 "next.settings.remoteAccess.passwordTooShort" = "Saisissez un mot de passe d’au moins %{min} caractères."  # i18n-source-hash:0f117d66
+"next.settings.remoteAccess.pendingSignOuts" = "Une déconnexion effectuée ici n’a pas pu être enregistrée. Cet appareil ne peut pas se connecter pour l’instant, mais il pourrait l’être à nouveau après le redémarrage de l’application. Sélectionnez « Déconnecter tous les appareils » pour réessayer."  # i18n-source-hash:34dc5b18
+"next.settings.remoteAccess.rollbackFailed" = "Impossible de mettre à jour ou de désactiver l’accès à distance. Dans config.toml, l’accès à distance reste activé avec le mot de passe que vous venez de saisir, et l’application acceptera ce mot de passe à son prochain démarrage. Désactivez l’accès à distance."  # i18n-source-hash:7e68246e
+"next.settings.remoteAccess.rollbackTargetChanged" = "Impossible de mettre à jour l’accès à distance, et le fichier de paramètres a changé avant que les paramètres précédents puissent être restaurés. L’accès à distance est arrêté, mais l’ancien config.toml peut encore l’activer avec le mot de passe que vous venez de saisir. Désactivez l’accès à distance."  # i18n-source-hash:e2f9645c
+"next.settings.remoteAccess.rolledBackOff" = "Impossible de mettre à jour l’accès à distance, il a donc été désactivé. Réactivez-le pour l’utiliser."  # i18n-source-hash:66709dc8
 "next.settings.remoteAccess.saveError" = "Impossible de mettre à jour les paramètres d’accès à distance. Réessayez."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Enregistrer le mot de passe"  # i18n-source-hash:7da2cef1
 "next.settings.remoteAccess.sessionsTitle" = "Appareils connectés"  # i18n-source-hash:09828eac

@@ -18,6 +18,8 @@
   let loadFailed = $state(false);
   let enabled = $state(false);
   let sessions = $state<RemoteSessionInfo[]>([]);
+  // A sign-out the server couldn't save yet; it stays shown and retryable until Sign out all saves it.
+  let pendingRevocations = $state(false);
   let remoteListening = $state(false);
   let remoteUrls = $state<RemoteAccessUrl[]>([]);
   let remoteError = $state("");
@@ -36,12 +38,14 @@
   function applyStatus(data: {
     enabled: boolean;
     sessions: RemoteSessionInfo[];
+    pendingRevocations?: boolean;
     remoteListening?: boolean;
     remoteUrls?: RemoteAccessUrl[];
     remoteError?: string;
   }) {
     enabled = data.enabled;
     sessions = data.sessions;
+    pendingRevocations = data.pendingRevocations ?? false;
     remoteListening = data.remoteListening ?? false;
     remoteUrls = data.remoteUrls ?? [];
     remoteError = data.remoteError ?? "";
@@ -94,6 +98,9 @@
     const code = error instanceof RemoteAccessConfigError ? error.code : undefined;
     if (code === "password_too_short") return t.passwordTooShort(MIN_REMOTE_PASSWORD_LENGTH);
     if (code === "password_too_long") return t.passwordTooLong(MAX_REMOTE_PASSWORD_LENGTH);
+    if (code === "remote_access_rollback_failed") return t.rollbackFailed;
+    if (code === "remote_access_rolled_back_off") return t.rolledBackOff;
+    if (code === "remote_access_rollback_target_changed") return t.rollbackTargetChanged;
     return t.saveError;
   }
 
@@ -192,9 +199,12 @@
     try {
       const result = await revokeRemoteSession({ id });
       sessions = result.sessions;
+      pendingRevocations = result.pendingRevocations ?? false;
       statusNotice = t.signedOutNotice;
     } catch {
       errorMessage = t.saveError;
+      // The device may be signed out here without the sign-out saved; show the pending state to retry.
+      await refresh();
     } finally {
       busy = false;
     }
@@ -208,9 +218,11 @@
     try {
       const result = await revokeRemoteSession({ all: true });
       sessions = result.sessions;
+      pendingRevocations = result.pendingRevocations ?? false;
       statusNotice = t.signedOutAllNotice;
     } catch {
       errorMessage = t.saveError;
+      await refresh();
     } finally {
       busy = false;
     }
@@ -326,16 +338,21 @@
           {/if}
           <p class="remote-warning" role="note">{t.httpWarning}</p>
         </div>
+      {/if}
 
+      {#if enabled || pendingRevocations}
         <div class="remote-sessions">
           <div class="remote-sessions-head">
             <h3>{t.sessionsTitle}</h3>
-            {#if sessions.length > 1}
+            {#if sessions.length > 1 || pendingRevocations}
               <button class="utility-button" type="button" disabled={busy} onclick={() => void signOutAll()}>
                 {t.signOutAll}
               </button>
             {/if}
           </div>
+          {#if pendingRevocations}
+            <p role="alert" class="remote-warning">{t.pendingSignOuts}</p>
+          {/if}
           {#if sessions.length === 0}
             <p class="remote-empty">{t.noSessions}</p>
           {:else}

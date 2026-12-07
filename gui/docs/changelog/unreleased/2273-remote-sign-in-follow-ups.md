@@ -6,7 +6,11 @@
   ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
 - If turning on remote access or changing its password fails and the previous
   settings can't be restored, remote access is turned off instead of staying
-  on with the remote listener stopped
+  on with the remote listener stopped. If even that can't be saved, or the
+  settings file changed in the meantime, the remote listener stays stopped
+  until you change remote access in Settings, and Settings says that
+  config.toml may still have remote access on with the password you just
+  entered
   ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
 - The remote listener now updates at launch, after loading a bundle, and after
   moving the workspace in turn with **Settings → Remote access** changes, so
@@ -22,6 +26,10 @@
   ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
 - **Settings → Remote access** refreshes the signed-in device list every 10
   seconds, so a device that signs in while Settings is open can be signed out
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- When a device sign-out can't be saved, **Settings → Remote access** keeps
+  showing it with **Sign out all devices** to try again, even when no device
+  is signed in any more
   ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
 - The remote access password fields accept at most 256 characters, and a
   password the app refuses shows the length limit instead of a generic error

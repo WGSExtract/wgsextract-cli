@@ -139,6 +139,7 @@ export async function serveRemoteAccessStatus(
             remote: false,
             hostName: hostname(),
             sessions,
+            pendingRevocations: store.hasPendingRevocations(),
             ...listenerFields(listener),
         });
         return;
@@ -178,13 +179,21 @@ function remoteAccessTransitionFor(context: RequestHandlerContext): RemoteAccess
 }
 
 /**
+ * Contexts whose listener must stay stopped after enable or change_password failed and couldn't turn
+ * remote access off, so config.toml may still be on with the password that change reported as failed.
+ * Only a successful enable, change_password or disable in Settings clears it.
+ */
+const remoteListenSuppressed = new WeakSet<RequestHandlerContext>();
+
+/**
  * Starts or stops the remote listener to match config.toml. The config read and the listener change
  * run inside the transition mutex, so a stale read can't undo a concurrent enable or disable.
  */
 export function syncRemoteListenerFromConfig(context: RequestHandlerContext): Promise<RemoteListenerStatus> {
     return remoteAccessTransitionFor(context)(async () => {
         const config = await loadRemoteAccessState(context);
-        return syncListener(context, config.enabled && Boolean(config.passwordHash), config);
+        const listen = config.enabled && Boolean(config.passwordHash) && !remoteListenSuppressed.has(context);
+        return syncListener(context, listen, config);
     });
 }
 
@@ -199,6 +208,42 @@ export function remoteAccessPostRoutes(
     const verifyPassword = (password: string, storedHash: string) => (
         context.remoteAccessCrypto?.verifyPassword ?? verifyRemotePassword
     )(password, storedHash);
+
+    /**
+     * Fail closed when enable or change_password couldn't restore the previous settings: stop the listener
+     * and keep it stopped, then turn remote access off in the same settings file so the next launch doesn't
+     * listen with the password this attempt reported as failed. A settings file that is no longer the
+     * active target (for example a retargeted config.toml symlink) is left alone.
+     */
+    const turnOffAfterFailedRollback = async (
+        filePath: string,
+        check: (lockedTarget: string) => Promise<void>,
+        previous: RemoteAccessConfig,
+    ): Promise<HttpError> => {
+        remoteListenSuppressed.add(context);
+        await syncListener(context, false, previous).catch(() => undefined);
+        const targetCurrent = await realPathAllowingMissing(filePath).then(check).then(() => true, () => false);
+        if (!targetCurrent) {
+            return new HttpError(
+                500,
+                "Could not update remote access, and the settings file changed before it could be restored. "
+                + "The remote listener is stopped, but the earlier settings file may still have remote access on "
+                + "with the password you just entered. Turn remote access off.",
+                "remote_access_rollback_target_changed",
+            );
+        }
+        const disabled = await writeRemoteAccessConfig(filePath, { enabled: false }, check).then(() => true, () => false);
+        if (disabled) {
+            remoteListenSuppressed.delete(context);
+            return new HttpError(500, "Could not update remote access, so it was turned off.", "remote_access_rolled_back_off");
+        }
+        return new HttpError(
+            500,
+            "Could not update remote access or turn it off. config.toml still has remote access on with the password "
+            + "you just entered, and the app will listen with it the next time it starts. Turn remote access off.",
+            "remote_access_rollback_failed",
+        );
+    };
 
     return {
         "/api/remote-access/login": async (request, response) => {
@@ -278,6 +323,7 @@ export function remoteAccessPostRoutes(
                     const current = await readRemoteAccessConfig(filePath);
                     await check(await realPathAllowingMissing(filePath));
                     await writeRemoteAccessConfig(filePath, { enabled: false }, check);
+                    remoteListenSuppressed.delete(context);
                     store.destroyActiveResponses();
                     const listener = await syncListener(context, false, current);
                     await store.revokeAll();
@@ -303,6 +349,7 @@ export function remoteAccessPostRoutes(
                 try {
                     const listener = await syncListener(context, true, previous);
                     await store.revokeAll();
+                    remoteListenSuppressed.delete(context);
                     return { enabled: true, hasPassword: true, sessions: [], ...listenerFields(listener) };
                 } catch (error) {
                     // Roll back config.toml and listener state so a failed bind or session revocation
@@ -316,20 +363,10 @@ export function remoteAccessPostRoutes(
                         check,
                     ).then(() => true, () => false);
                     if (!restored) {
-                        // Fail closed: if the rollback can't be written, turn remote access off so the next
-                        // launch doesn't listen with the password this attempt reported as failed.
-                        await syncListener(context, false, previous).catch(() => undefined);
-                        const disabled = await writeRemoteAccessConfig(filePath, { enabled: false })
-                            .then(() => true, () => false);
-                        throw new HttpError(
-                            500,
-                            disabled
-                                ? "Could not update remote access, so it was turned off."
-                                : "Could not update remote access or turn it off. Turn remote access off and try again.",
-                            disabled ? "remote_access_rolled_back_off" : "remote_access_rollback_failed",
-                        );
+                        throw await turnOffAfterFailedRollback(filePath, check, previous);
                     }
-                    await syncListener(context, previousEnabled, previous).catch(() => undefined);
+                    const listen = previousEnabled && !remoteListenSuppressed.has(context);
+                    await syncListener(context, listen, previous).catch(() => undefined);
                     throw error;
                 }
             }), request);
@@ -351,7 +388,7 @@ export function remoteAccessPostRoutes(
                 const sessions = config.enabled && config.passwordHash
                     ? await store.listSessions(passwordFingerprint(config.passwordHash))
                     : [];
-                return { sessions };
+                return { sessions, pendingRevocations: store.hasPendingRevocations() };
             });
         }),
     };

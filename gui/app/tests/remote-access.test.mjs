@@ -343,6 +343,7 @@ test("#2260: remote access is off by default and refuses non-desktop clients wit
         hasPassword: false,
         remote: false,
         hostName: status.json().hostName,
+        pendingRevocations: false,
         sessions: [],
         remoteListening: false,
         remoteUrls: [],
@@ -2036,11 +2037,16 @@ test("#2273: a failed revocation write stays pending and a retried sign-out, log
     assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { id: a.id } })).status, 500);
     assert.equal((await env.remote("/api/next/library", { cookie: a.cookie })).status, 401);
     assert.ok((await persistedIds()).includes(a.id), "The failed write leaves A on disk");
+    const pendingStatus = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(pendingStatus.pendingRevocations, true, "Settings learns a sign-out is waiting to be saved");
+    assert.equal(pendingStatus.sessions.some((s) => s.id === a.id), false);
     // A retry while the disk still fails must not report success.
     assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { id: a.id } })).status, 500);
     sessionWrites.failing = false;
     const retried = await env.desktop("/api/remote-access/sessions/revoke", { body: { id: a.id } });
     assert.equal(retried.status, 200);
+    assert.equal(retried.json().pendingRevocations, false);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().pendingRevocations, false);
     assert.deepEqual((await persistedIds()).sort(), [b.id, c.id, d.id].sort());
 
     // Logout: the retry no longer finds B in memory, but still writes its revocation before answering 200.
@@ -2058,6 +2064,9 @@ test("#2273: a failed revocation write stays pending and a retried sign-out, log
     sessionWrites.failing = true;
     assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { all: true } })).status, 500);
     assert.deepEqual((await persistedIds()).sort(), [c.id, d.id].sort());
+    const emptyButPending = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.deepEqual(emptyButPending.sessions, []);
+    assert.equal(emptyButPending.pendingRevocations, true, "Pending sign-outs stay visible when no live session is left");
     sessionWrites.failing = false;
     assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { all: true } })).status, 200);
     assert.deepEqual(await persistedIds(), []);
@@ -2181,9 +2190,64 @@ test("#2273: when the rollback write fails too, enable and change_password turn 
     assert.equal(enableAgain.status, 500);
     assert.equal(enableAgain.json().code, "remote_access_rollback_failed");
     assert.equal(configWrites.failures, 3, "Both the checked rollback and the last-resort disable were attempted");
+    assert.match(enableAgain.json().error, /config\.toml still has remote access on with the password you just entered/);
     const statusAfterDouble = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
     assert.equal(statusAfterDouble.enabled, true);
     assert.equal(statusAfterDouble.remoteListening, false);
+
+    // A bundle load or workspace move syncs from config.toml, which still says on; the listener stays stopped.
+    assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, false);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+
+    // Only an explicit change in Settings lifts that: a successful enable listens, and later syncs follow config again.
+    const reenabled = await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "after-double-failure" } });
+    assert.equal(reenabled.status, 200);
+    assert.equal(reenabled.json().remoteListening, true);
+    assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, true);
+});
+
+test("#2273: a failed rollback leaves a retargeted config.toml symlink alone and only stops the listener", { skip: process.platform === "win32" }, async (t) => {
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    env = await setupServer(t, { remoteListener });
+    const settingsDir = path.dirname(env.configFile);
+    const originalTarget = path.join(settingsDir, "config-original.toml");
+    const otherTarget = path.join(settingsDir, "config-other.toml");
+    await mkdir(settingsDir, { recursive: true });
+    await writeFile(originalTarget, await readFile(env.configFile, "utf8").catch(() => ""));
+    await rm(env.configFile, { force: true });
+    await symlink(originalTarget, env.configFile);
+    const otherHash = await hashRemotePassword("other-settings-file-pw");
+    const otherContent = `[remote_access]\nenabled = true\npassword_hash = "${otherHash}"\n`;
+    await writeFile(otherTarget, otherContent);
+
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "first-target-pw-1" } })).status, 200);
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let retargetOnRevoke = true;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (retargetOnRevoke) {
+            retargetOnRevoke = false;
+            // The new hash is saved in the original file; then config.toml is pointed at another file.
+            await rm(env.configFile);
+            await symlink(otherTarget, env.configFile);
+            throw new Error("simulated revokeAll failure");
+        }
+        return origRevokeAll();
+    };
+
+    const changed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "stale-target-password" },
+    });
+    assert.equal(changed.status, 500);
+    assert.equal(changed.json().code, "remote_access_rollback_target_changed");
+    assert.equal(await readFile(otherTarget, "utf8"), otherContent, "The file config.toml now points at is left alone");
+    const original = parseToml(await readFile(originalTarget, "utf8")).remote_access;
+    assert.equal(original.enabled, true);
+    assert.equal(await verifyRemotePassword("stale-target-password", original.password_hash), true);
+    const status = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(status.remoteListening, false);
+    // The other file says on, but the listener stays stopped until an explicit change in Settings.
+    assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, false);
 });
 
 test("#2273: the remote person photo route forwards only the v query parameter", async (t) => {

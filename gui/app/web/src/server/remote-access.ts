@@ -274,7 +274,8 @@ export class RemoteAccessStore {
         return true;
     }
 
-    private hasPendingRevocations(): boolean {
+    /** True while a sign-out removed a session from memory but its removal hasn't been saved to the store file. */
+    hasPendingRevocations(): boolean {
         const target = this.storePath?.();
         return target !== undefined && (this.pendingRevocations.get(target)?.size ?? 0) > 0;
     }

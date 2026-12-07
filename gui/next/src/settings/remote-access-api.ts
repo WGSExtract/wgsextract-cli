@@ -38,6 +38,8 @@ export interface DesktopRemoteAccessStatus {
   remote: false;
   hostName?: string;
   sessions: RemoteSessionInfo[];
+  /** A sign-out removed a device here but couldn't be saved yet; Sign out all retries the save. */
+  pendingRevocations?: boolean;
   remoteListening?: boolean;
   remotePort?: number;
   remoteUrls?: RemoteAccessUrl[];
@@ -160,7 +162,7 @@ export async function updateRemoteAccessConfig(
 
 export async function revokeRemoteSession(
   target: { id: string } | { all: true }
-): Promise<{ sessions: RemoteSessionInfo[] }> {
+): Promise<{ sessions: RemoteSessionInfo[]; pendingRevocations?: boolean }> {
   const response = await desktopFetch("/api/remote-access/sessions/revoke", {
     method: "POST",
     headers: { "content-type": "application/json" },

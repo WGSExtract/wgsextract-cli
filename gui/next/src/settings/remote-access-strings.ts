@@ -69,6 +69,18 @@ export const remoteAccessText = {
   get saveError() {
     return message("next.settings.remoteAccess.saveError");
   },
+  get rollbackFailed() {
+    return message("next.settings.remoteAccess.rollbackFailed");
+  },
+  get rolledBackOff() {
+    return message("next.settings.remoteAccess.rolledBackOff");
+  },
+  get rollbackTargetChanged() {
+    return message("next.settings.remoteAccess.rollbackTargetChanged");
+  },
+  get pendingSignOuts() {
+    return message("next.settings.remoteAccess.pendingSignOuts");
+  },
   get desktopOnly() {
     return message("next.settings.remoteAccess.desktopOnly");
   },
