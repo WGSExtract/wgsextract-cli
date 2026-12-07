@@ -9,16 +9,23 @@
   don't use. When the run's FASTA doesn't match the input, preflight reports
   `reference_mismatch`, `assembly_mismatch` or
   `reference_metadata_unavailable` for it rather than `reference_unconfirmed`.
-  Without `--ref` or a configured `reference_library` it no longer searches
-  the built-in default library, which the run doesn't use
+  Without `--ref` or a configured `reference_library`, preflight searches the
+  built-in default library only where the run does: `reads realign`, for the
+  FASTA that decodes a CRAM input, and `vcf variantqc`
   ([#2291](https://github.com/WGSExtract/wgsextract-cli/issues/2291)).
 - Preflight reports the reference as unconfirmed, rather than skipping to
   another FASTA, when it reaches an index over 8 MiB, a folder of more than
   256 files, an index or manifest that isn't a regular file, a folder it
   can't list, or a sample facts file it can't read within the allowed
-  folders. A VCF whose header names no build also leaves a guessed FASTA
-  unconfirmed, because the run reads the VCF's records for its build. Job
-  admission then lists whole folders to find the FASTA; if it still can't,
-  and a FASTA the job may use is online-only, it refuses the job
-  (`409 reference_unconfirmed`) until online-only files are allowed
+  folders. Job admission then names every online-only FASTA, or index of
+  one, that the job may use, so the online-only consent dialog lists them
+  before the job starts. Only when it can't list a folder, or a
+  `manifest.json` beside the input is over 8 MiB or not a regular file, does
+  it refuse the job (`409 reference_unconfirmed`) until online-only files
+  are allowed; `/estimate` warns of this
+  ([#2291](https://github.com/WGSExtract/wgsextract-cli/issues/2291)).
+- For a VCF whose header names no build, preflight checks the FASTA the run
+  would guess and warns (`reference_unconfirmed`) that the run reads the
+  VCF's records for its build and may use another FASTA. A guessed FASTA
+  that doesn't fit the VCF's contigs is still an error, as before
   ([#2291](https://github.com/WGSExtract/wgsextract-cli/issues/2291)).
