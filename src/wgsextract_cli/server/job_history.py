@@ -149,9 +149,11 @@ class JobHistory:
                 nonlocal cache
                 raw = allowed()
                 current = None if raw is None else tuple(raw)
-                if cache is None or cache[0] != current:
-                    cache = (current, lineage_path_resolver(current or ()))
-                return cache[1](value, root)
+                cached = cache
+                if cached is None or cached[0] != current:
+                    cached = (current, lineage_path_resolver(current or ()))
+                    cache = cached
+                return cached[1](value, root)
 
             self._resolve: Callable[[str, str | None], str | None] = resolve
         else:

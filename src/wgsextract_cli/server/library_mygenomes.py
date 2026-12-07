@@ -401,13 +401,14 @@ def edit_person_in_mygenomes(
         try:
             children = list(target.folder.iterdir())
         except OSError:
-            children = []
-        only_config = all(
-            child.name == target.config_path.name
-            and not child.is_symlink()
-            and child.is_file()
-            for child in children
-        )
+            only_config = False
+        else:
+            only_config = all(
+                child.name == target.config_path.name
+                and not child.is_symlink()
+                and child.is_file()
+                for child in children
+            )
         if only_config:
             target.config_path.unlink(missing_ok=True)
             try:
@@ -575,7 +576,8 @@ def overlay_mygenomes(
             if not path.is_relative_to(folder):
                 continue
             if entry.is_excluded(path):
-                catalog.hidden.add(file_id)
+                if file_id not in catalog.files:
+                    catalog.hidden.add(file_id)
                 continue
             file_item, _ = files[file_id]
             files[file_id] = (file_item, person_id)

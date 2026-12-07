@@ -679,3 +679,23 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             item["name"] == "Brand New Person" and item["created"]
             for item in new_res["imported"]
         )
+
+        # 5. Moving an in-folder file to another person keeps it listed on the destination
+        #    (even though the source folder now excludes that filename).
+        alice_dir = mygenomes / "AliceFolder"
+        alice_dir.mkdir()
+        alice_bam = alice_dir / "alice.bam"
+        alice_bam.write_bytes(b"synthetic-alice-bam")
+        inv4 = _inventory(client, including_unlisted=True)
+        alice = next(p for p in inv4["people"] if p["name"] == "AliceFolder")
+        alice_fid = alice["files"][0]["id"]
+        st_mv, mv_res = client.request(
+            "POST",
+            f"/library/files/{alice_fid}/person",
+            {"version": inv4["version"], "name": "BobDestination"},
+        )
+        assert st_mv == 200, mv_res
+        inv5 = _inventory(client, including_unlisted=True)
+        bob = next(p for p in inv5["people"] if p["name"] == "BobDestination")
+        assert any(f["id"] == alice_fid for f in bob["files"])
+        assert all(f["id"] != alice_fid for f in inv5["unlisted"])
