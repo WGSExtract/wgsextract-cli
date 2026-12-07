@@ -391,10 +391,11 @@ def refuse_unapproved_online_only_reference(fasta: PathInput) -> None:
         if execution_context.is_unapproved_online_only(path):
             from wgsextract_cli.core.utils import UsageError
 
+            # Only a server job gets here: name its ref field, not --ref.
             raise UsageError(
                 f"{path.name} is online-only, and this job wasn't allowed to "
                 f"download it. Make it available on this device, or choose "
-                f"{Path(fasta).name} as --ref so the job can ask first."
+                f"{Path(fasta).name} as ref so the job can ask first."
             )
 
 

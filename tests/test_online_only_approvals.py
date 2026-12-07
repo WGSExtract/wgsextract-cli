@@ -430,6 +430,9 @@ def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
 
     assert result.error is not None
     assert "hg38.fa is online-only" in result.error.message
+    # A job's fields, not the CLI's flags.
+    assert "choose hg38.fa as ref so the job" in result.error.message
+    assert "--ref" not in result.error.message
     assert attempts == []
 
 
