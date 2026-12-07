@@ -2016,6 +2016,34 @@ function createTestRemoteListener(t, getHandler, getDesktopPort) {
     return remoteListener;
 }
 
+async function createWildcardLanClient(t, env) {
+    env.context.wildcardHost = true;
+    // A primary server launched with --host 0.0.0.0, reached by a LAN client that sends a loopback Host header.
+    const wildcard = createServer((req, res) => {
+        Object.defineProperty(req.socket, "remoteAddress", { value: "192.168.1.77", configurable: true });
+        Object.defineProperty(req.socket, "localAddress", { value: "192.168.1.42", configurable: true });
+        env.handler(req, res);
+    }).listen(0, "0.0.0.0");
+    await once(wildcard, "listening");
+    t.after(() => {
+        wildcard.closeAllConnections();
+        return new Promise((resolve) => wildcard.close(resolve));
+    });
+    const wildcardPort = wildcard.address().port;
+    return (target, { method = "GET", body, cookie } = {}) => {
+        const host = `127.0.0.1:${wildcardPort}`;
+        return rawRequest(`http://127.0.0.1:${wildcardPort}`, target, {
+            method,
+            body,
+            headers: {
+                host,
+                ...(method === "POST" ? { "content-type": "application/json", origin: `http://${host}` } : {}),
+                ...(cookie ? { cookie } : {}),
+            },
+        });
+    };
+}
+
 test("#2273: a failed revocation write stays pending and a retried sign-out, logout or Sign out all writes it before succeeding", async (t) => {
     const env = await setupServer(t);
     await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "pending-revoke-pw" } });
@@ -2210,31 +2238,7 @@ test("#2273: after a double rollback failure, a wildcard-bound primary refuses r
     let env;
     const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
     env = await setupServer(t, { remoteListener });
-    env.context.wildcardHost = true;
-    // A primary server launched with --host 0.0.0.0, reached by a LAN client that sends a loopback Host header.
-    const wildcard = createServer((req, res) => {
-        Object.defineProperty(req.socket, "remoteAddress", { value: "192.168.1.77", configurable: true });
-        Object.defineProperty(req.socket, "localAddress", { value: "192.168.1.42", configurable: true });
-        env.handler(req, res);
-    }).listen(0, "0.0.0.0");
-    await once(wildcard, "listening");
-    t.after(() => {
-        wildcard.closeAllConnections();
-        return new Promise((resolve) => wildcard.close(resolve));
-    });
-    const wildcardPort = wildcard.address().port;
-    const lanClient = (target, { method = "GET", body, cookie } = {}) => {
-        const host = `127.0.0.1:${wildcardPort}`;
-        return rawRequest(`http://127.0.0.1:${wildcardPort}`, target, {
-            method,
-            body,
-            headers: {
-                host,
-                ...(method === "POST" ? { "content-type": "application/json", origin: `http://${host}` } : {}),
-                ...(cookie ? { cookie } : {}),
-            },
-        });
-    };
+    const lanClient = await createWildcardLanClient(t, env);
     const lanLogin = (password) => lanClient("/api/remote-access/login", { method: "POST", body: { password } });
 
     const configWrites = failRenamesOnto(t, "config.toml");
@@ -2359,4 +2363,96 @@ test("#2273: the remote person photo route forwards only the v query parameter",
         `GET /v1/library/people/${env.personId}/photo`,
         `HEAD /v1/library/people/${env.personId}/photo?v=a%26b`,
     ]);
+});
+
+test("#2273: remote requests paused in authenticate() or login verifyPassword() are refused when suppression starts mid-wait", async (t) => {
+    let env;
+    const configWrites = failRenamesOnto(t, "config.toml");
+    const baseListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    let failNextEnableSync = false;
+    const remoteListener = {
+        ...baseListener,
+        async sync(options) {
+            if (options.enabled && failNextEnableSync) {
+                failNextEnableSync = false;
+                configWrites.failNext = 2;
+                throw new Error("simulated listener bind failure before revokeAll");
+            }
+            return baseListener.sync(options);
+        },
+    };
+    let verifyPaused;
+    const verifyPausedPromise = new Promise((resolve) => { verifyPaused = resolve; });
+    let releaseVerify;
+    const releaseVerifyPromise = new Promise((resolve) => { releaseVerify = resolve; });
+    let pauseNextVerify = false;
+    env = await setupServer(t, {
+        remoteListener,
+        remoteAccessCrypto: {
+            hashPassword: hashRemotePassword,
+            async verifyPassword(password, storedHash) {
+                const valid = await verifyRemotePassword(password, storedHash);
+                if (pauseNextVerify) {
+                    pauseNextVerify = false;
+                    verifyPaused();
+                    await releaseVerifyPromise;
+                }
+                return valid;
+            },
+        },
+    });
+    const lanClient = await createWildcardLanClient(t, env);
+
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "working-password-1" } })).status, 200);
+    const signedIn = await lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-1" } });
+    assert.equal(signedIn.status, 200);
+    const sessionCookie = cookiePair(signedIn.headers["set-cookie"]);
+
+    // Pause authenticate() after it resolves the session (simulating a slow last-seen write).
+    const origAuthenticate = env.remoteAccessStore.authenticate.bind(env.remoteAccessStore);
+    let authPaused;
+    const authPausedPromise = new Promise((resolve) => { authPaused = resolve; });
+    let releaseAuth;
+    const releaseAuthPromise = new Promise((resolve) => { releaseAuth = resolve; });
+    let pauseNextAuth = true;
+    env.remoteAccessStore.authenticate = async (...args) => {
+        const session = await origAuthenticate(...args);
+        if (pauseNextAuth) {
+            pauseNextAuth = false;
+            assert.ok(session, "Session was still valid before suppression started");
+            authPaused();
+            await releaseAuthPromise;
+        }
+        return session;
+    };
+
+    env.upstreamRequests.length = 0;
+    const streamRequest = lanClient("/api/next/jobs/qc1/events", { cookie: sessionCookie });
+    await authPausedPromise;
+
+    pauseNextVerify = true;
+    const loginRequest = lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-1" } });
+    await verifyPausedPromise;
+
+    // While both awaits are paused, a listener sync failure + double rollback write failure starts suppression
+    // before revokeAll() runs, so the session stays in memory while active responses are closed.
+    failNextEnableSync = true;
+    const failed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "failed-change-pw" },
+    });
+    assert.equal(failed.status, 500);
+    assert.equal(failed.json().code, "remote_access_rollback_failed");
+    assert.equal(isRemoteAccessSuppressed(env.context), true);
+
+    releaseAuth();
+    releaseVerify();
+    const [refusedStream, refusedLogin] = await Promise.all([streamRequest, loginRequest]);
+    assert.equal(refusedStream.status, 403);
+    assert.equal(refusedStream.json().code, "remote_access_suppressed");
+    assert.equal(env.sseClients.size, 0);
+    assert.deepEqual(env.upstreamRequests, []);
+
+    assert.equal(refusedLogin.status, 403);
+    assert.equal(refusedLogin.json().code, "remote_access_suppressed");
+    assert.equal(refusedLogin.headers["set-cookie"], undefined);
 });

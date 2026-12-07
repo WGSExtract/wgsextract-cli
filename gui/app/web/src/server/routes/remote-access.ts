@@ -287,9 +287,21 @@ export function remoteAccessPostRoutes(
                     reservation.finalize("aborted");
                     throw new HttpError(403, "Remote access is turned off.", "remote_access_disabled");
                 }
+                if (isRemoteAccessSuppressed(context)) {
+                    reservation.finalize("aborted");
+                    throw remoteAccessSuppressedError();
+                }
                 const body = await readBody(request, context);
+                if (isRemoteAccessSuppressed(context)) {
+                    reservation.finalize("aborted");
+                    throw remoteAccessSuppressedError();
+                }
                 const password = typeof body.password === "string" ? body.password : "";
                 const valid = await verifyPassword(password, config.passwordHash);
+                if (isRemoteAccessSuppressed(context)) {
+                    reservation.finalize("aborted");
+                    throw remoteAccessSuppressedError();
+                }
                 if (!valid) {
                     reservation.finalize("failed");
                     throw new HttpError(401, "Incorrect password.", "invalid_password");
@@ -314,6 +326,9 @@ export function remoteAccessPostRoutes(
                     reservation.finalize("succeeded");
                     return created;
                 });
+                if (isRemoteAccessSuppressed(context)) {
+                    throw remoteAccessSuppressedError();
+                }
                 response.setHeader("set-cookie", buildSessionCookie(cookieValue, { https: isHttpsRequest(request) }));
                 json(response, { authenticated: true, session });
             } finally {

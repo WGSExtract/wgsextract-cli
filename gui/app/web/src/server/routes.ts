@@ -104,13 +104,19 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 && suppliedToken !== undefined && tokenMatches(suppliedToken, context.apiToken);
             const needsRemoteConfig = !isTrustedDesktopRequest(request) || url.pathname.startsWith("/api/remote-access/");
             const remoteConfig = needsRemoteConfig ? await loadRemoteAccessState(context) : { enabled: false };
-            const remoteAccessSuppressed = isRemoteAccessSuppressed(context);
-            if (needsRemoteConfig && (!remoteConfig.enabled || !remoteConfig.passwordHash || remoteAccessSuppressed)) {
+            const suppressedBeforeAuth = isRemoteAccessSuppressed(context);
+            if (needsRemoteConfig && (!remoteConfig.enabled || !remoteConfig.passwordHash || suppressedBeforeAuth)) {
                 remoteAccessStore.destroyActiveResponses();
             }
-            const remoteSession = !desktopAuthenticated && !remoteAccessSuppressed && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
+            const authenticatedSession = !desktopAuthenticated && !suppressedBeforeAuth && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
                 ? await remoteAccessStore.authenticate(request.headers.cookie, passwordFingerprint(remoteConfig.passwordHash))
                 : undefined;
+            // Re-read suppression after await authenticate(), which can pause on a last-seen write.
+            const remoteAccessSuppressed = isRemoteAccessSuppressed(context);
+            if (needsRemoteConfig && remoteAccessSuppressed) {
+                remoteAccessStore.destroyActiveResponses();
+            }
+            const remoteSession = remoteAccessSuppressed ? undefined : authenticatedSession;
             const authInfo: RemoteAccessAuthInfo = { desktopAuthenticated, remoteSession, config: remoteConfig };
             requestAuth.set(request, authInfo);
             const allowPublicAuth = (method === "GET" && url.pathname === "/api/remote-access/status")
@@ -166,7 +172,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 }
                 if (method === "GET" || method === "HEAD") {
                     if (await serveAsset(url, request, response, headOnly, remoteConfig.enabled)) return;
-                    if (await serveBundleInfo(url, request, response, context)) return;
+                    if (await serveBundleInfo(url, request, response, context, remoteSession ? () => isRemoteAccessSuppressed(context) : undefined)) return;
                     if (url.pathname.startsWith("/api/")) throw new HttpError(404, "Not found");
                     notFound(response);
                     return;
