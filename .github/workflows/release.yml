@@ -144,8 +144,11 @@ jobs:
         run: |
           pixi run lint
           pixi run typecheck
+      # Serial `pixi run test` outgrew the job's hour (0.14.0 took 59 min,
+      # 0.15.0 timed out at 88%), so run the parallel CI task. -n logical
+      # overrides test-ci's -n auto, which counts two of the four vCPUs (#1305).
       - name: Tests
-        run: pixi run test
+        run: pixi run test-ci -n logical
       - name: Build and smoke test the package
         run: pixi run package-smoke
       # The shared action's post step reloads it from the workspace.
