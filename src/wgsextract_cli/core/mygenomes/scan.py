@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -462,12 +462,15 @@ def scan(
     *,
     layout: LayoutMode = "auto",
     origin_mode: OriginMode = "auto",
+    marked: Callable[[Path], Origin | None] | None = None,
 ) -> dict[str, Any]:
     """Proposed entries and Microarray Singlets for the files under ``paths``
-    (a file stands for its folder, and only its own entry is proposed)."""
+    (a file stands for its folder, and only its own entry is proposed).
+    ``marked`` gives an origin a caller holds outside the catalogs, which the
+    proposals keep as ``LibraryOrigins`` does."""
     library = library or library_root()
     catalogued = {path_key(f.path): e.id for e in known for f in e.files}
-    origins = LibraryOrigins.of(known)
+    origins = LibraryOrigins.of(known, marked=marked)
     proposals: list[Proposal] = []
     if layout == "single-tester":
         files = [

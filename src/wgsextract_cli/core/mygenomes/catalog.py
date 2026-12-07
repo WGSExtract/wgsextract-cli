@@ -185,6 +185,13 @@ class Entry:
             or is_cloud_offline_path(self.config_path)
         ):
             raise UsageError(online_only_message(self.config_path))
+        # Saving rewrites [entry] and [[files]] from what was parsed, which
+        # would silently drop a record the parser couldn't represent.
+        if is_malformed_catalog(self.raw, self.folder):
+            raise WGSExtractError(
+                f"This person's {GENOME_CONFIG_NAME} is unreadable; "
+                "fix it before updating it."
+            )
         document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
         write_genome_config(

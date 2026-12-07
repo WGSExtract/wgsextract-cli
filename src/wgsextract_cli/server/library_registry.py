@@ -23,7 +23,6 @@ from .library_metadata import (
     RemovedCatalogRecord,
     RemovedPrimaryRecord,
     apply_job_origins,
-    apply_origin_batch,
     apply_visibility_batch,
     commit_person_edit,
     commit_primary_update,
@@ -44,6 +43,7 @@ from .library_mygenomes_writes import (
     create_person_in_mygenomes,
     migrate_registry_to_mygenomes,
 )
+from .library_origin_edits import apply_origin_batch
 from .library_sex import LibrarySexScreen
 from .library_snapshot import (
     Location as Location,
@@ -275,6 +275,25 @@ class LibraryRegistry:
         if len(payload) + restore_reserve > _PREVIEW_REGISTRY_LIMIT:
             raise _limit()
         atomic_write(self.path, payload)
+
+    def _checkpoint(self, registry: Registry) -> Callable[[], None]:
+        """Capture ``library.json`` (and ``registry``'s revision) as they are
+        now; the returned callable puts those exact bytes back, or removes a
+        file that didn't exist."""
+        try:
+            before: bytes | None = self.path.read_bytes()
+        except FileNotFoundError:
+            before = None
+        revision = registry.revision
+
+        def undo() -> None:
+            if before is None:
+                self.path.unlink(missing_ok=True)
+            else:
+                atomic_write(self.path, before)
+            registry.revision = revision
+
+        return undo
 
     def snapshot(
         self,
@@ -686,6 +705,7 @@ class LibraryRegistry:
                 MAX_RECORDS,
                 guard,
                 lambda: self._write(registry),
+                registry_checkpoint=lambda: self._checkpoint(registry),
                 mygenomes_root=self.mygenomes_root,
             )
             return {"version": self._revision(scanned, registry, guard, browse_guard)}

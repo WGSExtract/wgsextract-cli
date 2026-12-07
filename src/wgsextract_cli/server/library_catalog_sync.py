@@ -44,6 +44,7 @@ from .library_catalog_io import (
     _can_create_mygenomes_config,
     _load_catalog,
     _mygenomes_root,
+    mygenomes_root_status,
     prepare_catalog_save,
     save_catalog,
 )
@@ -307,9 +308,11 @@ def _scan_mygenomes_overlays(
             checked.add(key)
             if not found_entry:
                 child_in_legacy = in_legacy or _is_legacy_entry_folder(child)
-                if depth + 1 < _MAX_MYGENOMES_DEPTH:
+                # A legacy entry's subfolders are inspected at any depth (up
+                # to the folder cap): a catalog there may mark a file lab.
+                if depth + 1 < _MAX_MYGENOMES_DEPTH or child_in_legacy:
                     stack.append((child, depth + 1, child_in_legacy))
-                elif not child_in_legacy and _has_visible_subdir(child):
+                elif _has_visible_subdir(child):
                     incomplete = True
     if stack and any(_has_visible_subdir(folder) for folder, _, _ in stack):
         incomplete = True
@@ -350,7 +353,12 @@ def discover_source_overlays(
     if include_mygenomes:
         seen_roots: set[str] = set()
         for scope in scopes:
-            mg_root = _mygenomes_root(scope)
+            root_status = mygenomes_root_status(scope)
+            if root_status.inaccessible:
+                # Its catalogs may mark files lab: deletion stays off.
+                incomplete = True
+                continue
+            mg_root = root_status.root
             if mg_root is None:
                 continue
             root_key = path_key(mg_root)

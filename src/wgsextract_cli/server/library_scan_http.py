@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
@@ -13,6 +14,7 @@ from wgsextract_cli.core.mygenomes.files import (
     LAYOUT_MODES,
     ORIGIN_MODES,
     LayoutMode,
+    Origin,
     OriginMode,
     classify,
 )
@@ -286,6 +288,35 @@ def _walk_allowed_path(
     return current
 
 
+def _registry_origin_marks(http: Handler) -> dict[str, Origin]:
+    """The New UI's own origin marks (``library.json``), which a proposal
+    keeps as the library's effective origin does; unreadable fails closed."""
+    with http.server.library_registry.lock:
+        return _registry_origin_marks_locked(http)
+
+
+def _registry_origin_marks_locked(http: Handler) -> dict[str, Origin]:
+    """``_registry_origin_marks`` for a caller holding the registry lock."""
+    try:
+        return dict(http.server.library_registry._read().origins)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RequestError(
+            409,
+            "conflict",
+            f"The library's origin marks couldn't be read: {error}",
+        ) from None
+
+
+def _registry_origin(marks: dict[str, Origin]) -> Callable[[Path], Origin | None]:
+    def marked(path: Path) -> Origin | None:
+        if (mark := marks.get(_id(path))) is not None:
+            return mark
+        resolved = canonical_file(path)
+        return marks.get(_id(resolved[0])) if resolved is not None else None
+
+    return marked
+
+
 def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
     """Scan a local folder with My Genomes layout and origin qualifiers."""
     mygenomes_root = _require_mygenomes(http)
@@ -307,6 +338,7 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         known = mygenomes_entries(mygenomes_root, include_removed=False)
     except WGSExtractError as error:
         raise catalog_error(error) from None
+    marks = _registry_origin_marks(http)
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
     try:
         plan = scan(
@@ -315,6 +347,7 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
             mygenomes_root,
             layout=layout,
             origin_mode=origin_mode,
+            marked=_registry_origin(marks) if marks else None,
         )
     except (UsageError, WGSExtractError) as exc:
         raise RequestError(400, "usage", str(exc)) from None
@@ -444,8 +477,15 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                     copy["merge_into"] = mapped
                 normalized[section].append(copy)
         _check_plan_catalogs_writable(normalized, known)
+        # A file sent with no origin keeps its library.json mark, as the
+        # scan that proposed it did.
+        marks = _registry_origin_marks_locked(http)
         try:
-            imported = apply_plan(normalized, mygenomes_root)
+            imported = apply_plan(
+                normalized,
+                mygenomes_root,
+                marked=_registry_origin(marks) if marks else None,
+            )
         except (UsageError, WGSExtractError) as exc:
             raise RequestError(400, "usage", str(exc)) from None
         return {"version": _current_version_locked(http), "imported": imported}

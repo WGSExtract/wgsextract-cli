@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,17 +98,24 @@ def entries(
 class LibraryOrigins:
     """The origin the library's entries give a file today, as the New UI
     Library's effective origin does: a ``[[files]]`` record (``lab`` from any
-    catalog wins), an entry's exclusion (``lab``), or the nearest entry folder
-    holding it (``generated`` when the entry was made here or the file sits in
-    an output folder, else ``lab``). Being in the library alone decides
-    nothing."""
+    catalog wins), a mark the caller holds outside the catalogs (``marked``,
+    such as the New UI's own origin marks), an entry's exclusion (``lab``), or
+    the nearest entry folder holding it (``generated`` when the entry was made
+    here or the file sits in an output folder, else ``lab``). Being in the
+    library alone decides nothing."""
 
     recorded: dict[str, Origin]
     excluded: frozenset[str]
     folders: tuple[tuple[Path, bool], ...]
+    marked: Callable[[Path], Origin | None] | None = None
 
     @classmethod
-    def of(cls, known: Iterable[Entry]) -> LibraryOrigins:
+    def of(
+        cls,
+        known: Iterable[Entry],
+        *,
+        marked: Callable[[Path], Origin | None] | None = None,
+    ) -> LibraryOrigins:
         recorded: dict[str, Origin] = {}
         excluded: set[str] = set()
         folders: list[tuple[Path, bool]] = []
@@ -119,13 +126,15 @@ class LibraryOrigins:
                     recorded[key] = f.origin
             excluded.update(path_key(entry.folder / rel) for rel in entry.excluded)
             folders.append((entry.folder.absolute(), bool(entry.created)))
-        return cls(recorded, frozenset(excluded), tuple(folders))
+        return cls(recorded, frozenset(excluded), tuple(folders), marked)
 
     def origin(self, path: Path) -> Origin | None:
         """``path``'s origin from the entries, or None when none covers it."""
         key = path_key(path)
         if key in self.recorded:
             return self.recorded[key]
+        if self.marked is not None and (mark := self.marked(path)) is not None:
+            return mark
         if key in self.excluded:
             return "lab"
         absolute = path.absolute()
