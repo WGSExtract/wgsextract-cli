@@ -126,13 +126,29 @@ def exclusive_lock(
         yield
 
 
+# Where Linux keeps the ID it gives this installation; containers may lack both.
+_MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
+
+
+def _machine_id() -> str | None:
+    for source in _MACHINE_ID_FILES:
+        try:
+            text = Path(source).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if text.strip():
+            return text.strip()
+    return None
+
+
 @functools.cache
-def _pid_namespace() -> str | None:
-    """Which process table this process's ID is in: on Linux, this boot and
-    PID namespace; None where it can't be told. A container that shares this
-    computer's name numbers its processes apart, so a lock record carries
-    this and a process ID from another table is never checked here.
-    gui/app/web/src/server/settings-lock.ts reads the same value."""
+def _process_identity() -> tuple[str, str] | None:
+    """Which machine and process table this process's ID is in: on Linux, the
+    machine ID and this boot and PID namespace; None where any of them can't
+    be told. Machines, or containers, that share this computer's name and a
+    library number their processes apart, so a lock record carries these and
+    a process ID from another table is never checked here.
+    gui/app/web/src/server/settings-lock.ts reads the same values."""
     if sys.platform != "linux":
         return None
     try:
@@ -140,27 +156,40 @@ def _pid_namespace() -> str | None:
         namespace = os.readlink("/proc/self/ns/pid")
     except OSError:
         return None
-    return f"{boot_id.strip()}/{namespace}" if boot_id.strip() else None
+    machine_id = _machine_id()
+    if machine_id is None or not boot_id.strip():
+        return None
+    return machine_id, f"{boot_id.strip()}/{namespace}"
 
 
 def _same_process_table(owner: dict[str, object]) -> bool:
-    """Whether ``owner``'s process ID can be checked here. Only a record
-    from this boot in another PID namespace (a container sharing this
-    computer's name) can't be: a record from before a reboot names a process
-    that has since exited, or one whose ID was reused, which the process ID
-    check tells apart as it did before records named a namespace. A record
-    without one, from an older release, is taken to be from this table."""
+    """Whether ``owner``'s process ID can be checked here. A record without
+    a machine ID or PID namespace, from an older release or a computer that
+    can't tell them, is taken to be from this table. One with them is checked
+    only when it is from this machine, and from this PID namespace or from
+    before the machine's last reboot: a process from before a reboot has
+    exited, or its ID was reused, which the process ID check tells apart.
+    Where this process can't tell its own machine and namespace, such as on
+    Windows reading a lock from WSL, no record that names them is checked."""
+    machine_id = owner.get("machine_id")
     namespace = owner.get("pid_namespace")
-    ours = _pid_namespace()
-    if namespace is None or ours is None:
+    if machine_id is None and namespace is None:
         return True
-    boot_id = str(namespace).partition("/")[0]
-    return boot_id != ours.partition("/")[0] or namespace == ours
+    ours = _process_identity()
+    if ours is None or machine_id != ours[0] or not isinstance(namespace, str):
+        return False
+    if namespace == ours[1]:
+        return True
+    boot_id, slash, _ = namespace.partition("/")
+    return bool(slash and boot_id) and boot_id != ours[1].partition("/")[0]
 
 
-def _with_pid_namespace(record: dict[str, object]) -> dict[str, object]:
-    namespace = _pid_namespace()
-    return record if namespace is None else {**record, "pid_namespace": namespace}
+def _with_process_identity(record: dict[str, object]) -> dict[str, object]:
+    identity = _process_identity()
+    if identity is None:
+        return record
+    machine_id, namespace = identity
+    return {**record, "machine_id": machine_id, "pid_namespace": namespace}
 
 
 def _abandoned(path: Path, timeout: float) -> bool:
@@ -216,7 +245,7 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
     path = Path(lock)
     deadline = time.monotonic() + timeout
     record = json.dumps(
-        _with_pid_namespace(
+        _with_process_identity(
             {
                 "pid": os.getpid(),
                 "created": psutil.Process().create_time(),
@@ -291,7 +320,7 @@ _HELD: set[bytes] = set()
 
 def _shared_lock_record() -> bytes:
     return json.dumps(
-        _with_pid_namespace(
+        _with_process_identity(
             {
                 "pid": os.getpid(),
                 "host": socket.gethostname(),
@@ -304,8 +333,8 @@ def _shared_lock_record() -> bytes:
 def _owner_exited(record: bytes) -> bool:
     """Whether the process that wrote ``record`` has provably exited, or is
     this one and no longer holds the lock (its removal failed). An owner on
-    another computer or in another PID namespace, or whose process ID is in
-    use, keeps its lock until it is released, so a slow save is never
+    another computer or machine, in another PID namespace, or whose process
+    ID is in use, keeps its lock until it is released, so a slow save is never
     overtaken. Raises ValueError, KeyError or TypeError for a record that is
     not one."""
     owner = json.loads(record)

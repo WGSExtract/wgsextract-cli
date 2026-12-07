@@ -1,17 +1,20 @@
 """The shared save lock (#2275): a lock whose owner may still be alive is
 never taken, the timeout says when it is safe to clear one, a writer that
 lost its lock never publishes, and a lock taken inside an opened folder is
-never made anywhere else. A lock from another PID namespace on a computer of
-the same name is another computer's, but one left before a reboot is
-reclaimed as before (#2335)."""
+never made anywhere else. A lock from another machine or PID namespace on a
+computer of the same name, or one a reader that can't tell its own machine
+finds, is never taken by process ID, but one left on this machine before a
+reboot is reclaimed as before (#2335)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -21,14 +24,45 @@ from wgsextract_cli.core.file_lock import build_lock, shared_file_lock_at
 from wgsextract_cli.core.utils import WGSExtractError
 
 _NO_SUCH_PID = 2147483647
-_THIS_PID_NAMESPACE = file_lock._pid_namespace()
+# This process's machine ID and its boot and PID namespace, on Linux.
+_THIS_IDENTITY = file_lock._process_identity()
+_THIS_MACHINE_ID, _THIS_PID_NAMESPACE = _THIS_IDENTITY or ("", "")
 # This boot, but another process table: a container sharing this computer's name.
-_OTHER_PID_NAMESPACE = f"{(_THIS_PID_NAMESPACE or '').partition('/')[0]}/pid:[1]"
-# A boot before the last reboot.
-_EARLIER_BOOT_PID_NAMESPACE = "00000000-0000-0000-0000-000000000000/pid:[1]"
-_needs_pid_namespace = pytest.mark.skipif(
-    _THIS_PID_NAMESPACE is None, reason="no boot and PID namespace to compare"
+_OTHER_PID_NAMESPACE = f"{_THIS_PID_NAMESPACE.partition('/')[0]}/pid:[1]"
+# A boot before the last reboot, or another machine's.
+_OTHER_BOOT_PID_NAMESPACE = "00000000-0000-0000-0000-000000000000/pid:[1]"
+_OTHER_MACHINE_ID = "fedcba9876543210fedcba9876543210"
+_needs_identity = pytest.mark.skipif(
+    _THIS_IDENTITY is None, reason="no machine ID, boot and PID namespace to compare"
 )
+
+# (record's machine ID, record's PID namespace, whether this process can't
+# tell its own) for an owner whose process ID can't be checked here.
+_UNCHECKABLE_OWNERS = [
+    # A container with the host's network has its name but its own process IDs.
+    pytest.param(
+        _THIS_MACHINE_ID,
+        _OTHER_PID_NAMESPACE,
+        False,
+        id="another-pid-namespace",
+        marks=_needs_identity,
+    ),
+    # Another computer given this one's name, sharing the library.
+    pytest.param(
+        _OTHER_MACHINE_ID,
+        _OTHER_BOOT_PID_NAMESPACE,
+        False,
+        id="another-machine",
+        marks=_needs_identity,
+    ),
+    # Windows or macOS reading a lock written from WSL.
+    pytest.param(
+        _OTHER_MACHINE_ID,
+        _OTHER_BOOT_PID_NAMESPACE,
+        True,
+        id="own-identity-unknown",
+    ),
+]
 
 
 def _leave_lock(target: Path, *, host: str, pid: int, age: float) -> Path:
@@ -133,53 +167,73 @@ def test_2275_a_lock_in_an_opened_folder_never_follows_a_linked_lock(
     assert (folder / ".catalog.toml.lock").is_symlink()
 
 
-@_needs_pid_namespace
-def test_2335_a_shared_lock_from_another_pid_namespace_is_kept(
-    tmp_path: Path,
+@pytest.fixture
+def own_identity_unknown(request: pytest.FixtureRequest) -> Iterator[None]:
+    """With a true parameter, this process can't tell its own machine and
+    PID namespace, as on Windows and macOS."""
+    if not request.param or sys.platform != "linux":
+        yield
+        return
+    file_lock._process_identity.cache_clear()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "platform", "darwin")
+        yield
+    file_lock._process_identity.cache_clear()
+
+
+def _identified(
+    owner: dict[str, object], machine_id: str | None, namespace: str | None
+) -> dict[str, object]:
+    """``owner`` naming ``machine_id`` and ``namespace``, when given."""
+    if machine_id is not None:
+        owner = {**owner, "machine_id": machine_id}
+    if namespace is not None:
+        owner = {**owner, "pid_namespace": namespace}
+    return owner
+
+
+@pytest.mark.parametrize(
+    ("machine_id", "namespace", "own_identity_unknown"),
+    _UNCHECKABLE_OWNERS,
+    indirect=["own_identity_unknown"],
+)
+@pytest.mark.usefixtures("own_identity_unknown")
+def test_2335_a_shared_lock_whose_process_table_is_elsewhere_is_kept(
+    tmp_path: Path, machine_id: str, namespace: str
 ) -> None:
-    # A container with the host's network has its name but its own process
-    # IDs, so a process ID missing here may be running there.
+    # A process ID missing here may be running there.
     target = tmp_path / "catalog.toml"
     lock = target.with_name(f".{target.name}.lock")
+    owner = {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "left"}
     lock.write_text(
-        json.dumps(
-            {
-                "pid": _NO_SUCH_PID,
-                "host": socket.gethostname(),
-                "token": "left",
-                "pid_namespace": _OTHER_PID_NAMESPACE,
-            }
-        ),
-        encoding="utf-8",
+        json.dumps(_identified(owner, machine_id, namespace)), encoding="utf-8"
     )
     then = time.time() - 7200
     os.utime(lock, (then, then))
 
-    with pytest.raises(WGSExtractError, match="Timed out"):
+    with pytest.raises(WGSExtractError, match="delete the lock"):
         with shared_file_lock_at(target, timeout=0.2):
-            pytest.fail("took a lock a save in a container may still hold")
+            pytest.fail("took a lock a save elsewhere may still hold")
     assert json.loads(lock.read_text(encoding="utf-8"))["token"] == "left"
 
 
-@_needs_pid_namespace
-def test_2335_a_builder_lock_from_another_pid_namespace_expires_as_remote(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("machine_id", "namespace", "own_identity_unknown"),
+    _UNCHECKABLE_OWNERS,
+    indirect=["own_identity_unknown"],
+)
+@pytest.mark.usefixtures("own_identity_unknown")
+def test_2335_a_builder_lock_whose_process_table_is_elsewhere_expires_as_remote(
+    tmp_path: Path, machine_id: str, namespace: str
 ) -> None:
     lock = tmp_path / "index.lock"
+    owner = {"pid": _NO_SUCH_PID, "created": 0, "host": socket.gethostname()}
     lock.write_text(
-        json.dumps(
-            {
-                "pid": _NO_SUCH_PID,
-                "created": 0,
-                "host": socket.gethostname(),
-                "pid_namespace": _OTHER_PID_NAMESPACE,
-            }
-        ),
-        encoding="utf-8",
+        json.dumps(_identified(owner, machine_id, namespace)), encoding="utf-8"
     )
     with pytest.raises(WGSExtractError, match="Timed out"):
         with build_lock(str(lock), timeout=0):
-            pytest.fail("a builder in a container was evicted")
+            pytest.fail("a builder elsewhere was evicted")
 
     old = time.time() - 14 * 24 * 60 * 60
     os.utime(lock, (old, old))
@@ -188,20 +242,39 @@ def test_2335_a_builder_lock_from_another_pid_namespace_expires_as_remote(
     assert not lock.exists()
 
 
-def test_2335_a_shared_lock_from_before_a_reboot_is_reclaimed(tmp_path: Path) -> None:
-    # Its owner exited with the reboot, and a container shares this boot.
+@pytest.mark.parametrize(
+    ("machine_id", "namespace", "own_identity_unknown"),
+    [
+        # Its owner exited with the reboot, though a container shares this boot.
+        pytest.param(
+            _THIS_MACHINE_ID,
+            _OTHER_BOOT_PID_NAMESPACE,
+            False,
+            id="before-a-reboot",
+            marks=_needs_identity,
+        ),
+        pytest.param(
+            _THIS_MACHINE_ID,
+            _THIS_PID_NAMESPACE,
+            False,
+            id="this-pid-namespace",
+            marks=_needs_identity,
+        ),
+        # Older releases, and computers that can't tell them, name neither.
+        pytest.param(None, None, False, id="older-record"),
+        pytest.param(None, None, True, id="older-record-own-identity-unknown"),
+    ],
+    indirect=["own_identity_unknown"],
+)
+@pytest.mark.usefixtures("own_identity_unknown")
+def test_2335_a_shared_lock_whose_dead_owner_was_on_this_machine_is_reclaimed(
+    tmp_path: Path, machine_id: str | None, namespace: str | None
+) -> None:
     target = tmp_path / "catalog.toml"
     lock = target.with_name(f".{target.name}.lock")
+    owner = {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "left"}
     lock.write_text(
-        json.dumps(
-            {
-                "pid": _NO_SUCH_PID,
-                "host": socket.gethostname(),
-                "token": "left",
-                "pid_namespace": _EARLIER_BOOT_PID_NAMESPACE,
-            }
-        ),
-        encoding="utf-8",
+        json.dumps(_identified(owner, machine_id, namespace)), encoding="utf-8"
     )
 
     with shared_file_lock_at(target, timeout=5):
@@ -209,6 +282,7 @@ def test_2335_a_shared_lock_from_before_a_reboot_is_reclaimed(tmp_path: Path) ->
     assert not lock.exists()
 
 
+@_needs_identity
 @pytest.mark.parametrize(
     "pid", [_NO_SUCH_PID, os.getppid()], ids=["exited", "reused-pid"]
 )
@@ -217,15 +291,9 @@ def test_2335_a_builder_lock_from_before_a_reboot_is_reclaimed(
 ) -> None:
     # A process ID in use since the reboot started later than the builder.
     lock = tmp_path / "index.lock"
+    owner = {"pid": pid, "created": 0, "host": socket.gethostname()}
     lock.write_text(
-        json.dumps(
-            {
-                "pid": pid,
-                "created": 0,
-                "host": socket.gethostname(),
-                "pid_namespace": _EARLIER_BOOT_PID_NAMESPACE,
-            }
-        ),
+        json.dumps(_identified(owner, _THIS_MACHINE_ID, _OTHER_BOOT_PID_NAMESPACE)),
         encoding="utf-8",
     )
 
@@ -235,37 +303,30 @@ def test_2335_a_builder_lock_from_before_a_reboot_is_reclaimed(
     assert not lock.exists()
 
 
-@pytest.mark.parametrize("recorded", ["this-namespace", "older-record"])
-def test_2335_a_dead_owner_in_this_pid_namespace_or_an_older_record_is_reclaimed(
-    tmp_path: Path, recorded: str
-) -> None:
-    target = tmp_path / "catalog.toml"
-    lock = target.with_name(f".{target.name}.lock")
-    owner: dict[str, object] = {
-        "pid": _NO_SUCH_PID,
-        "host": socket.gethostname(),
-        "token": "left",
-    }
-    namespace = file_lock._pid_namespace()
-    if recorded == "this-namespace" and namespace is not None:
-        owner["pid_namespace"] = namespace
-    lock.write_text(json.dumps(owner), encoding="utf-8")
-
-    with shared_file_lock_at(target, timeout=5):
-        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
-    assert not lock.exists()
+def _linux_machine_id() -> str | None:
+    for source in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        with contextlib.suppress(OSError):
+            if machine_id := Path(source).read_text(encoding="utf-8").strip():
+                return machine_id
+    return None
 
 
-def test_2335_a_lock_records_its_boot_and_pid_namespace_on_linux(
+def test_2335_a_lock_records_its_machine_boot_and_pid_namespace_on_linux(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "catalog.toml"
     lock = target.with_name(f".{target.name}.lock")
-    expected = None
-    if sys.platform == "linux":
+    expected: dict[str, str] = {}
+    machine_id = _linux_machine_id() if sys.platform == "linux" else None
+    if machine_id is not None:
         boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8")
-        expected = f"{boot_id.strip()}/{os.readlink('/proc/self/ns/pid')}"
+        expected = {
+            "machine_id": machine_id,
+            "pid_namespace": f"{boot_id.strip()}/{os.readlink('/proc/self/ns/pid')}",
+        }
 
     with shared_file_lock_at(target, timeout=5):
         record = json.loads(lock.read_text(encoding="utf-8"))
-    assert record.get("pid_namespace") == expected
+    assert {
+        key: record[key] for key in ("machine_id", "pid_namespace") if key in record
+    } == expected

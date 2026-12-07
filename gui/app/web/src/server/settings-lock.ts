@@ -12,8 +12,15 @@ const pollMs = 20;
 const unwrittenMs = 10_000;
 /** The records of the locks this process holds, or is making. */
 const held = new Set<string>();
-/** This process's `pidNamespace()`, read once. */
-let ownPidNamespace: string | null | undefined;
+/** Where Linux keeps the ID it gives this installation; containers may lack both. */
+const machineIdFiles = ["/etc/machine-id", "/var/lib/dbus/machine-id"];
+/** This process's `processIdentity()`, read once. */
+let ownProcessIdentity: ProcessIdentity | null | undefined;
+
+interface ProcessIdentity {
+    machineId: string;
+    pidNamespace: string;
+}
 
 /**
  * Runs one read-modify-write of `filePath` while holding `.<name>.lock` beside the real file behind it, and
@@ -80,55 +87,82 @@ export async function realPathAllowingMissing(filePath: string, links = 0): Prom
 }
 
 function lockRecord() {
-    const namespace = pidNamespace();
-    return JSON.stringify({ pid: process.pid, host: hostname(), token: randomUUID(), ...(namespace == null ? {} : { pid_namespace: namespace }) });
+    const identity = processIdentity();
+    return JSON.stringify({
+        pid: process.pid,
+        host: hostname(),
+        token: randomUUID(),
+        ...(identity == null ? {} : { machine_id: identity.machineId, pid_namespace: identity.pidNamespace }),
+    });
 }
 
 /**
- * Which process table this process's ID is in: on Linux, this boot and PID namespace; null where it can't be told.
- * A container that shares this computer's name numbers its processes apart, so a lock record carries this and a
- * process ID from another table is never checked here. The CLI's `_pid_namespace` reads the same value.
+ * Which machine and process table this process's ID is in: on Linux, the machine ID and this boot and PID namespace;
+ * null where any of them can't be told. Machines, or containers, that share this computer's name and a library number
+ * their processes apart, so a lock record carries these and a process ID from another table is never checked here.
+ * The CLI's `_process_identity` reads the same values.
  */
-function pidNamespace(): string | null {
-    if (ownPidNamespace === undefined) {
-        ownPidNamespace = readPidNamespace();
+function processIdentity(): ProcessIdentity | null {
+    if (ownProcessIdentity === undefined) {
+        ownProcessIdentity = readProcessIdentity();
     }
-    return ownPidNamespace;
+    return ownProcessIdentity;
 }
 
-function readPidNamespace(): string | null {
+function readProcessIdentity(): ProcessIdentity | null {
     if (process.platform !== "linux") {
         return null;
     }
+    let bootId: string;
+    let namespace: string;
     try {
-        const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-        const namespace = readlinkSync("/proc/self/ns/pid");
-        return bootId ? `${bootId}/${namespace}` : null;
+        bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+        namespace = readlinkSync("/proc/self/ns/pid");
     }
     catch {
         return null;
     }
+    const machineId = readMachineId();
+    return machineId == null || !bootId ? null : { machineId, pidNamespace: `${bootId}/${namespace}` };
+}
+
+function readMachineId(): string | null {
+    for (const source of machineIdFiles) {
+        let text: string;
+        try {
+            text = readFileSync(source, "utf8");
+        }
+        catch {
+            continue;
+        }
+        if (text.trim()) {
+            return text.trim();
+        }
+    }
+    return null;
 }
 
 /**
- * Whether an owner whose record names `namespace` has a process ID that can be checked here. Only a record from this
- * boot in another PID namespace (a container sharing this computer's name) can't be: a record from before a reboot
- * names a process that has since exited, or one whose ID was reused, which the process ID check tells apart as it did
- * before records named a namespace. A record without one, from an older release, is taken to be from this table. The
- * CLI's `_same_process_table` decides the same way.
+ * Whether an owner whose record names `machineId` and `namespace` has a process ID that can be checked here. A record
+ * without them, from an older release or a computer that can't tell them, is taken to be from this table. One with
+ * them is checked only when it is from this machine, and from this PID namespace or from before the machine's last
+ * reboot: a process from before a reboot has exited, or its ID was reused, which the process ID check tells apart.
+ * Where this process can't tell its own machine and namespace, such as on Windows reading a lock from WSL, no record
+ * that names them is checked. The CLI's `_same_process_table` decides the same way.
  */
-function sameProcessTable(namespace: unknown): boolean {
-    const ours = pidNamespace();
-    if (namespace == null || ours == null) {
+function sameProcessTable(machineId: unknown, namespace: unknown): boolean {
+    if (machineId == null && namespace == null) {
         return true;
     }
-    const recorded = String(namespace);
-    return bootId(recorded) !== bootId(ours) || recorded === ours;
-}
-
-function bootId(namespace: string) {
+    const ours = processIdentity();
+    if (ours == null || machineId !== ours.machineId || typeof namespace !== "string") {
+        return false;
+    }
+    if (namespace === ours.pidNamespace) {
+        return true;
+    }
     const slash = namespace.indexOf("/");
-    return slash < 0 ? namespace : namespace.slice(0, slash);
+    return slash > 0 && namespace.slice(0, slash) !== ours.pidNamespace.slice(0, ours.pidNamespace.indexOf("/"));
 }
 
 /** Windows refuses to create or delete a file another process is deleting or reading. */
@@ -229,13 +263,13 @@ async function removeIfAbandoned(lock: string) {
 
 /**
  * Whether the process that wrote `record` has provably exited, or is this one and no longer holds the lock (its
- * removal failed). An owner on another computer or in another PID namespace, or whose process ID is in use, keeps
- * its lock until it is released, so a slow save is never overtaken. Undefined for a record that is not one.
+ * removal failed). An owner on another computer or machine, in another PID namespace, or whose process ID is in use,
+ * keeps its lock until it is released, so a slow save is never overtaken. Undefined for a record that is not one.
  */
 function ownerExited(record: string): boolean | undefined {
-    let owner: { pid?: unknown; host?: unknown; pid_namespace?: unknown };
+    let owner: { pid?: unknown; host?: unknown; machine_id?: unknown; pid_namespace?: unknown };
     try {
-        owner = JSON.parse(record) as { pid?: unknown; host?: unknown; pid_namespace?: unknown };
+        owner = JSON.parse(record) as { pid?: unknown; host?: unknown; machine_id?: unknown; pid_namespace?: unknown };
     }
     catch {
         return undefined;
@@ -246,7 +280,7 @@ function ownerExited(record: string): boolean | undefined {
     if (owner.host.toLowerCase() !== hostname().toLowerCase()) {
         return false;
     }
-    if (!sameProcessTable(owner.pid_namespace)) {
+    if (!sameProcessTable(owner.machine_id, owner.pid_namespace)) {
         return false;
     }
     if (owner.pid === process.pid) {
