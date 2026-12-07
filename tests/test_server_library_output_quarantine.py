@@ -33,6 +33,22 @@ def _make_file(path: Path, data: bytes) -> Path:
     return path
 
 
+def _leave_in_quarantine(root: Path, folder: Path, name: str, data: bytes) -> Path:
+    """Leave ``name`` in a slot, as a deletion interrupted after its move would.
+
+    The slot comes from ``_quarantine_slot``, so its owner and permissions are
+    the ones a real deletion gives it on each platform.
+    """
+    parts = folder.relative_to(root).parts
+    with (
+        _directory(root, parts, pin=False) as parent,
+        library_output_quarantine._quarantine_slot(parent, root, parts) as slot,
+    ):
+        left = slot.path / name
+        left.write_bytes(data)
+    return left
+
+
 def _swap(path: Path, data: bytes) -> None:
     """Replace ``path`` with a different file (a new inode) in one rename."""
     staged = path.with_name(path.name + ".swap")
@@ -221,9 +237,8 @@ def test_2252_next_deletion_restores_files_left_by_an_interrupted_one(
     root = tmp_path / "genomes"
     folder = root / "Ann" / "wgse"
     output = _make_file(folder / "calls.vcf.gz", b"generated")
-    quarantine = folder / QUARANTINE_FOLDER
-    left = _make_file(quarantine / "a" / "left.bam", b"left-behind")
-    taken = _make_file(quarantine / "b" / "taken.bam", b"left-behind-too")
+    left = _leave_in_quarantine(root, folder, "left.bam", b"left-behind")
+    taken = _leave_in_quarantine(root, folder, "taken.bam", b"left-behind-too")
     newer = _make_file(folder / "taken.bam", b"newer")
     guard = PathGuard([root], allow_destructive=True)
 

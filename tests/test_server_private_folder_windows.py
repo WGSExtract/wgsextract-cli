@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
 
 from wgsextract_cli.server._private_folder_windows import classify_windows_folder
@@ -39,3 +42,17 @@ def test_2252_windows_folder_is_private_only_with_the_owner_only_dacl(
     actual: str, access: str
 ) -> None:
     assert classify_windows_folder(actual, EXPECTED) == access
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows security descriptors")
+def test_2252_windows_owner_only_folder_reads_back_as_private(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        from wgsextract_cli.server._private_folder_windows import (
+            create_owner_only_folder,
+            windows_folder_access,
+        )
+
+        folder = tmp_path / "quarantine"
+        create_owner_only_folder(folder)
+
+        assert windows_folder_access(folder) == "private"
