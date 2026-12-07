@@ -11,7 +11,7 @@
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import Convert from "./guided/Convert.svelte";
-  import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
+  import { createConversionTracker, type ConvertSubmission } from "./guided/convert-jobs.ts";
   import type { FollowUp } from "./guided/verification.ts";
   import Ancestry from "./guided/Ancestry.svelte";
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
@@ -79,13 +79,17 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
-  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
-  const installed = Boolean(desktopToken());
-  const demo = import.meta.env.DEV && !installed;
-  const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
+  let { remoteSession, remoteSignOut }: { remoteSession?: RemoteSessionInfo; remoteSignOut?: RemoteSignOutControl } =
+    $props();
+  const hasDesktopToken = Boolean(desktopToken());
+  const installed = $derived(hasDesktopToken || Boolean(remoteSession));
+  const demo = import.meta.env.DEV && !hasDesktopToken && !untrack(() => remoteSession);
+  const libraryEdits = $derived((hasDesktopToken && !remoteSession) || (demo && __WGSE_LIBRARY_EDITS__));
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let themeChosen = false;
@@ -122,10 +126,10 @@
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
-  const remote = $derived(desktopSettings?.remote === true);
+  const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
-  useLanguage(installed, () => void loadDesktop());
-  const updates = useUpdates(installed, () => desktopSettings?.network);
+  useLanguage(hasDesktopToken, () => void loadDesktop());
+  const updates = useUpdates(hasDesktopToken, () => desktopSettings?.network);
   let main: HTMLElement;
   let libraryScroll = 0;
   let viewerEntry = $state.raw<ViewerEntry>();
@@ -152,8 +156,11 @@
   const canEdit = $derived.by(() => !remote && libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(!remote && libraryEdits && parsed.isAdding);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
-  const jobsApi = createJobsApi(demo, desktopToken);
+  const jobsApi = createJobsApi(demo, desktopToken, () => {
+    if (remoteSession) remoteSignOut?.signOut(true);
+  });
   const jobs = createJobsStore(jobsApi);
+  const refreshJobs = () => void jobs.refresh();
   const resolved = $derived(
     resolveAppRoute({
       route,
@@ -192,40 +199,22 @@
     refreshLibraryForJobs([id]);
   }
 
-  function trackConversion(key: string, id: string, status?: JobStatus) {
-    if (scope.signal.aborted) return;
-    conversionWatchers.get(key)?.();
-    conversionWatchers.delete(key);
-    conversions.set(key, { state: "submitted", id, status });
-    if (status === "succeeded") refreshAfterConversion(id);
-    if (!isActive(status)) return;
-    conversionWatchers.set(
-      key,
-      watchConversion(
-        id,
-        (next) => {
-          conversions.set(key, { state: "submitted", id, status: next });
-          if (!isActive(next)) conversionWatchers.delete(key);
-          if (next === "succeeded") refreshAfterConversion(id);
-        },
-        (missing) => {
-          const submission = conversions.get(key);
-          if (submission?.state === "submitted" && submission.id === id) {
-            conversions.set(key, { ...submission, statusUnavailable: true });
-          }
-          if (missing) conversionWatchers.delete(key);
-        },
-        true
-      )
-    );
-  }
+  const trackConversion = createConversionTracker(
+    conversions,
+    conversionWatchers,
+    scope.signal,
+    refreshAfterConversion
+  );
 
-  setDesktopLocation({ installed, settings: () => desktopSettings, patchSettings: patchDesktop, jobs });
+  setDesktopLocation({
+    installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
+    settings: () => desktopSettings,
+    patchSettings: patchDesktop,
+    jobs,
+  });
   const batch = createBatchRun(
     () => jobs.jobs,
-    () => {
-      void jobs.refresh();
-    },
+    refreshJobs,
     (item) => {
       if (!item.resultHref) return files.some((file) => repairKey(file) === item.sourceKey);
       const person = people.find(({ id }) => id === item.person?.id);
@@ -237,9 +226,7 @@
   );
   const callerBatch = createBatchRun(
     () => jobs.jobs,
-    () => {
-      void jobs.refresh();
-    },
+    refreshJobs,
     () => true,
     (id) => jobsApi.cancel(id)
   );
@@ -374,7 +361,7 @@
     themeChosen = true;
     writeThemePreference(next);
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
-    persistState({ colorTheme: next });
+    if (!remote) persistState({ colorTheme: next });
   }
 
   function saveLinkNames(next: boolean) {
@@ -382,7 +369,7 @@
     linkNamesChosen = true;
     setUseNamesInLinks(next);
     writeLinkNamesPreference(next);
-    persistState({ useNamesInLinks: next });
+    if (!remote) persistState({ useNamesInLinks: next });
   }
 
   $effect(() => {
@@ -418,8 +405,9 @@
       if (initial && parsed.isLibrary && desktopSettings.network.consent === "pending") {
         navigate("setup", { replace: true });
       }
-    } catch {
-      if (!scope.signal.aborted) desktopError = true;
+    } catch (reason) {
+      if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
+      else if (!scope.signal.aborted) desktopError = true;
     }
   }
 
@@ -469,7 +457,7 @@
           delete progress[id];
         }
       }
-      for (const id of jobs) {
+      for (const id of remote ? [] : jobs) {
         if (!watchers.has(id))
           watchers.set(
             id,
@@ -483,8 +471,9 @@
           );
       }
       return library;
-    } catch {
-      if (requestId === loadId && !scope.signal.aborted) loadState = "error";
+    } catch (reason) {
+      if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
+      else if (requestId === loadId && !scope.signal.aborted) loadState = "error";
     }
   }
 
@@ -628,6 +617,7 @@
     recovered={afterSetup}
     canAdd={canEdit}
     hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
+    {remoteSignOut}
   />
 {/snippet}
 
@@ -669,6 +659,8 @@
       {compact}
       updateVersion={updates.visible?.availableVersion ?? undefined}
       {showAbout}
+      {remote}
+      {remoteSignOut}
     />
   {/snippet}
   <main id="main" tabindex="-1" bind:this={main}>

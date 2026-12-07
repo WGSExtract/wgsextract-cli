@@ -19,6 +19,9 @@ export const bundleGenerationExemptRoutes = new Set([
     "/api/next/docs/link",
     "/api/certification/open",
     "/api/gene/iobio/open",
+    "/api/remote-access/login",
+    "/api/remote-access/logout",
+    "/api/remote-access/sessions/revoke",
 ]);
 
 /** Rejects bundle-bound requests carrying a stale `x-wgse-bundle-generation` header (or arriving mid-switch). */
