@@ -28,7 +28,7 @@ const requiredCopy = {
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
   "extract/ydna-bam.poz": {
-    label: [/restrict.*bundled y marker/i],
+    label: [/restrict.*built-in y marker/i],
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
