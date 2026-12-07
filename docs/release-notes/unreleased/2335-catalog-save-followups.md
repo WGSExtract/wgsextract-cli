@@ -1,7 +1,11 @@
 ## Fixes
 
-- `mygenomes set` and `mygenomes add`, which save one person's
-  `genome-config.toml` twice, now refuse the second save when the app saved
+- `mygenomes set` now saves a person's `genome-config.toml` once, with all
+  the changes asked for, so an app save can no longer be overwritten or
+  leave the command half done. When it changes several Microarray Singlets
+  testers and the app saved one meanwhile, the error names the testers
+  already saved. `mygenomes add`, which saves a new person's
+  `genome-config.toml` twice, now refuses the second save when the app saved
   it in between, instead of overwriting the app's change. `examples
   download` run again keeps the person and file records My Genomes saved in
   the example's `genome-config.toml` and any input chosen by hand, and
