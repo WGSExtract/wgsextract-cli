@@ -223,7 +223,7 @@ export class RemoteAccessStore {
 
     private async ensureLoaded(): Promise<void> {
         const target = this.storePath?.();
-        if (!target || this.loadedPath === target) return;
+        if (!target || (this.loadedPath === target && !this.loadingPromise)) return;
         if (this.loadingPromise && this.loadingPath === target) {
             return this.loadingPromise;
         }
@@ -233,10 +233,8 @@ export class RemoteAccessStore {
             if (previousLoad) await previousLoad.catch(() => undefined);
             if (this.loadedPath === target) return;
             const loadedSessions = await this.enqueueStoreFileWork(target, () => this.readStoreFile(target));
-            if (this.loadingPath === target) {
-                this.sessions = loadedSessions;
-                this.loadedPath = target;
-            }
+            this.sessions = loadedSessions;
+            this.loadedPath = target;
         })();
         const tracked = load.finally(() => {
             if (this.loadingPromise === tracked) {
@@ -248,8 +246,9 @@ export class RemoteAccessStore {
         return tracked;
     }
 
+    /** Persists the in-memory sessions only to the file they were loaded from, through its per-file queue. */
     private persist(): Promise<void> {
-        const target = this.storePath?.();
+        const target = this.loadedPath;
         if (!target) return Promise.resolve();
         const flushedRevocations = [...(this.pendingRevocations.get(target) ?? [])];
         const serialized = JSON.stringify(
@@ -276,10 +275,10 @@ export class RemoteAccessStore {
         });
     }
 
-    /** Removes a session from memory and records it as pending until a store write succeeds. */
+    /** Removes a session from memory and records it as pending for the loaded store file until a write succeeds. */
     private removeSession(id: string): boolean {
         if (!this.sessions.delete(id)) return false;
-        const target = this.storePath?.();
+        const target = this.loadedPath;
         if (target) {
             let pending = this.pendingRevocations.get(target);
             if (!pending) {
@@ -291,10 +290,13 @@ export class RemoteAccessStore {
         return true;
     }
 
+    private hasPendingRevocationsFor(target: string | undefined): boolean {
+        return target !== undefined && (this.pendingRevocations.get(target)?.size ?? 0) > 0;
+    }
+
     /** True while a sign-out removed a session from memory but its removal hasn't been saved to the store file. */
     hasPendingRevocations(): boolean {
-        const target = this.storePath?.();
-        return target !== undefined && (this.pendingRevocations.get(target)?.size ?? 0) > 0;
+        return this.hasPendingRevocationsFor(this.storePath?.());
     }
 
     private isSessionExpired(session: StoredSession, nowMs = this.now()): boolean {
@@ -521,7 +523,7 @@ export class RemoteAccessStore {
         await this.ensureLoaded();
         const removed = this.removeSession(id);
         this.destroySessionResponses(id);
-        if (removed || this.hasPendingRevocations()) await this.persist();
+        if (removed || this.hasPendingRevocationsFor(this.loadedPath)) await this.persist();
         return removed;
     }
 
@@ -530,13 +532,13 @@ export class RemoteAccessStore {
         await this.ensureLoaded();
         for (const id of [...this.sessions.keys()]) this.removeSession(id);
         this.destroyActiveResponses();
-        if (this.hasPendingRevocations()) await this.persist();
+        if (this.hasPendingRevocationsFor(this.loadedPath)) await this.persist();
     }
 
     /** Writes revocations that an earlier failed write left pending; resolves only once they are on disk. */
     async flushPendingRevocations(): Promise<void> {
         await this.ensureLoaded();
-        if (this.hasPendingRevocations()) await this.persist();
+        if (this.hasPendingRevocationsFor(this.loadedPath)) await this.persist();
     }
 
     checkRateLimit(clientKey: string): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
