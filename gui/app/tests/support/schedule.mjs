@@ -88,13 +88,26 @@ async function runOnce(scenario, forced, sameTick) {
   }
 
   const stuck = Object.keys(operations).filter((name) => !(name in outcomes));
-  try {
-    if (stuck.length) {
-      throw new Error(`Operations never settled with nothing left to release: ${stuck.join(", ")}.`);
+  if (stuck.length) {
+    throw new Error(`Schedule [${trace.join(", ")}] failed: Operations never settled with nothing left to release: ${stuck.join(", ")}.`);
+  }
+  if (check) {
+    try {
+      await check(outcomes, trace);
+    } catch (error) {
+      throw new Error(`Schedule [${trace.join(", ")}] failed: ${error?.message ?? error}`, { cause: error });
     }
-    await check?.(outcomes, trace);
-  } catch (error) {
-    throw new Error(`Schedule [${trace.join(", ")}] failed: ${error?.message ?? error}`, { cause: error });
+  } else {
+    const rejected = Object.entries(outcomes).filter(([, outcome]) => outcome.status === "rejected");
+    if (rejected.length) {
+      const summary = rejected
+        .map(([name, { reason }]) => `${name} rejected: ${reason?.message || String(reason)}`)
+        .join("; ");
+      const cause = rejected.length === 1
+        ? rejected[0][1].reason
+        : new AggregateError(rejected.map(([, { reason }]) => reason), summary);
+      throw new Error(`Schedule [${trace.join(", ")}] failed: ${summary}`, { cause });
+    }
   }
   // Settled operations' promises are already done; this only keeps rejections observed.
   await Promise.all(running);
@@ -103,8 +116,10 @@ async function runOnce(scenario, forced, sameTick) {
 
 /**
  * Runs `scenario` once per distinct ordering of its parked steps (depth-first) and calls its `check`
- * after each run. Returns the number of schedules explored; throws on the first failing schedule,
- * naming its release sequence, or when the scenario would need more than `maxSchedules` runs.
+ * after each run. When `check` is omitted, any rejected operation fails the schedule; scenarios that
+ * expect rejections must supply a `check` to inspect `outcomes`. Returns the number of schedules
+ * explored; throws on the first failing schedule, naming its release sequence, or when the scenario
+ * would need more than `maxSchedules` runs.
  */
 export async function exploreSchedules(scenario, { sameTick = false, maxSchedules = 2_000 } = {}) {
   const pending = [[]];

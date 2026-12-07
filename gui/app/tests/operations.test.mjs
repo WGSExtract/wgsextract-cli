@@ -1419,12 +1419,14 @@ function configSaveSwitchScenario(switchOutcome, setFetch) {
         : Response.json({ path: body.path, keyCount: Object.keys(body.values).length });
     });
     const captured = [];
-    // Each save captures its own value and live state then moves on, so a replay must resend the capture.
+    // Each save captures its own value and (for a failed switch) path, then mutates live state so a replay must resend the capture.
     const save = (value) => () => {
       captured.push(value);
       state.configValues["settings.ref"] = value;
+      if (switchOutcome === "fails") state.configFilePaths[settingsControl.id] = "/bundle-a/config.toml";
       const saving = saveConfig(settingsControl, true, [refSetting]);
       state.configValues["settings.ref"] = "/a/unsaved";
+      if (switchOutcome === "fails") state.configFilePaths[settingsControl.id] = "/bundle-a/other.toml";
       return saving;
     };
     return {
@@ -1457,7 +1459,10 @@ function configSaveSwitchScenario(switchOutcome, setFetch) {
         if (switchOutcome === "fails") {
           for (const [name, value] of [["saveX", "/a/x"], ["saveY", "/a/y"]]) {
             assert.equal(outcomes[name].value, true, `${name} must return true when the bundle switch fails`);
-            assert.ok(server.committed.some((entry) => entry.value === value), `${name} never committed ${value}`);
+            assert.ok(
+              server.committed.some((entry) => entry.value === value && entry.path === "/bundle-a/config.toml"),
+              `${name} never committed ${value} to /bundle-a/config.toml`,
+            );
           }
           assert.equal(state.configFilePaths.settings, "/bundle-a/config.toml");
         } else {
