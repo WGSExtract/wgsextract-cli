@@ -187,15 +187,49 @@ def _leave_catalog_lock(entry: Entry, *, age: float) -> Path:
     return lock
 
 
-def test_2275_a_catalog_lock_another_computer_left_is_reclaimed(library: Path) -> None:
+def test_2275_a_catalog_lock_another_computer_holds_is_kept_however_old(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     jane = create_entry("Jane", "genome", library)
-    lock = _leave_catalog_lock(jane, age=120)
+    before = jane.config_path.read_bytes()
+    lock = _leave_catalog_lock(jane, age=7200)
+    monkeypatch.setattr(genome_library, "GENOME_CONFIG_LOCK_TIMEOUT_SECONDS", 0.2)
 
-    jane.note = "saved"
-    jane.save()
+    jane.note = "would overwrite a save still running there"
+    with pytest.raises(WGSExtractError) as raised:
+        jane.save()
 
-    assert load_entry(jane.folder, jane.id).note == "saved"
-    assert not lock.exists()
+    assert (
+        "If no other WGS Extract run on another-computer is saving this "
+        f"person's {GENOME_CONFIG_NAME}, delete {lock}"
+    ) in str(raised.value)
+    assert jane.config_path.read_bytes() == before
+    assert lock.exists()
+
+
+def test_2275_a_catalog_save_that_lost_its_lock_never_publishes(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jane = create_entry("Jane", "genome", library)
+    before = jane.config_path.read_bytes()
+    lock = jane.folder / f".{GENOME_CONFIG_NAME}.lock"
+    real_stamp = genome_library.genome_config_stamp
+
+    def lock_taken_over(config_path: Path) -> genome_library.GenomeConfigStamp | None:
+        if lock.exists():
+            # Deleted by hand while this save held it, then taken by another.
+            lock.unlink()
+            _leave_catalog_lock(jane, age=0)
+        return real_stamp(config_path)
+
+    monkeypatch.setattr(genome_library, "genome_config_stamp", lock_taken_over)
+    jane.note = "displaced"
+    with pytest.raises(WGSExtractError, match="Lost the lock"):
+        jane.save()
+
+    assert jane.config_path.read_bytes() == before
+    assert sorted(p.name for p in jane.folder.glob(".*.tmp")) == []
+    assert json.loads(lock.read_text(encoding="utf-8"))["host"] == "another-computer"
 
 
 def test_2275_genome_discovery_warns_when_the_catalog_lock_is_held(

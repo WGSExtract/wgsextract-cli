@@ -1,6 +1,7 @@
-"""The shared save lock (#2275): a lock no live save can still hold is
-reclaimed, the timeout says how to clear one, and a lock taken inside an
-opened folder is never made anywhere else."""
+"""The shared save lock (#2275): a lock whose owner may still be alive is
+never taken, the timeout says when it is safe to clear one, a writer that
+lost its lock never publishes, and a lock taken inside an opened folder is
+never made anywhere else."""
 
 from __future__ import annotations
 
@@ -37,32 +38,43 @@ def _leave_lock(target: Path, *, host: str, pid: int, age: float) -> Path:
     ],
     ids=["another-computer", "reused-pid"],
 )
-def test_2275_a_lock_older_than_any_save_is_reclaimed_whoever_left_it(
+def test_2275_an_old_lock_whose_owner_may_be_alive_is_kept_and_named(
     tmp_path: Path, owner: dict[str, object]
 ) -> None:
+    # A save suspended this long may still resume and publish, so age alone
+    # never hands its lock to another save.
     target = tmp_path / "catalog.toml"
-    lock = _leave_lock(target, host=str(owner["host"]), pid=int(owner["pid"]), age=120)
-
-    with shared_file_lock_at(target, timeout=5, stale_after=60):
-        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
-    assert not lock.exists()
-
-
-def test_2275_a_recent_lock_from_another_computer_waits_and_says_how_to_clear_it(
-    tmp_path: Path,
-) -> None:
-    target = tmp_path / "catalog.toml"
-    lock = _leave_lock(target, host="another-computer", pid=4242, age=1)
+    host = str(owner["host"])
+    lock = _leave_lock(target, host=host, pid=int(owner["pid"]), age=7200)
 
     with pytest.raises(WGSExtractError) as raised:
         with shared_file_lock_at(
-            target, timeout=0.2, stale_after=60, busy_with="saving catalog.toml"
+            target, timeout=0.2, busy_with="saving this person's catalog.toml"
         ):
-            pytest.fail("took a lock a save may still hold")
+            pytest.fail("took a lock a live save may still hold")
     message = str(raised.value)
-    assert "another run is saving catalog.toml" in message
-    assert f"delete {lock}" in message
-    assert lock.exists()
+    assert f"a WGS Extract run on {host} is saving this person's" in message
+    assert (
+        f"If no other WGS Extract run on {host} is saving this person's "
+        f"catalog.toml, delete {lock}"
+    ) in message
+    assert json.loads(lock.read_text(encoding="utf-8"))["token"] == "left"
+
+
+def test_2275_a_lock_deleted_while_held_stops_the_publish(tmp_path: Path) -> None:
+    target = tmp_path / "catalog.toml"
+    lock = target.with_name(f".{target.name}.lock")
+
+    with pytest.raises(WGSExtractError, match="Lost the lock"):
+        with shared_file_lock_at(target, timeout=5) as confirm_held:
+            confirm_held()
+            # Someone deletes the lock by hand and another save takes it.
+            lock.unlink()
+            _leave_lock(target, host="another-computer", pid=4242, age=0)
+            confirm_held()
+            pytest.fail("published without holding the lock")
+    # The other save's lock is not removed on the way out.
+    assert json.loads(lock.read_text(encoding="utf-8"))["token"] == "left"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX directory descriptors")

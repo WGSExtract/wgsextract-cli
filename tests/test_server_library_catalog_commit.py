@@ -6,6 +6,7 @@ and an import keeps library.json's origin marks."""
 from __future__ import annotations
 
 import errno
+import json
 import os
 import sys
 from pathlib import Path
@@ -27,10 +28,11 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.server import library_catalog_io
 from wgsextract_cli.server import library_registry as server_registry
 from wgsextract_cli.server.library_catalog_io import save_catalog
 from wgsextract_cli.server.library_catalog_sync import prepare_mygenomes_origins
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.operations import PathGuard, RequestError
 
 _CATALOG_LOCK = f".{GENOME_CONFIG_NAME}.lock"
 
@@ -74,6 +76,44 @@ def test_2275_a_catalog_save_locks_the_folder_it_opened_not_its_old_path(
     record = load_entry(moved, alice.id).find(moved / alice_bam.name)
     assert record is not None and record.origin == "generated"
     assert sorted(p.name for p in moved.iterdir()) == [
+        "alice.bam",
+        GENOME_CONFIG_NAME,
+    ]
+
+
+def test_2275_a_server_catalog_save_that_lost_its_lock_never_publishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    alice, alice_bam = _lab_entry("Alice", "alice.bam", mg_root)
+    before = alice.config_path.read_bytes()
+    prepared = prepare_mygenomes_origins(
+        alice.folder, PathGuard([mg_root]), [(alice_bam, "generated")]
+    )
+    assert prepared is not None
+    lock = alice.folder / _CATALOG_LOCK
+    taken_over = json.dumps({"pid": 4242, "host": "another-computer", "token": "x"})
+    real_stamp = library_catalog_io.file_stamp
+
+    def lock_taken_over(info: os.stat_result) -> tuple[int, ...]:
+        if lock.exists():
+            # Deleted by hand while this save held it, then taken by another.
+            lock.unlink()
+            lock.write_text(taken_over, encoding="utf-8")
+        return real_stamp(info)
+
+    monkeypatch.setattr(library_catalog_io, "file_stamp", lock_taken_over)
+    with pytest.raises(RequestError) as raised:
+        save_catalog(prepared)
+
+    assert raised.value.code == "conflict"
+    assert "Lost the lock" in str(raised.value)
+    assert alice.config_path.read_bytes() == before
+    assert lock.read_text(encoding="utf-8") == taken_over
+    assert sorted(p.name for p in alice.folder.iterdir()) == [
+        _CATALOG_LOCK,
         "alice.bam",
         GENOME_CONFIG_NAME,
     ]

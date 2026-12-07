@@ -372,11 +372,14 @@ def save_catalog(prepared: PreparedCatalogSave) -> None:
                 # can pass its stamp check before this one replaces it. It is
                 # made in the folder opened above, never at a path that may
                 # since lead elsewhere.
-                with genome_config_lock(config_path, verified_parent=parent):
+                with genome_config_lock(
+                    config_path, verified_parent=parent
+                ) as confirm_held:
                     current = _verify_writable_config(
                         parent, allow_missing=prepared.allow_missing
                     )
                     _check_expected_stamp(current, expected)
+                    confirm_held()
                     _replace_into_config(parent, tmp_name)
                     committed = True
 

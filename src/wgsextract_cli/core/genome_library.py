@@ -5,7 +5,7 @@ import re
 import stat
 import sys
 from argparse import Namespace
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import uuid4
@@ -13,7 +13,7 @@ from uuid import uuid4
 import tomli_w
 
 from wgsextract_cli.core.config import mygenomes_library, read_toml
-from wgsextract_cli.core.file_lock import shared_file_lock, shared_file_lock_at
+from wgsextract_cli.core.file_lock import shared_file_lock_at
 from wgsextract_cli.core.paths import retry_windows_file_in_use
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -251,10 +251,9 @@ def format_genome_config(config: dict[str, Any]) -> str:
 GenomeConfigStamp = tuple[int, int, int, int]
 # A catalog save holds its lock for one stamp check and rename, so a wait
 # longer than this means another writer stopped while holding it.
+# Its owner may still be alive (on another computer, say), so the wait ends
+# by telling the person when the lock is safe to delete, never by taking it.
 GENOME_CONFIG_LOCK_TIMEOUT_SECONDS = 15
-# A lock this old is reclaimed even when its owner can't be checked (another
-# computer, or a reused process ID).
-GENOME_CONFIG_LOCK_STALE_SECONDS = 60
 
 
 class GenomeConfigChanged(WGSExtractError):
@@ -264,10 +263,12 @@ class GenomeConfigChanged(WGSExtractError):
 @contextlib.contextmanager
 def genome_config_lock(
     config_path: Path, *, verified_parent: int | Path | None = None
-) -> Iterator[None]:
+) -> Iterator[Callable[[], None]]:
     """Hold the interprocess lock every ``genome-config.toml`` writer, CLI and
     server, takes across its stamp check and rename, so two saves of one
     catalog can't both pass the check before either replaces the file.
+    Yields a check to call just before the rename; it raises WGSExtractError
+    if the lock was deleted meanwhile.
 
     The lock is ``.genome-config.toml.lock`` in the catalog's real folder.
     A writer that has opened and checked that folder passes it as
@@ -276,18 +277,21 @@ def genome_config_lock(
     """
     options: dict[str, Any] = {
         "timeout": GENOME_CONFIG_LOCK_TIMEOUT_SECONDS,
-        "stale_after": GENOME_CONFIG_LOCK_STALE_SECONDS,
-        "busy_with": f"saving {config_path.name}",
+        "busy_with": f"saving this person's {config_path.name}",
     }
     if verified_parent is None:
-        with shared_file_lock(config_path, follow_symlinks=False, **options):
-            yield
+        lock_path = config_path.parent.resolve() / config_path.name
+        with shared_file_lock_at(lock_path, **options) as confirm_held:
+            yield confirm_held
     elif isinstance(verified_parent, int):
-        with shared_file_lock_at(config_path, dir_fd=verified_parent, **options):
-            yield
+        with shared_file_lock_at(
+            config_path, dir_fd=verified_parent, **options
+        ) as confirm_held:
+            yield confirm_held
     else:
-        with shared_file_lock_at(verified_parent / config_path.name, **options):
-            yield
+        lock_path = verified_parent / config_path.name
+        with shared_file_lock_at(lock_path, **options) as confirm_held:
+            yield confirm_held
 
 
 def genome_config_stamp(config_path: Path) -> GenomeConfigStamp | None:
@@ -335,11 +339,12 @@ def write_genome_config(
             os.chmod(temp, mode)
 
         def publish() -> None:
-            with genome_config_lock(target):
+            with genome_config_lock(target) as confirm_held:
                 if check_stamp and genome_config_stamp(target) != expected_stamp:
                     raise GenomeConfigChanged(
                         f"{config_path} changed on disk while saving; reload and try again."
                     )
+                confirm_held()
                 os.replace(temp, target)
 
         # The staged file is closed above: Windows refuses to rename an open
