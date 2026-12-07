@@ -267,7 +267,7 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
 
 
 def test_2253_library_scan_lists_online_only_text_and_zip_as_unknown_not_importable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_catalog: bool
 ) -> None:
     """#2253: online-only text/ZIP candidates list as unknown without crashing or importing."""
     managed = tmp_path / "managed"
@@ -304,7 +304,12 @@ def test_2253_library_scan_lists_online_only_text_and_zip_as_unknown_not_importa
     )
     attempts = _forbid_reads(monkeypatch, online_candidates)
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
+    with _serve(
+        tmp_path,
+        [managed],
+        browse_roots=[intake],
+        mygenomes_root=managed if shared_catalog else None,
+    ) as client:
         status, browse_data = client.request("GET", "/browse")
         assert status == 200
         root = next(

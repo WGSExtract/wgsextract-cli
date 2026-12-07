@@ -14,7 +14,7 @@ from tests.server_helpers import _serve
 from tests.test_server_library import _choice, _inventory
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
-from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.server import library_metadata as server_metadata
 from wgsextract_cli.server.library_catalog_io import (
@@ -43,7 +43,7 @@ def _people_by_name(inv: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def test_2255_mark_lab_then_set_default_preserves_lab_origin_and_blocks_deletion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_catalog: bool
 ) -> None:
     mg_root = tmp_path / "mygenomes"
     shared_root = tmp_path / "shared"
@@ -66,6 +66,7 @@ def test_2255_mark_lab_then_set_default_preserves_lab_origin_and_blocks_deletion
         [mg_root, shared_root],
         browse_roots=[mg_root, shared_root],
         allow_destructive=True,
+        mygenomes_root=mg_root if shared_catalog else None,
     ) as client:
         inv = _inventory(client, including_unlisted=True)
         alice_id = _people_by_name(inv)["Alice"]["id"]
@@ -87,7 +88,8 @@ def test_2255_mark_lab_then_set_default_preserves_lab_origin_and_blocks_deletion
         sample_file = _by_name(_people_by_name(inv2)["Alice"])["sample.bam"]
         assert sample_file["origin"] == "generated"
 
-        # 1. Mark Lab — stored only in registry.origins since no catalog lists it yet.
+        # 1. Mark Lab — stored only in registry.origins since no catalog lists it
+        #    yet; a shared catalog registration already recorded it for Alice.
         status, marked = client.request(
             "POST",
             "/library/files/origin",
@@ -98,7 +100,11 @@ def test_2255_mark_lab_then_set_default_preserves_lab_origin_and_blocks_deletion
             },
         )
         assert status == 200
-        assert load_entry(alice.folder, alice.id).find(ext_bam) is None
+        marked_rec = load_entry(alice.folder, alice.id).find(ext_bam)
+        if shared_catalog:
+            assert marked_rec is not None and marked_rec.origin == "lab"
+        else:
+            assert marked_rec is None
 
         inv3 = _inventory(client, including_unlisted=True)
         assert inv3["version"] == marked["version"]
@@ -144,7 +150,7 @@ def test_2255_mark_lab_then_set_default_preserves_lab_origin_and_blocks_deletion
 
 
 def test_2255_restore_while_catalog_unreadable_raises_409_and_keeps_visibility_record(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_catalog: bool
 ) -> None:
     mg_root = tmp_path / "mygenomes"
     shared_root = tmp_path / "shared"
@@ -171,6 +177,7 @@ def test_2255_restore_while_catalog_unreadable_raises_409_and_keeps_visibility_r
         [mg_root, shared_root],
         browse_roots=[mg_root, shared_root],
         allow_destructive=True,
+        mygenomes_root=mg_root if shared_catalog else None,
     ) as client:
         inv = _inventory(client, including_unlisted=True)
         alice_id = _people_by_name(inv)["Alice"]["id"]
@@ -193,7 +200,8 @@ def test_2255_restore_while_catalog_unreadable_raises_409_and_keeps_visibility_r
         vcf_file = _by_name(_people_by_name(inv2)["Alice"])["sample_VarQC.vcf.gz"]
         assert vcf_file["origin"] == "lab"
 
-        # Unlist ext_vcf: catalog record moves into registry.visibility[fid]["mygenomes"].
+        # Unlist ext_vcf: catalog record moves into registry.visibility[fid]["mygenomes"],
+        # or stays in the shared catalog marked hidden.
         status, _ = client.request(
             "POST",
             "/library/files/visibility",
@@ -205,14 +213,32 @@ def test_2255_restore_while_catalog_unreadable_raises_409_and_keeps_visibility_r
             },
         )
         assert status == 200
-        assert load_entry(alice.folder, alice.id).find(ext_vcf) is None
+        unlisted_rec = load_entry(alice.folder, alice.id).find(ext_vcf)
+        if shared_catalog:
+            assert unlisted_rec is not None and unlisted_rec.hidden
+            assert unlisted_rec.origin == "lab"
+        else:
+            assert unlisted_rec is None
 
         # Corrupt Alice's genome-config.toml so it is unreadable during restore.
         good_toml = alice.config_path.read_text(encoding="utf-8")
         alice.config_path.write_text("[entry\nbroken = true\n", encoding="utf-8")
 
         inv3 = _inventory(client, including_unlisted=True)
-        assert any(item["id"] == vcf_file["id"] for item in inv3["unlisted"])
+        if shared_catalog:
+            # Which files the unreadable catalog hides is unknown, so they are
+            # listed from their folders with destructive removal blocked.
+            [holder] = [
+                person
+                for person in inv3["people"]
+                if any(item["id"] == vcf_file["id"] for item in person["files"])
+            ]
+            status, blocked = client.request(
+                "GET", f"/library/people/{holder['id']}/removable-outputs"
+            )
+            assert (status, blocked["destructive_allowed"]) == (200, False)
+        else:
+            assert any(item["id"] == vcf_file["id"] for item in inv3["unlisted"])
 
         status, conflict = client.request(
             "POST",
@@ -224,7 +250,13 @@ def test_2255_restore_while_catalog_unreadable_raises_409_and_keeps_visibility_r
                 "listed": True,
             },
         )
-        assert (status, conflict["error"]["code"]) == (409, "conflict")
+        # Shared: the file is listed again, so there is nothing to restore.
+        assert (status, conflict["error"]["code"]) == (
+            (404, "not_found") if shared_catalog else (409, "conflict")
+        )
+        assert (
+            alice.config_path.read_text(encoding="utf-8") == "[entry\nbroken = true\n"
+        )
 
         # Saved visibility record with its lab catalog snapshot must still exist,
         # and no registry origin fallback should be masking a lost catalog record.
@@ -232,9 +264,10 @@ def test_2255_restore_while_catalog_unreadable_raises_409_and_keeps_visibility_r
             (tmp_path / "state" / "library.json").read_text(encoding="utf-8")
         )
         assert vcf_file["id"] not in reg_json.get("origins", {})
-        saved_vis = reg_json["visibility"][vcf_file["id"]]
-        assert saved_vis["hidden"] is True
-        assert saved_vis["mygenomes"]["catalog"]["origin"] == "lab"
+        if not shared_catalog:
+            saved_vis = reg_json["visibility"][vcf_file["id"]]
+            assert saved_vis["hidden"] is True
+            assert saved_vis["mygenomes"]["catalog"]["origin"] == "lab"
 
         # Repair catalog and retry restore: lab mark returns to catalog and blocks deletion.
         alice.config_path.write_text(good_toml, encoding="utf-8")
@@ -275,7 +308,7 @@ def test_2255_restore_while_catalog_unreadable_raises_409_and_keeps_visibility_r
 
 
 def test_2255_unlist_reads_catalog_once_and_rejects_mid_unlist_cli_edit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_catalog: bool
 ) -> None:
     mg_root = tmp_path / "mygenomes"
     shared_root = tmp_path / "shared"
@@ -302,6 +335,7 @@ def test_2255_unlist_reads_catalog_once_and_rejects_mid_unlist_cli_edit(
         [mg_root, shared_root],
         browse_roots=[mg_root, shared_root],
         allow_destructive=True,
+        mygenomes_root=mg_root if shared_catalog else None,
     ) as client:
         inv = _inventory(client, including_unlisted=True)
         alice_id = _people_by_name(inv)["Alice"]["id"]
@@ -344,20 +378,32 @@ def test_2255_unlist_reads_catalog_once_and_rejects_mid_unlist_cli_edit(
             finally:
                 in_prepare = False
 
-        def racing_save(prepared: PreparedCatalogSave) -> None:
+        def cli_edit() -> None:
             nonlocal inject_cli_edit
+            inject_cli_edit = False
+            cli_entry = load_entry(alice.folder, alice.id)
+            cli_entry.first_tested = "2024-cli-concurrent-edit"
+            orig_entry_save(cli_entry)
+
+        def racing_save(prepared: PreparedCatalogSave) -> None:
             if inject_cli_edit:
-                inject_cli_edit = False
-                cli_entry = load_entry(alice.folder, alice.id)
-                cli_entry.first_tested = "2024-cli-concurrent-edit"
-                cli_entry.save()
+                cli_edit()
             orig_save(prepared)
+
+        # The shared catalog path saves through Entry.save instead.
+        orig_entry_save = Entry.save
+
+        def racing_entry_save(entry: Entry) -> None:
+            if inject_cli_edit:
+                cli_edit()
+            orig_entry_save(entry)
 
         monkeypatch.setattr(tomllib, "loads", counting_loads)
         monkeypatch.setattr(
             server_metadata, "prepare_mygenomes_unlist", wrapped_prepare
         )
         monkeypatch.setattr(server_metadata, "save_catalog", racing_save)
+        monkeypatch.setattr(Entry, "save", racing_entry_save)
 
         status, conflict = client.request(
             "POST",
@@ -370,11 +416,13 @@ def test_2255_unlist_reads_catalog_once_and_rejects_mid_unlist_cli_edit(
             },
         )
         assert (status, conflict["error"]["code"]) == (409, "library_changed")
-        assert unlist_toml_reads == 1
+        # The read count covers the library.json path's single catalog load.
+        assert unlist_toml_reads == (0 if shared_catalog else 1)
         assert load_entry(alice.folder, alice.id).first_tested == (
             "2024-cli-concurrent-edit"
         )
-        assert load_entry(alice.folder, alice.id).find(ext_vcf) is not None
+        kept = load_entry(alice.folder, alice.id).find(ext_vcf)
+        assert kept is not None and not kept.hidden and kept.origin == "lab"
 
         # Part B: normal unlist reads the catalog once (capture + prepare share one load).
         inv3 = _inventory(client, including_unlisted=True)
@@ -390,11 +438,11 @@ def test_2255_unlist_reads_catalog_once_and_rejects_mid_unlist_cli_edit(
             },
         )
         assert status == 200
-        assert unlist_toml_reads == 1
+        assert unlist_toml_reads == (0 if shared_catalog else 1)
 
 
 def test_2255_catalog_under_legacy_folder_is_discovered_and_protects_external_lab_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_catalog: bool
 ) -> None:
     mg_root = tmp_path / "mygenomes"
     shared_root = tmp_path / "shared"
@@ -421,6 +469,7 @@ def test_2255_catalog_under_legacy_folder_is_discovered_and_protects_external_la
         [shared_root, mg_root],
         browse_roots=[shared_root, mg_root],
         allow_destructive=True,
+        mygenomes_root=mg_root if shared_catalog else None,
     ) as client:
         inv = _inventory(client, including_unlisted=True)
         shared_person = _people_by_name(inv)["Shared"]
@@ -449,7 +498,7 @@ def test_2255_catalog_under_legacy_folder_is_discovered_and_protects_external_la
 
 
 def test_2269_online_only_catalog_blocks_deletion_without_opening_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_catalog: bool
 ) -> None:
     """An online-only genome-config.toml must never be opened during snapshot or
     discovery, and must fail closed so destructive_allowed is false."""
@@ -536,6 +585,7 @@ def test_2269_online_only_catalog_blocks_deletion_without_opening_config(
         [mg_root],
         browse_roots=[mg_root],
         allow_destructive=True,
+        mygenomes_root=mg_root if shared_catalog else None,
     ) as client:
         inv = _inventory(client, including_unlisted=True)
         people = _people_by_name(inv)
@@ -597,7 +647,7 @@ def test_2269_online_only_catalog_blocks_deletion_without_opening_config(
 
 
 def test_2304_malformed_files_record_blocks_destructive_removal_but_lists(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_catalog: bool
 ) -> None:
     mg_root = tmp_path / "mygenomes"
     dan_vcf = _make_file(mg_root / "Dan" / "wgse" / "dan_out.vcf.gz", b"dan-vcf")
@@ -607,7 +657,11 @@ def test_2304_malformed_files_record_blocks_destructive_removal_but_lists(
     )
     monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
     with _serve(
-        tmp_path, [mg_root], browse_roots=[mg_root], allow_destructive=True
+        tmp_path,
+        [mg_root],
+        browse_roots=[mg_root],
+        allow_destructive=True,
+        mygenomes_root=mg_root if shared_catalog else None,
     ) as client:
         dan = _people_by_name(_inventory(client))["Dan"]
         vcf = _by_name(dan)["dan_out.vcf.gz"]
