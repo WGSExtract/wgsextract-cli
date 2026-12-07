@@ -108,11 +108,19 @@ def _selection(
 
 
 @contextmanager
-def _directory(root: Path, parts: tuple[str, ...]) -> Iterator[int | Path]:
+def _directory(
+    root: Path, parts: tuple[str, ...], *, pin: bool = True
+) -> Iterator[int | Path]:
+    """Hold the no-reparse chain from ``root`` to ``parts`` open.
+
+    On Windows ``pin`` also denies write sharing on that chain, which keeps
+    entries from being renamed in while scandir reopens the directory. Writers
+    that rename into the directory pass ``pin=False``: Windows refuses a rename
+    target folder that another handle opened without write sharing.
+    """
     try:
         if sys.platform == "win32":
-            # Keep the no-reparse chain pinned while scandir reopens the directory.
-            with windows_directory(root, parts, pin=True):
+            with windows_directory(root, parts, pin=pin):
                 yield root.joinpath(*parts)
             return
         if (

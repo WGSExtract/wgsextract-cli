@@ -4,12 +4,15 @@ import ntpath
 import os
 import stat
 import sys
+import time
+from collections.abc import Callable
 from os import PathLike, fspath
 from pathlib import Path, PurePath, PureWindowsPath
-from typing import TypeAlias
+from typing import TypeAlias, TypeVar
 from urllib.parse import quote
 
 PathInput: TypeAlias = str | PathLike[str]
+_Result = TypeVar("_Result")
 
 
 def sqlite_readonly_uri(path: PurePath, *, immutable: bool = False) -> str:
@@ -166,3 +169,32 @@ def append_suffix(path: PathInput, suffix: str) -> Path:
     """Append a sidecar suffix without replacing the file's existing extension."""
     file = Path(path)
     return file.with_name(file.name + suffix)
+
+
+# ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION: what Windows reports when
+# another handle without delete sharing holds a rename's source or target.
+_WINDOWS_FILE_IN_USE_ERRORS = frozenset({5, 32})
+WINDOWS_FILE_IN_USE_ATTEMPTS = 5
+WINDOWS_FILE_IN_USE_DELAY_SECONDS = 0.05
+
+
+def retry_windows_file_in_use(action: Callable[[], _Result]) -> _Result:
+    """Run ``action``, retrying briefly while another Windows handle holds a file.
+
+    A reader such as an indexer, antivirus or a concurrent request can hold a
+    file for a moment, and Windows then refuses to rename over it. ``action``
+    is rerun as a whole, so any check it makes before renaming is repeated.
+    Other errors, and every error off Windows, are raised at once.
+    """
+    for attempt in range(1, WINDOWS_FILE_IN_USE_ATTEMPTS + 1):
+        try:
+            return action()
+        except PermissionError as error:
+            if (
+                sys.platform != "win32"
+                or getattr(error, "winerror", None) not in _WINDOWS_FILE_IN_USE_ERRORS
+                or attempt == WINDOWS_FILE_IN_USE_ATTEMPTS
+            ):
+                raise
+        time.sleep(WINDOWS_FILE_IN_USE_DELAY_SECONDS * attempt)
+    raise AssertionError("unreachable")

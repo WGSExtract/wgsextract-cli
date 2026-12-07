@@ -12,6 +12,7 @@ from uuid import uuid4
 import tomli_w
 
 from wgsextract_cli.core.config import mygenomes_library, read_toml
+from wgsextract_cli.core.paths import retry_windows_file_in_use
 from wgsextract_cli.core.utils import WGSExtractError
 
 if sys.version_info >= (3, 11):
@@ -269,7 +270,9 @@ def write_genome_config(
     except FileNotFoundError:
         mode = None
     temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
-    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    # O_BINARY keeps Windows from writing the LF line endings as CRLF.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(temp, flags, 0o666)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(payload)
@@ -277,11 +280,16 @@ def write_genome_config(
             os.fsync(stream.fileno())
         if mode is not None:
             os.chmod(temp, mode)
-        if check_stamp and genome_config_stamp(target) != expected_stamp:
-            raise GenomeConfigChanged(
-                f"{config_path} changed on disk while saving; reload and try again."
-            )
-        os.replace(temp, target)
+
+        def publish() -> None:
+            if check_stamp and genome_config_stamp(target) != expected_stamp:
+                raise GenomeConfigChanged(
+                    f"{config_path} changed on disk while saving; reload and try again."
+                )
+            os.replace(temp, target)
+
+        # The staged file is closed above: Windows refuses to rename an open file.
+        retry_windows_file_in_use(publish)
     except BaseException:
         with contextlib.suppress(OSError):
             temp.unlink()

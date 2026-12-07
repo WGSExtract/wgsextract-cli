@@ -22,7 +22,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
     is_malformed_catalog,
     path_key,
 )
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import is_cloud_offline, retry_windows_file_in_use
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 
 from .library import _linked, file_stamp
@@ -277,7 +277,9 @@ def _write_temp_file(
     else:
         assert isinstance(parent, Path)
         tmp_path = parent / tmp_name
-        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        # O_BINARY keeps Windows from writing the LF line endings as CRLF.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = os.open(tmp_path, flags, 0o600)
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(payload)
@@ -313,7 +315,8 @@ def _unlink_in_parent(parent: int | Path, name: str) -> None:
 def save_catalog(prepared: PreparedCatalogSave) -> None:
     """Atomically write ``genome-config.toml`` after checking its load-time stamp."""
     tmp_name = f".{GENOME_CONFIG_NAME}.{uuid4().hex}.tmp"
-    with _directory(prepared.root, prepared.folder_parts) as parent:
+    # Unpinned: Windows refuses to rename into a folder held without write sharing.
+    with _directory(prepared.root, prepared.folder_parts, pin=False) as parent:
         try:
             existing = _verify_writable_config(
                 parent, allow_missing=prepared.allow_missing
@@ -329,12 +332,16 @@ def save_catalog(prepared: PreparedCatalogSave) -> None:
                 else 0o600
             )
             _write_temp_file(parent, tmp_name, prepared.payload, mode)
-            try:
+
+            def publish() -> None:
                 current = _verify_writable_config(
                     parent, allow_missing=prepared.allow_missing
                 )
                 _check_expected_stamp(current, expected)
                 _replace_into_config(parent, tmp_name)
+
+            try:
+                retry_windows_file_in_use(publish)
             except BaseException:
                 with contextlib.suppress(OSError):
                     _unlink_in_parent(parent, tmp_name)

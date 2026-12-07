@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -687,6 +689,110 @@ def test_catalog_save_failing_midway_keeps_the_previous_catalog(
         created.save()
 
     assert created.config_path.read_bytes() == before
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]
+
+
+class _SharingViolation(PermissionError):
+    """What Windows raises when another handle holds a rename's file open."""
+
+    winerror = 32
+
+
+def test_2269_catalog_save_waits_for_a_windows_reader_to_close_the_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import genome_library, paths
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    # Another program reading the catalog, without delete sharing.
+    reader = created.config_path.open("rb")
+    real_replace = os.replace
+    replaced: list[str] = []
+
+    def windows_replace(source: Path, target: Path) -> None:
+        replaced.append(Path(target).name)
+        if not reader.closed:
+            raise _SharingViolation(13, "The file is in use by another process")
+        real_replace(source, target)
+
+    monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(genome_library.os, "replace", windows_replace)
+    monkeypatch.setattr(paths.time, "sleep", lambda seconds: reader.close())
+    created.note = "saved once the reader closed"
+    created.save()
+
+    assert replaced == [genome_library.GENOME_CONFIG_NAME] * 2
+    assert load_entry(created.folder, created.id).note == created.note
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]
+
+
+@pytest.mark.parametrize(
+    ("platform", "attempts"),
+    [("win32", 5), ("linux", 1)],
+)
+def test_2269_catalog_save_held_open_fails_after_bounded_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, attempts: int
+) -> None:
+    from wgsextract_cli.core import genome_library, paths
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    before = created.config_path.read_bytes()
+    replaced: list[str] = []
+
+    def held_replace(source: Path, target: Path) -> None:
+        replaced.append(Path(target).name)
+        raise _SharingViolation(13, "The file is in use by another process")
+
+    monkeypatch.setattr(paths, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(genome_library.os, "replace", held_replace)
+    monkeypatch.setattr(paths.time, "sleep", lambda seconds: None)
+    assert paths.WINDOWS_FILE_IN_USE_ATTEMPTS == 5
+    created.note = "never written"
+    with pytest.raises(PermissionError):
+        created.save()
+
+    assert len(replaced) == attempts
+    assert created.config_path.read_bytes() == before
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]
+
+
+def test_2269_catalog_save_retry_still_refuses_an_edit_made_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import genome_library, paths
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    real_replace = os.replace
+    held = [True]
+
+    def windows_replace(source: Path, target: Path) -> None:
+        if held[0]:
+            raise _SharingViolation(13, "The file is in use by another process")
+        real_replace(source, target)
+
+    def cli_edit_while_waiting(seconds: float) -> None:
+        held[0] = False
+        concurrent = load_entry(created.folder, created.id)
+        concurrent.note = "set from the CLI"
+        concurrent.save()
+
+    monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(genome_library.os, "replace", windows_replace)
+    monkeypatch.setattr(paths.time, "sleep", cli_edit_while_waiting)
+    created.note = "set from the New UI"
+    with pytest.raises(genome_library.GenomeConfigChanged):
+        created.save()
+
+    assert load_entry(created.folder, created.id).note == "set from the CLI"
     assert [p.name for p in created.folder.iterdir()] == [
         genome_library.GENOME_CONFIG_NAME
     ]

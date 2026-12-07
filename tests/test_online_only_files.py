@@ -13,6 +13,7 @@ import struct
 import sys
 import zipfile
 import zlib
+from collections.abc import Callable
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,19 +88,90 @@ def _fake_stat(base: os.stat_result, *, attrs: int = 0, tag: int = 0) -> Any:
     )
 
 
+def _windows_entry_ids(result: Any) -> Any:
+    """A DirEntry.stat(follow_symlinks=False) result as Windows reports it:
+    from the directory listing, with st_ino and st_dev 0."""
+    fields = {name: getattr(result, name) for name in dir(result) if name[:3] == "st_"}
+    return SimpleNamespace(**{**fields, "st_ino": 0, "st_dev": 0})
+
+
+class _DecoratedEntry:
+    """An os.DirEntry whose stat() results pass through ``decorate``, called
+    with the result and the entry's inode (DirEntry.inode(), since Windows
+    leaves st_ino 0). Other members, such as is_junction() that os.walk and
+    shutil.rmtree call on Windows, are the real entry's."""
+
+    def __init__(
+        self,
+        inner: os.DirEntry[str],
+        decorate: Callable[[Any, int], Any],
+        *,
+        windows_ids: bool,
+    ) -> None:
+        self._inner = inner
+        self._decorate = decorate
+        self._windows_ids = windows_ids
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def stat(self, *, follow_symlinks: bool = True) -> Any:
+        result = self._inner.stat(follow_symlinks=follow_symlinks)
+        if follow_symlinks:
+            return self._decorate(result, result.st_ino)
+        if self._windows_ids:
+            result = _windows_entry_ids(result)
+        return self._decorate(result, self._inner.inode())
+
+
+class _DecoratedScandir:
+    """os.scandir's iterator yielding _DecoratedEntry, usable both as a
+    context manager and as an iterator, as os.walk and shutil.rmtree use it."""
+
+    def __init__(
+        self, inner: Any, decorate: Callable[[Any, int], Any], *, windows_ids: bool
+    ) -> None:
+        self._inner = inner
+        self._decorate = decorate
+        self._windows_ids = windows_ids
+
+    def __enter__(self) -> _DecoratedScandir:
+        self._inner.__enter__()
+        return self
+
+    def __exit__(self, *exc_info: Any) -> Any:
+        return self._inner.__exit__(*exc_info)
+
+    def __iter__(self) -> _DecoratedScandir:
+        return self
+
+    def __next__(self) -> _DecoratedEntry:
+        return _DecoratedEntry(
+            next(self._inner), self._decorate, windows_ids=self._windows_ids
+        )
+
+    def close(self) -> None:
+        self._inner.close()
+
+
 def _patch_cloud_stats(
     monkeypatch: pytest.MonkeyPatch,
     offline_inodes: dict[int, tuple[int, int]],
+    *,
+    windows_entry_ids: bool = False,
 ) -> None:
-    """Simulate Windows cloud attributes for specific inodes without hydrating."""
+    """Simulate Windows cloud attributes for specific inodes without hydrating.
+
+    ``windows_entry_ids`` also zeroes DirEntry.stat's ids, as Windows does."""
     real_os_stat = os.stat
     real_path_stat = Path.stat
     real_path_lstat = Path.lstat
     real_scandir = os.scandir
 
-    def _decorate(result: os.stat_result) -> Any:
-        if result.st_ino in offline_inodes:
-            attrs, tag = offline_inodes[result.st_ino]
+    def _decorate(result: Any, inode: int | None = None) -> Any:
+        key = result.st_ino if inode is None else inode
+        if key in offline_inodes:
+            attrs, tag = offline_inodes[key]
             return _fake_stat(result, attrs=attrs, tag=tag)
         return result
 
@@ -112,51 +184,10 @@ def _patch_cloud_stats(
     def fake_path_lstat(self: Path) -> Any:
         return _decorate(real_path_lstat(self))
 
-    class _WrappedEntry:
-        def __init__(self, inner: os.DirEntry[str]) -> None:
-            self._inner = inner
-            self.name = inner.name
-            self.path = inner.path
-
-        def is_symlink(self) -> bool:
-            return self._inner.is_symlink()
-
-        def is_dir(self, *, follow_symlinks: bool = True) -> bool:
-            return self._inner.is_dir(follow_symlinks=follow_symlinks)
-
-        def is_file(self, *, follow_symlinks: bool = True) -> bool:
-            return self._inner.is_file(follow_symlinks=follow_symlinks)
-
-        def stat(self, *, follow_symlinks: bool = True) -> Any:
-            return _decorate(self._inner.stat(follow_symlinks=follow_symlinks))
-
-    class _WrappedScandir:
-        def __init__(self, inner: Any) -> None:
-            self._inner = inner
-            self._it: Any = None
-
-        def __enter__(self) -> _WrappedScandir:
-            self._it = self._inner.__enter__()
-            return self
-
-        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
-            return self._inner.__exit__(exc_type, exc, tb)
-
-        def __iter__(self) -> _WrappedScandir:
-            if self._it is None:
-                self._it = iter(self._inner)
-            return self
-
-        def __next__(self) -> _WrappedEntry:
-            if self._it is None:
-                self._it = iter(self._inner)
-            return _WrappedEntry(next(self._it))
-
-        def close(self) -> None:
-            self._inner.close()
-
-    def wrapped_scandir(path: Any = ".") -> _WrappedScandir:
-        return _WrappedScandir(real_scandir(path))
+    def wrapped_scandir(path: Any = ".") -> _DecoratedScandir:
+        return _DecoratedScandir(
+            real_scandir(path), _decorate, windows_ids=windows_entry_ids
+        )
 
     monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(os, "stat", fake_os_stat)
@@ -554,7 +585,11 @@ def test_2223_scan_library_handles_windows_lstat_zero_reparse_tag(
     reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
     attrs = reparse | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 
-    _patch_cloud_stats(monkeypatch, {cram.stat().st_ino: (attrs, _CLOUD_REPARSE_TAG)})
+    _patch_cloud_stats(
+        monkeypatch,
+        {cram.stat().st_ino: (attrs, _CLOUD_REPARSE_TAG)},
+        windows_entry_ids=True,
+    )
     # Force the Windows lstat path while mocking lstat leaving st_reparse_tag == 0.
     real_lstat = os.lstat
 
@@ -639,54 +674,15 @@ def test_2223_browse_lists_hydrated_cloud_file_with_zero_lstat_reparse_tag(
             return _fake_stat(result, attrs=reparse, tag=0)
         return result
 
-    class _CloudDirEntry:
-        def __init__(self, inner: os.DirEntry[str]) -> None:
-            self._inner = inner
-            self.name = inner.name
-            self.path = inner.path
+    def _cloud_entry_stat(result: Any, inode: int) -> Any:
+        if inode == ino:
+            return _fake_stat(result, attrs=reparse, tag=_CLOUD_REPARSE_TAG)
+        return result
 
-        def is_symlink(self) -> bool:
-            return self._inner.is_symlink()
-
-        def is_dir(self, *, follow_symlinks: bool = True) -> bool:
-            return self._inner.is_dir(follow_symlinks=follow_symlinks)
-
-        def is_file(self, *, follow_symlinks: bool = True) -> bool:
-            return self._inner.is_file(follow_symlinks=follow_symlinks)
-
-        def stat(self, *, follow_symlinks: bool = True) -> Any:
-            res = self._inner.stat(follow_symlinks=follow_symlinks)
-            if res.st_ino == ino:
-                return _fake_stat(res, attrs=reparse, tag=_CLOUD_REPARSE_TAG)
-            return res
-
-    class _CloudScandir:
-        def __init__(self, inner: Any) -> None:
-            self._inner = inner
-            self._it: Any = None
-
-        def __enter__(self) -> _CloudScandir:
-            self._it = self._inner.__enter__()
-            return self
-
-        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
-            return self._inner.__exit__(exc_type, exc, tb)
-
-        def __iter__(self) -> _CloudScandir:
-            if self._it is None:
-                self._it = iter(self._inner)
-            return self
-
-        def __next__(self) -> _CloudDirEntry:
-            if self._it is None:
-                self._it = iter(self._inner)
-            return _CloudDirEntry(next(self._it))
-
-        def close(self) -> None:
-            self._inner.close()
-
-    def wrapped_scandir(path: Any = ".") -> _CloudScandir:
-        return _CloudScandir(real_scandir(path))
+    def wrapped_scandir(path: Any = ".") -> _DecoratedScandir:
+        return _DecoratedScandir(
+            real_scandir(path), _cloud_entry_stat, windows_ids=True
+        )
 
     monkeypatch.setattr(
         os, "stat", lambda p, *a, **kw: _zero_tag_stat(real_os_stat(p, *a, **kw))

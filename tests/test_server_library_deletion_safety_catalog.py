@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,11 +19,14 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.server import library_browse, library_catalog_io
 from wgsextract_cli.server import library_metadata as server_metadata
 from wgsextract_cli.server.library_catalog_io import (
     PreparedCatalogSave,
     save_catalog,
 )
+from wgsextract_cli.server.library_catalog_sync import prepare_mygenomes_origins
+from wgsextract_cli.server.operations import PathGuard
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -683,3 +689,64 @@ def test_2304_malformed_files_record_blocks_destructive_removal_but_lists(
 
     assert (status, denied["error"]["code"]) == (409, "provenance_incomplete")
     assert dan_vcf.exists()
+
+
+class _SharingViolation(PermissionError):
+    """What Windows raises when a rename meets a handle that doesn't share."""
+
+    winerror = 32
+
+
+def test_2269_windows_catalog_save_renames_without_pinning_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows refuses to rename into a folder that a handle opened without
+    write sharing, as a pinned library folder is (WinError 32)."""
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    alice = create_entry("Alice", "genome", mg_root)
+    alice_bam = _make_file(alice.folder / "alice.bam", b"alice-own-bam")
+    add_files(alice, [catalog_file(alice_bam, mg_root)])
+    alice.save()
+    prepared = prepare_mygenomes_origins(
+        alice.folder, PathGuard([mg_root]), [(alice_bam, "lab")]
+    )
+    assert prepared is not None
+
+    pinned: list[Path] = []
+
+    @contextmanager
+    def windows_directory(
+        root: Path, parts: tuple[str, ...], *, pin: bool = False
+    ) -> Iterator[int]:
+        folder = root.joinpath(*parts)
+        pinned.extend([folder] if pin else [])
+        try:
+            yield 0
+        finally:
+            if pin:
+                pinned.remove(folder)
+
+    real_replace = os.replace
+
+    def windows_replace(source: Path, target: Path) -> None:
+        if any(Path(target).parent in (folder, *folder.parents) for folder in pinned):
+            raise _SharingViolation(13, "The file is in use by another process")
+        real_replace(source, target)
+
+    windows = SimpleNamespace(platform="win32")
+    monkeypatch.setattr(library_browse, "sys", windows)
+    monkeypatch.setattr(library_catalog_io, "sys", windows)
+    monkeypatch.setattr(
+        library_browse, "windows_directory", windows_directory, raising=False
+    )
+    monkeypatch.setattr(library_catalog_io.os, "replace", windows_replace)
+    save_catalog(prepared)
+
+    saved = load_entry(alice.folder, alice.id).find(alice_bam)
+    assert saved is not None and saved.origin == "lab"
+    assert sorted(p.name for p in alice.folder.iterdir()) == [
+        "alice.bam",
+        GENOME_CONFIG_NAME,
+    ]

@@ -6,6 +6,7 @@ import gzip
 import io
 import os
 import struct
+import sys
 import threading
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -516,6 +517,7 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
         if hasattr(os, "symlink"):
             real_facts = library_scan.file_facts_from_stream
             swapped = False
+            refused = False
 
             def _swap_before_facts(
                 stream: BinaryIO,
@@ -523,16 +525,22 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
                 role: mygenomes_files.Role,
                 archive: bool = False,
             ) -> dict[str, Any]:
-                nonlocal swapped
+                nonlocal swapped, refused
                 if (
                     name == "alice_calls.vcf"
-                    and not swapped
+                    and not (swapped or refused)
                     and in_scope_vcf.exists()
                     and not in_scope_vcf.is_symlink()
                 ):
-                    in_scope_vcf.unlink()
-                    os.symlink(outside / "secret.vcf", in_scope_vcf)
-                    swapped = True
+                    try:
+                        in_scope_vcf.unlink()
+                    except PermissionError:
+                        # Windows: the verified stream holds the file without
+                        # delete sharing, so the swap cannot even start.
+                        refused = True
+                    else:
+                        os.symlink(outside / "secret.vcf", in_scope_vcf)
+                        swapped = True
                 return real_facts(stream, name, role, archive=archive)
 
             monkeypatch.setattr(
@@ -542,7 +550,9 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
                 "POST", "/library/folder-scan", {"root": root, "path": ""}
             )
             assert status == 200
-            assert swapped is True
+            assert (swapped, refused) == (
+                (False, True) if sys.platform == "win32" else (True, False)
+            )
             serialized = str(swapped_result)
             assert "SECRET_OUTSIDE" not in serialized
             assert "hg19" not in serialized

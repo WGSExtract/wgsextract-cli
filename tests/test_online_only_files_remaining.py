@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -1032,3 +1033,26 @@ def test_2253_admission_and_preflight_prefer_library_reference_over_beside_input
         manager.shutdown()
 
     assert attempts == []
+
+
+def test_2269_cloud_stat_patch_keeps_windows_tree_removal_working(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pytest removes tmp_path while a test's patches are still active. Windows
+    removes trees through os.walk, which iterates os.scandir's result itself
+    and calls DirEntry.is_junction(), so the patched scandir must keep both."""
+    tree = tmp_path / "tree"
+    cloud = tree / "Alice" / "cloud.bam"
+    cloud.parent.mkdir(parents=True)
+    cloud.write_bytes(b"bam")
+    _patch_cloud_stats(
+        monkeypatch,
+        {cloud.stat().st_ino: (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, 0)},
+        windows_entry_ids=True,
+    )
+    # shutil.rmtree's descriptor-free path, the only one Windows has.
+    monkeypatch.setattr(shutil, "_use_fd_functions", False)
+
+    shutil.rmtree(tree)
+
+    assert not tree.exists()

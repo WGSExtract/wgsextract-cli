@@ -378,21 +378,35 @@ def test_2255_truncated_inventory_refuses_destructive_removal_and_protects_disk_
     real_scandir = os.scandir
 
     class _OrderedScan:
-        def __init__(self, path: os.PathLike[str] | str) -> None:
-            self._inner = real_scandir(path)
+        """os.scandir's result in a fixed order, usable both as a context
+        manager and as an iterator, as os.walk and shutil.rmtree use it."""
 
-        def __enter__(self) -> list[os.DirEntry[str]]:
-            entries = list(self._inner.__enter__())
-            entries.sort(
-                key=lambda item: (
-                    0 if item.name == "calls.vcf.gz" else 1,
-                    item.name,
+        def __init__(self, path: os.PathLike[str] | str | int) -> None:
+            with real_scandir(path) as listing:
+                self._entries = iter(
+                    sorted(
+                        listing,
+                        key=lambda item: (
+                            0 if item.name == "calls.vcf.gz" else 1,
+                            item.name,
+                        ),
+                    )
                 )
-            )
-            return entries
 
-        def __exit__(self, *args: Any) -> Any:
-            return self._inner.__exit__(*args)
+        def __enter__(self) -> _OrderedScan:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def __iter__(self) -> _OrderedScan:
+            return self
+
+        def __next__(self) -> os.DirEntry[str]:
+            return next(self._entries)
+
+        def close(self) -> None:
+            return None
 
     monkeypatch.setattr(server_library, "MAX_FILES", 2)
     monkeypatch.setattr(os, "scandir", _OrderedScan)
