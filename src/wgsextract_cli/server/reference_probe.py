@@ -5,6 +5,7 @@ from pathlib import Path
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.bounded import (
     IndexStatus,
     ProbedReference,
@@ -142,8 +143,12 @@ def local_reference(
 def read_bounded_fai_lengths(
     reference: Path, guard: PathGuard
 ) -> tuple[IndexStatus, dict[str, int]]:
-    """Read a FASTA's .fai contig lengths only when allowed and within 8 MiB."""
-    return read_bounded_fai(reference, allowed=guard.allows)
+    """Read a FASTA's .fai contig lengths only when allowed, local (an
+    online-only one would download) and within 8 MiB."""
+    return read_bounded_fai(
+        reference,
+        allowed=lambda path: guard.allows(path) and not is_cloud_offline_path(path),
+    )
 
 
 def unconfirmed_message(path: Path) -> str:
