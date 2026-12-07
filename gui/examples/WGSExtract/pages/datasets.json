@@ -635,6 +635,7 @@
           "label": "controls.mygenomes.mygenomes_scan_path.label",
           "kind": "path",
           "pathType": "directory",
+          "persist": false,
           "tooltip": "controls.mygenomes.mygenomes_scan_path.tooltip"
         },
         {
@@ -685,12 +686,14 @@
         {
           "id": "mygenomes_proposals_selected",
           "label": "controls.mygenomes.mygenomes_proposals_selected.label",
-          "kind": "hidden"
+          "kind": "hidden",
+          "persist": false
         },
         {
           "id": "mygenomes_proposals_removed",
           "label": "controls.mygenomes.mygenomes_proposals_removed.label",
-          "kind": "hidden"
+          "kind": "hidden",
+          "persist": false
         },
         {
           "id": "mygenomes_proposals",
@@ -822,6 +825,16 @@
             }
           ],
           "disabledTooltip": "actions.mygenomes.mygenomes-proposals.disabledTooltip"
+        },
+        {
+          "id": "mygenomes-close-proposals",
+          "title": "actions.mygenomes.mygenomes-close-proposals.title",
+          "tooltip": "actions.mygenomes.mygenomes-close-proposals.tooltip",
+          "setFields": {
+            "mygenomes_scan_path": "",
+            "mygenomes_proposals_selected": "",
+            "mygenomes_proposals_removed": ""
+          }
         }
       ],
       "collapsible": false

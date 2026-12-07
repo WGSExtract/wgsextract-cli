@@ -62,7 +62,7 @@ export function initialFieldValues(manifest: BundleManifest, configValues: Value
     const values: ValueMap = Object.fromEntries(allControls(manifest)
         .filter((control) => persistsFieldValue(control.kind))
         .map((control) => [control.id, control.value ?? ""]));
-    for (const control of allControls(manifest).filter((control) => persistsFieldValue(control.kind))) {
+    for (const control of allControls(manifest).filter((control) => persistsFieldValue(control.kind) && control.persist !== false)) {
         const persisted = bundleState.fieldValues?.[control.id];
         if (!configSettingBindings(manifest, control.id).length && persisted != null) {
             values[control.id] = persisted;
@@ -78,7 +78,7 @@ export function initialFieldValues(manifest: BundleManifest, configValues: Value
         }
     }
     // Preserve persisted multi-file lists when config.toml holds their matching primary (first) file.
-    for (const control of allControls(manifest).filter((candidate) => candidate.kind === "path" && candidate.multiple === true)) {
+    for (const control of allControls(manifest).filter((candidate) => candidate.kind === "path" && candidate.multiple === true && candidate.persist !== false)) {
         const persisted = bundleState.fieldValues?.[control.id];
         if (splitPathList(persisted).length > 1) {
             const current = String(values[control.id] ?? "").trim();
@@ -107,7 +107,7 @@ export function initialCheckedOptions(manifest: BundleManifest, configValues: Va
                 .map((item) => item.trim())
                 .filter(Boolean));
         }
-        else if (bundleState.checkedOptions?.[control.id]) {
+        else if (control.persist !== false && bundleState.checkedOptions?.[control.id]) {
             values[control.id] = filterValid(bundleState.checkedOptions[control.id] ?? []);
         }
         else {

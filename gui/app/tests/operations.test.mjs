@@ -114,6 +114,49 @@ test("#1992: saving a Classic preference does not erase Next's completed setup",
   assert.equal(persisted.setupRun?.status, "ok");
 });
 
+test("persistBundleState omits controls with persist: false while keeping their in-memory values", async (t) => {
+  resetState();
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  state.manifest = {
+    id: "test",
+    name: "Test",
+    pages: [{
+      id: "datasets",
+      title: "My Genomes",
+      sections: [{
+        id: "add",
+        controls: [
+          { id: "kept_field", kind: "text", label: "Kept" },
+          { id: "mygenomes_scan_path", kind: "path", label: "Results Folder", persist: false },
+          { id: "mygenomes_proposals_removed", kind: "hidden", label: "Removed", persist: false },
+          { id: "transient_checks", kind: "checkboxGroup", label: "Checks", persist: false, options: [{ id: "a", title: "A" }] },
+        ],
+      }],
+    }],
+  };
+  state.fieldValues = {
+    kept_field: "keep-me",
+    mygenomes_scan_path: "/lab/results/batch",
+    mygenomes_proposals_removed: "22731",
+  };
+  state.autoFilledFieldIDs = new Set(["kept_field", "mygenomes_scan_path"]);
+  state.checkedOptions = {
+    kept_checks: new Set(["x"]),
+    transient_checks: new Set(["a"]),
+  };
+  let savedPatch;
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    savedPatch = JSON.parse(body).state;
+    return Response.json(savedPatch);
+  });
+  await persistBundleState();
+  assert.deepEqual(savedPatch.fieldValues, { kept_field: "keep-me" });
+  assert.deepEqual(savedPatch.autoFilledFieldIDs, ["kept_field"]);
+  assert.deepEqual(savedPatch.checkedOptions, { kept_checks: ["x"] });
+  assert.equal(state.fieldValues.mygenomes_scan_path, "/lab/results/batch");
+  assert.equal(state.fieldValues.mygenomes_proposals_removed, "22731");
+});
+
 test("#1975 collapsing during an Expand all save leaves the section collapsed after reload", async (t) => {
   resetState();
   const { persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");

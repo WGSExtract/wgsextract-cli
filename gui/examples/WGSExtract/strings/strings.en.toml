@@ -422,6 +422,8 @@
 "actions.mygenomes.mygenomes-add-selected.tooltip" = "Add the checked proposals to the library."
 "actions.mygenomes.mygenomes-remove-proposed.title" = "Remove from Proposed"
 "actions.mygenomes.mygenomes-remove-proposed.tooltip" = "Remove the checked proposals from the Proposed list, leaving their files as they are. Nothing is added to or removed from the library."
+"actions.mygenomes.mygenomes-close-proposals.title" = "Close"
+"actions.mygenomes.mygenomes-close-proposals.tooltip" = "Clear the results folder and hide the proposed entries."
 "actions.mygenomes.mygenomes-proposals.disabledTooltip" = "Check proposals in the list first."
 "library.tags.lab" = "Lab original"
 "library.tags.generated" = "Generated"
