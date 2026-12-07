@@ -300,22 +300,32 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
             allowed.add(str(canon_path))
             raw_abs = os.path.normpath(os.path.abspath(str(catalog_entry.path)))
             allowed.add(raw_abs)
-            for suffix in _INDEX_SUFFIXES.get(kind, ()):
-                for candidate in (
-                    Path(f"{canon_path}{suffix}"),
-                    canon_path.with_suffix(suffix),
-                ):
-                    if candidate == canon_path:
-                        continue
-                    try:
-                        cinfo = candidate.lstat()
-                    except FileNotFoundError:
-                        allowed.add(str(candidate))
-                        continue
-                    except OSError:
-                        continue
-                    if not _linked(cinfo) and stat.S_ISREG(cinfo.st_mode):
-                        allowed.add(str(candidate))
+            if kind == "dFASTA":
+                dfasta_sidecars: list[Path] = [Path(f"{canon_path}.fai")]
+                if canon_path.name.lower().endswith((".gz", ".bgz")):
+                    dfasta_sidecars.append(Path(f"{canon_path}.gzi"))
+                sidecar_candidates = tuple(dfasta_sidecars)
+            else:
+                sidecar_candidates = tuple(
+                    candidate
+                    for suffix in _INDEX_SUFFIXES.get(kind, ())
+                    for candidate in (
+                        Path(f"{canon_path}{suffix}"),
+                        canon_path.with_suffix(suffix),
+                    )
+                )
+            for candidate in sidecar_candidates:
+                if candidate == canon_path:
+                    continue
+                try:
+                    cinfo = candidate.lstat()
+                except FileNotFoundError:
+                    allowed.add(str(candidate))
+                    continue
+                except OSError:
+                    continue
+                if not _linked(cinfo) and stat.S_ISREG(cinfo.st_mode):
+                    allowed.add(str(candidate))
     frozen = frozenset(allowed)
     with _ALLOWED_CACHE_LOCK:
         _ALLOWED_CACHE[canon_root] = (stamp, frozen)

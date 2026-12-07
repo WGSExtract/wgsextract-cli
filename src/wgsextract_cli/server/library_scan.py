@@ -63,6 +63,7 @@ _KIND_TO_ROLE: dict[GenomeKind, Role] = {
     "gVCF": "vcf",
     "FASTQ": "fastq",
     "RAW": "microarray",
+    "dFASTA": "fasta",
     "unknown": "microarray",
 }
 

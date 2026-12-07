@@ -148,16 +148,16 @@ def _facts_from_header(header: str | None, kind: str) -> dict[str, Any]:
     return facts
 
 
-def _dfasta_facts(path: Path) -> dict[str, Any] | None:
-    from wgsextract_cli.core.raw._io import peek_dfna_header
+def _dfasta_facts_from_header(
+    header_obj: Any, path_or_name: str | Path
+) -> dict[str, Any] | None:
     from wgsextract_cli.core.raw.reader import (
         infer_dfasta_build,
         is_dfasta_header,
         is_dfasta_path,
     )
 
-    header_obj = peek_dfna_header(path)
-    if not (is_dfasta_path(path) or is_dfasta_header(header_obj)):
+    if not (is_dfasta_path(path_or_name) or is_dfasta_header(header_obj)):
         return None
     dfasta_facts: dict[str, Any] = {}
     meta = header_obj.modifiers if header_obj is not None else {}
@@ -176,6 +176,12 @@ def _dfasta_facts(path: Path) -> dict[str, Any] | None:
     return dfasta_facts
 
 
+def _dfasta_facts(path: Path) -> dict[str, Any] | None:
+    from wgsextract_cli.core.raw._io import peek_dfna_header
+
+    return _dfasta_facts_from_header(peek_dfna_header(path), path)
+
+
 def file_facts_from_stream(
     stream: BinaryIO, name: str, role: Role, archive: bool = False
 ) -> dict[str, Any]:
@@ -186,6 +192,11 @@ def file_facts_from_stream(
         vendor = microarray_vendor_stream(stream, name)
         return {"vendor": vendor} if vendor else {}
     if role == "fasta":
+        from wgsextract_cli.core.raw._io import peek_dfna_header_stream
+
+        header_obj = peek_dfna_header_stream(stream)
+        if (dfasta := _dfasta_facts_from_header(header_obj, name)) is not None:
+            return dfasta
         build = mtdna_fasta_build_stream(stream)
         return {"build": build} if build else {}
     header, kind = _header_from_stream(stream, name, role)

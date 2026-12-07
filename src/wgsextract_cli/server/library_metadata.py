@@ -72,6 +72,7 @@ _KIND_TO_ROLE: dict[str, str] = {
     "gVCF": "vcf",
     "FASTQ": "fastq",
     "RAW": "microarray",
+    "dFASTA": "fasta",
 }
 
 
