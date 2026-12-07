@@ -24,6 +24,9 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_fasta_candidates,
 )
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
+from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.reference_probe import local_reference, unconfirmed_message
 
 
 def test_2291_an_unstattable_dict_counts_as_missing_in_execution(
@@ -102,3 +105,39 @@ def test_2291_probe_enumerates_at_most_one_entry_past_its_bound(
 
     assert limit.value.path == tmp_path
     assert enumerated == probe.max_entries + 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
+def test_2291_probe_reads_no_sample_facts_through_a_link_outside_the_allowed_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed = tmp_path / "allowed"
+    inputs = allowed / "in"
+    inputs.mkdir(parents=True)
+    library = allowed / "reference"
+    library.mkdir()
+    (library / REF_GENOME_FILENAMES["hg38"]).write_text(">chr1\nACGT\n")
+    bam = inputs / "sample.bam"
+    bam.touch()
+    outside = tmp_path / "outside.toml"
+    outside.write_text('schema = "wgsextract.sample/1"\n', encoding="utf-8")
+    link = inputs / WORKSPACE_FILE
+    link.symlink_to(outside)
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    real_open = builtins.open
+
+    def guarded_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(file, (str, os.PathLike)) and Path(file).resolve() == outside:
+            raise AssertionError(f"preflight read {file} outside the allowed folders")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", guarded_open)
+
+    reference = local_reference(
+        None, bam, "@SQ\tSN:chr1\tLN:248956422\n", PathGuard([allowed])
+    )
+
+    # A command would read the linked facts, so the FASTA stays unconfirmed.
+    assert reference.fasta is None
+    assert reference.unconfirmed == link
+    assert "Sample facts file" in unconfirmed_message(link)

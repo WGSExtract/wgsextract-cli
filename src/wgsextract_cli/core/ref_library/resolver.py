@@ -44,6 +44,7 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
+from wgsextract_cli.core.sample_context import WorkspaceBeyondBounds, known_within
 
 _UNKNOWN_SIGNATURE = "0" * 32
 _PREFLIGHT_PROBE = ReferenceProbe()
@@ -430,7 +431,7 @@ class ReferenceLibrary:
         from wgsextract_cli.core.variant_files import is_vcf_path
 
         sample = header_target if header_target == self.input_path else None
-        fact = sample_workspace.known("build", sample) if sample else None
+        fact = self._known_build(sample) if sample else None
         build = None
         is_vcf = bool(header_target and is_vcf_path(header_target))
         if fact is not None:
@@ -459,6 +460,14 @@ class ReferenceLibrary:
             or build_hint(self.resource_roots[0], self.input_path, root_path)
             or None
         )
+
+    def _known_build(self, sample: str) -> sample_workspace.Fact | None:
+        if self._probe is None:
+            return sample_workspace.known("build", sample)
+        try:
+            return known_within("build", sample, max_bytes=self._probe.max_index_bytes)
+        except WorkspaceBeyondBounds as beyond:
+            raise ReferenceProbeLimit(beyond.path) from None
 
     def _build_from_signature(self) -> str | None:
         return build_from_signature(self.md5)

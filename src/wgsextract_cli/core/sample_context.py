@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import stat
 from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
 from pathlib import Path
@@ -109,6 +110,49 @@ def known(name: str, file: PathInput | None) -> Fact | None:
         _reported.add((name, workspace.key(file)))
         logging.info(f"{_LABELS.get(name, name)}: {fact.value} ({fact.describe()})")
     return fact
+
+
+class WorkspaceBeyondBounds(Exception):
+    """A workspace file ``path`` that :func:`known_within` may not read."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} is beyond the bounded read of sample facts")
+        self.path = path
+
+
+def known_within(name: str, file: PathInput, *, max_bytes: int) -> Fact | None:
+    """:func:`known`, for a preflight that reads nothing beyond the read scope:
+    a workspace file that is outside it, linked, not a regular file or larger
+    than ``max_bytes`` raises :class:`WorkspaceBeyondBounds`, since a command
+    would read it. An online-only one holds no facts, as for :func:`known`."""
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.paths import is_cloud_offline, is_reparse_link
+    from wgsextract_cli.core.sample_workspace_format import read_workspace
+
+    workspace = workspace_for(file)
+    if workspace is None:
+        return None
+    path = workspace.path
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise WorkspaceBeyondBounds(path) from None
+    if (
+        not read_scope.may_follow(path)
+        or is_reparse_link(info)
+        or not stat.S_ISREG(info.st_mode)
+        or info.st_size > max_bytes
+    ):
+        raise WorkspaceBeyondBounds(path)
+    if is_cloud_offline(info):
+        return None
+    try:
+        doc = read_workspace(path, max_bytes=max_bytes)
+        return workspace.fact(name, file, doc=doc)
+    except (OSError, ValueError):
+        return None
 
 
 _recording: ContextVar[bool] = ContextVar("sample_facts_recording", default=True)

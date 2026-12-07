@@ -13,6 +13,7 @@ from wgsextract_cli.core.ref_library.bounded import (
     resolve_bounded_cram_source,
 )
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     match_chromosome_name,
@@ -102,6 +103,11 @@ def unconfirmed_message(path: Path) -> str:
     the probe's bounds."""
     if path.is_dir():
         return f"Reference folder {path.name} has too many files or can't be listed"
+    if path.name == WORKSPACE_FILE:
+        return (
+            f"Sample facts file {path.name} is linked, too large or outside the "
+            "allowed folders, so the input's build can't be inspected"
+        )
     return f"Reference index {path.name} is too large or unreadable to inspect"
 
 
