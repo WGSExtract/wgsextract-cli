@@ -216,13 +216,24 @@ def test_1746_interrupt_config_prompt_without_enter(tmp_path):
     import select
 
     config_path = tmp_path / "missing.toml"
+    # With no config file to set state_directory in, the CLI would keep its
+    # command-name migration marker in the checkout's state/; keep it here.
+    launcher = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from wgsextract_cli.core import last_run\n"
+        "from wgsextract_cli.main import main\n"
+        "last_run._default_state_directory = lambda: Path(sys.argv[1])\n"
+        "main(sys.argv[2:])\n"
+    )
     master, terminal = pty.openpty()
     try:
         with subprocess.Popen(
             [
                 sys.executable,
-                "-m",
-                "wgsextract_cli.main",
+                "-c",
+                launcher,
+                str(tmp_path / "state"),
                 "--config",
                 str(config_path),
                 "config",
