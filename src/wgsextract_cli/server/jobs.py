@@ -197,7 +197,9 @@ class JobManager:
         cleaner = None
         try:
             self.history = JobHistory(
-                directory, self.allowed or (), history_policy or JobHistoryPolicy()
+                directory,
+                self._effective_allowed if self.catalog_root else (self.allowed or ()),
+                history_policy or JobHistoryPolicy(),
             )
             self._prune_requested = not ephemeral and self.history.prune(
                 self._release_history
@@ -470,7 +472,7 @@ class JobManager:
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
             self.history.save_admitted(job)
-            source = realign_source(job, self.allowed)
+            source = realign_source(job, self._effective_allowed())
             with self._lock:
                 self._jobs[job.id] = job
                 if source is not None:

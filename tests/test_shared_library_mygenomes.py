@@ -548,3 +548,134 @@ def test_folder_scan_modes_import_origin_toggle_and_person_move(
         assert bob_vcf.name in {
             Path(f["path"]).name for f in _mg(mygenomes, "show", "Alice")["file_list"]
         }
+
+
+def test_security_and_data_safety_guards_for_catalog_and_import(
+    tmp_path: Path,
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    secret_dir = tmp_path / "secret_dir"
+    secret_dir.mkdir()
+    secret_file = secret_dir / "private.txt"
+    secret_file.write_text("top-secret-not-microarray", encoding="utf-8")
+
+    lab = tmp_path / "lab"
+    bam = lab / "SM12345.bam"
+    lab.mkdir()
+    bam.write_bytes(b"synthetic-bam")
+    # Symlink sidecar pointing to a disallowed directory must never widen PathGuard.
+    (lab / "SM12345.bam.bai").symlink_to(secret_dir)
+
+    _mg(mygenomes, "add", str(lab), "--name", "Guard Tester")
+
+    # Also create an in-folder entry, unlist its file, then remove the person:
+    # the file on disk must NEVER be deleted.
+    in_folder = mygenomes / "KeepMe"
+    in_folder.mkdir()
+    keep_cram = in_folder / "keep.cram"
+    keep_cram.write_bytes(b"precious-cram")
+
+    with _serve(tmp_path, [mygenomes], mygenomes_root=mygenomes) as client:
+        # 1. Symlink sidecar escape is blocked.
+        status_esc, esc_body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "info",
+                "params": {"input": str(secret_file), "outdir": str(mygenomes)},
+            },
+        )
+        assert (status_esc, esc_body["error"]["code"]) == (403, "path_not_allowed")
+
+        # 2. Role-spoofing non-microarray files in /library/import must not whitelist them.
+        inv = _inventory(client, including_unlisted=True)
+        status_imp, _ = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": inv["version"],
+                "plan": {
+                    "schema": "wgsextract.mygenomes-plan/1",
+                    "entries": [
+                        {
+                            "name": "Spoofed",
+                            "include": True,
+                            "files": [
+                                {
+                                    "path": str(secret_file),
+                                    "role": "microarray",
+                                    "origin": "lab",
+                                    "include": True,
+                                }
+                            ],
+                        }
+                    ],
+                    "singlets": [],
+                },
+            },
+        )
+        assert status_imp == 200
+        status_after, _ = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "info",
+                "params": {"input": str(secret_file), "outdir": str(mygenomes)},
+            },
+        )
+        assert status_after == 403
+
+        # 3. Unlisting an in-folder file and then removing the person never deletes the file.
+        inv2 = _inventory(client, including_unlisted=True)
+        keep_person = next(p for p in inv2["people"] if p["name"] == "KeepMe")
+        keep_file_id = keep_person["files"][0]["id"]
+        st_u, u_res = client.request(
+            "POST",
+            f"/library/files/{keep_file_id}/visibility",
+            {"version": inv2["version"], "confirmed": True, "listed": False},
+        )
+        assert st_u == 200
+        st_r, _ = client.request(
+            "POST",
+            f"/library/people/{keep_person['id']}/remove",
+            {"version": u_res["version"], "confirmed": True},
+        )
+        assert st_r == 200
+        assert keep_cram.is_file(), "removing a person must never delete excluded files"
+
+        # 4. Choosing "Create new person" (empty merge_into_person_id) creates a new entry
+        #    even if the plan carries an auto-matched "existing" field.
+        inv3 = _inventory(client, including_unlisted=True)
+        st_new, new_res = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": inv3["version"],
+                "plan": {
+                    "schema": "wgsextract.mygenomes-plan/1",
+                    "entries": [
+                        {
+                            "name": "Brand New Person",
+                            "existing": "Guard Tester",
+                            "merge_into_person_id": "",
+                            "include": True,
+                            "files": [
+                                {
+                                    "path": str(bam),
+                                    "role": "alignment",
+                                    "origin": "lab",
+                                    "include": True,
+                                }
+                            ],
+                        }
+                    ],
+                    "singlets": [],
+                },
+            },
+        )
+        assert st_new == 200, new_res
+        assert any(
+            item["name"] == "Brand New Person" and item["created"]
+            for item in new_res["imported"]
+        )

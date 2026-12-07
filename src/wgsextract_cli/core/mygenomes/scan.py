@@ -335,10 +335,12 @@ def _folder_proposal(
     origin_mode: OriginMode,
     *,
     prefer_folder_name: bool = False,
+    retag: bool = True,
 ) -> Proposal | None:
     if not any(f.role in MAIN_ROLES for f in group):
         return None
-    _retag_origin(group, library, origin_mode, tester_root)
+    if retag:
+        _retag_origin(group, library, origin_mode, tester_root)
     has_seq = any(_is_test(f) for f in group)
     kind = "genome" if has_seq else "microarray"
     sample_id = _sample_id(group) if has_seq else ""
@@ -450,7 +452,9 @@ def scan(
                         )
                         else "lab"
                     )
-                proposal = _folder_proposal(files, tester_root, known, library, "mixed")
+                proposal = _folder_proposal(
+                    files, tester_root, known, library, origin_mode, retag=False
+                )
             else:
                 proposal = _folder_proposal(
                     files, tester_root, known, library, origin_mode

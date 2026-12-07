@@ -46,13 +46,17 @@
     {#if fixes.length}<button type="button" onclick={() => act(() => review(fixes))}>{text.reviewFix}</button>{/if}
     {#each files as file (file.id)}
       {#if toggleOrigin}
+        {@const originLabel = isGeneratedFile(file)
+          ? message("next.files.markLabOriginal")
+          : message("next.files.markGenerated")}
         <button type="button" onclick={() => act(() => toggleOrigin(file))}>
-          {isGeneratedFile(file) ? message("next.files.markLabOriginal") : message("next.files.markGenerated")}
+          {files.length > 1 ? `${originLabel} (${file.name})` : originLabel}
         </button>
       {/if}
       {#if moveFile}
+        {@const moveLabel = message("next.files.movePerson")}
         <button type="button" onclick={() => act(() => moveFile(file))}>
-          {message("next.files.movePerson")}
+          {files.length > 1 ? `${moveLabel} (${file.name})` : moveLabel}
         </button>
       {/if}
       <button

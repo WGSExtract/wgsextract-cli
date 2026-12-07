@@ -12,6 +12,7 @@ from wgsextract_cli.core.mygenomes.files import (
     ORIGIN_MODES,
     LayoutMode,
     OriginMode,
+    classify,
 )
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.plan import apply_plan
@@ -20,7 +21,9 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
 from .library_mygenomes import (
+    _GENOME_ROLES,
     canonical_dir,
+    canonical_file,
     move_mygenomes_file_person,
     set_mygenomes_file_origin,
 )
@@ -33,6 +36,11 @@ if TYPE_CHECKING:
 SCAN_PATH = "/v1/library/scan"
 IMPORT_PATH = "/v1/library/import"
 
+_SCAN_KEYS = frozenset({"path", "layout", "origin_mode"})
+_IMPORT_KEYS = frozenset({"version", "plan"})
+_ORIGIN_KEYS = frozenset({"version", "origin"})
+_MOVE_KEYS = frozenset({"version", "person_id", "name"})
+
 
 def _require_mygenomes(http: Handler) -> Path:
     root = http.server.library_registry.mygenomes_root
@@ -43,24 +51,21 @@ def _require_mygenomes(http: Handler) -> Path:
     return canonical_dir(root)
 
 
-def _current_version(http: Handler) -> str:
+def _current_version_locked(http: Handler) -> str:
+    """Compute the current library version while ``library_registry.lock`` is held."""
     server = http.server
-    snapshot = server.library_registry.snapshot(
-        server.guard,
-        server.browse_guard,
-        include_unlisted=True,
-        results=server.manager.history.library_results,
-        coverage=server.manager.history.library_coverage,
-    )
-    return snapshot["version"]
+    reg = server.library_registry
+    registry = reg._read()
+    scanned = reg._inventory(registry, server.guard, server.browse_guard)
+    return reg._combine(scanned, registry)["version"]
 
 
-def _check_version(http: Handler, version: object) -> None:
+def _check_version_locked(http: Handler, version: object) -> None:
     if not isinstance(version, str) or not re.fullmatch(
         LIBRARY_VERSION_PATTERN, version
     ):
         raise RequestError(400, "usage", "Expected a library version.")
-    if version != _current_version(http):
+    if version != _current_version_locked(http):
         raise RequestError(
             409, "library_changed", "The library changed; refresh and try again."
         )
@@ -121,10 +126,10 @@ def _enrich_proposal(
 def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
     """Scan a local folder with My Genomes layout and origin qualifiers."""
     mygenomes_root = _require_mygenomes(http)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not data.keys() <= _SCAN_KEYS:
         raise RequestError(400, "usage", "Expected a JSON object with a folder path.")
     raw_path = data.get("path")
-    if not isinstance(raw_path, str) or not raw_path.strip():
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
         raise RequestError(400, "usage", "Choose a local folder to scan.")
     layout_raw = data.get("layout", "auto")
     origin_raw = data.get("origin_mode", "auto")
@@ -139,6 +144,8 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise RequestError(403, "path_not_allowed", "Choose a local folder path.")
     if not target.exists():
         raise RequestError(404, "not_found", f"Folder not found: {target}")
+    if not target.is_dir():
+        raise RequestError(400, "usage", "Choose an existing local folder to scan.")
     known = mygenomes_entries(mygenomes_root, include_removed=False)
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
     try:
@@ -167,68 +174,130 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
     }
 
 
+def _validated_plan_files(raw_files: object) -> list[dict[str, Any]]:
+    if not isinstance(raw_files, list):
+        raise RequestError(400, "usage", "Expected a list of files in each proposal.")
+    validated: list[dict[str, Any]] = []
+    for listed in raw_files:
+        if not isinstance(listed, dict) or listed.get("include") is False:
+            continue
+        raw_path = listed.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
+            raise RequestError(400, "usage", "Invalid file path in scan plan.")
+        candidate = Path(raw_path.strip()).expanduser()
+        if not candidate.is_absolute() or is_network_path(str(candidate)):
+            raise RequestError(
+                403, "path_not_allowed", "Only local non-network files can be imported."
+            )
+        resolved = canonical_file(candidate)
+        if resolved is None:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Only regular local non-symlink files can be imported.",
+            )
+        canon_path, _ = resolved
+        # Never trust client-supplied role; classify server-side.
+        role, _archive = classify(canon_path)
+        if role not in _GENOME_ROLES:
+            continue
+        origin = listed.get("origin")
+        validated.append(
+            {
+                "path": str(canon_path),
+                "role": role,
+                "origin": origin if origin in ("lab", "generated") else "",
+                "include": True,
+            }
+        )
+    return validated
+
+
 def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
     """Apply a user-reviewed scan plan to the shared My Genomes library."""
     mygenomes_root = _require_mygenomes(http)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not data.keys() <= _IMPORT_KEYS:
         raise RequestError(400, "usage", "Expected a version and scan plan.")
-    _check_version(http, data.get("version"))
     plan = data.get("plan")
     if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
         raise RequestError(400, "usage", f"Expected a valid scan plan ({PLAN_SCHEMA}).")
-    known = mygenomes_entries(mygenomes_root, include_removed=False)
-    entry_id_by_person = {_id(canonical_dir(e.folder)): e.id for e in known}
-    normalized: dict[str, Any] = {
-        "schema": PLAN_SCHEMA,
-        "entries": [],
-        "singlets": [],
-    }
-    for section in ("entries", "singlets"):
-        raw_items = plan.get(section, [])
-        if not isinstance(raw_items, list):
-            raise RequestError(400, "usage", f"Expected list for {section}.")
-        for item in raw_items:
-            if not isinstance(item, dict) or item.get("include") is False:
-                continue
-            copy = dict(item)
-            target_pid = copy.pop("merge_into_person_id", None)
-            if isinstance(target_pid, str) and target_pid:
-                mapped = entry_id_by_person.get(target_pid)
-                if mapped is None:
+    with http.server.library_registry.lock:
+        _check_version_locked(http, data.get("version"))
+        known = mygenomes_entries(mygenomes_root, include_removed=False)
+        entry_id_by_person = {_id(canonical_dir(e.folder)): e.id for e in known}
+        normalized: dict[str, Any] = {
+            "schema": PLAN_SCHEMA,
+            "entries": [],
+            "singlets": [],
+        }
+        for section in ("entries", "singlets"):
+            raw_items = plan.get(section, [])
+            if not isinstance(raw_items, list):
+                raise RequestError(400, "usage", f"Expected list for {section}.")
+            for item in raw_items:
+                if not isinstance(item, dict) or item.get("include") is False:
+                    continue
+                files = _validated_plan_files(item.get("files", []))
+                if not files:
+                    continue
+                target_pid = item.get("merge_into_person_id")
+                entry_name = str(
+                    item.get("name") or item.get("sample_id") or ""
+                ).strip()
+                if len(entry_name) > 120 or (
+                    entry_name and not entry_name.isprintable()
+                ):
                     raise RequestError(
-                        404,
-                        "not_found",
-                        "The chosen person is no longer in the library.",
+                        400, "usage", "Invalid person name in scan plan."
                     )
-                copy["merge_into"] = mapped
-            normalized[section].append(copy)
-    try:
-        imported = apply_plan(normalized, mygenomes_root)
-    except (UsageError, WGSExtractError) as exc:
-        raise RequestError(400, "usage", str(exc)) from None
-    return {"version": _current_version(http), "imported": imported}
+                copy: dict[str, Any] = {
+                    "name": entry_name,
+                    "sample_id": str(item.get("sample_id") or ""),
+                    "include": True,
+                    "files": files,
+                }
+                # Strip client-supplied existing/merge_into; only merge when
+                # merge_into_person_id is explicitly selected (or matches existing
+                # via the UI's default selection).
+                if isinstance(target_pid, str) and target_pid:
+                    mapped = entry_id_by_person.get(target_pid)
+                    if mapped is None:
+                        raise RequestError(
+                            404,
+                            "not_found",
+                            "The chosen person is no longer in the library.",
+                        )
+                    copy["merge_into"] = mapped
+                normalized[section].append(copy)
+        try:
+            imported = apply_plan(normalized, mygenomes_root)
+        except (UsageError, WGSExtractError) as exc:
+            raise RequestError(400, "usage", str(exc)) from None
+        return {"version": _current_version_locked(http), "imported": imported}
 
 
 def set_file_origin_route(http: Handler, file_id: str, data: object) -> dict[str, Any]:
     """Toggle a catalogued file between ``lab`` original and ``generated``."""
     mygenomes_root = _require_mygenomes(http)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not data.keys() <= _ORIGIN_KEYS:
         raise RequestError(400, "usage", "Expected a library version and origin.")
-    _check_version(http, data.get("version"))
     origin = data.get("origin")
     if origin not in ("lab", "generated"):
         raise RequestError(400, "usage", "Choose lab or generated origin.")
-    if not set_mygenomes_file_origin(mygenomes_root, file_id, origin):
-        raise RequestError(404, "not_found", "That file is no longer in the library.")
-    return {"version": _current_version(http)}
+    with http.server.library_registry.lock:
+        _check_version_locked(http, data.get("version"))
+        if not set_mygenomes_file_origin(mygenomes_root, file_id, origin):
+            raise RequestError(
+                404, "not_found", "That file is no longer in the library."
+            )
+        return {"version": _current_version_locked(http)}
 
 
 def move_file_person_route(http: Handler, file_id: str, data: object) -> dict[str, Any]:
     """Reassign a catalogued file to another existing or newly named person."""
     mygenomes_root = _require_mygenomes(http)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not data.keys() <= _MOVE_KEYS:
         raise RequestError(400, "usage", "Expected a library version and destination.")
-    _check_version(http, data.get("version"))
     person_id = data.get("person_id")
     name = data.get("name")
     target_pid = (
@@ -236,22 +305,27 @@ def move_file_person_route(http: Handler, file_id: str, data: object) -> dict[st
     )
     new_name = (
         name.strip()
-        if isinstance(name, str) and name.strip() and len(name) <= 120
+        if isinstance(name, str)
+        and name.strip()
+        and len(name) <= 120
+        and name.isprintable()
         else None
     )
     if (target_pid is None) == (new_name is None):
         raise RequestError(
             400, "usage", "Provide either an existing person_id or a new person name."
         )
-    moved = move_mygenomes_file_person(
-        mygenomes_root,
-        file_id,
-        target_person_id=target_pid,
-        new_name=new_name,
-    )
-    if moved is None:
-        raise RequestError(
-            404, "not_found", "That file or destination person was not found."
+    with http.server.library_registry.lock:
+        _check_version_locked(http, data.get("version"))
+        moved = move_mygenomes_file_person(
+            mygenomes_root,
+            file_id,
+            target_person_id=target_pid,
+            new_name=new_name,
         )
-    new_person_id, _ = moved
-    return {"version": _current_version(http), "person_id": new_person_id}
+        if moved is None:
+            raise RequestError(
+                404, "not_found", "That file or destination person was not found."
+            )
+        new_person_id, _ = moved
+        return {"version": _current_version_locked(http), "person_id": new_person_id}

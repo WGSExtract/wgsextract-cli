@@ -649,21 +649,26 @@ class LibraryRegistry:
                 elif file_id in registry.visibility:
                     del registry.visibility[file_id]
             else:
-                if self.mygenomes_root is not None:
-                    set_visibility_in_mygenomes(
+                persisted = (
+                    self.mygenomes_root is not None
+                    and set_visibility_in_mygenomes(
                         self.mygenomes_root, scanned.locations[file_id], listed=False
                     )
+                )
+                if persisted:
                     if scanned.catalog is not None:
                         scanned.catalog.hidden.add(file_id)
-                if (
-                    file_id not in registry.visibility
-                    and len(registry.visibility) >= MAX_RECORDS
-                ):
-                    raise _limit()
-                registry.visibility[file_id] = {
-                    "location": str(scanned.locations[file_id]),
-                    "hidden": True,
-                }
+                    registry.visibility.pop(file_id, None)
+                else:
+                    if (
+                        file_id not in registry.visibility
+                        and len(registry.visibility) >= MAX_RECORDS
+                    ):
+                        raise _limit()
+                    registry.visibility[file_id] = {
+                        "location": str(scanned.locations[file_id]),
+                        "hidden": True,
+                    }
             self._write(registry)
             return {"version": self._combine(scanned, registry)["version"]}
 

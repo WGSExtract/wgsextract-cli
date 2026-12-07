@@ -9,7 +9,6 @@ carry over immediately when switching between views.
 from __future__ import annotations
 
 import os
-import shutil
 import stat
 import sys
 import threading
@@ -25,6 +24,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
     create_entry,
     path_key,
 )
+from wgsextract_cli.core.mygenomes.files import microarray_vendor
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.library import entry_files
 from wgsextract_cli.core.mygenomes.plan import (
@@ -34,7 +34,7 @@ from wgsextract_cli.core.mygenomes.plan import (
     remove_files,
 )
 from wgsextract_cli.core.sample_state import WorkspaceState
-from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
+from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
 from .library import (
     _add_facts,
@@ -195,12 +195,19 @@ def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSna
             if resolved is None:
                 continue
             canon_path, info = resolved
-            kind = _kind(canon_path)
-            if kind is None and catalog_entry.role == "microarray":
-                kind = "RAW"
-            if kind is None or (
-                kind == "RAW" and _header_only(canon_path, info.st_size)
-            ):
+            try:
+                kind = _kind(canon_path)
+                if (
+                    kind is None
+                    and catalog_entry.role == "microarray"
+                    and microarray_vendor(canon_path) is not None
+                ):
+                    kind = "RAW"
+                if kind is None or (
+                    kind == "RAW" and _header_only(canon_path, info.st_size)
+                ):
+                    continue
+            except OSError:
                 continue
             resolved_files.append((catalog_entry, canon_path, info, kind))
         external_parents = {
@@ -271,19 +278,35 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
             if resolved is None:
                 continue
             canon_path, _ = resolved
-            kind = _kind(canon_path)
-            if kind is None and catalog_entry.role == "microarray":
-                kind = "RAW"
+            try:
+                kind = _kind(canon_path)
+                if (
+                    kind is None
+                    and catalog_entry.role == "microarray"
+                    and microarray_vendor(canon_path) is not None
+                ):
+                    kind = "RAW"
+            except OSError:
+                continue
             if kind is None:
                 continue
-            allowed.add(os.path.realpath(str(canon_path)))
+            allowed.add(str(canon_path))
             for suffix in _INDEX_SUFFIXES.get(kind, ()):
                 for candidate in (
                     Path(f"{canon_path}{suffix}"),
                     canon_path.with_suffix(suffix),
                 ):
-                    if candidate != canon_path:
-                        allowed.add(os.path.realpath(str(candidate)))
+                    if candidate == canon_path:
+                        continue
+                    try:
+                        cinfo = candidate.lstat()
+                    except FileNotFoundError:
+                        allowed.add(str(candidate))
+                        continue
+                    except OSError:
+                        continue
+                    if not _linked(cinfo) and stat.S_ISREG(cinfo.st_mode):
+                        allowed.add(str(candidate))
     frozen = frozenset(allowed)
     with _ALLOWED_CACHE_LOCK:
         _ALLOWED_CACHE[canon_root] = (stamp, frozen)
@@ -375,10 +398,22 @@ def edit_person_in_mygenomes(
         return False
     target, _ = found
     if changes.get("removed"):
-        inside = [v for v in entry_files(target, include_hidden=True) if v.in_folder]
-        has_workspace = (target.folder / WORKSPACE_FILE).is_file()
-        if not inside and not has_workspace:
-            shutil.rmtree(target.folder)
+        try:
+            children = list(target.folder.iterdir())
+        except OSError:
+            children = []
+        only_config = all(
+            child.name == target.config_path.name
+            and not child.is_symlink()
+            and child.is_file()
+            for child in children
+        )
+        if only_config:
+            target.config_path.unlink(missing_ok=True)
+            try:
+                target.folder.rmdir()
+            except OSError:
+                pass
         else:
             target.removed = True
             target.files = [
@@ -500,6 +535,7 @@ def migrate_registry_to_mygenomes(mygenomes_root: Path, registry: Registry) -> b
         note = edit.get("note", "")
         relationship = edit.get("relationship", "")
         target_person_id: str | None = person_id
+        migrated_any = False
         for file_id, item in items:
             try:
                 target_person_id, _ = register_in_mygenomes(
@@ -513,8 +549,9 @@ def migrate_registry_to_mygenomes(mygenomes_root: Path, registry: Registry) -> b
             except Exception:
                 continue
             registry.assignments.pop(file_id, None)
+            migrated_any = True
             modified = True
-        if person_id in registry.people:
+        if migrated_any and person_id in registry.people:
             del registry.people[person_id]
             modified = True
     return modified
@@ -538,8 +575,7 @@ def overlay_mygenomes(
             if not path.is_relative_to(folder):
                 continue
             if entry.is_excluded(path):
-                if file_id not in registry.visibility:
-                    del files[file_id]
+                catalog.hidden.add(file_id)
                 continue
             file_item, _ = files[file_id]
             files[file_id] = (file_item, person_id)
@@ -749,8 +785,8 @@ def move_mygenomes_file_person(
         hidden=False,
         stats=dict(item.stats),
     )
-    remove_files(source, [item.path])
-    source.save()
     add_files(dest, [moved])
     dest.save()
+    remove_files(source, [item.path])
+    source.save()
     return dest_person_id, dest.name

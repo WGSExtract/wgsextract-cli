@@ -128,7 +128,10 @@ def _keep_result(job: Job) -> bool:
 
 class JobHistory:
     def __init__(
-        self, directory: Path, allowed: Iterable[str], policy: JobHistoryPolicy
+        self,
+        directory: Path,
+        allowed: Iterable[str] | Callable[[], Iterable[str] | None],
+        policy: JobHistoryPolicy,
     ) -> None:
         self.directory = directory
         self.policy = policy
@@ -136,7 +139,23 @@ class JobHistory:
         self._lock = threading.Lock()
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
-        self._resolve = lineage_path_resolver(allowed)
+        if callable(allowed):
+            cache: (
+                tuple[tuple[str, ...] | None, Callable[[str, str | None], str | None]]
+                | None
+            ) = None
+
+            def resolve(value: str, root: str | None = None) -> str | None:
+                nonlocal cache
+                raw = allowed()
+                current = None if raw is None else tuple(raw)
+                if cache is None or cache[0] != current:
+                    cache = (current, lineage_path_resolver(current or ()))
+                return cache[1](value, root)
+
+            self._resolve: Callable[[str, str | None], str | None] = resolve
+        else:
+            self._resolve = lineage_path_resolver(allowed)
         self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()

@@ -8,7 +8,7 @@
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { initials, type GenomeFile, type Person } from "../../library.ts";
-  import { setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
@@ -85,11 +85,17 @@
       )
   );
   let hideGenerated = $state(false);
+  let originBusy = $state(false);
   let originError = $state("");
   const generatedCount = $derived(files.filter(isGeneratedFile).length);
   const visibleFiles = $derived(hideGenerated ? files.filter((file) => !isGeneratedFile(file)) : files);
+  $effect(() => {
+    void person.id;
+    originError = "";
+  });
   async function handleToggleOrigin(file: GenomeFile) {
-    if (!libraryEdit?.version) return;
+    if (!libraryEdit?.version || originBusy) return;
+    originBusy = true;
     originError = "";
     try {
       await setFileOrigin(
@@ -99,8 +105,15 @@
         AbortSignal.timeout(10_000)
       );
       libraryEdit.changed(message("next.files.originUpdated"));
-    } catch {
-      originError = text.libraryEditFailed;
+    } catch (reason) {
+      if (reason instanceof LibraryError && reason.code === "library_changed") {
+        originError = text.libraryChanged;
+        libraryEdit.changed(text.libraryChanged);
+      } else {
+        originError = text.libraryEditFailed;
+      }
+    } finally {
+      originBusy = false;
     }
   }
   const savedSources = $derived(

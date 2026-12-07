@@ -90,18 +90,16 @@
     try {
       const result = await scanFolder(target, layout, originMode, signal);
       if (signal.aborted) return;
-      for (const item of [...result.entries, ...result.singlets]) {
-        item.merge_into_person_id = item.existing_person_id ?? initialPerson ?? "";
+      const all = [...result.entries, ...result.singlets];
+      for (const item of all) {
+        item.merge_into_person_id = item.existing_person_id ?? (all.length === 1 ? (initialPerson ?? "") : "");
       }
       plan = result;
       currentVersion = version;
-    } catch (reason) {
+    } catch {
       if (signal.aborted) return;
       plan = undefined;
-      error =
-        reason instanceof LibraryError && reason.status === 404
-          ? message("next.scan.failed")
-          : message("next.scan.failed");
+      error = message("next.scan.failed");
     } finally {
       scanning = false;
     }
