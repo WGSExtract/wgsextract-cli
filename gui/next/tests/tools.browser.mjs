@@ -172,18 +172,18 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
     [
       "compare-raw",
       "microarray/compare",
-      "Compare DNA-test files",
-      "Second DNA-test file",
+      "Compare microarray files",
+      "Second microarray file",
       { input: path, input2: path },
     ],
     [
       "liftover-raw",
       "microarray/liftover",
-      "Change DNA-test reference build",
+      "Change microarray reference build",
       "Target build",
       { input: path, target: { type: "string" } },
     ],
-    ["merge-raw", "microarray/merge", "Merge DNA-test files", "DNA-test files to merge", { inputs: paths }],
+    ["merge-raw", "microarray/merge", "Merge microarray files", "Microarray files to merge", { inputs: paths }],
     ["unindex-vcf", "vcf/unindex", "Remove variant index", "This deletes the index file.", { vcf_input: path }],
     ["gvcf-to-vcf", "vcf/gvcf-to-vcf", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
     [
@@ -366,7 +366,7 @@ test(
     await page.getByText("1 file selected", { exact: true }).waitFor();
     assert.ok(await checkbox("Child").isChecked());
     assert.ok(await checkbox("Kit owner").isDisabled());
-    await page.getByText(/Only DNA-test files/).waitFor();
+    await page.getByText(/Only microarray files/).waitFor();
     await page.getByRole("button", { name: "Check inputs" }).click();
     await page
       .getByRole("alert")
@@ -845,7 +845,7 @@ test(
       ["Realign", "reference-genome"],
       ["Variant calling", "vcf"],
       ["Detailed Coverage", "coverage"],
-      ["DNA-test files", "microarray"],
+      ["Microarray files", "microarray"],
       ["Diploid consensus FASTA (.dfna)", "dfasta"],
       ["Y chromosome", "y-chromosome"],
       ["Mitochondrial DNA", "mtdna"],
