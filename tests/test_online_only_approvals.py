@@ -35,6 +35,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
@@ -529,3 +530,58 @@ def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
     assert "sample.bam, hg38.fa" in str(refused.value)
     assert local not in submission.online_only
     assert attempts == []
+
+
+def test_2351_alignment_discloses_and_refuses_an_online_only_dense_suffix_array(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """wgse-bwa's capability probe checksums the FASTA's dense suffix-array
+    file (.wgse-sa16), so an online-only one is disclosed with an explicit
+    ref and refused, undisclosed, before the probe."""
+    fasta = _fasta(tmp_path, "hg38.fa", _HG38_CHR1)
+    dense = Path(f"{fasta}.wgse-sa16")
+    dense.write_bytes(b"")
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
+    _offline(monkeypatch, dense)
+    params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        submission = manager.prepare_submission(
+            find("reads/align"), params, PathGuard([tmp_path])
+        )
+    finally:
+        manager.shutdown()
+
+    assert submission.online_only == (dense,)
+    with (
+        execution_context.bound(server_job=True),
+        pytest.raises(UsageError, match=r"hg38\.fa\.wgse-sa16 is online-only"),
+    ):
+        refuse_unapproved_online_only_reference(fasta)
+
+
+def test_2351_alignment_ignores_an_online_only_partial_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A leftover online-only partial download beside a local FASTA isn't read
+    by any tool, so it is neither disclosed nor refused."""
+    fasta = _fasta(tmp_path, "hg38.fa", _HG38_CHR1)
+    partials = [Path(f"{fasta}{suffix}") for suffix in (".partial", ".partial.source")]
+    for partial in partials:
+        partial.write_bytes(b"")
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
+    _offline(monkeypatch, *partials)
+    params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        submission = manager.prepare_submission(
+            find("reads/align"), params, PathGuard([tmp_path])
+        )
+    finally:
+        manager.shutdown()
+
+    assert submission.online_only == ()
+    with execution_context.bound(server_job=True):
+        refuse_unapproved_online_only_reference(fasta)

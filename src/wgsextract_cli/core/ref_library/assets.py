@@ -62,9 +62,11 @@ def fasta_prefix(fasta: PathInput) -> str:
     return FASTA_SUFFIX_RE.sub("", fspath(fasta))
 
 
+# A genome's download state beside its FASTA, which no tool reads.
+DOWNLOAD_STATE_SIDECARS = (".partial", ".partial.source", ".partial.segments")
 # Files made from a genome's FASTA beside it: download state, indexes, aligner indexes.
 GENOME_SIDECARS = (
-    ".partial", ".partial.source", ".partial.segments",
+    *DOWNLOAD_STATE_SIDECARS,
     ".fai", ".gzi", ".dict", ".alt",
     ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
     ".0123", ".bwt.2bit.64", ".bwa-mem2.pending", ".bwa-mem2.complete",
@@ -361,11 +363,20 @@ def read_fai_lengths(
 
 def reference_files(fasta: PathInput) -> tuple[Path, ...]:
     """``fasta`` and the files made from it beside it that tools read: its
-    indexes, sequence dictionary and aligner indexes."""
+    indexes, sequence dictionary, aligner indexes and wgse-bwa's dense
+    suffix-array files (whose capability probe checksums them), by the names
+    wgse-bwa reads for a BWA index, without listing the folder."""
+    from wgsextract_cli.core.dense_suffix_array import INTERVALS, side_file
+
     return (
         Path(fasta),
         Path(reference_dict_path(fasta)),
-        *(Path(f"{fasta}{suffix}") for suffix in GENOME_SIDECARS),
+        *(
+            Path(f"{fasta}{suffix}")
+            for suffix in GENOME_SIDECARS
+            if suffix not in DOWNLOAD_STATE_SIDECARS
+        ),
+        *(side_file(fspath(fasta), interval) for interval in INTERVALS),
     )
 
 
