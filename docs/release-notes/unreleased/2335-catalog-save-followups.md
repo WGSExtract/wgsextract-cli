@@ -1,0 +1,15 @@
+## Fixes
+
+- `mygenomes set` and `mygenomes add`, which save one person's
+  `genome-config.toml` twice, now refuse the second save when the app saved
+  it in between, instead of overwriting the app's change. `examples
+  download` run again keeps the person and file records My Genomes saved in
+  the example's `genome-config.toml` and any input chosen by hand, and
+  saves it with the same lock and change check as other catalog saves. A
+  save lock held by a container that shares this computer's name, but not
+  its process IDs, is no longer taken from it
+  ([#2335, catalog save follow-ups](https://github.com/WGSExtract/wgsextract-cli/issues/2335)).
+- When a lab/generated change across several people fails partway, the
+  error now lists as applied a shared file whose origin one saved catalog
+  already changed, instead of saying it wasn't applied
+  ([#2333, partial origin-edit reporting](https://github.com/WGSExtract/wgsextract-cli/issues/2333)).
