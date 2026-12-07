@@ -1,0 +1,31 @@
+## Security
+
+- Signing a device out, **Sign out all devices**, and signing out on the
+  device itself now report success only once the sign-out is saved, so
+  restarting the app can't sign that device back in after a failed save
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- If turning on remote access or changing its password fails and the previous
+  settings can't be restored, remote access is turned off instead of staying
+  on with the remote listener stopped
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- The remote listener now updates at launch, after loading a bundle, and after
+  moving the workspace in turn with **Settings → Remote access** changes, so
+  it can't reopen just after you turn remote access off
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- Signed-in remote devices can no longer pass extra query parameters through
+  the person photo route
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+
+## Fixed
+
+- The remote sign-in page now uses the browser's language
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- **Settings → Remote access** refreshes the signed-in device list every 10
+  seconds, so a device that signs in while Settings is open can be signed out
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- The remote access password fields accept at most 256 characters, and a
+  password the app refuses shows the length limit instead of a generic error
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- The privacy guide explains why the desktop address must never sit behind a
+  reverse proxy, and how to put HTTPS in front of the remote listener
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).

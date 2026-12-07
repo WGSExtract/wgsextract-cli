@@ -3830,8 +3830,9 @@
 "next.settings.remoteAccess.noUrls" = "Für diesen Computer wurde noch keine Netzwerkadresse gefunden. Stellen Sie eine Verbindung zu einem Netzwerk oder Tailscale her und öffnen Sie die Einstellungen erneut."  # i18n-source-hash:f31aad27
 "next.settings.remoteAccess.password" = "Passwort"  # i18n-source-hash:8be3c943
 "next.settings.remoteAccess.passwordChangedNotice" = "Passwort aktualisiert und alle angemeldeten Geräte wurden abgemeldet."  # i18n-source-hash:002d0af2
-"next.settings.remoteAccess.passwordHint" = "Mindestens %{min} Zeichen verwenden. Wird als gesalzener Hash in config.toml gespeichert."  # i18n-source-hash:fb57a13e
+"next.settings.remoteAccess.passwordHint" = "Verwenden Sie %{min} bis %{max} Zeichen. Wird als gesalzener Hash in config.toml gespeichert."  # i18n-source-hash:300bc607
 "next.settings.remoteAccess.passwordMismatch" = "Die beiden Passwörter stimmen nicht überein."  # i18n-source-hash:d9ae819c
+"next.settings.remoteAccess.passwordTooLong" = "Geben Sie ein Passwort mit höchstens %{max} Zeichen ein."  # i18n-source-hash:62130d88
 "next.settings.remoteAccess.passwordTooShort" = "Geben Sie ein Passwort mit mindestens %{min} Zeichen ein."  # i18n-source-hash:0f117d66
 "next.settings.remoteAccess.saveError" = "Fernzugriffseinstellungen konnten nicht aktualisiert werden. Versuchen Sie es erneut."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Passwort speichern"  # i18n-source-hash:7da2cef1

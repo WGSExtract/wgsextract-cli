@@ -64,6 +64,34 @@ async function routeRemoteReadApis(page, { session, isSignedIn, libraryFileId })
   });
 }
 
+async function routeDesktopSettingsPage(page) {
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-desktop-host-token";
+  });
+  await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+  await page.route("**/api/locales", (route) => route.fulfill({ json: { locales: [] } }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        path: "/tmp/config.toml",
+        target: "/tmp/config.toml",
+        displayPath: "~/wgs-extract/config.toml",
+        values: { keep_awake: true },
+        workspace: "/tmp/wgs-extract",
+        bundleWorkspace: "/tmp/bundle",
+        allowedRoots: [],
+        hostName: "studio-mac",
+        remote: false,
+        ui: "next",
+        network: { consent: "deferred", mode: "off", detectedCost: "unconstrained", allowUpdateChecks: false },
+      },
+    })
+  );
+  await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+  await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+  await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+}
+
 test(
   "#2260: remote client signs in on a phone viewport, browses Library read-only, and signs out",
   { timeout: 60_000 },
@@ -308,9 +336,6 @@ test(
     const url = await startPreview(t);
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
-    await page.addInitScript(() => {
-      globalThis.__GFC_API_TOKEN__ = "test-desktop-host-token";
-    });
 
     let enabled = false;
     let sessions = [];
@@ -319,25 +344,7 @@ test(
     const configCalls = [];
     const revokeCalls = [];
 
-    await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
-    await page.route("**/api/locales", (route) => route.fulfill({ json: { locales: [] } }));
-    await page.route("**/api/next/settings", (route) =>
-      route.fulfill({
-        json: {
-          path: "/tmp/config.toml",
-          target: "/tmp/config.toml",
-          displayPath: "~/wgs-extract/config.toml",
-          values: { keep_awake: true },
-          workspace: "/tmp/wgs-extract",
-          bundleWorkspace: "/tmp/bundle",
-          allowedRoots: [],
-          hostName: "studio-mac",
-          remote: false,
-          ui: "next",
-          network: { consent: "deferred", mode: "off", detectedCost: "unconstrained", allowUpdateChecks: false },
-        },
-      })
-    );
+    await routeDesktopSettingsPage(page);
     await page.route("**/api/remote-access/status", (route) =>
       route.fulfill({
         json: {
@@ -398,9 +405,6 @@ test(
       sessions = body.all ? [] : sessions.filter((s) => s.id !== body.id);
       return route.fulfill({ json: { sessions } });
     });
-    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
-    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
-    await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
 
     await page.goto(`${url}/next/settings`);
     const section = page.getByRole("region", { name: "Remote access" });
@@ -533,5 +537,138 @@ test(
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
     assert.equal(new URL(page.url()).origin, url);
     assert.equal(new URL(page.url()).pathname, "/next/");
+  }
+);
+
+test("#2273: the remote sign-in page uses the browser's language before sign-in", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light", locale: "de-DE" });
+  await routeRemoteDocuments(page, url);
+  await page.route("**/api/remote-access/status", (route) =>
+    route.fulfill({ json: { enabled: true, authenticated: false, remote: true, hostName: "studio-mac" } })
+  );
+  await page.route("**/api/remote-access/login", (route) =>
+    route.fulfill({ status: 401, json: { error: "Incorrect password.", code: "invalid_password" } })
+  );
+
+  await page.goto(`${url}/next/`);
+  await page.getByRole("heading", { name: "Bei WGS Extract anmelden" }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.lang), "de");
+  await page.getByLabel("Passwort").fill("wrong-password");
+  await page.getByRole("button", { name: "Anmelden", exact: true }).click();
+  await page.getByRole("alert").getByText("Falsches Passwort. Versuchen Sie es erneut.").waitFor();
+});
+
+test(
+  "#2273: desktop Settings refreshes signed-in devices while remote access is on and explains password and listener problems",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await page.clock.install();
+    await routeDesktopSettingsPage(page);
+
+    let enabled = false;
+    let remoteListening = false;
+    let sessions = [];
+    const configCalls = [];
+    const statusJson = () => ({
+      enabled,
+      hasPassword: enabled,
+      sessions,
+      remoteListening,
+      ...(remoteListening ? { remotePort: 8788 } : {}),
+      remoteUrls: remoteListening ? [{ url: "http://192.168.1.42:8788/", kind: "lan" }] : [],
+    });
+    await page.route("**/api/remote-access/status", (route) =>
+      route.fulfill({ json: { ...statusJson(), remote: false, hostName: "studio-mac" } })
+    );
+    await page.route("**/api/remote-access/config", (route) => {
+      const body = route.request().postDataJSON();
+      configCalls.push(body);
+      if (body.password === "server-rejects-length") {
+        return route.fulfill({
+          status: 400,
+          json: { error: "Password must be at most 256 characters.", code: "password_too_long" },
+        });
+      }
+      if (body.password === "double-failure-pw") {
+        // The rollback could not be written: config.toml still says on, but the listener is stopped.
+        enabled = true;
+        remoteListening = false;
+        return route.fulfill({
+          status: 500,
+          json: { error: "Could not turn remote access off.", code: "remote_access_rollback_failed" },
+        });
+      }
+      enabled = true;
+      remoteListening = true;
+      sessions = [];
+      return route.fulfill({ json: statusJson() });
+    });
+
+    await page.goto(`${url}/next/settings`);
+    const section = page.getByRole("region", { name: "Remote access" });
+    const toggle = section.getByLabel(/Allow signing in from other devices/);
+    await toggle.waitFor();
+    await toggle.check();
+    await section.getByText("Use 8 to 256 characters.", { exact: false }).waitFor();
+    const passwordInput = section.getByLabel("Password", { exact: true });
+    const confirmInput = section.getByLabel("Confirm password", { exact: true });
+    assert.equal(await passwordInput.getAttribute("maxlength"), "256");
+    assert.equal(await confirmInput.getAttribute("maxlength"), "256");
+
+    // An over-long password set without typing is refused in the form with the limit, before any request.
+    for (const input of [passwordInput, confirmInput]) {
+      await input.evaluate((element) => {
+        element.value = "x".repeat(300);
+        element.dispatchEvent(new globalThis.Event("input", { bubbles: true }));
+      });
+    }
+    await section.getByRole("button", { name: "Enable remote access" }).click();
+    await section.getByRole("alert").getByText("Enter a password of at most 256 characters.").waitFor();
+    assert.equal(configCalls.length, 0);
+
+    // The server's length error keeps its guidance instead of the generic retry message.
+    await passwordInput.fill("server-rejects-length");
+    await confirmInput.fill("server-rejects-length");
+    await section.getByRole("button", { name: "Enable remote access" }).click();
+    await section.getByRole("alert").getByText("Enter a password of at most 256 characters.").waitFor();
+    assert.equal(configCalls.length, 1);
+
+    // Enabling shows no devices; a phone that signs in afterwards appears without reopening Settings.
+    await passwordInput.fill("first-password-1");
+    await confirmInput.fill("first-password-1");
+    await section.getByRole("button", { name: "Enable remote access" }).click();
+    await section.getByText("No other devices are signed in.").waitFor();
+    sessions = [
+      {
+        id: "e".repeat(32),
+        device: "iPhone · Safari",
+        createdAt: "2026-12-06T12:00:00.000Z",
+        lastSeenAt: "2026-12-06T12:10:00.000Z",
+        expiresAt: "2027-01-05T12:00:00.000Z",
+      },
+    ];
+    await page.clock.fastForward(10_000);
+    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).waitFor();
+
+    // A double failure leaves config.toml on with the listener stopped: Settings shows that state after the error.
+    await section.getByRole("button", { name: "Change password" }).click();
+    await section.getByLabel("New password", { exact: true }).fill("double-failure-pw");
+    await confirmInput.fill("double-failure-pw");
+    await section.getByRole("button", { name: "Save password" }).click();
+    await section
+      .getByRole("alert")
+      .getByText(/Could not update remote access settings/)
+      .waitFor();
+    await section
+      .getByRole("alert")
+      .getByText(/Could not start the remote access listener/)
+      .waitFor();
+    assert.equal(await toggle.isChecked(), true);
+    assert.equal(await section.getByText("http://192.168.1.42:8788/").count(), 0);
   }
 );

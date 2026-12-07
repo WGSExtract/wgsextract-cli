@@ -19,7 +19,7 @@ export const remoteAccessText = {
   get confirmPassword() {
     return message("next.settings.remoteAccess.confirmPassword");
   },
-  passwordHint: (min: number) => message("next.settings.remoteAccess.passwordHint", { min }),
+  passwordHint: (min: number, max: number) => message("next.settings.remoteAccess.passwordHint", { min, max }),
   get enableAction() {
     return message("next.settings.remoteAccess.enableAction");
   },
@@ -30,6 +30,7 @@ export const remoteAccessText = {
     return message("next.settings.remoteAccess.savePassword");
   },
   passwordTooShort: (min: number) => message("next.settings.remoteAccess.passwordTooShort", { min }),
+  passwordTooLong: (max: number) => message("next.settings.remoteAccess.passwordTooLong", { max }),
   get passwordMismatch() {
     return message("next.settings.remoteAccess.passwordMismatch");
   },

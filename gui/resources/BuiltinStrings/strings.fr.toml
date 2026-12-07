@@ -3830,8 +3830,9 @@
 "next.settings.remoteAccess.noUrls" = "Aucune adresse réseau n’a encore été trouvée pour cet ordinateur. Connectez-vous à un réseau ou à Tailscale, puis rouvrez les paramètres."  # i18n-source-hash:f31aad27
 "next.settings.remoteAccess.password" = "Mot de passe"  # i18n-source-hash:8be3c943
 "next.settings.remoteAccess.passwordChangedNotice" = "Mot de passe mis à jour et tous les appareils connectés ont été déconnectés."  # i18n-source-hash:002d0af2
-"next.settings.remoteAccess.passwordHint" = "Utilisez au moins %{min} caractères. Enregistré sous forme de hachage salé dans config.toml."  # i18n-source-hash:fb57a13e
+"next.settings.remoteAccess.passwordHint" = "Utilisez entre %{min} et %{max} caractères. Enregistré sous forme de hachage salé dans config.toml."  # i18n-source-hash:300bc607
 "next.settings.remoteAccess.passwordMismatch" = "Les deux mots de passe ne correspondent pas."  # i18n-source-hash:d9ae819c
+"next.settings.remoteAccess.passwordTooLong" = "Saisissez un mot de passe d’au plus %{max} caractères."  # i18n-source-hash:62130d88
 "next.settings.remoteAccess.passwordTooShort" = "Saisissez un mot de passe d’au moins %{min} caractères."  # i18n-source-hash:0f117d66
 "next.settings.remoteAccess.saveError" = "Impossible de mettre à jour les paramètres d’accès à distance. Réessayez."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Enregistrer le mot de passe"  # i18n-source-hash:7da2cef1

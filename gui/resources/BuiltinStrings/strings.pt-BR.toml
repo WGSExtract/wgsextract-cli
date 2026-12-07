@@ -3830,8 +3830,9 @@
 "next.settings.remoteAccess.noUrls" = "Nenhum endereço de rede foi encontrado para este computador ainda. Conecte-se a uma rede ou ao Tailscale e abra as Configurações novamente."  # i18n-source-hash:f31aad27
 "next.settings.remoteAccess.password" = "Senha"  # i18n-source-hash:8be3c943
 "next.settings.remoteAccess.passwordChangedNotice" = "Senha atualizada e todos os dispositivos conectados foram desconectados."  # i18n-source-hash:002d0af2
-"next.settings.remoteAccess.passwordHint" = "Use pelo menos %{min} caracteres. Armazenada como hash com sal em config.toml."  # i18n-source-hash:fb57a13e
+"next.settings.remoteAccess.passwordHint" = "Use de %{min} a %{max} caracteres. Armazenada como hash com sal em config.toml."  # i18n-source-hash:300bc607
 "next.settings.remoteAccess.passwordMismatch" = "As duas senhas não coincidem."  # i18n-source-hash:d9ae819c
+"next.settings.remoteAccess.passwordTooLong" = "Digite uma senha com no máximo %{max} caracteres."  # i18n-source-hash:62130d88
 "next.settings.remoteAccess.passwordTooShort" = "Digite uma senha com pelo menos %{min} caracteres."  # i18n-source-hash:0f117d66
 "next.settings.remoteAccess.saveError" = "Não foi possível atualizar as configurações de acesso remoto. Tente novamente."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Salvar senha"  # i18n-source-hash:7da2cef1

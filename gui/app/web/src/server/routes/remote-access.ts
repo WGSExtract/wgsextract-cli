@@ -155,20 +155,45 @@ export async function serveRemoteAccessStatus(
     });
 }
 
+type RemoteAccessTransition = <T>(work: () => Promise<T>) => Promise<T>;
+const remoteAccessTransitions = new WeakMap<RequestHandlerContext, RemoteAccessTransition>();
+
+/**
+ * One async mutex per server context serializes enable, password-change, disable, session revocation,
+ * post-verification session creation, and the startup, bundle-load and workspace-move listener sync,
+ * so overlapping transitions never reorder config writes, listener state, or session pruning.
+ */
+function remoteAccessTransitionFor(context: RequestHandlerContext): RemoteAccessTransition {
+    let transition = remoteAccessTransitions.get(context);
+    if (!transition) {
+        let transitionQueue: Promise<unknown> = Promise.resolve();
+        transition = <T>(work: () => Promise<T>): Promise<T> => {
+            const next = transitionQueue.then(work, work);
+            transitionQueue = next.catch(() => undefined);
+            return next;
+        };
+        remoteAccessTransitions.set(context, transition);
+    }
+    return transition;
+}
+
+/**
+ * Starts or stops the remote listener to match config.toml. The config read and the listener change
+ * run inside the transition mutex, so a stale read can't undo a concurrent enable or disable.
+ */
+export function syncRemoteListenerFromConfig(context: RequestHandlerContext): Promise<RemoteListenerStatus> {
+    return remoteAccessTransitionFor(context)(async () => {
+        const config = await loadRemoteAccessState(context);
+        return syncListener(context, config.enabled && Boolean(config.passwordHash), config);
+    });
+}
+
 export function remoteAccessPostRoutes(
     context: RequestHandlerContext,
     store: RemoteAccessStore,
     getAuth: (request: IncomingMessage) => RemoteAccessAuthInfo | undefined,
 ): PostRoutes {
-    // One async mutex serializes enable, password-change, disable, session revocation,
-    // and post-verification session creation so overlapping transitions never reorder
-    // writes, listener state, or session pruning.
-    let transitionQueue: Promise<unknown> = Promise.resolve();
-    function withRemoteAccessTransition<T>(work: () => Promise<T>): Promise<T> {
-        const next = transitionQueue.then(work, work);
-        transitionQueue = next.catch(() => undefined);
-        return next;
-    }
+    const withRemoteAccessTransition = remoteAccessTransitionFor(context);
 
     const hashPassword = (password: string) => (context.remoteAccessCrypto?.hashPassword ?? hashRemotePassword)(password);
     const verifyPassword = (password: string, storedHash: string) => (
@@ -233,6 +258,10 @@ export function remoteAccessPostRoutes(
             const auth = getAuth(request);
             if (auth?.remoteSession) {
                 await store.revokeSession(auth.remoteSession.id);
+            } else {
+                // A retry after a failed write no longer finds its session in memory; it succeeds only
+                // once that revocation is on disk, so a restart can't restore the session.
+                await store.flushPendingRevocations();
             }
             response.setHeader("set-cookie", buildSessionCookie("", { https: isHttpsRequest(request), clear: true }));
             json(response, { ok: true });
@@ -279,13 +308,27 @@ export function remoteAccessPostRoutes(
                     // Roll back config.toml and listener state so a failed bind or session revocation
                     // never leaves remote access partially enabled or listening.
                     const previousEnabled = Boolean(previous.enabled && previous.passwordHash);
-                    await writeRemoteAccessConfig(
+                    const restored = await writeRemoteAccessConfig(
                         filePath,
                         previousEnabled && previous.passwordHash
                             ? { enabled: true, passwordHash: previous.passwordHash }
                             : { enabled: false },
                         check,
-                    ).catch(() => undefined);
+                    ).then(() => true, () => false);
+                    if (!restored) {
+                        // Fail closed: if the rollback can't be written, turn remote access off so the next
+                        // launch doesn't listen with the password this attempt reported as failed.
+                        await syncListener(context, false, previous).catch(() => undefined);
+                        const disabled = await writeRemoteAccessConfig(filePath, { enabled: false })
+                            .then(() => true, () => false);
+                        throw new HttpError(
+                            500,
+                            disabled
+                                ? "Could not update remote access, so it was turned off."
+                                : "Could not update remote access or turn it off. Turn remote access off and try again.",
+                            disabled ? "remote_access_rolled_back_off" : "remote_access_rollback_failed",
+                        );
+                    }
                     await syncListener(context, previousEnabled, previous).catch(() => undefined);
                     throw error;
                 }

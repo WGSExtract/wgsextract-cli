@@ -225,9 +225,12 @@ export async function serveNextFiles(
                 return;
             }
             if (photoPersonId) {
+                // Forward only the cache-busting version, never other query parameters the CLI may accept later.
+                const version = url.searchParams.get("v");
+                const query = version === null ? "" : `?v=${encodeURIComponent(version)}`;
                 const photo = await openPersonPhoto(
                     request, request.method ?? "GET",
-                    `/v1/library/people/${photoPersonId}/photo${url.search}`,
+                    `/v1/library/people/${photoPersonId}/photo${query}`,
                     address, controller.signal, signal,
                 );
                 return { kind: "photo" as const, photo };
