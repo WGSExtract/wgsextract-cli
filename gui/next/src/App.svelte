@@ -17,7 +17,7 @@
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import { resultRevision } from "./guided/saved-results.svelte.ts";
   import References from "./references/References.svelte";
-  import { appDocumentTitle, referenceRevisionFromJobs, referenceSection } from "./references/routes.ts";
+  import { referenceRevisionFromJobs } from "./references/routes.ts";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
@@ -28,14 +28,30 @@
   import PersonPage from "./routes/library/PersonPage.svelte";
   import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
   import Shell from "./components/Shell.svelte";
+  import StateEmpty from "./components/StateEmpty.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
   import { activeWork } from "./jobs/rail.ts";
-  import { assignmentFiles, personHref } from "./routes/library/model.ts";
+  import { createStateSaver, readThemePreference, resolveAppRoute, writeThemePreference } from "./app-routing.ts";
+  import {
+    currentPath,
+    currentRoute,
+    installRouter,
+    navigate,
+    parseRoute,
+    readLinkNamesPreference,
+    replaceUrl,
+    routeFromLocation,
+    routeHref,
+    setUseNamesInLinks,
+    syncRouteEntities,
+    syncRouteJobs,
+    writeLinkNamesPreference,
+  } from "./router.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
   import { acceptsDna, dnaSourcePath, type DnaSubmission } from "./guided/dna-test.ts";
-  import { guidedRoute, localPath } from "./guided/operations.ts";
+  import { localPath } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
   import {
@@ -51,8 +67,8 @@
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
   import ViewerView from "./routes/access/ViewerView.svelte";
-  import { viewerReturnLabel, type OpenViewer, type ViewerEntry } from "./routes/access/viewer.ts";
-  import { learnHref, learnLocation } from "./routes/learn/routes.ts";
+  import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
+  import { learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
@@ -63,7 +79,7 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
-  import { desktop, desktopToken, saveDesktopState, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
@@ -72,16 +88,23 @@
   const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
-  let themeChosen = false,
-    themeWrite = Promise.resolve();
+  let themeChosen = false;
+  const initialLinkNames = readLinkNamesPreference();
+  setUseNamesInLinks(initialLinkNames);
+  let linkNames = $state(initialLinkNames);
+  let linkNamesChosen = false;
   let aboutOpen = $state(false);
   const showAbout = () => (aboutOpen = true);
   let systemDark = $state(systemTheme.matches);
-  let fragment = $state(location.hash.slice(1) || "library");
+  let fragment = $state(routeFromLocation(location.pathname, location.search));
   const dependency = $derived(installed ? toolSettingsRoutes.dependencyLocation(fragment) : undefined);
   const toolSettings = $derived(!!dependency || toolSettingsRoutes.isToolSettingsRoute(fragment));
   const route = $derived(dependency?.from ?? (toolSettings ? toolSettingsRoutes.toolSettingsRoute : fragment));
-  let learnTraversal = $state(false);
+  const parsed = $derived(parseRoute(route));
+  const initialNav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  let learnTraversal = $state(
+    initialNav?.type === "back_forward" && learnHistory(history.state).learnVisit?.path === currentPath()
+  );
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let unlisted: GenomeFile[] = $state([]);
@@ -117,41 +140,42 @@
   function prepareNewExport(job: Job, source?: string, person?: Person) {
     if (!source || !localPath(source) || !acceptsDna(source)) return;
     if (person && !person.files.some((file) => dnaSourcePath(file) === source && file.status === "ready")) return;
-    dnaSources.set(person ? `dna-test/${encodeURIComponent(person.id)}` : "dna-test", source);
+    dnaSources.set(person ? `dna-test/${person.id}` : "dna-test", source);
     const previous = dnaSubmissions.get(source);
     if (previous?.state === "submitted" && previous.id === job.id && !active(job)) dnaSubmissions.delete(source);
   }
   const scope = new AbortController();
-  const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const persistState = createStateSaver(demo, () => desktopSettings?.bundleGeneration, scope.signal);
   const orderedPeople = $derived(orderPeople(people));
-  const access = $derived(route === "viewer" || route === "phone" ? route : null);
-  const learn = $derived(learnLocation(route));
-  const learning = $derived(learn !== null);
-  const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
-  const refSection = $derived(referenceSection(route));
-  const references = $derived(refSection !== null);
-  const requestedReference = $derived(new URLSearchParams(route.split("?")[1]).get("genome"));
-  const tools = $derived(
-    route === "tools" || (route.startsWith("tools/") && !toolSettingsRoutes.isToolSettingsRoute(route))
-  );
-  const guided = $derived(guidedRoute(route));
-  const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
-  const settings = $derived(route === "setup" || /^settings(?:\/network)?$/.test(route));
-  const bareSetup = $derived(!viewerEntry && route === "setup");
+  const bareSetup = $derived(!viewerEntry && parsed.path === "setup");
   const serverFailed = $derived.by(() => installed && (loadState === "error" || loadState === "unavailable"));
   const canEdit = $derived.by(() => !remote && libraryEdits && loadState === "ready" && Boolean(version));
-  const adding = $derived(!remote && libraryEdits && (route === "add" || route.startsWith("add/")));
-  const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
-  const assignFile = $derived(unassigned.find((file) => route === `add/file/${encodeURIComponent(file.id)}`));
-  const initialFiles = $derived(assignmentFiles(unassigned, assignFile));
+  const adding = $derived(!remote && libraryEdits && parsed.isAdding);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
-  const convert = $derived(/^convert(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(route));
-  const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
-  const convertFile = $derived(convert?.[2]);
+  const jobsApi = createJobsApi(demo, desktopToken);
+  const jobs = provideJobsStore(createJobsStore(jobsApi));
+  const resolved = $derived(
+    resolveAppRoute({
+      route,
+      liveRoute: currentRoute(),
+      parsed,
+      people,
+      unassigned,
+      jobs: jobs.jobs.values(),
+      jobsUpdated: jobs.updated,
+      viewerEntry,
+      adding,
+      toolSettings,
+      dependencyFrom: dependency?.from,
+    })
+  );
+  const learning = $derived(resolved.learn !== null);
+  const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
   const conversions = new SvelteMap<string, ConvertSubmission>();
   const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
   const refreshedFor = new SvelteSet<string>();
+  const ancestryRuns = new SvelteMap<string, AncestryRun>();
 
   function refreshLibraryForJobs(ids: string[]) {
     if (scope.signal.aborted) return;
@@ -196,15 +220,6 @@
     );
   }
 
-  const ancestry = $derived(/^ancestry(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(route));
-  const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
-  const ancestryFile = $derived(ancestry?.[2]);
-  const ancestryRuns = new SvelteMap<string, AncestryRun>();
-  const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
-  const statesRoute = $derived(route === "states");
-  const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
-  const jobsApi = createJobsApi(demo, desktopToken);
-  const jobs = provideJobsStore(createJobsStore(jobsApi));
   setDesktopLocation({ installed, settings: () => desktopSettings, patchSettings: patchDesktop, jobs });
   const batch = createBatchRun(
     () => jobs.jobs,
@@ -266,24 +281,6 @@
 
   const historyRevision = $derived(resultRevision(jobs.snapshot));
   const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people, files, jobs.dismissed));
-  const pageWidth = $derived(
-    viewerEntry || access === "viewer"
-      ? "wide"
-      : settings || jobsRoute || adding || guided || convert || access === "phone"
-        ? "narrow"
-        : "standard"
-  );
-  const back = $derived.by(() => {
-    if (viewerEntry) return { label: viewerReturnLabel(viewerEntry, selection?.name), href: "" };
-    if (jobId) return { label: text.jobs, href: "#jobs" };
-    if (statesRoute) return { label: text.settings, href: "#settings" };
-    if (learn && learn.page !== "index") return { label: text.learn, href: learnHref() };
-    const parent = adding
-      ? people.find((person) => person.id === initialPerson)
-      : (guidedPerson ?? convertPerson ?? ancestryPerson);
-    if (parent) return { label: parent.name, href: personHref(parent.id) };
-    if (route.startsWith("person/") || adding) return { label: text.library, href: "#library" };
-  });
   const referenceRevision = $derived(referenceRevisionFromJobs(jobs.snapshot));
   const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
   const activeRealigns = $derived(
@@ -372,50 +369,34 @@
     );
   }
 
-  function readTheme(): Theme {
-    try {
-      const saved = localStorage.getItem("wgse-next-theme");
-      if (saved === "system" || saved === "light" || saved === "dark") return saved;
-    } catch {
-      /* The system setting works even with storage disabled. */
-    }
-    return "system";
-  }
-
   function saveTheme(next: Theme) {
     theme = next;
     themeChosen = true;
-    try {
-      localStorage.setItem("wgse-next-theme", next);
-    } catch {
-      /* In-memory only. */
-    }
+    writeThemePreference(next);
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
-    if (demo) return;
-    const bundleGeneration = desktopSettings?.bundleGeneration;
-    const save = () => saveDesktopState({ colorTheme: next }, bundleGeneration, scope.signal);
-    themeWrite = themeWrite.then(save).catch(() => {});
+    persistState({ colorTheme: next });
+  }
+
+  function saveLinkNames(next: boolean) {
+    linkNames = next;
+    linkNamesChosen = true;
+    setUseNamesInLinks(next);
+    writeLinkNamesPreference(next);
+    persistState({ useNamesInLinks: next });
   }
 
   $effect(() => {
+    syncRouteEntities(people, unassigned);
+    syncRouteJobs(jobs.snapshot);
+  });
+
+  $effect(() => {
+    if (loadState === "ready" && resolved.canonicalHref) replaceUrl(resolved.canonicalHref);
+  });
+
+  $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = appDocumentTitle({
-      route,
-      viewerOpen: Boolean(viewerEntry),
-      toolSettings,
-      settings,
-      refSection,
-      statesRoute,
-      jobsRoute,
-      tools,
-      guided: Boolean(guided),
-      ancestry: Boolean(ancestry),
-      learn: Boolean(learn),
-      access,
-      convert: Boolean(convert),
-      adding,
-      personName: selection?.name,
-    });
+    document.title = resolved.title;
   });
 
   $effect(() => {
@@ -430,8 +411,12 @@
       setSetupLabels(desktopSettings.setupLabels);
       jobs.restoreDismissals(desktopSettings.dismissedJobIDs, desktopSettings.bundleGeneration);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
-      if (initial && route === "library" && desktopSettings.network.consent === "pending") {
-        location.replace("#setup");
+      if (initial && !linkNamesChosen && typeof desktopSettings.useNamesInLinks === "boolean") {
+        linkNames = desktopSettings.useNamesInLinks;
+        setUseNamesInLinks(linkNames);
+      }
+      if (initial && parsed.isLibrary && desktopSettings.network.consent === "pending") {
+        navigate("setup", { replace: true });
       }
     } catch {
       if (!scope.signal.aborted) desktopError = true;
@@ -517,7 +502,7 @@
 
   function refreshLibrary() {
     dismissEditor();
-    if (adding) location.hash = "library";
+    if (adding) navigate("");
     void load();
   }
 
@@ -526,7 +511,7 @@
     undoError = "";
     feedback = message;
     undo = options?.undo;
-    if (options?.removed) location.hash = "library";
+    if (options?.removed) navigate("");
     await load(false);
     if (options?.removed || options?.undo) main.focus();
   }
@@ -556,7 +541,7 @@
   }
 
   async function refreshDisks() {
-    if (remote || route !== "library" || loadState !== "ready" || document.hidden) return;
+    if (remote || !parsed.isLibrary || loadState !== "ready" || document.hidden) return;
     try {
       disks = await readDisks(AbortSignal.any([scope.signal, AbortSignal.timeout(3_000)]));
       disksStale = false;
@@ -566,36 +551,28 @@
   }
 
   onMount(() => {
-    theme = readTheme();
+    theme = readThemePreference();
     const changeTheme = () => {
       systemDark = systemTheme.matches;
     };
-    let traversedLearnHash: string | undefined;
-    const trackTraversal = ({ state }: PopStateEvent) => {
-      // A new fragment can also emit popstate, but it does not have a visited entry.
-      traversedLearnHash = learnHistory(state).learnVisit?.hash === location.hash ? location.hash : undefined;
-    };
-    const changeRoute = () => {
-      if (route === "library" && !viewerEntry) libraryScroll = main.scrollTop;
+    const stopRouter = installRouter(({ route: next, fromPopState, state }) => {
+      if (parsed.isLibrary && !viewerEntry) libraryScroll = main.scrollTop;
       viewerEntry = undefined;
       viewerOpener = undefined;
       dismissEditor();
       fixes = undefined;
-      learnTraversal = traversedLearnHash === location.hash;
-      traversedLearnHash = undefined;
-      const returning = dependency?.from === location.hash.slice(1);
-      fragment = location.hash.slice(1) || "library";
-      if (!learnLocation(route))
+      learnTraversal = fromPopState && learnHistory(state).learnVisit?.path === currentPath();
+      const returning = dependency?.from === next || resolved.canonicalDependencyFrom === next;
+      fragment = next;
+      if (!learnLocation(next))
         void tick().then(() => {
           main.focus({ preventScroll: true });
-          main.scrollTop = route === "library" ? libraryScroll : 0;
+          main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
-    };
-    fragment = location.hash.slice(1) || "library";
+    });
+    fragment = routeFromLocation(location.pathname, location.search);
     systemTheme.addEventListener("change", changeTheme);
-    window.addEventListener("popstate", trackTraversal);
-    window.addEventListener("hashchange", changeRoute);
     const aboutEvent = "wgsextract-gui-show-about";
     window.addEventListener(aboutEvent, showAbout);
     // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
@@ -611,12 +588,21 @@
       for (const stop of libraryJobWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
-      window.removeEventListener("popstate", trackTraversal);
-      window.removeEventListener("hashchange", changeRoute);
+      stopRouter();
       window.removeEventListener(aboutEvent, showAbout);
     };
   });
 </script>
+
+{#snippet missingTarget(heading: string, ambiguous: boolean, href: string)}
+  <h1>{heading}</h1>
+  {#if loadState === "loading"}
+    <p role="status">{text.loading}</p>
+  {:else}
+    <p role="status">{ambiguous ? text.linkAmbiguous : text.personUnavailable}</p>
+    <a class="back" {href}>{text.useDifferentFile}</a>
+  {/if}
+{/snippet}
 
 {#snippet programToolsPage()}
   {#key dependency?.tool}
@@ -625,7 +611,7 @@
       settings={desktopSettings}
       docsAllowed={installAllowed(desktopSettings?.network)}
       requested={dependency?.tool}
-      returnTo={dependency?.from && `#${dependency.from}`}
+      returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
       changed={() => afterSetup(false)}
     />
   {/key}
@@ -641,6 +627,8 @@
     patch={patchDesktop}
     {theme}
     {saveTheme}
+    {linkNames}
+    {saveLinkNames}
     {showAbout}
     recovered={afterSetup}
     canAdd={canEdit}
@@ -651,7 +639,7 @@
 <Shell
   {bareSetup}
   focusMain={() => main.focus()}
-  {back}
+  back={resolved.back}
   {people}
   {unassigned}
   canAdd={canEdit}
@@ -665,12 +653,12 @@
     <Sidebar
       people={orderedPeople}
       route={viewerEntry ? "viewer" : route}
-      selection={viewerEntry ? null : (selection?.id ?? null)}
-      settings={settings && !toolSettings}
-      referenceSection={toolSettings ? null : refSection}
-      tools={tools && !toolSettings}
+      selection={viewerEntry ? null : (resolved.selection?.id ?? null)}
+      settings={parsed.settings && !toolSettings}
+      referenceSection={toolSettings ? null : resolved.refSection}
+      tools={parsed.tools && !toolSettings}
       programTools={toolSettings}
-      jobsRoute={!viewerEntry && jobsRoute}
+      jobsRoute={!viewerEntry && parsed.jobsRoute}
       activeJobs={rail.count}
       attentionJobs={rail.attention}
       running={rail.running && {
@@ -679,8 +667,8 @@
       }}
       personWork={rail.byPerson}
       canAdd={canEdit}
-      learn={!!learn}
-      access={viewerEntry ? "viewer" : access}
+      learn={!!resolved.learn}
+      access={viewerEntry ? "viewer" : parsed.access}
       batchProgress={batch.progress}
       onSameRoute={viewerEntry ? returnFromViewer : undefined}
       {compact}
@@ -702,20 +690,20 @@
     {#if dependency?.from}
       <div class="page" data-width="standard">{@render programToolsPage()}</div>
     {/if}
-    <div class="page" data-width={pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
+    <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
       {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
-      {#if serverFailed && !settings && !learning && !access && (tools || guided || convert || references || jobsRoute)}
+      {#if serverFailed && !parsed.settings && !resolved.learn && !parsed.access && (parsed.tools || parsed.dnaTest || parsed.convert || resolved.refSection || parsed.jobsRoute)}
         <ServerRecovery retry={() => void load()} />
       {/if}
-      {#if refSection}
-        {#key refSection}
+      {#if resolved.refSection}
+        {#key resolved.refSection}
           <References
             {demo}
-            section={refSection}
+            section={resolved.refSection}
             {people}
             {unassigned}
             downloadsActive={referenceDownloadsActive}
-            requested={requestedReference}
+            requested={parsed.query.get("genome")}
             revision={referenceRevision}
             store={jobs}
             {jobsApi}
@@ -723,10 +711,16 @@
         {/key}
       {:else if toolSettings && !dependency?.from}
         {@render programToolsPage()}
-      {:else if jobId}
-        {#key jobId}
+      {:else if resolved.jobAmbiguous}
+        <StateEmpty title={text.jobAmbiguous}>
+          {#snippet actions()}<a class="job-button" href="/next/jobs">{text.jobs}</a>{/snippet}
+        </StateEmpty>
+      {:else if resolved.jobResolving}
+        <StateLoading label={text.loading} />
+      {:else if resolved.jobId}
+        {#key resolved.jobId}
           <JobResult
-            id={jobId}
+            id={resolved.jobId}
             api={jobsApi}
             store={jobs}
             {people}
@@ -738,34 +732,30 @@
             openViewer={installed && !remote ? openViewer : undefined}
           />
         {/key}
-      {:else if statesRoute}
+      {:else if parsed.statesRoute}
         <StatesPage canAdd={canEdit} />
-      {:else if jobsRoute}
+      {:else if parsed.jobsRoute}
         <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
-      {:else if tools}
+      {:else if parsed.tools}
         <ToolsPage
           {route}
           {jobsApi}
+          jobs={jobs.jobs}
+          jobsReady={jobs.updated !== undefined}
           library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
           onSubmitted={watchLibraryJob}
           openViewer={installed && !remote ? openViewer : undefined}
           batch={callerBatch}
           confirmBatch={batchReview.open}
         />
-      {:else if guided}
-        {#if guided.personId && !guidedPerson}
-          <h1>{text.dnaTest}</h1>
-          {#if loadState === "loading"}
-            <p role="status">{text.loading}</p>
-          {:else}
-            <p role="status">{text.personUnavailable}</p>
-            <a class="back" href="#dna-test">{text.useDifferentFile}</a>
-          {/if}
+      {:else if parsed.dnaTest}
+        {#if parsed.dnaTest.personSlug && !resolved.guidedPerson}
+          {@render missingTarget(text.dnaTest, resolved.personAmbiguous, "/next/dna-test")}
         {:else}
-          {#key route}
+          {#key resolved.dnaFormKey}
             <DnaTest
-              person={guidedPerson}
-              formKey={route}
+              person={resolved.guidedPerson}
+              formKey={resolved.dnaFormKey}
               sources={dnaSources}
               submissions={dnaSubmissions}
               api={jobsApi}
@@ -773,20 +763,14 @@
             />
           {/key}
         {/if}
-      {:else if convert}
-        {#if convert[1] && !convertPerson}
-          <h1>{text.convert}</h1>
-          {#if loadState === "loading"}
-            <p role="status">{text.loading}</p>
-          {:else}
-            <p role="status">{text.personUnavailable}</p>
-            <a class="back" href="#convert">{text.useDifferentFile}</a>
-          {/if}
+      {:else if parsed.convert}
+        {#if (parsed.convert.personSlug && !resolved.convertPerson) || resolved.convertFileAmbiguous}
+          {@render missingTarget(text.convert, resolved.convertAmbiguous, "/next/convert")}
         {:else}
-          {#key route}
+          {#key parsed.path}
             <Convert
-              person={convertPerson}
-              fileId={convertFile}
+              person={resolved.convertPerson}
+              fileId={resolved.convertFile}
               submissions={conversions}
               followUps={conversionFollowUps}
               {trackConversion}
@@ -795,61 +779,68 @@
             />
           {/key}
         {/if}
-      {:else if access}
-        <DesktopAccess page={access} {people} {unassigned} open={installed && !remote ? openViewer : undefined} />
-      {:else if learn && learnModule}
+      {:else if parsed.access}
+        <DesktopAccess
+          page={parsed.access}
+          {people}
+          {unassigned}
+          open={installed && !remote ? openViewer : undefined}
+        />
+      {:else if resolved.learn && learnModule}
         {#await learnModule}
           <p role="status">{learnText.loading}</p>
         {:then { default: LearnPage }}
-          <LearnPage {...learn} restoreScroll={learnTraversal} scroller={() => main} backLink={() => parentLink} />
+          <LearnPage
+            {...resolved.learn}
+            restoreScroll={learnTraversal}
+            scroller={() => main}
+            backLink={() => parentLink}
+          />
         {:catch}
           <p role="alert">{learnText.loadFailed}</p>
         {/await}
-      {:else if ancestry}
-        {#if ancestry[1] && !ancestryPerson}
-          <h1>{text.ancestry}</h1>
-          {#if loadState === "loading"}
-            <p role="status">{text.loading}</p>
-          {:else}
-            <p role="status">{text.personUnavailable}</p>
-            <a class="back" href="#ancestry">{text.useDifferentFile}</a>
-          {/if}
+      {:else if parsed.ancestry}
+        {#if (parsed.ancestry.personSlug && !resolved.ancestryPerson) || resolved.ancestryFileAmbiguous}
+          {@render missingTarget(text.ancestry, resolved.ancestryAmbiguous, "/next/ancestry")}
         {:else}
-          {#key route}<Ancestry
-              person={ancestryPerson}
-              fileId={ancestryFile}
+          {#key parsed.path}<Ancestry
+              person={resolved.ancestryPerson}
+              fileId={resolved.ancestryFile}
               runs={ancestryRuns}
               {installed}
               {historyRevision}
             />{/key}
         {/if}
-      {:else if settings}
+      {:else if parsed.settings}
         {@render settingsPage(route)}
+      {:else if adding && resolved.addAmbiguous}
+        <p role="alert">{text.linkAmbiguous}</p>
+        <a class="back" href="/next/add">{text.add}</a>
       {:else if adding && version}
-        {#key route}
+        {#key parsed.path}
           <AddGenome
             people={orderedPeople}
-            {initialPerson}
-            {initialFiles}
+            initialPerson={resolved.initialPerson}
+            initialFiles={resolved.initialFiles}
             inventory={files}
-            assignment={route.startsWith("add/file/")}
+            assignment={Boolean(parsed.assignFileSlug)}
             {version}
             {installed}
             refresh={() => load(false)}
           />
         {/key}
       {:else}
-        {#if !selection || loadState !== "ready"}
+        {#if !resolved.selection || loadState !== "ready"}
           <div class="heading library-heading">
             <div>
               <h1>{text.library}</h1>
-              {#if loadState === "ready" && !route.startsWith("person/")}
+              {#if loadState === "ready" && !parsed.personSlug}
                 <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
               {/if}
             </div>
-            {#if canEdit && !route.startsWith("person/")}
-              <a class="primary" href="#add"><Plus size={16} aria-hidden="true" />{text.add}</a>
-            {:else if demo && loadState === "ready" && !route.startsWith("person/")}
+            {#if canEdit && !parsed.personSlug}
+              <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
+            {:else if demo && loadState === "ready" && !parsed.personSlug}
               <button class="primary" type="button" disabled title={text.addLater}>
                 <Plus size={16} aria-hidden="true" />{text.add}
               </button>
@@ -890,12 +881,12 @@
               <button type="button" class="job-button" onclick={() => load()}>{text.retry}</button>
             {/snippet}
           </StateNotice>
-        {:else if route.startsWith("person/") && !selection}
-          <p>{text.personUnavailable}</p>
-          <a class="back" href="#library">{text.allPeople}</a>
+        {:else if parsed.personSlug && !resolved.selection}
+          <p>{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
+          <a class="back" href="/next/">{text.allPeople}</a>
         {:else}
-          {#if selection}
-            {@const person = selection}
+          {#if resolved.selection}
+            {@const person = resolved.selection}
             {@const work = rail.byPerson.get(person.id)}
             <PersonPage
               {person}

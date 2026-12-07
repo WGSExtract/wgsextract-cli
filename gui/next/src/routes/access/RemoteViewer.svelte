@@ -248,7 +248,7 @@
           <TriangleAlert size={16} aria-hidden="true" />
           <div class="remote-offline">
             <span>{t.offline}</span>
-            <a class="ui-button" data-size="small" href="#settings/network">{t.networkSettings}</a>
+            <a class="ui-button" data-size="small" href="/next/settings/network">{t.networkSettings}</a>
           </div>
         </aside>
       {/if}

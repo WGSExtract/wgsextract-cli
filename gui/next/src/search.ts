@@ -1,6 +1,6 @@
 import type { GenomeFile, Person } from "./library.ts";
 import { accessText } from "./routes/access/text.ts";
-import { personHref } from "./routes/library/model.ts";
+import { personHref, toolHrefFor } from "./routes/library/model.ts";
 import { text } from "./strings.ts";
 import { catalog, toolGroup } from "./tools/catalog.ts";
 import { compatibleFile } from "./tools/context.ts";
@@ -15,24 +15,24 @@ export interface SearchEntry {
 
 export function searchDestinations(people: readonly Person[], canAdd: boolean): SearchEntry[] {
   const staticPages: ReadonlyArray<readonly [name: string, href: string, keywords?: string]> = [
-    [text.library, "#library", "my genomes"],
-    [text.jobs, "#jobs"],
-    [text.allTools, "#tools", "tools"],
-    [accessText.viewer.title, "#viewer"],
-    [text.referenceGenomes, "#references/genomes", "reference genomes"],
-    [text.references, "#references/data", "reference data"],
-    [text.programTools, "#tools/programs", "tools optional dependencies install"],
-    [text.learn, "#learn", "workflow guide"],
-    [accessText.phone.title, "#phone"],
-    [text.settings, "#settings"],
-    ...(canAdd ? [[text.add, "#add"] as const] : []),
+    [text.library, "/next/", "my genomes"],
+    [text.jobs, "/next/jobs"],
+    [text.allTools, "/next/tools", "tools"],
+    [accessText.viewer.title, "/next/viewer"],
+    [text.referenceGenomes, "/next/references/genomes", "reference genomes"],
+    [text.references, "/next/references/data", "reference data"],
+    [text.programTools, "/next/tools/programs", "tools optional dependencies install"],
+    [text.learn, "/next/learn", "workflow guide"],
+    [accessText.phone.title, "/next/phone"],
+    [text.settings, "/next/settings"],
+    ...(canAdd ? [[text.add, "/next/add"] as const] : []),
   ];
   return [
     ...people.map((person) => ({
       key: `person:${person.id}`,
       name: person.name,
       detail: person.relationship,
-      href: personHref(person.id),
+      href: personHref(person),
     })),
     ...staticPages.map(([name, href, keywords]) => ({ key: href, name, href, keywords })),
   ];
@@ -40,13 +40,11 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
 
 function fileEntry(file: GenomeFile, person?: Person): SearchEntry {
   const inspect = catalog.find(({ slug }) => slug === "file-info")?.ops.some((op) => compatibleFile(file, op, "input"));
-  const query = new URLSearchParams({ file: file.id });
-  if (person) query.set("person", person.id);
   return {
     key: `file:${file.id}`,
     name: file.name,
     detail: person?.name ?? text.unassigned,
-    href: inspect ? `#tools/file-info?${query}` : person ? personHref(person.id) : "#library",
+    href: inspect ? toolHrefFor("file-info", { person, file }) : person ? personHref(person) : "/next/",
   };
 }
 
@@ -68,7 +66,7 @@ export function searchEntries(
     name: label,
     detail: toolGroup(group),
     keywords: [group, keywords ?? "", ...ops].join(" "),
-    href: `#tools/${slug}`,
+    href: toolHrefFor(slug),
   }));
   return [...destinations, ...files, ...tools]
     .filter(

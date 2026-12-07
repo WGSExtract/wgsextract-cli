@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const path = { type: "string", format: "path" };
@@ -182,37 +182,49 @@ test(
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
 
+    const bamPersonSlug = `gordon-mcdonald-${slugFor("person-bam")}`;
+    const cramFileSlug = `gordon-hg38-cram-${slugFor("file-cram")}`;
+    const gvcfPersonSlug = `helen-mcdonald-${slugFor("person-gvcf")}`;
+    const gvcfFileSlug = `helen-g-vcf-gz-${slugFor("file-gvcf")}`;
+    const kitPersonSlug = `pat-kit-${slugFor("person-kit")}`;
+
     // 1. BAM/CRAM person sees both Generate dFASTA and YFull upload; clicking deep-links with file preselected.
-    await page.goto(`${url}/next/#person/person-bam`);
+    await page.goto(`${url}/next/people/${bamPersonSlug}`);
     const main = page.getByRole("main");
     const dfastaLink = main.getByRole("link", { name: "Generate dFASTA", exact: true });
     const yfullLink = main.getByRole("link", { name: "YFull upload", exact: true });
     await dfastaLink.waitFor();
     await yfullLink.waitFor();
-    assert.equal(await dfastaLink.getAttribute("href"), "#tools/diploid-consensus?person=person-bam&file=file-cram");
-    assert.equal(await yfullLink.getAttribute("href"), "#tools/yfull?person=person-bam&file=file-cram");
+    assert.equal(
+      await dfastaLink.getAttribute("href"),
+      `/next/tools/diploid-consensus/${bamPersonSlug}/${cramFileSlug}`
+    );
+    assert.equal(await yfullLink.getAttribute("href"), `/next/tools/yfull/${bamPersonSlug}/${cramFileSlug}`);
     await assertMainFits(page);
 
     await dfastaLink.click();
-    await page.waitForURL(/#tools\/diploid-consensus\?person=person-bam&file=file-cram$/);
+    await page.waitForURL(new RegExp(`/next/tools/diploid-consensus/${bamPersonSlug}/${cramFileSlug}$`));
     await main
       .getByRole("heading", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
       .waitFor();
     await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor();
 
     // 2. gVCF person sees Generate dFASTA (deep-linked) and NOT YFull upload.
-    await page.goto(`${url}/next/#person/person-gvcf`);
+    await page.goto(`${url}/next/people/${gvcfPersonSlug}`);
     const gvcfDfasta = main.getByRole("link", { name: "Generate dFASTA", exact: true });
     await gvcfDfasta.waitFor();
-    assert.equal(await gvcfDfasta.getAttribute("href"), "#tools/diploid-consensus?person=person-gvcf&file=file-gvcf");
+    assert.equal(
+      await gvcfDfasta.getAttribute("href"),
+      `/next/tools/diploid-consensus/${gvcfPersonSlug}/${gvcfFileSlug}`
+    );
     assert.equal(await main.getByRole("link", { name: "YFull upload", exact: true }).count(), 0);
 
     await gvcfDfasta.click();
-    await page.waitForURL(/#tools\/diploid-consensus\?person=person-gvcf&file=file-gvcf$/);
+    await page.waitForURL(new RegExp(`/next/tools/diploid-consensus/${gvcfPersonSlug}/${gvcfFileSlug}$`));
     await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor();
 
     // 3. RAW-kit-only person sees neither Generate dFASTA nor YFull upload.
-    await page.goto(`${url}/next/#person/person-kit`);
+    await page.goto(`${url}/next/people/${kitPersonSlug}`);
     await main.getByRole("heading", { name: "Pat Kit", exact: true }).waitFor();
     assert.equal(await main.getByRole("link", { name: "Generate dFASTA", exact: true }).count(), 0);
     assert.equal(await main.getByRole("link", { name: "YFull upload", exact: true }).count(), 0);
@@ -331,8 +343,11 @@ test(
     );
     await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
 
+    const bamPersonSlug = `gordon-mcdonald-${slugFor("person-bam")}`;
+    const cramFileSlug = `gordon-hg38-cram-${slugFor("file-cram")}`;
+
     // 1. All tools Common tasks row + mobile fit.
-    await page.goto(`${url}/next/#tools`);
+    await page.goto(`${url}/next/tools`);
     const common = page.getByRole("region", { name: "Common tasks", exact: true });
     await common.waitFor();
     for (const label of [
@@ -364,17 +379,17 @@ test(
     await searchBox.fill("Reference Genomes");
     const refGenomesLink = searchDialog.getByRole("link", { name: /Reference genomes/ });
     await refGenomesLink.waitFor();
-    assert.equal(await refGenomesLink.getAttribute("href"), "#references/genomes");
+    assert.equal(await refGenomesLink.getAttribute("href"), "/next/references/genomes");
     await searchBox.fill("yFull");
     await searchDialog.getByRole("link", { name: /YFull upload/ }).click();
-    await page.waitForURL(/#tools\/yfull$/);
+    await page.waitForURL(/\/next\/tools\/yfull$/);
 
     // 3. YFull preset when T2T is NOT installed:
     //    - t2t toggle is ON, y_scope hidden
-    //    - ReferenceReadiness says T2T is not installed and links #references/genomes?genome=T2Tv20
+    //    - ReferenceReadiness says T2T is not installed and links /next/references/genomes?genome=T2Tv20
     //    - Preflight sends t2t: true + network: "off" and blocks Start with T2Tv20 download repair
     //    - External link makes zero network calls until clicked, then calls /api/docs/open with yfull.com/faq/
-    await page.goto(`${url}/next/#tools/yfull?person=person-bam&file=file-cram`);
+    await page.goto(`${url}/next/tools/yfull/${bamPersonSlug}/${cramFileSlug}`);
     const main = page.getByRole("main");
     const t2tSwitch = main.getByRole("checkbox", { name: "Align to T2T CHM13 v2.0 (YFull preset)", exact: true });
     await t2tSwitch.waitFor();
@@ -388,7 +403,7 @@ test(
     const readiness = main.getByRole("region", { name: "Local reference data" });
     await readiness.getByText(/Not installed.*T2T CHM13 v2\.0/).waitFor();
     const reviewDownloadLink = readiness.getByRole("link", { name: "Review & download", exact: true });
-    assert.equal(await reviewDownloadLink.getAttribute("href"), "#references/genomes?genome=T2Tv20");
+    assert.equal(await reviewDownloadLink.getAttribute("href"), "/next/references/genomes?genome=T2Tv20");
 
     // Wait for auto-preflight to complete with t2t: true.
     const startButton = main
@@ -398,7 +413,7 @@ test(
       .getByRole("region", { name: "Tool actions" })
       .getByRole("link", { name: "Review reference download", exact: true });
     await downloadRepair.waitFor();
-    assert.equal(await downloadRepair.getAttribute("href"), "#references/genomes?genome=T2Tv20");
+    assert.equal(await downloadRepair.getAttribute("href"), "/next/references/genomes?genome=T2Tv20");
     assert.equal(await startButton.isDisabled(), true);
     const lastEstimate = estimateBodies.at(-1);
     assert.equal(lastEstimate?.op, "extract/y-mt-extract");
@@ -412,7 +427,7 @@ test(
 
     // Following the T2T download link lands on Reference genomes and focuses/highlights the T2Tv20 row.
     await reviewDownloadLink.click();
-    await page.waitForURL(/#references\/genomes\?genome=T2Tv20$/);
+    await page.waitForURL(/\/next\/references\/genomes\?genome=T2Tv20$/);
     const genomesTable = main.getByRole("table", { name: "Reference genomes" });
     const requestedRow = genomesTable.locator("tr[data-requested]");
     await requestedRow.waitFor();
@@ -420,7 +435,7 @@ test(
     await requestedRow.getByText("T2T-CHM13 v2.0", { exact: true }).waitFor();
     await page.waitForFunction(() => document.activeElement?.matches("tr[data-requested]") ?? false);
 
-    await page.goto(`${url}/next/#tools/yfull?person=person-bam&file=file-cram`);
+    await page.goto(`${url}/next/tools/yfull/${bamPersonSlug}/${cramFileSlug}`);
     await t2tSwitch.waitFor();
 
     // Toggling off T2T exposes y_scope and stops sending t2t: true.
@@ -437,7 +452,7 @@ test(
     assert.equal(await readiness.getByText(/ready for realignment/).count(), 0);
     assert.equal(
       await readiness.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
-      "#references/genomes?genome=T2Tv20"
+      "/next/references/genomes?genome=T2Tv20"
     );
     await main.getByRole("region", { name: "Tool actions" }).getByText("Blocked", { exact: true }).waitFor();
     assert.equal(await startButton.isDisabled(), true);

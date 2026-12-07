@@ -148,6 +148,13 @@ This applies to automatic update checks as well as manual downloads:
   machine. The optional remote Genome Viewer never connects without your
   explicit connection and transfer confirmation, keeps your server token out of
   browser-delivered data, and enforces HTTPS certificate validation.
+- **Optional name-free links (`Use names in links`):** In the New UI,
+  [Settings](settings.md#standard-ui-options-appearance-and-language) includes
+  **Use names in links** under **Display** (on by default). Turn it off when
+  sharing screens or links so new local page addresses use short opaque IDs
+  instead of people or file names, and person pages use a generic browser title
+  from that point on. The local server does not log request paths and sets
+  `Referrer-Policy: no-referrer` on every response.
 
 ## Network mode
 

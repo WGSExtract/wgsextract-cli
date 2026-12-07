@@ -19,6 +19,7 @@ from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.job_history import JobHistoryPolicy
 from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.library_suggest_http import ComparisonSlot
 from wgsextract_cli.server.operations import PathGuard
 
 FAKE_DIR = Path(__file__).resolve().parents[1] / "out" / "fake_30x"
@@ -95,6 +96,7 @@ def _serve(
     card: bool | None = None,
     max_connections: int = 32,
     browse_roots: list[Path] | None = None,
+    comparison_slot: ComparisonSlot | None = None,
 ) -> Iterator[Client]:
     guard = PathGuard(roots, allow_destructive=allow_destructive)
     manager = JobManager(
@@ -117,6 +119,7 @@ def _serve(
         guard,
         browse_guard=PathGuard(browse_roots or ()),
         max_connections=max_connections,
+        comparison_slot=comparison_slot,
     )
     thread = threading.Thread(
         target=server.serve_forever,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Search, X } from "@lucide/svelte";
   import type { GenomeFile, Person } from "../library.ts";
+  import { navigate } from "../router.ts";
   import { searchEntries } from "../search.ts";
   import { text } from "../strings.ts";
 
@@ -60,7 +61,7 @@
       bind:value={query}
       onkeydown={(event) => {
         if (event.key === "Enter" && results[0]) {
-          location.hash = results[0].href;
+          navigate(results[0].href);
           dialog.close();
         }
         if (event.key === "ArrowDown" && results.length) {

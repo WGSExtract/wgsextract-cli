@@ -149,7 +149,7 @@
   {#if run?.state === "uncertain"}
     <p role="alert">
       {message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")}
-      <a href="#jobs">{message("next.ui.guided.guidedRun.open-jobs")}</a>
+      <a href="/next/jobs">{message("next.ui.guided.guidedRun.open-jobs")}</a>
     </p>
   {:else if run?.state === "rejected"}
     <FailureNotice

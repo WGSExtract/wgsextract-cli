@@ -16,6 +16,7 @@ export interface BundleStatePatch {
     setupRun?: LooseRecord | null;
     iconSet?: string;
     colorTheme?: string;
+    useNamesInLinks?: boolean;
     webUIFont?: string;
     uiMode?: string;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
@@ -114,6 +115,12 @@ export function parseBundleStatePatch(value: unknown): BundleStatePatch {
         if (text != null) {
             patch[key] = text;
         }
+    }
+    if (Object.hasOwn(record, "useNamesInLinks")) {
+        if (typeof record.useNamesInLinks !== "boolean") {
+            throw invalid("useNamesInLinks must be a boolean");
+        }
+        patch.useNamesInLinks = record.useNamesInLinks;
     }
     if (record.configFilePaths != null) {
         patch.configFilePaths = stringMap(record.configFilePaths, "configFilePaths");

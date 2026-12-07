@@ -13,6 +13,7 @@
     canMakeDna,
     canMakeYfull,
     derivedFiles,
+    dnaTestHref,
     fileIssue,
     guidedFileHref,
     toolFileHref,
@@ -51,7 +52,6 @@
       .find((job) => job?.op === "microarray" && job.status === "succeeded")
   );
   const callsOnly = $derived(calls.length > 0 && !alignments.length);
-  const id = $derived(encodeURIComponent(person.id));
   const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", alignmentInputs[0] ?? calls[0]).blocked);
 </script>
 
@@ -95,7 +95,7 @@
     {/if}
     {#if sources.some(canMakeDna)}
       {@render item(
-        `#dna-test/${id}`,
+        dnaTestHref(person),
         exports ? "Make another export" : text.dnaTest,
         transition ? "Use a currently available file" : "Make formats for DNA-testing services",
         "microarray"
@@ -119,7 +119,7 @@
     {/if}
     {#if alignments.length}
       {@render item(
-        guidedFileHref("convert", person.id, alignmentInputs.length === 1 ? alignmentInputs[0].id : undefined),
+        guidedFileHref("convert", person, alignmentInputs.length === 1 ? alignmentInputs[0] : undefined),
         "Convert",
         "Make a BAM, CRAM or FASTQ",
         ArrowRightLeft
@@ -157,7 +157,7 @@
     {/if}
     {#if sources.length}
       {@render item(
-        guidedFileHref("ancestry", person.id, preferred?.id ?? (sources.length === 1 ? sources[0].id : undefined)),
+        guidedFileHref("ancestry", person, preferred ?? (sources.length === 1 ? sources[0] : undefined)),
         text.ancestry,
         yBlocked ? "mtDNA lineage and reference populations" : "Lineage and reference populations",
         "ancestry"
@@ -198,7 +198,7 @@
         "relatives"
       )}
     {/if}
-    {@render item("#tools", text.allTools, "Quality checks, annotation, extracts", SlidersHorizontal)}
+    {@render item("/next/tools", text.allTools, "Quality checks, annotation, extracts", SlidersHorizontal)}
     {#if transition && !exports}
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-realign")}</p>
       {@render item(jobHref(transition.id), "Follow the realign", "Use the new alignment once it’s verified", "genome")}

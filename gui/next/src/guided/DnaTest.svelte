@@ -233,7 +233,7 @@
       bind:input={() => input, setInput}
       accepts={acceptsDna}
       hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
-      manualHref="#dna-test"
+      manualHref="/next/dna-test"
     />
     <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
   </section>
@@ -372,7 +372,7 @@
       {#if !demo}<button type="button" onclick={findSubmission}>
           {message("next.ui.guided.dnaTest.find-submitted-job")}
         </button>{/if}
-      <a href="#jobs">{message("next.ui.guided.dnaTest.open-jobs")}</a>
+      <a href="/next/jobs">{message("next.ui.guided.dnaTest.open-jobs")}</a>
     {:else if submission?.state === "checking"}
       <p role="status">{message("next.ui.guided.dnaTest.looking-for-the-submitted-job")}</p>
     {:else if submission?.state === "resend"}

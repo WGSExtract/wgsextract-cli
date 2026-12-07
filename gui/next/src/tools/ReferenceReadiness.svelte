@@ -127,7 +127,7 @@
           {#each tracks as item (item.name)}<li>{item.name}: {item.state}</li>{/each}
         </ul>
       </div>
-      <a class="ui-button" data-size="small" href="#references/data">
+      <a class="ui-button" data-size="small" href="/next/references/data">
         {message("next.ui.tools.referenceReadiness.reference-data")}
       </a>
     {:else}
@@ -148,7 +148,7 @@
               : message("next.ui.tools.referenceReadiness.no-matching-cache-in-the-local")}
         </small>
       </div>
-      <a class="ui-button" data-size="small" href="#references/data">
+      <a class="ui-button" data-size="small" href="/next/references/data">
         {message("next.ui.tools.referenceReadiness.reference-data")}
       </a>
     {/if}

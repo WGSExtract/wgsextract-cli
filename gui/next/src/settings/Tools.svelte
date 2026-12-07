@@ -163,7 +163,7 @@
     </div>
     {#if !demo}
       <div class="utility-actions">
-        <a class="ui-button" data-kind="quiet" href="#setup">{t.setupLink}</a>
+        <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
         <button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
           {t.check}
         </button>
@@ -233,7 +233,7 @@
             {#if install}{@render action(install, "install", focused, members)}{/if}
             {#if remove}{@render action(remove, "remove", false, members)}{/if}
             {#if showUpdate}
-              <a class="utility-button" href="#setup">{t.updateInSetup}</a>
+              <a class="utility-button" href="/next/setup">{t.updateInSetup}</a>
             {/if}
             {#if showCheck}
               <button
@@ -352,7 +352,7 @@
     </section>
   {:else if inventory}
     <p role="alert">{t.checkFailures[inventory.status]}</p>
-    <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
+    <a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a>
   {/if}
   {#if docsAllowed}
     <p class="tools-docs-link">

@@ -2306,6 +2306,45 @@ test("action terminal streams progress and logs only command GUI inputs", async 
   }
 });
 
+test("a quiet action runs without a Jobs entry or terminal tab, and its failure opens only an error tab", async () => {
+  resetState();
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  let exitCode = 0;
+  globalThis.fetch = (path, options) => {
+    requests.push({ path, options });
+    const stream = setupStreamResponse();
+    stream.write({ type: "start", command: "tool remove a.bam" });
+    stream.write({ type: "output", stream: "stderr", text: "no such file\n" });
+    stream.write({ type: "complete", result: { exitCode, stdout: "", stderr: "", command: "tool remove a.bam" } });
+    stream.close();
+    return Promise.resolve(stream.response);
+  };
+  const quietAction = { title: "Remove Files", quiet: true, command: { executable: "tool", arguments: ["remove", "a.bam"] } };
+  const context = { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle" };
+
+  try {
+    const entriesBefore = state.terminalEntries.length;
+    await runAction(quietAction, context, actionReference);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].path, "/api/run/stream");
+    assert.equal(state.jobHistory.length, 0, "no Jobs entry");
+    assert.equal(state.terminalEntries.length, entriesBefore, "no terminal tab");
+
+    exitCode = 2;
+    await runAction(quietAction, context, actionReference);
+    assert.equal(state.jobHistory.length, 0, "a failure adds no Jobs entry either");
+    const failure = state.terminalEntries.at(-1);
+    assert.equal(failure.kind, "error");
+    assert.equal(failure.title, "Remove Files");
+    assert.match(failure.body, /no such file/);
+    assert.match(failure.body, /exit 2/);
+    assert.equal(failure.status?.severity, "error");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("the Jobs tab lists each run with its outcome, start time and main input file, even after its tab is closed", async () => {
   resetState();
   const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");

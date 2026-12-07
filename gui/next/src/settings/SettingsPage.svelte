@@ -5,6 +5,7 @@
   import type { DesktopSettings, Theme } from "./api.ts";
   import Desktop from "./Desktop.svelte";
   import LanguageControl from "./LanguageControl.svelte";
+  import LinkNamesControl from "./LinkNamesControl.svelte";
   import Setup from "./Setup.svelte";
   import { settingsText as t } from "./strings.ts";
 
@@ -17,6 +18,8 @@
     patch,
     theme,
     saveTheme,
+    linkNames,
+    saveLinkNames,
     showAbout,
     recovered,
     canAdd = false,
@@ -30,6 +33,8 @@
     patch: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     saveTheme: (theme: Theme) => void;
+    linkNames: boolean;
+    saveLinkNames: (next: boolean) => void;
     showAbout: () => void;
     recovered: (core: boolean) => void;
     canAdd?: boolean;
@@ -43,10 +48,14 @@
   {#if route === "settings"}
     <section class="utility-section">
       <h2>{t.display}</h2>
-      <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /><LanguageControl /></div>
+      <div class="sheet utility-pad">
+        <ThemeControl {theme} change={saveTheme} />
+        <LanguageControl />
+        <LinkNamesControl enabled={linkNames} change={saveLinkNames} />
+      </div>
     </section>
   {/if}
-  <a class="ui-button" href="#tools/programs">{t.reviewTools}</a>
+  <a class="ui-button" href="/next/tools/programs">{t.reviewTools}</a>
 {:else if state}
   {#if route === "setup"}
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
@@ -57,6 +66,8 @@
         changed={patch}
         {theme}
         changeTheme={saveTheme}
+        {linkNames}
+        changeLinkNames={saveLinkNames}
         {showAbout}
         focusNetwork={route === "settings/network"}
       />
