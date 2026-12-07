@@ -20,8 +20,8 @@ from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta
 from tests.prepared_data import sparse_truncate as sparse_truncate
-from wgsextract_cli.api.align import RealignParams as RealignParams
-from wgsextract_cli.api.align import realign as realign_api
+from wgsextract_cli.api.reads import ReadsRealignParams as ReadsRealignParams
+from wgsextract_cli.api.reads import realign as realign_api
 from wgsextract_cli.commands import realign as realign
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.commands.realign import RealignJob as RealignJob
@@ -50,7 +50,7 @@ def _args(source, **overrides):
         "platform": "illumina",
     }
     values.update(overrides)
-    return RealignParams(**values)
+    return ReadsRealignParams(**values)
 
 
 def _view(*args: str) -> str:
@@ -480,7 +480,7 @@ def _realign_cli(
             setup + "runpy.run_module('wgsextract_cli.main', run_name='__main__')",
         ]
     with subprocess.Popen(
-        [*command, "realign", *argv],
+        [*command, "reads", "realign", *argv],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

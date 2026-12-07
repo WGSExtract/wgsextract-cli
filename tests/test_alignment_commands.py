@@ -69,7 +69,7 @@ def _short_reads(work, pairs=120, duplicates=20, comment=0):
 def _align(reads, out, *options, paired=True):
     mates = ["--r2", reads.r2] if paired else []
     run_wgsextract(
-        "align", "--r1", reads.r1, *mates, "--ref", reads.ref, "--outdir", str(out),
+        "reads", "align", "--r1", reads.r1, *mates, "--ref", reads.ref, "--outdir", str(out),
         *options,
     )  # fmt: skip
     (bam,) = out.glob("*_aligned.bam")
@@ -116,8 +116,8 @@ def test_968_auto_and_explicit_stage_threads_preserve_records(tmp_path, monkeypa
     ):
         monkeypatch.setitem(settings, "cpu_threads", configured)
         out = tmp_path / label
-        result = api.align.align(
-            api.AlignParams(
+        result = api.reads.align(
+            api.ReadsAlignParams(
                 r1=reads.r1,
                 r2=reads.r2,
                 ref=reads.ref,
@@ -169,8 +169,8 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
     calls = []
     for profile in ("default", "archive", "calling", "fast"):
         out = tmp_path / profile
-        result = api.align.align(
-            api.AlignParams(
+        result = api.reads.align(
+            api.ReadsAlignParams(
                 r1=reads.r1,
                 r2=reads.r2 if paired else None,
                 ref=reads.ref,
@@ -244,8 +244,8 @@ def test_691_config_profile_selects_cram_and_explicit_default_preserves_bam(
         (None, "BAM", "bam"),
     ):
         out = tmp_path / f"{suffix}-{profile or 'configured'}"
-        result = api.align.align(
-            api.AlignParams(
+        result = api.reads.align(
+            api.ReadsAlignParams(
                 r1=reads.r1,
                 r2=reads.r2,
                 ref=reads.ref,
@@ -274,7 +274,7 @@ def test_691_desktop_style_explicit_bam_overrides_config_profile(tmp_path, monke
     monkeypatch.setitem(settings, "output_profile", "archive")
     out = tmp_path / "out"
     run_wgsextract(
-        "align", "--r1", reads.r1, "--r2", reads.r2, "--ref", reads.ref,
+        "reads", "align", "--r1", reads.r1, "--r2", reads.r2, "--ref", reads.ref,
         "--format", "BAM", "--outdir", str(out), "--aligner", "bwa",
         "--native-aligners", "off", "--threads", "1", "--memory", "64M",
     )  # fmt: skip
@@ -304,8 +304,8 @@ def test_691_unsupported_encoder_fails_before_writing_an_alignment(
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
     out = tmp_path / "out"
-    result = api.align.align(
-        api.AlignParams(
+    result = api.reads.align(
+        api.ReadsAlignParams(
             r1=reads.r1,
             r2=reads.r2,
             ref=reads.ref,
@@ -340,8 +340,8 @@ def test_691_realign_checks_encoder_before_extracting_fastqs(tmp_path, monkeypat
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
     out = tmp_path / "out"
-    result = api.align.realign(
-        api.RealignParams(
+    result = api.reads.realign(
+        api.ReadsRealignParams(
             input=sample.bam,
             ref=sample.ref,
             outdir=out,
@@ -358,8 +358,8 @@ def test_691_realign_checks_encoder_before_extracting_fastqs(tmp_path, monkeypat
 
 
 def test_691_explicit_pbmm2_has_a_profile_specific_error(tmp_path):
-    result = api.align.align(
-        api.AlignParams(
+    result = api.reads.align(
+        api.ReadsAlignParams(
             r1=tmp_path / "reads.fq",
             platform="hifi",
             aligner="pbmm2",
@@ -379,13 +379,15 @@ def test_691_explicit_pbmm2_has_a_profile_specific_error(tmp_path):
 def test_691_explicit_bam_conflicts_with_cram_profile_before_running(tmp_path, command):
     sample = snp_sample(tmp_path / "input")
     params = (
-        api.AlignParams(
+        api.ReadsAlignParams(
             r1=tmp_path / "reads.fq", format="BAM", output_profile="archive"
         )
         if command == "align"
-        else api.RealignParams(input=sample.bam, format="BAM", output_profile="archive")
+        else api.ReadsRealignParams(
+            input=sample.bam, format="BAM", output_profile="archive"
+        )
     )
-    run = api.align.align if command == "align" else api.align.realign
+    run = api.reads.align if command == "align" else api.reads.realign
     result = run(params, check=False)
     assert result.exit_code == 2
     assert result.error is not None and "--format BAM" in result.error.message
@@ -404,8 +406,8 @@ def test_691_config_cram_profile_uses_minimap2_instead_of_auto_pbmm2(
     clear_tool_caches()
     monkeypatch.setitem(settings, "output_profile", "calling")
     out = tmp_path / "out"
-    result = api.align.align(
-        api.AlignParams(
+    result = api.reads.align(
+        api.ReadsAlignParams(
             r1=reads.r1,
             ref=reads.ref,
             outdir=out,
@@ -606,7 +608,7 @@ def test_pbmm2_aligns_hifi_reads_with_the_ccs_preset_and_sample(tmp_path, monkey
     out = tmp_path / "out"
 
     run_wgsextract(
-        "align", "--r1", ccs, "--ref", reads.ref, "--outdir", str(out),
+        "reads", "align", "--r1", ccs, "--ref", reads.ref, "--outdir", str(out),
         "--platform", "hifi",
     )  # fmt: skip
 
@@ -833,7 +835,7 @@ def test_realign_rejects_bad_aligner_before_extracting(tmp_path):
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="short-read"):
         run_wgsextract(
-            "realign", "-i", sample.bam, "--ref", sample.ref, "-o", str(out),
+            "reads", "realign", "-i", sample.bam, "--ref", sample.ref, "-o", str(out),
             "--aligner", "bwa", "--platform", "ont",
         )  # fmt: skip
     assert not out.exists() or os.listdir(out) == []
@@ -855,7 +857,7 @@ def test_repair_bam_streams_through_real_samtools(tmp_path):
         check=True,
     )
 
-    api.repair.ftdna_bam(api.RepairFtdnaBamParams(input=source))
+    api.reads.repair(api.ReadsRepairParams(input=source))
 
     output = tmp_path / "WGSEv6" / "ftdna_repaired.bam"
     view = subprocess.run(
@@ -873,7 +875,7 @@ def test_repair_bam_reports_unreadable_input(tmp_path):
     source = tmp_path / "broken.bam"
     source.write_bytes(b"not a bam")
     with pytest.raises(api.CommandFailed, match="broken.bam"):
-        api.repair.ftdna_bam(api.RepairFtdnaBamParams(input=source))
+        api.reads.repair(api.ReadsRepairParams(input=source))
     assert not os.path.exists(tmp_path / "broken_repaired.bam")
 
 
@@ -980,7 +982,7 @@ def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
     monkeypatch.setitem(settings, "reference_library", str(library))
     out = tmp_path / "out"
 
-    run_wgsextract("realign", "-i", cram, "--ref", str(target), "-o", str(out))
+    run_wgsextract("reads", "realign", "-i", cram, "--ref", str(target), "-o", str(out))
 
     (bam,) = out.glob("*.bam")
     mapped = _samtools("view", "-F", "0x904", str(bam)).splitlines()
@@ -1004,7 +1006,7 @@ def test_realign_cram_input_without_matching_reference_errors(tmp_path, monkeypa
     monkeypatch.setitem(settings, "reference_library", str(library))
     with pytest.raises(WGSExtractError, match="--input-ref"):
         run_wgsextract(
-            "realign", "-i", sample.cram, "--ref", str(target),
+            "reads", "realign", "-i", sample.cram, "--ref", str(target),
             "-o", str(tmp_path / "out"),
         )  # fmt: skip
 

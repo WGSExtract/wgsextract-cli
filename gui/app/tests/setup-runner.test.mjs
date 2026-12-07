@@ -360,7 +360,7 @@ test("WGSExtract Windows repair actions forward to CLI file mode", async (t) => 
       "end {",
       "  $log = Join-Path $PSScriptRoot 'calls.log'",
       "  Add-Content -LiteralPath $log -Value ('PIXI|' + ($Rest -join '|') + '|STDIN=' + ($stdinLines -join '\\n'))",
-      "  if ($Rest.Count -ge 5 -and $Rest[0] -eq 'run' -and $Rest[1] -eq 'wgsextract' -and $Rest[2] -eq '--config' -and $Rest[4] -eq 'repair') {",
+      "  if ($Rest.Count -ge 5 -and $Rest[0] -eq 'run' -and $Rest[1] -eq 'wgsextract' -and $Rest[2] -eq '--config' -and ($Rest[4] -eq 'repair' -or $Rest[4] -eq 'reads')) {",
       "    foreach ($line in $stdinLines) { Write-Output ('REPAIRED:' + $line) }",
       "    exit 0",
       "  }",
@@ -394,8 +394,8 @@ test("WGSExtract Windows repair actions forward to CLI file mode", async (t) => 
       "Bypass",
       "-File",
       path.join(scriptsRoot, "run-wgsextract.ps1"),
+      "reads",
       "repair",
-      "ftdna-bam",
       "--input",
       bamInput,
       "--outdir",
@@ -405,7 +405,7 @@ test("WGSExtract Windows repair actions forward to CLI file mode", async (t) => 
 
     const calls = await readFile(path.join(tempRoot, "calls.log"), "utf8");
     assert.match(calls, new RegExp(`PIXI\\|run\\|--no-install\\|--frozen\\|wgsextract\\|--config\\|${escapeRegExp(configPath)}\\|repair\\|ftdna-vcf\\|--input\\|${escapeRegExp(vcfInput)}\\|--outdir\\|${escapeRegExp(outDir)}\\|STDIN=`));
-    assert.match(calls, new RegExp(`PIXI\\|run\\|--no-install\\|--frozen\\|wgsextract\\|--config\\|${escapeRegExp(configPath)}\\|repair\\|ftdna-bam\\|--input\\|${escapeRegExp(bamInput)}\\|--outdir\\|${escapeRegExp(outDir)}\\|STDIN=`));
+    assert.match(calls, new RegExp(`PIXI\\|run\\|--no-install\\|--frozen\\|wgsextract\\|--config\\|${escapeRegExp(configPath)}\\|reads\\|repair\\|--input\\|${escapeRegExp(bamInput)}\\|--outdir\\|${escapeRegExp(outDir)}\\|STDIN=`));
   } finally {
     await processManager.terminateAllProcesses();
     setOrDeleteEnv("PIXI", previousPixi);

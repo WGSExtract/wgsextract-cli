@@ -92,7 +92,7 @@ export function buildDestructivePlan(
   const itemsLabel = message("next.tools.confirm.willRemove");
   const serverItems = removalTargets?.filter((item) => item.trim().length > 0);
 
-  if (operation.op === "bam/unindex") {
+  if (operation.op === "reads/unindex") {
     const input = stringParam(params.input);
     return {
       title,

@@ -43,7 +43,7 @@ export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefine
     drafts.pairs = "";
     delete errors.pairs;
   }
-  if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
+  if (op === "reads/align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
     drafts.r2 = "";
     delete errors.r2;
     notice = formText.readWasClearedWhenYouChanged;
@@ -160,7 +160,7 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   if (ctx.multi && ctx.multiSelected.length < ctx.multi.minimum && !jointVcf) {
     if (ctx.multi.primary) delete problems[ctx.multi.primary];
     problems[ctx.multi.field] =
-      ctx.op === "qc/relate"
+      ctx.op === "ancestry/relate"
         ? formText.selectAtLeastTwoSamplesOr
         : ctx.multi.minimum === 1
           ? formText.selectAtLeastOneFileOr

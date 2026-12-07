@@ -58,7 +58,7 @@ def test_minimap2_aligns_long_reads_from_a_bam(tmp_path, genome, platform):
     out = tmp_path / "out"
 
     run_wgsextract(
-        "align", "--r1", bam, "--platform", platform, "--aligner", "minimap2",
+        "reads", "align", "--r1", bam, "--platform", platform, "--aligner", "minimap2",
         "--ref", str(ref), "--outdir", str(out), "--threads", "1",
         "--memory", "256M",
     )  # fmt: skip
@@ -119,8 +119,8 @@ def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
         encoding="utf-8",
     )
     _fake_pbmm2(tmp_path, monkeypatch)
-    result = api.align.align(
-        api.AlignParams(
+    result = api.reads.align(
+        api.ReadsAlignParams(
             r1=reads, ref=ref, aligner="pbmm2", platform=platform,
             outdir=tmp_path / "out", threads=1, memory="16M",
         )
@@ -142,7 +142,7 @@ def test_pbmm2_aligns_a_pacbio_bam_without_a_platform(tmp_path, genome, monkeypa
     out = tmp_path / "out"
 
     run_wgsextract(
-        "align", "--r1", bam, "--aligner", "pbmm2", "--ref", str(ref),
+        "reads", "align", "--r1", bam, "--aligner", "pbmm2", "--ref", str(ref),
         "--outdir", str(out), "--threads", "1", "--memory", "256M",
     )  # fmt: skip
 
@@ -171,11 +171,11 @@ def test_short_reads_in_a_bam_are_sent_to_realign(tmp_path, genome, aligner):
     common = ["--ref", str(ref), "--outdir", str(out), "--threads", "1",
               "--memory", "256M"]  # fmt: skip
 
-    with pytest.raises(UsageError, match=r"wgsextract realign --input"):
-        run_wgsextract("align", "--r1", bam, *aligner, *common)
+    with pytest.raises(UsageError, match=r"wgsextract reads realign --input"):
+        run_wgsextract("reads", "align", "--r1", bam, *aligner, *common)
     assert not out.exists() or not any(out.iterdir())
 
-    run_wgsextract("realign", "--input", bam, *common, "--no-preflight")
+    run_wgsextract("reads", "realign", "--input", bam, *common, "--no-preflight")
 
     (aligned,) = out.glob("*_aligned.bam")
     mapped = _view(aligned, "-F", "0x90c")  # primary, mate mapped
@@ -207,7 +207,7 @@ def test_genome_workspace_of_pacbio_reads_aligns(
     out = tmp_path / "out"
 
     args, explicit = parse_args(*build_parser(), [
-        "--genome", "sample", "align", "--aligner", "minimap2", "--ref", str(ref),
+        "--genome", "sample", "reads", "align", "--aligner", "minimap2", "--ref", str(ref),
         "--outdir", str(out), "--threads", "1", "--memory", "256M",
     ])  # fmt: skip
     apply_genome_selection(args, explicit)
@@ -237,7 +237,7 @@ def test_long_reads_in_fasta_keep_their_missing_qualities(tmp_path, genome, plat
     out = tmp_path / "out"
 
     run_wgsextract(
-        "align", "--r1", str(fasta), "--platform", platform,
+        "reads", "align", "--r1", str(fasta), "--platform", platform,
         "--aligner", "minimap2", "--ref", str(ref), "--outdir", str(out),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
@@ -275,14 +275,16 @@ def test_a_cram_of_long_reads_decodes_with_its_own_reference(
               "--memory", "256M"]  # fmt: skip
 
     with pytest.raises(UsageError, match=r"--input-ref"):
-        run_wgsextract("align", "--r1", cram, "--ref", other, "--outdir",
+        run_wgsextract("reads", "align", "--r1", cram, "--ref", other, "--outdir",
                        str(tmp_path / "refused"), *common)  # fmt: skip
     assert not (tmp_path / "refused").exists()
 
     for target, opts in (("chr1", ["--ref", ref]),
                          ("chrA", ["--ref", other, "--input-ref", ref])):  # fmt: skip
         out = tmp_path / target
-        run_wgsextract("align", "--r1", cram, *opts, "--outdir", str(out), *common)
+        run_wgsextract(
+            "reads", "align", "--r1", cram, *opts, "--outdir", str(out), *common
+        )
 
         primary = _view(out / "ont_aligned.bam", "-F", "0x904")
         assert [(r[0], r[2], r[3]) for r in primary] == [("o1", target, "501")]
@@ -308,11 +310,13 @@ def test_pacbio_reads_pbmm2_cannot_read_align_with_minimap2(
     common = ["--ref", str(ref), "--threads", "1", "--memory", "256M"]
 
     with pytest.raises(UsageError, match="pbmm2 reads BAM"):
-        run_wgsextract("align", "--r1", path, "--aligner", "pbmm2",
+        run_wgsextract("reads", "align", "--r1", path, "--aligner", "pbmm2",
                        "--outdir", str(tmp_path / "refused"), *common)  # fmt: skip
     assert not (tmp_path / "refused").exists()
 
-    run_wgsextract("align", "--r1", path, "--outdir", str(tmp_path / "out"), *common)
+    run_wgsextract(
+        "reads", "align", "--r1", path, "--outdir", str(tmp_path / "out"), *common
+    )
 
     primary = _view(tmp_path / "out" / "hifi_aligned.bam", "-F", "0x904")
     assert sorted(r[0] for r in primary) == sorted(reads)

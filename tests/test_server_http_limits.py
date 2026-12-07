@@ -499,7 +499,7 @@ def test_1173_review_advertised_url_connects_through_allowlisted_proxy(
     directory.mkdir()
     job = Job(
         id="local-context",
-        op="bam/sort",
+        op="reads/sort",
         kind="job",
         params={},
         status="succeeded",

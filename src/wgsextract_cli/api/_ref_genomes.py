@@ -75,7 +75,7 @@ class RefDenseSaParams(Params):
     """Build wgse-bwa's optional dense suffix-array file for a FASTA's BWA
     index (``<ref>.wgse-sa<interval>``, 0.8 GB for hs38 at 16), list the
     FASTA's files, or delete them. Needs wgse-bwa 0.11.0 or later on PATH;
-    ``align``/``realign`` read the file only when asked
+    ``reads align``/``reads realign`` read the file only when asked
     (``dense_suffix_array``)."""
 
     COMMAND = "ref dense-sa"

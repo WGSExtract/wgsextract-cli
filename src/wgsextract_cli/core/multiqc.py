@@ -315,13 +315,13 @@ def _alignment(document: Mapping[str, Any]) -> dict[str, Scalar]:
 
 def _lineage(document: Mapping[str, Any]) -> dict[str, Scalar]:
     metrics = document.get("metrics") or {}
-    command = document.get("command")
-    if command == "lineage mt-haplogroup":
+    command = str(document.get("command") or "")
+    if command == "lineage mt":
         return {
             "mt_haplogroup": metrics.get("haplogroup"),
             "mt_quality": _number(metrics.get("haplogroup_quality")),
         }
-    if command == "lineage y-haplogroup":
+    if command == "lineage y":
         return {
             "y_haplogroup": metrics.get("haplogroup"),
             "y_marker": metrics.get("haplogroup_marker"),
@@ -364,7 +364,7 @@ _Extractor = Callable[[Mapping[str, Any]], dict[str, Scalar]]
 def _extractor(command: str) -> tuple[str, _Extractor] | None:
     if _is_alignment(command):
         return "alignment", _alignment
-    if command in {"lineage mt-haplogroup", "lineage y-haplogroup", "lineage y-str"}:
+    if command in {"lineage mt", "lineage y", "lineage y-str"}:
         return "lineage", _lineage
     if command == "microarray":
         return "microarray", _microarray

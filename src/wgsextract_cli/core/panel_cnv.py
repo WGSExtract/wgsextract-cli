@@ -103,11 +103,11 @@ def _provenance(
 ) -> tuple[str, str]:
     if not isinstance(manifest, dict) or (
         manifest.get("schema") != "wgsextract.result/1"
-        or manifest.get("command") != "typing target-cnv"
+        or str(manifest.get("command") or "") != "health target-cnv"
         or manifest.get("status") != "ok"
         or manifest.get("exit_code") != 0
     ):
-        raise ValueError("manifest is not from a successful typing target-cnv run")
+        raise ValueError("manifest is not from a successful health target-cnv run")
     outputs = manifest.get("outputs")
     matches = [
         row for row in outputs if isinstance(row, dict) and row.get("role") == "target_cnv"
@@ -118,7 +118,7 @@ def _provenance(
         or metadata.get("caller_contract") != CALLER_CONTRACT
     ):
         raise ValueError(
-            "manifest lacks supported caller provenance; rerun typing target-cnv"
+            "manifest lacks supported caller provenance; rerun health target-cnv"
         )
     if metadata.get("sha256") != digest:
         raise ValueError("TSV checksum does not match the manifest")

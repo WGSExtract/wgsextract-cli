@@ -52,7 +52,7 @@ def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
     _manifest(  # on a file made from Alice's alignment
         folder,
         "Alice_pharmcat",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((vcf, "vcf_input"),),
         status="failed",
     )
@@ -95,7 +95,7 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
 
     first_bam = str(first / "sample.bam")
     sorted_run = run(
-        "bam",
+        "reads",
         "sort",
         "--input",
         first_bam,
@@ -141,7 +141,7 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
         _manifest(
             folder,
             "relatedness",
-            "qc relate",
+            "ancestry relate",
             inputs=tuple(
                 (directory / "sample.bam", "input") for directory in (first, second)
             ),
@@ -191,14 +191,14 @@ def test_1221_report_keeps_explicit_pharmcat_outside_call_lineage(tmp_path, sele
     cyrius = _manifest(
         tmp_path,
         "cyrius",
-        "typing cyp2d6",
+        "health cyp2d6",
         inputs=((bam, "input"),),
         outputs=((calls, "pharmcat_outside_call"),),
     )
     pharmcat = _manifest(
         tmp_path,
         "pharmcat",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((vcf, "vcf_input"), (calls, "pharmcat_outside_call")),
         status="failed",
     )
@@ -230,7 +230,7 @@ def test_in_a_workspace_runs_on_another_alignment_stay_out(tmp_path):
 
 def test_failed_pharmcat_and_clinvar_runs_show_their_errors(sample):
     vcf = sample / "HG002.vcf.gz"
-    for name, command in (("pgx", "vcf pharmcat"), ("cv", "vcf clinvar")):
+    for name, command in (("pgx", "health pgx"), ("cv", "vcf clinvar")):
         _manifest(
             sample,
             name,
@@ -246,10 +246,10 @@ def test_failed_pharmcat_and_clinvar_runs_show_their_errors(sample):
     assert "vcf clinvar needs java" in sections["clinvar"]["error"]
     pgx = sections["pharmacogenomics"]
     assert pgx["status"] == "ok"  # Cyrius ran
-    assert "vcf pharmcat needs java" in pgx["error"]
+    assert "health pgx needs java" in pgx["error"]
     assert [m["command"].split()[1:3] for m in pgx["missing"]] == [
-        ["vcf", "pharmcat"],
-        ["typing", "hla"],
+        ["health", "pgx"],
+        ["health", "hla"],
     ]
 
 

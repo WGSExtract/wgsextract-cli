@@ -277,7 +277,7 @@ def check_modification_tags(sample: TagSample, platform: str | None) -> None:
                 "Dorado writes them only with a modified-base model (for example "
                 "--modified-bases 5mCG_5hmCG), and they are lost when reads are "
                 "realigned through FASTQ without keeping them (samtools fastq -T "
-                "MM,ML,MN, minimap2 -y). `wgsextract realign` keeps them; realign "
+                "MM,ML,MN, minimap2 -y). `wgsextract reads realign` keeps them; realign "
                 "from the original unaligned BAM."
             )
         elif platform == "pacbio":
@@ -604,7 +604,7 @@ def run_pileup(params: MethylationPileupParams) -> None:
     log_dependency_info([MODKIT])
     if not alignment_index(input_path):
         raise WGSExtractError(
-            f"{input_path} needs an index (.bai/.crai): wgsextract bam index -i "
+            f"{input_path} needs an index (.bai/.crai): wgsextract reads index -i "
             f"{input_path}"
         )
     threads = get_resource_threads(params.threads)

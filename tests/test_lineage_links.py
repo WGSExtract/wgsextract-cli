@@ -70,7 +70,7 @@ def test_2171_personal_report_html_includes_yfull_and_hras_links(
     _manifest(
         folder,
         "y_run",
-        "lineage y-haplogroup",
+        "lineage y",
         inputs=((cram, "input"),),
         outputs=((_touch(folder / "y_hg.txt"), "haplogroup_report"),),
         metrics={
@@ -82,7 +82,7 @@ def test_2171_personal_report_html_includes_yfull_and_hras_links(
     _manifest(
         folder,
         "mt_run",
-        "lineage mt-haplogroup",
+        "lineage mt",
         inputs=((cram, "input"),),
         outputs=((_touch(folder / "mt_hg.txt"), "haplogroup_report"),),
         metrics={
@@ -140,7 +140,7 @@ def test_2171_personal_report_y_links_fallback_when_marker_missing_or_invalid(
     _manifest(
         folder,
         "y_run",
-        "lineage y-haplogroup",
+        "lineage y",
         inputs=((cram, "input"),),
         outputs=((_touch(folder / "y_hg.txt"), "haplogroup_report"),),
         metrics={"haplogroup": "J-ZS241", "haplogroup_marker": "NA", "qc_score": 0.99},
@@ -163,7 +163,7 @@ def test_2171_personal_report_omits_links_for_unknown_haplogroup(
     _manifest(
         folder,
         "y_run",
-        "lineage y-haplogroup",
+        "lineage y",
         inputs=((cram, "input"),),
         outputs=((_touch(folder / "y_hg.txt"), "haplogroup_report"),),
         metrics={"haplogroup": "Unknown", "qc_score": 0.99},

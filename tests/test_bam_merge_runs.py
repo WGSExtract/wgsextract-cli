@@ -1,4 +1,4 @@
-"""``bam merge`` of several flow-cell runs of one sample (#339)."""
+"""``reads merge`` of several flow-cell runs of one sample (#339)."""
 
 import random
 import uuid
@@ -58,8 +58,8 @@ def _run(
 
 
 def _merge(tmp_path: Path, inputs, **fields) -> api.Result:
-    return api.bam.merge(
-        api.BamMergeParams(inputs=tuple(inputs), outdir=tmp_path / "out", **fields)
+    return api.reads.merge(
+        api.ReadsMergeParams(inputs=tuple(inputs), outdir=tmp_path / "out", **fields)
     )
 
 

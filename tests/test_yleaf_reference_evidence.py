@@ -40,7 +40,7 @@ def test_1729_gvcf_block_depth_does_not_trigger_low_pass_hint(tmp_path, native_t
         "chrY\t90\t.\tA\t<NON_REF>\t.\tPASS\tEND=160\tGT:DP:GQ\t0:2:60\n",
         META,
     )
-    result = CommandResult(command="lineage y-haplogroup")
+    result = CommandResult(command="lineage y")
     with collecting(result):
         analyze(Path(vcf), tmp_path / "out", build="hg38", no_ref_inference=True)
     assert "y_low_pass" not in {warning.code for warning in result.warnings}
@@ -104,7 +104,7 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
 
     def prediction(path, mode, assume=False):
         output = tmp_path / mode
-        result = CommandResult(command="lineage y-haplogroup")
+        result = CommandResult(command="lineage y")
         with collecting(result):
             file = analyze(
                 Path(path),
@@ -164,7 +164,7 @@ def test_1169_reference_blocks_need_quality_depth_and_sample_filter(
     )
     reference = write_fasta(tmp_path / "reference.fa", {"chrY": "A" * 1000})
     output = tmp_path / "results"
-    result = CommandResult(command="lineage y-haplogroup")
+    result = CommandResult(command="lineage y")
     with collecting(result):
         analyze(
             Path(vcf),
@@ -376,7 +376,7 @@ def test_1169_all_sites_reference_call_keeps_observed_ad_without_dp(
         '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Depths">\n',
     )
     output = tmp_path / "result"
-    result = CommandResult(command="lineage y-haplogroup")
+    result = CommandResult(command="lineage y")
     with collecting(result):
         analyze(Path(vcf), output, build="hg38", no_ref_inference=True)
     assert _marker_rows(output, "kit", "out")[100]["reads"] == "20"

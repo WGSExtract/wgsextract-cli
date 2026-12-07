@@ -1,6 +1,6 @@
 # Custom STR catalogs
 
-Use the same `--catalog` file with `wgsextract typing str` on short or long
+Use the same `--catalog` file with `wgsextract health repeats` on short or long
 reads. ExpansionHunter JSON is the recommended portable format. Write one
 entry per locus, using a unique ID, a single interval on the input's reference
 build, and a single A/C/G/T repeat motif of the form `(MOTIF)*`:

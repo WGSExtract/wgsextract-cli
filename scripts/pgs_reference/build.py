@@ -1,10 +1,10 @@
-"""Build the `score pgs` reference distributions (issue #617, Phase 2).
+"""Build the `health pgs` reference distributions (issue #617, Phase 2).
 
 For each curated score, the HGDP+1KG reference samples are scored with Phase
-1's variant rules, projected onto the `qc ancestry` PCA (ancestry-ref-1), and
+1's variant rules, projected onto the `ancestry admixture` PCA (ancestry-ref-1), and
 pgscatalog.calc's ancestry adjustments are fitted on them. The result is one
 file, ``wgsextract-pgs-hgdp1kg-v2.npz``, published as a GitHub release asset
-(``pgs-ref-2``) and downloaded by `score pgs` on first use. Version 1
+(``pgs-ref-2``) and downloaded by `health pgs` on first use. Version 1
 (``pgs-ref-1``) had PGS000027 for BMI; version 2 replaces it with PGS005198
 (issue #1165) and copies the other ten scores from version 1 unchanged.
 
@@ -24,7 +24,7 @@ Steps:
   matching each panel sample's projection to the in-sample PCs it reproduces.
 - ``pcs``: the reference panel's samples projected onto the ancestry
   reference's 10 PCs (plink2 ``--score variance-standardize`` with the PCA's
-  own allele frequencies, the projection `score pgs` applies to a user). The
+  own allele frequencies, the projection `health pgs` applies to a user). The
   3,129 samples the PCA was trained on (by ID, from ``training_ids.py``),
   those of them in the panel, are the training set, as the unrelated samples
   are in pgscatalog.calc; their projections are checked against their
@@ -37,7 +37,7 @@ Steps:
   pgsc_calc scores its reference).
 - ``overlaps``: where a sample also carries an indel starting at, or a
   deletion spanning, a scored SNV, Phase 1 would leave that SNV unmatched;
-  its contribution is swapped for the mean imputation `score pgs` applies.
+  its contribution is swapped for the mean imputation `health pgs` applies.
 - ``package``: pgscatalog.calc 0.3.1's adjustments fitted on the training
   samples (empirical distribution of the most similar region; Khera et al.
   2019 mean regression on PCs; Khan et al. 2022 / eMERGE GIRA mean+variance
@@ -369,7 +369,7 @@ def score(
                     + "\t".join(f"{ws.get(i, 0.0):.17g}" for i in order) + "\n")  # fmt: skip
     _plink(work, panel, "--extract", str(out / "weights.tsv"), "--freq",
            "--out", str(out / "panel"))  # fmt: skip
-    # Each region's frequencies among the training samples: `score pgs`
+    # Each region's frequencies among the training samples: `health pgs`
     # imputes a user's missing rows with those of the region they are most
     # similar to (panel-wide frequencies bias the imputed sum by up to 0.24 SD
     # for a non-European sample; out/617/impute_check.json).
@@ -424,7 +424,7 @@ def overlaps(work: Path, panel: Path) -> None:
     other non-SNV call starting at it (two records: ``ambiguous``) or a
     deletion spanning it (``overlapping_nonreference``). The panel was scored
     on the SNV record alone, so for each sample that carries such a record,
-    swap the SNV's contribution for its mean imputation, as `score pgs` does
+    swap the SNV's contribution for its mean imputation, as `health pgs` does
     for a user's unmatched calibration rows."""
     out = work / "scores"
     rows_by_id: dict[str, list[str]] = {}

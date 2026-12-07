@@ -17,7 +17,7 @@ import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
-const relate = sourceRule("qc/relate", { properties: { inputs: paths } });
+const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
 const exampleFile = (name: string, tag: string, readiness?: GenomeFile["readiness"]): GenomeFile => ({
   id: name,
   name,
@@ -89,7 +89,7 @@ test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and
 
 for (const [operation, extension, tag, properties] of [
   ["vcf/merge", "vcf.gz", "VCF", { extra_vcf: paths, vcf_input: { type: "string", format: "path" } }],
-  ["bam/merge", "bam", "BAM", { inputs: paths }],
+  ["reads/merge", "bam", "BAM", { inputs: paths }],
   ["microarray/merge", "txt.gz", "RAW", { inputs: paths }],
 ] as const) {
   test(`#1993: ${operation} accepts multiple files from the same person but not another person's files`, () => {
@@ -117,8 +117,8 @@ test("#2009: FASTQ recipes need a chosen operation and liftover needs a target",
   const schema = { properties: {} };
   assert.match(recipeErrors("fastq/merge", "merge-fastq", schema, {}).merge_lanes, /choose at least one/i);
   assert.deepEqual(recipeErrors("fastq/merge", "merge-fastq", schema, { interleave: true }), {});
-  assert.match(recipeErrors("fastq/split", "split-fastq", schema, {}).split_pairs, /choose at least one/i);
-  assert.deepEqual(recipeErrors("fastq/split", "split-fastq", schema, { split_runs: true }), {});
+  assert.match(recipeErrors("reads/split", "split-fastq", schema, {}).split_pairs, /choose at least one/i);
+  assert.deepEqual(recipeErrors("reads/split", "split-fastq", schema, { split_runs: true }), {});
   const input = "/allowed/kit.txt";
   assert.match(recipeErrors("microarray/liftover", "liftover-raw", schema, { input }).target, /target build/i);
   assert.deepEqual(recipeErrors("microarray/liftover", "liftover-raw", schema, { input, target: "38" }), {});
@@ -241,12 +241,12 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
     }).find(({ name }) => compatibleFile(file(tag), op, name))?.name;
   const alignment = ["input", "r1", "r2"];
   const imputation = ["input", "vcf_input"];
-  assert.equal(field("align", "FASTQ", alignment), "r1");
-  assert.equal(field("align", "BAM", alignment), "r1");
-  assert.equal(field("align", "CRAM", alignment), "r1");
-  assert.equal(compatibleFile(file("CRAM"), "align", "r2"), false);
-  assert.equal(field("realign", "BAM", alignment), "input");
-  assert.equal(field("realign", "FASTQ", alignment), undefined);
+  assert.equal(field("reads/align", "FASTQ", alignment), "r1");
+  assert.equal(field("reads/align", "BAM", alignment), "r1");
+  assert.equal(field("reads/align", "CRAM", alignment), "r1");
+  assert.equal(compatibleFile(file("CRAM"), "reads/align", "r2"), false);
+  assert.equal(field("reads/realign", "BAM", alignment), "input");
+  assert.equal(field("reads/realign", "FASTQ", alignment), undefined);
   assert.equal(field("vcf/deepvariant", "CRAM"), "input");
   assert.equal(field("vcf/phase", "VCF", imputation), undefined);
   assert.equal(field("extract/mito-vcf", "BAM"), "input");
@@ -257,17 +257,17 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
 
 test("#1992: an index repair fills the typed field without putting the affected path in the link", () => {
   const path = "/fixture/private-reads.bam";
-  const target = repairTarget({ repair_op: "bam/index", path }, "vcf/call");
+  const target = repairTarget({ repair_op: "reads/index", path }, "vcf/call");
   assert.ok(target);
   assert.ok(!target.href.includes(path));
   assert.match(target.href, /^\/next\/tools\/sort-index\?/);
   const query = new URLSearchParams(target.href.split("?")[1]);
   target.remember?.();
-  assert.deepEqual(repairDraft("bam/index", query.get("repair"), schema), { input: path });
-  assert.equal(repairDraft("bam/sort", query.get("repair"), schema), undefined);
-  const second = repairTarget({ repair_op: "bam/index", path: "/fixture/other.bam" }, "vcf/call");
+  assert.deepEqual(repairDraft("reads/index", query.get("repair"), schema), { input: path });
+  assert.equal(repairDraft("reads/sort", query.get("repair"), schema), undefined);
+  const second = repairTarget({ repair_op: "reads/index", path: "/fixture/other.bam" }, "vcf/call");
   second?.remember?.();
-  assert.equal(repairDraft("bam/index", query.get("repair"), schema), undefined);
+  assert.equal(repairDraft("reads/index", query.get("repair"), schema), undefined);
 });
 
 test("#1992: catalog operations keep required inputs accessible even when a server adds fields", () => {
@@ -363,8 +363,8 @@ test("#2009: score source modes follow live fields and order can change without 
     pgs_id: { type: "string" },
     pgs_ids: { type: "array", items: { type: "string" } },
   };
-  assert.equal(recipeMode("score/pgs", { properties: { trait: properties.trait } }), undefined);
-  const mode = recipeMode("score/pgs", { properties });
+  assert.equal(recipeMode("health/pgs", { properties: { trait: properties.trait } }), undefined);
+  const mode = recipeMode("health/pgs", { properties });
   assert.ok(mode);
   assert.equal(activeMode(mode.options, { pgs_id: "PGS000018" }), "pgs_id");
   const ordered = moveValue(["PGS000018", "PGS000002"], 1, -1);

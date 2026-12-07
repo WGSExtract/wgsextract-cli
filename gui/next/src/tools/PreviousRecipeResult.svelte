@@ -7,7 +7,7 @@
   import type { GenomeFile } from "../library.ts";
 
   let { source, op, refresh, file }: { source?: string; op: string; refresh: string; file?: GenomeFile } = $props();
-  const supported = $derived(["lineage/y-haplogroup", "lineage/mt-haplogroup", "qc/ancestry"].includes(op));
+  const supported = $derived(["lineage/y", "lineage/mt", "ancestry/admixture"].includes(op));
   const saved = useSavedResults(
     () => (source ? [source] : []),
     () => refresh,

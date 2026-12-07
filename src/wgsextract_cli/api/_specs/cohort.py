@@ -39,7 +39,7 @@ class CohortAnalysisParams(Params):
         None,
         minimum=0.0,
         config_key="cohort_min_relatedness",
-        help="Warn at or above this qc relate estimate (twice kinship; default 0.09).",
+        help="Warn at or above this ancestry relate estimate (twice kinship; default 0.09).",
     )
     outdir: Path | None = outdir_param("the working folder")
 

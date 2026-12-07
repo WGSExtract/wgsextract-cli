@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._specs.lineage import MtHaplogroupParams, YHaplogroupParams
+from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.core import haplogrep_trees, read_scope
 from wgsextract_cli.core.builds import canonical_build
@@ -42,7 +42,7 @@ def _cached(root: Path, files: dict[str, Any]) -> bool:
     return all(_present(root / name, meta["size"]) for name, meta in files.items())
 
 
-def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
+def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
     from wgsextract_cli.ydna.yleaf_native import custom_trees, data, trees
 
     library = Path(resolve_reference_library())
@@ -115,7 +115,7 @@ def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
 
 def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
-    if isinstance(params, MtHaplogroupParams):
+    if isinstance(params, LineageMtParams):
         ref = params.ref
         library = resolve_reference_library(
             ref if ref and read_scope.may_follow(ref) and ref.is_dir() else None
@@ -127,7 +127,7 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         meta = haplogrep_trees.MANIFEST["trees"][tree.id]
         if not _cached(tree.path.parent, meta["files"]):
             return [Asset(f"Haplogrep tree {tree.spec}", (meta["url"],), library)]
-    elif isinstance(params, YHaplogroupParams):
+    elif isinstance(params, LineageYParams):
         try:
             return _yleaf_missing(params, build)
         except WGSExtractError as error:

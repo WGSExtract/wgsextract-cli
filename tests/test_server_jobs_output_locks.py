@@ -16,7 +16,7 @@ pytestmark = pytest.mark.shared_fake_data
     ("op", "into_work"),
     [
         (
-            "bam/merge",
+            "reads/merge",
             lambda work, bam: {
                 "inputs": [str(bam), str(bam)],
                 "output": str(work / "m.bam"),

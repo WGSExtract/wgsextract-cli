@@ -2,7 +2,7 @@
 
 An alignment already on T2T has its chrY and chrM reads extracted. Any other
 has its Y (and Y-associated) and mitochondrial reads extracted, realigned to
-the reference library's T2T CHM13 v2.0 with ``realign``, and the chrY and chrM
+the reference library's T2T CHM13 v2.0 with ``reads realign``, and the chrY and chrM
 reads of that alignment kept. Reads from other build's Y that map elsewhere on
 T2T (the X-transposed region, for one) are left out, as they would be from a
 whole-genome T2T alignment."""
@@ -80,19 +80,19 @@ def t2t_reference(ref: PathInput | None) -> str:
 def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:
     """Realign ``reads`` to ``target`` in ``work``; the aligned BAM. Its
     intermediate outputs stay out of this command's result."""
-    from wgsextract_cli.api._specs.align import RealignParams
+    from wgsextract_cli.api._specs.reads import ReadsRealignParams
 
     from .realign import run_realign
 
     outdir = work / "realign"
-    params = RealignParams(
+    params = ReadsRealignParams(
         input=Path(reads),
         ref=Path(target),
         outdir=outdir,
         threads=threads,
         format="BAM",
     )
-    with execution_context.bound(result=CommandResult(command="realign")):
+    with execution_context.bound(result=CommandResult(command="reads realign")):
         run_realign(params)
     aligned = sorted(outdir.glob("*_aligned.bam"))
     if not aligned:

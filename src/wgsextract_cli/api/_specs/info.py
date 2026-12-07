@@ -96,7 +96,7 @@ class CalculateCoverageParams(Params):
     )
     by: Path | None = param(
         None,
-        help="Report depth per target of this BED (e.g. from 'panel bed'): mean, "
+        help="Report depth per target of this BED (e.g. from 'health panel bed'): mean, "
         "median and the fraction at >=10x, 20x, 30x and --min-depth, plus the "
         "on- versus off-target enrichment",
         flags=("--by",),
@@ -197,7 +197,7 @@ class InfoGeneParams(Params):
     vcf_input: Path | None = param(
         None,
         help="The sample's VCF (annotated with vep run, vcf clinvar, vcf gnomad "
-        "and vcf acmg for those columns) whose variants in the gene to list.",
+        "and health acmg for those columns) whose variants in the gene to list.",
         flags=("--vcf-input",),
         path="file",
     )

@@ -115,7 +115,7 @@ def _chunk_size(source):
 
 def _realign(source, ref, out, *extra):
     run_wgsextract(
-        "realign", "--input", str(source), "--ref", str(ref), "--outdir", str(out),
+        "reads", "realign", "--input", str(source), "--ref", str(ref), "--outdir", str(out),
         "--platform", "ont", "--threads", "2", "--memory", "256M",
         "--no-preflight", *extra,
     )  # fmt: skip
@@ -402,7 +402,7 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
         (tmp_path / "die").write_text("", encoding="utf-8")
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     with subprocess.Popen(
-        [sys.executable, "-m", "wgsextract_cli.main", "realign", *argv],
+        [sys.executable, "-m", "wgsextract_cli.main", "reads", "realign", *argv],
         env=env,
         cwd=cwd,
         stdout=subprocess.PIPE,
@@ -508,20 +508,24 @@ def test_resuming_needs_only_the_disk_space_left_to_fill(tmp_path, ont, monkeypa
     argv = _kill_chunked_run(tmp_path, ont, out, GROUP_SORT, 2)
     kept = sum(f.stat().st_size for f in out.rglob("*.chunks/**/*") if f.is_file())
     assert kept
-    fresh = CommandResult(command="realign")
+    fresh = CommandResult(command="reads realign")
     with monkeypatch.context() as patch:
         patch.setattr(shutil, "disk_usage", lambda _path: _Usage(1, 1, 0))
         with collecting(fresh), pytest.raises(WGSExtractError, match="GiB disk on"):
-            run_wgsextract("realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:])
+            run_wgsextract(
+                "reads", "realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:]
+            )
     assert fresh.details
     (needed,) = [d["needed_bytes"] for d in fresh.details["host_requirement"]["disk"]]
     # Too little for a fresh run, enough for the rest of this one.
     free = needed - kept / 2
     monkeypatch.setattr(shutil, "disk_usage", lambda _path: _Usage(10 * free, 0, free))
     with pytest.raises(WGSExtractError, match="GiB disk on"):
-        run_wgsextract("realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:])
+        run_wgsextract(
+            "reads", "realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:]
+        )
 
-    run_wgsextract("realign", *argv)
+    run_wgsextract("reads", "realign", *argv)
     clean = tmp_path / "clean"
     _realign(ont["cram"], ont["ref"], clean, "--chunk-size", _chunk_size(ont["cram"]))
     assert _records(str(out / "x_aligned.bam"), ont["ref"]) == _records(
@@ -539,7 +543,7 @@ def test_a_one_pass_rerun_removes_an_interrupted_runs_chunks(tmp_path, ont):
     argv = _kill_chunked_run(tmp_path, ont, out, MAPPING, 3)
     assert (out / "x_aligned.bam.chunks").is_dir()
 
-    run_wgsextract("realign", *argv, "--chunk-size", "0", "--no-preflight")
+    run_wgsextract("reads", "realign", *argv, "--chunk-size", "0", "--no-preflight")
     assert not (out / "x_aligned.bam.chunks").exists()
     _view("quickcheck", str(out / "x_aligned.bam"))
 
@@ -725,7 +729,7 @@ def test_a_url_with_a_query_or_credentials_is_refused(tmp_path, ont, suffix):
     with _serving(ont, "cram") as (_, _local, url):
         for address in (url + suffix, url.replace("://", "://user:pw@")):
             with pytest.raises(UsageError, match="public http"):
-                run_wgsextract("realign", "--input", address, "--ref", ont["ref"],
+                run_wgsextract("reads", "realign", "--input", address, "--ref", ont["ref"],
                                "--outdir", str(tmp_path / "out"))  # fmt: skip
     assert not (tmp_path / "out").exists()
 
@@ -740,7 +744,7 @@ def test_a_url_of_short_reads_is_refused(tmp_path, ont):
         pytest.raises(UsageError, match="ONT and PacBio"),
     ):
         run_wgsextract(
-            "realign", "--input", url, "--ref", ont["ref"],
+            "reads", "realign", "--input", url, "--ref", ont["ref"],
             "--outdir", str(tmp_path), "--platform", "illumina",
         )  # fmt: skip
     assert list(tmp_path.iterdir()) == []
@@ -777,7 +781,7 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
             result_file = tmp_path / "result.json"
             done = subprocess.run(
                 [sys.executable, "-m", "wgsextract_cli.main", "--json",
-                 "--result-file", str(result_file), "realign", "--input", address,
+                 "--result-file", str(result_file), "reads", "realign", "--input", address,
                  "--ref", ont["ref"], "--outdir", str(tmp_path / "out")],
                 capture_output=True, encoding="utf-8", errors="replace", cwd=tmp_path,
                 check=False,
@@ -787,10 +791,10 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
             assert SECRET not in done.stdout + done.stderr
             assert result_file.is_file()
 
-            params = api.RealignParams(input=address, ref=Path(ont["ref"]),
+            params = api.ReadsRealignParams(input=address, ref=Path(ont["ref"]),
                                        outdir=tmp_path / "out")  # fmt: skip
             with pytest.raises(CommandFailed, match="public http") as failed:
-                api.align.realign(params)
+                api.reads.realign(params)
             assert SECRET not in failed.value.result.to_json()
     assert _files_mentioning(tmp_path, SECRET) == []
     assert _files_mentioning(state_directory(), SECRET) == []
@@ -808,7 +812,7 @@ def test_an_unreachable_url_is_named_as_written(tmp_path, ont, url):
     host and port, dropping an IPv6 host's brackets, and a malformed port
     escaped as a bare ValueError instead of "Can't reach"."""
     with pytest.raises(WGSExtractError) as error:
-        run_wgsextract("realign", "--input", url, "--ref", ont["ref"],
+        run_wgsextract("reads", "realign", "--input", url, "--ref", ont["ref"],
                        "--outdir", str(tmp_path / "out"))  # fmt: skip
     assert f"Can't reach {url}" in str(error.value)
 

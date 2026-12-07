@@ -172,7 +172,7 @@ test("#2000: passive Next Jobs reads require a token, request local input paths 
       else response.writeHead(202).end();
     } else if (url.pathname === "/v1/jobs/running") {
       const invocation = request.headers["x-wgse-job-invocation"] === "1"
-        ? { command: "wgsextract bam sort --input '/fixture/reads with spaces.bam'", shell: "posix" }
+        ? { command: "wgsextract reads sort --input '/fixture/reads with spaces.bam'", shell: "posix" }
         : undefined;
       const inputs = request.headers["x-wgse-job-inputs"] === "1" ? { paths: ["/fixture/reads.bam"] } : undefined;
       response.writeHead(200, { "content-type": "application/json" });
@@ -387,7 +387,7 @@ test("#2009: Relatedness reads only unchanged, allowed TSVs from a successful jo
     if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
     const id = request.url.split("/").at(-1);
     const data = request.url === "/v1" ? { allowed_paths: roots } : {
-      id, op: id === "compare" ? "qc/relate" : "qc/ancestry", status: "succeeded", result: { outputs },
+      id, op: id === "compare" ? "ancestry/relate" : "ancestry/admixture", status: "succeeded", result: { outputs },
     };
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
   });
@@ -1007,14 +1007,14 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
   });
   const id = "b88856fa-8b78-43c2-908d-ee0ee84dc4a2";
   const origin = encodeURIComponent(JSON.stringify({ surface: "person", people: ["Example Person"] }));
-  assert.equal((await apiFetch(baseURL, "/v1/ops/panel/bed?wait=1", {
+  assert.equal((await apiFetch(baseURL, "/v1/ops/health/panel/bed?wait=1", {
     body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}',
     headers: { "x-wgse-job-id": id, "x-wgse-origin": origin },
   })).status, 202);
   const estimate = { op: "vcf/snp", params: { input: "/sample.bam", network: "full" } };
   assert.equal((await apiFetch(baseURL, "/v1/estimate", { body: estimate })).status, 202);
   for (const [route, body, code] of [
-    ["/v1/ops/bam/unindex", { input: "/sample.bam" }, "destructive"],
+    ["/v1/ops/reads/unindex", { input: "/sample.bam" }, "destructive"],
     ["/v1/library/register", { root: "demo", path: "../sample.bam", name: "Example" }, "path_not_allowed"],
   ]) {
     const result = await apiFetch(baseURL, route, { body });
@@ -1022,7 +1022,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
     assert.equal((await result.json()).error.code, code);
   }
   assert.equal((await apiFetch(baseURL, "/v1/jobs/job-1", { method: "DELETE" })).status, 202);
-  assert.equal(submissions[0].route, "/v1/ops/panel/bed?wait=1");
+  assert.equal(submissions[0].route, "/v1/ops/health/panel/bed?wait=1");
   assert.equal(submissions[0].id, id);
   assert.equal(submissions[0].origin, origin);
   assert.equal(submissions[0].body.network, "off");

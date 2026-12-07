@@ -40,7 +40,7 @@ def index_hint(
         path, kind, guard
     ):
         return None
-    op: ReadinessRepair = "bam/index" if kind in {"bam", "cram"} else "vcf/index"
+    op: ReadinessRepair = "reads/index" if kind in {"bam", "cram"} else "vcf/index"
     return repair_hint(op, path, input=str(path))
 
 
@@ -63,7 +63,7 @@ def alignment_indexable(path: Path, kind: str) -> bool:
 
 
 def sort_hint(path: Path) -> RepairHint:
-    return repair_hint("bam/sort", path, input=str(path))
+    return repair_hint("reads/sort", path, input=str(path))
 
 
 def bgzf_hint(path: Path, *, quick: bool = False) -> RepairHint:

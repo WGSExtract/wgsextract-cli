@@ -169,7 +169,7 @@ UG 100 reads (including MyHeritage and Nebula/DNA360 WGS) are single-end,
 Detection uses the read group or `--platform ultima`; choose explicitly for
 FASTQs whose names SRA replaces.
 
-- `align`/`realign` use BWA-MEM `-Y`, as Ultima/Broad do, retaining flow-order
+- `reads align`/`reads realign` use BWA-MEM `-Y`, as Ultima/Broad do, retaining flow-order
   read groups. Flow tags reverse when reads change strand (`samtools reset`
   does not do that). Realign streams BAM/CRAM to BWA without FASTQs.
 - GATK `MarkDuplicates --FLOW_MODE` requires matching single-end starts and
@@ -291,7 +291,7 @@ use text regions: the small-variant stage does not accept a BED file.
 
 `info gene --gene SYMBOL` puts one gene's local evidence together, offline: its
 span from the bundled NCBI RefSeq annotations (aliases resolve, as in
-`panel bed`), its RefSeq transcripts and exons when `ref gene-map` installed
+`health panel bed`), its RefSeq transcripts and exons when `ref gene-map` installed
 them, the sample's carried variants in it from `--vcf-input` (the same columns
 as `vcf table`: consequence, ClinVar, gnomAD frequency, research-only ACMG
 class) and `samtools depth` over each exon of `--input` (BAM or CRAM) against
@@ -310,7 +310,7 @@ wgsextract info gene --gene BRCA1 --input sample.cram --vcf-input sample_annotat
 each came from), `coverage` (gene, 100 bins and each distinct exon, with
 `below` when any base is under the threshold) and `notices`. A notice names
 what is missing and the command that makes it (`ref gene-map`, `vep run`,
-`vcf clinvar`, `vcf gnomad`, `vcf acmg`, `vcf call`); nothing is downloaded.
+`vcf clinvar`, `vcf gnomad`, `health acmg`, `vcf call`); nothing is downloaded.
 
 `info gene` has no online mode. The desktop's optional
 [gene.iobio hand-off](../gui/docs/gene-page.md#open-in-geneiobio) requires
@@ -325,7 +325,7 @@ Gene filtering (`--gene`) requires rebuilt/current `ref gene-map` maps,
 hg19/hg38 only, not T2T; see [reference verification](reference-genomes.md#verification-and-gene-maps).
 `vcf clinvar`, `vcf gnomad --max-af` and analyze's discovery report write
 technical `high`/`moderate`/`low` labels and reason codes to INFO/WGSE_CONF,
-`.confidence.tsv` and manifests. `vcf pharmcat` publishes confidence labels
+`.confidence.tsv` and manifests. `health pgx` publishes confidence labels
 only in its `.confidence.tsv` and manifest, not in an annotated VCF.
 Configure `confidence_*`,
 or override `--confidence-depth LOW HIGH` / `--confidence-gq LOW HIGH`.
@@ -364,14 +364,14 @@ hg38 only. Data is CC BY-SA 4.0 under the
 not for sale. The table retains licence, download creation dates and retrieval
 date; annotation copies them to the VCF header and `details.pharmgkb_source`.
 
-`vcf pharmcat` calls diplotypes/response phenotypes (CYP2C19, CYP2C9, DPYD,
+`health pgx` calls diplotypes/response phenotypes (CYP2C19, CYP2C9, DPYD,
 TPMT, …) and a [PharmCAT](https://pharmcat.org) prescribing report.
 Extract `pharmcat-pipeline-<version>.tar.gz`
 from [PharmCAT releases](https://github.com/PharmGKB/PharmCAT/releases) into
 `<reference library>/pharmcat` or `pharmcat_directory`; PharmCAT is not on
 conda. `pixi install -e pharmcat` supplies Python/Java/bcftools on macOS,
 Linux and Windows. Input must be GRCh38; gVCFs work. CYP2D6/HLA need reads,
-not a VCF: give `typing cyp2d6`'s `<stem>.cyp2d6.pharmcat.tsv` and `typing hla`'s
+not a VCF: give `health cyp2d6`'s `<stem>.cyp2d6.pharmcat.tsv` and `health hla`'s
 `<stem>.hla.pharmcat.tsv` via repeatable `--outside-call`. They merge into
 `<stem>.outside.tsv`, also picked up on later runs.
 The first run also needs PharmCAT's GRCh38 reference from Zenodo record 7288118
@@ -386,7 +386,7 @@ For a variants-only VCF delivered with its reads, add an indexed, coordinate-sor
 BAM/CRAM from the **same sample**:
 
 ```sh
-wgsextract vcf pharmcat --vcf-input sample.vcf.gz --alignment sample.cram \
+wgsextract health pgx --vcf-input sample.vcf.gz --alignment sample.cram \
   --ref /path/to/reference-library
 ```
 
@@ -422,18 +422,18 @@ In `details.pharmcat_genes`, each alternative includes PharmCAT's reported
 The gene-level `activity_score_consistent` is true only when every alternative
 reports the same usable score. Otherwise the gene-level `activity_score` is `null`.
 
-`typing smn` uses archived SMNCopyNumberCaller 1.1.2 (last Apache-2.0 release)
+`health smn` uses archived SMNCopyNumberCaller 1.1.2 (last Apache-2.0 release)
 for SMN1/SMN2 copy number. One SMN1 copy indicates a carrier, none SMA;
 two can be a “2+0” silent carrier, with associated g.27134T>G reported.
 It refuses long reads and gives no calls below 30x median short-read WGS;
 non-bwa-like mapping warns. Use the `smn` environment on Linux/macOS.
 It is not a diagnosis.
 
-`typing cyp2d6` (Cyrius), `typing hla` (T1K) and `typing str`
+`health cyp2d6` (Cyrius), `health hla` (T1K) and `health repeats`
 (ExpansionHunter) need indexed whole-genome BAM/CRAM (~30x).
 Install `cyrius`, `t1k` or `expansionhunter` explicitly on Linux/macOS.
 Cyrius is PolyForm Strict: noncommercial only, no distribution/modification;
-it is not bundled. If its index is missing, `typing hla --download` explicitly
+it is not bundled. If its index is missing, `health hla --download` explicitly
 allows T1K to download IPD-IMGT/HLA data and build the index at
 `<reference library>/downloads/t1k_hla`. Without `--download`, a missing index stops
 the command. For offline use, reuse the cached index or supply an existing
@@ -444,7 +444,7 @@ See [repeat expansions](ont.md#repeat-expansions).
 
 ### Long-read paralog typing
 
-`typing paraphase` calls copy number and haplotypes for groups of highly
+`health paralogs` calls copy number and haplotypes for groups of highly
 similar genes, such as SMN1/SMN2, PMS2 and its pseudogene, and STRC. It
 needs an indexed whole-genome PacBio HiFi or ONT BAM/CRAM and the matching
 indexed FASTA without ALT contigs. A BAM's unused decoys don't need to be
@@ -455,7 +455,7 @@ warning, manifest and call files mark it accordingly.
 
 ```sh
 pixi install --locked -e paraphase
-wgsextract typing paraphase -i sample.cram --ref hs38.fa.gz --genes SMN1,PMS2,STRC -t 4
+wgsextract health paralogs -i sample.cram --ref hs38.fa.gz --genes SMN1,PMS2,STRC -t 4
 ```
 
 The optional environment (Linux and macOS) pins Paraphase 3.3.1 under
@@ -497,8 +497,8 @@ TNXB counts are included only when explicitly reported, not inferred from
 RCCX ending haplotypes.
 
 If a HiFi result explicitly supplies an unambiguous CYP2D6 star diplotype,
-`typing paraphase` writes `<stem>.cyp2d6.outside.tsv`. Pass it to
-`wgsextract vcf pharmcat --outside-call <stem>.cyp2d6.outside.tsv`. The file
+`health paralogs` writes `<stem>.cyp2d6.outside.tsv`. Pass it to
+`wgsextract health pgx --outside-call <stem>.cyp2d6.outside.tsv`. The file
 contains the diplotype, leaving PharmCAT to determine the phenotype. The
 supported Paraphase engines may report only CYP2D6 copy number, haplotypes
 or fusions, not a star diplotype; those results do not produce this file.
@@ -517,13 +517,13 @@ These results are not a diagnosis.
 
 ### Target copy-number screening
 
-Use `typing target-cnv` to estimate germline copy number over named intervals
+Use `health target-cnv` to estimate germline copy number over named intervals
 in an indexed short-read WGS BAM or CRAM. Supply a matching indexed FASTA
 and a BED (zero-based start, exclusive end; optional target name in column 4).
-For exact gene spans, use `panel bed --build BUILD --genes SYMBOLS --no-merge`.
+For exact gene spans, use `health panel bed --build BUILD --genes SYMBOLS --no-merge`.
 
 ```sh
-wgsextract typing target-cnv -i sample.cram --ref hs38.fa.gz --bed targets.bed
+wgsextract health target-cnv -i sample.cram --ref hs38.fa.gz --bed targets.bed
 ```
 
 The `<stem>.target-cnv.tsv` report includes mean read depth, GC fraction,
@@ -561,7 +561,7 @@ not qualify an interval. Relative to GC-matched diploid depth,
 ratios ≤0.15, 0.35–0.65, and 0.85–1.25 give CN 0, 1, and 2 respectively,
 with `medium` confidence and reason `masked_region_curated_call`. Other
 ratios stay withheld. At supported loci, the `specialist` column points to
-`typing smn`, `typing cyp2d6`, long-read `typing paraphase`, or external
+`health smn`, `health cyp2d6`, long-read `health paralogs`, or external
 [RHtyper](https://github.com/disonchang/RHtyper). A depth call does not
 determine RHD alleles or blood type. The same recommendations appear in
 [exon callability](exon-callability.md) for known specialist exons.

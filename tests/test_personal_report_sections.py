@@ -92,7 +92,7 @@ def test_1967_folder_override_requires_a_single_person(
         "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
     ], tmp_path / "MOTHER.bam"))  # fmt: skip
     separate = _manifest(
-        folder, "mother", "lineage mt-haplogroup", inputs=((other_reads, "input"),)
+        folder, "mother", "lineage mt", inputs=((other_reads, "input"),)
     )
     assert declared_sex(only_child) == []
     separate.unlink()
@@ -136,7 +136,7 @@ def test_1967_cram_report_evidence_requires_a_matching_header(
         ])  # fmt: skip
         evidence = _touch(tmp_path / f"{label}-lineage.txt")
         _manifest(
-            tmp_path, f"{label}-lineage", "lineage mt-haplogroup",
+            tmp_path, f"{label}-lineage", "lineage mt",
             inputs=((reads, "input"),), outputs=((evidence, "haplogroup_report"),),
             metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.99},
         )  # fmt: skip
@@ -190,7 +190,7 @@ def test_1967_cram_report_evidence_requires_a_matching_header(
     SampleWorkspace(external_only).set_overrides({"sex": "Female"})
     for participant in ("CHILD", "MOTHER"):
         _manifest(
-            external_only, participant, "lineage mt-haplogroup",
+            external_only, participant, "lineage mt",
             inputs=((tmp_path / f"{participant}.cram", "input"),),
         )  # fmt: skip
         if participant == "CHILD":
@@ -223,7 +223,7 @@ def test_1900_shared_vcf_reports_do_not_borrow_other_participants_reads(
                   inputs=((family, "vcf_input"), (bam, "input")))  # fmt: skip
         evidence = _touch(tmp_path / f"{subject}-lineage.txt")
         manifest = _manifest(
-            tmp_path, f"{subject}-lineage", "lineage mt-haplogroup",
+            tmp_path, f"{subject}-lineage", "lineage mt",
             inputs=((bam, "input"),), outputs=((evidence, "haplogroup_report"),),
             metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.99},
         )  # fmt: skip
@@ -269,8 +269,8 @@ def test_1287_1617_report_shows_the_samples_matched_research_statistic(
         "NOC2L\tNM_NOC2L\tMANE Select\t+\t1\t1\tchr1\t944210\t944210\t944210\t944210\t\n",
         encoding="utf-8",
     )
-    audit = api.panel.audit(
-        api.PanelAuditParams(
+    audit = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=vcf,
             exons=exons,
@@ -282,7 +282,7 @@ def test_1287_1617_report_shows_the_samples_matched_research_statistic(
     failed_attempt = _manifest(
         tmp_path,
         "later-same-panel",
-        "panel audit",
+        "health panel audit",
         inputs=((vcf, "vcf_input"), (panel, "panel")),
         status="failed",
         finished="2099-01-01T00:00:00+00:00",
@@ -291,7 +291,7 @@ def test_1287_1617_report_shows_the_samples_matched_research_statistic(
     _manifest(
         tmp_path,
         "later-other-panel",
-        "panel audit",
+        "health panel audit",
         inputs=((vcf, "vcf_input"), (other_panel, "panel")),
         status="failed",
         finished="2099-01-02T00:00:00+00:00",
@@ -340,8 +340,8 @@ def test_1287_shared_panel_file_never_connects_another_samples_audit(
     alignment = _touch(alice / "alice.bam")
     panel, calls, gvcf = _audit_inputs(bob, phase_set="1")
     panel = panel.rename(alice / "shared-panel.json")
-    api.panel.audit(
-        api.PanelAuditParams(
+    api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=calls,
             research_panel=True,
@@ -351,8 +351,8 @@ def test_1287_shared_panel_file_never_connects_another_samples_audit(
     report = pr.build_report(alice, input_file=alignment, results=(shared,))
     assert "panel_audit" not in report["sections"]
     own_gvcf = gvcf.rename(alice / "sample.g.vcf")
-    api.panel.audit(
-        api.PanelAuditParams(
+    api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=calls,
             gvcf=own_gvcf,
@@ -415,7 +415,7 @@ def test_pharmcat_genes_take_their_weakest_labelled_call(sample):
     _manifest(
         sample,
         "HG002.report.html",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((sample / "HG002.vcf.gz", "input"),),
         outputs=(
             (report, "pharmcat_report"),
@@ -435,8 +435,8 @@ def test_pharmcat_genes_take_their_weakest_labelled_call(sample):
 
 @needs_htslib
 def test_842_non_definition_reference_blocks_do_not_downgrade_gene_report(sample):
-    from wgsextract_cli.api.vcf import VcfPharmcatParams
-    from wgsextract_cli.commands.vcf.pharmcat import label_pgx_calls, prepare_input
+    from wgsextract_cli.api.health import HealthPgxParams
+    from wgsextract_cli.commands.health.pharmcat import label_pgx_calls, prepare_input
     from wgsextract_cli.core.variant_confidence import write_table
 
     release = sample / "release"
@@ -465,7 +465,7 @@ def test_842_non_definition_reference_blocks_do_not_downgrade_gene_report(sample
     work = sample / "work"
     work.mkdir()
     prepare_input(vcf, str(release), str(reference), str(work))
-    confidence = label_pgx_calls(vcf, str(work), VcfPharmcatParams())
+    confidence = label_pgx_calls(vcf, str(work), HealthPgxParams())
     assert {(f.pos, f.ref) for f in confidence.findings} == {
         (105, "A"),
         (106, "A"),
@@ -494,7 +494,7 @@ def test_842_non_definition_reference_blocks_do_not_downgrade_gene_report(sample
     _manifest(
         sample,
         "definition-reference",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((Path(vcf), "input"),),
         outputs=((phenotypes, "pharmcat_phenotypes"), (table, "confidence_table")),
     )
@@ -538,7 +538,7 @@ def test_843_ambiguous_pgx_is_one_gene_without_definitive_conflicting_guidance(
     _manifest(
         sample,
         "ambiguous",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((sample / "HG002.vcf.gz", "input"),),
         outputs=((phenotype, "pharmcat_phenotypes"),),
     )
@@ -566,7 +566,7 @@ def test_low_coverage_warning_lowers_a_haplogroup_label(sample):
     _manifest(
         sample,
         "haplogrep",
-        "lineage mt-haplogroup",
+        "lineage mt",
         outputs=((sample / "haplogrep_results.txt", "haplogroup_report"),),
         metrics={"haplogroup": "H1a", "haplogroup_quality": 0.99},
         warnings=(("low_coverage", "Low coverage."),),
@@ -668,7 +668,7 @@ def test_issue_846_failed_str_does_not_fail_sample_overview(tmp_path):
     _manifest(
         tmp_path,
         "str",
-        "typing str",
+        "health repeats",
         inputs=((alignment, "alignment"),),
         status="failed",
     )

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, TypedDict
 
-from wgsextract_cli.commands.qc.relate import (
+from wgsextract_cli.commands.ancestry.relate import (
     CALLED_ONLY_MAX_HOM_REF,
     MIN_SHARED_SITES,
     relationship,
@@ -198,7 +198,7 @@ def compare(left: Fingerprint, right: Fingerprint) -> Evidence | None:
         return None
     pairs = [(left.calls[site], right.calls[site]) for site in shared]
     for index in (0, 1):
-        # As in qc relate, variant-only VCFs can inflate apparent relatedness.
+        # As in ancestry relate, variant-only VCFs can inflate apparent relatedness.
         if (
             sum(pair[index] == 0 for pair in pairs)
             < len(shared) * CALLED_ONLY_MAX_HOM_REF

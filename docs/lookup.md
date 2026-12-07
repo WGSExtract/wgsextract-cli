@@ -54,7 +54,7 @@ same `wgsextract.lookup/1` document as the result's `details`.
   an error that suggests `--locus`. A missing table is an error naming the
   command that builds it; it is never fetched.
 - `--gene`: a symbol or alias in the packaged NCBI RefSeq annotation (the one
-  `panel bed` uses, for GRCh37, GRCh38 and CHM13v2.0). Its calls come in pages
+  `health panel bed` uses, for GRCh37, GRCh38 and CHM13v2.0). Its calls come in pages
   of `--limit` (default 50, at most 1000); `--cursor` takes the previous
   page's `next_cursor`.
 

@@ -1,6 +1,6 @@
 # Hardware and acceleration
 
-Alignment (`align`, `realign`) is the slowest step for a whole genome. This
+Alignment (`reads align`, `reads realign`) is the slowest step for a whole genome. This
 page says which hardware speeds it up and by how much. Each figure is labelled:
 
 - **measured**: timed by this project;
@@ -38,7 +38,7 @@ For installation, thread sizing and chr20 results, see
 
 FASTQ alignment requires an explicit `--ref FASTA` when the library holds
 several genomes: reads cannot identify the intended reference.
-`align` validates every FASTQ record before mapping. Paired files need equal
+`reads align` validates every FASTQ record before mapping. Paired files need equal
 counts and ordered matching names (`/1`/`/2` accepted); truncated FASTQ or
 gzip fails. Setup/platform checks run first. Completed alignment must contain
 exactly one primary record per FASTQ read, not counting secondary/supplementary
@@ -59,7 +59,7 @@ batches. On references with ALT contigs (hs38DH/full GRCh38), BWA gets a
 `<ref>.alt` list. Without it, reads across ~110 Mb of duplicated sequence
 (including HLA) get MAPQ 0 or land on ALT copies, losing variants.
 WGS Extract v4 aligned that way; callers, microarray and trios warn,
-and `realign` recovers the affected regions. See [input diagnostics](usage.md#inspecting-an-alignment).
+and `reads realign` recovers the affected regions. See [input diagnostics](usage.md#inspecting-an-alignment).
 `pet-align` writes beside the R1 FASTQ unless `--outdir` is given.
 
 Short-read realign checks the first 10,000 primary reads and, when indexed,
@@ -68,7 +68,7 @@ primary reads (neither first nor second mate, e.g. flag 0 or 4) with exit 1,
 rather than silently discarding them. This costs ~0.1 s on a 30x CRAM versus
 ~3 min for an exact count. Sampling can miss rare single-end reads in paired
 input, so extraction also counts dropped reads and warns. Extract such inputs
-with `bam unalign --se`, then `align` the single-end FASTQ.
+with `bam unalign --se`, then `reads align` the single-end FASTQ.
 ONT, PacBio and Ultima `--platform` paths handle single ends themselves.
 
 Paired short-read realign streams newly extracted reads as interleaved pairs
@@ -98,7 +98,7 @@ Kinetics tags `fi`/`ri`/`fp`/`rp` do not carry through.
 `movie.ccs.bam` gives `movie.fastq.gz` and `movie_aligned.bam`, also for ONT.
 
 Streaming long-read realign uses neither pbmm2 nor `--gpu`. For pbmm2 give PacBio BAM
-to `align --r1 BAM --aligner pbmm2`, which reads primary records itself;
+to `reads align --r1 BAM --aligner pbmm2`, which reads primary records itself;
 convert CRAM with `bam to-bam` first.
 ONT read groups/UUID read names select minimap2 `map-ont`; CPU alignment
 and sorting retain MM/ML. See [ONT](ont.md) for methylation, Sniffles,
@@ -198,7 +198,7 @@ bwa-mem2's index without its `.0123` file, several times faster. Bioconda's
 build needs a newer htslib than the default environment's samtools, so it has
 its own environment; install it with `pixi install --locked -e bwa-mem3` (Linux
 and macOS). On Linux, when it is installed and the reference has bwa-mem2's
-index, `align` and `realign` run it in place of bwa or bwa-mem2 (whichever
+index, `reads align` and `reads realign` run it in place of bwa or bwa-mem2 (whichever
 `--aligner` or `auto` chose), under the same memory rules as `wgse-bwa-mem3` on
 a Mac ([Apple Silicon](#apple-silicon-metal)): in bwa's place its pipeline must
 fit the RAM available, so on 16 GB computers bwa usually runs. Ultima reads keep
@@ -207,7 +207,7 @@ bwa-mem3 older than 0.16.0, or one whose `bwa-mem3 version` fails, raises the
 `native_aligner_unusable` warning and bwa or bwa-mem2 runs. The result manifest
 records `native_aligner` `bwa-mem3` and `bwa_mem3_mode`, as on a Mac.
 
-**Measured** with `wgsextract align` on the first 5M HG002 read pairs (30x
+**Measured** with `wgsextract reads align` on the first 5M HG002 read pairs (30x
 NovaSeq) on hs38, 16 threads, BAM output, two rounds in reversed order, on
 Azure 16-vCPU, 64 GiB VMs with Ubuntu 24.04. The records were the same with and
 without bwa-mem3 (SHA-256 of `samtools view`, 10,062,598 records):
@@ -600,15 +600,15 @@ The gain is modest. Measured at 4 threads on an 8-core Linux workstation
 
 ## NVIDIA GPUs (`--gpu`, Parabricks)
 
-`align --gpu` and `realign --gpu` run [NVIDIA Parabricks](https://docs.nvidia.com/clara/parabricks/):
+`reads align --gpu` and `reads realign --gpu` run [NVIDIA Parabricks](https://docs.nvidia.com/clara/parabricks/):
 `fq2bam` (BWA-MEM, sorting and duplicate marking) for short reads, and its
 minimap2 for PacBio HiFi FASTQs. Streaming long-read realignment directly
 from BAM/CRAM refuses `--gpu` to retain tags; supply FASTQs for that GPU path.
 
 | Command | With `--gpu` |
 | :--- | :--- |
-| `align`, `realign` (short reads) | `pbrun fq2bam`, same index, `.alt` and read group as `--aligner bwa` |
-| `align`, `realign` with supplied FASTQs (HiFi) | minimap2 `map-hifi`, or `map-pbmm2` for `--aligner pbmm2` |
+| `reads align`, `reads realign` (short reads) | `pbrun fq2bam`, same index, `.alt` and read group as `--aligner bwa` |
+| `reads align`, `reads realign` with supplied FASTQs (HiFi) | minimap2 `map-hifi`, or `map-pbmm2` for `--aligner pbmm2` |
 | `vcf deepvariant` | WGS, WES, PACBIO or ONT_R104 (`--mode ont`); no checkpoint/hybrid. ONT mapping is tested, GPU ONT accuracy is not qualified. With native wgse-deepvariant ≥0.3.0 and weights installed, WGS/ONT use CUDA instead. |
 | `vcf gatk` | HaplotypeCaller |
 
@@ -738,8 +738,8 @@ on an NVIDIA GPU, as `wgse-bwa --metal` does on a Mac
 ([native/README.md](../native/README.md#linux-x86-64-and-nvidia-gpus-cuda)).
 It writes bwa's exact alignments and is **experimental**.
 
-- **When it runs:** with `native_aligners = "auto"` (the default), `align` and
-  `realign` run `wgse-bwa --backend auto` in place of bwa when it's on `PATH`.
+- **When it runs:** with `native_aligners = "auto"` (the default), `reads align` and
+  `reads realign` run `wgse-bwa --backend auto` in place of bwa when it's on `PATH`.
   It uses the GPU when its capabilities report `cuda_available`, and otherwise
   aligns on the CPU. If the GPU fails during a run, it finishes on the CPU with
   the same alignments.
@@ -767,7 +767,7 @@ Long reads work the same way with `wgse-minimap2` 0.4.0 or later (minimap2
 2.31), which also writes its upstream aligner's exact alignments
 ([native/README.md](../native/README.md#wgse-minimap2-on-linux-x86-64)):
 
-- **When it runs:** `align` and `realign` run `wgse-minimap2 --backend auto` in
+- **When it runs:** `reads align` and `reads realign` run `wgse-minimap2 --backend auto` in
   place of minimap2 for ONT, HiFi and other long reads. Its base-level gap fills
   run on the GPU and the rest on the CPU. Short reads (`sr`) stay entirely on the
   CPU.
@@ -780,7 +780,7 @@ Long reads work the same way with `wgse-minimap2` 0.4.0 or later (minimap2
   that extra RAM wouldn't fit, it runs on the CPU. On a Mac, `wgse-minimap2`
   still runs on the CPU.
 
-On the same Linux host, a streamed whole-genome HG002 ONT `realign` with CUDA
+On the same Linux host, a streamed whole-genome HG002 ONT `reads realign` with CUDA
 finished about 8% sooner than upstream CPU minimap2 (15.3 h vs 16.6 h) and
 produced identical sorted decoded-record digests; see
 [whole-genome ONT requirements](resource_estimates.md#whole-genome-ont-requirements)
@@ -795,7 +795,7 @@ failure/fallback tests also passed on the RTX 3090.
 
 On Linux ARM64 (for example Graviton, Ampere or Cobalt), the linux-aarch64
 `wgse-bwa` package has no GPU backend; its CPU backend runs bwa's steps with
-the same exact NEON replacements as on a Mac, and `align` and `realign` run it
+the same exact NEON replacements as on a Mac, and `reads align` and `reads realign` run it
 in place of bwa the same way (`native_aligner_backend` is `cpu`). On a 16-vCPU Cobalt 100 (Neoverse N2), wgse-bwa 0.10.0
 aligned the first 5M HG002 pairs on hs38 in 224 s against Bioconda bwa's 282 s
 (−20%, median of three interleaved rounds, 16 threads, `-K 10000000`), with
@@ -857,7 +857,7 @@ alignments as its upstream release and reads the same index files; `wgse-bwa`,
 Install them as the [Installing](../native/README.md#installing) section of
 `native/README.md` describes; WGS Extract doesn't install them.
 
-When one is on `PATH`, `align` and `realign` run it in place of bwa, bwa-mem2
+When one is on `PATH`, `reads align` and `reads realign` run it in place of bwa, bwa-mem2
 or minimap2 (`native_aligners = "auto"`, the default; `--native-aligners off`
 or `native_aligners = "off"` in `config.toml` turns this off). The upstream
 aligner is still needed: it builds missing indexes. Each run asks the build for
@@ -881,7 +881,7 @@ the check, or is older than the oldest supported release, raises the
     bwa-mem2 that would run instead (`wgse-bwa-mem2` 0.5.0 and later, which
     also leaves out the `.0123` file, may need less, and then runs).
     An explicit `--aligner bwa-mem2` still stops before aligning (and before
-    `realign` extracts FASTQs) when that estimate doesn't fit the RAM
+    `reads realign` extracts FASTQs) when that estimate doesn't fit the RAM
     available, as bwa-mem2's own would.
 
   Otherwise `wgse-bwa` or `wgse-bwa-mem2` runs as below. Ultima reads keep
@@ -960,7 +960,7 @@ the check, or is older than the oldest supported release, raises the
     `2` makes a larger file with shorter walks; on x86 Linux interval 8 wasn't
     clearly faster than 16), `--list` shows the FASTA's files and the
     one `wgse-bwa` would read here, and `--delete` removes them.
-  - `align` and `realign` read it with `--dense-suffix-array`, or
+  - `reads align` and `reads realign` read it with `--dense-suffix-array`, or
     `dense_suffix_array = true` in `config.toml` (`--no-dense-suffix-array`
     turns that off for a run). Otherwise wgse-bwa 0.12.1 or later gets
     `--dense-sa off`, so a file left beside the index isn't read.
@@ -1002,7 +1002,7 @@ and bwa-mem2 on the fake genome, on the same genome with three ALT contigs
 The builds are `macos-aligners-N` prerelease assets; see
 [native/README.md](../native/README.md) for their measured speed.
 [A 30x genome on a 16 GB Apple M1](apple-silicon-16gb.md) measures every
-command, and a whole genome from `realign` to `report`, on the smallest Apple
+command, and a whole genome from `reads realign` to `report`, on the smallest Apple
 Silicon Mac.
 
 ### bcftools with mimalloc

@@ -286,8 +286,8 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
                 id: "formats", kind: "checkboxGroup", label: "Formats", layout: "rows",
                 options: [{ id: "ancestry", group: "AncestryDNA", title: "v1" }, { id: "myheritage", group: "MyHeritage", title: "v1" }],
             }], actions: [
-                { id: "generate", title: "Generate", command: { executable: "run-wgsextract.sh", arguments: ["align"] } },
-                { id: "missing", title: "Missing input", command: { executable: "run-wgsextract.sh", arguments: ["bam", "sort", "{{fixture_input}}"] } },
+                { id: "generate", title: "Generate", command: { executable: "run-wgsextract.sh", arguments: ["reads", "align"] } },
+                { id: "missing", title: "Missing input", command: { executable: "run-wgsextract.sh", arguments: ["reads", "sort", "{{fixture_input}}"] } },
                 { id: "check", title: "Check formats", command: { executable: "run-wgsextract.sh", arguments: ["microarray", "compare"] } },
             ],
         }, { id: "refinements", title: "Refinements", subsection: true }] },
@@ -345,12 +345,12 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
     const openEvidence = page.waitForResponse(response => response.url().endsWith("/api/certification/open") && response.ok());
     await page.keyboard.press("Enter");
     await openEvidence;
-    assert.deepEqual(opened, ["#command-bam-sort"]);
+    assert.deepEqual(opened, ["#command-reads-sort"]);
     await saveNetworkSettings({ mode: "off" });
     const blockedEvidence = page.waitForResponse(response => response.url().endsWith("/api/certification/open") && response.status() === 403);
     await page.keyboard.press("Enter");
     await blockedEvidence;
-    assert.deepEqual(opened, ["#command-bam-sort"]);
+    assert.deepEqual(opened, ["#command-reads-sort"]);
 
     const ratios = await page.evaluate(() => {
         const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });

@@ -23,7 +23,7 @@ const buildOverride = { label: [/build override/i], help: [/use the detected bui
 const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
-  "bam/merge.sample": outputSample,
+  "reads/merge.sample": outputSample,
   "bam/to-ubam.sample": outputSample,
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
@@ -32,7 +32,7 @@ const requiredCopy = {
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
-  "lineage/y-haplogroup.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
+  "lineage/y.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
   "lineage/y-str.build": buildOverride,
   "methylation/pileup.context": { help: [/cpg sites or all cytosines/i, /overrides the configured setting/i] },
   "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },
@@ -42,14 +42,14 @@ const requiredCopy = {
   "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
   "sample/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
   "sample/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
-  "score/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
-  "score/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
-  "score/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
+  "health/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
+  "health/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
+  "health/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
   "microarray.assume_hom_ref": { help: [/confidently called/i, /leave unreported sites blank/i] },
   "vcf/alphamissense.min_score": extraScoreFile,
   "vcf/cadd.min_score": extraScoreFile,
   "vcf/call.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
-  "vcf/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
+  "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
   "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
   "vcf/clair3.reference_evidence": extraGvcf,
   "vcf/deepvariant.model_type": {
@@ -65,7 +65,7 @@ const requiredCopy = {
   "vcf/gatk.scatter": { label: [/ultima flow-mode/i], help: [/opt in/i, /can change genotypes and annotations/i] },
   "vcf/gerp.min_score": extraScoreFile,
   "vcf/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
-  "vcf/pharmcat.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
+  "health/pgx.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
   "vcf/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
   "vcf/impute.vcf_input": {
     label: [/genotype vcf/i],
@@ -151,7 +151,7 @@ tokens = {
     "extract/region.formats": REGION_FORMATS,
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
     "report.gene_list": list(builtin_ids()),
-    "score/pgs.trait": list(CURATED),
+    "health/pgs.trait": list(CURATED),
     "vcf/call.types": CALL_TYPES,
     "vcf/chain-annotate.annotations": [*_VCF_STEPS, "vep", "gtex"],
 }
@@ -247,7 +247,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       assert.ok(recipe, `${slug} / ${op} has no presentation recipe`);
       assert.ok(recipe.summary.trim(), `${op} has no plain-language summary`);
       const { params } = await describe(op);
-      if (op === "score/pgs") {
+      if (op === "health/pgs") {
         const options = recipeMode(op, params).options.map(({ value }) => value);
         for (const name of params["x-ui-input-alternatives"].flat(2)) assert.ok(options.includes(name), name);
         assert.ok(options.includes("scoring_file"));
@@ -273,7 +273,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
         const key = `${op}.${name}`;
         if (presentation?.reorder)
           assert.ok(
-            key === "score/pgs.pgs_ids" || (key === "vcf/chain-annotate.annotations" && slug === "scores"),
+            key === "health/pgs.pgs_ids" || (key === "vcf/chain-annotate.annotations" && slug === "scores"),
             `${key} needs explicit support for order`
           );
         const description = `${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`;

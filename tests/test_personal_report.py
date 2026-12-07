@@ -175,7 +175,7 @@ def sample(tmp_path: Path) -> Path:
     _manifest(
         folder,
         "haplogrep",
-        "lineage mt-haplogroup",
+        "lineage mt",
         inputs=((cram, "input"),),
         outputs=((haplogrep, "haplogroup_report"),),
         metrics={"haplogroup": "H1a", "haplogroup_quality": 0.95},
@@ -248,7 +248,7 @@ def sample(tmp_path: Path) -> Path:
     _manifest(
         folder,
         "HG002_cyp2d6",
-        "typing cyp2d6",
+        "health cyp2d6",
         inputs=((cram, "input"),),
         outputs=((calls, "cyp2d6_calls"),),
         metrics={
@@ -293,21 +293,21 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
         "wgsextract info --detailed -i HG002.cram",
         "wgsextract qc contamination -i HG002.cram",  # #616
     ]
-    assert hints["lineage"] == ["wgsextract lineage y-haplogroup -i HG002.cram"]
+    assert hints["lineage"] == ["wgsextract lineage y -i HG002.cram"]
     assert hints["pharmacogenomics"] == [
-        "wgsextract vcf pharmcat --vcf-input HG002.vcf.gz",
-        "wgsextract typing hla -i HG002.cram",
+        "wgsextract health pgx --vcf-input HG002.vcf.gz",
+        "wgsextract health hla -i HG002.cram",
     ]
-    assert hints["carrier_screening"] == ["wgsextract typing smn -i HG002.cram"]
-    assert hints["repeat_expansions"] == ["wgsextract typing str -i HG002.cram"]
+    assert hints["carrier_screening"] == ["wgsextract health smn -i HG002.cram"]
+    assert hints["repeat_expansions"] == ["wgsextract health repeats -i HG002.cram"]
     assert hints["microarray"] == ["wgsextract microarray -i HG002.cram"]
     assert hints["clinvar"] == []
     assert hints["exon_callability"] == [  # #1177
         "wgsextract vcf snp -i HG002.cram --reference-evidence gvcf",
-        "wgsextract vcf callability --vcf-input HG002.vcf.gz",
+        "wgsextract health callability --vcf-input HG002.vcf.gz",
     ]
     assert hints["mitochondrial"] == [  # #1175
-        "wgsextract lineage mt-haplogroup -i HG002.cram --contamination"
+        "wgsextract lineage mt -i HG002.cram --contamination"
     ]
     assert hints["structural_variants"] == [  # #618
         "wgsextract vcf sv -i HG002.cram, then "
@@ -547,7 +547,7 @@ def _two_people(folder: Path) -> Path:
         _manifest(
             folder,
             f"{person}_haplogrep",
-            "lineage mt-haplogroup",
+            "lineage mt",
             inputs=((cram, "input"),),
             outputs=((_touch(folder / f"{person}_mt.txt"), "haplogroup_report"),),
             metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.95},
@@ -571,7 +571,7 @@ def _acmg_run(
     mutyh_info: str = "",
     hom_ref_samples: frozenset[str] = frozenset(),
 ) -> Path:
-    """A `vcf acmg` run (issue 629) on the sample's VEP VCF: a carried LP in
+    """A `health acmg` run (issue 629) on the sample's VEP VCF: a carried LP in
     MUTYH and P elsewhere, a carried VUS, and an LP the sample doesn't carry.
     ``hom_ref_samples`` do not carry the listed alleles. ``mutyh_info`` is
     added to the MUTYH LP's INFO. Returns the classified VCF."""
@@ -630,7 +630,7 @@ def _acmg_run(
     _manifest(
         folder,
         "acmg",
-        "vcf acmg",
+        "health acmg",
         inputs=((folder / "HG002.vcf.gz", "input"),),
         outputs=((vcf, "annotated_vcf"), (summary, "acmg_summary")),
     )

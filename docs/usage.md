@@ -6,7 +6,7 @@ For every command and its outputs, use the generated [command reference](https:/
 ## Finding a command
 
 `wgsextract --help` orders core commands by workflow:
-`info` → `microarray` / `lineage` → `extract` → `realign` / `align` →
+`info` → `microarray` / `lineage` → `extract` → `reads realign` / `reads align` →
 `vcf` → `vep` → `report`. Setup (`ref`, `deps`, `example-genome`, `config`)
 follows; advanced commands (optional or hard-to-install tools, format repair,
 benchmarks) are listed by name. The command reference starts from what you
@@ -85,7 +85,7 @@ Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
 Correct them with, for example, `wgsextract sample set --genome ID --sex Female`.
 
-Long workflows (`realign`, `vcf deepvariant`, `analyze comprehensive`) keep
+Long workflows (`reads realign`, `vcf deepvariant`, `analyze comprehensive`) keep
 verified steps in `.steps.json` journals. Rerunning after a crash, Ctrl-C or
 OOM skips completed steps. `--dry-run` explains the plan, `--force-step STEP`
 reruns that step and later ones, and `--force` reruns all. See [resuming](step-resume.md).
@@ -189,7 +189,7 @@ reads may remain `Unknown`.
 `info` samples reads near chr1:20 Mb to report duplicate marking and fraction,
 binned versus full-resolution base qualities, and ALT-aware mapping.
 Callers, `microarray` and `vcf trio` warn about ALT-unaware inputs or absent
-duplicate marking, as found in WGS Extract v4 alignments; `realign` fixes both.
+duplicate marking, as found in WGS Extract v4 alignments; `reads realign` fixes both.
 Below 10x genome-wide, detailed info measures the depth over the reference
 library's exome regions (GRCh37 and GRCh38): a file 10x or more deep there and
 five times deeper than across the genome is reported as `Sequencing Type: WES`

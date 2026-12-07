@@ -93,8 +93,8 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
 3. The workload (`guest/workload.sh`) on the HG00096 mini genome: `--help`,
    `deps check`, `ref bootstrap` (a real GitHub release download with digest
    verification), `info` on BAM and CRAM, `extract mt-bam` / `mito-vcf`,
-   `lineage mt-haplogroup` / `y-haplogroup`, `vcf snp`, `sample set --sex Male`,
-   `microarray`, `align`
+   `lineage mt` / `lineage y`, `vcf snp`, `sample set --sex Male`,
+   `microarray`, `reads align`
    (bwa, from FASTQs), `vcf gatk` (after explicitly installing the optional
    `gatk` Pixi environment), and a command that must fail.
 4. Update by rerunning the installer; a marker in `app/reference/` must survive,

@@ -268,7 +268,7 @@
       "relation": "parity",
       "v44_2": "mt haplogroup classification refuses Yoruba-mtDNA (hg19 chrM) alignments.",
       "v44_2_source": "program/mainwindow.py:1835-1857",
-      "current": "lineage mt-haplogroup refuses or warns on Yoruba mtDNA.",
+      "current": "lineage mt refuses or warns on Yoruba mtDNA.",
       "evidence": "tests/test_lineage_haplogroups.py::test_mt_haplogroup_refuses_or_warns_on_yoruba_mtdna",
       "tracking": null
     },

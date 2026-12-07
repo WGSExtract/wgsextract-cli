@@ -3,7 +3,7 @@ reference's training samples and write the reference file.
 
 The methods and their defaults are pgscatalog.calc 0.3.1's
 (``pgscatalog/calc/lib/_ancestry/tools.py``, Apache-2.0), reimplemented with
-NumPy/SciPy so `score pgs` needs neither pandas nor scikit-learn:
+NumPy/SciPy so `health pgs` needs neither pandas nor scikit-learn:
 
 - most similar population: Mahalanobis distance (empirical covariance) to
   each reference region on PCs 1-5, p = chi2.sf(d^2, 5 - 1)

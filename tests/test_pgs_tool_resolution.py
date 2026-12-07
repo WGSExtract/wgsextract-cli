@@ -1,4 +1,4 @@
-"""`score pgs` runs bcftools as its dependency check found it (#1233)."""
+"""`health pgs` runs bcftools as its dependency check found it (#1233)."""
 
 import shutil
 import sys
@@ -17,8 +17,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _params(vcf: Path, outdir: Path, sample: str | None = None) -> api.ScorePgsParams:
-    return api.ScorePgsParams(
+def _params(vcf: Path, outdir: Path, sample: str | None = None) -> api.HealthPgsParams:
+    return api.HealthPgsParams(
         input=vcf,
         build="GRCh38",
         scoring_file=FIXTURES / "additive.txt",
@@ -65,18 +65,18 @@ def _two_samples(path: Path, chr1_length: int = 100) -> Path:
 @pytest.mark.usefixtures("managed_bcftools")
 def test_1233_managed_bcftools_selects_the_sample_and_scores(tmp_path: Path) -> None:
     vcf = _two_samples(tmp_path / "two.vcf")
-    unselected = api.score.pgs(_params(vcf, tmp_path / "a"), check=False)
+    unselected = api.health.pgs(_params(vcf, tmp_path / "a"), check=False)
     assert unselected.exit_code == 2
     assert unselected.error is not None and "--sample" in unselected.error.message
 
-    result = api.score.pgs(_params(vcf, tmp_path / "b", sample="OTHER"))
+    result = api.health.pgs(_params(vcf, tmp_path / "b", sample="OTHER"))
     assert result.metrics["score_sum"] == pytest.approx(1.5)
 
 
 @pytest.mark.usefixtures("managed_bcftools")
 def test_1233_managed_bcftools_header_still_checks_the_build(tmp_path: Path) -> None:
     vcf = _two_samples(tmp_path / "grch37.vcf", chr1_length=249250621)
-    result = api.score.pgs(_params(vcf, tmp_path, sample="SAMPLE"), check=False)
+    result = api.health.pgs(_params(vcf, tmp_path, sample="SAMPLE"), check=False)
     assert result.exit_code == 2
     assert result.error is not None and "--build" in result.error.message
 
@@ -85,7 +85,7 @@ def test_1233_managed_bcftools_header_still_checks_the_build(tmp_path: Path) -> 
 def test_1233_unreadable_vcf_reports_what_bcftools_said(tmp_path: Path) -> None:
     vcf = tmp_path / "broken.vcf"
     vcf.write_text("not a VCF\n", encoding="utf-8")
-    result = api.score.pgs(_params(vcf, tmp_path), check=False)
+    result = api.health.pgs(_params(vcf, tmp_path), check=False)
     assert result.error is not None
     assert "bcftools" in result.error.message
     assert "broken.vcf" in result.error.message
@@ -107,7 +107,7 @@ def test_1233_failed_header_read_names_bcftools_not_pixi(
         "    sys.exit(7)\n"
         f"os.execv({str(real)!r}, [{str(real)!r}, *sys.argv[1:]])\n",
     )
-    result = api.score.pgs(_params(FIXTURES / "sample.vcf", tmp_path), check=False)
+    result = api.health.pgs(_params(FIXTURES / "sample.vcf", tmp_path), check=False)
     assert result.error is not None
     message = result.error.message
     assert "VCF header" in message and "bcftools" in message

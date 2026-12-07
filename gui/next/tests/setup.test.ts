@@ -4,7 +4,7 @@ import { dependencyLocation, dependencyTarget } from "../src/settings/dependency
 import { appendLog } from "../src/settings/setup-run.ts";
 
 test("#2009: dependency links open Tools and preserve the task", () => {
-  const from = "tools/basecall/alice-123456?op=basecall";
+  const from = "tools/basecall/alice-123456?op=reads%2Fbasecall";
   const action = dependencyTarget(
     { code: "tool_missing", severity: "error", tool: "dorado", environment: "jartools", message: "" },
     from

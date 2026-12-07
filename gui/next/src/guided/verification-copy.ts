@@ -7,7 +7,7 @@ export const verificationText = {
     return message("next.verify.keep");
   },
   ineligible: {
-    get "bam/sort"() {
+    get "reads/sort"() {
       return message("next.verify.ineligible.bam-sort");
     },
     get "bam/unalign"() {
@@ -16,7 +16,7 @@ export const verificationText = {
     get "bam/to-ubam"() {
       return message("next.verify.ineligible.bam-to-ubam");
     },
-    get "extract/bam-subset"() {
+    get "reads/subset"() {
       return message("next.verify.ineligible.extract-bam-subset");
     },
   } as Partial<Record<Conversion, string>>,

@@ -1,6 +1,6 @@
 # Automated ACMG classification (research only)
 
-**Research use only; not a diagnosis.** `vcf acmg` adds automated ACMG/AMP
+**Research use only; not a diagnosis.** `health acmg` adds automated ACMG/AMP
 classes (P, LP, VUS, LB, B) to a VCF annotated by `vep run`. They come from
 [fastVEP](https://github.com/Huang-lab/fastVEP)'s classifier and public
 databases only. It has no clinical, family or functional evidence (PS3/BS3,
@@ -15,7 +15,7 @@ runs it for you.
 wgsextract ref acmg-data --dry-run    # plan and terms, offline
 wgsextract ref acmg-data --download   # download and build, once
 wgsextract vep run --input sample.vcf.gz --engine vep-rs
-wgsextract vcf acmg --vcf-input sample_vep.vcf.gz --research-acmg
+wgsextract health acmg --vcf-input sample_vep.vcf.gz --research-acmg
 ```
 
 ## What it writes
@@ -53,7 +53,7 @@ wgsextract vcf acmg --vcf-input sample_vep.vcf.gz --research-acmg
 `acmg_class`, `acmg_criteria` and `acmg_transcript`, with the disclaimer in
 its metadata. [`report`](personal-report.md) then adds a research-only
 section: the classes of the alleles the sample carries, and its P/LP calls in
-the gene list's genes. In the desktop app, `vcf acmg` is an action of the VCF
+the gene list's genes. In the desktop app, `health acmg` is an action of the VCF
 page's annotations that runs only once you tick that you understand it is
 research use only.
 
@@ -69,7 +69,7 @@ has no row for that transcript, its own pick is used and
 and annotations are discarded.
 
 fastVEP doesn't fail when a database is missing: the criteria it drives
-don't fire and the variant reads as VUS. `vcf acmg` refuses instead, before
+don't fire and the variant reads as VUS. `health acmg` refuses instead, before
 reading any record, when the databases lack one of the eight sources below,
 when a database isn't built for GRCh38, when fastVEP skips a database file,
 or when the gnomAD database holds nothing of an autosome, X or Y the input
@@ -94,7 +94,7 @@ warning `acmg_contigs_not_classified`, and listed in the summary's
   <https://ftp.ensembl.org/pub/release-116/gff3/homo_sapiens/>. fastVEP
   writes a transcript cache beside it on first use.
 - The folder of fastVEP databases and the GFF3 that `wgsextract ref
-  acmg-data` builds (below). `vcf acmg` reads them from the reference library
+  acmg-data` builds (below). `health acmg` reads them from the reference library
   unless `--sa-dir` and `--gff3` (or `acmg_sa_dir` and `acmg_gff3` in
   config.toml) name others. A folder built with `fastvep sa-build` yourself
   (see fastVEP's `docs/ACMG_SETUP.md`) works too, one database per source, all
@@ -139,7 +139,7 @@ databases with `fastvep sa-build`:
   files need a BaseSpace login and licence acceptance, so download them
   yourself and pass the file. It must be GRCh38 and tabix-indexed.
 - `--chromosomes` (such as `chr22`, or `chr1-22,chrX`; default all) limits
-  gnomAD, SpliceAI, REVEL and phyloP; the others are genome-wide. `vcf acmg`
+  gnomAD, SpliceAI, REVEL and phyloP; the others are genome-wide. `health acmg`
   can read gnomAD and SpliceAI per run only with explicit opt-in (below).
 - `--site-data per-run` doesn't build gnomAD and SpliceAI at all (below); the
   folder remembers it, and `ref status` says so.
@@ -195,7 +195,7 @@ other downloads.
 ## gnomAD and SpliceAI per run
 
 A whole genome's gnomAD database takes an 877 GB stream to build, and
-SpliceAI a 29 GB download, for about 27 GB of databases. `vcf acmg` can
+SpliceAI a 29 GB download, for about 27 GB of databases. `health acmg` can
 instead read only the input's own sites of them, from the publishers' indexed
 files: gnomAD v4.1's joint sites on Google Cloud Storage, and the library's
 `spliceai_hg38.vcf.gz` or else Ensembl's copy of it. It builds them into small
@@ -214,7 +214,7 @@ them).
   Ensembl (SpliceAI unless configured locally), revealing access patterns even
   though the VCF is not uploaded.** The run warns `acmg_site_data_privacy`.
   `ref acmg-data --download --site-data per-run` builds the other sources only;
-  classification still requires explicit `vcf acmg --site-data per-run`.
+  classification still requires explicit `health acmg --site-data per-run`.
 - A custom `ref acmg-data --spliceai-file PATH` is recorded and reused, including
   with `--site-data per-run`; a missing chosen source is refused, never silently
   replaced with Ensembl's. Local VCFs require a `.tbi` index. Older manifests

@@ -91,7 +91,7 @@ def test_smn_typing_refuses_mixed_platforms_with_one_message(reads, tmp_path):
     # SMNCopyNumberCaller is short-read only: no option can pick a platform.
     with pytest.raises(UsageError, match="short-read") as error:
         run_wgsextract(
-            "typing", "smn", "--input", reads.mixed, "--ref", reads.ref,
+            "health", "smn", "--input", reads.mixed, "--ref", reads.ref,
             "--outdir", str(tmp_path),
         )  # fmt: skip
     assert "illumina, ont" in str(error.value)
@@ -104,7 +104,7 @@ def test_alignment_refuses_to_pick_a_preset(reads, tmp_path, command):
     reads_option = "--r1" if command == "align" else "--input"
     with pytest.raises(UsageError, match="--platform") as error:
         run_wgsextract(
-            command, reads_option, reads.mixed, "--ref", reads.ref,
+            "reads", command, reads_option, reads.mixed, "--ref", reads.ref,
             "--outdir", str(tmp_path),
         )  # fmt: skip
     assert "illumina, ont" in str(error.value)

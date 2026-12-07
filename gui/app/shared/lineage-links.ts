@@ -11,8 +11,8 @@ export type LineageExternalLinkId = "yfull" | "hras";
 export type LineageExternalLink = { id: LineageExternalLinkId; href: string };
 
 const LINEAGE_OP_KIND: Readonly<Record<string, LineageKind>> = {
-    "lineage/y-haplogroup": "y",
-    "lineage/mt-haplogroup": "mt",
+    "lineage/y": "y",
+    "lineage/mt": "mt",
 };
 
 const UNKNOWN_HAPLOGROUPS = new Set([

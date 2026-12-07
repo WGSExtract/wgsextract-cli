@@ -1,4 +1,4 @@
-# Exon callability (`vcf callability`)
+# Exon callability (`health callability`)
 
 A clinical findings list is silent about most genes, and silence can mean
 three different things:
@@ -11,7 +11,7 @@ three different things:
 
 Gene-body coverage can't tell these apart. A gene with reads over 90% of its
 body can still hide a whole coding exon nobody read, and 90% of a body that is
-mostly intron says little about its exons. `vcf callability` therefore
+mostly intron says little about its exons. `health callability` therefore
 classifies every coding exon of a gene list, base by base, from the sample's
 [reference evidence](reference-evidence.md) (a gVCF), and calls a gene
 callable only when every one of its coding exons is. The
@@ -25,7 +25,7 @@ section.
 
 ```sh
 wgsextract vcf snp --input sample.cram --reference-evidence gvcf
-wgsextract vcf callability --vcf-input snps.vcf.gz
+wgsextract health callability --vcf-input snps.vcf.gz
 wgsextract vcf clinvar --vcf-input bcftools.g.vcf.gz --ref reference.fa
 wgsextract report --input sample.cram
 ```
@@ -51,15 +51,15 @@ wgsextract report --input sample.cram
   takes precedence. Otherwise, the command uses the matching hg38 or hg19
   bundled model. If any selected GRCh38 gene is outside the bundled list,
   it uses the genome-wide MANE Select model from
-  `<reference library>/panel/mane-grch38-v1.tsv.gz`, shared with `panel audit`.
+  `<reference library>/panel/mane-grch38-v1.tsv.gz`, shared with `health panel audit`.
   Use `--ref` to choose another reference library. If the file is missing,
   rerun with `--download` to fetch the pinned model from the WGSExtract
   GitHub release. The command is offline by default and sends no sample
   data. Genes the chosen model lacks are `not_run` (`no_exon_model`).
 
 ```sh
-wgsextract vcf callability --vcf-input sample.g.vcf.gz --genes BRCA1,CYP21A2,STAR --download
-wgsextract vcf callability --vcf-input sample.g.vcf.gz --panel my_panel.json
+wgsextract health callability --vcf-input sample.g.vcf.gz --genes BRCA1,CYP21A2,STAR --download
+wgsextract health callability --vcf-input sample.g.vcf.gz --panel my_panel.json
 ```
 
 ## Bundled exon models
@@ -113,9 +113,9 @@ Bases in known short-read limitations are not counted as read.
 
 An exon's `reasons` list the states and limitations of its unread bases.
 The `specialist` field names a follow-up caller where one is known for
-that gene and build, such as long-read `typing paraphase --genes pms2`.
+that gene and build, such as long-read `health paralogs --genes pms2`.
 This is the same guidance used for `specialist_caller_required` in
-[`typing target-cnv`](variants.md#target-copy-number-screening). Neither
+[`health target-cnv`](variants.md#target-copy-number-screening). Neither
 a copy-number screen nor a phased-allele result changes the small-variant
 callability measured from the gVCF.
 
@@ -149,7 +149,7 @@ A callable gene still leaves these unassessed (the JSON's
 
 - exon or gene deletions and duplications and other structural variants
   (`vcf sv`, `vcf cnv`);
-- repeat expansions longer than a read (`typing str`);
+- repeat expansions longer than a read (`health repeats`);
 - promoters, untranslated regions and deep intronic variants;
 - exons only in other transcripts;
 - mosaic and low-fraction variants;
@@ -198,7 +198,7 @@ Each gene's rows must be one transcript's exons, numbered
 
 HG002 (35x Illumina NovaSeq PCR-free, GRCh38 no-alt), `vcf snp
 --reference-evidence gvcf` over the ACMG SF v3.3 coding exons (±50 bp, 532 kb,
-20 s on 3 threads), then `vcf callability` (under a second), defaults:
+20 s on 3 threads), then `health callability` (under a second), defaults:
 
 | | Genes | Coding exons |
 | --- | --- | --- |

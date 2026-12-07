@@ -15,12 +15,7 @@ export type SavedResult = Summary &
     };
   };
 
-const ops = new Set([
-  ...conversions.map(({ op }) => op),
-  "qc/ancestry",
-  "lineage/y-haplogroup",
-  "lineage/mt-haplogroup",
-]);
+const ops = new Set([...conversions.map(({ op }) => op), "ancestry/admixture", "lineage/y", "lineage/mt"]);
 
 export function resultRevision(jobs: readonly Summary[]) {
   return jobs

@@ -1,6 +1,6 @@
-# Ancestral Roots, an admixture calculator (`qc ancestry`)
+# Ancestral Roots, an admixture calculator (`ancestry admixture`)
 
-`wgsextract qc ancestry` estimates what share of a genome is best matched by
+`wgsextract ancestry admixture` estimates what share of a genome is best matched by
 each of a set of reference components, the way ADMIXTURE does. There are two
 views:
 
@@ -17,9 +17,9 @@ calculator, like GEDmatch's; those use other references, so their numbers
 differ. The app shows the result as a card with a bar for each component.
 
 ```sh
-wgsextract qc ancestry --input me.cram
-wgsextract qc ancestry --input me.vcf.gz
-wgsextract qc ancestry --input 23andme_raw.txt
+wgsextract ancestry admixture --input me.cram
+wgsextract ancestry admixture --input me.vcf.gz
+wgsextract ancestry admixture --input 23andme_raw.txt
 ```
 
 **These are mixture shares of reference populations, not an ethnicity.** A
@@ -79,7 +79,7 @@ from the alleles. Keeping only their heterozygous calls would bias the
 estimate. Calls containing `N` stay missing.
 
 A variants-only VCF omits hom-ref sites. For a whole-genome call set, a
-missing site is hom-ref, and it is filled in as `qc relate` does (see
+missing site is hom-ref, and it is filled in as `ancestry relate` does (see
 [relate.md](relate.md)). A variants-only VCF of part of the genome (one
 chromosome, an exome, a panel) is refused: from its variants alone the
 mixture estimates would be biased. An all-sites VCF's missing sites stay unknown.
@@ -97,7 +97,7 @@ bases inside blocks; without it, only bases explicitly spelled in a gVCF
 record's REF can be filled. Incompatible or unverifiable bases stay unknown.
 With gVCF evidence, observed variants and reference fills use the same
 minimum depth and, for GQ-based evidence, genotype-quality thresholds.
-These rules also apply to the ancestry PCs used by `score pgs`.
+These rules also apply to the ancestry PCs used by `health pgs`.
 
 `--build` gives the input's build when its header doesn't tell it.
 
@@ -155,10 +155,10 @@ never used in training) in #620:
 Fewer than 2,000 sites with data is an error: a region subset, or a file
 from another species or build.
 
-## Compared with `qc relate`
+## Compared with `ancestry relate`
 
-`qc relate` ([relate.md](relate.md)) places a sample in one of the five 1000
+`ancestry relate` ([relate.md](relate.md)) places a sample in one of the five 1000
 Genomes superpopulations with somalier. That is a classification, and it
-can't describe admixture. `qc ancestry` estimates mixture shares, uses about ten
+can't describe admixture. `ancestry admixture` estimates mixture shares, uses about ten
 times as many sites and has more reference populations (HGDP adds the Middle
 East, Oceania, Central Asia and Indigenous Americans).

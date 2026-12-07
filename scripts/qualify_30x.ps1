@@ -166,7 +166,7 @@ try {
             $Ref = $Refs[0].FullName
         }
         if ($Phase -in @('all', 'slice')) {
-            Invoke-Wgse 'forced_missing_input' @('realign', '--input', (Join-Path $Root 'deliberately-missing.bam'),
+            Invoke-Wgse 'forced_missing_input' @('reads', 'realign', '--input', (Join-Path $Root 'deliberately-missing.bam'),
                 '--ref', (Join-Path $Root 'deliberately-missing.fa'), '--outdir', (Join-Path $Root 'forced-failure')) -ExpectedFailure
             Invoke-Wgse 'bwa_index' @('ref', 'index', '--ref', $Ref, '--aligner', 'bwa') -Outputs @("$Ref.bwt", "$Ref.sa", "$Ref.ann", "$Ref.amb", "$Ref.pac")
         }

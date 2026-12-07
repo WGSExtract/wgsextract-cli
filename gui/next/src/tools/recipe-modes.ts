@@ -9,7 +9,7 @@ const scoreFields = [
 ] as const;
 
 export function recipeMode(op: string, schema: InputSchema) {
-  if (op !== "score/pgs") return;
+  if (op !== "health/pgs") return;
   const fields = scoreFields.filter(([name]) => {
     const field = schema.properties[name];
     return (

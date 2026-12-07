@@ -1,4 +1,4 @@
-"""fastq merge and fastq split on vendor-style FASTQ sets: per-lane pairs (as
+"""fastq merge and reads split on vendor-style FASTQ sets: per-lane pairs (as
 Nucleus Genomics delivers), several runs, and interleaved or mixed files."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli import api
-from wgsextract_cli.api import FastqMergeParams, FastqSplitParams
+from wgsextract_cli.api import FastqMergeParams, ReadsSplitParams
 
 pytestmark = needs_tools("bgzip")
 
@@ -135,8 +135,8 @@ def test_split_disentangles_runs_and_mates_of_a_mixed_file(tmp_path):
         for n in range(count):
             reads += [_read(flowcell, 1, n, 1), _read(flowcell, 1, n, 2)]
     mixed = _fastq(tmp_path / "dante_interleaved.fastq.gz", reads)
-    result = api.fastq.split(
-        FastqSplitParams(
+    result = api.reads.split(
+        ReadsSplitParams(
             input=mixed, split_runs=True, split_pairs=True, outdir=tmp_path / "o"
         )
     )
@@ -156,8 +156,8 @@ def test_split_with_nothing_to_split_is_refused(tmp_path):
     one_run = _fastq(
         tmp_path / "s_R1.fastq.gz", [_read("HABCDEFXX", 1, n, 1) for n in range(3)]
     )
-    result = api.fastq.split(
-        FastqSplitParams(input=one_run, split_runs=True, outdir=tmp_path / "o"),
+    result = api.reads.split(
+        ReadsSplitParams(input=one_run, split_runs=True, outdir=tmp_path / "o"),
         check=False,
     )
     assert result.error is not None and "Nothing to split" in result.error.message
@@ -167,7 +167,7 @@ def test_merge_and_split_need_something_to_do(tmp_path):
     with pytest.raises(Exception, match="Choose what to merge"):
         FastqMergeParams(input=tmp_path / "x.fastq.gz")
     with pytest.raises(Exception, match="Choose how to split"):
-        FastqSplitParams(input=tmp_path / "x.fastq.gz")
+        ReadsSplitParams(input=tmp_path / "x.fastq.gz")
 
 
 def test_merge_declares_every_sibling_it_will_read(tmp_path):
@@ -185,8 +185,8 @@ def test_split_never_publishes_over_its_input(tmp_path):
     reads = [_read("HABCDEFXX", 1, n, mate) for n in range(2) for mate in (1, 2)]
     source = _fastq(tmp_path / "s_R1.fastq.gz", reads)
     before = source.read_bytes()
-    result = api.fastq.split(
-        FastqSplitParams(input=source, split_pairs=True, outdir=tmp_path)
+    result = api.reads.split(
+        ReadsSplitParams(input=source, split_pairs=True, outdir=tmp_path)
     )
     assert source.read_bytes() == before
     assert sorted(Path(o.path).name for o in result.outputs) == [

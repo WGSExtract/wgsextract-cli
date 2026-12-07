@@ -31,7 +31,7 @@ export const conversions = [
     for: "CRAM",
   },
   {
-    op: "bam/sort",
+    op: "reads/sort",
     get label() {
       return message("next.data.convert.sorted-bam");
     },
@@ -61,7 +61,7 @@ export const conversions = [
     for: "both",
   },
   {
-    op: "extract/bam-subset",
+    op: "reads/subset",
     get label() {
       return message("next.data.convert.subset-reads");
     },
@@ -111,7 +111,7 @@ export function convertRequest(options: {
     if (!Number.isSafeInteger(threads) || threads < 1) return;
     params.threads = threads;
   }
-  if (op === "extract/bam-subset") {
+  if (op === "reads/subset") {
     if (percent === undefined || !validPercent(percent)) return;
     params.fraction = percent / 100;
   }

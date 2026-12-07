@@ -125,7 +125,7 @@ def _run_heavy_reference_and_bam_steps(
             name="BAM index removal",
             slug="12e-bam-unindex",
             command_args=[
-                "bam",
+                "reads",
                 "unindex",
                 "--input",
                 str(index_fixture),
@@ -152,7 +152,7 @@ def _run_heavy_reference_and_bam_steps(
             name="BAM index creation",
             slug="12g-bam-index",
             command_args=[
-                "bam",
+                "reads",
                 "index",
                 "--input",
                 str(index_fixture),
@@ -172,7 +172,7 @@ def _run_heavy_reference_and_bam_steps(
             name="BAM header unsort conversion",
             slug="12h-bam-unsort",
             command_args=[
-                "bam",
+                "reads",
                 "unsort",
                 "--input",
                 str(analysis_bam),
@@ -418,7 +418,7 @@ def _run_heavy_vcf_analysis_and_repair_steps(
             job,
             name="FTDNA BAM text repair",
             slug="18b-repair-ftdna-bam",
-            command_args=["repair", "ftdna-bam"],
+            command_args=["reads", "repair"],
             input_file=repair_bam_input,
             output_file=repair_bam_output,
             output_dir=repair_dir,

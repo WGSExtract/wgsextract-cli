@@ -83,7 +83,7 @@ _CALLERS = frozenset(
         "cnv",
     )
 )
-_INDEX_IF_REGION = _CALLERS | {"bam/sort", "bam/to-cram", "bam/to-bam", "vep/run"}
+_INDEX_IF_REGION = _CALLERS | {"reads/sort", "bam/to-cram", "bam/to-bam", "vep/run"}
 _ALIGNMENT_INDEX = frozenset(
     {
         "info/coverage-sample",
@@ -94,7 +94,7 @@ _ALIGNMENT_INDEX = frozenset(
     }
 )
 _VARIANT_INDEX = frozenset({"vcf/annotate", "vcf/merge", "vep/run"})
-_COORDINATE = _ALIGNMENT_INDEX | _CALLERS | {"bam/index", "microarray", "vep/run"}
+_COORDINATE = _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray", "vep/run"}
 _REFERENCE = _CALLERS | {
     "bam/to-bam",
     "bam/to-cram",
@@ -212,7 +212,7 @@ def _kind(path: Path) -> str | None:
 
 
 def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
-    from wgsextract_cli.commands.qc.relate import sketch_sample
+    from wgsextract_cli.commands.ancestry.relate import sketch_sample
 
     count = 0
     with read_scope.limited_to(guard.allows):
@@ -332,7 +332,7 @@ def _check_one(
             None,
             {},
         )
-    if name in {"bam/index", "vcf/index"} and (
+    if name in {"reads/index", "vcf/index"} and (
         blocker := index_access_problem(path, kind, guard)
     ):
         return (
@@ -348,7 +348,9 @@ def _check_one(
             None,
             {},
         )
-    elif name == "qc/relate" and field == "inputs" and header_declares_gvcf(header):
+    elif (
+        name == "ancestry/relate" and field == "inputs" and header_declares_gvcf(header)
+    ):
         return (
             [
                 diagnostic(
@@ -437,9 +439,9 @@ def _check_one(
     )
     analysis_reference = (
         name == "microarray"
-        or (name in {"qc/ancestry", "lineage/mt-haplogroup"} and alignment)
+        or (name in {"ancestry/admixture", "lineage/mt"} and alignment)
         or (
-            name == "lineage/y-haplogroup"
+            name == "lineage/y"
             and (
                 kind == "cram" or (not alignment and not values.get("no_ref_inference"))
             )
@@ -448,7 +450,7 @@ def _check_one(
     if (
         analysis_reference
         or needs_reference
-        or (kind == "cram" and name != "bam/index")
+        or (kind == "cram" and name != "reads/index")
     ):
         reference_rows = _reference_diagnostics(
             name,
@@ -559,7 +561,7 @@ def _index_diagnostics(
     *,
     plain_vcf: bool,
 ) -> list[Diagnostic]:
-    if name in {"bam/index", "bam/unindex", "vcf/unindex", "vcf/bgzf", "vcf/sort"}:
+    if name in {"reads/index", "reads/unindex", "vcf/unindex", "vcf/bgzf", "vcf/sort"}:
         return []
     alignment = kind in {"bam", "cram"}
     if kind == "vcf":
@@ -705,15 +707,15 @@ def _reference_diagnostics(
             )
         )
 
-    specified = getattr(params, "input_ref" if name == "realign" else "ref", None)
+    specified = getattr(params, "input_ref" if name == "reads/realign" else "ref", None)
     if (
         (kind == "bam" and name == "bam/to-bam")
-        or (name == "realign" and kind != "cram")
+        or (name == "reads/realign" and kind != "cram")
         or (not alignment and name in {"vcf/annotate", "vep/run", "vcf/impute"})
     ):
         return rows
     sequences = header_sequences(header) if alignment else []
-    mito_only = name == "lineage/mt-haplogroup" and alignment
+    mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
     uninspectable_index: Path | None = None
     if name == "extract/y-mt-extract" and kind == "cram":

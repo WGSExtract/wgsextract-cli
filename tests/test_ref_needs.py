@@ -147,7 +147,7 @@ def test_a_bam_needs_a_reference_holding_its_contigs(tmp_path, library, capsys):
 def test_mt_haplogroup_on_a_bam_needs_the_reference(tmp_path, library, capsys):
     bam = sam_to_bam(_header(HS37D5_LIKE) + [READ], tmp_path / "sample.bam")
 
-    missing = _needs(capsys, library, "lineage", "mt-haplogroup", "--input", bam)
+    missing = _needs(capsys, library, "lineage", "mt", "--input", bam)
 
     assert [m["id"] for m in missing] == ["hs37d5"]
 
@@ -156,7 +156,9 @@ def test_realign_decodes_a_cram_with_a_matching_target(tmp_path, library, capsys
     cram = _cram(tmp_path, HS37D5_LIKE)
     target = _install_fasta(tmp_path / "elsewhere", "target.fa", HS37D5_LIKE, like=cram)
 
-    missing = _needs(capsys, library, "realign", "--input", cram, "--ref", str(target))
+    missing = _needs(
+        capsys, library, "reads", "realign", "--input", cram, "--ref", str(target)
+    )
 
     assert missing == []
 
@@ -405,7 +407,7 @@ def test_ancestral_roots_needs_its_reference_unless_it_may_download(
 ):
     raw = tmp_path / "chip.txt"
     raw.write_text("# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8")
-    command = ["qc", "ancestry", "--input", str(raw)]
+    command = ["ancestry", "admixture", "--input", str(raw)]
 
     missing = _needs(capsys, library, *command)
     assert [(m["kind"], m["id"]) for m in missing] == [

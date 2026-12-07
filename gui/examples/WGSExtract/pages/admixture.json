@@ -160,8 +160,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "qc",
               "ancestry",
+              "admixture",
               "--input",
               "{{selectedPath.admixture_input_source}}"
             ],

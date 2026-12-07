@@ -87,7 +87,7 @@ class RefAadrParams(_InLibrary, Params):
 @dataclass(frozen=True, kw_only=True)
 class RefSomalierParams(_InLibrary, Params):
     """Install somalier's hash-pinned sites files (MIT) and the labelled
-    1000 Genomes sketches (CC BY 4.0, Zenodo 3479773) that ``qc relate``
+    1000 Genomes sketches (CC BY 4.0, Zenodo 3479773) that ``ancestry relate``
     uses, about 85 MB, or delete them."""
 
     COMMAND = "ref somalier"
@@ -131,7 +131,7 @@ class RefImputationParams(_InLibrary, Params):
 
 @dataclass(frozen=True, kw_only=True)
 class RefAncestryParams(_InLibrary, Params):
-    """Install the hash-pinned ancestry reference of ``qc ancestry``, or
+    """Install the hash-pinned ancestry reference of ``ancestry admixture``, or
     delete it."""
 
     COMMAND = "ref ancestry"

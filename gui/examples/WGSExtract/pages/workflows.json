@@ -734,6 +734,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "health",
               "panel",
               "bed"
             ],
@@ -777,6 +778,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "health",
               "panel",
               "bed",
               "--list-presets"

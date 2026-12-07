@@ -51,7 +51,7 @@ def test_sections_rows_and_general_stats(tmp_path):
     )
     _manifest(
         tmp_path / "haplogrep_results.txt.manifest.json",
-        "lineage mt-haplogroup",
+        "lineage mt",
         "/data/NA12878.cram",
         haplogroup="H2a2a1",
         haplogroup_quality=0.93,
@@ -192,7 +192,7 @@ def test_multiqc_report_shows_wgsextract_sections(tmp_path):
     _manifest(tmp_path / "info.json", "info", "HG002.cram", ard_mapped=33.3)
     _manifest(
         tmp_path / "mt.manifest.json",
-        "lineage mt-haplogroup",
+        "lineage mt",
         "HG002.cram",
         haplogroup="U5a1a1",
     )

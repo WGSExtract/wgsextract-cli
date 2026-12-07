@@ -160,7 +160,7 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   });
   const job = {
     id: "reference-needed",
-    op: "realign",
+    op: "reads/realign",
     status: "failed",
     kind: "job",
     created: "2026-12-04",
@@ -244,10 +244,10 @@ test(
         },
       });
     });
-    const command = "wgsextract bam sort --input '/allowed/resolved with spaces.bam' --network off";
+    const command = "wgsextract reads sort --input '/allowed/resolved with spaces.bam' --network off";
     const job = {
       id: "live-output",
-      op: "bam/sort",
+      op: "reads/sort",
       status: "running",
       created: "2026-12-04T00:00:00Z",
       invocation: { shell: "posix", command },
@@ -314,7 +314,7 @@ test(
       return route.fulfill({
         json: {
           id: legacy ? "legacy-y" : "recorded-y",
-          op: "lineage/y-haplogroup",
+          op: "lineage/y",
           status: "succeeded",
           result: { metrics: legacy ? { haplogroup: "R-M269", qc_score: 1 } : currentMetrics },
         },
@@ -484,14 +484,14 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   const jobs = [
     {
       id: originalID,
-      op: "score/pgs",
+      op: "health/pgs",
       status: "interrupted",
       created: "2026-01-01T04:20:00Z",
       review_download: true,
     },
     {
       id: "pgs-needs-catalog",
-      op: "score/pgs",
+      op: "health/pgs",
       status: "failed",
       created: "2026-01-01T04:21:00Z",
       rerun_of: originalID,
@@ -499,26 +499,26 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
       error: {
         code: "public_data_missing",
         message:
-          "Missing public reference data: PGS Catalog metadata for PGS000297. Rerun 'wgsextract score pgs --download'.",
+          "Missing public reference data: PGS Catalog metadata for PGS000297. Rerun 'wgsextract health pgs --download'.",
       },
       inputs: { paths: ["/fixtures/nucleus_dna_download.vcf.gz"], sample_selected: false },
       origin: { surface: "person", people: ["ada"] },
     },
     {
       id: "index-first",
-      op: "bam/index",
+      op: "reads/index",
       status: "failed",
       created: "2026-01-01T04:22:00Z",
       analysis_key: "index-input",
     },
     {
       id: "index-second",
-      op: "bam/index",
+      op: "reads/index",
       status: "succeeded",
       created: "2026-01-01T04:24:00Z",
       analysis_key: "index-input",
     },
-    { id: "sort-dismiss", op: "bam/sort", status: "failed", created: "2026-01-01T04:25:00Z" },
+    { id: "sort-dismiss", op: "reads/sort", status: "failed", created: "2026-01-01T04:25:00Z" },
   ].map((job) => ({ kind: "job", output_count: 0, ...job }));
   const dismissedJobIDs = [];
   await page.addInitScript(() => {
@@ -568,7 +568,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
     if (approval === "fresh-review") {
       jobs.push({
         id: "approved-pgs",
-        op: "score/pgs",
+        op: "health/pgs",
         status: "succeeded",
         created: "2026-01-01T04:26:00Z",
         rerun_of: "pgs-needs-catalog",
@@ -594,7 +594,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   await page.goto(`${url}/next/people/${slugFor("ada")}`, { waitUntil: "domcontentloaded" });
   const banner = page.getByRole("complementary", { name: "Job needs attention" });
   await banner.getByText("Required public data is missing", { exact: true }).waitFor();
-  assert.equal(await banner.getByText(/wgsextract score pgs --download/).isVisible(), false);
+  assert.equal(await banner.getByText(/wgsextract health pgs --download/).isVisible(), false);
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}person-job-recovery-${page.context().browser().browserType().name()}.png` });
   await banner.getByRole("button", { name: "Review download and run again" }).click();
@@ -674,9 +674,9 @@ test(
       route.fulfill({
         json: {
           jobs: [
-            { id: "running", op: "realign", status: "running", created },
+            { id: "running", op: "reads/realign", status: "running", created },
             { id: "background", op: "deps/list", status: "running", created },
-            { id: "queued", op: "bam/sort", status: "queued", created },
+            { id: "queued", op: "reads/sort", status: "queued", created },
             {
               id: "transfer",
               op: "ref/library",
@@ -687,21 +687,21 @@ test(
             },
             {
               id: "failed-sort",
-              op: "bam/sort",
+              op: "reads/sort",
               status: "failed",
               created,
               error: { message: "Output disk is full." },
             },
             {
               id: "failed-index",
-              op: "bam/index",
+              op: "reads/index",
               status: "failed",
               created,
               error: { message: "Index couldn’t be written." },
             },
             ...Array.from({ length: 8 }, (_, i) => ({
               id: `saved-${i}`,
-              op: "bam/index",
+              op: "reads/index",
               status: "succeeded",
               created,
             })),
@@ -800,7 +800,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
           saved,
           {
             id: "pair",
-            op: "qc/relate",
+            op: "ancestry/relate",
             status: "succeeded",
             created: saved.created,
             inputs: { paths: [first, second] },
@@ -924,7 +924,7 @@ test(
     }));
     const job = {
       id,
-      op: "qc/relate",
+      op: "ancestry/relate",
       kind: "job",
       status: "succeeded",
       created: "2026-12-05T15:02:00Z",
@@ -1313,7 +1313,7 @@ test(
     await page.clock.install();
     const original = {
       id: "realign-fixture",
-      op: "realign",
+      op: "reads/realign",
       status: "running",
       created: "2026-01-01",
       progress: { step: "extract", step_status: "running" },
@@ -1356,7 +1356,7 @@ test(
     const timeline = page.getByRole("list", { name: "Reported steps for Realign genome" });
     await timeline.getByText("· Started", { exact: true }).waitFor();
     await streamOpened.promise;
-    jobs = [original, { id: "queued", op: "bam/sort", status: "queued", created: "2026-01-01" }];
+    jobs = [original, { id: "queued", op: "reads/sort", status: "queued", created: "2026-01-01" }];
     holdNext = true;
     await page.clock.fastForward(5000);
     await snapshotStarted.promise;
@@ -1392,7 +1392,13 @@ test(
   { timeout: 30_000 },
   async (t) => {
     const { page, url } = await openBrowser(t);
-    const job = { id: "realign-replay", op: "realign", status: "running", created: "2026-01-01", output_count: 0 };
+    const job = {
+      id: "realign-replay",
+      op: "reads/realign",
+      status: "running",
+      created: "2026-01-01",
+      output_count: 0,
+    };
     let progress = { step: "align", step_status: "running" };
     let reconnect = false;
     const replay = Promise.withResolvers();
@@ -1456,7 +1462,7 @@ test(
     const { page, url } = await openBrowser(t);
     const original = {
       id: "original",
-      op: "bam/sort",
+      op: "reads/sort",
       status: "failed",
       created: "2026-01-01",
       output_count: 0,
@@ -1581,7 +1587,7 @@ test(
               status: "failed",
               created: "2026-01-01",
               output_count: 0,
-              error: { code: "index_missing", repair_op: "bam/index" },
+              error: { code: "index_missing", repair_op: "reads/index" },
             },
           ],
         },
@@ -1597,7 +1603,7 @@ test(
     const card = page.getByRole("region", { name: "Needs you" });
     assert.match(
       await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
-      /op=bam%2Findex/
+      /op=reads%2Findex/
     );
     const rerun = card.getByRole("button", { name: "Run again offline" });
     await rerun.click();
@@ -1620,7 +1626,7 @@ test(
     });
     const original = {
       id: "interrupted",
-      op: "realign",
+      op: "reads/realign",
       status: "interrupted",
       created: "2026-01-01",
       supports_step_resume: true,
@@ -1712,7 +1718,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   });
   const original = {
     id: "interrupted",
-    op: "realign",
+    op: "reads/realign",
     status: "interrupted",
     created: "2026-01-01",
     supports_step_resume: true,
@@ -1797,10 +1803,10 @@ test(
     const cancelRequests = [];
     const historyRequests = [];
     let jobs = [
-      { id: "active-run", op: "realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
+      { id: "active-run", op: "reads/realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
       {
         id: "needs-you",
-        op: "bam/sort",
+        op: "reads/sort",
         status: "failed",
         created: "2026-12-06T05:00:00Z",
         finished: "2026-12-06T05:01:00Z",
@@ -1809,7 +1815,7 @@ test(
       },
       ...Array.from({ length: 6 }, (_, i) => ({
         id: `done-${i + 1}`,
-        op: i % 2 === 0 ? "bam/index" : "info/coverage-sample",
+        op: i % 2 === 0 ? "reads/index" : "info/coverage-sample",
         status: i === 2 ? "cancelled" : "succeeded",
         created: `2026-12-06T0${i}:00:00Z`,
         finished: `2026-12-06T0${i}:10:00Z`,
@@ -1928,8 +1934,8 @@ test(
     // Remote browser must not expose history-removal controls and must lock running and queued cancel actions.
     remote = true;
     jobs = [
-      { id: "active-run", op: "realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
-      { id: "remote-queued", op: "bam/sort", status: "queued", created: "2026-12-06T06:01:00Z", output_count: 0 },
+      { id: "active-run", op: "reads/realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
+      { id: "remote-queued", op: "reads/sort", status: "queued", created: "2026-12-06T06:01:00Z", output_count: 0 },
       {
         id: "remote-queued-dl",
         op: "ref/library",
@@ -1941,7 +1947,7 @@ test(
       },
       {
         id: "remote-done",
-        op: "bam/index",
+        op: "reads/index",
         status: "succeeded",
         created: "2026-12-06T01:00:00Z",
         finished: "2026-12-06T01:05:00Z",
@@ -1979,7 +1985,7 @@ test(
     const { page, url } = await openBrowser(t);
     const failedUnindex = {
       id: "failed-unindex",
-      op: "bam/unindex",
+      op: "reads/unindex",
       kind: "job",
       status: "failed",
       destructive: true,
@@ -1999,7 +2005,7 @@ test(
     };
     const failedIndex = {
       id: "failed-index",
-      op: "bam/index",
+      op: "reads/index",
       kind: "job",
       status: "failed",
       created: "2026-12-06T01:04:00Z",

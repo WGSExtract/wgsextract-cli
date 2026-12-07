@@ -143,7 +143,7 @@ def test_855_unfiltered_caller_vcf_needs_explicit_quality_assessment(
     with pytest.raises(WGSExtractError, match="could not predict"):
         run_wgsextract(
             "lineage",
-            "y-haplogroup",
+            "y",
             "--input",
             raw,
             "--build",
@@ -174,7 +174,7 @@ def test_855_unfiltered_caller_vcf_needs_explicit_quality_assessment(
     output = tmp_path / "assessed"
     run_wgsextract(
         "lineage",
-        "y-haplogroup",
+        "y",
         "--input",
         str(assessed),
         "--build",
@@ -227,11 +227,11 @@ def test_855_y_no_call_filtered_and_gt_order_are_unknown(
         .replace("151\tA>G\tA\tG", "151\tG>A\tG\tA"), encoding="utf-8"
     )  # fmt: skip
     output = tmp_path / "output"
-    result = CommandResult(command="lineage y-haplogroup")
+    result = CommandResult(command="lineage y")
     with collecting(result):
         run_wgsextract(
             "lineage",
-            "y-haplogroup",
+            "y",
             "--input",
             vcf,
             "--build",
@@ -276,7 +276,7 @@ def test_855_y_callable_reference_block_not_fasta_absence(
     output = tmp_path / "output"
     run_wgsextract(
         "lineage",
-        "y-haplogroup",
+        "y",
         "--input",
         vcf,
         "--build",
@@ -318,7 +318,7 @@ def test_855_y_reference_block_point_depth_is_not_interior_evidence(
     output = tmp_path / "output"
     run_wgsextract(
         "lineage",
-        "y-haplogroup",
+        "y",
         "--input",
         vcf,
         "--build",
@@ -360,7 +360,7 @@ def test_855_y_missing_depth_and_ad_gt_disagreement_cannot_predict(
     with pytest.raises(WGSExtractError, match="could not predict"):
         run_wgsextract(
             "lineage",
-            "y-haplogroup",
+            "y",
             "--input",
             vcf,
             "--build",
@@ -390,7 +390,7 @@ def test_y_haplogroup_from_vcf_uses_native_markers_only_on_chry(
         '##reference=GRCh38.fa\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n',
     )
     run_wgsextract(
-        "lineage", "y-haplogroup", "--input", vcf, "--outdir", str(tmp_path / "o"),
+        "lineage", "y", "--input", vcf, "--outdir", str(tmp_path / "o"),
         "--no-ref-inference",
         *(["--tree-links"] if tree_links else []),
     )  # fmt: skip
@@ -422,7 +422,7 @@ def test_issue_1243_y_haplogroup_reads_vcf_bgz(tmp_path, capsys, native_tables, 
     vcf = _vcf(tmp_path / name, _HG38, body, "##reference=GRCh38.fa\n" + meta)
     output = tmp_path / "o"
     run_wgsextract(
-        "lineage", "y-haplogroup", "--input", vcf, "--outdir", str(output),
+        "lineage", "y", "--input", vcf, "--outdir", str(output),
         "--no-ref-inference",
     )  # fmt: skip
     assert "R1b1\tM-leaf\tVCF\t6" in capsys.readouterr().out
@@ -452,7 +452,7 @@ def test_y_haplogroup_without_a_prediction_is_an_error(
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     with pytest.raises(WGSExtractError, match="could not predict a Y haplogroup"):
         run_wgsextract(
-            "lineage", "y-haplogroup", "--input", vcf, "--no-ref-inference",
+            "lineage", "y", "--input", vcf, "--no-ref-inference",
         )  # fmt: skip
 
 
@@ -484,7 +484,7 @@ def test_y_haplogroup_uses_the_vcf_build(tmp_path, monkeypatch):
     body = "chrY\t7000000\t.\tG\tA\t50\tPASS\t.\tGT\t1\n"
     vcf = _vcf(tmp_path / "kit.vcf.gz", hg19, body, "##reference=hg19.fa\n")
     with pytest.raises(WGSExtractError, match="stop"):
-        run_wgsextract("lineage", "y-haplogroup", "--input", vcf)
+        run_wgsextract("lineage", "y", "--input", vcf)
     assert seen == ["hg19"]
 
 
@@ -510,7 +510,7 @@ def test_y_build_override_cannot_infer_against_an_incompatible_fasta(
         ),
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n',
     )
-    args = ["lineage", "y-haplogroup", "--input", vcf, "--build", "hg38"]
+    args = ["lineage", "y", "--input", vcf, "--build", "hg38"]
     args += ["--ref", str(reference)]
     if mismatch:
         with pytest.raises(WGSExtractError, match="selected reference FASTA is hg19"):
@@ -539,7 +539,7 @@ def test_y_haplogroup_vcf_without_chry_fails(tmp_path, native_tables):
     body = _KIT_BODY.replace("chrY", "chrX")
     vcf = _vcf(tmp_path / "f.vcf.gz", _HG38, body, "##reference=GRCh38.fa\n")
     with pytest.raises(WGSExtractError, match="no records on chromosome Y"):
-        run_wgsextract("lineage", "y-haplogroup", "--input", vcf, "--no-ref-inference")
+        run_wgsextract("lineage", "y", "--input", vcf, "--no-ref-inference")
     assert not (tmp_path / "calls.jsonl").exists()
 
 
@@ -547,7 +547,7 @@ def test_y_haplogroup_reports_no_matching_markers(tmp_path, native_tables):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY, "##reference=GRCh38.fa\n")
     with pytest.raises(WGSExtractError, match="could not predict"):
         run_wgsextract(
-            "lineage", "y-haplogroup", "--input", vcf,
+            "lineage", "y", "--input", vcf,
             "--no-ref-inference",
         )  # fmt: skip
 
@@ -556,7 +556,7 @@ def test_y_haplogroup_fastq_requires_explicit_alignment(tmp_path):
     ref = write_fasta(tmp_path / "ref.fa", {"chrY": "ACGT" * 100})
     fq = tmp_path / "kit.fastq.gz"
     fq.write_bytes(gzip.compress(b"@r1\nACGT\n+\nIIII\n"))
-    argv = ["lineage", "y-haplogroup", "--input", str(fq), "--ref", str(ref)]
+    argv = ["lineage", "y", "--input", str(fq), "--ref", str(ref)]
     with pytest.raises(WGSExtractError, match="Align FASTQ"):
         run_wgsextract(*argv)
 
@@ -593,7 +593,7 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
         header + _reads("chrY", genome, 20, start=95), tmp_path / "kit.bam"
     )
     run_wgsextract(
-        "lineage", "y-haplogroup", "--input", bam, "--ref", str(ref),
+        "lineage", "y", "--input", bam, "--ref", str(ref),
     )  # fmt: skip
     bam_prediction = (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text(encoding="utf-8")  # fmt: skip
     assert _y_rows(tmp_path / "WGSEv6", "fmf") == []
@@ -604,7 +604,7 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
     run_command(["samtools", "view", "-C", "-T", str(ref), "-o", cram, bam])
     run_command(["samtools", "index", cram])
     run_wgsextract(
-        "lineage", "y-haplogroup", "--input", cram, "--ref", str(ref),
+        "lineage", "y", "--input", cram, "--ref", str(ref),
     )  # fmt: skip
     assert (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text(
         encoding="utf-8"
@@ -635,7 +635,7 @@ def test_y_haplogroup_from_cram_without_a_reference_fails(
     monkeypatch.delenv("REF_CACHE", raising=False)
 
     with pytest.raises(WGSExtractError, match="reference FASTA.*CRAM"):
-        run_wgsextract("lineage", "y-haplogroup", "--input", cram)
+        run_wgsextract("lineage", "y", "--input", cram)
     assert not list(tmp_path.rglob("hg_prediction.hg"))
 
 
@@ -644,7 +644,7 @@ def test_y_haplogroup_rejects_unsupported_input(tmp_path):
     sam.write_text("@SQ\tSN:chrY\tLN:10\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Native Yleaf accepts"):
         run_wgsextract(
-            "lineage", "y-haplogroup", "--input", str(sam),
+            "lineage", "y", "--input", str(sam),
         )  # fmt: skip
 
 
@@ -687,7 +687,7 @@ def test_y_haplogroup_detects_build_from_vcf_contig_lengths(
 
     monkeypatch.setattr(analysis, "analyze", stop)
     with pytest.raises(WGSExtractError, match="stop"):
-        run_wgsextract("lineage", "y-haplogroup", "--input", vcf)
+        run_wgsextract("lineage", "y", "--input", vcf)
     assert seen == [expected]
 
 
@@ -699,7 +699,7 @@ def test_mt_haplogroup_from_vcf_hands_haplogrep_only_mtdna(tmp_path, capsys, mt)
     contigs = {(mt if c == "chrM" else c): n for c, n in _HG38.items()}
     vcf = _vcf(tmp_path / "kit.vcf.gz", contigs, _KIT_BODY.replace("chrM", mt))
     run_wgsextract(
-        "lineage", "mt-haplogroup", "--input", vcf, "--outdir", str(tmp_path / "o"),
+        "lineage", "mt", "--input", vcf, "--outdir", str(tmp_path / "o"),
         "--haplogrep-path", _haplogrep(tmp_path),
         *(["--tree-links"] if mt == "chrM" else []),
     )  # fmt: skip
@@ -723,7 +723,7 @@ def test_mt_haplogroup_vcf_without_mtdna_fails(tmp_path):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, body)
     with pytest.raises(WGSExtractError, match="no variants on chromosome (chrM|MT)"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", vcf,
+            "lineage", "mt", "--input", vcf,
             "--haplogrep-path", _haplogrep(tmp_path),
         )  # fmt: skip
     assert not (tmp_path / "temp_haplogrep_input.vcf.gz").exists()
@@ -733,7 +733,7 @@ def test_mt_haplogroup_haplogrep_failure_cleans_up(tmp_path):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     with pytest.raises(WGSExtractError, match="Haplogrep failed"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", vcf, "--outdir", str(tmp_path / "o"),
+            "lineage", "mt", "--input", vcf, "--outdir", str(tmp_path / "o"),
             "--haplogrep-path", _haplogrep(tmp_path, code=2),
         )  # fmt: skip
     assert sorted(p.name for p in (tmp_path / "o").iterdir()) == [
@@ -757,7 +757,7 @@ def _mito_bam(
 def test_mt_haplogroup_from_bam_calls_haploid_mtdna_variants(tmp_path):
     bam, ref = _mito_bam(tmp_path, 16_569)
     run_wgsextract(
-        "lineage", "mt-haplogroup", "--input", bam, "--ref", str(ref),
+        "lineage", "mt", "--input", bam, "--ref", str(ref),
         "--haplogrep-path", _haplogrep(tmp_path),
     )  # fmt: skip
     (call,) = _calls(tmp_path)
@@ -772,7 +772,7 @@ def test_mt_haplogroup_refuses_or_warns_on_yoruba_mtdna(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         try:
             run_wgsextract(
-                "lineage", "mt-haplogroup", "--input", bam, "--ref", str(ref),
+                "lineage", "mt", "--input", bam, "--ref", str(ref),
                 "--haplogrep-path", _haplogrep(tmp_path),
             )  # fmt: skip
         except WGSExtractError as e:
@@ -805,7 +805,7 @@ def test_mt_haplogroup_refuses_a_chrm_that_is_not_rcrs_positions_827(tmp_path, c
     bam, ref = _mito_on(tmp_path, mito, m5=CHM13_CHRM_MD5 if chrm == "M5" else "")
     with pytest.raises(WGSExtractError) as error:
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", bam, "--ref", str(ref),
+            "lineage", "mt", "--input", bam, "--ref", str(ref),
             "--haplogrep-path", _haplogrep(tmp_path),
         )  # fmt: skip
     if chrm == "M5":
@@ -859,7 +859,7 @@ def test_mt_haplogroup_refuses_a_vcf_called_against_chm13_827(tmp_path, evidence
     # #832: a variants-only VCF can't be mapped onto the rCRS (10208).
     with pytest.raises(WGSExtractError, match="CHM13v2.0's chrM.*variants only"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", vcf,
+            "lineage", "mt", "--input", vcf,
             "--haplogrep-path", _haplogrep(tmp_path),
         )  # fmt: skip
     assert not (tmp_path / "calls.jsonl").exists()
@@ -875,7 +875,7 @@ def test_mt_haplogroup_refuses_mtdna_split_over_two_contigs_827(tmp_path):
     plain.write_bytes(gzip.decompress(Path(vcf).read_bytes()))
     with pytest.raises(WGSExtractError, match="records on MT, chrM"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", str(plain),
+            "lineage", "mt", "--input", str(plain),
             "--haplogrep-path", _haplogrep(tmp_path),
         )  # fmt: skip
 
@@ -945,7 +945,7 @@ def test_mt_haplogroup_contamination_needs_the_alignment_on_chm13_832(tmp_path):
     vcf = _vcf(tmp_path / "kit.vcf.gz", {}, body, meta)
     with pytest.raises(WGSExtractError, match="--contamination.*BAM or CRAM"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", vcf, "--contamination",
+            "lineage", "mt", "--input", vcf, "--contamination",
             "--haplogrep-path", _haplogrep(tmp_path),
             "--haplocheck-path", _haplogrep(tmp_path),
         )  # fmt: skip
@@ -1065,7 +1065,7 @@ def test_mt_haplogroup_refuses_an_rcrs_header_on_a_chm13_reference_832(tmp_path)
     bam, ref = _mito_on(tmp_path, chm13, m5=RCRS_MD5)
     with pytest.raises(WGSExtractError) as error:
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", bam, "--ref", str(ref),
+            "lineage", "mt", "--input", bam, "--ref", str(ref),
             "--haplogrep-path", _haplogrep(tmp_path),
         )  # fmt: skip
     assert "rCRS in the alignment's header" in str(error.value)
@@ -1110,7 +1110,7 @@ def test_mt_haplogroup_without_a_haplogroup_names_the_reference(
     bam, _ref = _mito_bam(tmp_path, 16_569)
     with pytest.raises(WGSExtractError, match=r"no mtDNA variants.*ref\.fa"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", bam,
+            "lineage", "mt", "--input", bam,
             "--haplogrep-path", _haplogrep(tmp_path, result),
         )  # fmt: skip
     (call,) = _calls(tmp_path)
@@ -1122,7 +1122,7 @@ def test_mt_haplogroup_calling_failure_stops_before_haplogrep(tmp_path):
     Path(f"{bam}.bai").unlink()  # mpileup -r needs the index
     with pytest.raises(WGSExtractError, match="mpileup"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", bam, "--ref", str(ref),
+            "lineage", "mt", "--input", bam, "--ref", str(ref),
             "--haplogrep-path", _haplogrep(tmp_path),
         )  # fmt: skip
     assert not (tmp_path / "calls.jsonl").exists()
@@ -1141,9 +1141,7 @@ def _mt_vcf(path: Path, body: str, af: bool = False) -> str:
 def _classify(vcf: str, outdir: Path, **params):
     from wgsextract_cli import api
 
-    return api.lineage.mt_haplogroup(
-        api.MtHaplogroupParams(input=Path(vcf), outdir=outdir, **params)
-    )
+    return api.lineage.mt(api.LineageMtParams(input=Path(vcf), outdir=outdir, **params))
 
 
 def test_1052_mt_tree_needs_download_consent_then_runs_offline(
@@ -1184,7 +1182,7 @@ def test_mt_haplogroup_refuses_haplogrep_2(tmp_path):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     with pytest.raises(WGSExtractError, match="not Haplogrep 3"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", vcf, "--haplogrep-path", old,
+            "lineage", "mt", "--input", vcf, "--haplogrep-path", old,
         )  # fmt: skip
 
 
@@ -1192,7 +1190,7 @@ def test_a_modified_tree_is_downloaded_again(tmp_path, mini_tree):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     library = tmp_path / "library"
     library.mkdir()
-    argv = ["lineage", "mt-haplogroup", "--input", vcf, "--ref", str(library)]
+    argv = ["lineage", "mt", "--input", vcf, "--ref", str(library)]
     run_wgsextract(*argv, "--haplogrep-path", _haplogrep(tmp_path))
     tree_xml = next(library.glob("haplogrep3/trees/phylotree-fu-rcrs/*/tree.xml"))
     original = tree_xml.read_bytes()
@@ -1251,7 +1249,7 @@ def test_contamination_check_refuses_reads_of_several_samples(tmp_path):
     two, ref = _mito_bam(tmp_path, 16_569, read_groups=("mother", "child"))
     with pytest.raises(WGSExtractError, match="single-sample.*child, mother"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", two, "--ref", str(ref),
+            "lineage", "mt", "--input", two, "--ref", str(ref),
             "--contamination", "--haplogrep-path", _haplogrep(tmp_path),
             "--haplocheck-path", _haplogrep(tmp_path),
         )  # fmt: skip
@@ -1273,7 +1271,7 @@ def test_contamination_check_needs_heteroplasmy_levels(tmp_path):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     with pytest.raises(WGSExtractError, match="heteroplasmy levels"):
         run_wgsextract(
-            "lineage", "mt-haplogroup", "--input", vcf, "--contamination",
+            "lineage", "mt", "--input", vcf, "--contamination",
             "--haplogrep-path", _haplogrep(tmp_path),
             "--haplocheck-path", _haplogrep(tmp_path),
         )  # fmt: skip
@@ -1285,8 +1283,8 @@ def test_contamination_check_on_a_bam_calls_heteroplasmies(tmp_path, mini_tree):
     bam, ref = _mito_bam(tmp_path, 16_569)
     from wgsextract_cli import api
 
-    result = api.lineage.mt_haplogroup(
-        api.MtHaplogroupParams(
+    result = api.lineage.mt(
+        api.LineageMtParams(
             input=Path(bam), ref=ref, outdir=tmp_path / "o", contamination=True
         )
     )

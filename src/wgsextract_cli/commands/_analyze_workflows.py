@@ -736,8 +736,8 @@ def run_bam_chain(
 
     # 3. mt-haplogroup (Haplogrep 3)
     for name, command in (
-        ("mt-haplogroup", ["lineage", "mt-haplogroup"]),
-        ("y-haplogroup", ["lineage", "y-haplogroup"]),
+        ("mt-haplogroup", ["lineage", "mt"]),
+        ("y-haplogroup", ["lineage", "y"]),
     ):
         # 4. Y-lineage only if it's NOT female
         if name == "y-haplogroup" and gender == "Female":

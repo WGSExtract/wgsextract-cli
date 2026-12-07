@@ -16,9 +16,9 @@
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
     "deps/check": ["query", "Check tools", 0.1, "Check the tools on this computer"],
     "deps/list": ["query", "List tools", 0, "List tools and their installation status"],
-    realign: ["job", "Realign", 216, "Realign a BAM or CRAM to another reference"],
-    align: ["job", "Align", 300, "Align FASTQ reads to a reference"],
-    "bam/index": ["job", "Index", 6, "Create a BAM or CRAM index"],
+    "reads/realign": ["job", "Realign", 216, "Realign a BAM or CRAM to another reference"],
+    "reads/align": ["job", "Align", 300, "Align FASTQ reads to a reference"],
+    "reads/index": ["job", "Index", 6, "Create a BAM or CRAM index"],
     "bam/to-cram": ["job", "Convert to CRAM", 55, "Convert a BAM to CRAM"],
     "vcf/snp": ["job", "Call SNPs", 40, "Call SNPs with bcftools"],
     "vcf/indel": ["job", "Call indels", 45, "Call indels with bcftools"],
@@ -31,10 +31,10 @@
     "vcf/table": ["job", "Variant table", 8, "Build a searchable variant table"],
     "vep/run": ["job", "VEP", 75, "Annotate variants with VEP"],
     microarray: ["job", "DNA-test files", 11, "Make files for DNA-test sites"],
-    "lineage/y-haplogroup": ["job", "Y haplogroup", 3.7, "Find the paternal haplogroup"],
-    "lineage/mt-haplogroup": ["job", "mtDNA haplogroup", 1, "Find the maternal haplogroup"],
+    "lineage/y": ["job", "Y haplogroup", 3.7, "Find the paternal haplogroup"],
+    "lineage/mt": ["job", "mtDNA haplogroup", 1, "Find the maternal haplogroup"],
     "lineage/y-str": ["job", "Y-STR markers", 4, "Read Y-STR markers"],
-    "qc/ancestry": ["job", "Ancestry", 3, "Estimate ancestry proportions"],
+    "ancestry/admixture": ["job", "Ancestry", 3, "Estimate ancestry proportions"],
     report: ["job", "Personal report", 6, "Build the personal report"],
     "ref/library": ["net", "Download reference", 0.9, "Install a reference genome"],
     "ref/index": ["net", "Download indexes", 17, "Download (or build) aligner indexes"],
@@ -54,16 +54,16 @@
     "vcf/cadd": ["job", "CADD", 8, "Annotate with CADD scores"],
     "vcf/alphamissense": ["job", "AlphaMissense", 3, "Annotate with AlphaMissense"],
     "vcf/spliceai": ["job", "SpliceAI", 4, "Annotate with SpliceAI"],
-    "vcf/pharmcat": ["job", "Pharmacogenomics", 6, "Run PharmCAT"],
+    "health/pgx": ["job", "Pharmacogenomics", 6, "Run PharmCAT"],
     "qc/fastqc": ["job", "Read quality", 90, "Check reads with FastQC"],
     "qc/fastp": ["job", "Read quality (fastp)", 15, "Check reads with fastp"],
     "qc/contamination": ["job", "Contamination", 15, "Estimate contamination"],
-    "qc/relate": ["job", "Relatedness", 5, "Compare genomes for relatedness"],
+    "ancestry/relate": ["job", "Relatedness", 5, "Compare genomes for relatedness"],
     "qc/vcf": ["job", "VCF quality", 2, "Summarise a VCF"],
-    "typing/hla": ["job", "HLA typing", 25, "Type the HLA genes"],
-    "typing/cyp2d6": ["job", "CYP2D6 typing", 10, "Type CYP2D6"],
-    "typing/smn": ["job", "SMN typing", 5, "Count SMN1 and SMN2 copies"],
-    "typing/str": ["job", "Repeat expansions", 40, "Size repeat expansions"],
+    "health/hla": ["job", "HLA typing", 25, "Type the HLA genes"],
+    "health/cyp2d6": ["job", "CYP2D6 typing", 10, "Type CYP2D6"],
+    "health/smn": ["job", "SMN typing", 5, "Count SMN1 and SMN2 copies"],
+    "health/repeats": ["job", "Repeat expansions", 40, "Size repeat expansions"],
     "extract/custom": ["job", "Extract a region", 2, "Copy the reads of a region or gene"],
     "extract/region": ["job", "Extract a region", 10, "Extract a chromosome set"],
     "extract/mito-fasta": ["job", "mtDNA FASTA", 2, "Extract the mtDNA sequence"],
@@ -72,7 +72,7 @@
     "extract/ydna-bam": ["job", "Y-DNA BAM", 4, "Extract Y reads"],
     "extract/ydna-vcf": ["job", "Y-DNA VCF", 4, "Extract Y SNP calls"],
     "extract/unmapped": ["job", "Unmapped reads", 20, "Extract unmapped reads"],
-    "score/pgs": ["job", "Polygenic score", 5, "Compute a polygenic score"],
+    "health/pgs": ["job", "Polygenic score", 5, "Compute a polygenic score"],
     "methylation/pileup": ["job", "Methylation", 180, "Read methylation marks"],
     "ref/revel": ["net", "Download REVEL", 0.6, "Install REVEL scores"],
     "ref/cadd": ["net", "Download CADD", 85, "Install CADD scores"],
@@ -81,12 +81,12 @@
     "bam/to-bam": ["job", "Convert to BAM", 40, "Convert an alignment to indexed BAM"],
     "bam/to-ubam": ["job", "Make uBAM", 40, "Remove alignments and sort by read name"],
     "bam/unalign": ["job", "Export FASTQ", 50, "Write name-matched paired FASTQs"],
-    "bam/sort": ["job", "Sort and index", 25, "Coordinate-sort a new copy"],
-    "bam/unsort": ["job", "Mark unsorted", 15, "Copy with an unsorted header"],
-    "bam/unindex": ["job", "Remove indexes", 0.1, "Delete index files, keeping the reads"],
-    "bam/merge": ["job", "Merge runs", 35, "Merge sorted files from one sample"],
+    "reads/sort": ["job", "Sort and index", 25, "Coordinate-sort a new copy"],
+    "reads/unsort": ["job", "Mark unsorted", 15, "Copy with an unsorted header"],
+    "reads/unindex": ["job", "Remove indexes", 0.1, "Delete index files, keeping the reads"],
+    "reads/merge": ["job", "Merge runs", 35, "Merge sorted files from one sample"],
     "bam/identify": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
-    "repair/ftdna-bam": ["job", "Repair FTDNA read names", 20, "Write a repaired BAM copy"],
+    "reads/repair": ["job", "Repair FTDNA read names", 20, "Write a repaired BAM copy"],
     "repair/ftdna-vcf": ["job", "Repair FTDNA FILTER labels", 1, "Write a repaired plain VCF"],
     "sample/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
     "sample/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
@@ -101,16 +101,16 @@
     "vcf/filter": ["job", "Filter variants", 2, "Keep matching variants in a new VCF"],
     "vcf/annotate": ["job", "Copy annotations", 3, "Copy columns from a local source"],
     "vcf/chain-annotate": ["job", "Annotation chain", 20, "Apply installed annotation steps"],
-    "vcf/acmg": ["job", "Research ACMG", 8, "Research-only automated classification"],
+    "health/acmg": ["job", "Research ACMG", 8, "Research-only automated classification"],
     "vcf/gerp": ["job", "GERP++", 3, "Annotate evolutionary constraint"],
     "vcf/phylop": ["job", "phyloP", 3, "Annotate conservation and acceleration"],
     "vcf/pharmgkb": ["job", "PharmGKB", 3, "Annotate drug-response associations"],
     "vcf/sv-freq": ["job", "SV frequencies", 4, "Match structural variants to population data"],
     "vcf/to-fasta": ["job", "Consensus FASTA", 5, "Apply variants to the reference"],
-    "extract/bam-subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
+    "reads/subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
     "extract/y-mt-extract": ["job", "Y and mtDNA reads", 3, "Copy Y and mitochondrial reads"],
-    "panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
-    basecall: ["job", "Basecall signal", 180, "Turn POD5 into an unaligned BAM"],
+    "health/panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
+    "reads/basecall": ["job", "Basecall signal", 180, "Turn POD5 into an unaligned BAM"],
     "pet-align": ["job", "Align pet reads", 240, "Align and call a dog or cat genome"],
     "ref/gerp": ["net", "Download GERP++", 3, "Install conservation scores"],
     "ref/phylop": ["net", "Download phyloP", 10, "Install conservation scores"],
@@ -137,14 +137,14 @@
 
   /* Steps: [name, weight] (CPU: share of the time; downloads: GB) */
   var STEPS = {
-    realign: [["Extract reads", 37.7], ["Align", 135.1, "reads"], ["Sort and index", 40.4]],
-    align: [["Align", 240, "reads"], ["Sort", 40], ["Index", 20]],
+    "reads/realign": [["Extract reads", 37.7], ["Align", 135.1, "reads"], ["Sort and index", 40.4]],
+    "reads/align": [["Align", 240, "reads"], ["Sort", 40], ["Index", 20]],
     "vcf/snp": [["Call by chromosome", 36], ["Merge", 4]],
     "vcf/indel": [["Call by chromosome", 40], ["Merge", 5]],
     "vcf/deepvariant": [["Make examples", 80], ["Call variants", 90], ["Write VCF", 20]],
     microarray: [["Call chip positions", 9], ["Write files", 2]],
     "bam/to-cram": [["Convert", 50], ["Index", 5]],
-    "bam/index": [["Index", 1]],
+    "reads/index": [["Index", 1]],
     /* analyze.py's journal steps: info, both haplogroups, snp and indel
      * calling, then annotate and discovery per VCF */
     "analyze/comprehensive": [["Sample facts", 6], ["Maternal haplogroup", 3], ["Paternal haplogroup", 3],
@@ -198,13 +198,13 @@
     var size = file ? file.size || 1 : 1;
     var ext = String(p.format || (p.output_profile && p.output_profile !== "default" ? "CRAM" : "BAM")).toLowerCase();
     switch (op) {
-      case "realign":
+      case "reads/realign":
         return [{ path: dir + "/" + stem + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.37 : 0.9)), kind: ext, role: "output", library: true }];
-      case "align":
+      case "reads/align":
         return [{ path: dir + "/" + stem.replace(/_R?1(_001)?$/, "") + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.44 : 1.1)), kind: ext, role: "output", library: true }];
       case "bam/to-cram":
         return [{ path: dir + "/" + stem + ".cram", gb: Math.round(size * (file && file.tag === "CRAM" ? 1 : 0.38)), kind: "cram", role: "output", library: true }];
-      case "bam/index":
+      case "reads/index":
         var index = /\.cram$/i.test(p.input) ? "crai" : "bai";
         return [{ path: (file ? file.path : p.input) + "." + index, gb: 0.009, kind: index, role: "index" }];
       case "microarray":
@@ -240,27 +240,27 @@
       return [{ path: p.output || dir + "/" + name, gb: gb, kind: kind, role: "output" }];
     }
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
-    if (op === "bam/unindex" || op === "sign/verify" || op === "sample/show" || op === "info/chip" || op === "bam/identify") return [];
+    if (op === "reads/unindex" || op === "sign/verify" || op === "sample/show" || op === "info/chip" || op === "bam/identify") return [];
     if (/^sample\//.test(op)) return output("wgsextract.sample.toml", 0.000001, "toml");
     if (op === "bam/to-bam") return output(stem + ".bam", bamSize, "bam");
     if (op === "bam/to-ubam") return output(stem + "_unaligned.bam", bamSize * 0.8, "bam");
     if (op === "bam/unalign") return ["R1", "R2"].map(function (mate) {
       return { path: p[mate.toLowerCase()] || dir + "/" + stem + "_" + mate + ".fastq.gz", gb: bamSize * 0.45, kind: "fastq", role: "output" };
     });
-    if (op === "bam/sort" || op === "bam/unsort") {
+    if (op === "reads/sort" || op === "reads/unsort") {
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";
-      return output(stem + (op === "bam/sort" ? "_sorted." : "_unsorted.") + kind, size, kind);
+      return output(stem + (op === "reads/sort" ? "_sorted." : "_unsorted.") + kind, size, kind);
     }
-    if (op === "bam/merge") return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
-    if (op === "repair/ftdna-bam") return output(stem + "_repaired.bam", bamSize, "bam");
+    if (op === "reads/merge") return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
+    if (op === "reads/repair") return output(stem + "_repaired.bam", bamSize, "bam");
     if (op === "repair/ftdna-vcf") return output(stem + "_repaired.vcf", size * 4, "vcf");
     if (op === "sign/create") return output("SHA256SUMS", 0.000001, "text");
     if (op === "analyze/batch-gen") return output("batch.csv", 0.00001, "csv");
     if (/^deps\//.test(op)) return [];
     if (op === "qc/multiqc") return [{ path: (p.outdir || p.input) + "/multiqc_report.html", gb: 0.005, kind: "html", role: "report" }];
     if (op === "qc/multiqc-metrics") return [{ path: (p.outdir || p.input) + "/wgsextract_metrics_mqc.json", gb: 0.0001, kind: "json", role: "report" }];
-    if (op === "panel/bed") return p.list_presets ? [] : output("panel.bed", 0.0001, "bed");
-    if (op === "extract/bam-subset") return output(stem + "_subset.bam", bamSize * (p.fraction || 0.1), "bam");
+    if (op === "health/panel/bed") return p.list_presets ? [] : output("panel.bed", 0.0001, "bed");
+    if (op === "reads/subset") return output(stem + "_subset.bam", bamSize * (p.fraction || 0.1), "bam");
     var associated = p.y_scope === "associated" ? "_associated" : "";
     if (op === "extract/ydna-bam") return output(stem + "_Y" + (p.poz ? "_poz" : associated) + ".bam", bamSize * (p.poz ? 0.008 : 0.02), "bam");
     if (op === "extract/y-mt-extract") return output(stem + (p.t2t ? "_Y_MT_T2T.bam" : "_Y_MT" + associated + ".bam"), bamSize * 0.01, "bam");
@@ -272,7 +272,7 @@
           gb: (format === "bam" ? bamSize : format === "fasta" ? 3 : 0.2) * (p.target === "autox" ? 0.98 : p.target === "mt" ? 0.0005 : 0.01), kind: format, role: "output" };
       });
     }
-    if (op === "basecall") {
+    if (op === "reads/basecall") {
       var model = base(p.model || "hac").replace(/[^a-zA-Z0-9._-]/g, "_");
       return output(stem + "." + model + ".bam", size * 0.25, "bam");
     }
@@ -307,12 +307,12 @@
         { path: dir + "/chain_annotated_variants.sqlite", gb: 0.4 * sizeHint, kind: "sqlite", role: "variant_database" });
       return chain;
     }
-    var names = { filter: "filtered", annotate: "annotated", acmg: "acmg_annotated",
+    var names = { filter: "filtered", annotate: "annotated", "health/acmg": "acmg_annotated",
       gerp: "gerp_annotated", phylop: "phylop_annotated", pharmgkb: "pharmgkb_annotated", "sv-freq": "sv_freq_annotated" };
     var name = names[op.replace(/^vcf\//, "")];
     if (name) {
       var results = output(name + ".vcf.gz", size * (op === "vcf/filter" ? 0.2 : 1.3), "vcf");
-      if (op === "vcf/acmg") results = results.concat(output("acmg_summary.json", 0.0001, "json"));
+      if (op === "health/acmg") results = results.concat(output("acmg_summary.json", 0.0001, "json"));
       if (op === "vcf/sv-freq") results = results.concat(output("sv_freq.tsv", 0.001, "tsv"));
       return results;
     }
@@ -346,18 +346,18 @@
     if (op === "ref/imputation") return ["panel-1kg"];
     if (op === "vep/download") return ["vep-cache", "vepcache-" + (p.engine || "vep-rs") + (p.assembly && p.assembly !== "GRCh38" ? ":" + p.assembly : "")];
     if (op === "ref/clinvar" || op === "ref/gnomad" || op === "ref/gnomad-sv") return [op.split("/")[1]];
-    if (op === "bam/index" && file && file.needs) return [file.needs];
+    if (op === "reads/index" && file && file.needs) return [file.needs];
     return [];
   }
 
   function labelFor(op, p, who) {
     var title = known(op)[1];
     var ref = refName(p);
-    if (op === "realign") return "Realign " + who + " to " + (ref || "hs38");
-    if (op === "align") return "Align " + who + "’s reads to " + (ref || "hs38");
+    if (op === "reads/realign") return "Realign " + who + " to " + (ref || "hs38");
+    if (op === "reads/align") return "Align " + who + "’s reads to " + (ref || "hs38");
     if (op === "ref/library") return "Download reference " + (ref || "");
     if (op === "ref/index") return "Download " + (p.aligner || "bwa-mem2") + "’s index for " + (ref || "hs38");
-    if (op === "bam/index") return "Index " + who + "’s file";
+    if (op === "reads/index") return "Index " + who + "’s file";
     return who ? title + " for " + who : title;
   }
 
@@ -387,8 +387,8 @@
     var o = known(op);
     if (!o) M.fail(404, "unknown_op", "No operation " + JSON.stringify(op) + ".");
     var p = params || {};
-    if (op === "vcf/acmg" && !p.research_acmg) M.fail(400, "acmg_research_only", "Explicit research-only acknowledgement is required.");
-    if (op === "vcf/acmg" && machine.os === "windows" && machine.arch !== "x86-64") M.fail(400, "unsupported_platform", "Windows fastVEP requires x86-64.");
+    if (op === "health/acmg" && !p.research_acmg) M.fail(400, "acmg_research_only", "Explicit research-only acknowledgement is required.");
+    if (op === "health/acmg" && machine.os === "windows" && machine.arch !== "x86-64") M.fail(400, "unsupported_platform", "Windows fastVEP requires x86-64.");
     if (p.y_scope === "associated" && (p.poz || p.ybrowse || op === "extract/region" && p.target !== "y" && p.target !== "ymt")) {
       M.fail(400, "usage", "Associated Y contigs require a Y target without the chrY mask or yBrowse SNP targets.");
     }
@@ -428,7 +428,7 @@
       total = Math.round(gb * 1e9);
       if (hint.gb && outputs.length === 1) outputs[0].gb = hint.gb;
     } else {
-      var minutes = hint.hours ? hint.hours * 60 : o[2] * (op === "realign" || op === "align" ? (file && file.gb ? file.gb / 118 : 1) : 1);
+      var minutes = hint.hours ? hint.hours * 60 : o[2] * (op === "reads/realign" || op === "reads/align" ? (file && file.gb ? file.gb / 118 : 1) : 1);
       total = Math.round(minutes * 60000);
     }
     var sum = steps.reduce(function (a, s) {
@@ -445,12 +445,12 @@
       work: total,
       steps: steps,
       outputs: outputs,
-      tempGB: hint.tempGB !== undefined ? hint.tempGB : op === "realign" || op === "align" ? Math.round((file ? file.size : 90) * 0.45) : 0,
+      tempGB: hint.tempGB !== undefined ? hint.tempGB : op === "reads/realign" || op === "reads/align" ? Math.round((file ? file.size : 90) * 0.45) : 0,
       tempDisk: outputs[0] ? outputs[0].disk : "system",
-      memGB: hint.memGB || (op === "realign" || op === "align" ? 18 : 4),
+      memGB: hint.memGB || (op === "reads/realign" || op === "reads/align" ? 18 : 4),
       flags: hint.flags || flagsFor(op, p, file),
       warnings: hint.warnings || [],
-      cancelFlags: hint.cancelFlags || (op === "realign" ? ["realign-cancelled"] : []),
+      cancelFlags: hint.cancelFlags || (op === "reads/realign" ? ["realign-cancelled"] : []),
       fail: hint.fail ? Object.assign({ at: 0.1, message: "Simulated failure requested for this job." }, hint.fail === true ? {} : hint.fail) : null,
       thenRerun: hint.thenRerun || null,
       url: net ? p.url || "https://mock.wgsextract.invalid/" + op + "/" + base(outputs[0].path) : null,

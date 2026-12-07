@@ -50,8 +50,8 @@ These examples are intentionally small and explicit. Replace paths and reference
 wgsextract --input sample.cram info --detailed
 
 # Sort and index an alignment (sample.bam -> out/sample/sample_sorted.bam)
-wgsextract --input sample.bam --outdir out/sample bam sort
-wgsextract --input out/sample/sample_sorted.bam bam index
+wgsextract --input sample.bam --outdir out/sample reads sort
+wgsextract --input out/sample/sample_sorted.bam reads index
 
 # Convert BAM to CRAM for storage
 wgsextract --input sample.bam --ref /refs/hs38.fa bam to-cram
@@ -116,12 +116,12 @@ GATK (Python 3.10, Java 17) and FreeBayes live in their own environments. Instal
 
 ::: card
 ### cyrius, t1k, and expansionhunter
-Gene and repeat typing: `typing cyp2d6` (Cyrius), `typing hla` (T1K), and `typing str` (ExpansionHunter). Linux x86_64 and macOS, where packaged; not qualified on Linux ARM64. Install once with `pixi install --locked -e <environment>`; Cyrius's PolyForm Strict license allows noncommercial use only, and no distribution or modification; WGS Extract doesn't bundle it.
+Gene and repeat typing: `health cyp2d6` (Cyrius), `health hla` (T1K), and `health repeats` (ExpansionHunter). Linux x86_64 and macOS, where packaged; not qualified on Linux ARM64. Install once with `pixi install --locked -e <environment>`; Cyrius's PolyForm Strict license allows noncommercial use only, and no distribution or modification; WGS Extract doesn't bundle it.
 :::
 
 ::: card
 ### paraphase
-`typing paraphase` calls copy number and haplotypes at paralogous loci from PacBio HiFi reads. ONT is experimental and unvalidated. Install pinned BSD-licensed Paraphase 3.3.1 on Linux or macOS with `pixi install --locked -e paraphase`.
+`health paralogs` calls copy number and haplotypes at paralogous loci from PacBio HiFi reads. ONT is experimental and unvalidated. Install pinned BSD-licensed Paraphase 3.3.1 on Linux or macOS with `pixi install --locked -e paraphase`.
 :::
 
 ::: card

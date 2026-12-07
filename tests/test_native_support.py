@@ -77,11 +77,16 @@ _REFUSALS = [
     # CPU DeepVariant runs on ARM64; only the --gpu option is refused.
     (["vcf", "deepvariant", "--gpu", *_CALL], 2, "--gpu is not supported", _BOTH),
     (["deps", "check", "--tool", "gatk"], 1, "GATK is not supported", _BOTH),
-    (["align", "--platform", "ultima", *_ALIGN], 1, "GATK is not", _BOTH),
+    (["reads", "align", "--platform", "ultima", *_ALIGN], 1, "GATK is not", _BOTH),
     # The commands look for these inputs first; the CLI refuses before that.
-    (["align", "--gpu", *_ALIGN], 2, "Parabricks --gpu is not", ("cli",)),
-    (["realign", "--gpu", *_REALIGN], 2, "Parabricks --gpu is not", ("cli",)),
-    (["realign", "--platform", "ultima", *_REALIGN], 1, "GATK is not", ("cli",)),
+    (["reads", "align", "--gpu", *_ALIGN], 2, "Parabricks --gpu is not", ("cli",)),
+    (["reads", "realign", "--gpu", *_REALIGN], 2, "Parabricks --gpu is not", ("cli",)),
+    (
+        ["reads", "realign", "--platform", "ultima", *_REALIGN],
+        1,
+        "GATK is not",
+        ("cli",),
+    ),
 ]
 
 
@@ -131,7 +136,7 @@ def test_arm_refuses_reads_found_to_be_ultima_before_preparing_them(
     ref.write_text(">chr1\n" + "ACGT" * 100 + "\n", encoding="utf-8")
     out = tmp_path / "out"
     reads = ["--r1", bam] if command == "align" else ["--input", bam]
-    argv = [command, *reads, "--ref", str(ref), "--outdir", str(out)]
+    argv = ["reads", command, *reads, "--ref", str(ref), "--outdir", str(out)]
 
     _, error = _refusal(runner, argv, capsys)
 
@@ -172,8 +177,10 @@ def test_arm_cpu_deepvariant_passes_platform_gate(arm) -> None:
     verify_platform_support(
         argparse.Namespace(command="vcf", vcf_cmd="deepvariant", gpu=False)
     )
-    for command in ("align", "realign"):
-        verify_platform_support(argparse.Namespace(command=command, gpu=False))
+    for reads_cmd in ("align", "realign"):
+        verify_platform_support(
+            argparse.Namespace(command="reads", reads_cmd=reads_cmd, gpu=False)
+        )
 
 
 @pytest.mark.parametrize(

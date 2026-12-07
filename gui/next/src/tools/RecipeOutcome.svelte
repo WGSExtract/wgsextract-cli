@@ -9,8 +9,8 @@
 
   let { job }: { job: Job } = $props();
   const facts = $derived(resultFacts(job.op, job.result?.metrics));
-  const scores = $derived(job.op === "score/pgs" ? scoreRows(job.result?.details) : []);
-  const ancestry = $derived(job.op === "qc/ancestry" ? ancestryRows(job.result?.metrics ?? {}, 7) : []);
+  const scores = $derived(job.op === "health/pgs" ? scoreRows(job.result?.details) : []);
+  const ancestry = $derived(job.op === "ancestry/admixture" ? ancestryRows(job.result?.metrics ?? {}, 7) : []);
   const tree = $derived(job.op.startsWith("lineage/") ? reportedTree(job.result?.details) : "");
   const forced = $derived(yResultForceNote(job));
   const labels: Record<string, string> = {

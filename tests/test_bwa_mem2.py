@@ -58,7 +58,7 @@ def _genome(tmp_path, pairs=200):
 
 def _align(ref, r1, r2, out, *options):
     run_wgsextract(
-        "align", "--r1", r1, "--r2", r2, "--ref", ref, "--outdir", str(out),
+        "reads", "align", "--r1", r1, "--r2", r2, "--ref", ref, "--outdir", str(out),
         "--threads", "2", *options,
     )  # fmt: skip
     (bam,) = out.glob("*_aligned.bam")
@@ -171,7 +171,7 @@ def test_realign_budgets_mem2_ram_for_its_256m_sort(tmp_path, ram, caplog):
     caplog.set_level(logging.INFO)
 
     run_wgsextract(
-        "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path / "out"),
+        "reads", "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path / "out"),
         "--aligner", "bwa-mem2", "--threads", "2", "--memory", "512M",
     )  # fmt: skip
 
@@ -342,7 +342,7 @@ def test_realign_refuses_mem2_memory_before_extracting(
 
     with pytest.raises(WGSExtractError, match="bwa-mem2 alignment is estimated") as e:
         run_wgsextract(
-            "realign", "--input", source, *where.get(reference_source, []),
+            "reads", "realign", "--input", source, *where.get(reference_source, []),
             "--outdir", str(out), "--aligner", "bwa-mem2",
             "--threads", "6", "--memory", "512M",
         )  # fmt: skip
@@ -629,7 +629,7 @@ def test_realign_checks_the_bwa_mem2_index_before_extracting(tmp_path, ram):
     ram(32 * GB)
     with pytest.raises(WGSExtractError, match="no bwa-mem2 index"):
         run_wgsextract(
-            "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path),
+            "reads", "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path),
             "--aligner", "bwa-mem2", "--no-preflight", "--keep-fastq",
         )  # fmt: skip
     assert not _fastqs(tmp_path)

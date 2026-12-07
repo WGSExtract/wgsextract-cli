@@ -1,4 +1,4 @@
-"""The `package` step of build.py: one .npz file with everything `qc ancestry`
+"""The `package` step of build.py: one .npz file with everything `ancestry admixture`
 (and later polygenic scores, #617) needs. Loaded with allow_pickle=False."""
 
 from __future__ import annotations

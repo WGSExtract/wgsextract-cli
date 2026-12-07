@@ -99,7 +99,7 @@ wgsextract microarray --input sample.cram --formats 23andme_v5
 
 # Extract mitochondrial variants and predict the maternal haplogroup
 wgsextract extract mito-vcf --input sample.cram
-wgsextract lineage mt-haplogroup --input sample.cram --download
+wgsextract lineage mt --input sample.cram --download
 ```
 
 `--download` explicitly allows the first-use public haplogroup tree download,

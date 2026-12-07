@@ -47,7 +47,7 @@ wgsextract vcf table --vcf-input sample.vcf.gz --preset acmg-sf --region chr17
 ```
 
 Repeat `--gene SYMBOL` or `--genes SYMBOL1,SYMBOL2`, give `--gene-file FILE`,
-or select a `--preset` listed by `wgsextract panel bed --list-presets`. A gene
+or select a `--preset` listed by `wgsextract health panel bed --list-presets`. A gene
 file accepts names separated by spaces, commas or newlines; `#` starts a
 comment. Symbols and unique aliases resolve offline against the bundled RefSeq
 gene spans. An unknown name or ambiguous alias is an error. The VCF header or
@@ -87,9 +87,9 @@ of the BED file as supplied.
 | `confidence` | text | The depth-aware `high`/`moderate`/`low` label in `INFO/WGSE_CONF`, when the VCF has one ([variant-confidence.md](variant-confidence.md)). |
 | `confidence_reasons` | text | The reason codes behind that label, `\|`-separated (`INFO/WGSE_CONF_REASONS`), for example `low_depth\|strand_bias`. |
 | `pharmgkb_level`, `pharmgkb_drugs` | text | Best PharmGKB level of evidence (1A, 1B, 2A, 2B, 3, 4) and the drugs, from `vcf pharmgkb`. |
-| `pharmcat_diplotype`, `pharmcat_phenotype` | text | PharmCAT's call for the row's gene, with `--pharmcat-json <stem>.phenotype.json` from `vcf pharmcat`. |
+| `pharmcat_diplotype`, `pharmcat_phenotype` | text | PharmCAT's call for the row's gene, with `--pharmcat-json <stem>.phenotype.json` from `health pgx`. |
 | `sv_af`, `sv_freq` | real, text | A structural variant's population frequency and its class (`common`, `low`, `rare` or `novel`), from [`vcf sv-freq`](sv-frequency.md). |
-| `acmg_class`, `acmg_criteria`, `acmg_transcript` | text | **Research use only; not a diagnosis.** fastVEP's automated ACMG/AMP class (`P`, `LP`, `VUS`, `LB`, `B`), the criteria it found met (`&`-separated) and the transcript it classified on, from [`vcf acmg`](acmg.md). Empty when the VCF has no classes. |
+| `acmg_class`, `acmg_criteria`, `acmg_transcript` | text | **Research use only; not a diagnosis.** fastVEP's automated ACMG/AMP class (`P`, `LP`, `VUS`, `LB`, `B`), the criteria it found met (`&`-separated) and the transcript it classified on, from [`health acmg`](acmg.md). Empty when the VCF has no classes. |
 | `imputed`, `genotype_probability` | integer, real | `1` when the genotype was imputed from a reference panel (`INFO/IMP`, from [`vcf impute`](imputation.md)), else `0`; and the largest FORMAT/GP when its values are probabilities in [0, 1]. Unrecognised/phred-scaled scores leave the probability empty. Imputed rows below `vcf impute`'s thresholds have `filter` `ImpLowConf`. |
 | `phase_set` | text | The sample's `FORMAT/PS` for a phased genotype, otherwise empty. Compare phase sets only within the same sample and chromosome. Use `genotype` together with `phase_set` to see which alleles are on the same haplotype. |
 | `alt_fraction` | real | This ALT's depth divided by the sum of `FORMAT/AD` across REF and all ALTs in the record. If depths are incomplete or sum to zero, falls back to the allele's `FORMAT/VAF`, then `FORMAT/AF`, if present and in [0, 1]. `INFO/AF` is not a read fraction. |
@@ -111,7 +111,7 @@ of the BED file as supplied.
 | `split_multiallelic` | integer | `1` when `INFO/OLD_MULTIALLELIC` identifies a single ALT split from a multi-ALT record, otherwise `0`. A split without this tag cannot be detected. |
 
 `vcf table` reads the existing annotations offline. The `vcf_clinvar_alt`
-source uses the same allele matching evidence as `panel audit`, based on
+source uses the same allele matching evidence as `health panel audit`, based on
 ClinVar annotations matched by normalized REF and ALT. The source does not
 depend on the review status; the audit's benign veto still requires one.
 A scalar `CLNSIG` copied to split sibling records can still appear in
@@ -148,7 +148,7 @@ Older five-column tables only supply `gnomad_af`. If you want FAF95, run
 rerun `vcf gnomad` and `vcf table`. A small or missing FAF95 is not proof of
 rarity. This column does not change `vcf gnomad --max-af` or ACMG defaults.
 
-A table of a [`vcf acmg`](acmg.md) VCF keeps the research-only disclaimer
+A table of a [`health acmg`](acmg.md) VCF keeps the research-only disclaimer
 where its readers look: the `acmg_*` column descriptions, the metadata key
 `acmg_disclaimer` (SQLite `metadata`, the Parquet footer), the result
 manifest's warning `acmg_research_only` and the server's `query_variants`
@@ -209,7 +209,7 @@ affects an active site or causes disease.
 The result manifest's `metrics.protein_annotation_fields` and the SQLite
 and Parquet metadata record which input header fields were declared:
 `CSQ/Protein_position`, `ANN/AA.pos / AA.length` and `CSQ/DOMAINS` (comma
-separated). A declared field may still be empty in every row. `panel audit`
+separated). A declared field may still be empty in every row. `health panel audit`
 exports and panel filters are unchanged.
 
 ## Population frequencies

@@ -102,7 +102,7 @@ top-level `config.toml` settings can be overridden for a single run:
 | `cohort_min_samples` | `--min-samples` | **21** participants in the cohort and **21** callable participants at each exported row. |
 | `cohort_min_allele_count` | `--min-allele-count` | **10** called copies of the target ALT at each exported row. |
 | `cohort_min_carriers` | `--min-carriers` | **10** distinct carriers and **10** callable non-carriers at each exported row. A homozygote counts as one carrier, and a call carrying only another ALT counts as a non-carrier. |
-| `cohort_min_relatedness` | `--min-relatedness` | **0.09** (twice kinship), the existing [`qc relate`](relate.md) third-degree cutoff. This warns; it does not filter rows or remove relatives. |
+| `cohort_min_relatedness` | `--min-relatedness` | **0.09** (twice kinship), the existing [`ancestry relate`](relate.md) third-degree cutoff. This warns; it does not filter rows or remove relatives. |
 
 The **21** minimum follows the first positive count permitted by the
 [NIH All of Us Data and Statistics Dissemination Policy](https://support.researchallofus.org/hc/en-us/articles/22346276580372-Data-and-Statistics-Dissemination-Policy).
@@ -118,7 +118,7 @@ flagged rows. `cohort_small_cohort` warns about cohort size; `cohort_low_callabl
 report counts of flagged rows by reason without listing variants. A row can
 trigger more than one warning reason. `cohort_related_participants` reports
 pairs meeting the cutoff without naming them. It uses only matched, assessed
-pair estimates from an explicitly bound `qc relate` result
+pair estimates from an explicitly bound `ancestry relate` result
 ([Somalier](https://doi.org/10.1186/s13073-020-00761-2)). Missing, unmatched,
 called-sites-only, or otherwise uncertain pairs are not evidence of
 independence. If a QC result was supplied, `cohort_relatedness_unassessed`
@@ -144,7 +144,7 @@ against their pinned SHA-256, and the input, reference genome, indexes and
 annotation data. Each item is `runnable`, `installed`, `unverified`,
 `unsupported`, `missing`, `stale` or `incompatible`; a missing one names the
 explicit setup or download step that provides it (`deps install`,
-`ref library --install`, `docker pull`, `ref verify`, `bam index`). The check
+`ref library --install`, `docker pull`, `ref verify`, `reads index`). The check
 installs, pulls and downloads nothing and makes no network request; a command
 that downloads, or a remote input, is reported as needing the network. It
 exits 3 when the run isn't ready. Model and weight terms show as `unknown`
@@ -173,24 +173,24 @@ queries. The separate `vep download` command fetches public data only.
 
 | Opt-in | Destination | Request data |
 | --- | --- | --- |
-| `qc ancestry --download` | GitHub WGSExtract releases/CDN | Pinned HGDP+1KG reference filename, not sample ancestry or positions |
+| `ancestry admixture --download` | GitHub WGSExtract releases/CDN | Pinned HGDP+1KG reference filename, not sample ancestry or positions |
 | `microarray --download` | `hgdownload.soe.ucsc.edu`; GitHub WGSExtract releases/CDN as mirror | Whole hg18→hg19 / hg19→hg38 chain filenames; sample coordinates are lifted locally and never sent |
 | `ref microarray-targets --download` | Same UCSC hosts and mirrors as `microarray` | Whole liftOver chains for building public chip targets; the command never reads sample data |
 | `microarray liftover --download` | `hgdownload.soe.ucsc.edu` (GitHub WGSExtract releases as mirror for hg18→hg19 and hg19→hg38); `s3-us-west-2.amazonaws.com/human-pangenomics` for the T2T CHM13 v2.0 chains | Whole pinned liftOver chain filenames; the RAW file's markers are lifted locally and never sent |
-| `vcf pharmcat --download` | `zenodo.org` (record 7288118) | Public GRCh38 reference archive/index filenames, not pharmacogenetic variants or sample files |
+| `health pgx --download` | `zenodo.org` (record 7288118) | Public GRCh38 reference archive/index filenames, not pharmacogenetic variants or sample files |
 | `ref index --aligner bwa-mem2 --download` | Published hs38DH index on Amazon S3 | Reference index filenames, not read/sample information; without permission the index is built locally if RAM permits |
-| `typing hla --download` | IPD-IMGT/HLA's public distribution, via T1K (GitHub ANHIG/IMGTHLA) | Allele-database identifiers, not reads or HLA calls |
-| `typing target-cnv --download` | NCBI (`ftp-trace.ncbi.nlm.nih.gov`), GIAB v3.5 stratifications | Assembly name in two fixed BED URLs; no target intervals, reads, sample identifiers or calls |
-| `lineage mt-haplogroup --download` | GitHub `genepi/phylotree-fu-rcrs`, `genepi/phylotree-rcrs-17`, `genebygene/mitotree` releases/CDN | Selected tree ID/version, not haplogroup or variants |
-| `lineage y-haplogroup --download` | GitHub WGSExtract releases/CDN; configured custom-tree host | Tree ID/version and selected reference build/table; custom-tree URL, not sample markers/calls |
+| `health hla --download` | IPD-IMGT/HLA's public distribution, via T1K (GitHub ANHIG/IMGTHLA) | Allele-database identifiers, not reads or HLA calls |
+| `health target-cnv --download` | NCBI (`ftp-trace.ncbi.nlm.nih.gov`), GIAB v3.5 stratifications | Assembly name in two fixed BED URLs; no target intervals, reads, sample identifiers or calls |
+| `lineage mt --download` | GitHub `genepi/phylotree-fu-rcrs`, `genepi/phylotree-rcrs-17`, `genebygene/mitotree` releases/CDN | Selected tree ID/version, not haplogroup or variants |
+| `lineage y --download` | GitHub WGSExtract releases/CDN; configured custom-tree host | Tree ID/version and selected reference build/table; custom-tree URL, not sample markers/calls |
 | `report --download` | GitHub WGSExtract releases/CDN | Selected public gene-list filename/version, not findings |
 | `report --pgx-context FILE --download` | `files.cpicpgx.org` | The pinned CPIC database release filename (`cpic_db_dump-v1.61.0.sql.gz`), not the medication list, findings or genotypes; the medication file is read locally only |
 | `ref recheck --online` | `ftp.ncbi.nlm.nih.gov` (ClinVar's weekly release listing for the recorded build) | A plain GET of the public listing URL; no sample name, paths, positions, genotypes or findings. Without `--online` (or with `--answers FILE`) nothing is contacted; see [recheck-and-delta.md](recheck-and-delta.md) |
-| `score pgs --download` | `www.pgscatalog.org`, `ftp.ebi.ac.uk`, GitHub WGSExtract releases/CDN | PGS ID, coordinate build, public scoring weights and calibration/ancestry asset names, not sample scores or genotypes |
-| `basecall --download` | Oxford Nanopore's Dorado model distribution | Model/modification names and POD5 chemistry metadata used to select a model. No signal/read files are uploaded. For offline use pass a local `--model` directory without `--modified-bases`. |
+| `health pgs --download` | `www.pgscatalog.org`, `ftp.ebi.ac.uk`, GitHub WGSExtract releases/CDN | PGS ID, coordinate build, public scoring weights and calibration/ancestry asset names, not sample scores or genotypes |
+| `reads basecall --download` | Oxford Nanopore's Dorado model distribution | Model/modification names and POD5 chemistry metadata used to select a model. No signal/read files are uploaded. For offline use pass a local `--model` directory without `--modified-bases`. |
 | `methylation regions --download` | `hgdownload.soe.ucsc.edu` | Pinned public hg38 `cpgIslandExt` filename; no sample positions or calls. The flag is local-only, and the server can read an allowed, preinstalled table. |
 | `ref library --remote-sizes` / desktop **Look up sizes** | Each catalog entry's host, including UCSC, NCBI and EBI | HTTP(S) HEAD or FTP SIZE requests for public reference filenames with missing or at least 30-day-old cached sizes; no sample data |
-| `realign --input https://…` | The URL's host and redirects | Explicitly selected remote alignment/index; HEAD, index download and sample-derived genomic byte ranges. Use a local file to avoid disclosing access patterns. Server clients cannot supply URLs. |
+| `reads realign --input https://…` | The URL's host and redirects | Explicitly selected remote alignment/index; HEAD, index download and sample-derived genomic byte ranges. Use a local file to avoid disclosing access patterns. Server clients cannot supply URLs. |
 | `benchmark --dataset real` / `--dataset-url` | Selected public benchmark host | Dataset/index URLs; this explicitly selected dataset mode downloads public test data |
 | Desktop startup update check (opt-in on fresh installs; **Allow check for updates** and **Network mode** **Off** control it), **Check for Updates…** or **Rerun Setup**, then **Download** | Configured GitHub release/update endpoints/CDN | Application version, platform/architecture and asset requests, not sample information |
 | Desktop **Setup**, reference/dataset download actions | GitHub, Pixi/Conda/PyPI registries and each selected resource publisher | Selected package versions, platform and public dataset identifiers, not sample information |
@@ -228,7 +228,7 @@ behavior. Classification describes the baseline, before this change.
 | Command/option | Network on baseline? | Classification / disposition |
 | --- | --- | --- |
 | `help`, version, `config`, `sample`, `report-issue`, `info`, coverage, chip inspection | No | Local; no install/update/size probe; support builds a redacted report but does not upload it |
-| `extract` and `bam` families, `repair`, `align`, local-input `realign`, `panel`, `sign`, `analyze batch-gen`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
+| `extract` and `bam` families, `repair`, `reads align`, local-input `reads realign`, `health panel`, `sign`, `analyze batch-gen`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
 | CRAM decoding by htslib/Java tools | No remote fallback intended | Local-only `REF_PATH` retained; no Java reference-download property; missing references fail |
 | Liftover/chip coordinates | Coordinate conversion is local; missing microarray chains were fetched | **Default-violation** found in review: missing whole-chain downloads now require `microarray --download`; pyliftover receives only local chain files |
 | VEP run/verify, chain-annotate, ClinVar/REVEL/gnomAD/SpliceAI/etc. annotation | Ensembl VEP could fall back to online annotation if its cache directory was missing | Local caches/indexes only; a missing cache now stops `vep run` and names `vep download` |
@@ -237,15 +237,15 @@ behavior. Classification describes the baseline, before this change.
 | Reference/dataset listing/status/verify/count/delete | No | Local metadata; remote sizes only with the opt-in above |
 | `ref index --aligner bwa-mem2` on hs38DH | Yes if published index absent | **Default-violation** found in independent review: fetching prebuilt indexes now requires `--download`; local index building stays available |
 | `vep download`, `example-genome download` | Yes | Explicit network operations; retain downloads |
-| `qc ancestry`, calibrated `score pgs` | Yes when reference absent | **Default-violation**: require `--download` |
-| `score pgs --trait/--pgs-id` | Yes, including repeated runs | **Default-violation**: require `--download` for absent Catalog files; reuse local copies |
-| `typing hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |
-| `vcf pharmcat` without its reference FASTA or release files | Yes, in PharmCAT's pipeline | Require the complete extracted pipeline release and a local indexed reference. With `--download`, WGS Extract fetches the verified reference before starting PharmCAT, not through its downloader. |
-| `lineage mt-haplogroup`, `lineage y-haplogroup`, custom remote Y trees | Yes when data absent | **Default-violation**: require `--download`; cache reuse remains local |
+| `ancestry admixture`, calibrated `health pgs` | Yes when reference absent | **Default-violation**: require `--download` |
+| `health pgs --trait/--pgs-id` | Yes, including repeated runs | **Default-violation**: require `--download` for absent Catalog files; reuse local copies |
+| `health hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |
+| `health pgx` without its reference FASTA or release files | Yes, in PharmCAT's pipeline | Require the complete extracted pipeline release and a local indexed reference. With `--download`, WGS Extract fetches the verified reference before starting PharmCAT, not through its downloader. |
+| `lineage mt`, `lineage y`, custom remote Y trees | Yes when data absent | **Default-violation**: require `--download`; cache reuse remains local |
 | `analyze comprehensive` | Inherits first-use tree downloads from lineage steps | **Default-violation**: child commands now refuse missing data without consent; pre-provision it or explicitly opt in through config |
 | `report` with clinical findings and absent selected gene list | Yes | **Default-violation**: require `--download`, not silent partial placement |
 | `report --pgx-context` with the pinned CPIC release absent | Yes | Requires `--download`; the medication list never leaves the computer |
-| Dorado `basecall` model names/modifications | Yes | **Default-violation**: require `--download` or a local model directory |
+| Dorado `reads basecall` model names/modifications | Yes | **Default-violation**: require `--download` or a local model directory |
 | Remote realignment input, remote sizes, benchmark real-data selection | Yes | Explicit **opt-in**; request data disclosed above |
 | `serve` HTTP/MCP, desktop local backend/path picker | Loopback only | Explicit local transport, no automatic remote call; stdio MCP opens no listener |
 | Desktop launch | GitHub update check | **Off on a fresh install until you choose OK**; unchecking **Allow check for updates** or setting **Network mode** to **Off** stops it. The request for the public release feed sends no sample data. |
@@ -259,7 +259,7 @@ its proposed remote tabix reads reveal sample-derived variant byte ranges to
 Google Cloud Storage and Ensembl. That must never be an automatic fallback,
 including on a missing local database. Its explicit sample-position permission
 is distinct from permission to download a complete public reference. On the
-audited main revision, `vcf acmg` requires local prepared databases; the
+audited main revision, `health acmg` requires local prepared databases; the
 SpliceAI auto-fetch belongs to the explicit `ref acmg-data` preparation command.
 
 Regression coverage blocks Python DNS/socket connections while representative

@@ -27,18 +27,14 @@ from ._shared import optional_input_param as optional_input_param
 from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import threads_param as threads_param
-from ._specs.qc import _ROH_BUILDS as _ROH_BUILDS
 from ._specs.qc import SVD_PANEL_SUFFIXES as SVD_PANEL_SUFFIXES
 from ._specs.qc import FakeDataParams as FakeDataParams
 from ._specs.qc import FastpParams as FastpParams
 from ._specs.qc import FastqcParams as FastqcParams
 from ._specs.qc import MultiqcMetricsParams as MultiqcMetricsParams
 from ._specs.qc import MultiqcParams as MultiqcParams
-from ._specs.qc import QcAncestryParams as QcAncestryParams
 from ._specs.qc import QcContaminationParams as QcContaminationParams
-from ._specs.qc import QcRohParams as QcRohParams
 from ._specs.qc import QcVcfParams as QcVcfParams
-from ._specs.qc import RelateParams as RelateParams
 from ._specs.qc import _reports_input as _reports_input
 
 
@@ -126,48 +122,6 @@ def contamination(
     )
 
 
-def relate(
-    params: RelateParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Compare the inputs (see ``RelateParams``); output roles
-    ``relate_samples``, ``relate_pairs``, ``somalier_sketch`` and
-    ``somalier_report``."""
-    from wgsextract_cli.commands.qc.relate import run_relate
-
-    return execute(params, run_relate, progress=progress, cancel=cancel, check=check)
-
-
-def ancestry(
-    params: QcAncestryParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Estimate ancestry proportions (output role ``ancestry_table``)."""
-    from wgsextract_cli.commands.qc.ancestry import run_ancestry
-
-    return execute(params, run_ancestry, progress=progress, cancel=cancel, check=check)
-
-
-def roh(
-    params: QcRohParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Find runs of homozygosity (output roles ``roh_segments``, ``roh_report``
-    and ``roh_markers``; ``details`` is the ``wgsextract.roh/1`` document)."""
-    from wgsextract_cli.commands.qc.roh import run_roh
-
-    return execute(params, run_roh, progress=progress, cancel=cancel, check=check)
-
-
 def fake_data(
     params: FakeDataParams,
     *,
@@ -188,19 +142,13 @@ __all__ = [
     "FastqcParams",
     "MultiqcMetricsParams",
     "MultiqcParams",
-    "QcAncestryParams",
     "QcContaminationParams",
-    "QcRohParams",
     "QcVcfParams",
-    "RelateParams",
-    "ancestry",
     "contamination",
     "fake_data",
     "fastp",
     "fastqc",
     "multiqc",
     "multiqc_metrics",
-    "relate",
-    "roh",
     "vcf",
 ]

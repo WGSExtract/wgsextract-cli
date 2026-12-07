@@ -28,9 +28,9 @@ from wgsextract_cli.core.utils import (
 
 from .acmg_regions import REGION_FLAGS, region_name, region_tracks, verified_region_bed
 
-# The sources vcf acmg can read per run, at only the input's sites.
+# The sources health acmg can read per run, at only the input's sites.
 PER_RUN = ("gnomad", "spliceai")
-# vcf acmg's cache of per-run databases, in the databases folder.
+# health acmg's cache of per-run databases, in the databases folder.
 SITES_CACHE = "sites"
 ASSEMBLY = "GRCh38"
 CHROMOSOMES = tuple(f"chr{c}" for c in (*range(1, 23), "X", "Y"))
@@ -226,7 +226,7 @@ def default_sa_dir(reflib: str | Path) -> Path:
 def acmg_sa_dir(
     library_root: str | Path | None, sa_dir: str | Path | None
 ) -> Path | None:
-    """The databases ``vcf acmg`` reads: ``sa_dir`` when given (or
+    """The databases ``health acmg`` reads: ``sa_dir`` when given (or
     configured), else the library's ``downloads/acmg/sa`` when it is there."""
     if sa_dir:
         return Path(expand_path(sa_dir))
@@ -585,7 +585,7 @@ def describe(plan: Plan, workers: int) -> Iterator[str]:
         steps = by_source.get(source.key, [])
         if plan.site_data == "per-run" and source.key in PER_RUN:
             yield (
-                f"  {source.label}: not built; vcf acmg reads each input's own "
+                f"  {source.label}: not built; health acmg reads each input's own "
                 "sites per run"
             )
         elif not steps:

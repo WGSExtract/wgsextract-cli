@@ -48,7 +48,7 @@ RenderedSection = (
 )
 
 NOT_DIAGNOSIS = "Technical result, not diagnosis."
-# The disclaimer of findings from automated ACMG classes (`vcf acmg`).
+# The disclaimer of findings from automated ACMG classes (`health acmg`).
 RESEARCH_ONLY = "Research use only; not a diagnosis."
 # Section warning: a newer attempt failed; the section shows an older result.
 NEWER_ATTEMPT_FAILED = "newer_attempt_failed"

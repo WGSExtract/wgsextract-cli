@@ -124,6 +124,7 @@ def test_other_platforms_keep_illumina_alignment_defaults(
     clear_tool_caches()
 
     run_wgsextract(
+        "reads",
         *(["align", "--r1"] if suffix == ".fq" else ["realign", "--input"]),
         str(reads), "--ref", str(ref), "--outdir", str(tmp_path / "out"),
         "--threads", "1", "--memory", "256M",
@@ -207,7 +208,7 @@ def test_ont_realign_honors_disk_space_preflight(
     volumes = Volumes(monkeypatch)
     volumes.free[out] = 1
     volumes.sizes[Path(bam).absolute()] = 4 * GIB
-    argv = ["realign", "--input", bam, "--ref", str(ref), "--outdir", str(out),
+    argv = ["reads", "realign", "--input", bam, "--ref", str(ref), "--outdir", str(out),
             "--threads", "1", "--memory", "256M"]  # fmt: skip
 
     if skip_preflight:
@@ -238,7 +239,7 @@ def test_ont_realign_reports_ample_disk_space_without_a_warning(
         tmp_path / "ont.bam",
     )
     caplog.set_level(logging.INFO)
-    run_wgsextract("realign", "--input", bam, "--ref", str(ref), "--outdir",
+    run_wgsextract("reads", "realign", "--input", bam, "--ref", str(ref), "--outdir",
                    str(tmp_path / "out"), "--threads", "1", "--memory", "256M")  # fmt: skip
     disk = [r for r in caplog.records if "Host requirement" in r.getMessage()]
     assert disk and all(r.levelno < logging.WARNING for r in disk)
@@ -279,7 +280,7 @@ def test_realign_states_its_host_requirement_and_refuses_what_this_computer_lack
     volumes.free[out] = 50
     # As big as a whole genome's reads.
     volumes.sizes[Path(bam).absolute()] = 100 * GIB
-    argv = ["realign", "--input", bam, "--ref", str(ref), "--outdir", str(out),
+    argv = ["reads", "realign", "--input", bam, "--ref", str(ref), "--outdir", str(out),
             "--threads", "4", "--memory", "256M"]  # fmt: skip
 
     code, result, log = _main_json(capsys, *argv)
@@ -324,10 +325,10 @@ def test_ont_realign_warns_before_minimap2_outgrows_memory(
     # Even a tiny input needs minimap2's thread buffers and the pipeline.
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 3 * GIB // 4)
     out = tmp_path / "out"
-    result = results.CommandResult("realign")
+    result = results.CommandResult("reads realign")
     with results.collecting(result):
         run_wgsextract(
-            "realign", "--input", bam, "--ref", str(ref), "--outdir", str(out),
+            "reads", "realign", "--input", bam, "--ref", str(ref), "--outdir", str(out),
             "--threads", "2", "--memory", "1G",
         )  # fmt: skip
     [warning] = [w for w in result.warnings if w.code == "alignment_memory"]
@@ -450,6 +451,7 @@ def test_ont_modification_tags_survive_alignment_and_sort(
     if command == "realign" and source_kind == "cram":
         opts += ["--input-ref", str(ref)]
     run_wgsextract(
+        "reads",
         command,
         *opts,
         "--ref",

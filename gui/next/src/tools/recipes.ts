@@ -91,7 +91,7 @@ export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
   const mainSources = new Set(
     op === "vcf/trio"
       ? Object.keys(recipe?.sourceRoles ?? {})
-      : [...(op ? primaryInputs(op, schema).map(({ name }) => name) : []), ...(op === "align" ? ["r2"] : [])]
+      : [...(op ? primaryInputs(op, schema).map(({ name }) => name) : []), ...(op === "reads/align" ? ["r2"] : [])]
   );
   return [
     ...[...rows.keys()].flatMap((name) => all.filter((field) => field.name === name)),
@@ -221,7 +221,7 @@ export function recipeErrors(
       if (sampleProblem) errors.aadr_sample_id = sampleProblem;
     }
   }
-  if (op === "vcf/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
+  if (op === "health/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
     errors.research_acmg = "Confirm research-only use before checking inputs.";
   if (
     drafts.pgs_ids &&

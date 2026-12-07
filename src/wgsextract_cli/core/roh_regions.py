@@ -1,4 +1,4 @@
-"""Imprinted regions for `qc roh`'s isodisomy review flag (#1174).
+"""Imprinted regions for `ancestry roh`'s isodisomy review flag (#1174).
 
 The bundled list (assets/roh/imprinted_regions.json) names each region by its
 anchor genes; its coordinates are the span of those genes in the bundled

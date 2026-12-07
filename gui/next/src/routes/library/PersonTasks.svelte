@@ -52,7 +52,7 @@
       .find((job) => job?.op === "microarray" && job.status === "succeeded")
   );
   const callsOnly = $derived(calls.length > 0 && !alignments.length);
-  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", alignmentInputs[0] ?? calls[0]).blocked);
+  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0]).blocked);
 </script>
 
 {#snippet taskIcon(icon: WgseIconName | typeof Table2)}

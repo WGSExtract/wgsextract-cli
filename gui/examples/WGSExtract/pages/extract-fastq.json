@@ -162,7 +162,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "fastq",
+              "reads",
               "split",
               "--input",
               "{{fastq_r1}}"
@@ -428,6 +428,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "reads",
               "align",
               "--r1",
               "{{fastq_r1}}",
@@ -773,6 +774,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "reads",
               "basecall",
               "--input",
               "{{pod5_input}}"

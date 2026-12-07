@@ -127,7 +127,8 @@ def bwa_bin(request):
 
 def _run(*argv):
     """Run a command line; its result (metrics, warnings, tools)."""
-    result = results.CommandResult(command=argv[0])
+    cmd = " ".join(argv[:2]) if argv[:1] == ("reads",) else argv[0]
+    result = results.CommandResult(command=cmd)
     with results.collecting(result):
         run_wgsextract(*argv)
     result.finalize()
@@ -137,7 +138,7 @@ def _run(*argv):
 def _align(reads, out, *options, memory="1G"):
     memory_options = ["--memory", memory] if memory is not None else []
     result = _run(
-        "align", "--r1", reads.r1, "--r2", reads.r2, "--ref", reads.ref,
+        "reads", "align", "--r1", reads.r1, "--r2", reads.r2, "--ref", reads.ref,
         "--outdir", str(out), "--threads", "2", *memory_options, *options,
     )  # fmt: skip
     (bam,) = out.glob("*_aligned.bam")
@@ -157,7 +158,7 @@ def _sort_memory(bam):
 
 
 def _run_realign(source, ref, outdir, **options):
-    result = results.CommandResult(command="realign")
+    result = results.CommandResult(command="reads realign")
     with results.collecting(result):
         realign.run(_realign_args(source, ref=ref, outdir=str(outdir), **options))
     result.finalize()
@@ -580,7 +581,7 @@ def glibc_2_44(monkeypatch):
 # NVIDIA GPU with --backend auto; sr, older builds and ARM64 stay on the CPU.
 def _align_single(reads, out, *options):
     result = _run(
-        "align", "--r1", reads.r1, "--ref", reads.ref, "--outdir", str(out),
+        "reads", "align", "--r1", reads.r1, "--ref", reads.ref, "--outdir", str(out),
         "--threads", "2", "--memory", "1G", "--aligner", "minimap2", *options,
     )  # fmt: skip
     (bam,) = out.glob("*_aligned.bam")

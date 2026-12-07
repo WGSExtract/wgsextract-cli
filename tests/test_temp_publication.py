@@ -54,14 +54,14 @@ def test_1093_cross_volume_genotyping_reports_do_not_follow_destination_links(
 
     monkeypatch.setattr(os, "replace", cross_volume)
     if command == "hla":
-        api.genotyping.hla(
-            api.TypingHlaParams(
+        api.health.hla(
+            api.HealthHlaParams(
                 input=source, hla_index=setup.index, outdir=output, threads=1
             )
         )
     else:
-        api.genotyping.cyp2d6(
-            api.TypingCyp2d6Params(input=source, outdir=output, threads=1)
+        api.health.cyp2d6(
+            api.HealthCyp2d6Params(input=source, outdir=output, threads=1)
         )
     assert source.read_bytes() == original
     assert destination.is_file() and not destination.is_symlink()
@@ -122,7 +122,7 @@ def test_1093_unsort_leaves_no_sort_work_behind_in_the_selected_scratch(
                 pytest.skip(f"Symlinks unavailable: {error}")
     if configured_temp:
         monkeypatch.setitem(settings, "temp_directory", str(scratch))
-    result = api.bam.unsort(api.BamUnsortParams(input=source, outdir=output))
+    result = api.reads.unsort(api.ReadsUnsortParams(input=source, outdir=output))
     header = run_command(
         ["samtools", "view", "-H", result.outputs[0].path], capture_output=True
     ).stdout
