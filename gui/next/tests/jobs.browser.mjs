@@ -1617,6 +1617,231 @@ test(
 );
 
 test(
+  "#2223: rerunning a job with online-only input prompts for confirmation and retries with allowOnlineOnly",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const bodies = [];
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "cloud-failed",
+              op: "info",
+              status: "failed",
+              created: "2026-01-01",
+              output_count: 0,
+              error: { code: "failed", message: "Stopped." },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/cloud-failed/rerun", async (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      if (body.allowOnlineOnly !== true) {
+        await route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "file_online_only",
+              message: "Make cloud.bam available on this device first.",
+            },
+          },
+        });
+        return;
+      }
+      await route.fulfill({ status: 202, json: { id: "cloud-rerun-2", rerun_of: "cloud-failed" } });
+    });
+    await page.goto(`${url}/next/jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByRole("button", { name: "Run again offline" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByText("The server accepted the new job.").waitFor();
+    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true }]);
+  }
+);
+
+test(
+  "#2223: rerunning a job needing both download consent and online-only confirmation finishes without looping",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const makeJob = (id, extra = {}) => ({
+      id,
+      op: "health/pgs",
+      status: "failed",
+      created: "2026-01-01T04:21:00Z",
+      kind: "job",
+      output_count: 0,
+      review_download: true,
+      error: {
+        code: "public_data_missing",
+        message: "Missing public reference data: PGS Catalog metadata for PGS000297.",
+      },
+      inputs: { paths: ["/fixtures/cloud.vcf.gz"], sample_selected: false },
+      ...extra,
+    });
+    const jobs = [
+      makeJob("pgs-cloud-jobs"),
+      makeJob("pgs-cloud-result"),
+      makeJob("pgs-cloud-person", { origin: { surface: "person", people: ["ada"] } }),
+    ];
+    const bodiesByJob = new Map();
+    const pendingTickets = new Map();
+    let ticketSeq = 0;
+
+    await page.route(/\/v1\/library(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          people: [
+            {
+              id: "ada",
+              name: "Ada",
+              files: [
+                {
+                  id: "variants",
+                  name: "cloud.vcf.gz",
+                  kind: "VCF",
+                  status: "ready",
+                  size_bytes: 120_000_000,
+                  location: "/fixtures/cloud.vcf.gz",
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { dismissedJobIDs: [], network: { mode: "full", consent: "accepted" } } })
+    );
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+    await page.route(/\/api\/next\/jobs\/([^/?]+)\?connect=1$/, (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1));
+      const found = jobs.find((job) => job.id === id);
+      return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: {} });
+    });
+    await page.route(/\/v1\/jobs\/([^/?]+)\/rerun$/, async (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2));
+      const body = route.request().postDataJSON();
+      const recorded = bodiesByJob.get(id) ?? [];
+      recorded.push(body);
+      bodiesByJob.set(id, recorded);
+      const tickets = pendingTickets.get(id) ?? new Set();
+      pendingTickets.set(id, tickets);
+      const approved = typeof body.approval === "string" && tickets.has(body.approval);
+      if (typeof body.approval === "string") tickets.delete(body.approval);
+      if (!approved) {
+        const approval = `approval-${++ticketSeq}`;
+        tickets.add(approval);
+        await route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "job_network_consent_required" },
+            consent: {
+              mode: "full",
+              approval,
+              origins: ["https://www.pgscatalog.org"],
+              files: ["PGS000297.json"],
+              folders: ["/fixtures/catalog"],
+            },
+          },
+        });
+        return;
+      }
+      if (body.allowOnlineOnly !== true) {
+        await route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "file_online_only",
+              message: "Make cloud.vcf.gz available on this device first.",
+            },
+          },
+        });
+        return;
+      }
+      const next = {
+        id: `${id}-rerun`,
+        op: "health/pgs",
+        status: "succeeded",
+        created: "2026-01-01T04:26:00Z",
+        rerun_of: id,
+        kind: "job",
+        output_count: 1,
+      };
+      jobs.push(next);
+      await route.fulfill({ status: 202, json: next });
+    });
+
+    async function completeConsentThenOnlineOnlyThenConsent(trigger, firstTicket, secondTicket) {
+      await trigger.click();
+      const consent = page.getByRole("dialog", { name: "Review download and run again" });
+      await consent.getByText("https://www.pgscatalog.org").waitFor();
+      await consent.getByRole("button", { name: "Allow download and run again" }).click();
+      const online = page.getByRole("dialog", { name: "Download online-only file?" });
+      await online.getByText(/cloud\.vcf\.gz/).waitFor();
+      await online.getByRole("button", { name: "Download and continue" }).click();
+      await consent.getByText("https://www.pgscatalog.org").waitFor();
+      await consent.getByRole("button", { name: "Allow download and run again" }).click();
+      return [
+        { resume: false, review: true },
+        { resume: false, approval: firstTicket, review: true },
+        { resume: false, approval: firstTicket, review: true, allowOnlineOnly: true },
+        { resume: false, approval: secondTicket, review: true, allowOnlineOnly: true },
+      ];
+    }
+
+    // 1. JobsPage
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const attention = page.getByRole("region", { name: "Needs you" });
+    const jobsCard = attention
+      .getByRole("article")
+      .filter({ has: page.locator('a[href="/next/jobs/pgs-cloud-jobs"]') });
+    const expectedJobs = await completeConsentThenOnlineOnlyThenConsent(
+      jobsCard.getByRole("button", { name: "Review download and run again" }),
+      "approval-1",
+      "approval-2"
+    );
+    await page.getByText("The server accepted the new job.").waitFor();
+    assert.deepEqual(bodiesByJob.get("pgs-cloud-jobs"), expectedJobs);
+
+    // 2. JobResult
+    await page.goto(`${url}/next/jobs/pgs-cloud-result`, { waitUntil: "domcontentloaded" });
+    const expectedResult = await completeConsentThenOnlineOnlyThenConsent(
+      page.getByRole("button", { name: "Review download and run again" }),
+      "approval-3",
+      "approval-4"
+    );
+    await page.waitForURL(/\/next\/jobs\/pgs-cloud-result-rerun$/);
+    assert.deepEqual(bodiesByJob.get("pgs-cloud-result"), expectedResult);
+
+    // 3. PersonJobFailure
+    await page.goto(`${url}/next/people/ada-${slugFor("ada")}`, { waitUntil: "domcontentloaded" });
+    const banner = page.getByRole("complementary", { name: "Job needs attention" });
+    const expectedPerson = await completeConsentThenOnlineOnlyThenConsent(
+      banner.getByRole("button", { name: "Review download and run again" }),
+      "approval-5",
+      "approval-6"
+    );
+    await banner.waitFor({ state: "hidden" });
+    assert.deepEqual(bodiesByJob.get("pgs-cloud-person"), expectedPerson);
+  }
+);
+
+test(
   "A rerun stays reserved across navigation until the accepted attempt is listed",
   { timeout: 30_000 },
   async (t) => {

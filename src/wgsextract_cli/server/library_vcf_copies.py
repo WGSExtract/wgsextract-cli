@@ -5,6 +5,7 @@ import zlib
 from functools import lru_cache
 from pathlib import Path
 
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.vcf_repair import COPY_BYTES, copy_destination
 
 from .library import file_stamp
@@ -15,18 +16,11 @@ _COMPRESSED_BYTES = COPY_BYTES + (COPY_BYTES >> 6) + (64 << 10)
 
 
 @lru_cache(maxsize=256)
-def _same_contents(
+def _compare_local_contents(
     source: Path, copy: Path, source_stamp: tuple[int, ...], copy_stamp: tuple[int, ...]
 ) -> bool:
     remaining = source_stamp[2]
-    if not (0 < remaining <= COPY_BYTES and 0 < copy_stamp[2] <= _COMPRESSED_BYTES):
-        return False
     try:
-        if (
-            file_stamp(source.lstat()) != source_stamp
-            or file_stamp(copy.lstat()) != copy_stamp
-        ):
-            return False
         with source.open("rb") as left, gzip.open(copy, "rb") as right:
             while remaining:
                 chunk = left.read(min(remaining, 256 << 10))
@@ -43,6 +37,27 @@ def _same_contents(
         return False
 
 
+def _same_contents(
+    source: Path, copy: Path, source_stamp: tuple[int, ...], copy_stamp: tuple[int, ...]
+) -> bool:
+    remaining = source_stamp[2]
+    if not (0 < remaining <= COPY_BYTES and 0 < copy_stamp[2] <= _COMPRESSED_BYTES):
+        return False
+    try:
+        source_info = source.lstat()
+        copy_info = copy.lstat()
+    except OSError:
+        return False
+    if (
+        is_cloud_offline(source_info)
+        or is_cloud_offline(copy_info)
+        or file_stamp(source_info) != source_stamp
+        or file_stamp(copy_info) != copy_stamp
+    ):
+        return False
+    return _compare_local_contents(source, copy, source_stamp, copy_stamp)
+
+
 def relate_vcf_copies(
     files: list[LibraryFile],
     locations: dict[str, Path],
@@ -57,6 +72,8 @@ def relate_vcf_copies(
         and file.get("readiness", {}).get("index") in {"present", "missing"}
     }
     for source in files:
+        if source["status"] == "online_only":
+            continue
         readiness = source.get("readiness", {})
         path = locations[source["id"]]
         destination = copy_destination(path)

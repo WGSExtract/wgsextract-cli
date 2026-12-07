@@ -152,4 +152,15 @@ test("viewer navigation copy matches available gene-map and dbSNP indexes and UI
   assert.match(viewerStrings[both.helpKey], /most common/i);
 
   assert.match(viewerStrings.rsidMissing, /Reference Data/);
+
+  // #2223: classic viewer localizes trackOnlineOnly in all 4 locales instead of showing the raw code.
+  for (const locale of ["en", "de", "fr", "pt-BR"]) {
+    const table = fs.readFileSync(
+      path.resolve(import.meta.dirname, `../../resources/BuiltinStrings/strings.${locale}.toml`),
+      "utf8",
+    );
+    const match = /^"viewer\.trackOnlineOnly"\s*=\s*"((?:\\.|[^"\\])*)"/m.exec(table);
+    assert.ok(match && match[1].trim().length > 0, `viewer.trackOnlineOnly must exist in ${locale}`);
+    assert.notEqual(match[1], "trackOnlineOnly");
+  }
 });

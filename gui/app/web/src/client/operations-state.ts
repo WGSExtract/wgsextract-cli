@@ -1,3 +1,4 @@
+import { nonPersistedControlIDs } from "../../../shared/rendering.js";
 import {
     api,
     ApiResponseError,
@@ -352,13 +353,17 @@ export async function persistBundleState(
         return;
     }
     const fieldValues = { ...state.fieldValues };
-    for (const id of options.removeFieldIDs ?? []) {
-        delete fieldValues[id];
-    }
     const checkedOptions = Object.fromEntries(Object.entries(state.checkedOptions).map(([key, selected]) => [
         key,
         [...(selected instanceof Set ? selected : new Set(Array.isArray(selected) ? selected : []))].sort(),
     ]));
+    for (const id of nonPersistedControlIDs(state.manifest ?? {})) {
+        delete fieldValues[id];
+        delete checkedOptions[id];
+    }
+    for (const id of options.removeFieldIDs ?? []) {
+        delete fieldValues[id];
+    }
     for (const id of options.removeCheckedIDs ?? []) {
         delete checkedOptions[id];
     }

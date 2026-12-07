@@ -13,6 +13,7 @@ import jsonschema
 import pytest
 
 from scripts import output_contract_baselines as baselines
+from scripts import output_contract_surface as surface
 from scripts import output_contracts as contracts
 from scripts.output_contract_surface import Finding
 from tests.htslib_helpers import needs_htslib, sam_to_bam
@@ -324,6 +325,166 @@ def test_1180_dropping_a_stable_string_length_bound_is_a_widening(repo: Path) ->
     assert (
         "minLength" in found["stable_type_changed wgsextract.result/1:command"].message
     )
+
+
+def test_array_min_items_and_unique_items_compatibility() -> None:
+    """Raising minItems or adding uniqueItems narrows; lowering or removing widens."""
+
+    def array_surface(prop: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        schema = {
+            "type": "object",
+            "properties": {"ids": prop},
+            "required": ["ids"],
+        }
+        return surface.classify(surface.flatten(schema), "stable", {})
+
+    base = array_surface(
+        {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": 2,
+            "uniqueItems": True,
+        }
+    )
+    assert base["ids"]["minItems"] == 2
+    assert base["ids"]["uniqueItems"] is True
+
+    narrower = array_surface(
+        {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": 3,
+            "uniqueItems": True,
+        }
+    )
+    assert not errors(list(surface.compare("doc/1", narrower, base, "v0.14.0")))
+
+    unconstrained = array_surface({"type": "array", "items": {"type": "string"}})
+    assert "minItems" not in unconstrained["ids"]
+    assert "uniqueItems" not in unconstrained["ids"]
+    # Adding minItems and uniqueItems narrows an unconstrained baseline.
+    assert not errors(list(surface.compare("doc/1", base, unconstrained, "v0.14.0")))
+
+    # Lowering minItems or dropping uniqueItems widens a constrained baseline.
+    lowered = array_surface(
+        {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": 1,
+            "uniqueItems": False,
+        }
+    )
+    found = errors(list(surface.compare("doc/1", lowered, base, "v0.14.0")))
+    message = found["stable_type_changed doc/1:ids"].message
+    assert "minItems 1 (was 2)" in message
+    assert "uniqueItems False (was True)" in message
+
+    dropped = errors(list(surface.compare("doc/1", unconstrained, base, "v0.14.0")))
+    dropped_message = dropped["stable_type_changed doc/1:ids"].message
+    assert "minItems 0 (was 2)" in dropped_message
+    assert "uniqueItems False (was True)" in dropped_message
+
+    # anyOf merges to the weakest array constraint; null preserves array bounds.
+    merged = array_surface(
+        {
+            "anyOf": [
+                {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 2,
+                    "uniqueItems": True,
+                },
+                {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            ]
+        }
+    )
+    assert merged["ids"]["minItems"] == 1
+    assert "uniqueItems" not in merged["ids"]
+
+    nullable = array_surface(
+        {
+            "anyOf": [
+                {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "uniqueItems": True,
+                },
+                {"type": "null"},
+            ]
+        }
+    )
+    assert nullable["ids"]["minItems"] == 1
+    assert nullable["ids"]["uniqueItems"] is True
+
+
+def test_array_min_items_and_unique_items_instance_checks() -> None:
+    node = {"types": ["array"], "minItems": 2, "uniqueItems": True}
+    assert surface.outside(node, ["a"])
+    assert surface.outside(node, ["a", "a"])
+    assert surface.outside(node, [1, 1.0])
+    assert surface.outside(node, [{"id": 1}, {"id": 1}])
+    assert not surface.outside(node, ["a", "b"])
+    assert not surface.outside(node, [1, True])
+
+
+def test_2320_array_const_and_enum_alternatives_weaken_array_bounds() -> None:
+    """Array-valued const/enum alternatives must participate in the weakest
+    minItems/uniqueItems merge so explicitly allowed arrays are not rejected."""
+    constrained = {
+        "type": "array",
+        "items": {"type": "string"},
+        "minItems": 2,
+        "uniqueItems": True,
+    }
+
+    def array_surface(prop: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        schema = {
+            "type": "object",
+            "properties": {"ids": prop},
+            "required": ["ids"],
+        }
+        return surface.classify(surface.flatten(schema), "stable", {})
+
+    base = array_surface(constrained)
+
+    short_const = array_surface({"anyOf": [constrained, {"const": ["a"]}]})
+    assert "minItems" not in short_const["ids"]
+    assert "uniqueItems" not in short_const["ids"]
+    assert not surface.outside(short_const["ids"], ["a"])
+    widened = errors(list(surface.compare("doc/1", short_const, base, "v0.14.0")))
+    widened_message = widened["stable_type_changed doc/1:ids"].message
+    assert "minItems 0 (was 2)" in widened_message
+    assert "uniqueItems False (was True)" in widened_message
+
+    duplicate_const = array_surface({"anyOf": [constrained, {"const": ["a", "a"]}]})
+    assert "minItems" not in duplicate_const["ids"]
+    assert "uniqueItems" not in duplicate_const["ids"]
+    assert not surface.outside(duplicate_const["ids"], ["a", "a"])
+
+    const_first = array_surface({"anyOf": [{"const": ["a"]}, constrained]})
+    assert "minItems" not in const_first["ids"]
+    assert "uniqueItems" not in const_first["ids"]
+    assert not surface.outside(const_first["ids"], ["a"])
+
+    array_enum = array_surface({"anyOf": [constrained, {"enum": [["a"], ["b", "b"]]}]})
+    assert "minItems" not in array_enum["ids"]
+    assert "uniqueItems" not in array_enum["ids"]
+    assert not surface.outside(array_enum["ids"], ["a"])
+    assert not surface.outside(array_enum["ids"], ["b", "b"])
+
+    mixed_enum = array_surface({"anyOf": [constrained, {"enum": [None, ["a"]]}]})
+    assert "minItems" not in mixed_enum["ids"]
+    assert "uniqueItems" not in mixed_enum["ids"]
+    assert not surface.outside(mixed_enum["ids"], ["a"])
+    assert not surface.outside(mixed_enum["ids"], None)
+
+    non_array_const = array_surface({"anyOf": [constrained, {"const": None}]})
+    assert non_array_const["ids"]["minItems"] == 2
+    assert non_array_const["ids"]["uniqueItems"] is True
+    assert surface.outside(non_array_const["ids"], ["a"])
+    assert surface.outside(non_array_const["ids"], ["a", "a"])
+    assert not surface.outside(non_array_const["ids"], None)
 
 
 def test_1180_an_unrestricted_object_alternative_widens_its_children(

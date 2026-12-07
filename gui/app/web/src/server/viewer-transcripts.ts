@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { ViewerTranscripts } from "../../../shared/genome-viewer.js";
 import { shellQuote } from "../../../shared/rendering.js";
+import { isOnlineOnlyPath, type ViewerOnlineOnlyOptions } from "./cloud-offline.js";
 import { guardedViewerPath, isMissingViewerPath } from "./viewer-files.js";
 import { viewerContigAliases, viewerReferenceMetadata } from "./viewer-reference-metadata.js";
 import { tabixContigs } from "./viewer-tabix-metadata.js";
@@ -10,7 +11,11 @@ import { tabixContigs } from "./viewer-tabix-metadata.js";
  * The RefSeq transcript and exon models `ref gene-map` installs beside the gene map, as an
  * indexed BED12 track igv reads in slices. Missing models are a notice; nothing is downloaded.
  */
-export async function installedViewerTranscripts(fasta: string, referenceRoot: string): Promise<ViewerTranscripts<string>> {
+export async function installedViewerTranscripts(
+    fasta: string,
+    referenceRoot: string,
+    options?: ViewerOnlineOnlyOptions,
+): Promise<ViewerTranscripts<string>> {
     const command = `wgsextract ref gene-map --ref ${shellQuote(referenceRoot)}`;
     let fileName = "transcripts";
     const notice = (code: string) => ({ notices: [{ code, fileName, command }] });
@@ -21,8 +26,17 @@ export async function installedViewerTranscripts(fasta: string, referenceRoot: s
     for (const folder of ["downloads", "ref"]) {
         const candidate = path.join(referenceRoot, folder, fileName);
         try {
-            await guardedViewerPath(candidate, [referenceRoot]);
-            await guardedViewerPath(`${candidate}.tbi`, [referenceRoot]);
+            const canonical = await guardedViewerPath(candidate, [referenceRoot]);
+            const canonicalIndex = await guardedViewerPath(`${candidate}.tbi`, [referenceRoot]);
+            if (
+                !options?.allowOnlineOnly &&
+                (
+                    await isOnlineOnlyPath(canonical, { checkOnlineOnly: options?.checkOnlineOnly }) ||
+                    await isOnlineOnlyPath(canonicalIndex, { checkOnlineOnly: options?.checkOnlineOnly })
+                )
+            ) {
+                continue;
+            }
             file = candidate;
             break;
         } catch (error) {

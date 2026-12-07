@@ -29,13 +29,19 @@ def errors(*codes: int) -> dict[str, Any]:
 
 def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, object]:
     exact_requests = {
+        "LibraryPersonCreate",
         "LibraryPersonUpdate",
         "LibraryConfirmation",
+        "LibraryPersonRemove",
         "LibraryVisibility",
+        "LibraryBatchVisibility",
+        "LibraryPrimaryUpdate",
+        "LibraryFileOriginUpdate",
         "LibraryOriginUpdate",
         "LibraryFileMove",
         "LibraryScanRequest",
         "LibraryImportRequest",
+        "LibraryFolderScanRequest",
     }
     models = {
         model: Shape(name, additional=name not in exact_requests)
