@@ -1,4 +1,4 @@
-import { allControls } from "../../../shared/rendering.js";
+import { nonPersistedControlIDs } from "../../../shared/rendering.js";
 import {
     api,
     ApiResponseError,
@@ -357,11 +357,9 @@ export async function persistBundleState(
         key,
         [...(selected instanceof Set ? selected : new Set(Array.isArray(selected) ? selected : []))].sort(),
     ]));
-    for (const control of allControls(state.manifest ?? {})) {
-        if (control.persist === false) {
-            delete fieldValues[control.id];
-            delete checkedOptions[control.id];
-        }
+    for (const id of nonPersistedControlIDs(state.manifest ?? {})) {
+        delete fieldValues[id];
+        delete checkedOptions[id];
     }
     for (const id of options.removeFieldIDs ?? []) {
         delete fieldValues[id];

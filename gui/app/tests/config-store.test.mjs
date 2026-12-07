@@ -497,21 +497,35 @@ test("controls with persist: false ignore stale values in state.json", async (t)
   const manifest = {
     pages: [{
       id: "datasets",
-      sections: [{
-        id: "scan",
-        controls: [
-          { id: "kept", kind: "text", label: "Kept", value: "default-kept" },
-          { id: "scan_folder", kind: "path", label: "Results Folder", persist: false },
-          { id: "multi_scan", kind: "path", label: "Multi", multiple: true, persist: false },
-          { id: "transient_checks", kind: "checkboxGroup", label: "Checks", persist: false, options: [{ id: "a", title: "A", selected: true }, { id: "b", title: "B" }] },
-        ],
-      }],
+      sections: [
+        {
+          id: "scan",
+          controls: [
+            { id: "kept", kind: "text", label: "Kept", value: "default-kept" },
+            { id: "scan_folder", kind: "path", label: "Results Folder", persist: false },
+            { id: "transient_default", kind: "text", label: "Transient Default", value: "fallback", persist: false },
+            { id: "shared_transient", kind: "text", label: "Shared", persist: false },
+            { id: "multi_scan", kind: "path", label: "Multi", multiple: true, persist: false },
+            { id: "transient_checks", kind: "checkboxGroup", label: "Checks", persist: false, options: [{ id: "a", title: "A", selected: true }, { id: "b", title: "B" }] },
+          ],
+        },
+        {
+          id: "mirror",
+          controls: [
+            // A duplicate control ID declared without persist: false still stays non-persisted.
+            { id: "shared_transient", kind: "text", label: "Shared copy" },
+            { id: "transient_checks", kind: "checkboxGroup", label: "Checks copy", options: [{ id: "a", title: "A", selected: true }, { id: "b", title: "B" }] },
+          ],
+        },
+      ],
     }],
   };
   const state = {
     fieldValues: {
       kept: "saved-kept",
       scan_folder: "/Volumes/Missing/OldFolder/",
+      transient_default: "stale-value",
+      shared_transient: "stale-shared",
       multi_scan: "/missing/a\n/missing/b",
     },
     checkedOptions: {
@@ -521,6 +535,8 @@ test("controls with persist: false ignore stale values in state.json", async (t)
   assert.deepEqual(initialFieldValues(manifest, {}, state), {
     kept: "saved-kept",
     scan_folder: "",
+    transient_default: "fallback",
+    shared_transient: "",
     multi_scan: "",
   });
   assert.deepEqual(initialCheckedOptions(manifest, {}, state), {
@@ -539,9 +555,11 @@ test("controls with persist: false ignore stale values in state.json", async (t)
       mygenomes_proposals_selected: "sample-a",
       mygenomes_proposals_removed: "22731",
     },
+    autoFilledFieldIDs: ["mygenomes_scan_path", "bam_path"],
   }, bundleRoot);
   const bundle = await loadLocalizedBundle("en", repoRoot, bundleRoot, wgseRoot);
   assert.equal(bundle.fieldValues.mygenomes_scan_path, "");
   assert.equal(bundle.fieldValues.mygenomes_proposals_selected, "");
   assert.equal(bundle.fieldValues.mygenomes_proposals_removed, "");
+  assert.deepEqual(bundle.bundleState.autoFilledFieldIDs, ["bam_path"]);
 });

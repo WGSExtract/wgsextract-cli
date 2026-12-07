@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { allControls, configEditorControls, firstPathValue, persistsFieldValue, splitPathList } from "../../../shared/rendering.js";
+import { allControls, configEditorControls, firstPathValue, nonPersistedControlIDs, persistsFieldValue, splitPathList } from "../../../shared/rendering.js";
 import type { BundleManifest, ConfigSetting, ControlSpec, StringMap, ValueMap } from "../../../shared/types.js";
 import { writeFileAtomically } from "./atomic-file.js";
 import type { BundleState } from "./bundle-state.js";
@@ -59,10 +59,11 @@ export async function initialConfigValues(manifest: BundleManifest, configFilePa
 }
 
 export function initialFieldValues(manifest: BundleManifest, configValues: ValueMap, bundleState: Pick<BundleState, "fieldValues">): ValueMap {
+    const nonPersisted = nonPersistedControlIDs(manifest);
     const values: ValueMap = Object.fromEntries(allControls(manifest)
         .filter((control) => persistsFieldValue(control.kind))
         .map((control) => [control.id, control.value ?? ""]));
-    for (const control of allControls(manifest).filter((control) => persistsFieldValue(control.kind) && control.persist !== false)) {
+    for (const control of allControls(manifest).filter((control) => persistsFieldValue(control.kind) && !nonPersisted.has(control.id))) {
         const persisted = bundleState.fieldValues?.[control.id];
         if (!configSettingBindings(manifest, control.id).length && persisted != null) {
             values[control.id] = persisted;
@@ -78,7 +79,7 @@ export function initialFieldValues(manifest: BundleManifest, configValues: Value
         }
     }
     // Preserve persisted multi-file lists when config.toml holds their matching primary (first) file.
-    for (const control of allControls(manifest).filter((candidate) => candidate.kind === "path" && candidate.multiple === true && candidate.persist !== false)) {
+    for (const control of allControls(manifest).filter((candidate) => candidate.kind === "path" && candidate.multiple === true && !nonPersisted.has(candidate.id))) {
         const persisted = bundleState.fieldValues?.[control.id];
         if (splitPathList(persisted).length > 1) {
             const current = String(values[control.id] ?? "").trim();
@@ -90,6 +91,7 @@ export function initialFieldValues(manifest: BundleManifest, configValues: Value
     return values;
 }
 export function initialCheckedOptions(manifest: BundleManifest, configValues: ValueMap, bundleState: Pick<BundleState, "checkedOptions">): Record<string, string[]> {
+    const nonPersisted = nonPersistedControlIDs(manifest);
     const values: Record<string, string[]> = {};
     for (const control of allControls(manifest).filter((candidate) => candidate.kind === "checkboxGroup")) {
         const declared = control.options ?? [];
@@ -107,7 +109,7 @@ export function initialCheckedOptions(manifest: BundleManifest, configValues: Va
                 .map((item) => item.trim())
                 .filter(Boolean));
         }
-        else if (control.persist !== false && bundleState.checkedOptions?.[control.id]) {
+        else if (!nonPersisted.has(control.id) && bundleState.checkedOptions?.[control.id]) {
             values[control.id] = filterValid(bundleState.checkedOptions[control.id] ?? []);
         }
         else {

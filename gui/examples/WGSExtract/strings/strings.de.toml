@@ -422,7 +422,7 @@
 "actions.mygenomes.mygenomes-remove-proposed.title" = "Aus Vorschlägen entfernen"  # i18n-source-hash:48e7bd77
 "actions.mygenomes.mygenomes-remove-proposed.tooltip" = "Die markierten Vorschläge aus der Vorschlagsliste entfernen; ihre Dateien bleiben unverändert. Der Bibliothek wird nichts hinzugefügt oder entnommen."  # i18n-source-hash:d058d7db
 "actions.mygenomes.mygenomes-close-proposals.title" = "Schließen"  # i18n-source-hash:bbfa773e
-"actions.mygenomes.mygenomes-close-proposals.tooltip" = "Den Ergebnisordner leeren und die vorgeschlagenen Einträge ausblenden."  # i18n-source-hash:608fd237
+"actions.mygenomes.mygenomes-close-proposals.tooltip" = "Das Feld „Ergebnisordner“ leeren und die vorgeschlagenen Einträge ausblenden."  # i18n-source-hash:d4a59d3c
 "actions.mygenomes.mygenomes-proposals.disabledTooltip" = "Zuerst Vorschläge in der Liste markieren."  # i18n-source-hash:2b4fc2cd
 "library.tags.lab" = "Labororiginal"  # i18n-source-hash:a5a84922
 "library.tags.generated" = "Erstellt"  # i18n-source-hash:8eefdd52
