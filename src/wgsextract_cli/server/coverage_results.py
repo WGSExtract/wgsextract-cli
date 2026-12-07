@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
+from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
 from wgsextract_cli.core.region_selection import region_coordinates, resolved_region
 from wgsextract_cli.core.step_identity import file_fingerprint
 
@@ -193,6 +194,7 @@ def current_digest(identity: LibraryIdentity, resolve: PathResolver) -> str | No
         stamp = file_stamp(info)
         if (
             not stat.S_ISREG(info.st_mode)
+            or is_cloud_offline(info)
             or LibraryIdentity.from_stamp(path, stamp) != identity
         ):
             return None
@@ -223,6 +225,8 @@ def _bands_bytes(record: Mapping[str, object], resolve: PathResolver) -> bytes |
         | getattr(os, "O_BINARY", 0)
     )
     path = Path(identity.path)
+    if is_cloud_offline_path(path, follow_symlinks=False):
+        return None
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
         stamp = file_stamp(info)

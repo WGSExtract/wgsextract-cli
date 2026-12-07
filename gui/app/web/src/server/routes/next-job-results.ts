@@ -5,12 +5,13 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errnoCode, HttpError } from "../errors.js";
 import { json } from "../http.js";
-import { isLocalDesktopRequest } from "../request-guard.js";
+import { isLocalDesktopRequest, remoteAccessSuppressedError } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
 import { matchesRecordedMtime, recordedTime } from "../saved-file-mtime.js";
 import { usersWorkspaceFor } from "../users-workspace.js";
 import { currentJobResult } from "./batch-result-current.js";
 import type { RequestHandlerContext } from "./context.js";
+import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { inlineType } from "../../../../shared/artifact-type.js";
 
 export type FileRecord = {
@@ -166,6 +167,7 @@ export async function serveNextJobResult(
         const [pairs, samples] = await Promise.all(
             ["relate_pairs", "relate_samples"].map((role) => relatednessTable(outputs, role, roots, signal)),
         );
+        if (!local && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
         return json(response, { pairs, samples });
     }
     if (action === "current") {
@@ -214,5 +216,6 @@ export async function serveNextJobResult(
         name: path.basename(source.resolved),
         receipt: receiptFor(context, id, input, "source"),
     } : undefined;
+    if (!local && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
     return json(response, { files, folderReceipt, source: verifiedSource });
 }

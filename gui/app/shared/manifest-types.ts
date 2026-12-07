@@ -84,6 +84,8 @@ export interface ControlSpec {
     kind: string;
     label?: string;
     value?: StateValue;
+    /** When false, the control keeps its value during the session without saving it to or restoring it from state.json. */
+    persist?: boolean;
     multiple?: boolean;
     visibleWhen?: ConditionSpec[];
     pathDisplay?: "absolute";

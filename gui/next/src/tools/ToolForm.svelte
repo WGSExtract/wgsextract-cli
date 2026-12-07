@@ -20,7 +20,7 @@
     type Description,
     type Estimate,
   } from "./api.ts";
-  import { maternalTool, yDnaEligibility } from "../sample-sex.ts";
+  import { yDnaEligibility } from "../sample-sex.ts";
   import { compatibleFile, libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
@@ -43,10 +43,17 @@
   import { yfullOutputPreview } from "./yfull-recipe.ts";
   import { provideMicroarrayResources } from "../guided/microarray-resources.svelte.ts";
   import AlignMate from "./AlignMate.svelte";
-  import { preflightFailure } from "./offline-preflight.ts";
+  import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
+  import { onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
   import DestructiveConfirmDialog from "./DestructiveConfirmDialog.svelte";
   import { needsDestructiveConfirmation } from "./destructive-confirm.ts";
-  import { applyToolDraftUpdate, prepareToolCheck, type ToolValidation } from "./form-validation.ts";
+  import {
+    activeToolDrafts,
+    applyToolDraftUpdate,
+    prepareToolCheck,
+    type ToolValidation,
+    type ToolValidationContext,
+  } from "./form-validation.ts";
 
   let {
     op,
@@ -104,6 +111,8 @@
   let preflightError = $state<ApiError>();
   let selectedMode = $state("");
   let paired = $state(false);
+  let onlineNotices = $state<{ confirmOrRun: (action: () => void) => void }>();
+  let confirmedOnlineKey = $state("");
   const controller = new AbortController();
   const microarray = provideMicroarrayResources({
     enabled: untrack(() => op === "microarray"),
@@ -239,7 +248,20 @@
       ["reads/align", "reads/realign", "health/callability"].includes(op)
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
-  const validation = $derived(operation && prepareCheck(operation));
+  const checkContext = $derived(operation && toolCheckContext(operation));
+  const validation = $derived(checkContext && prepareToolCheck(checkContext));
+  const onlineOnlyFiles = $derived(
+    onlineOnlyInputs({
+      schema: operation?.params,
+      values: checkContext ? activeToolDrafts(checkContext) : {},
+      library,
+      multi: multiSelected,
+      diagnostics: plan?.diagnostics,
+    })
+  );
+  const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
+  const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
+  const allowOnline = $derived(Boolean(onlineOnlyKey) && !onlineOnlyNeedsConfirm);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -410,8 +432,8 @@
     }
   }
 
-  function prepareCheck(details: Description): ToolValidation {
-    return prepareToolCheck({
+  function toolCheckContext(details: Description): ToolValidationContext {
+    return {
       op,
       slug,
       details,
@@ -436,7 +458,7 @@
       trioCount: trio.length,
       repair,
       sourcePerson: source?.person,
-    });
+    };
   }
 
   $effect(() => {
@@ -457,17 +479,21 @@
       });
       return;
     }
-    if (!candidate.entered || blocked || candidate === lastChecked) return;
+    if (!candidate.entered || blocked || onlineOnlyNeedsConfirm || candidate === lastChecked) return;
     checkTimer = setTimeout(() => {
       if (!busy && !job && !controller.signal.aborted) void checkInputs(candidate, false);
     }, 400);
     return () => clearTimeout(checkTimer);
   });
 
-  async function preflight(event: SubmitEvent) {
+  function preflight(event: SubmitEvent) {
     event.preventDefault();
     if (!validation || busy || blocked) return;
-    await checkInputs(validation, true);
+    if (Object.keys(validation.problems).length) {
+      void checkInputs(validation, true);
+      return;
+    }
+    onlineNotices?.confirmOrRun(() => void tick().then(() => validation && void checkInputs(validation, true)));
   }
 
   async function checkInputs(candidate: ToolValidation, manual: boolean) {
@@ -531,7 +557,7 @@
     phase = "starting";
     canReplay = false;
     try {
-      submitted((await launch(pendingParams, pending)).id, pendingParams.dry_run === true);
+      submitted((await launch(pendingParams, pending, allowOnline)).id, pendingParams.dry_run === true);
     } catch {
       await recover();
     } finally {
@@ -541,6 +567,10 @@
 
   async function run(dryRun = false, confirmed = false) {
     if (!checked || busy || checking || blocked || job || incomplete) return;
+    if (onlineOnlyNeedsConfirm) {
+      onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
+      return;
+    }
     if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
       confirmPending = { params: { ...checked }, removalTargets: plan?.removal_targets };
       return;
@@ -551,7 +581,7 @@
     phase = "starting";
     message = "";
     try {
-      submitted((await launch(params, id)).id, params.dry_run === true);
+      submitted((await launch(params, id, allowOnline)).id, params.dry_run === true);
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         preflightError = error;
@@ -796,19 +826,16 @@
       </details>
     {/if}
     <div bind:this={preflightPanel} tabindex="-1">
-      {#if blocked}
-        <aside class="notice" role="status">
-          <div>
-            <strong>{formText.yDnaAnalysisIsUnavailable}</strong>
-            <p>{blocked}</p>
-          </div>
-          <a class="ui-button" data-size="small" href={maternalTool(ySource?.person, ySource?.file)}>
-            {formText.useMtdnaInstead}
-          </a>
-        </aside>
-      {:else if eligibility.warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
-        <p role="status">{eligibility.warning}</p>
-      {/if}
+      <ToolPreflightNotices
+        bind:this={onlineNotices}
+        {blocked}
+        warning={eligibility.warning}
+        {plan}
+        yPerson={ySource?.person}
+        yFile={ySource?.file}
+        onlineFiles={onlineOnlyFiles}
+        bind:confirmedKey={confirmedOnlineKey}
+      />
       <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
     </div>
     <section class="sticky-actions actionbar" aria-label={formText.toolActions}>

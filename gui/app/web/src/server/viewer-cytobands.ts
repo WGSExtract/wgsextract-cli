@@ -2,13 +2,18 @@ import { open } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "../../../shared/rendering.js";
 import { cytobandChromosomeLengths, type ViewerCytoband, type ViewerCytobands } from "../../../shared/viewer-cytobands.js";
+import { isOnlineOnlyPath, type ViewerOnlineOnlyOptions } from "./cloud-offline.js";
 import { guardedViewerPath, isMissingViewerPath } from "./viewer-files.js";
 import { viewerContigAliases, viewerReferenceMetadata } from "./viewer-reference-metadata.js";
 
 const maxTableBytes = 1024 * 1024;
 const stains = new Set(["gneg", "gpos25", "gpos50", "gpos75", "gpos100", "acen", "gvar", "stalk"]);
 
-export async function installedViewerCytobands(fasta: string, referenceRoot: string): Promise<ViewerCytobands> {
+export async function installedViewerCytobands(
+    fasta: string,
+    referenceRoot: string,
+    options?: ViewerOnlineOnlyOptions,
+): Promise<ViewerCytobands> {
     let fileName = "cytobands";
     const installCommand = (build: string): string => `wgsextract ref cytobands --build ${build} --ref ${shellQuote(referenceRoot)} --download`;
     let command = installCommand("hg38");
@@ -23,8 +28,14 @@ export async function installedViewerCytobands(fasta: string, referenceRoot: str
     for (const directory of ["downloads", "ref"]) {
         const file = path.join(referenceRoot, directory, fileName);
         try {
-            await guardedViewerPath(file, [referenceRoot]);
-            const handle = await open(file, "r");
+            const canonical = await guardedViewerPath(file, [referenceRoot]);
+            if (
+                !options?.allowOnlineOnly &&
+                await isOnlineOnlyPath(canonical, { checkOnlineOnly: options?.checkOnlineOnly })
+            ) {
+                continue;
+            }
+            const handle = await open(canonical, "r");
             try {
                 if (!(await handle.stat()).isFile()) return notice("cytobandInvalid");
                 const buffer = Buffer.alloc(maxTableBytes + 1);

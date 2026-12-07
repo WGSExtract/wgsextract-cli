@@ -10,6 +10,7 @@ derived fingerprints are packaged, never genotypes.
 from __future__ import annotations
 
 import base64
+import contextlib
 import csv
 import functools
 import gzip
@@ -19,15 +20,18 @@ import io
 import json
 import math
 import re
+import sys
 import zipfile
 import zlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
 from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
+    delta_bases,
     get_template_format,
     template_rows,
     vendor_chrom,
@@ -403,6 +407,42 @@ class Detection:
         return round(best.score, 4)
 
 
+# A template body file's path, modification time (ns) and size.
+_FileStamp = tuple[str, int, int]
+_TemplateIdKey = tuple[str, tuple[_FileStamp, ...]]
+_TEMPLATE_ID_CACHE: ContextVar[dict[_TemplateIdKey, frozenset[str]] | None] = (
+    ContextVar("template_id_cache", default=None)
+)
+
+
+@contextlib.contextmanager
+def template_id_cache() -> Iterator[None]:
+    """Parse each template body at most once while detecting several files.
+
+    Entries are keyed by every body and delta base's path, mtime and size, so
+    a changed template is parsed again. The IDs are interned, as templates
+    share most markers. Single-file detection stays uncached: holding every
+    installed template costs several hundred MB. Each thread has its own
+    scope, so concurrent detections never share entries."""
+    if _TEMPLATE_ID_CACHE.get() is not None:
+        yield
+        return
+    token = _TEMPLATE_ID_CACHE.set({})
+    try:
+        yield
+    finally:
+        _TEMPLATE_ID_CACHE.reset(token)
+
+
+def _template_id_key(format_name: str, bodies: Sequence[str]) -> _TemplateIdKey | None:
+    files = [*bodies, *(str(base) for body in bodies for base in delta_bases(body))]
+    try:
+        stats = [(path, Path(path).stat()) for path in files]
+    except OSError:
+        return None
+    return format_name, tuple((path, s.st_mtime_ns, s.st_size) for path, s in stats)
+
+
 def template_ids(format_name: str, roots: Sequence[str]) -> frozenset[str] | None:
     """A template's marker IDs, or None when it is not installed."""
     info = get_template_format(format_name)
@@ -412,9 +452,16 @@ def template_ids(format_name: str, roots: Sequence[str]) -> frozenset[str] | Non
         _, bodies = _resolve_templates_for_format(list(roots), format_name, info)
     except WGSExtractError:
         return None
-    return frozenset(
+    markers = (
         marker for body in bodies for marker, _, _ in template_rows(format_name, body)
     )
+    cache = _TEMPLATE_ID_CACHE.get()
+    key = _template_id_key(format_name, bodies) if cache is not None else None
+    if cache is None or key is None:
+        return frozenset(markers)
+    if (ids := cache.get(key)) is None:
+        ids = cache[key] = frozenset(map(sys.intern, markers))
+    return ids
 
 
 def _margin(candidate: Candidate) -> float:

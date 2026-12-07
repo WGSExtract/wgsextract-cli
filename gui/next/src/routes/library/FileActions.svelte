@@ -1,13 +1,18 @@
 <script lang="ts">
   import { Ellipsis } from "@lucide/svelte";
-  import type { GenomeFile } from "../../library.ts";
+  import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { text } from "../../strings.ts";
+  import FileMetadataMenu from "./FileMetadataMenu.svelte";
+  import type { LibraryManage } from "./metadata-text.ts";
   import { fileIssue, isGeneratedFile, sourceFolder } from "./model.ts";
 
   let {
     files,
     label,
+    person,
+    manage,
+    onManageError,
     review,
     unlist,
     toggleOrigin,
@@ -15,6 +20,9 @@
   }: {
     files: GenomeFile[];
     label: string;
+    person?: Person;
+    manage?: LibraryManage;
+    onManageError?: (message: string) => void;
     review: (files: GenomeFile[]) => void;
     unlist: (file: GenomeFile) => void;
     toggleOrigin?: (file: GenomeFile) => void;
@@ -43,9 +51,21 @@
 <details class="file-overflow" bind:this={details}>
   <summary aria-label={text.fileActions(label)}><Ellipsis size={15} aria-hidden="true" /></summary>
   <div class="file-overflow-menu">
+    {#if person && manage}
+      <FileMetadataMenu
+        {person}
+        {files}
+        {manage}
+        onDone={() => {
+          details.open = false;
+          details.querySelector("summary")?.focus();
+        }}
+        onError={onManageError}
+      />
+    {/if}
     {#if fixes.length}<button type="button" onclick={() => act(() => review(fixes))}>{text.reviewFix}</button>{/if}
     {#each files as file (file.id)}
-      {#if toggleOrigin}
+      {#if toggleOrigin && !(person && manage)}
         {@const originLabel = isGeneratedFile(file)
           ? message("next.files.markLabOriginal")
           : message("next.files.markGenerated")}

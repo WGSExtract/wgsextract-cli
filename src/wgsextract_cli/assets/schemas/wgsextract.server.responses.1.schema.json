@@ -722,7 +722,8 @@
             "gVCF",
             "FASTQ",
             "RAW",
-            "dFASTA"
+            "dFASTA",
+            "unknown"
           ]
         },
         "size_bytes": {
@@ -731,17 +732,12 @@
         "status": {
           "enum": [
             "ready",
-            "needs_fix"
+            "needs_fix",
+            "online_only"
           ]
         },
         "generation": {
           "type": "string"
-        },
-        "origin": {
-          "enum": [
-            "lab",
-            "generated"
-          ]
         },
         "build": {
           "type": "string"
@@ -820,6 +816,15 @@
         },
         "compressed_copy_id": {
           "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "lab",
+            "generated"
+          ]
+        },
+        "primary": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -828,6 +833,74 @@
         "kind",
         "size_bytes",
         "status"
+      ]
+    },
+    "LibraryAvatar": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "mtime": {
+          "type": "integer"
+        },
+        "media_type": {
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "image/avif",
+            "image/heic",
+            "image/heif"
+          ]
+        },
+        "etag": {
+          "type": "string"
+        },
+        "removable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "mtime",
+        "media_type",
+        "etag",
+        "removable"
+      ]
+    },
+    "LibraryAvatarUpdate": {
+      "type": "object",
+      "properties": {
+        "avatar": {
+          "$ref": "#/$defs/LibraryAvatar"
+        }
+      },
+      "required": [
+        "avatar"
+      ]
+    },
+    "LibraryAvatarRemoval": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        },
+        "avatar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LibraryAvatar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "removed",
+        "avatar"
       ]
     },
     "LibraryPerson": {
@@ -851,6 +924,9 @@
         "relationship": {
           "type": "string"
         },
+        "first_tested": {
+          "type": "string"
+        },
         "folder": {
           "type": "string"
         },
@@ -859,6 +935,12 @@
         },
         "sex_evidence": {
           "$ref": "#/$defs/LibrarySex"
+        },
+        "avatar": {
+          "$ref": "#/$defs/LibraryAvatar"
+        },
+        "catalog_unreadable": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -982,7 +1064,8 @@
                 "gVCF",
                 "FASTQ",
                 "RAW",
-                "dFASTA"
+                "dFASTA",
+                "unknown"
               ]
             },
             {
@@ -993,6 +1076,9 @@
         "file_version": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "online_only": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1145,6 +1231,48 @@
         "version"
       ]
     },
+    "LibraryPersonCreate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^.{1,120}$"
+        },
+        "note": {
+          "type": "string",
+          "pattern": "^.{0,500}$"
+        },
+        "relationship": {
+          "type": "string",
+          "pattern": "^.{0,60}$"
+        }
+      },
+      "required": [
+        "version",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryPersonCreated": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "person_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "person_id"
+      ]
+    },
     "LibraryPersonUpdate": {
       "type": "object",
       "properties": {
@@ -1161,6 +1289,10 @@
           "pattern": "^.{0,500}$"
         },
         "relationship": {
+          "type": "string",
+          "pattern": "^.{0,60}$"
+        },
+        "first_tested": {
           "type": "string",
           "pattern": "^.{0,60}$"
         }
@@ -1189,6 +1321,159 @@
       ],
       "additionalProperties": false
     },
+    "LibraryPersonRemove": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        },
+        "delete_outputs": {
+          "type": "boolean"
+        },
+        "delete_file_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "version",
+        "confirmed"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryPersonRemoved": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "deleted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "LibraryRemovableFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "path",
+        "size_bytes",
+        "indexes"
+      ]
+    },
+    "LibraryRemovableOutputs": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "destructive_allowed": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryRemovableFile"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "destructive_allowed",
+        "files"
+      ]
+    },
+    "LibraryPrimaryUpdate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "file_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "mate_file_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "version",
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryFileOriginUpdate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "file_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "origin": {
+          "enum": [
+            "lab",
+            "generated"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "file_ids",
+        "origin"
+      ],
+      "additionalProperties": false
+    },
     "LibraryVisibility": {
       "type": "object",
       "properties": {
@@ -1209,6 +1494,119 @@
         "listed"
       ],
       "additionalProperties": false
+    },
+    "LibraryBatchVisibility": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        },
+        "listed": {
+          "type": "boolean"
+        },
+        "file_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "version",
+        "confirmed",
+        "listed",
+        "file_ids"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryFolderScanRequest": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryFolderScanFile": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "BAM",
+            "CRAM",
+            "VCF",
+            "gVCF",
+            "FASTQ",
+            "RAW",
+            "dFASTA",
+            "unknown"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "in_library": {
+          "type": "boolean"
+        },
+        "file_version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "online_only": {
+          "type": "boolean"
+        },
+        "build": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "lab",
+            "generated"
+          ]
+        },
+        "unlisted": {
+          "type": "boolean"
+        },
+        "existing_person_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "name",
+        "kind",
+        "size_bytes",
+        "in_library"
+      ]
     },
     "LibraryOriginUpdate": {
       "type": "object",
@@ -1496,6 +1894,85 @@
       "required": [
         "version",
         "imported"
+      ]
+    },
+    "LibraryFolderScanProposal": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "genome",
+            "microarray"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFolderScanFile"
+          }
+        },
+        "sample_id": {
+          "type": "string"
+        },
+        "existing_person_id": {
+          "type": "string"
+        },
+        "other_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "name",
+        "folder",
+        "files"
+      ]
+    },
+    "LibraryFolderScanResult": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "folder_name": {
+          "type": "string"
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFolderScanProposal"
+          }
+        },
+        "file_count": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "folder_name",
+        "proposals",
+        "file_count",
+        "truncated"
       ]
     },
     "Index": {
