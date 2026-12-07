@@ -2135,7 +2135,7 @@ test("#2273: a store that reloads its file keeps pending revocations out until a
 
 let activeStoreFileIoPatch;
 
-/** Fails or holds renames onto one store file and holds one read of it, so a test can order a load against a write. */
+/** Fails or holds renames onto one store file and fails or holds one read of it, so a test can order a load against a write. */
 function controlStoreFileIo(t, file) {
     if (!activeStoreFileIoPatch) {
         const require = createRequire(import.meta.url);
@@ -2160,6 +2160,12 @@ function controlStoreFileIo(t, file) {
         };
         fsPromises.readFile = async (target, options) => {
             const targetPath = String(target);
+            const readFailureCode = [...active].reverse()
+                .find((entry) => entry.file === targetPath && entry.hasReadFailure())
+                ?.takeReadFailure();
+            if (readFailureCode) {
+                throw Object.assign(new Error(`${readFailureCode}: read failed, open '${targetPath}'`), { code: readFailureCode });
+            }
             const hold = [...active].reverse()
                 .find((entry) => entry.file === targetPath && entry.hasReadHold())
                 ?.takeReadHold();
@@ -2183,8 +2189,12 @@ function controlStoreFileIo(t, file) {
     const patch = activeStoreFileIoPatch;
     let renameHold;
     let readHold;
+    let readFailureCode;
     const control = {
         failRenames: false,
+        failNextRead(code) {
+            readFailureCode = code;
+        },
         holdNextRename() {
             const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers(), didReach: false };
             renameHold = hold;
@@ -2213,6 +2223,12 @@ function controlStoreFileIo(t, file) {
             return hold;
         },
         hasReadHold: () => Boolean(readHold),
+        hasReadFailure: () => Boolean(readFailureCode),
+        takeReadFailure() {
+            const code = readFailureCode;
+            readFailureCode = undefined;
+            return code;
+        },
         takeReadHold() {
             const hold = readHold;
             readHold = undefined;
@@ -2516,6 +2532,53 @@ test("#2358: a failed logout write to the original store file stays pending unde
     assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
     const restarted = new RemoteAccessStore({ storePath: () => firstFile });
     assert.equal(await restarted.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+});
+
+test("#2358: a read error on the original store file fails the logout and keeps the revocation pending until a retry", async (t) => {
+    const {
+        firstFile, secondFile, fp, store, expiring, live, setStoreFile, readIds,
+    } = await setupSwitchableSessionStores(t);
+    assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+    const firstIo = controlStoreFileIo(t, firstFile);
+    firstIo.failNextRead("EBUSY");
+
+    setStoreFile(secondFile);
+    await assert.rejects(() => store.revokeSession(live.session.id), { code: "EBUSY" });
+    assert.equal(store.hasPendingRevocations(), true, "An unreadable store file must not drop the revocation");
+    assert.ok((await readIds(firstFile)).includes(live.session.id));
+    setStoreFile(firstFile);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+    setStoreFile(secondFile);
+
+    await store.flushPendingRevocations();
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.deepEqual(await readIds(firstFile), [expiring.session.id]);
+    setStoreFile(firstFile);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+    const restarted = new RemoteAccessStore({ storePath: () => firstFile });
+    assert.equal(await restarted.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+});
+
+test("#2358: logout revokes a session in every bundle store file that holds a copy of it", async (t) => {
+    const {
+        firstFile, secondFile, thirdFile, fp, store, expiring, live, setStoreFile, readIds,
+    } = await setupSwitchableSessionStores(t);
+    // The second bundle's store was copied from the first, so it holds the same sessions too.
+    await writeFile(secondFile, await readFile(firstFile, "utf8"));
+    setStoreFile(secondFile);
+    assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+    setStoreFile(firstFile);
+    assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+
+    setStoreFile(thirdFile);
+    assert.equal(await store.revokeSession(live.session.id), true);
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.deepEqual(await readIds(firstFile), [expiring.session.id]);
+    assert.deepEqual(await readIds(secondFile), [expiring.session.id]);
+    for (const storeFile of [firstFile, secondFile]) {
+        setStoreFile(storeFile);
+        assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+    }
 });
 
 test("#2358: Sign out all after a workspace switch revokes sessions in every store file this process loaded", async (t) => {
