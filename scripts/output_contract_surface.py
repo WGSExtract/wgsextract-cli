@@ -217,6 +217,9 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
     for option in options:
         option_kinds = option_types(option)
         types.update(option_kinds)
+        if "array" in option_kinds:
+            min_items.append(option.get("minItems"))
+            unique_items.append(bool(option.get("uniqueItems", False)))
         if "const" in option or "enum" in option:
             choices = [option["const"]] if "const" in option else option["enum"]
             if values is not None:
@@ -231,9 +234,6 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
         if {"integer", "number"} & set(option_kinds):
             minimums.append(option.get("minimum"))
             maximums.append(option.get("maximum"))
-        if "array" in option_kinds:
-            min_items.append(option.get("minItems"))
-            unique_items.append(bool(option.get("uniqueItems", False)))
     record: dict[str, Any] = {"types": sorted(types), "required": required}
     if values:
         record["values"] = sorted({json.dumps(value) for value in values})
