@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import io
 import os
 import re
 import secrets
 import stat
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import NamedTuple
 
@@ -27,6 +30,9 @@ MAX_DECODE_PIXELS = 40_000_000
 _HEX_ID = re.compile(r"^[a-f0-9]{32}(?:[a-f0-9]{32})?$")
 _HEX_ETAG = re.compile(r"^[a-f0-9]{32}$")
 _THUMB_CACHE_NAME = re.compile(r"^[a-f0-9]{32}-(?:64|256)\.(?:jpg|png)$")
+_THUMB_TMP_NAME = re.compile(r"^\.thumb\.[a-f0-9]{16}\.tmp$")
+# Older temp files come from interrupted writes; younger ones may still be in use.
+_STALE_TMP_SECONDS = 300
 _THUMB_FORMATS: tuple[tuple[str, AvatarMediaType], ...] = (
     (".jpg", "image/jpeg"),
     (".png", "image/png"),
@@ -34,6 +40,20 @@ _THUMB_FORMATS: tuple[tuple[str, AvatarMediaType], ...] = (
 _THUMB_EXTENSIONS: dict[AvatarMediaType, str] = {
     media_type: ext for ext, media_type in _THUMB_FORMATS
 }
+_PILLOW_FORMATS: dict[AvatarMediaType, tuple[str, ...]] = {
+    "image/jpeg": ("JPEG",),
+    "image/png": ("PNG",),
+    "image/webp": ("WEBP",),
+    "image/gif": ("GIF",),
+    "image/avif": ("AVIF",),
+    "image/heic": ("HEIF",),
+    "image/heif": ("HEIF",),
+}
+# Bounds peak decode memory: each slot may hold one full-size 40 MP bitmap.
+_DECODE_SLOTS = threading.BoundedSemaphore(2)
+_MAX_DECODE_FAILURES = 256
+_DECODE_FAILURES: OrderedDict[str, None] = OrderedDict()
+_DECODE_FAILURES_LOCK = threading.Lock()
 
 
 class ThumbnailResult(NamedTuple):
@@ -234,6 +254,7 @@ def _has_alpha(image: object) -> bool:
     return mode == "P" and isinstance(info, dict) and "transparency" in info
 
 
+@functools.cache
 def has_thumbnail_encoder() -> bool:
     """Return True when Pillow is importable in the current runtime environment."""
     try:
@@ -241,6 +262,21 @@ def has_thumbnail_encoder() -> bool:
     except ImportError:
         return False
     return True
+
+
+def thumbnail_decode_failed(etag: str) -> bool:
+    """Return True when decoding the photo version ``etag`` already failed."""
+    with _DECODE_FAILURES_LOCK:
+        return etag in _DECODE_FAILURES
+
+
+def remember_thumbnail_decode_failure(etag: str) -> None:
+    """Record that the photo version ``etag`` cannot be thumbnailed."""
+    with _DECODE_FAILURES_LOCK:
+        _DECODE_FAILURES[etag] = None
+        _DECODE_FAILURES.move_to_end(etag)
+        while len(_DECODE_FAILURES) > _MAX_DECODE_FAILURES:
+            _DECODE_FAILURES.popitem(last=False)
 
 
 def generate_thumbnail(raw: bytes, size: int) -> ThumbnailResult | None:
@@ -251,51 +287,58 @@ def generate_thumbnail(raw: bytes, size: int) -> ThumbnailResult | None:
     """
     if size not in THUMBNAIL_SIZES or not 0 < len(raw) <= MAX_PHOTO_BYTES:
         return None
+    source_type = sniff_image_type(raw[:SNIFF_BYTES])
+    if source_type is None:
+        return None
     try:
         from PIL import Image, ImageOps, UnidentifiedImageError
     except ImportError:
         return None
+    Image.init()
+    # Only the plugin for the sniffed type may parse the bytes; Pillow would
+    # otherwise try every registered plugin, including ones with no magic check.
+    formats = [name for name in _PILLOW_FORMATS[source_type] if name in Image.OPEN]
+    if not formats:
+        return None
 
     try:
-        with Image.open(io.BytesIO(raw)) as opened:
+        with _DECODE_SLOTS, Image.open(io.BytesIO(raw), formats=formats) as opened:
             width, height = opened.size
             if width <= 0 or height <= 0 or width * height > MAX_DECODE_PIXELS:
                 return None
-            if opened.format == "JPEG":
-                opened.draft("RGB", (size * 2, size * 2))
             if getattr(opened, "is_animated", False):
                 opened.seek(0)
-            transposed = ImageOps.exif_transpose(opened)
+            # JPEG DCT scaling; a no-op for other formats.
+            opened.draft("RGB", (size * 2, size * 2))
+            image = opened
+            if opened.mode in ("L", "RGB") and "transparency" in opened.info:
+                # Resampling would blend away an exact color key, so make it alpha first.
+                image = opened.convert("RGBA")
             try:
-                transposed.thumbnail((size, size), Image.Resampling.LANCZOS)
+                image.thumbnail((size, size), Image.Resampling.LANCZOS)
+                # Orientation is applied to the small image so the full-size bitmap
+                # is never copied; thumbnail() keeps the EXIF data.
+                ImageOps.exif_transpose(image, in_place=True)
                 buf = io.BytesIO()
-                if _has_alpha(transposed):
-                    converted = (
-                        transposed
-                        if transposed.mode == "RGBA"
-                        else transposed.convert("RGBA")
-                    )
+                if _has_alpha(image):
+                    converted = image if image.mode == "RGBA" else image.convert("RGBA")
                     try:
                         converted.save(buf, format="PNG", optimize=True)
                     finally:
-                        if converted is not transposed:
+                        if converted is not image:
                             converted.close()
                     media_type: AvatarMediaType = "image/png"
                 else:
-                    converted = (
-                        transposed
-                        if transposed.mode == "RGB"
-                        else transposed.convert("RGB")
-                    )
+                    converted = image if image.mode == "RGB" else image.convert("RGB")
                     try:
                         converted.save(buf, format="JPEG", quality=82, optimize=True)
                     finally:
-                        if converted is not transposed:
+                        if converted is not image:
                             converted.close()
                     media_type = "image/jpeg"
             finally:
-                if transposed is not opened:
-                    transposed.close()
+                if image is not opened:
+                    image.close()
     except (
         UnidentifiedImageError,
         Image.DecompressionBombError,

@@ -27,7 +27,9 @@ from wgsextract_cli.core.photo_thumbnails import (
     has_thumbnail_encoder,
     invalidate_person_thumbnails,
     read_cached_thumbnail,
+    remember_thumbnail_decode_failure,
     thumbnail_cache_dir,
+    thumbnail_decode_failed,
     write_cached_thumbnail,
 )
 
@@ -227,7 +229,11 @@ def _serve_person_photo(
                 thumb = read_cached_thumbnail(
                     cache_root, person_id, raw_etag, thumb_size
                 )
-                if thumb is None and has_thumbnail_encoder():
+                if (
+                    thumb is None
+                    and has_thumbnail_encoder()
+                    and not thumbnail_decode_failed(raw_etag)
+                ):
                     file.seek(0)
                     raw_bytes = file.read(info.st_size + 1)
                     if (
@@ -240,7 +246,9 @@ def _serve_person_photo(
                             "Person photo changed while reading; try again.",
                         )
                     thumb = generate_thumbnail(raw_bytes, thumb_size)
-                    if thumb is not None:
+                    if thumb is None:
+                        remember_thumbnail_decode_failure(raw_etag)
+                    else:
                         write_cached_thumbnail(
                             cache_root, person_id, raw_etag, thumb_size, thumb
                         )

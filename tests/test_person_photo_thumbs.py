@@ -7,7 +7,10 @@ import io
 import json
 import os
 import stat
+import struct
+import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,7 +19,6 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import pytest
-from PIL import Image
 
 from tests.server_helpers import TOKEN, Client, _serve
 from tests.server_helpers import work as work
@@ -24,9 +26,11 @@ from wgsextract_cli.core import photo_thumbnails as thumbs_mod
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.person_photo import is_linked as photo_is_linked
+from wgsextract_cli.core.person_photo import sniff_image_type
 from wgsextract_cli.core.photo_thumbnails import (
     MAX_DECODE_PIXELS,
     generate_thumbnail,
+    has_thumbnail_encoder,
     thumbnail_cache_dir,
 )
 from wgsextract_cli.server import library_http as library_http_mod
@@ -36,6 +40,10 @@ from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.library import is_linked as library_is_linked
 from wgsextract_cli.server.library_registry import LibraryRegistry
 from wgsextract_cli.server.operations import PathGuard, RequestError
+
+# Pillow is optional at runtime and only reaches the dev environment via multiqc.
+Image = pytest.importorskip("PIL.Image")
+ImageOps = pytest.importorskip("PIL.ImageOps")
 
 
 def _make_jpeg(
@@ -64,6 +72,15 @@ def _make_rgba_png(
     img = Image.new("RGBA", (width, height), color)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _color_key_png(mode: str, key: int | tuple[int, int, int]) -> bytes:
+    """Return a 300x200 PNG whose left half is the transparent color ``key``."""
+    img = Image.new(mode, (300, 200), key)
+    img.paste((0, 0, 255) if mode == "RGB" else 200, (150, 0, 300, 200))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", transparency=key)
     return buf.getvalue()
 
 
@@ -505,3 +522,164 @@ def test_2218_shared_local_edit_guard_and_public_helpers_preserve_behaviour(
         assert reg.read_registry().people == {}
     finally:
         reg.close()
+
+
+def test_2218_thumbnail_applies_exif_orientation_to_the_downscaled_image() -> None:
+    # Left half red, right half blue; orientation 6 displays it rotated 90 deg CW,
+    # so the red half must end up on top.
+    img = Image.new("RGB", (600, 400), (220, 20, 20))
+    img.paste((20, 20, 220), (300, 0, 600, 400))
+    exif = img.getexif()
+    exif[274] = 6
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95, exif=exif)
+
+    transposed_sizes: list[tuple[int, int]] = []
+    real_transpose = ImageOps.exif_transpose
+
+    def recording_transpose(image: object, **kwargs: object) -> object:
+        transposed_sizes.append(image.size)  # type: ignore[attr-defined]
+        return real_transpose(image, **kwargs)
+
+    with patch.object(ImageOps, "exif_transpose", recording_transpose):
+        thumb = generate_thumbnail(buf.getvalue(), 64)
+
+    assert thumb is not None
+    # Orientation runs on the small image, never on a full-size copy.
+    assert transposed_sizes and max(transposed_sizes[0]) <= 64
+    with Image.open(io.BytesIO(thumb.data)) as out:
+        assert out.size == (43, 64)
+        top = out.getpixel((21, 8))
+        bottom = out.getpixel((21, 56))
+    assert top[0] > 150 and top[2] < 100
+    assert bottom[2] > 150 and bottom[0] < 100
+
+
+@pytest.mark.parametrize(
+    ("mode", "key", "opaque"),
+    [("RGB", (255, 0, 0), (0, 0, 255, 255)), ("L", 7, (200, 200, 200, 255))],
+)
+def test_2218_thumbnail_keeps_color_key_transparency(
+    mode: str, key: int | tuple[int, int, int], opaque: tuple[int, ...]
+) -> None:
+    thumb = generate_thumbnail(_color_key_png(mode, key), 64)
+
+    assert thumb is not None
+    assert thumb.media_type == "image/png"
+    with Image.open(io.BytesIO(thumb.data)) as out:
+        assert out.mode == "RGBA"
+        assert out.size == (64, 43)
+        assert out.getpixel((5, 20))[3] == 0
+        assert out.getpixel((60, 20)) == opaque
+
+
+def test_2218_thumbnail_decodes_only_with_the_sniffed_format_plugin() -> None:
+    # A TGA image whose header also sniffs as HEIC: TGA has no magic bytes, so
+    # Pillow would decode it unless the plugin is pinned to the sniffed type.
+    width = height = 4
+    disguised = (
+        b"\x00\x00\x02\x00ftypheic"
+        + struct.pack("<HHBB", width, height, 24, 0x20)
+        + b"\x10\x20\x30" * (width * height)
+    )
+    assert sniff_image_type(disguised) == "image/heic"
+    with Image.open(io.BytesIO(disguised)) as unrestricted:
+        assert unrestricted.format == "TGA"
+
+    assert generate_thumbnail(disguised, 64) is None
+
+
+def test_2218_thumbnail_decodes_at_most_two_images_at_once() -> None:
+    png = _make_rgba_png(80, 80)
+    real_open = Image.open
+    lock = threading.Lock()
+    gate = threading.Event()
+    active = 0
+    peak = 0
+
+    def gated_open(*args: object, **kwargs: object) -> object:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            gate.wait(timeout=10)
+            return real_open(*args, **kwargs)
+        finally:
+            with lock:
+                active -= 1
+
+    results: list[object] = []
+    with patch.object(Image, "open", gated_open):
+        workers = [
+            threading.Thread(target=lambda: results.append(generate_thumbnail(png, 64)))
+            for _ in range(4)
+        ]
+        for worker in workers:
+            worker.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with lock:
+                if active >= 2:
+                    break
+            time.sleep(0.01)
+        time.sleep(0.1)
+        with lock:
+            assert active == 2
+        gate.set()
+        for worker in workers:
+            worker.join(timeout=10)
+
+    assert peak == 2
+    assert len(results) == 4
+    assert all(result is not None for result in results)
+
+
+def test_2218_thumbnail_decode_failures_are_remembered_per_photo_version(
+    tmp_path: Path, work: Path
+) -> None:
+    # Sniffs as JPEG but has no decodable image data.
+    broken = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+    with _serve(tmp_path, [work], browse_roots=[work]) as client:
+        person_dir, ada_id = _setup_person(client, work, "Ada.jpg", broken)
+
+        calls = 0
+        real_gen = thumbs_mod.generate_thumbnail
+
+        def counting_gen(raw: bytes, size: int) -> object:
+            nonlocal calls
+            calls += 1
+            return real_gen(raw, size)
+
+        with patch.object(library_photo_mod, "generate_thumbnail", counting_gen):
+            for size in (64, 256, 64):
+                code, headers, body = _raw_http(
+                    client, "GET", f"/library/people/{ada_id}/photo?size={size}"
+                )
+                assert code == 200
+                assert body == broken
+                assert not headers["etag"].endswith(f'-t{size}"')
+            assert calls == 1
+
+            # A new photo version is decoded again.
+            replacement = person_dir / ".replace.tmp"
+            replacement.write_bytes(_make_jpeg(100, 80))
+            os.replace(replacement, person_dir / "Ada.jpg")
+            code, headers, _ = _raw_http(
+                client, "GET", f"/library/people/{ada_id}/photo?size=64"
+            )
+            assert code == 200
+            assert headers["etag"].endswith('-t64"')
+            assert calls == 2
+
+
+def test_2218_thumbnail_encoder_probe_is_cached() -> None:
+    has_thumbnail_encoder.cache_clear()
+    try:
+        with patch.dict(sys.modules, {"PIL": None}):
+            assert has_thumbnail_encoder() is False
+        # The failed import is not retried on later requests.
+        assert has_thumbnail_encoder() is False
+    finally:
+        has_thumbnail_encoder.cache_clear()
+    assert has_thumbnail_encoder() is True
