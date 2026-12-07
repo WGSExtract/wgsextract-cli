@@ -574,3 +574,38 @@ def test_2291_variantqc_discloses_the_default_library_fasta_it_passes_as_r(
     assert worker.fasta == str(fasta)
     submission = _submission(tmp_path, vcf, "vcf/variantqc")
     assert ("ref", fasta) in submission.online_only_fields
+
+
+@needs_tools("bcftools")
+def test_2291_admission_names_the_fasta_a_buildless_vcfs_records_may_select(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    genomes = Path(reference_genomes_dir(library))
+    genomes.mkdir(parents=True)
+    library.mkdir(exist_ok=True)
+    guess = library / REF_GENOME_FILENAMES["hs38"]
+    hg19 = genomes / REF_GENOME_FILENAMES["hg19"]
+    for fasta, chr1 in ((guess, 248956422), (hg19, 249250621)):
+        fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+        Path(f"{fasta}.fai").write_text(f"chr1\t{chr1}\t6\t60\t61\n", encoding="utf-8")
+    offline = (hg19.stat().st_dev, hg19.stat().st_ino)
+    monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: (
+            stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == offline
+        ),
+    )
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    vcf = tmp_path / "calls.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t249000000\t.\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+
+    # Preflight guesses hs38; the records past GRCh38's chr1 select hg19.
+    assert ("ref", hg19) in _submission(tmp_path, vcf, "lineage/y").online_only_fields
