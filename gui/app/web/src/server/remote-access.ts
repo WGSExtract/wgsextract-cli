@@ -207,19 +207,15 @@ export class RemoteAccessStore {
 
     /**
      * Reads a store file's sessions: undefined when the file doesn't exist and empty when it can't be parsed. Any
-     * other read error yields empty, or rethrows with `rethrowReadErrors` so a revocation rewrite fails closed.
+     * other read error is rethrown, so a revocation rewrite fails closed and a load can tell it from an empty file.
      */
-    private async readStoredSessions(
-        target: string,
-        rethrowReadErrors = false,
-    ): Promise<Map<string, StoredSession> | undefined> {
+    private async readStoredSessions(target: string): Promise<Map<string, StoredSession> | undefined> {
         let contents: string;
         try {
             contents = await readFile(target, "utf8");
         } catch (error) {
             if (errnoCode(error) === "ENOENT") return undefined;
-            if (rethrowReadErrors) throw error;
-            return new Map();
+            throw error;
         }
         const storedSessions = new Map<string, StoredSession>();
         try {
@@ -237,12 +233,18 @@ export class RemoteAccessStore {
         return storedSessions;
     }
 
-    private async readStoreFile(target: string): Promise<Map<string, StoredSession>> {
-        const loadedSessions = await this.readStoredSessions(target) ?? new Map<string, StoredSession>();
+    /** Loads a store file's sessions without its pending revocations; `readFailed` marks a read error, not an empty file. */
+    private async readStoreFile(target: string): Promise<{ sessions: Map<string, StoredSession>; readFailed: boolean }> {
+        let loadedSessions: Map<string, StoredSession>;
+        try {
+            loadedSessions = await this.readStoredSessions(target) ?? new Map<string, StoredSession>();
+        } catch {
+            return { sessions: new Map(), readFailed: true };
+        }
         for (const id of this.pendingRevocations.get(target) ?? []) {
             loadedSessions.delete(id);
         }
-        return loadedSessions;
+        return { sessions: loadedSessions, readFailed: false };
     }
 
     private async ensureLoaded(): Promise<void> {
@@ -256,9 +258,15 @@ export class RemoteAccessStore {
         const load = (async () => {
             if (previousLoad) await previousLoad.catch(() => undefined);
             if (this.loadedPath === target) return;
-            const loadedSessions = await this.enqueueStoreFileWork(target, () => this.readStoreFile(target));
+            const { sessions: loadedSessions, readFailed } = await this.enqueueStoreFileWork(
+                target,
+                () => this.readStoreFile(target),
+            );
             this.sessions = loadedSessions;
             this.loadedPath = target;
+            // A failed read authenticates no session from the file, but the sessions it held are still on disk, so keep
+            // their store file associations for a later revocation to rewrite (#2358).
+            if (readFailed) return;
             for (const id of [...this.sessionStoreFiles.keys()]) {
                 if (!loadedSessions.has(id)) this.forgetSessionStoreFile(id, target);
             }
@@ -313,7 +321,7 @@ export class RemoteAccessStore {
      */
     private rewriteUnloadedStoreFile(target: string): Promise<void> {
         return this.enqueueStoreFileWork(target, async () => {
-            const stored = await this.readStoredSessions(target, true);
+            const stored = await this.readStoredSessions(target);
             const revoked = [...(this.pendingRevocations.get(target) ?? [])];
             const remaining = [...(stored?.values() ?? [])].filter((session) => !revoked.includes(session.id));
             if (stored && remaining.length < stored.size) await this.writeStoreFile(target, serializeSessions(remaining));
