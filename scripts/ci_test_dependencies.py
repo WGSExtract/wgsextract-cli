@@ -163,6 +163,52 @@ EXPLICIT_TEST_INPUTS = {
     ),
 }
 
+# Packaged JSON Schemas are generated data. Their committed copies are read by
+# these scripts (generator --check and the output-contract check) and, at run
+# time, only by the load_schema() helpers, which only tests call. test_inputs
+# adds the tests that call load_schema() or name a schema file.
+SCHEMA_INPUTS = "src/wgsextract_cli/assets/schemas/*.json"
+SCHEMA_SCRIPT_READERS = (
+    "scripts/gen_output_schemas.py",
+    "scripts/gen_report_schema.py",
+    "scripts/gen_server_contracts.py",
+    "scripts/output_contracts.py",
+    "scripts/regen.py",
+)
+SCHEMA_LOADER = "load_schema"
+
+# Repository-root tool configuration that pytest neither imports nor loads;
+# dev_setup.yml exercises the justfile and pre-commit setup. The CLI suite
+# needs only the root tests that read these files.
+TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
+    ".git-blame-ignore-revs": (),
+    ".pre-commit-config.yaml": (),
+    # The retired-command scan parses the justfile as a CLI caller.
+    "justfile": ("tests/test_command_renames.py",),
+}
+
+
+def schema_path(path: str) -> bool:
+    return fnmatch.fnmatchcase(path, SCHEMA_INPUTS)
+
+
+def gui_python_readers(path: str, inputs: dict[str, frozenset[str]]) -> set[str]:
+    """Root tests that load Python from the changed file's gui/ area.
+
+    Root tests load gui scripts by path, and a script imports neighbours from
+    its own directory tree, so a change selects the readers of every Python
+    file or wildcard path recorded in the same top-level gui/ directory.
+    """
+    parts = path.split("/")
+    area = "/".join(parts[:2]) + "/" if len(parts) > 2 else "gui/"
+    return {
+        test
+        for key, tests in inputs.items()
+        if key.startswith(area) and key.endswith((".py", "*"))
+        for test in tests
+    }
+
+
 # These tests scan source trees, including modules that nothing imports.
 # fnmatchcase's * also matches /, so these patterns cover nested modules.
 STRUCTURAL_TEST_INPUTS = {
@@ -357,7 +403,11 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """Map repository paths/globs to the test modules that reference them."""
     root = root.resolve()
     references: defaultdict[str, set[str]] = defaultdict(set)
-    for declarations in (EXPLICIT_TEST_INPUTS, STRUCTURAL_TEST_INPUTS):
+    for declarations in (
+        EXPLICIT_TEST_INPUTS,
+        STRUCTURAL_TEST_INPUTS,
+        TOOL_CONFIG_READERS,
+    ):
         for relative, readers in declarations.items():
             for reader in readers:
                 if (root / reader).is_file():
@@ -410,6 +460,11 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
                 first = literal.removeprefix("./").split("/")[0]
                 if first in top_directories:
                     record(root / literal.removeprefix("./"), reader)
+            # Package-relative resource paths and composed file names.
+            if literal and (
+                "assets/schemas/" in literal or literal.endswith(".schema.json")
+            ):
+                references[SCHEMA_INPUTS].add(reader)
 
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
                 parent = parents.get(node)
@@ -419,6 +474,14 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
                 if isinstance(value, Path):
                     record(value, reader, files_only=True)
             elif isinstance(node, ast.Call):
+                function = node.func
+                if (
+                    isinstance(function, ast.Name) and function.id == SCHEMA_LOADER
+                ) or (
+                    isinstance(function, ast.Attribute)
+                    and function.attr == SCHEMA_LOADER
+                ):
+                    references[SCHEMA_INPUTS].add(reader)
                 value = resolver.value(node)
                 if isinstance(value, Path):
                     record(value, reader, files_only=True)

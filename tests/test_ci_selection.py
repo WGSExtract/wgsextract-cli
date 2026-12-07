@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -257,7 +258,7 @@ def test_1482_root_fixture_imports_apply_to_regular_tests(tmp_path: Path) -> Non
     "path",
     [
         "tests/conftest.py",
-        "tests/htslib_helpers.py",
+        "tests/deleted_helper.py",
         "tests/fixtures/sample.bam",
         "pyproject.toml",
         "pixi.toml",
@@ -698,3 +699,211 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
     git("commit", "--quiet", "-m", "prose")
     assert json.loads(run_router(tmp_path, base, "--print-tests")) == []
     assert json.loads(run_router(tmp_path, base, "--print-tests", "--ready")) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "readers"),
+    [
+        (
+            "src/wgsextract_cli/assets/schemas/wgsextract.result.1.schema.json",
+            {
+                "tests/test_output_contracts.py",
+                "tests/test_result_documents.py",
+                # Callers of results.load_schema() validate documents with it.
+                "tests/test_api.py",
+                "tests/test_artifact_lineage.py",
+            },
+        ),
+        (
+            "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
+            {
+                "tests/test_server_contracts.py",
+                "tests/test_server_jobs.py",
+                "tests/test_server_library_suggest.py",
+                "tests/test_regen.py",
+            },
+        ),
+        (
+            "src/wgsextract_cli/assets/schemas/wgsextract.paraphase.1.schema.json",
+            # Reads the package-relative resource path.
+            {"tests/test_typing_paraphase.py"},
+        ),
+        (
+            "src/wgsextract_cli/assets/schemas/wgsextract.report.1.schema.json",
+            {"tests/test_report_documents.py", "tests/test_personal_report.py"},
+        ),
+    ],
+)
+def test_2292_schema_json_selects_its_readers_not_the_suite(
+    path: str, readers: set[str]
+) -> None:
+    selected = select_tests([path])
+    assert selected != "all"
+    assert readers <= set(selected)
+    assert "tests/test_table_writer.py" not in selected
+    assert routes([path])["cli"]
+
+
+def test_2292_schema_readers_include_loader_callers_and_generators(
+    tmp_path: Path,
+) -> None:
+    schema = "src/wgsextract_cli/assets/schemas/wgsextract.thing.1.schema.json"
+    root = repository(
+        tmp_path,
+        {
+            schema: "{}",
+            "src/wgsextract_cli/core/things.py": "def load_schema(): pass",
+            "scripts/gen_output_schemas.py": "",
+            "tests/test_validates.py": (
+                "from wgsextract_cli.core import things\nthings.load_schema()"
+            ),
+            "tests/schema_helpers.py": (
+                "from wgsextract_cli.core.things import load_schema\n"
+                "VALIDATOR = load_schema()"
+            ),
+            "tests/test_helper_user.py": "from tests.schema_helpers import VALIDATOR",
+            "tests/test_names_file.py": 'NAME = "wgsextract.thing.1.schema.json"',
+            "tests/test_freshness.py": "from scripts import gen_output_schemas",
+            "tests/test_imports_only.py": "from wgsextract_cli.core import things",
+        },
+    )
+    assert select_tests([schema], repository=root) == [
+        "tests/test_freshness.py",
+        "tests/test_helper_user.py",
+        "tests/test_names_file.py",
+        "tests/test_validates.py",
+    ]
+
+
+def test_2292_only_tests_call_packaged_schema_loaders() -> None:
+    """Schema JSON selects load_schema() callers among tests only."""
+    callers = set()
+    for path in (*(ROOT / "src").rglob("*.py"), *(ROOT / "scripts").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(
+            isinstance(node, ast.Call)
+            and getattr(node.func, "id", getattr(node.func, "attr", None))
+            == "load_schema"
+            for node in ast.walk(tree)
+        ):
+            callers.add(path.relative_to(ROOT).as_posix())
+    assert not callers
+
+
+@pytest.mark.parametrize(
+    ("path", "readers"),
+    [
+        ("gui/tests/wgsextract/test_bundle_cli_args.py", set()),
+        ("gui/tools/check_next_size.py", {"tests/test_bump_version.py"}),
+        (
+            "gui/examples/WGSExtract/scripts/viewer_region.py",
+            {
+                "tests/test_gui_viewer_reference.py",
+                "tests/test_ref_bootstrap_config.py",
+            },
+        ),
+    ],
+)
+def test_2292_gui_python_selects_root_readers_of_its_area(
+    path: str, readers: set[str]
+) -> None:
+    selected = select_tests([path])
+    assert selected != "all"
+    assert readers <= set(selected)
+    assert routes([path])["cli"] == bool(selected)
+
+
+def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
+    tmp_path: Path,
+) -> None:
+    root = repository(
+        tmp_path,
+        {
+            "gui/tools/tasks.py": "from precheck import check",
+            "gui/tools/precheck.py": "def check(): pass",
+            "gui/other/tool.py": "",
+            "tests/test_tasks.py": 'TASKS = "gui/tools/tasks.py"',
+            "tests/test_other.py": 'TOOL = "gui/other/tool.py"',
+        },
+    )
+    assert select_tests(["gui/tools/precheck.py"], repository=root) == [
+        "tests/test_tasks.py"
+    ]
+    assert select_tests(["gui/tools/new.py"], repository=root) == [
+        "tests/test_tasks.py"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "readers"),
+    [
+        (".pre-commit-config.yaml", []),
+        (".git-blame-ignore-revs", []),
+        (
+            "justfile",
+            [
+                "tests/test_bump_version.py",
+                "tests/test_command_renames.py",
+                "tests/test_regen.py",
+            ],
+        ),
+    ],
+)
+def test_2292_root_tool_config_selects_only_its_readers(
+    path: str, readers: list[str]
+) -> None:
+    assert select_tests([path]) == readers
+    assert routes([path])["cli"] == bool(readers)
+
+
+@pytest.mark.parametrize(
+    ("path", "consumers", "unrelated"),
+    [
+        (
+            "tests/disk_volumes.py",
+            {"tests/test_temp_directory.py", "tests/test_realign.py"},
+            "tests/test_table_writer.py",
+        ),
+        (
+            "tests/http_server.py",
+            {"tests/test_segmented_download.py", "tests/test_cancellable_http.py"},
+            "tests/test_table_writer.py",
+        ),
+        (
+            "tests/e2e_base.py",
+            {"tests/test_e2e_helpers.py", "tests/test_e2e_fast_chrM.py"},
+            "tests/test_table_writer.py",
+        ),
+        (
+            "tests/ci_routing_helpers.py",
+            {"tests/test_ci_selection.py", "tests/test_ci_changes.py"},
+            "tests/test_table_writer.py",
+        ),
+        # Some tests import it by bare name through pytest's tests/ pythonpath.
+        ("tests/smoke_utils.py", {"tests/test_gtex.py"}, "tests/test_ci_capacity.py"),
+    ],
+)
+def test_2292_shared_test_modules_select_their_importers(
+    path: str, consumers: set[str], unrelated: str
+) -> None:
+    selected = select_tests([path])
+    assert selected != "all"
+    assert consumers <= set(selected)
+    assert unrelated not in selected
+
+
+def test_2292_bare_helper_import_selects_its_importer(tmp_path: Path) -> None:
+    root = repository(
+        tmp_path,
+        {
+            "tests/shared.py": "VALUE = 1",
+            "tests/test_bare.py": "from shared import VALUE",
+            "tests/test_qualified.py": "from tests.shared import VALUE",
+            "tests/test_unrelated.py": "import json",
+        },
+    )
+    assert select_tests(["tests/shared.py"], repository=root) == [
+        "tests/test_bare.py",
+        "tests/test_qualified.py",
+    ]
+    assert select_tests(["tests/removed.py"], repository=root) == "all"
