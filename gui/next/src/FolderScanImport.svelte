@@ -14,6 +14,7 @@
   import type { Library, Person } from "./library.ts";
   import { bytes } from "./jobs/format.ts";
   import { message } from "./locale.ts";
+  import { routeHref } from "./router.ts";
   import { personHref } from "./routes/library/model.ts";
   import { pickFolder } from "./settings/api.ts";
   import { text } from "./strings.ts";
@@ -211,9 +212,9 @@
     <div class="scan-done" role="status">
       <strong>{message("next.scan.imported", { count: String(total) })}</strong>
       <div class="scan-done-links">
-        <a class="ui-button" data-kind="primary" data-size="small" href="#library">{text.allPeople}</a>
+        <a class="ui-button" data-kind="primary" data-size="small" href={routeHref("")}>{text.allPeople}</a>
         {#if people.length === 1}
-          <a class="ui-button" data-size="small" href={personHref(people[0].id)}>{people[0].name}</a>
+          <a class="ui-button" data-size="small" href={personHref(people[0])}>{people[0].name}</a>
         {/if}
       </div>
     </div>

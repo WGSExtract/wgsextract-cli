@@ -4,6 +4,7 @@
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile } from "./library.ts";
   import { message } from "./locale.ts";
+  import { jobHref } from "./jobs/format.ts";
   import { indexRepair } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
 
@@ -83,7 +84,7 @@
         : copy
           ? message("next.library.repair.copyQueued")
           : text.indexSubmitted}
-    <a href={`#jobs/${encodeURIComponent(job)}`}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
+    <a href={jobHref(job)}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
   </p>
 {:else if file.readiness?.index === "missing" || copy}
   {#if repair.kind === "eligible"}

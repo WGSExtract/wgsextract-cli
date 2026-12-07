@@ -189,7 +189,9 @@
       <p>
         {message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}
       </p>
-      <p><a href="#learn/files/kits">{message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}</a></p>
+      <p>
+        <a href="/next/learn/files/kits">{message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}</a>
+      </p>
     </details>
   {/if}
 </section>

@@ -275,7 +275,7 @@
             <span>{message("next.files.hideGenerated", { count: String(generatedCount) })}</span>
           </label>
         {/if}
-        {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person.id)}>
+        {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person)}>
             <Plus size={15} aria-hidden="true" />{text.addFor(person.name)}
           </a>{/if}
       </div>
@@ -297,7 +297,7 @@
       {:else}
         <div class="sheet sheet-pad person-empty">
           <p>{text.personNoFiles}</p>
-          {#if edit}<a class="ui-button" href={addHref(person.id)}>
+          {#if edit}<a class="ui-button" href={addHref(person)}>
               <Plus size={16} aria-hidden="true" />{text.add}
             </a>{/if}
         </div>
@@ -344,7 +344,7 @@
     <section class="person-section">
       <div class="person-section-head">
         <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-        <a class="ui-button" data-size="small" href="#tools">{text.allTools}</a>
+        <a class="ui-button" data-size="small" href="/next/tools">{text.allTools}</a>
       </div>
     </section>
   {/if}

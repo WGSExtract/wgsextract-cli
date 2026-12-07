@@ -292,6 +292,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 remote: !isLocalDesktopRequest(request),
                 ui,
                 colorTheme: state.colorTheme,
+                useNamesInLinks: state.useNamesInLinks,
                 dismissedJobIDs: state.dismissedJobIDs,
                 network,
             };

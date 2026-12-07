@@ -1,3 +1,4 @@
+import { jobLinkSlug } from "../router.ts";
 import { message } from "../locale.ts";
 // Navigation only. Operation availability, fields and defaults come from the server.
 import { fileTools } from "./file-catalog.ts";
@@ -679,7 +680,7 @@ export function recipeReceiptHref(op: string, receipt: string, slug?: string) {
     slug === "scores" && op === "vcf/chain-annotate"
       ? catalog.find((item) => item.slug === slug)
       : catalog.find(({ ops }) => ops.includes(op));
-  if (tool) return `#tools/${tool.slug}?${new URLSearchParams({ op, receipt })}`;
+  if (tool) return `/next/tools/${tool.slug}?${new URLSearchParams({ op, receipt: jobLinkSlug(receipt) })}`;
 }
 
 export const operationLabels: Record<string, string> = {

@@ -2100,6 +2100,7 @@
 "next.jobs.rerunWaiting" = "Warten auf eine neue jobliste, bevor sie den erneuten versuch aktivieren."  # i18n-source-hash:badf944b
 "next.jobs.resolved" = "Erledigt"  # i18n-source-hash:d999aeb0
 "next.jobs.result" = "Ergebnis"  # i18n-source-hash:5faa59d4
+"next.jobs.resultAmbiguous" = "Dieser Link passt zu mehr als einem Job. Öffnen Sie den Job unter Aufträge."  # i18n-source-hash:af1aa71e
 "next.jobs.resultError" = "Konnte diesen Job nicht laden."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Dieser Job wurde nicht gefunden."  # i18n-source-hash:216d52ba
 "next.jobs.resume" = "Fortsetzen offline"  # i18n-source-hash:478f006d
@@ -3696,6 +3697,8 @@
 "next.settings.toolsUnchecked" = "Werkzeuge wurden noch nicht überprüft."  # i18n-source-hash:4b5ddf46
 "next.settings.updateDestination" = "Kontaktieren Sie GitHub Releases, um nach einer neuen App-Version zu suchen."  # i18n-source-hash:523ba19c
 "next.settings.updateInSetup" = "In Einrichtung aktualisieren"  # i18n-source-hash:16821735
+"next.settings.useNamesInLinks" = "Namen in Links verwenden"  # i18n-source-hash:9cda37e0
+"next.settings.useNamesInLinksHelp" = "Namen von Personen und Dateien ab jetzt in lokalen Seitenadressen anzeigen. Beim Teilen von Bildschirmen oder Links deaktivieren, damit neue Seitenadressen und Titel nur kurze IDs verwenden."  # i18n-source-hash:38bea5f9
 "next.settings.workspace" = "Benutzerarbeitsbereich"  # i18n-source-hash:ebc347b6
 "next.settings.workspaceHelp" = "Einstellungen, Meine Genome, Referenzbibliotheken und temporäre Arbeit. Das Verschieben des Arbeitsbereichs bewegt die Ordner darin."  # i18n-source-hash:22f8fb22
 "next.shell.aboutAppVersion" = "App-Version"  # i18n-source-hash:0e25be38
@@ -3844,6 +3847,7 @@
 "next.shell.librarySource" = "Bibliotheksquelle"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marker: %{marker}"  # i18n-ignore
 "next.shell.lineageQuality" = "Gemeldete Qualität: %{quality}"  # i18n-source-hash:319a7ccf
+"next.shell.linkAmbiguous" = "Dieser Link passt zu mehr als einem Eintrag in der Bibliothek. Öffnen Sie ihn erneut aus der Bibliothek."  # i18n-source-hash:59f02d9b
 "next.shell.loading" = "Bibliothek laden..."  # i18n-source-hash:78df555a
 "next.shell.local" = "Dieser Computer"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Hergestellt aus diesen Dateien"  # i18n-source-hash:16c51db8

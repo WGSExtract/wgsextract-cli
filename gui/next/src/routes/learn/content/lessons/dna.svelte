@@ -6,13 +6,13 @@
 <section class="v2-section" id="dna" tabindex="-1">
   <SectionHeading anchor="dna" title={message("next.ui.routes.dna.four-letters-arranged-in-pairs")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/dna">{message("next.ui.routes.dna.dna")}</a>
+    <a class="v2-term" href="/next/learn/glossary/dna">{message("next.ui.routes.dna.dna")}</a>
     {message("next.ui.routes.dna.deoxyribonucleic-acid-stores-inherited-instructions-using")}
-    <a class="v2-term" href="#learn/glossary/strand">{message("next.ui.routes.dna.strand")}</a>.
+    <a class="v2-term" href="/next/learn/glossary/strand">{message("next.ui.routes.dna.strand")}</a>.
   </p>
   <p>
     {message("next.ui.routes.dna.each-rung-is-one")}
-    <a class="v2-term" href="#learn/glossary/bp">{message("next.ui.routes.dna.base-pair-bp")}</a>{message(
+    <a class="v2-term" href="/next/learn/glossary/bp">{message("next.ui.routes.dna.base-pair-bp")}</a>{message(
       "next.ui.routes.dna.when-a-lab-reports-a-bp"
     )}
   </p>
@@ -21,21 +21,21 @@
   <SectionHeading anchor="chromosomes" title={message("next.ui.routes.dna.chromosomes-and-mitochondrial-dna")} />
   <p>
     {message("next.ui.routes.dna.nuclear-dna-is-packaged-into")}
-    <a class="v2-term" href="#learn/glossary/chromosome">{message("next.learn.glossary.chromosome.alias2")}</a>{message(
-      "next.ui.routes.dna.most-human-cells-carry-two-copies"
-    )}
+    <a class="v2-term" href="/next/learn/glossary/chromosome">
+      {message("next.learn.glossary.chromosome.alias2")}
+    </a>{message("next.ui.routes.dna.most-human-cells-carry-two-copies")}
   </p>
   <p>
     {message("next.ui.routes.dna.in-this-fictional-family-reginald-mcdonald")}<a
       class="v2-term"
-      href="#learn/glossary/mtdna"
+      href="/next/learn/glossary/mtdna"
     >
       {message("next.ui.routes.dna.mtdna")}
     </a>{message("next.ui.routes.dna.passed-from-helen-to-reginald-through")}
   </p>
   <p>
     {message("next.ui.routes.dna.one-set-of-nuclear-chromosomes-spans")}
-    <a class="v2-term" href="#learn/glossary/genome">
+    <a class="v2-term" href="/next/learn/glossary/genome">
       {message("next.ui.routes.dna.whole-genome")}
     </a>
     {message("next.ui.routes.dna.test-reads-across-nearly-all-of")}
@@ -176,7 +176,7 @@
   <p>
     <strong>{message("next.ui.routes.dna.try-it")}</strong>
     {message("next.ui.routes.dna.open")}
-    <a class="v2-link" href="#tools/coverage">{message("next.ui.routes.dna.detailed-coverage")}</a>
+    <a class="v2-link" href="/next/tools/coverage">{message("next.ui.routes.dna.detailed-coverage")}</a>
     {message("next.ui.routes.dna.and-choose-an-aligned-file-to")}
   </p>
 </section>
@@ -184,7 +184,7 @@
   <SectionHeading anchor="genes" title={message("next.ui.routes.dna.genes-and-non-coding-dna")} />
   <p>
     {message("next.ui.routes.dna.a")}
-    <a class="v2-term" href="#learn/glossary/gene">{message("next.ui.routes.dna.gene")}</a>
+    <a class="v2-term" href="/next/learn/glossary/gene">{message("next.ui.routes.dna.gene")}</a>
     {message("next.ui.routes.dna.is-a-stretch-of-dna-copied")}
   </p>
   <p>
@@ -195,16 +195,16 @@
   <SectionHeading anchor="variation" title={message("next.ui.routes.dna.variants-and-alleles")} />
   <p>
     {message("next.ui.routes.dna.unrelated-people-match-at-about-of")}
-    <a class="v2-term" href="#learn/glossary/reference">{message("next.ui.routes.dna.reference-genome")}</a>{message(
-      "next.ui.routes.dna.a-shared-coordinate-map-built-from"
-    )}
+    <a class="v2-term" href="/next/learn/glossary/reference">
+      {message("next.ui.routes.dna.reference-genome")}
+    </a>{message("next.ui.routes.dna.a-shared-coordinate-map-built-from")}
   </p>
   <p>
     {message("next.ui.routes.dna.if-you-carry-a-g-where")}
-    <a class="v2-term" href="#learn/glossary/variant">
+    <a class="v2-term" href="/next/learn/glossary/variant">
       {message("next.ui.routes.dna.variant")}
     </a>{message("next.ui.routes.dna.the-alternative-versions-found-at-one")}
-    <a class="v2-term" href="#learn/glossary/build">{message("next.ui.routes.dna.build")}</a>{message(
+    <a class="v2-term" href="/next/learn/glossary/build">{message("next.ui.routes.dna.build")}</a>{message(
       "next.ui.routes.dna.chromosome-position-and-letter-change"
     )}
   </p>
@@ -212,21 +212,21 @@
 <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
   <SectionHeading anchor="try-it" title={message("next.ui.routes.dna.try-it-2")} />
   <p>
-    <a class="v2-link" href="#add">{message("next.ui.routes.dna.add-files")}</a>
+    <a class="v2-link" href="/next/add">{message("next.ui.routes.dna.add-files")}</a>
     {message("next.ui.routes.dna.to-your-library-then-open")}
-    <a class="v2-link" href="#tools/file-info">{message("next.ui.routes.dna.file-info-reference")}</a>
+    <a class="v2-link" href="/next/tools/file-info">{message("next.ui.routes.dna.file-info-reference")}</a>
     {message("next.ui.routes.dna.to-check-an-aligned-file-s")}
   </p>
   <h2>{message("next.ui.routes.dna.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="#learn/glossary/dna">{message("next.ui.routes.dna.dna")}</a><a
+    <a class="v2-link" href="/next/learn/glossary/dna">{message("next.ui.routes.dna.dna")}</a><a
       class="v2-link"
-      href="#learn/glossary/chromosome"
+      href="/next/learn/glossary/chromosome"
     >
       {message("next.ui.routes.dna.chromosome")}
-    </a><a class="v2-link" href="#learn/glossary/gene">{message("next.ui.routes.dna.gene-2")}</a><a
+    </a><a class="v2-link" href="/next/learn/glossary/gene">{message("next.ui.routes.dna.gene-2")}</a><a
       class="v2-link"
-      href="#learn/glossary/variant"
+      href="/next/learn/glossary/variant"
     >
       {message("next.ui.routes.dna.variant-2")}
     </a>

@@ -87,7 +87,7 @@
           !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))
       )
   );
-  const returnTo = $derived(initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library");
+  const returnTo = $derived(initialPerson ? personHref(initialPerson) : "/next/");
   const known = $derived(
     new Map(inventory.flatMap((file) => (file.selection?.file_version ? [[file.selection.file_version, file]] : [])))
   );

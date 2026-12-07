@@ -1,5 +1,6 @@
 <script lang="ts">
   import { message } from "../locale.ts";
+  import { jobHref } from "../jobs/format.ts";
   import { onMount } from "svelte";
   import { ArrowRight } from "@lucide/svelte";
   import ArtifactReader from "./ArtifactReader.svelte";
@@ -90,7 +91,7 @@
     </p>
     {#if job.status === "failed" || job.status === "interrupted"}<JobFailure {job} inline />{/if}
   {/if}
-  <a class="ui-button" data-kind="primary" href={`#jobs/${encodeURIComponent(id)}`}>
+  <a class="ui-button" data-kind="primary" href={jobHref(id)}>
     {dryRun ? message("next.ui.tools.jobReceipt.view-dry-run") : message("next.ui.tools.jobReceipt.view-job")}
     <ArrowRight size={16} aria-hidden="true" />
   </a>

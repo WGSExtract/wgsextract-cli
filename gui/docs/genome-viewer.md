@@ -227,7 +227,7 @@ the viewer closes the selections. Files are not remembered between visits.
 ## View files on a remote server
 
 This optional connection is available on the local desktop **Genome viewer**
-page in both New UI (`#viewer`) and Classic, and is also linked from
+page in both New UI (`/next/viewer`) and Classic, and is also linked from
 **Settings → Network** in New UI. It is hidden when viewing the app remotely,
 and contextual launches from a person’s page or saved job result still use only
 local files and never offer remote viewing.

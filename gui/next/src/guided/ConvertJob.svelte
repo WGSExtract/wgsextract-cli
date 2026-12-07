@@ -98,7 +98,7 @@
 {:else}
   <p>{message("next.ui.guided.convertJob.full-job-details-aren-t-available")}</p>
 {/if}
-<a class="back" href="#convert">{text.convert}</a>
+<a class="back" href="/next/convert">{text.convert}</a>
 
 <style>
   pre {
