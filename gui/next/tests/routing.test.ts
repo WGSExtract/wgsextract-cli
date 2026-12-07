@@ -19,6 +19,7 @@ import {
   resolveBySlug,
   resolveJob,
   resolveJobId,
+  resolveJobRoute,
   shortJobId,
   slugifyName,
 } from "../src/slugs.ts";
@@ -201,12 +202,103 @@ test("#2190: shortJobId extends colliding UUIDs and resolveJob rejects ambiguous
   assert.deepEqual(resolveJob(uuid1, [{ id: uuid1 }, { id: uuid2 }]), { status: "matched", id: uuid1 });
   assert.deepEqual(resolveJob(uuid2, [{ id: uuid1 }, { id: uuid2 }]), { status: "matched", id: uuid2 });
 
-  // UUIDs diverging at char 9 extend to 9-char unique hex prefixes.
+  // UUIDs diverging at char 9 extend to 9-char unique hex prefixes; while uuid2 stays cached, "550e8400e" is still ambiguous.
   assert.equal(shortJobId(uuid1, [uuid1, uuid3]), "550e8400e");
   assert.equal(shortJobId(uuid3, [uuid1, uuid3]), "550e8400a");
   assert.equal(isShortJobSlug("550e8400e"), true);
+  assert.deepEqual(resolveJob("550e8400e", [{ id: uuid1 }, { id: uuid3 }]), { status: "ambiguous" });
+  assert.deepEqual(resolveJob("550e8400a", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid3 });
+  clearJobIdCache();
   assert.deepEqual(resolveJob("550e8400e", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid1 });
   assert.deepEqual(resolveJob("550e8400a", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid3 });
+});
+
+test("#2279: resolveJob checks the union of listed and cached job IDs", (t) => {
+  t.after(() => {
+    clearJobIdCache();
+    syncRouteJobs([]);
+  });
+  clearJobIdCache();
+  const cachedId = "12345678-abcd-41d4-a716-446655440000";
+  const listedId = "12345678-dead-41d4-a716-446655440000";
+  const otherId = "99999999-aaaa-41d4-a716-446655440000";
+  const fullHexId = "12345678abcd41d4a716446655440001";
+
+  // 1. Unique match from listed snapshot alone.
+  assert.deepEqual(resolveJob("12345678", [{ id: listedId }]), { status: "matched", id: listedId });
+
+  // 2. Cached-only match (snapshot is empty or only contains unrelated jobs).
+  rememberShortJobId(cachedId);
+  assert.deepEqual(resolveJob("12345678", []), { status: "matched", id: cachedId });
+  assert.deepEqual(resolveJob("12345678", [{ id: otherId }]), { status: "matched", id: cachedId });
+  assert.equal(resolveJobId("12345678", [{ id: otherId }]), cachedId);
+
+  // Same full ID in both listed and cache is deduplicated and still a unique match.
+  assert.deepEqual(resolveJob("12345678", [{ id: cachedId }]), { status: "matched", id: cachedId });
+
+  // 3. Listed-vs-cached collision MUST fail as ambiguous instead of opening the listed job.
+  assert.deepEqual(resolveJob("12345678", [{ id: listedId }]), { status: "ambiguous" });
+  assert.equal(resolveJobId("12345678", [{ id: listedId }]), undefined);
+  assert.deepEqual(resolveJobRoute("12345678", [{ id: listedId }], true), { status: "ambiguous" });
+
+  // Extended prefix disambiguates across the listed-vs-cached union.
+  assert.deepEqual(resolveJob("12345678a", [{ id: listedId }]), { status: "matched", id: cachedId });
+  assert.deepEqual(resolveJob("12345678d", [{ id: listedId }]), { status: "matched", id: listedId });
+
+  // 4. Full IDs (UUID or 32-char hex) still resolve uniquely even alongside colliding peers.
+  assert.deepEqual(resolveJob(cachedId, [{ id: listedId }]), { status: "matched", id: cachedId });
+  assert.deepEqual(resolveJob(listedId, [{ id: listedId }]), { status: "matched", id: listedId });
+  assert.deepEqual(resolveJob(fullHexId, [{ id: listedId }, { id: fullHexId }]), {
+    status: "matched",
+    id: fullHexId,
+  });
+  assert.deepEqual(resolveJobRoute(cachedId, [{ id: listedId }], false), { status: "matched", id: cachedId });
+
+  // Before the initial Jobs snapshot arrives, a short prefix waits instead of prematurely opening a cached ID.
+  assert.deepEqual(resolveJobRoute("12345678", [], false), { status: "resolving" });
+  const pendingAppRoute = resolveAppRoute({
+    route: "jobs/12345678",
+    parsed: parseRoute("jobs/12345678"),
+    people: [],
+    unassigned: [],
+    jobs: [],
+    jobsUpdated: undefined,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(pendingAppRoute.jobResolving, true);
+  assert.equal(pendingAppRoute.jobId, undefined);
+  assert.equal(pendingAppRoute.jobAmbiguous, false);
+
+  // Once the snapshot arrives with a colliding listed ID, Jobs route fails as ambiguous.
+  const collidingAppRoute = resolveAppRoute({
+    route: "jobs/12345678",
+    parsed: parseRoute("jobs/12345678"),
+    people: [],
+    unassigned: [],
+    jobs: [{ id: listedId } as never],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(collidingAppRoute.jobAmbiguous, true);
+  assert.equal(collidingAppRoute.jobId, undefined);
+  assert.equal(collidingAppRoute.jobResolving, false);
+
+  // Once the snapshot arrives without a colliding listed ID, cached-only short ID resolves cleanly.
+  const cachedOnlyAppRoute = resolveAppRoute({
+    route: "jobs/12345678",
+    parsed: parseRoute("jobs/12345678"),
+    people: [],
+    unassigned: [],
+    jobs: [{ id: otherId } as never],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(cachedOnlyAppRoute.jobAmbiguous, false);
+  assert.equal(cachedOnlyAppRoute.jobResolving, false);
+  assert.equal(cachedOnlyAppRoute.jobId, cachedId);
 });
 
 test("#2190: privacy-off canonicalization strips names from tools, add-person, file assignment, ?source= and ?from=", (t) => {

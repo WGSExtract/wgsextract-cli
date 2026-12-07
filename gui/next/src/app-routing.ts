@@ -7,7 +7,7 @@ import { learnHref, learnLocation } from "./routes/learn/routes.ts";
 import { assignmentFiles, personHref } from "./routes/library/model.ts";
 import { canonicalizeRoute, routeHref, useNamesInLinks, type ParsedRoute } from "./router.ts";
 import { saveDesktopState, type Theme } from "./settings/api.ts";
-import { isShortJobSlug, resolveBySlug, resolveJob } from "./slugs.ts";
+import { resolveBySlug, resolveJobRoute } from "./slugs.ts";
 import { text } from "./strings.ts";
 
 export interface ResolvedAppRoute {
@@ -113,17 +113,10 @@ export function resolveAppRoute(input: {
   const addAmbiguous = addPersonLookup.status === "ambiguous" || assignFileLookup.status === "ambiguous";
 
   const jobSlug = parsed.jobSlug;
-  const jobLookup = jobSlug ? resolveJob(jobSlug, jobs) : undefined;
-  const jobAmbiguous = jobLookup?.status === "ambiguous";
-  const jobId =
-    jobSlug && !jobAmbiguous
-      ? jobLookup?.status === "matched"
-        ? jobLookup.id
-        : jobsUpdated !== undefined || !isShortJobSlug(jobSlug)
-          ? jobSlug
-          : undefined
-      : undefined;
-  const jobResolving = Boolean(jobSlug) && !jobAmbiguous && jobId === undefined;
+  const jobLookup = resolveJobRoute(jobSlug, jobs, jobsUpdated !== undefined);
+  const jobAmbiguous = jobLookup.status === "ambiguous";
+  const jobId = jobLookup.status === "matched" ? jobLookup.id : undefined;
+  const jobResolving = jobLookup.status === "resolving";
 
   const learn = learnLocation(route);
   const refSection = referenceSection(route);

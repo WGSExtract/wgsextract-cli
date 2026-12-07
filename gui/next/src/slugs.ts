@@ -264,24 +264,40 @@ export function rememberShortJobId(id: string, knownIds?: Iterable<string>): str
 
 export type JobResolution = { status: "matched"; id: string } | { status: "ambiguous" } | { status: "unresolved" };
 
-/** Resolves a job slug from known jobs or the current tab's cache, rejecting ambiguous prefixes. */
+/** Resolves a job slug against the union of listed jobs and the current tab's cache, rejecting ambiguous prefixes. */
 export function resolveJob(segment: string, jobs: Iterable<{ id: string }>): JobResolution {
-  const list = [...jobs];
-  const exact = list.find((job) => job.id === segment);
-  if (exact) return { status: "matched", id: exact.id };
+  const unionIds = new Set<string>();
+  for (const job of jobs) unionIds.add(job.id);
+  for (const id of loadCachedJobIds()) unionIds.add(id);
+
+  if (unionIds.has(segment)) return { status: "matched", id: segment };
   if (HEX_PREFIX.test(segment)) {
     const key = segment.toLowerCase();
-    const matches = list.filter((job) => compactJobHex(job.id)?.startsWith(key));
-    if (matches.length === 1) return { status: "matched", id: matches[0].id };
+    const matches: string[] = [];
+    for (const id of unionIds) {
+      if (compactJobHex(id)?.startsWith(key)) matches.push(id);
+    }
+    if (matches.length === 1) return { status: "matched", id: matches[0] };
     if (matches.length > 1) return { status: "ambiguous" };
-    const cached = loadCachedJobIds();
-    if (cached.includes(segment)) return { status: "matched", id: segment };
-    const cachedMatches = cached.filter((id) => compactJobHex(id)?.startsWith(key));
-    if (cachedMatches.length === 1) return { status: "matched", id: cachedMatches[0] };
-    if (cachedMatches.length > 1) return { status: "ambiguous" };
     return { status: "unresolved" };
   }
   return { status: "matched", id: segment };
+}
+
+export type JobRouteResolution =
+  { status: "empty" } | { status: "resolving" } | { status: "ambiguous" } | { status: "matched"; id: string };
+
+/** Resolves a route job slug against listed and cached IDs, waiting for the first jobs snapshot before accepting a short prefix. */
+export function resolveJobRoute(
+  segment: string | null | undefined,
+  jobs: Iterable<{ id: string }>,
+  jobsReady: boolean
+): JobRouteResolution {
+  if (!segment) return { status: "empty" };
+  const lookup = resolveJob(segment, jobs);
+  if (lookup.status === "ambiguous") return { status: "ambiguous" };
+  if (isShortJobSlug(segment) && !jobsReady) return { status: "resolving" };
+  return { status: "matched", id: lookup.status === "matched" ? lookup.id : segment };
 }
 
 /** Resolves a job slug to its unique ID, or undefined when unresolved or ambiguous. */
