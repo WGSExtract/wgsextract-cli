@@ -102,14 +102,16 @@ class AncestryRelateParams(Params):
 class AncestryAdmixtureParams(DownloadParams):
     """Admixture-style proportions of 7 continental and 12 sub-continental
     HGDP+1KG reference components (not an ethnicity), with 95% intervals,
-    from a BAM/CRAM, VCF or microarray file. Writes ``<stem>.ancestry.tsv``
-    and the ``ancestry`` fact; see docs/ancestry.md."""
+    from a BAM/CRAM, VCF, diploid FASTA or microarray file. Writes
+    ``<stem>.ancestry.tsv`` and the ``ancestry`` fact, and with ``--paint``
+    ``<stem>.ancestry.painting.tsv``; see docs/ancestry.md."""
 
     COMMAND = "ancestry admixture"
 
     input: Path = input_param(
-        "Indexed BAM or CRAM, VCF, or microarray raw-data file.",
-        "--input (a BAM, CRAM, VCF or microarray file) is required.",
+        "Indexed BAM or CRAM, VCF, diploid FASTA (.dfna.gz) or microarray "
+        "raw-data file.",
+        "--input (a BAM, CRAM, VCF, diploid FASTA or microarray file) is required.",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
@@ -129,6 +131,13 @@ class AncestryAdmixtureParams(DownloadParams):
         100,
         help="Bootstrap replicates for the 95%% intervals; 0 skips them",
         metavar="N",
+    )
+    paint: str | None = param(
+        None,
+        help="Also paint each chromosome with local ancestry, continental (K=7) "
+        "or by region. A BAM/CRAM or gVCF is read through its diploid FASTA, "
+        "made first when missing",
+        choices=("continental", "regions"),
     )
 
     def __post_init__(self) -> None:

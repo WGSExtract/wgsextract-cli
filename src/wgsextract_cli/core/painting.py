@@ -1,0 +1,276 @@
+"""Chromosome painting (local ancestry) of one sample, without phasing.
+
+A hidden Markov model walks along each autosome. Its hidden state is the
+ordered pair of reference components that the sample's two chromosome copies
+come from at that point; the order is only bookkeeping, because the input is
+unphased. At each site, given components a and b with counted-allele
+frequencies p_a and p_b, the genotype probabilities are
+(1-p_a)(1-p_b), p_a(1-p_b) + (1-p_a)p_b and p_a p_b, and the sample's genotype
+likelihoods (read counts or smoothed hard calls, as in core/ancestry.py) are
+marginalised over them. This is the unphased model of LAMP-style and
+Ancestry_HMM-style painters; it needs no phasing tool and no haplotype panel,
+only the reference's per-component allele frequencies.
+
+Each chromosome copy switches ancestry independently, as in a single pulse of
+admixture T generations ago: between neighbouring sites d Morgans apart the
+copy switches with probability 1 - exp(-T d), and the new component is drawn
+from the sample's global proportions. Distances come from a uniform
+recombination rate, not a genetic map. T is chosen from a small grid by the
+likelihood. Only components with a global share of at least ``min_share``
+are states, so a component the whole genome rules out can't appear locally.
+
+The reference sites are LD-pruned, so their genotypes are close to
+independent given ancestry, as the model assumes. Posterior probabilities
+come from the forward-backward algorithm; segments are runs of sites with
+the same most probable (unordered) pair of components.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+# Frequencies are kept further from 0 and 1 than in the global fit: one
+# unexpected allele should not be able to force a state change.
+_P_FLOOR = 1e-3
+# Sex-averaged autosomal mean, about 3,500 cM over 2,880 Mb.
+CM_PER_MB = 1.2
+GENERATIONS = (2.0, 4.0, 8.0, 16.0, 32.0, 64.0)
+MIN_SHARE = 0.01
+
+
+@dataclass(frozen=True)
+class Segment:
+    chrom: int
+    start: int  # position of the first site, 1-based
+    end: int  # position of the last site
+    sites: int
+    first: int  # component of the first copy (an index into the components)
+    second: int  # component of the second copy
+    posterior: float  # mean posterior of the unordered pair over the sites
+
+
+@dataclass(frozen=True)
+class Painting:
+    components: np.ndarray  # indices of the components used as states
+    segments: list[Segment]
+    shares: np.ndarray  # (K,) painted share of each component, by length
+    generations: float
+    log_likelihood: float
+    sites: int
+    mean_posterior: float  # over sites, of the most probable pair
+    confident_fraction: float  # share of painted length at posterior >= 0.9
+
+
+def _emissions(p: np.ndarray, likelihoods: np.ndarray) -> np.ndarray:
+    """(m, S, S) probability of each site's data given the ordered pair."""
+    a = p[:, :, None]
+    b = p[:, None, :]
+    het = a * (1 - b) + (1 - a) * b
+    emissions: np.ndarray = (
+        likelihoods[:, 0, None, None] * (1 - a) * (1 - b)
+        + likelihoods[:, 1, None, None] * het
+        + likelihoods[:, 2, None, None] * a * b
+    )
+    return emissions
+
+
+def _switch(pos: np.ndarray, generations: float, cm_per_mb: float) -> np.ndarray:
+    """Probability that one copy switches ancestry between each site and the
+    one before it (the first site's entry is unused)."""
+    morgans = np.diff(pos, prepend=pos[0]).astype(np.float64) * cm_per_mb * 1e-8
+    switch: np.ndarray = -np.expm1(-generations * morgans)
+    return switch
+
+
+def _forward(
+    emissions: np.ndarray, switch: np.ndarray, q: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Scaled forward probabilities (m, S, S) and the scale factors (m,)."""
+    m, s, _ = emissions.shape
+    alpha = np.empty_like(emissions)
+    scale = np.empty(m)
+    prior = np.outer(q, q)
+    state = prior * emissions[0]
+    for i in range(m):
+        if i:
+            r = switch[i]
+            keep = 1.0 - r
+            state = (
+                keep * keep * state
+                + keep * r * np.outer(state.sum(axis=1), q)
+                + r * keep * np.outer(q, state.sum(axis=0))
+                + r * r * prior * state.sum()
+            ) * emissions[i]
+        total = state.sum()
+        scale[i] = total
+        state = state / total
+        alpha[i] = state
+    return alpha, scale
+
+
+def _posterior(
+    emissions: np.ndarray, switch: np.ndarray, q: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """(m, S, S) posterior of the ordered pairs, and the log-likelihood."""
+    alpha, scale = _forward(emissions, switch, q)
+    m = len(scale)
+    posterior = np.empty_like(alpha)
+    posterior[-1] = alpha[-1]
+    beta = np.ones_like(alpha[0])
+    for i in range(m - 1, 0, -1):
+        weighted = emissions[i] * beta
+        r = switch[i]
+        keep = 1.0 - r
+        beta = (
+            keep * keep * weighted
+            + keep * r * (weighted @ q)[:, None]
+            + r * keep * (q @ weighted)[None, :]
+            + r * r * float(q @ weighted @ q)
+        ) / scale[i]
+        joint = alpha[i - 1] * beta
+        posterior[i - 1] = joint / joint.sum()
+    return posterior, float(np.log(scale).sum())
+
+
+def _log_likelihood(emissions: np.ndarray, switch: np.ndarray, q: np.ndarray) -> float:
+    return float(np.log(_forward(emissions, switch, q)[1]).sum())
+
+
+def _unordered(posterior: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each site's most probable unordered pair (a <= b) and its posterior."""
+    m, s, _ = posterior.shape
+    upper = np.triu_indices(s)
+    pairs = (posterior + posterior.transpose(0, 2, 1))[:, upper[0], upper[1]]
+    diagonal = upper[0] == upper[1]
+    pairs[:, diagonal] /= 2
+    best = pairs.argmax(axis=1)
+    return upper[0][best], upper[1][best], pairs[np.arange(m), best]
+
+
+def _segments(
+    chrom: int,
+    pos: np.ndarray,
+    first: np.ndarray,
+    second: np.ndarray,
+    support: np.ndarray,
+    previous: tuple[int, int] | None = None,
+) -> list[Segment]:
+    """Runs of sites with the same pair. Each pair is ordered to continue the
+    copies of the run before it, so a karyogram's two tracks change only
+    where the ancestry does (the order still says nothing about which parent
+    a copy came from)."""
+    out: list[Segment] = []
+    breaks = np.flatnonzero((np.diff(first) != 0) | (np.diff(second) != 0)) + 1
+    starts = np.concatenate(([0], breaks))
+    ends = np.concatenate((breaks, [len(pos)]))
+    for lo, hi in zip(starts, ends, strict=True):
+        a, b = int(first[lo]), int(second[lo])
+        if previous is not None:
+            kept = (a == previous[0]) + (b == previous[1])
+            swapped = (b == previous[0]) + (a == previous[1])
+            if swapped > kept:
+                a, b = b, a
+        out.append(
+            Segment(
+                chrom,
+                int(pos[lo]),
+                int(pos[hi - 1]),
+                int(hi - lo),
+                a,
+                b,
+                float(support[lo:hi].mean()),
+            )
+        )
+        previous = (a, b)
+    return out
+
+
+def paint(
+    p: np.ndarray,
+    likelihoods: np.ndarray,
+    chrom: np.ndarray,
+    pos: np.ndarray,
+    proportions: np.ndarray,
+    *,
+    generations: float | None = None,
+    cm_per_mb: float = CM_PER_MB,
+    min_share: float = MIN_SHARE,
+) -> Painting:
+    """Paint the sites whose component frequencies are the rows of ``p``
+    (n, K) with the sample's ``likelihoods`` (n, 3), at autosome ``chrom``
+    and 1-based ``pos``, sorted in genome order. ``proportions`` are the
+    sample's global shares of the K components (core/ancestry.project);
+    ``generations`` fixes T instead of choosing it from GENERATIONS."""
+    p = np.clip(np.asarray(p, dtype=np.float64), _P_FLOOR, 1 - _P_FLOOR)
+    likelihoods = np.asarray(likelihoods, dtype=np.float64)
+    chrom = np.asarray(chrom)
+    pos = np.asarray(pos, dtype=np.int64)
+    proportions = np.asarray(proportions, dtype=np.float64)
+    n, k = p.shape
+    if n == 0:
+        raise ValueError("no sites to paint")
+    if np.any(np.diff(chrom) < 0) or np.any((np.diff(chrom) == 0) & (np.diff(pos) < 0)):
+        raise ValueError("sites must be in genome order")
+    states = np.flatnonzero(proportions >= min_share)
+    if states.size == 0:
+        states = np.array([int(np.argmax(proportions))])
+    q = proportions[states] / proportions[states].sum()
+    chromosomes = [(int(c), np.flatnonzero(chrom == c)) for c in np.unique(chrom)]
+    emissions = {
+        c: _emissions(p[rows][:, states], likelihoods[rows]) for c, rows in chromosomes
+    }
+    if generations is None:
+        if states.size == 1:
+            generations = GENERATIONS[0]
+        else:
+            generations = max(
+                GENERATIONS,
+                key=lambda t: sum(
+                    _log_likelihood(emissions[c], _switch(pos[rows], t, cm_per_mb), q)
+                    for c, rows in chromosomes
+                ),
+            )
+    segments: list[Segment] = []
+    log_likelihood = 0.0
+    support_sum = 0.0
+    for c, rows in chromosomes:
+        posterior, ll = _posterior(
+            emissions[c], _switch(pos[rows], generations, cm_per_mb), q
+        )
+        log_likelihood += ll
+        first, second, support = _unordered(posterior)
+        support_sum += float(support.sum())
+        segments.extend(_segments(c, pos[rows], first, second, support))
+    shares = np.zeros(k)
+    painted = confident = 0.0
+    for seg in segments:
+        length = max(seg.end - seg.start, 1)
+        shares[states[seg.first]] += length
+        shares[states[seg.second]] += length
+        painted += length
+        confident += length if seg.posterior >= 0.9 else 0.0
+    shares /= 2 * painted
+    segments = [
+        Segment(
+            s.chrom,
+            s.start,
+            s.end,
+            s.sites,
+            int(states[s.first]),
+            int(states[s.second]),
+            s.posterior,
+        )
+        for s in segments
+    ]
+    return Painting(
+        components=states,
+        segments=segments,
+        shares=shares,
+        generations=float(generations),
+        log_likelihood=log_likelihood,
+        sites=n,
+        mean_posterior=support_sum / n,
+        confident_fraction=confident / painted,
+    )

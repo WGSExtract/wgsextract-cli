@@ -1,0 +1,161 @@
+"""`ancestry admixture`'s diploid FASTA (dFASTA, ``.dfna``) input, and the
+route painting takes from a BAM/CRAM or gVCF to one.
+
+A dFASTA (docs/diploid-consensus-fasta.md) keeps reference coordinates and
+writes one character per position: a concrete base for a homozygous call
+(the reference base where the gVCF called the position callable reference),
+an IUPAC two-base code for a heterozygous SNV, and ``N`` or a deletion code
+where there is no SNV call. So unlike a variants-only VCF it tells hom-ref
+from unread at every reference site.
+
+Painting reads its genotypes from the sample's dFASTA: a BAM/CRAM goes BAM ->
+gVCF -> dFASTA and a gVCF goes gVCF -> dFASTA, by ``raw to-fasta``, and a
+dFASTA already in the output folder or beside the input is reused, so the
+slow gVCF call happens once per sample.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+import numpy as np
+
+from wgsextract_cli.core import ancestry, ancestry_reference
+from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.raw.diploid_codes import decode_diploid_base
+from wgsextract_cli.core.reference_resolver import read_fai_lengths
+from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.utils import WGSExtractError, popen
+
+if TYPE_CHECKING:
+    from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+
+    from .admixture import Genotypes
+
+SUFFIXES: Final = (".dfna", ".dfna.gz", ".dfna.bgz")
+ROLE: Final = "diploid_consensus_fasta"
+# dFASTA characters that carry no SNV genotype: unread, or a deletion.
+_NO_CALL: Final = frozenset("N-BDHV")
+
+
+def is_dfasta(path: str | Path) -> bool:
+    return str(path).lower().endswith(SUFFIXES)
+
+
+def dfasta_genotypes(
+    path: str,
+    reference: ancestry_reference.AncestryReference,
+    work: Path,
+    *,
+    build: str | None = None,
+) -> Genotypes:
+    """The sample's genotypes at the reference sites, from its dFASTA (which
+    needs its ``.fai``, and ``.gzi`` when bgzipped, as ``raw to-fasta``
+    writes them)."""
+    from .admixture import Genotypes
+
+    lengths = read_fai_lengths(path)
+    if not lengths:
+        raise WGSExtractError(
+            f"{Path(path).name} has no .fai index beside it; index it with "
+            "'samtools faidx', or make it again with 'wgsextract raw to-fasta'."
+        )
+    build = build or build_from_chr1_length(lengths) or ""
+    if not build:
+        raise WGSExtractError(
+            f"{Path(path).name}'s chr1 length doesn't match a known build; pass --build."
+        )
+    sites = reference.sites(build)
+    chr_prefix = "chr1" in lengths
+    wanted: dict[str, list[int]] = {}
+    with (work / "dfasta-sites.txt").open("w", encoding="utf-8", newline="\n") as f:
+        for i, (chrom, pos) in enumerate(zip(sites.chrom, sites.pos, strict=True)):
+            contig = chromosome_name(str(int(chrom)), prefixed=chr_prefix)
+            if contig in lengths and pos <= lengths[contig]:
+                region = f"{contig}:{pos}-{pos}"
+                if region not in wanted:
+                    f.write(region + "\n")
+                wanted.setdefault(region, []).append(i)
+    if not wanted:
+        raise WGSExtractError(
+            f"{Path(path).name} has none of the autosomes; ancestry needs them."
+        )
+    logging.info(
+        f"Reading {Path(path).name} at {len(wanted):,} ancestry sites ({build})..."
+    )
+    dosages: dict[int, int] = {}
+    command = ["samtools", "faidx", path, "-r", str(work / "dfasta-sites.txt")]
+    with (
+        tempfile.TemporaryFile(dir=work) as errors,
+        popen(command, stdout=subprocess.PIPE, stderr=errors, text=True) as proc,
+    ):
+        assert proc.stdout is not None
+        region = ""
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith(">"):
+                region = line[1:]
+                continue
+            code = line[:1].upper()
+            if not code or code in _NO_CALL:
+                continue
+            alleles = decode_diploid_base(code)
+            for i in wanted.get(region, ()):
+                if set(alleles) <= {sites.ref[i], sites.alt[i]}:
+                    dosages[i] = alleles.count(sites.alt[i])
+        proc.wait()
+        errors.seek(0)
+        stderr = errors.read().decode(errors="replace")
+    if proc.returncode:
+        raise WGSExtractError(
+            f"samtools faidx failed on {Path(path).name}: {stderr[-800:]}"
+        )
+    order = sorted(dosages)
+    return Genotypes(
+        rows=sites.index[order],
+        likelihoods=ancestry.hard_call_likelihoods(
+            np.array([dosages[i] for i in order], dtype=np.int64)
+        ),
+        build=build,
+        method="diploid FASTA (dFASTA) calls",
+        sites_available=len(sites.pos),
+    )
+
+
+def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> str:
+    """The dFASTA of the BAM/CRAM or gVCF at ``path``: one already in
+    ``outdir`` or beside the input, else made with ``raw to-fasta`` (which
+    calls a BAM/CRAM's gVCF first)."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.api._specs.raw import RawToFastaParams
+    from wgsextract_cli.commands.raw_consensus import _strip_raw_suffixes, run_to_fasta
+
+    stem = _strip_raw_suffixes(path)
+    for folder in dict.fromkeys((outdir, Path(path).parent)):
+        found = folder / f"{stem}.dfna.gz"
+        if found.is_file() and read_fai_lengths(found):
+            logging.info(f"Painting from the existing diploid FASTA {found.name}.")
+            current_result().add_input(found, ROLE)
+            return str(found)
+    logging.info(
+        f"Painting reads the sample's diploid FASTA; making {stem}.dfna.gz from "
+        f"{Path(path).name} first (BAM/CRAM -> gVCF -> dFASTA). This is kept "
+        "and reused by later runs."
+    )
+    given: dict[str, Any] = {
+        "input": Path(path),
+        "ref": params.ref,
+        "outdir": outdir,
+        "threads": params.threads,
+        "sample": params.sample,
+    }
+    run_to_fasta(with_config_defaults(RawToFastaParams(**given), keep=given))
+    for record in reversed(current_result().outputs):
+        if record.role == ROLE:
+            return str(record.path)
+    raise WGSExtractError("Making the diploid FASTA wrote no file.")

@@ -111,6 +111,7 @@ hosts, request data and the `allow_reference_downloads` config setting.
 | :--- | :--- | :--- |
 | BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods | Low coverage gives wider intervals, not biased mixture estimates. Needs its index, and the reference FASTA for a CRAM. |
 | VCF | the sample's calls (REF and the site's ALT; site- or sample-filtered (`FORMAT/FT`) and other-allele calls are unknown) | `--sample` picks one sample of a multi-sample VCF. A gVCF is read through its reference evidence (below). |
+| Diploid FASTA (`.dfna.gz`) | the base at each site, as `raw to-fasta` wrote it: a concrete base is homozygous, an IUPAC two-base code heterozygous, `N` or a deletion is missing | Needs its `.fai` (and `.gzi`). Unlike a variants-only VCF it tells hom-ref from unread at every site. See [diploid-consensus-fasta.md](diploid-consensus-fasta.md). |
 | Microarray raw data | the genotypes at the chip's markers that are reference sites | 23andMe, AncestryDNA, FTDNA, MyHeritage and similar layouts (`.txt`, `.csv`, `.zip`, `.gz`). Uses an exact chip coordinate match, `--build`, the declared build, or GRCh37/GRCh38 position matches, in that order. |
 
 Known reverse-strand probes are corrected for detected chip revisions.
@@ -146,6 +147,7 @@ These rules also apply to the ancestry PCs used by `health pgs`.
 | File | Contents |
 | :--- | :--- |
 | `<stem>.ancestry.tsv` | For K=7, K=12 and the regions (`k` is `regions`), one row per component: name, region, mixture share, 95% interval and the reference populations that carry it most (for a region, its source populations) |
+| `<stem>.ancestry.painting.tsv` | With `--paint`: one row per painted segment (see [Chromosome painting](#chromosome-painting---paint)) |
 | `<stem>.ancestry.manifest.json` | The [result manifest](result-manifest.md). Metrics: `ancestry_k7_<component>`, `ancestry_k12_<component>` and, with the regional view, `ancestry_regions_<region>`, each with `_lower`/`_upper`; `ancestry_regions_version` (empty without the regional view); `ancestry_sites`, `ancestry_sites_available`, `ancestry_depth`, `ancestry_build`, `ancestry_confidence`; for a VCF or microarray file, also the sample's projection onto the reference PCA, `ancestry_pc1`…`ancestry_pc10`, and the share of the sites it used, `ancestry_pca_sites_fraction` (a site without data counts at the reference mean, pulling the PCs toward the centre) |
 
 The 95% intervals come from a block bootstrap over the sites
@@ -217,6 +219,77 @@ the full regions:
   genome (Genome in a Bottle 30x BAM), gets Italian 28%, Levantine 21%,
   Western European 14%, Iberian 13%, Arabian 7% and Sardinian 6%.
 - **Runtime:** the regional fit adds under a minute.
+
+## Chromosome painting (`--paint`)
+
+`--paint continental` or `--paint regions` also paints each autosome: it
+estimates which reference group each stretch of each chromosome copy comes
+from, and draws a karyogram on the card. Both need the regional view (see
+[Reference](#reference)). Painting uses supervised groups, not the K=7 or
+K=12 components. Those are learned without labels, so one population carries
+several of them along its whole genome (reference Europeans carry about a
+quarter "Middle Eastern"), and a painting would show that as noise.
+`continental` paints the seven gnomAD genetic regions (Sub-Saharan African,
+Middle Eastern and North African, European, Central and South Asian, East
+Asian, Indigenous American and Oceanian), each the sample-weighted mean of its
+regions' allele frequencies. `regions` paints the 37 regions themselves.
+
+```sh
+wgsextract ancestry admixture --input me.dfna.gz --paint continental
+wgsextract ancestry admixture --input me.cram --paint continental
+wgsextract ancestry admixture --input 23andme_raw.txt --paint continental
+```
+
+**How it works.** A hidden Markov model walks along each chromosome
+(`core/painting.py`). Its state is the pair of components the two copies come
+from, and it reads the sample's genotypes against the groups' allele
+frequencies. Each copy changes ancestry independently, as after one pulse of
+admixture T generations ago (1.2 cM per Mb), and a new stretch's group is
+drawn from the sample's own shares of the groups. T is chosen
+from 2, 4, 8, 16, 32 and 64 by the likelihood. Only components with a share of
+at least 1% can appear. Each segment is a run of sites with the same most
+probable pair, and its posterior is the mean probability of that pair.
+
+It needs **no phasing**, so the two tracks of a chromosome are "one copy" and
+"the other copy", not the mother's and the father's. Where the copies differ,
+which colour sits on which track is arbitrary. The tracks are ordered so that
+a colour carries on across a change on the other track.
+
+**Inputs go through the diploid FASTA.** Painting reads a BAM/CRAM or a gVCF
+through the sample's diploid FASTA (`<stem>.dfna.gz`): BAM/CRAM → gVCF →
+dFASTA, or gVCF → dFASTA, as `raw to-fasta` makes it. An existing
+`<stem>.dfna.gz` in the output folder or beside the input is reused.
+Otherwise it is made first, which takes as long as calling the gVCF, often
+an hour or more for a 30x genome, and kept for later runs. With `--paint`,
+the mixture shares of that run come from the dFASTA too. A dFASTA, an
+ordinary VCF or a microarray file is read directly.
+
+| `<stem>.ancestry.painting.tsv` column | Contents |
+| :--- | :--- |
+| `chromosome`, `start`, `end` | The segment's first and last site (1-based, on the input's build) |
+| `sites` | Reference sites with data in it |
+| `copy_1`, `copy_2` | The components of the two (unphased) copies |
+| `posterior` | Mean posterior probability of that pair over the segment |
+
+The manifest adds `ancestry_painting_view`, `_sites`, `_segments`,
+`_generations`, `_mean_posterior`, `_confident_fraction` (the share of the
+painted length at posterior ≥ 0.9; the card fades the rest) and
+`ancestry_painting_<component>`, each component's share of the painted length.
+
+**Resolution.** On simulated admixed genomes drawn from the reference
+frequencies, painting put the right pair of continental groups on 97–98% of
+the sites of a whole genome (187,000 sites) for African, Indigenous American
+or East Asian admixture with European. On a 23andMe v5 kit's share of them
+(about 23,000 sites), the figure was 83–86%. Neighbouring groups are harder:
+European with Middle Eastern was 88% on a whole genome and 72% on the chip,
+and British and Irish with Italian (regions) 88% and 69%. Two real chip kits
+(23andMe v5, AncestryDNA v2) of an unadmixed European painted European
+everywhere, at posterior ≥ 0.9.
+These are upper bounds, because the simulation matches the model. On real
+data, expect continental painting of stretches longer than about 10–20 cM
+from a chip, such as a grandparent from another continent, and finer detail
+only from a whole genome. Regions painted on a chip are a hint at most.
+Painting takes about 35 s for a whole genome and 5 s for a chip.
 
 ## Warnings and errors
 

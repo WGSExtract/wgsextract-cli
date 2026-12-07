@@ -12,6 +12,7 @@ import hashlib
 import json
 import random
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -195,10 +196,17 @@ def raw_23andme(sample: dict, path: Path) -> Path:
     return path
 
 
-def regions_file(fixture: dict, dest: Path, extra: int = 3, seed: int = 5) -> str:
+def regions_file(
+    fixture: dict,
+    dest: Path,
+    extra: int = 3,
+    seed: int = 5,
+    codes: Sequence[str] | None = None,
+) -> str:
     """A regional view for ``fixture``'s reference at ``dest``: its first seven
     regions are the K=7 components (so the person's regional shares are the
-    K=7 truth), then ``extra`` random ones. Returns its SHA-256."""
+    K=7 truth), then ``extra`` random ones, each in genetic region
+    ``codes[j]`` (default AFR). Returns its SHA-256."""
     with np.load(fixture["reflib"] / "ancestry" / NAME) as data:
         p7 = data["P7"]
     rng = np.random.default_rng(seed)
@@ -208,7 +216,11 @@ def regions_file(fixture: dict, dest: Path, extra: int = 3, seed: int = 5) -> st
         "version": 1,
         "base_sha256": fixture["sha256"],
         "regions": [
-            {"name": name, "region": "AFR", "populations": {f"Pop{j}": 10}}
+            {
+                "name": name,
+                "region": codes[j] if codes else "AFR",
+                "populations": {f"Pop{j}": 10},
+            }
             for j, name in enumerate(names)
         ],
     }
