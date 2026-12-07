@@ -6,7 +6,8 @@ import { createServer } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { startPreview } from "./preview.mjs";
+import { instrumentPage } from "./browser.mjs";
+import { describePreviewForUrl, startPreview } from "./preview.mjs";
 import { preparePreviewCache } from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -255,5 +256,66 @@ test(
     assert.deepEqual(runSvelte, seedSvelte);
     assert.equal(logs.includes("Forced re-optimization"), false, `Unexpected forced re-optimization:\n${logs}`);
     assert.equal(logs.includes("Re-optimizing dependencies"), false, `Unexpected dependency re-optimization:\n${logs}`);
+  }
+);
+
+test(
+  "ERR_CONNECTION_REFUSED on page.goto logs preview stderr and exit status (#2344)",
+  { timeout: 30_000 },
+  async (t) => {
+    const controller = new AbortController();
+    const hooks = [];
+    const logged = [];
+    t.mock.method(console, "error", (...args) => {
+      logged.push(args.join(" "));
+    });
+    try {
+      const url = await startPreview({ signal: controller.signal, after: (hook) => hooks.push(hook) });
+      controller.abort();
+      assert.equal(await stopsAnswering(url), true);
+
+      const page = instrumentPage({
+        url: () => `${url}/next/jobs`,
+        async goto(target) {
+          throw new Error(`page.goto: net::ERR_CONNECTION_REFUSED at ${target}`);
+        },
+        async reload() {
+          throw new Error("page.reload: net::ERR_CONNECTION_REFUSED");
+        },
+      });
+      await assert.rejects(
+        () => page.goto(`${url}/next/jobs`),
+        (error) => {
+          assert.match(error.message, /ERR_CONNECTION_REFUSED/);
+          assert.match(error.message, /Preview server diagnostics for http:\/\/127\.0\.0\.1:\d+/);
+          assert.match(error.message, /exited \(code=(?:\d+|null), signal=(?:null|\w+)\)/);
+          assert.match(error.message, /stderr:/);
+          return true;
+        }
+      );
+      assert.equal(logged.length, 1);
+      assert.match(logged[0], /exited \(code=(?:\d+|null), signal=(?:null|\w+)\)/);
+      assert.match(logged[0], /stderr:/);
+
+      // Non-connection-refused failures do not emit preview server diagnostics.
+      const otherPage = instrumentPage(
+        {
+          url: () => `${url}/next/jobs`,
+          async goto() {
+            throw new Error("page.goto: Timeout 30000ms exceeded");
+          },
+          async reload() {},
+        },
+        async () => {
+          throw new Error("describePreview should not be called for non-connection-refused errors");
+        }
+      );
+      await assert.rejects(() => otherPage.goto(`${url}/next/jobs`), /Timeout 30000ms exceeded/);
+      assert.equal(logged.length, 1);
+    } finally {
+      controller.abort();
+      await Promise.all(hooks.map((hook) => hook()));
+    }
+    assert.equal(await describePreviewForUrl("http://127.0.0.1:1"), null);
   }
 );

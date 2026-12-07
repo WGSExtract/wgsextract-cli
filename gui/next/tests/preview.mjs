@@ -6,6 +6,7 @@ import { preparePreviewCache } from "./vite-cache.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const live = new Set();
+const previewsByOrigin = new Map();
 
 // Stop the preview and everything it started, even if its test hangs or times out (#2011).
 function stop(child, signal = "SIGTERM") {
@@ -58,12 +59,51 @@ async function waitForPreviewReady(url, headers, child, exited, getLogs, signal,
   );
 }
 
+/** Return exit status and captured stderr/stdout for the preview serving targetUrl, if tracked. */
+export async function describePreviewForUrl(targetUrl, { waitMs = 250 } = {}) {
+  let origin;
+  try {
+    origin = new URL(String(targetUrl)).origin;
+  } catch {
+    return null;
+  }
+  const record = previewsByOrigin.get(origin);
+  if (!record) return null;
+  if (waitMs > 0) {
+    let timer;
+    try {
+      await Promise.race([
+        record.closed,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, waitMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const { exitCode, signalCode, pid } = record.child;
+  const status =
+    exitCode !== null || signalCode !== null ? `exited (code=${exitCode}, signal=${signalCode})` : "still running";
+  const stderr = record.getStderr().trim();
+  const stdout = record.getStdout().trim();
+  const lines = [
+    `Preview server diagnostics for ${origin} (pid=${pid}, ${status}, stoppedByHarness=${record.isStopped()}):`,
+    `stderr:\n${stderr || "<empty>"}`,
+  ];
+  if (stdout) lines.push(`stdout:\n${stdout}`);
+  return lines.join("\n");
+}
+
 /** Start scripts/dev.mjs for test t and return its URL; it stops when t ends, aborts or the runner dies. */
 export async function startPreview(t, args = ["--mock-speed", "10"], headers = {}, { attempts = 100 } = {}) {
   if (t.signal.aborted) throw new Error("Preview aborted before start");
   const cache = hasCacheDirArg(args) ? null : await preparePreviewCache(root, t.signal);
   let child;
   let exited = Promise.resolve();
+  let url;
+  let record;
   let stopped = false;
   async function shutdown() {
     if (stopped) return;
@@ -80,12 +120,13 @@ export async function startPreview(t, args = ["--mock-speed", "10"], headers = {
         }
       }
     } finally {
+      if (url && record && previewsByOrigin.get(url) === record) previewsByOrigin.delete(url);
       cache?.cleanup();
     }
   }
   try {
     const port = await freePort();
-    const url = `http://127.0.0.1:${port}`;
+    url = `http://127.0.0.1:${port}`;
     const devArgs = ["scripts/dev.mjs", "--port", String(port), ...(cache ? ["--cache-dir", cache.dir] : []), ...args];
     // Its own process group, so it can be killed whole; the IPC channel lets it exit when this runner dies.
     child = spawn(process.execPath, devArgs, {
@@ -95,13 +136,28 @@ export async function startPreview(t, args = ["--mock-speed", "10"], headers = {
     });
     live.add(child);
     exited = once(child, "exit").finally(() => live.delete(child));
+    const closed = once(child, "close").catch(() => undefined);
     let logs = "";
+    let stdout = "";
+    let stderr = "";
     child.stderr.on("data", (chunk) => {
-      logs += chunk;
+      const text = String(chunk);
+      stderr += text;
+      logs += text;
     });
     child.stdout.on("data", (chunk) => {
-      logs += chunk;
+      const text = String(chunk);
+      stdout += text;
+      logs += text;
     });
+    record = {
+      child,
+      closed,
+      getStderr: () => stderr,
+      getStdout: () => stdout,
+      isStopped: () => stopped,
+    };
+    previewsByOrigin.set(url, record);
     t.signal.addEventListener("abort", () => stop(child), { once: true });
     t.after(shutdown);
     await waitForPreviewReady(url, headers, child, exited, () => logs, t.signal, attempts);
