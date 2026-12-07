@@ -26,6 +26,7 @@ DOCS_TEST_TARGETS = (
     # Real Git/generator checks need only the same Python deps as freshness tests.
     "tests/test_regen.py",
     "tests/test_text_newlines.py",
+    "tests/test_load_schema_guard.py",
     "tests/test_bump_version.py",
     "tests/test_release_notes.py",
     "tests/test_build_mockup_previews.py",
@@ -91,6 +92,7 @@ DOCS_TARGET_INPUTS = {
         "scripts/gen_server_contracts.py",
         "scripts/gen_server_openapi.py",
     ),
+    "tests/test_load_schema_guard.py": (),
     "tests/test_bump_version.py": (
         "scripts/bump_version*",
         "gui/scripts/bump-wgsextract-cli.py",
@@ -216,7 +218,11 @@ STRUCTURAL_TEST_INPUTS = {
     "src/wgsextract_cli/cli/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/commands/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/core/*.py": ("tests/test_import_layers.py",),
-    "src/wgsextract_cli/*.py": ("tests/test_text_newlines.py",),
+    "src/wgsextract_cli/*.py": (
+        "tests/test_text_newlines.py",
+        "tests/test_load_schema_guard.py",
+    ),
+    "scripts/*.py": ("tests/test_load_schema_guard.py",),
 }
 
 

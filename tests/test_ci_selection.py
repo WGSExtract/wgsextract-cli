@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import subprocess
 import sys
@@ -775,19 +774,27 @@ def test_2292_schema_readers_include_loader_callers_and_generators(
     ]
 
 
-def test_2292_only_tests_call_packaged_schema_loaders() -> None:
-    """Schema JSON selects load_schema() callers among tests only."""
-    callers = set()
-    for path in (*(ROOT / "src").rglob("*.py"), *(ROOT / "scripts").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        if any(
-            isinstance(node, ast.Call)
-            and getattr(node.func, "id", getattr(node.func, "attr", None))
-            == "load_schema"
-            for node in ast.walk(tree)
-        ):
-            callers.add(path.relative_to(ROOT).as_posix())
-    assert not callers
+@pytest.mark.parametrize(
+    ("parts", "expect_ci_selection_absent"),
+    [
+        (("src", "wgsextract_cli", "commands", "benchmark", "chip.py"), True),
+        (("src", "wgsextract_cli", "main.py"), False),
+        (("scripts", "output_contracts.py"), True),
+        (("scripts", "regen.py"), True),
+    ],
+)
+def test_2292_load_schema_guard_selected_for_scanned_python_paths(
+    parts: tuple[str, ...], expect_ci_selection_absent: bool
+) -> None:
+    # Keep the test path distinct from literal reads of the real worktree.
+    path = "/".join(parts)
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert "tests/test_load_schema_guard.py" in selected
+    if expect_ci_selection_absent:
+        assert "tests/test_ci_selection.py" not in selected
+    if path.startswith("src/"):
+        assert "tests/test_load_schema_guard.py" in queue_test_targets([path])
 
 
 @pytest.mark.parametrize(
