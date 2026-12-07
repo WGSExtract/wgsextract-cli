@@ -31,7 +31,9 @@ from wgsextract_cli.core.photo_thumbnails import (
     MAX_DECODE_PIXELS,
     generate_thumbnail,
     has_thumbnail_encoder,
+    invalidate_person_thumbnails,
     thumbnail_cache_dir,
+    write_cached_thumbnail,
 )
 from wgsextract_cli.server import library_http as library_http_mod
 from wgsextract_cli.server import library_photo as library_photo_mod
@@ -423,6 +425,14 @@ def test_2218_shared_local_edit_guard_and_public_helpers_preserve_behaviour(
     with _serve(state_inside_work, [work], browse_roots=[work]) as inside_client:
         _, ada_id = _setup_person(inside_client, work, "Ada.jpg", jpeg)
 
+        # Thumbnails are still served, but never cached inside the genome folders.
+        thumb_code, thumb_headers, _ = _raw_http(
+            inside_client, "GET", f"/library/people/{ada_id}/photo?size=64"
+        )
+        assert thumb_code == 200
+        assert thumb_headers["etag"].endswith('-t64"')
+        assert not thumbnail_cache_dir(state_inside_work / "state").exists()
+
         photo_code, _, photo_body = _raw_http(
             inside_client,
             "POST",
@@ -683,3 +693,31 @@ def test_2218_thumbnail_encoder_probe_is_cached() -> None:
     finally:
         has_thumbnail_encoder.cache_clear()
     assert has_thumbnail_encoder() is True
+
+
+def test_2218_thumbnail_cache_prunes_temp_files_left_by_failed_writes(
+    tmp_path: Path,
+) -> None:
+    cache_root = thumbnail_cache_dir(tmp_path)
+    person_id = "a" * 32
+    person_dir = cache_root / person_id
+    person_dir.mkdir(parents=True)
+    abandoned = person_dir / f".thumb.{'1' * 16}.tmp"
+    in_progress = person_dir / f".thumb.{'2' * 16}.tmp"
+    unrelated = person_dir / "notes.tmp"
+    for path in (abandoned, in_progress, unrelated):
+        path.write_bytes(b"partial")
+    hour_ago = time.time() - 3600
+    os.utime(abandoned, (hour_ago, hour_ago))
+
+    thumb = generate_thumbnail(_make_jpeg(100, 80), 64)
+    assert thumb is not None
+    write_cached_thumbnail(cache_root, person_id, "b" * 32, 64, thumb)
+
+    assert sorted(p.name for p in person_dir.iterdir()) == sorted(
+        [f"{'b' * 32}-64.jpg", in_progress.name, unrelated.name]
+    )
+
+    # Invalidation removes every cached thumbnail and temp file for the person.
+    invalidate_person_thumbnails(cache_root, person_id)
+    assert sorted(p.name for p in person_dir.iterdir()) == [unrelated.name]

@@ -34,7 +34,11 @@ from wgsextract_cli.core.photo_thumbnails import (
 )
 
 from .http_request import body_length, read_request_body
-from .library_browse import canonical_library_scope, require_local_library_edit
+from .library_browse import (
+    canonical_library_scope,
+    require_local_library_edit,
+    state_dir_in_library_roots,
+)
 from .operations import PathGuard, RequestError
 from .viewer_files import CHUNK_BYTES
 
@@ -248,7 +252,8 @@ def _serve_person_photo(
                     thumb = generate_thumbnail(raw_bytes, thumb_size)
                     if thumb is None:
                         remember_thumbnail_decode_failure(raw_etag)
-                    else:
+                    elif not state_dir_in_library_roots(http.server):
+                        # Like edits, GETs never write into shared genome folders.
                         write_cached_thumbnail(
                             cache_root, person_id, raw_etag, thumb_size, thumb
                         )

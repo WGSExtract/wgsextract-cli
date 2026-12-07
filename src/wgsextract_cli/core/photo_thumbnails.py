@@ -9,6 +9,7 @@ import re
 import secrets
 import stat
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import NamedTuple
@@ -154,21 +155,38 @@ def read_cached_thumbnail(
     return None
 
 
-def _prune_stale_person_thumbnails(person_dir: Path, keep_etag: str) -> None:
-    keep_prefix = f"{keep_etag}-"
+def _prune_person_thumbnails(
+    person_dir: Path, keep_etag: str | None, stale_tmp_before: float | None
+) -> None:
+    """Delete cached thumbnails not for ``keep_etag`` and temp files from failed writes.
+
+    Temp files are kept unless older than ``stale_tmp_before`` (``None`` removes all).
+    """
+    keep_prefix = None if keep_etag is None else f"{keep_etag}-"
     try:
         with os.scandir(person_dir) as listing:
             names = [entry.name for entry in listing]
     except OSError:
         return
     for name in names:
-        if name.startswith(keep_prefix) or not _THUMB_CACHE_NAME.fullmatch(name):
+        is_tmp = bool(_THUMB_TMP_NAME.fullmatch(name))
+        if not is_tmp and (
+            not _THUMB_CACHE_NAME.fullmatch(name)
+            or (keep_prefix is not None and name.startswith(keep_prefix))
+        ):
             continue
         candidate = person_dir / name
         try:
             info = candidate.lstat()
-            if not is_reparse_link(info) and stat.S_ISREG(info.st_mode):
-                candidate.unlink(missing_ok=True)
+            if is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
+                continue
+            if (
+                is_tmp
+                and stale_tmp_before is not None
+                and info.st_mtime >= stale_tmp_before
+            ):
+                continue
+            candidate.unlink(missing_ok=True)
         except OSError:
             continue
 
@@ -213,11 +231,13 @@ def write_cached_thumbnail(
         except OSError:
             pass
         return
-    _prune_stale_person_thumbnails(person_dir, etag)
+    _prune_person_thumbnails(
+        person_dir, etag, stale_tmp_before=time.time() - _STALE_TMP_SECONDS
+    )
 
 
 def invalidate_person_thumbnails(cache_root: Path, person_id: str) -> None:
-    """Remove all cached thumbnails for ``person_id`` from ``cache_root``."""
+    """Remove all cached thumbnails and temp files for ``person_id``."""
     if not _HEX_ID.fullmatch(person_id):
         return
     if not _is_safe_dir(cache_root):
@@ -225,21 +245,7 @@ def invalidate_person_thumbnails(cache_root: Path, person_id: str) -> None:
     person_dir = cache_root / person_id
     if not _is_safe_dir(person_dir):
         return
-    try:
-        with os.scandir(person_dir) as listing:
-            names = [entry.name for entry in listing]
-    except OSError:
-        return
-    for name in names:
-        if not _THUMB_CACHE_NAME.fullmatch(name):
-            continue
-        candidate = person_dir / name
-        try:
-            info = candidate.lstat()
-            if not is_reparse_link(info) and stat.S_ISREG(info.st_mode):
-                candidate.unlink(missing_ok=True)
-        except OSError:
-            continue
+    _prune_person_thumbnails(person_dir, None, stale_tmp_before=None)
     try:
         person_dir.rmdir()
     except OSError:

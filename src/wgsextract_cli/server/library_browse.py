@@ -22,7 +22,7 @@ from .operations import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
 if TYPE_CHECKING:
-    from .http_api import Handler
+    from .http_api import Handler, Server
 
 if sys.platform == "win32":
     from ._viewer_windows import open_windows_viewer, windows_directory
@@ -535,6 +535,17 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
     return {"entries": entries, "truncated": truncated}
 
 
+def state_dir_in_library_roots(server: Server) -> bool:
+    """Return True when the server state directory is inside a genome or browse root."""
+    state = canonical_library_scope(
+        PathGuard([server.library_registry.path.parent])
+    ).roots[0]
+    return any(
+        canonical_library_scope(guard).allows(state)
+        for guard in (server.guard, server.browse_guard)
+    )
+
+
 def require_local_library_edit(
     http: Handler,
     query: dict[str, list[str]],
@@ -550,13 +561,7 @@ def require_local_library_edit(
         )
     if not server.token:
         raise RequestError(401, "unauthorized", f"{subject} require a server token.")
-    state = canonical_library_scope(
-        PathGuard([server.library_registry.path.parent])
-    ).roots[0]
-    if any(
-        canonical_library_scope(guard).allows(state)
-        for guard in (server.guard, server.browse_guard)
-    ):
+    if state_dir_in_library_roots(server):
         raise RequestError(
             403,
             "library_read_only",
