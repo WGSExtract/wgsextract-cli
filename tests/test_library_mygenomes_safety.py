@@ -15,11 +15,14 @@ from tests.test_server_library import _choice, _inventory
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import load_entry
-from wgsextract_cli.server import library_mygenomes_writes
+from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
+from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.server import library_mygenomes, library_mygenomes_writes
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.library import _id
 from wgsextract_cli.server.library_registry import Registry
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.operations import PathGuard, RequestError
 
 
 def _register(client: Client, root: str, relative: str, name: str) -> dict[str, Any]:
@@ -276,6 +279,101 @@ def test_removing_a_shared_person_keeps_external_file_provenance(
     record = jane.find(sample)
     assert record is not None and record.origin == "lab"
     assert sample.is_file()
+
+
+def _config_only_person(folder: Path, body: str) -> str:
+    """A person whose entry folder holds only its catalog; returns its ID."""
+    folder.mkdir(parents=True)
+    (folder / GENOME_CONFIG_NAME).write_text(body, encoding="utf-8")
+    return _id(library_mygenomes.canonical_dir(folder))
+
+
+def _remove_person(mygenomes: Path, person_id: str) -> None:
+    library_mygenomes_writes.edit_person_in_mygenomes(
+        mygenomes, person_id, {"removed": True}
+    )
+
+
+def test_removing_a_person_keeps_an_online_only_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    person_id = _config_only_person(mygenomes / "Jane", '[entry]\nname = "Jane"\n')
+    config = mygenomes / "Jane" / GENOME_CONFIG_NAME
+    config_inode = config.stat().st_ino
+    monkeypatch.setattr(
+        library_mygenomes_writes,
+        "is_cloud_offline",
+        lambda info: info.st_ino == config_inode,
+    )
+
+    with pytest.raises(RequestError) as refused:
+        _remove_person(mygenomes, person_id)
+
+    assert (refused.value.status, refused.value.code) == (409, "online_only")
+    assert config.is_file()
+
+
+def test_removing_a_person_keeps_a_structurally_invalid_catalog(
+    tmp_path: Path,
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    body = 'files = true\n[entry]\nname = "Jane"\n'
+    person_id = _config_only_person(mygenomes / "Jane", body)
+
+    with pytest.raises(RequestError) as refused:
+        _remove_person(mygenomes, person_id)
+
+    assert (refused.value.status, refused.value.code) == (409, "conflict")
+    assert (mygenomes / "Jane" / GENOME_CONFIG_NAME).read_text() == body
+
+
+def test_removing_a_person_keeps_an_unparseable_catalog(tmp_path: Path) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    body = '[entry\nname = "Jane"\n'
+    person_id = _config_only_person(mygenomes / "Jane", body)
+
+    # The route maps this to a 409 (catalog_error).
+    with pytest.raises(WGSExtractError):
+        _remove_person(mygenomes, person_id)
+
+    assert (mygenomes / "Jane" / GENOME_CONFIG_NAME).read_text() == body
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlink")
+def test_removing_a_person_keeps_a_symlinked_catalog(tmp_path: Path) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    outside = tmp_path / "outside.toml"
+    outside.write_text('[entry]\nname = "Jane"\n', encoding="utf-8")
+    (mygenomes / "Jane").mkdir(parents=True)
+    os.symlink(outside, mygenomes / "Jane" / GENOME_CONFIG_NAME)
+    person_id = _id(library_mygenomes.canonical_dir(mygenomes / "Jane"))
+
+    with pytest.raises(RequestError) as refused:
+        _remove_person(mygenomes, person_id)
+
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+    assert (mygenomes / "Jane" / GENOME_CONFIG_NAME).is_symlink()
+    assert outside.is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlink")
+def test_removing_a_person_does_not_follow_a_symlinked_entry_folder(
+    tmp_path: Path,
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    outside = tmp_path / "outside" / "Jane"
+    _config_only_person(outside, '[entry]\nname = "Jane"\n')
+    os.symlink(outside, mygenomes / "Jane", target_is_directory=True)
+    [entry] = mygenomes_entries(mygenomes)
+    person_id = _id(library_mygenomes.canonical_dir(entry.folder))
+
+    with pytest.raises(RequestError) as refused:
+        _remove_person(mygenomes, person_id)
+
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+    assert (outside / GENOME_CONFIG_NAME).is_file()
 
 
 def test_shared_catalog_routes_refuse_a_remote_server(tmp_path: Path) -> None:

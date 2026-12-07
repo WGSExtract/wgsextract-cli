@@ -183,7 +183,7 @@ class LibraryRegistry:
                 registry = self._read()
                 if migrate_registry_to_mygenomes(self.mygenomes_root, registry):
                     self._write(registry, registration=registry.registration)
-            except (OSError, ValueError, RequestError):
+            except (OSError, ValueError, RequestError, WGSExtractError):
                 pass
 
     def close(self) -> None:

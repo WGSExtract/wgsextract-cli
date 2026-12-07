@@ -246,6 +246,13 @@ def edit_person_in_mygenomes(
         return False
     target, _ = found
     if changes.get("removed"):
+        # An online-only, linked or unreadable catalog may record files this
+        # removal can't see; refuse before deciding the catalog is empty.
+        check_entry_writable(target)
+        try:
+            target.require_readable_catalog("removing this person")
+        except WGSExtractError as error:
+            raise catalog_error(error) from error
         try:
             children = list(target.folder.iterdir())
         except OSError:
