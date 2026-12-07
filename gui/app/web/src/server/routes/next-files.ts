@@ -11,13 +11,14 @@ import { json } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { pickSavePath } from "../path-picker.js";
 import { extractNamedCookies, type RemoteSessionSummary } from "../remote-access.js";
-import { isHttpsRequest, requireLocalDesktopRequest } from "../request-guard.js";
+import { isHttpsRequest, remoteAccessSuppressedError, requireLocalDesktopRequest } from "../request-guard.js";
 import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
 import { sameViewerOutput } from "../viewer-scope.js";
 import type { RequestHandlerContext } from "./context.js";
 import { openPersonPhoto, sendOpenedPersonPhoto } from "./job-server.js";
 import { checkFile, receiptFor, type FileRecord } from "./next-job-results.js";
+import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { allowedPaths, readJobServerJSON } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
@@ -221,13 +222,17 @@ export async function serveNextFiles(
             };
             if (library) {
                 const { people, unassigned } = await readJobServerJSON<LibrarySnapshot>(address, "/v1/library", signal);
+                if (remoteSession && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
                 json(response, { people, unassigned });
                 return;
             }
             if (photoPersonId) {
+                // Forward only the cache-busting version, never other query parameters the CLI may accept later.
+                const version = url.searchParams.get("v");
+                const query = version === null ? "" : `?v=${encodeURIComponent(version)}`;
                 const photo = await openPersonPhoto(
                     request, request.method ?? "GET",
-                    `/v1/library/people/${photoPersonId}/photo${url.search}`,
+                    `/v1/library/people/${photoPersonId}/photo${query}`,
                     address, controller.signal, signal,
                 );
                 return { kind: "photo" as const, photo };
@@ -297,13 +302,16 @@ export async function serveNextFiles(
                 return;
             }
             if (prepare) {
+                if (remoteSession && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
                 return grantNavigation(request, response, url.pathname, context, remoteSession);
             }
             return { ...checked, kind: "file" as const, contentType, name: path.basename(file.path) };
         }, request);
         if (checked?.kind === "photo") {
-            if (response.destroyed) {
+            const suppressed = Boolean(remoteSession && isRemoteAccessSuppressed(context));
+            if (response.destroyed || suppressed) {
                 checked.photo.upstream.destroy();
+                if (!response.destroyed) throw remoteAccessSuppressedError();
                 return;
             }
             await sendOpenedPersonPhoto(checked.photo, response, controller.signal);
@@ -325,8 +333,10 @@ export async function serveNextFiles(
             await pipeline(log, response);
         } else if (checked?.kind === "file") {
             if (response.destroyed) return;
+            if (remoteSession && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
             await streamArtifact(request, response, checked.resolved, checked.identity,
-                checked.contentType, action === "view", checked.name);
+                checked.contentType, action === "view", checked.name,
+                remoteSession ? () => isRemoteAccessSuppressed(context) : undefined);
         }
     } finally {
         response.off("close", disconnect);

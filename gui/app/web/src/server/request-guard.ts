@@ -86,6 +86,16 @@ export interface RequestGuardOptions {
     allowNavigation?: () => boolean;
     allowPublicAuth?: boolean;
     remoteSession?: RemoteSessionSummary | undefined;
+    /** A failed rollback suppressed remote access, so session-cookie API requests are refused. */
+    remoteAccessSuppressed?: boolean;
+}
+
+export function remoteAccessSuppressedError(): HttpError {
+    return new HttpError(
+        403,
+        "Remote access is paused until it is turned on again in Settings on the computer running WGS Extract.",
+        "remote_access_suppressed",
+    );
 }
 
 /**
@@ -113,6 +123,8 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
         }
     } else if (options.allowPublicAuth) {
         // Public remote-access auth endpoints still require Host, Origin, and JSON Content-Type checks.
+    } else if (options.remoteAccessSuppressed && hasSessionCookie(request)) {
+        throw remoteAccessSuppressedError();
     } else if (options.remoteSession) {
         if (!isRemoteSessionAllowedRoute(request.method ?? "GET", pathname)) {
             throw new HttpError(403, "This action is not allowed from a remote session.", "remote_forbidden");

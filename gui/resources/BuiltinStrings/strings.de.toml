@@ -3830,9 +3830,14 @@
 "next.settings.remoteAccess.noUrls" = "Für diesen Computer wurde noch keine Netzwerkadresse gefunden. Stellen Sie eine Verbindung zu einem Netzwerk oder Tailscale her und öffnen Sie die Einstellungen erneut."  # i18n-source-hash:f31aad27
 "next.settings.remoteAccess.password" = "Passwort"  # i18n-source-hash:8be3c943
 "next.settings.remoteAccess.passwordChangedNotice" = "Passwort aktualisiert und alle angemeldeten Geräte wurden abgemeldet."  # i18n-source-hash:002d0af2
-"next.settings.remoteAccess.passwordHint" = "Mindestens %{min} Zeichen verwenden. Wird als gesalzener Hash in config.toml gespeichert."  # i18n-source-hash:fb57a13e
+"next.settings.remoteAccess.passwordHint" = "Verwenden Sie %{min} bis %{max} Zeichen. Wird als gesalzener Hash in config.toml gespeichert."  # i18n-source-hash:300bc607
 "next.settings.remoteAccess.passwordMismatch" = "Die beiden Passwörter stimmen nicht überein."  # i18n-source-hash:d9ae819c
+"next.settings.remoteAccess.passwordTooLong" = "Geben Sie ein Passwort mit höchstens %{max} Zeichen ein."  # i18n-source-hash:62130d88
 "next.settings.remoteAccess.passwordTooShort" = "Geben Sie ein Passwort mit mindestens %{min} Zeichen ein."  # i18n-source-hash:0f117d66
+"next.settings.remoteAccess.pendingSignOuts" = "Eine Abmeldung konnte nicht gespeichert werden. Das Gerät kann sich jetzt nicht verbinden, könnte nach einem Neustart der App aber wieder angemeldet sein. Wählen Sie „Alle Geräte abmelden“, um es erneut zu versuchen."  # i18n-source-hash:34dc5b18
+"next.settings.remoteAccess.rollbackFailed" = "Fernzugriff konnte weder aktualisiert noch ausgeschaltet werden. In config.toml ist der Fernzugriff weiterhin mit dem gerade eingegebenen Passwort eingeschaltet, und die App akzeptiert dieses Passwort beim nächsten Start. Schalten Sie den Fernzugriff aus."  # i18n-source-hash:7e68246e
+"next.settings.remoteAccess.rollbackTargetChanged" = "Fernzugriff konnte nicht aktualisiert werden, und die Einstellungsdatei hat sich geändert, bevor die vorherigen Einstellungen wiederhergestellt werden konnten. Der Fernzugriff ist angehalten, aber in der früheren config.toml ist er möglicherweise noch mit dem gerade eingegebenen Passwort eingeschaltet. Schalten Sie den Fernzugriff aus."  # i18n-source-hash:e2f9645c
+"next.settings.remoteAccess.rolledBackOff" = "Fernzugriff konnte nicht aktualisiert werden und wurde deshalb ausgeschaltet. Schalten Sie ihn wieder ein, um ihn zu nutzen."  # i18n-source-hash:66709dc8
 "next.settings.remoteAccess.saveError" = "Fernzugriffseinstellungen konnten nicht aktualisiert werden. Versuchen Sie es erneut."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Passwort speichern"  # i18n-source-hash:7da2cef1
 "next.settings.remoteAccess.sessionsTitle" = "Angemeldete Geräte"  # i18n-source-hash:09828eac

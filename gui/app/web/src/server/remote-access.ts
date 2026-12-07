@@ -163,6 +163,11 @@ export class RemoteAccessStore {
     private loadingPath: string | undefined;
     private loadingPromise: Promise<void> | undefined;
     private sessions = new Map<string, StoredSession>();
+    /**
+     * Session IDs removed from memory whose removal has not reached the store file yet, keyed by store file.
+     * Kept until a later write succeeds so a failed write can't let a restart restore a revoked session.
+     */
+    private pendingRevocations = new Map<string, Set<string>>();
     private activeResponses = new Map<string, Set<TrackedRemoteResponse>>();
     private expiryTimer: ReturnType<typeof setTimeout> | undefined;
     private writeChain = Promise.resolve();
@@ -206,6 +211,9 @@ export class RemoteAccessStore {
                     loadedSessions.clear();
                 }
             }
+            for (const id of this.pendingRevocations.get(target) ?? []) {
+                loadedSessions.delete(id);
+            }
             if (this.loadingPath === target) {
                 this.sessions = loadedSessions;
                 this.loadedPath = target;
@@ -224,6 +232,7 @@ export class RemoteAccessStore {
     private persist(): Promise<void> {
         const target = this.storePath?.();
         if (!target) return Promise.resolve();
+        const flushedRevocations = [...(this.pendingRevocations.get(target) ?? [])];
         const serialized = JSON.stringify(
             [...this.sessions.values()].map(({ id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint }) => ({
                 id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint,
@@ -240,9 +249,35 @@ export class RemoteAccessStore {
                 await rm(temp, { force: true }).catch(() => undefined);
                 throw error;
             }
+            const pending = this.pendingRevocations.get(target);
+            if (pending) {
+                for (const id of flushedRevocations) pending.delete(id);
+                if (pending.size === 0) this.pendingRevocations.delete(target);
+            }
         });
         this.writeChain = write.catch(() => undefined);
         return write;
+    }
+
+    /** Removes a session from memory and records it as pending until a store write succeeds. */
+    private removeSession(id: string): boolean {
+        if (!this.sessions.delete(id)) return false;
+        const target = this.storePath?.();
+        if (target) {
+            let pending = this.pendingRevocations.get(target);
+            if (!pending) {
+                pending = new Set();
+                this.pendingRevocations.set(target, pending);
+            }
+            pending.add(id);
+        }
+        return true;
+    }
+
+    /** True while a sign-out removed a session from memory but its removal hasn't been saved to the store file. */
+    hasPendingRevocations(): boolean {
+        const target = this.storePath?.();
+        return target !== undefined && (this.pendingRevocations.get(target)?.size ?? 0) > 0;
     }
 
     private isSessionExpired(session: StoredSession, nowMs = this.now()): boolean {
@@ -313,7 +348,7 @@ export class RemoteAccessStore {
         const session = this.sessions.get(sessionId);
         if (!session || this.isSessionExpired(session)) {
             if (session) {
-                this.sessions.delete(sessionId);
+                this.removeSession(sessionId);
                 void this.persist().catch(() => undefined);
             }
             this.destroySessionResponses(sessionId);
@@ -360,7 +395,7 @@ export class RemoteAccessStore {
         }
         let removedAny = false;
         for (const sessionId of expiredIds) {
-            if (this.sessions.delete(sessionId)) {
+            if (this.removeSession(sessionId)) {
                 removedAny = true;
             }
             this.destroySessionResponses(sessionId);
@@ -376,7 +411,7 @@ export class RemoteAccessStore {
         let changed = false;
         for (const [id, session] of this.sessions) {
             if (this.isSessionExpired(session, currentMs) || session.passwordFingerprint !== currentPasswordFingerprint) {
-                this.sessions.delete(id);
+                this.removeSession(id);
                 this.destroySessionResponses(id);
                 changed = true;
             }
@@ -410,7 +445,7 @@ export class RemoteAccessStore {
         if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
             const oldest = [...this.sessions.values()].sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt))[0];
             if (oldest) {
-                this.sessions.delete(oldest.id);
+                this.removeSession(oldest.id);
                 this.destroySessionResponses(oldest.id);
             }
         }
@@ -447,7 +482,7 @@ export class RemoteAccessStore {
         if (!candidate || !hashMatches) return undefined;
         const nowMs = this.now();
         if (this.isSessionExpired(candidate, nowMs) || candidate.passwordFingerprint !== currentPasswordFingerprint) {
-            this.sessions.delete(candidate.id);
+            this.removeSession(candidate.id);
             this.destroySessionResponses(candidate.id);
             await this.persist();
             return undefined;
@@ -460,22 +495,31 @@ export class RemoteAccessStore {
         return toSummary(candidate);
     }
 
+    /**
+     * Revokes one session. Also writes any revocations an earlier failed write left pending, even when
+     * this session is already gone from memory, so a retry only succeeds once they are on disk.
+     */
     async revokeSession(id: string): Promise<boolean> {
         this.destroySessionResponses(id);
         await this.ensureLoaded();
-        const removed = this.sessions.delete(id);
+        const removed = this.removeSession(id);
         this.destroySessionResponses(id);
-        if (removed) await this.persist();
+        if (removed || this.hasPendingRevocations()) await this.persist();
         return removed;
     }
 
     async revokeAll(): Promise<void> {
         this.destroyActiveResponses();
         await this.ensureLoaded();
-        const hadSessions = this.sessions.size > 0;
-        this.sessions.clear();
+        for (const id of [...this.sessions.keys()]) this.removeSession(id);
         this.destroyActiveResponses();
-        if (hadSessions) await this.persist();
+        if (this.hasPendingRevocations()) await this.persist();
+    }
+
+    /** Writes revocations that an earlier failed write left pending; resolves only once they are on disk. */
+    async flushPendingRevocations(): Promise<void> {
+        await this.ensureLoaded();
+        if (this.hasPendingRevocations()) await this.persist();
     }
 
     checkRateLimit(clientKey: string): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
