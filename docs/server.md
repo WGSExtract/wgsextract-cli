@@ -316,6 +316,13 @@ folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
 file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
 files are allowed.
 
+Allowing online-only files (`allow_online_only=1`) approves exactly the files
+admission named: the job may read those and no other online-only file. Its
+reference discovery skips other online-only files, and `reads align` or
+`reads realign` stops with an error rather than align to an online-only FASTA
+from a library folder, which admission can't name; choose that FASTA as `ref`
+instead.
+
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
 older index is not necessarily stale: preflight checks what the index
