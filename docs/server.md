@@ -755,7 +755,10 @@ without making another edit.
   (500 `delete_restore_failed`) says where it is. If the server stops
   mid-deletion, the next deletion in that folder puts leftovers back, or
   logs a warning naming any it can't. You can also move them back yourself
-  from `.wgse-delete-quarantine/<id>/`.
+  from `.wgse-delete-quarantine/<id>/`. Nothing is put back from a
+  quarantine folder that another user owns or can change, and deletions in
+  that folder fail (500 `delete_failed`, naming it) until you check and
+  remove it.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on

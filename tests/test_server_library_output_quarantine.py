@@ -246,7 +246,7 @@ def test_2252_quarantine_folder_is_private_while_in_use(
     output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
     quarantine = output.parent / QUARANTINE_FOLDER
     quarantine.mkdir()
-    quarantine.chmod(0o777)
+    quarantine.chmod(0o755)
     guard = PathGuard([root], allow_destructive=True)
     modes: list[int] = []
     _before_first_rename(
@@ -257,3 +257,76 @@ def test_2252_quarantine_folder_is_private_while_in_use(
 
     assert modes == [0o700]
     assert not output.exists()
+
+
+def _not_mine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every file look owned by another user."""
+    uid = os.geteuid()
+    monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
+
+
+def _world_writable(quarantine: Path) -> None:
+    quarantine.chmod(0o777)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners and modes")
+@pytest.mark.parametrize(
+    ("make_untrusted", "reason"),
+    [
+        (lambda _quarantine, monkeypatch: _not_mine(monkeypatch), "another user"),
+        (lambda quarantine, _monkeypatch: _world_writable(quarantine), "other users"),
+    ],
+    ids=["foreign", "writable"],
+)
+def test_2252_untrusted_quarantine_is_never_restored_from(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    make_untrusted: Callable[[Path, pytest.MonkeyPatch], None],
+    reason: str,
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / QUARANTINE_FOLDER
+    planted = _make_file(quarantine / "a" / "planted.bam", b"planted")
+    (quarantine / "a").chmod(0o700)
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    make_untrusted(quarantine, monkeypatch)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert reason in str(error.value) and str(quarantine) in str(error.value)
+    assert str(quarantine) in caplog.text
+    assert not (folder / "planted.bam").exists()
+    assert planted.read_bytes() == b"planted"
+    assert output.read_bytes() == b"generated"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_2252_writable_slot_is_never_restored_from(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / QUARANTINE_FOLDER
+    planted = _make_file(quarantine / "a" / "planted.bam", b"planted")
+    (quarantine / "a").chmod(0o777)
+    left = _make_file(quarantine / "b" / "left.bam", b"left-behind")
+    (quarantine / "b").chmod(0o700)
+    quarantine.chmod(0o700)
+    guard = PathGuard([root], allow_destructive=True)
+
+    with caplog.at_level(logging.WARNING):
+        _delete(output, guard)
+
+    assert not output.exists()
+    assert not (folder / "planted.bam").exists()
+    assert planted.read_bytes() == b"planted"
+    assert f"Didn't restore anything from {planted.parent}" in caplog.text
+    assert (folder / "left.bam").read_bytes() == b"left-behind"
+    assert not left.exists()
