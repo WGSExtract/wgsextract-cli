@@ -387,6 +387,19 @@ def test_2252_writable_slot_is_never_restored_from(
     assert not left.exists()
 
 
+def _quarantine_decision(*, created: bool) -> str:
+    """Use a quarantine folder, refuse it with the reason, or delete in place."""
+    path = Path("quarantine")
+    try:
+        library_output_quarantine._require_private(path, path, created=created)
+    except RequestError as refused:
+        assert (refused.status, refused.code) == (500, "delete_failed")
+        return str(refused)
+    except library_output_quarantine._QuarantineUnavailable:
+        return "in place"
+    return "used"
+
+
 @pytest.mark.parametrize(
     ("access", "created", "outcome"),
     [
@@ -409,19 +422,23 @@ def test_2252_quarantine_folder_access_decides_use_refusal_or_in_place(
         "_folder_access",
         lambda _folder, _path, *, created: access,
     )
-    path = Path("quarantine")
 
-    def decide() -> str:
-        try:
-            library_output_quarantine._require_private(path, path, created=created)
-        except RequestError as refused:
-            assert (refused.status, refused.code) == (500, "delete_failed")
-            return str(refused)
-        except library_output_quarantine._QuarantineUnavailable:
-            return "in place"
-        return "used"
+    assert outcome in _quarantine_decision(created=created)
 
-    assert outcome in decide()
+
+@pytest.mark.parametrize(
+    ("created", "outcome"),
+    [(False, "its permissions can't be checked"), (True, "in place")],
+)
+def test_2252_quarantine_whose_access_check_fails_is_refused_unless_just_made(
+    monkeypatch: pytest.MonkeyPatch, created: bool, outcome: str
+) -> None:
+    def unreadable(_folder: object, _path: Path, *, created: bool) -> str:
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(library_output_quarantine, "_folder_access", unreadable)
+
+    assert outcome in _quarantine_decision(created=created)
 
 
 def _without_permissions(

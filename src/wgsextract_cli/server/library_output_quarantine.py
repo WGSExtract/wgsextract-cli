@@ -120,15 +120,18 @@ def _require_private(folder: int | Path, path: Path, *, created: bool) -> None:
 
     POSIX folders become 0700; Windows ones must keep the owner-only DACL
     they were created with. A folder that already existed and that other
-    users could write to may hold their files, so it is neither used nor
-    restored from; tightening it would only hide that. ``created`` marks a
-    folder this deletion just made: if that one can't be made owner-only, as
-    on a filesystem without permissions, ``_QuarantineUnavailable`` tells
-    the deletion to fall back to deleting in place.
+    users could write to, or whose permissions can't be read, may hold their
+    files, so it is neither used nor restored from; tightening it would only
+    hide that. ``created`` marks a folder this deletion just made: if that
+    one can't be made owner-only, as on a filesystem without permissions,
+    ``_QuarantineUnavailable`` tells the deletion to fall back to deleting in
+    place.
     """
     try:
         access = _folder_access(folder, path, created=created)
     except OSError as error:
+        if not created:
+            raise _refused(path, f"its permissions can't be checked: {error}") from None
         raise _QuarantineUnavailable(f"{path} can't be made private: {error}") from None
     if access == "private":
         return
