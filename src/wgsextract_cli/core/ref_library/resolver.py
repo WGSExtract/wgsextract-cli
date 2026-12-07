@@ -232,7 +232,7 @@ def resolve_metadata_reference(
     and never opening online-only files or anything beyond ``probe``'s
     bounds."""
     with (
-        execution_context.bound(allow_online_only=False),
+        execution_context.bound(approved_online_only=frozenset()),
         sample_workspace.recording_paused(),
     ):
         try:

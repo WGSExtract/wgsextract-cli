@@ -23,6 +23,12 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core._context_state import ConfigState, execution
+from wgsextract_cli.core.paths import (
+    PathInput,
+    absolute_path,
+    expand_path,
+    is_cloud_offline_path,
+)
 
 if TYPE_CHECKING:
     import threading
@@ -57,7 +63,9 @@ class ExecutionContext:
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
     server_job: bool = False
-    allow_online_only: bool = False
+    # The online-only files this job's admission disclosed and the user
+    # approved (online_only_key()s): the only ones execution may read.
+    approved_online_only: frozenset[str] = frozenset()
     conversion_evidence: Mapping[str, Any] | None = None
 
 
@@ -67,6 +75,21 @@ _EMPTY = ExecutionContext()  # frozen, so a safe shared default
 def current() -> ExecutionContext:
     """The running operation's context (an empty one outside any)."""
     return execution.get() or _EMPTY
+
+
+def online_only_key(path: PathInput) -> str:
+    """How ``approved_online_only`` names a file: absolute, case-folded where
+    the platform is, without resolving links (that would open the file)."""
+    return os.path.normcase(os.fspath(absolute_path(expand_path(path))))
+
+
+def is_unapproved_online_only(path: PathInput) -> bool:
+    """True when ``path`` is a Windows online-only file that this operation's
+    admission did not disclose and the user did not approve: reading it would
+    download it. Reference discovery must skip such files."""
+    return is_cloud_offline_path(path) and (
+        online_only_key(path) not in current().approved_online_only
+    )
 
 
 @contextlib.contextmanager

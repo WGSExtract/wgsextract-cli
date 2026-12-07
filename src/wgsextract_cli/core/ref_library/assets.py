@@ -25,7 +25,6 @@ from wgsextract_cli.core.paths import (
     absolute_path,
     append_suffix,
     expand_path,
-    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 
@@ -339,13 +338,13 @@ def read_fai_lengths(
     allow_online_only: bool = False,
     probe: ReferenceProbe | None = None,
 ) -> dict[str, int]:
-    """Contig lengths from the FASTA's .fai index; empty if it is missing or
-    unreadable."""
+    """Contig lengths from the FASTA's .fai index; empty if it is missing,
+    unreadable, or online-only without this job's approval (unless
+    ``allow_online_only``, a caller's own consent for this index)."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
-    permitted = allow_online_only or execution_context.current().allow_online_only
     if not read_scope.may_follow(index) or (
-        not permitted and is_cloud_offline_path(index)
+        not allow_online_only and execution_context.is_unapproved_online_only(index)
     ):
         return lengths
     _check_probe_bounds(index, probe)
@@ -384,11 +383,10 @@ def fasta_index_build(
     if build := build_from_chr1_length(lengths):
         return build
     dict_path = Path(reference_dict_path(fasta))
-    allow_offline = execution_context.current().allow_online_only
     try:
         readable = (
             read_scope.may_follow(dict_path)
-            and (allow_offline or not is_cloud_offline_path(dict_path))
+            and not execution_context.is_unapproved_online_only(dict_path)
             and dict_path.is_file()
         )
         if readable:
@@ -425,9 +423,8 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path) or (
-        not execution_context.current().allow_online_only
-        and is_cloud_offline_path(path)
+    if not read_scope.may_follow(path) or execution_context.is_unapproved_online_only(
+        path
     ):
         return ""
     if probe is not None and not Path(path).is_file():
@@ -522,10 +519,7 @@ def resolve_input_reference_fasta(
     if (
         read_scope.may_follow(manifest_path)
         and manifest_path.is_file()
-        and (
-            execution_context.current().allow_online_only
-            or not is_cloud_offline_path(manifest_path)
-        )
+        and not execution_context.is_unapproved_online_only(manifest_path)
     ):
         _check_probe_bounds(manifest_path, probe)
         try:

@@ -201,10 +201,15 @@ def _stream_vcf_snps(
 
 
 def _fasta_is_online_only(fasta: Path) -> bool:
+    """Whether sampling ``fasta`` would read an online-only file this job
+    wasn't approved to read: discovery never widens an approval."""
     candidates = [fasta, Path(f"{fasta}.fai")]
     if fasta.name.lower().endswith((".gz", ".bgz", ".bgzf")):
         candidates.append(Path(f"{fasta}.gzi"))
-    return any(is_cloud_offline_path(candidate) for candidate in candidates)
+    return any(
+        execution_context.is_unapproved_online_only(candidate)
+        for candidate in candidates
+    )
 
 
 def _candidate_fastas(
@@ -432,8 +437,9 @@ def identify_vcf_reference(
 ) -> VcfReferenceDetection:
     """Identify a VCF's reference model (header first) or Major Build (body sampling fallback)."""
     path_str = os.fspath(vcf_path)
-    permitted = allow_online_only or execution_context.current().allow_online_only
-    vcf_online_only = not permitted and is_cloud_offline_path(path_str)
+    vcf_online_only = not allow_online_only and (
+        execution_context.is_unapproved_online_only(path_str)
+    )
     if vcf_online_only:
         if header is None:
             return VcfReferenceDetection(
@@ -501,9 +507,9 @@ def identify_vcf_reference(
 
         ref_lib_dir = resolve_reference_library(None)
     candidates = _candidate_fastas(
-        ref_lib_dir, reference_fasta, allow_online_only=permitted
+        ref_lib_dir, reference_fasta, allow_online_only=allow_online_only
     )
-    ref_match = _match_ref_bases(sites, candidates, allow_online_only=permitted)
+    ref_match = _match_ref_bases(sites, candidates, allow_online_only=allow_online_only)
     if ref_match is not None:
         major, canon, matched, compared, runner_up = ref_match
         detail = (

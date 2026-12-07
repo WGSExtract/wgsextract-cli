@@ -219,7 +219,7 @@ def realign_library_reference(
     """The FASTA ``reads realign`` falls back to for decoding a CRAM of
     ``header``: ``library_fasta_by_signature``, which searches the built-in
     default library when none is configured."""
-    with execution_context.bound(allow_online_only=False):
+    with execution_context.bound(approved_online_only=frozenset()):
         try:
             fasta = library_fasta_by_signature(
                 calculate_bam_md5("", header=header), probe=probe
