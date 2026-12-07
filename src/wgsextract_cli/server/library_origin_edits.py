@@ -152,14 +152,18 @@ def apply_origin_batch(
                 raise save_error
         except (OSError, RequestError) as error:
             unapplied = [item_label for _, item_label, _ in groups[index:]]
-            partial = bool(done) and len(done) < len(group_fids)
-            if partial:
+            rest = [fid for fid in group_fids if fid not in done]
+            if done and not rest:
+                # Every file's catalogs hold the change; only library.json,
+                # which no longer decides them, wasn't written.
+                applied = [*applied, label]
+                unapplied = unapplied[1:]
+            elif done:
                 # Part of this person's files changed: name which ones.
                 applied = [*applied, f"{label} ({_file_names(done, scanned)})"]
-                rest = [fid for fid in group_fids if fid not in done]
                 unapplied[0] = f"{label} ({_file_names(rest, scanned)})"
             raise _batch_failure_error(
-                error, applied, unapplied, multi_person=multi_person or partial
+                error, applied, unapplied, multi_person=multi_person or bool(done)
             ) from error
         applied.append(label)
 

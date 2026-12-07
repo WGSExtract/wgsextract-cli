@@ -1,7 +1,8 @@
 """When a server catalog save counts as committed (#2275): the lock is taken
 in the folder the save opened, an error after the catalog is replaced never
-undoes what depends on it, a library.json change counts only once written,
-and an import keeps library.json's origin marks."""
+undoes what depends on it, a library.json change counts only once written
+while a person whose catalogs all saved counts as applied, and an import
+keeps library.json's origin marks."""
 
 from __future__ import annotations
 
@@ -246,6 +247,58 @@ def test_2275_origin_change_reports_no_registry_only_file_whose_write_failed(
             "listed_only.vcf": "lab",
         }
     assert source.config_path.read_bytes() == source_before
+
+
+@pytest.mark.parametrize(
+    ("people", "applied", "not_applied"),
+    [(("Alice", "Bob"), "Alice", "Bob"), (("Alice",), "Alice", "none")],
+    ids=["two-people", "one-person"],
+)
+def test_2275_origin_change_reports_a_person_whose_catalogs_all_saved_as_applied(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    people: tuple[str, ...],
+    applied: str,
+    not_applied: str,
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    entries = {
+        name: _lab_entry(name, f"{name.lower()}.bam", mg_root) for name in people
+    }
+
+    def failing_registry_write(path: Path, data: bytes) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with _serve(
+        tmp_path / "state", [mg_root], browse_roots=[mg_root], allow_destructive=True
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        by_person = _people_by_name(inv)
+        file_ids = [
+            _by_name(by_person[name])[f"{name.lower()}.bam"]["id"] for name in people
+        ]
+        with monkeypatch.context() as mp:
+            mp.setattr(server_registry, "atomic_write", failing_registry_write)
+            status, failed = client.request(
+                "POST",
+                "/library/files/origin",
+                {
+                    "version": inv["version"],
+                    "file_ids": file_ids,
+                    "origin": "generated",
+                },
+            )
+        assert (status, failed["error"]["code"]) == (500, "registry_save_failed")
+        message = failed["error"]["message"]
+        assert f"Applied: {applied}. Not applied: {not_applied}." in message
+
+        after = _people_by_name(_inventory(client))
+        assert _by_name(after["Alice"])["alice.bam"]["origin"] == "generated"
+    alice, alice_bam = entries["Alice"]
+    record = load_entry(alice.folder, alice.id).find(alice_bam)
+    assert record is not None and record.origin == "generated"
 
 
 def test_2275_import_keeps_a_registry_lab_mark_for_a_file_sent_without_origin(

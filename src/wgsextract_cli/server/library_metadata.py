@@ -348,7 +348,7 @@ def _batch_failure_error(
             return error
         return RequestError(status, code, f"Could not save library state: {error}")
     applied_str = ", ".join(applied) if applied else "none"
-    unapplied_str = ", ".join(unapplied)
+    unapplied_str = ", ".join(unapplied) if unapplied else "none"
     return RequestError(
         status,
         code,
