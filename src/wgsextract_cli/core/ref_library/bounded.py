@@ -7,19 +7,23 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import PathInput, expand_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
+    ReferenceProbeLimit,
     header_sequences,
+    library_fasta_by_signature,
     reference_dict_path,
+    resolve_reference_library,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
-MAX_INDEX_BYTES = ReferenceProbe().max_index_bytes
+_PROBE = ReferenceProbe()
+MAX_INDEX_BYTES = _PROBE.max_index_bytes
 IndexStatus = Literal["missing", "ok", "uninspectable"]
 
 
@@ -153,6 +157,65 @@ def local_metadata(
     )
 
 
+def _explicit_reference(fasta: Path) -> ProbedReference:
+    lengths, dictionary, uninspectable = local_metadata(fasta)
+    if uninspectable is not None:
+        return ProbedReference(None, {}, [], uninspectable)
+    return ProbedReference(fasta, lengths, dictionary)
+
+
+def _decodes(reference: ProbedReference, header: str) -> bool:
+    """Whether ``reference``'s bounded .fai/.dict show it decodes a CRAM of
+    ``header``: every contig's length, and its M5 where both record one."""
+    sequences = header_sequences(header)
+    if not reference.lengths or not sequences:
+        return False
+    try:
+        return not alignment_reference_problems(
+            sequences,
+            reference.lengths,
+            reference.dictionary,
+            allow_reference_subset=False,
+        )
+    except (KeyError, ValueError):
+        return False
+
+
+def resolve_bounded_realign_source(
+    input_ref: PathInput | None,
+    target: PathInput | None,
+    header: str,
+    *,
+    probe: ReferenceProbe = _PROBE,
+) -> ProbedReference:
+    """The FASTA ``reads realign`` decodes an input CRAM with
+    (``_input_cram_reference``): --input-ref, else --ref when its bounded
+    .fai/.dict show it encodes the CRAM, else ``library_fasta_by_signature``,
+    which searches the built-in default library when none is configured."""
+    if input_ref is not None:
+        explicit = Path(expand_path(input_ref))
+        if not read_scope.may_follow(explicit) or not explicit.is_file():
+            return ProbedReference(None, {}, [])
+        return _explicit_reference(explicit)
+    if target is not None:
+        candidate = Path(expand_path(target))
+        if read_scope.may_follow(candidate) and candidate.is_file():
+            encoder = _explicit_reference(candidate)
+            if encoder.unconfirmed is not None or _decodes(encoder, header):
+                return encoder
+    with execution_context.bound(allow_online_only=False):
+        try:
+            fasta = library_fasta_by_signature(
+                calculate_bam_md5("", header=header), probe=probe
+            )
+        except ReferenceProbeLimit as limit:
+            return ProbedReference(None, {}, [], limit.path)
+        except OSError as error:
+            unlisted = error.filename or resolve_reference_library()
+            return ProbedReference(None, {}, [], Path(unlisted))
+    return _explicit_reference(Path(fasta)) if fasta else ProbedReference(None, {}, [])
+
+
 def resolve_bounded_cram_source(
     specified: PathInput | None, header: str
 ) -> ProbedReference:
@@ -168,10 +231,7 @@ def resolve_bounded_cram_source(
     if expanded is not None and not read_scope.may_follow(expanded):
         return unconfirmed
     if expanded is not None and expanded.is_file():
-        ref_lengths, dictionary, uninspectable = local_metadata(expanded)
-        if uninspectable is not None:
-            return unconfirmed._replace(unconfirmed=uninspectable)
-        return ProbedReference(expanded, ref_lengths, dictionary)
+        return _explicit_reference(expanded)
     lengths = sequence_lengths(header)
     if not lengths:
         return unconfirmed

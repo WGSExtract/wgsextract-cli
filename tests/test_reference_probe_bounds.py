@@ -17,8 +17,10 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
-from wgsextract_cli.core import config
+from wgsextract_cli.commands.realignment.preparation import _input_cram_reference
+from wgsextract_cli.core import config, runtime
 from wgsextract_cli.core import paths as core_paths
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.ref_library import resolver
 from wgsextract_cli.core.ref_library.assets import (
@@ -28,6 +30,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
     reference_fasta_candidates,
     reference_genomes_dir,
+    resolve_reference_library,
 )
 from wgsextract_cli.core.ref_library.bounded import ProbedReference
 from wgsextract_cli.core.ref_library.resolver import (
@@ -36,6 +39,7 @@ from wgsextract_cli.core.ref_library.resolver import (
     resolve_metadata_reference,
 )
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.server.job_paths import Submission, prepare_submission
@@ -44,6 +48,7 @@ from wgsextract_cli.server.preflight import inspect_submission
 from wgsextract_cli.server.reference_probe import (
     cram_source_reference,
     local_reference,
+    realign_source_reference,
     unconfirmed_message,
 )
 
@@ -485,3 +490,87 @@ def test_2291_an_os_error_without_a_filename_leaves_the_reference_unconfirmed(
     assert resolve_metadata_reference(None, md5_sig=None) == ReferenceSelection(
         None, library
     )
+
+
+def _default_library_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lengths: dict[str, int]
+) -> Path:
+    """An online-only FASTA with a local .fai of ``lengths`` in the built-in
+    default library, with no reference_library configured."""
+    default = tmp_path / "share" / "reference"
+    default.mkdir(parents=True)
+    fasta = default / "custom.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    Path(f"{fasta}.fai").write_text(
+        "".join(f"{name}\t{length}\t6\t60\t61\n" for name, length in lengths.items()),
+        encoding="utf-8",
+    )
+    offline = (fasta.stat().st_dev, fasta.stat().st_ino)
+    monkeypatch.setattr(runtime, "shared_data_root", lambda: tmp_path / "share")
+    monkeypatch.delitem(config.settings, "reference_library", raising=False)
+    monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: (
+            stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == offline
+        ),
+    )
+    return fasta
+
+
+@needs_tools("samtools")
+def test_2291_realign_discloses_the_default_library_fasta_decoding_its_cram(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encoder = tmp_path / "encoder"
+    encoder.mkdir()
+    source = encoder / "source.fa"
+    source.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(source)])
+    bam = sam_to_bam(["@HD\tVN:1.6", "@SQ\tSN:chr1\tLN:100"], tmp_path / "reads.bam")
+    cram = tmp_path / "reads.cram"
+    run_command(["samtools", "view", "-C", "-T", str(source), "-o", str(cram), bam])
+    fasta = _default_library_fasta(tmp_path, monkeypatch, {"chr1": 100})
+
+    # Unconfigured, realign still decodes the CRAM with the default library's
+    # FASTA; readiness checks it and admission names it.
+    job = SimpleNamespace(input=str(cram), input_ref=None, ref=None)
+    assert _input_cram_reference(job) == ["-T", str(fasta)]  # type: ignore[arg-type]
+    header = read_cram_header(cram)
+    assert header
+    readiness = realign_source_reference(None, None, header, PathGuard([tmp_path]))
+    assert readiness.fasta == fasta
+    submission = _submission(tmp_path, cram, "reads/realign")
+    assert ("input_ref", fasta) in submission.online_only_fields
+    diagnostics, _, _ = inspect_submission(
+        "reads/realign", submission, PathGuard([tmp_path])
+    )
+    assert "reference_unconfirmed" not in {row["code"] for row in diagnostics}
+    with pytest.raises(RequestError) as refused:
+        submission.require_admissible()
+    assert (refused.value.status, refused.value.code) == (409, "file_online_only")
+
+
+@needs_tools("bcftools")
+def test_2291_variantqc_discloses_the_default_library_fasta_it_passes_as_r(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lengths = {"chr1": 248956422, "chrY": 57227415}
+    fasta = _default_library_fasta(tmp_path, monkeypatch, lengths)
+    vcf = tmp_path / "calls.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(f"##contig=<ID={n},length={ln}>\n" for n, ln in lengths.items())
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        + "chr1\t1000\t.\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+
+    # run_variantqc's ReferenceLibrary(ref or resolve_reference_library(), ...).
+    worker = ReferenceLibrary(
+        resolve_reference_library(), calculate_bam_md5(vcf, None), input_path=vcf
+    )
+    assert worker.fasta == str(fasta)
+    submission = _submission(tmp_path, vcf, "vcf/variantqc")
+    assert ("ref", fasta) in submission.online_only_fields

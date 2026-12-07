@@ -490,6 +490,17 @@ def find_fasta_by_signature(
     return None
 
 
+def library_fasta_by_signature(
+    signature: str, *, probe: ReferenceProbe | None = None
+) -> str | None:
+    """The FASTA ``find_fasta_by_signature`` finds in the configured reference
+    library, else the built-in default one (``resolve_reference_library``)."""
+    reflib = resolve_reference_library()
+    return find_fasta_by_signature(
+        [reflib, reference_genomes_dir(reflib)], signature, probe=probe
+    )
+
+
 def find_reference_fasta(
     root: PathInput, *hints: PathInput | None, probe: ReferenceProbe | None = None
 ) -> str:

@@ -62,6 +62,7 @@ from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
     cram_source_reference,
     local_reference,
+    realign_source_reference,
     reference_incompatible,
     unconfirmed_message,
 )
@@ -744,13 +745,17 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
-    reference, reference_lengths, dictionary, unconfirmed, needs_records = (
-        cram_source_reference(specified, header, guard)
-        if name == "extract/y-mt-extract" and kind == "cram"
-        else local_reference(
+    if name == "extract/y-mt-extract" and kind == "cram":
+        probed = cram_source_reference(specified, header, guard)
+    elif name == "reads/realign":
+        probed = realign_source_reference(
+            specified, getattr(params, "ref", None), header, guard
+        )
+    else:
+        probed = local_reference(
             specified, path, header, guard, operation=name, alignment=alignment
         )
-    )
+    reference, reference_lengths, dictionary, unconfirmed, needs_records = probed
     if reference is None:
         if (
             required

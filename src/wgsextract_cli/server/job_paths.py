@@ -30,7 +30,9 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_fasta_candidates,
     reference_genomes_dir,
     resolve_input_reference_fasta,
+    resolve_reference_library,
 )
+from wgsextract_cli.core.ref_library.bounded import resolve_bounded_realign_source
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceSelection,
@@ -141,21 +143,17 @@ def _disclosed_reference(
 
 
 def _online_only_reference_files(
-    specified: Path | None, input_path: Path
+    folders: list[str], input_path: Path | None
 ) -> tuple[tuple[Path, ...], Path | None]:
-    """The online-only files of every FASTA the worker may select for
-    ``input_path`` (in the library's folders, beside the input, and the one
-    the input's manifest names) and of their indexes. Else, with no files,
-    the folder that can't be listed or the manifest beyond the probe's
-    bounds: the worker's FASTA may then be any file."""
-    root = library_roots(specified).root
-    if root is None:
-        return (), None
+    """The online-only files of every FASTA the worker may select in
+    ``folders`` or by ``input_path``'s manifest, and of their indexes. Else,
+    with no files, the folder that can't be listed or the manifest beyond the
+    probe's bounds: the worker's FASTA may then be any file."""
     try:
         fastas = [
             *(
                 fasta
-                for folder in reference_search_dirs(root, input_path)
+                for folder in folders
                 for fasta in reference_fasta_candidates(folder)
             ),
             resolve_input_reference_fasta(input_path, probe=_DISCLOSURE_PROBE),
@@ -163,7 +161,7 @@ def _online_only_reference_files(
     except ReferenceProbeLimit as limit:
         return (), limit.path
     except OSError as error:
-        return (), Path(error.filename or root)
+        return (), Path(error.filename or folders[0])
     files = (
         path
         for fasta in fastas
@@ -171,6 +169,56 @@ def _online_only_reference_files(
         for path in _online_only_fasta_candidates(Path(fasta))
     )
     return tuple(path for path in files if is_cloud_offline_path(path)), None
+
+
+def _reference_folders(
+    op_name: str, specified: Path | None, input_path: Path
+) -> tuple[list[str], Path | None]:
+    """The folders the worker selects its FASTA from, and the input whose
+    manifest may name one: ``reads realign`` decodes a CRAM with a FASTA
+    from the reference library (``library_fasta_by_signature``)."""
+    if op_name == "reads/realign":
+        library = resolve_reference_library()
+        return [library, reference_genomes_dir(library)], None
+    root = library_roots(specified).root
+    if root is None:
+        return [], None
+    return reference_search_dirs(root, input_path), input_path
+
+
+# Operations whose worker's ReferenceLibrary falls back to the built-in default
+# library (resolve_reference_library()) when --ref is not given.
+_DEFAULT_LIBRARY_OPERATIONS = frozenset({"vcf/variantqc"})
+
+
+def _worker_references(
+    op_name: str,
+    params: Params,
+    specified: Path | None,
+    header: str,
+    input_path: Path,
+    *,
+    alignment: bool,
+) -> list[ReferenceSelection]:
+    """Each FASTA the worker may select for ``input_path``, or the bound that
+    left it unconfirmed."""
+    if op_name == "reads/realign":
+        # --ref, disclosed as given, when it encodes the CRAM; else the
+        # library's FASTA. --input-ref is a FASTA, or the job fails.
+        probed = resolve_bounded_realign_source(
+            None, getattr(params, "ref", None), header, probe=_DISCLOSURE_PROBE
+        )
+        return [ReferenceSelection(probed.fasta, probed.unconfirmed)]
+    # The worker's ReferenceLibrary, with and without the input (base_args()
+    # passes none); a VCF's worker may pass its signature or none.
+    signatures: set[str | None] = {calculate_bam_md5("", header=header)}
+    if not alignment:
+        signatures.add(None)
+    return [
+        _disclosed_reference(specified, md5_sig, header, candidate_input)
+        for md5_sig in signatures
+        for candidate_input in (None, input_path)
+    ]
 
 
 def reference_unconfirmed_message(path: Path) -> str:
@@ -287,6 +335,8 @@ def online_only_input_entries(
                 and (guard is None or guard.allows(specified))
                 and specified.is_dir()
             ):
+                if specified is None and op_name in _DEFAULT_LIBRARY_OPERATIONS:
+                    specified = Path(resolve_reference_library())
                 for input_path, kind in genomic_inputs:
                     alignment = kind in {"bam", "cram"}
                     if (
@@ -298,32 +348,27 @@ def online_only_input_entries(
                     header = _genomic_header(input_path, kind)
                     if not header:
                         continue
-                    # The worker's ReferenceLibrary, with and without the
-                    # input (base_args() passes none); a VCF's worker may
-                    # pass its signature or none.
-                    signatures: set[str | None] = {calculate_bam_md5("", header=header)}
-                    if not alignment:
-                        signatures.add(None)
-                    for md5_sig in signatures:
-                        for candidate_input in (None, input_path):
-                            worker_ref, unconfirmed, needs_records = (
-                                _disclosed_reference(
-                                    specified, md5_sig, header, candidate_input
-                                )
-                            )
-                            for candidate in (
-                                _online_only_fasta_candidates(worker_ref)
-                                if worker_ref
-                                else ()
-                            ):
-                                record(ref_field, candidate)
-                            # A VCF's records may swap the guessed FASTA.
-                            if (beyond := unconfirmed or needs_records) is not None:
-                                unconfirmed_inputs.setdefault(input_path, beyond)
+                    for worker_ref, unconfirmed, needs_records in _worker_references(
+                        op_name,
+                        params,
+                        specified,
+                        header,
+                        input_path,
+                        alignment=alignment,
+                    ):
+                        for candidate in (
+                            _online_only_fasta_candidates(worker_ref)
+                            if worker_ref
+                            else ()
+                        ):
+                            record(ref_field, candidate)
+                        # A VCF's records may swap the guessed FASTA.
+                        if (beyond := unconfirmed or needs_records) is not None:
+                            unconfirmed_inputs.setdefault(input_path, beyond)
                 # The worker's FASTA is unknown: name every one it may use.
                 for input_path in unconfirmed_inputs:
                     files, unlisted = _online_only_reference_files(
-                        specified, input_path
+                        *_reference_folders(op_name, specified, input_path)
                     )
                     for candidate in files:
                         record(ref_field, candidate)

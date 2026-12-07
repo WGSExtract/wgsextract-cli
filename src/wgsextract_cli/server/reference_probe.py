@@ -11,6 +11,7 @@ from wgsextract_cli.core.ref_library.bounded import (
     local_metadata,
     read_bounded_fai,
     resolve_bounded_cram_source,
+    resolve_bounded_realign_source,
 )
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
@@ -171,6 +172,15 @@ def cram_source_reference(
     full GRCh38 FASTA); see ``resolve_bounded_cram_source``."""
     with _guarded(guard):
         return resolve_bounded_cram_source(specified, header)
+
+
+def realign_source_reference(
+    input_ref: Path | None, target: Path | None, header: str, guard: PathGuard
+) -> ProbedReference:
+    """``reads realign``'s FASTA for decoding a CRAM input within ``guard``;
+    see ``resolve_bounded_realign_source``."""
+    with _guarded(guard):
+        return resolve_bounded_realign_source(input_ref, target, header)
 
 
 def t2t_diagnostics(
