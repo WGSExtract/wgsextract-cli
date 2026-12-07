@@ -26,6 +26,7 @@ _CATEGORY = frozenset(
     vep vep_output pharmcat pcat annotation annotations annotated trio family
     reference references ref refs genome genomes wgs wes exome sequencing
     people persons person samples sample individuals genetics mygenomes
+    microarray_singlets
     """.split()
 )
 # Kept narrow: a folder wrongly taken as a category merges that person into
@@ -46,7 +47,14 @@ _CATEGORY_PATTERN = re.compile(
 _SEPARATORS = re.compile(r"[\s._-]+")
 _CACHE_OR_DIGEST = re.compile(r"[0-9a-f]{24,}|(?:.*_)?caches?|pycache")
 _TOOL_OUTPUTS = {"pharmcat", "pcat", "vep_output", "wgsev6"}
-_PEOPLE_CONTAINERS = {"people", "persons", "samples", "individuals", "mygenomes"}
+_PEOPLE_CONTAINERS = {
+    "people",
+    "persons",
+    "samples",
+    "individuals",
+    "mygenomes",
+    "microarray_singlets",
+}
 _HEADER_TEMPLATE = re.compile(
     r"(?:23andme|ancestry|ftdna|myheritage|livingdna)_[a-z0-9_]+\.(?:txt|csv)$"
 )

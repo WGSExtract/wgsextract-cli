@@ -128,6 +128,7 @@ class JobManager:
         debug: bool = False,
         default_outdir: str | None = None,
         allowed: Iterable[str | os.PathLike[str]] | None = None,
+        catalog_root: Path | None = None,
         worker_command: list[str] | None = None,
         card: bool | None = None,
         network: str | None = None,
@@ -139,6 +140,7 @@ class JobManager:
 
         self.directory = directory
         self.allowed = None if allowed is None else [os.fspath(a) for a in allowed]
+        self.catalog_root = catalog_root
         self.default_outdir = default_outdir
         self.config_path = config_path
         self.working_copy_overrides = working_copy_overrides()
@@ -195,7 +197,9 @@ class JobManager:
         cleaner = None
         try:
             self.history = JobHistory(
-                directory, self.allowed or (), history_policy or JobHistoryPolicy()
+                directory,
+                self._effective_allowed if self.catalog_root else (self.allowed or ()),
+                history_policy or JobHistoryPolicy(),
             )
             self._prune_requested = not ephemeral and self.history.prune(
                 self._release_history
@@ -387,6 +391,16 @@ class JobManager:
                 origin=origin,
             )
 
+    def _effective_allowed(self) -> list[str] | None:
+        if self.allowed is None:
+            return None
+        if self.catalog_root is None:
+            return self.allowed
+        from .library_mygenomes import catalogued_allowed_paths
+
+        extra = catalogued_allowed_paths(self.catalog_root)
+        return [*self.allowed, *sorted(extra)] if extra else self.allowed
+
     def prepare_submission(
         self,
         op: Operation,
@@ -399,7 +413,7 @@ class JobManager:
             op,
             raw,
             guard,
-            allowed=self.allowed,
+            allowed=self._effective_allowed(),
             network=self.network,
             allow_large_download=self.allow_large_download,
             rerun=rerun,
@@ -458,7 +472,7 @@ class JobManager:
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
             self.history.save_admitted(job)
-            source = realign_source(job, self.allowed)
+            source = realign_source(job, self._effective_allowed())
             with self._lock:
                 self._jobs[job.id] = job
                 if source is not None:
@@ -659,7 +673,7 @@ class JobManager:
             workspace,
             self.config_path,
             self.debug,
-            self.allowed,
+            self._effective_allowed(),
             self.card,
             working_copy_overrides=self.working_copy_overrides,
         )
