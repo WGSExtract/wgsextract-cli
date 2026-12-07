@@ -8,8 +8,10 @@ crash leaves files in the quarantine folder, the next deletion in that folder
 puts them back, or logs where they are when their name is taken again.
 
 The quarantine folder and each slot must be owned by the current user and
-closed to everyone else: 0700 on POSIX, a protected owner-only DACL on
-Windows. One that another user owns or can change is never used or restored
+closed to other users: mode 0700 on POSIX, a protected owner-only DACL on
+Windows. POSIX folders are judged from their owner and mode bits alone, so
+an ACL entry a macOS folder inherits from its parent isn't checked. A
+folder that another user owns or can change is never used or restored
 from. Where no such folder can be made, as on a filesystem without
 permissions, the output is checked once more and deleted by name instead.
 """
@@ -264,38 +266,43 @@ def _unlink_entry(folder: int | Path, name: str) -> None:
     retry_windows_file_in_use(target.unlink)
 
 
-def _restore_from_slot(slot: int | Path, parent: int | Path, name: str) -> bool:
-    """Move ``name`` back to ``parent`` unless that name is taken; True on success."""
+def _restore_from_slot(
+    slot: int | Path, parent: int | Path, name: str
+) -> Exception | None:
+    """Move ``name`` back to ``parent`` without replacing anything there.
+
+    Returns None on success, else the error that kept it in the slot.
+    """
     if sys.platform != "win32":
         assert isinstance(parent, int) and isinstance(slot, int)
-        # A hard link never replaces an existing name. Directories, and
-        # filesystems without hard links, stay in quarantine instead.
+        # A hard link never replaces an existing name. Directories, files
+        # another user owns under protected_hardlinks, and filesystems
+        # without hard links stay in quarantine instead.
         try:
             os.link(
                 name, name, src_dir_fd=slot, dst_dir_fd=parent, follow_symlinks=False
             )
-        except (OSError, NotImplementedError):
-            return False
+        except (OSError, NotImplementedError) as error:
+            return error
         os.unlink(name, dir_fd=slot)
-        return True
+        return None
     assert isinstance(parent, Path) and isinstance(slot, Path)
     source, target = slot / name, parent / name
     # Windows rename without MOVEFILE_REPLACE_EXISTING never replaces a name.
     try:
         retry_windows_file_in_use(lambda: os.rename(source, target))
-    except OSError:
-        return False
-    return True
+    except OSError as error:
+        return error
+    return None
 
 
-def _left_in_quarantine(path: Path, original: Path) -> RequestError:
+def _left_in_quarantine(path: Path, original: Path, reason: Exception) -> RequestError:
     return RequestError(
         500,
         "delete_restore_failed",
         f"{original.name} changed before deletion and was moved aside to {path}. "
-        f"It couldn't be put back automatically, because {original} exists again "
-        "or this filesystem can't do it without risking a replacement. "
-        "Move it back yourself.",
+        f"Putting it back at {original} failed ({reason}); a restore never "
+        "replaces anything, so move it back yourself.",
     )
 
 
@@ -378,9 +385,10 @@ def _delete_through_slot(
         failure = _changed()
     except BaseException as error:
         failure = error
-    if not _restore_from_slot(slot.handle, parent, name):
+    kept = _restore_from_slot(slot.handle, parent, name)
+    if kept is not None:
         raise _left_in_quarantine(
-            slot.path / name, root.joinpath(*folder, name)
+            slot.path / name, root.joinpath(*folder, name), kept
         ) from failure
     raise failure
 
@@ -393,15 +401,16 @@ def _restore_slot(slot: _Slot, parent: int | Path, original: Path) -> bool:
         logging.warning(f"Didn't restore anything from {slot.path}: {refused}")
         return False
     for name in os.listdir(slot.handle):
-        if _restore_from_slot(slot.handle, parent, name):
+        kept = _restore_from_slot(slot.handle, parent, name)
+        if kept is None:
             logging.warning(
                 f"Restored {original / name} from an interrupted output deletion."
             )
         else:
             logging.warning(
                 f"An interrupted output deletion left {slot.path / name}; "
-                f"it couldn't be put back at {original / name}, so move it back "
-                "yourself."
+                f"putting it back at {original / name} failed ({kept}), so move "
+                "it back yourself."
             )
     return True
 
