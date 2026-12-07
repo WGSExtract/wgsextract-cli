@@ -86,6 +86,26 @@ def test_bootstrap_keeps_existing_reference_library(
     assert config.settings["reference_library"] == str(existing_reflib)
 
 
+def test_2194_bootstrap_under_server_job_never_saves_config(
+    tmp_path, monkeypatch, fake_aadr_download
+):
+    from wgsextract_cli.core import execution_context
+
+    config_path = tmp_path / "config.toml"
+    reflib = tmp_path / "reference"
+
+    monkeypatch.setattr(config, "get_config_path", lambda: config_path)
+    config.settings.clear()
+    monkeypatch.setattr(
+        "wgsextract_cli.core.reference_processing.download_bootstrap", _bootstrap
+    )
+
+    with execution_context.bound(server_job=True):
+        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+
+    assert not config_path.exists()
+
+
 def test_1087_gui_bootstrap_uses_library_not_last_selected_fasta(
     tmp_path, monkeypatch, fake_aadr_download
 ):
@@ -175,3 +195,122 @@ def test_bootstrap_upgrade_preserves_non_template_files_and_refuses_symlinks(tmp
 
     assert custom.read_bytes() == b"user-version\n"
     assert outside_file.read_bytes() == b"outside-secret\n"
+
+
+def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    from tests.server_helpers import _serve
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+    from wgsextract_cli.server.operations import PathGuard, RequestError
+
+    library = tmp_path / "library"
+    outside = tmp_path / "outside"
+    library.mkdir()
+    outside.mkdir()
+    old_ploidy_text = reference_processing._OLD_PLOIDY_TEMPLATES["GRCh38"]
+    external_ploidy = outside / "old_ploidy.txt"
+    external_ploidy.write_text(old_ploidy_text, encoding="utf-8")
+    (library / "ploidy_hg38.txt").symlink_to(external_ploidy)
+
+    with pytest.raises(RequestError) as refused:
+        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+    assert refused.value.code == "path_not_allowed"
+
+    config_path = config.get_config_path()
+    with config_path.open("a", encoding="utf-8") as handle:
+        handle.write(f'\nreference_library = "{library.as_posix()}"\n')
+    config.reload_settings()
+
+    with _serve(tmp_path, [library], network="off") as client:
+        status, error = client.request(
+            "POST", "/downloads", {"kind": "resource", "id": "bootstrap"}
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+
+        status, error = client.request(
+            "POST", "/ops/ref/bootstrap", {"ref": str(library)}
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.install_ploidy_files(str(library))
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.download_bootstrap(str(library))
+    assert external_ploidy.read_text(encoding="utf-8") == old_ploidy_text
+
+    # Symlinked normalization folder and symlinked merge destination outside scope.
+    (library / "ploidy_hg38.txt").unlink()
+    (library / "reference").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+    assert refused.value.code == "path_not_allowed"
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.normalize_bootstrap_layout(str(library))
+
+    (library / "reference").unlink()
+    staged = library / "reference" / "nested.txt"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("new\n", encoding="utf-8")
+    secret = outside / "secret.txt"
+    secret.write_text("keep\n", encoding="utf-8")
+    (library / "nested.txt").symlink_to(secret)
+    with pytest.raises(RequestError) as refused:
+        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+    assert refused.value.code == "path_not_allowed"
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            reference_processing.normalize_bootstrap_layout(str(library))
+    assert secret.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_2194_extract_archive_rejects_symlinked_partial_files(tmp_path: Path) -> None:
+    import io
+    import tarfile
+
+    import pytest
+
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    library = tmp_path / "library"
+    staged = library / "staged"
+    outside = tmp_path / "outside"
+    staged.mkdir(parents=True)
+    outside.mkdir(parents=True)
+    secret = outside / "secret.txt"
+    secret.write_bytes(b"original-secret")
+
+    # reference/ points to an in-library staging dir containing a symlinked .partial outside scope.
+    (library / "reference").symlink_to(staged, target_is_directory=True)
+    partial_link = staged / "chm13v2-grch38.chain.partial"
+    partial_link.symlink_to(secret)
+
+    archive = library / "bootstrap.tar.gz"
+    payload = b"chain-contents\n"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo("reference/chm13v2-grch38.chain")
+        info.size = len(payload)
+        tar.addfile(info, io.BytesIO(payload))
+
+    with read_scope.limited_to_folders([library]):
+        with pytest.raises(WGSExtractError, match="Unsafe extraction partial path"):
+            reference_processing.extract_archive_keep_existing(
+                str(archive), str(library)
+            )
+    assert secret.read_bytes() == b"original-secret"
+    assert partial_link.is_symlink()
+
+    # In-library symlinked .partial is also rejected without overwriting its target.
+    partial_link.unlink()
+    local_target = library / "local.txt"
+    local_target.write_bytes(b"local-original")
+    partial_link.symlink_to(local_target)
+    with pytest.raises(WGSExtractError, match="Unsafe extraction partial path"):
+        reference_processing.extract_archive_keep_existing(str(archive), str(library))
+    assert local_target.read_bytes() == b"local-original"

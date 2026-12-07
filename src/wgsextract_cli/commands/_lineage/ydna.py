@@ -290,12 +290,14 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     human_output("-" * 30)
     human_output(content)
     if tree_links:
+        from wgsextract_cli.core.lineage_links import link_target
+
         from .links import print_tree_links
 
         for row in rows:
             # The terminal SNP, rather than the long-form lineage, identifies
             # branches in the public trees.
-            print_tree_links(row.get("Hg_marker") or row.get("Hg") or "")
+            print_tree_links(link_target(row.get("Hg"), marker=row.get("Hg_marker")))
     human_output("-" * 30 + "\n")
 
 

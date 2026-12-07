@@ -4,8 +4,7 @@ from . import _LIBRARY, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
     "ref bootstrap": _h(
-        f"{_LIBRARY}: the bootstrap liftover chains, chip templates and other "
-        "small files.",
+        f"{_LIBRARY}: bootstrap liftover chains, chip templates and small files.",
         "wgsextract ref bootstrap",
     ),
     "ref library": _h(
@@ -14,7 +13,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref library --install hs38",
     ),
     "ref status": _h(
-        "Prints the reference library's status; writes no files.",
+        "Prints library status; writes no files.",
         "wgsextract ref status",
     ),
     "ref recheck": _h(
@@ -100,7 +99,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref gene-map",
     ),
     "ref clinvar": _h(
-        f"{_LIBRARY}: ClinVar VCFs for hg19 and hg38.",
+        f"{_LIBRARY}: hg19/hg38 ClinVar VCFs.",
         "wgsextract ref clinvar",
     ),
     "ref dbsnp": _h(
@@ -111,25 +110,23 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref dbsnp --delete",
     ),
     "ref gnomad": _h(
-        f"{_LIBRARY}: gnomAD allele-frequency files.",
+        f"{_LIBRARY}: gnomAD frequency files.",
         "wgsextract ref gnomad --download",
         "wgsextract ref gnomad --release 4.1 --download",
     ),
-    "ref revel": _h(f"{_LIBRARY}: REVEL score files.", "wgsextract ref revel"),
+    "ref revel": _h(f"{_LIBRARY}: REVEL scores.", "wgsextract ref revel"),
     "ref pharmgkb": _h(
         f"{_LIBRARY}: PharmGKB annotation files (--delete removes them).",
         "wgsextract ref pharmgkb",
     ),
     "ref phylop": _h(
-        f"{_LIBRARY}: the PhyloP bigWig.", "wgsextract ref phylop --build hg38"
+        f"{_LIBRARY}: PhyloP bigWig.", "wgsextract ref phylop --build hg38"
     ),
     "ref cadd": _h(
-        f"{_LIBRARY}: CADD score files and tabix indexes.",
+        f"{_LIBRARY}: CADD scores and tabix indexes.",
         "wgsextract ref cadd --build hg38",
     ),
-    "ref gerp": _h(
-        f"{_LIBRARY}: the GERP++ bigWig.", "wgsextract ref gerp --build hg38"
-    ),
+    "ref gerp": _h(f"{_LIBRARY}: GERP++ bigWig.", "wgsextract ref gerp --build hg38"),
     "ref spliceai": _h(
         f"{_LIBRARY}: SpliceAI score files (--delete removes them).",
         "wgsextract ref spliceai",

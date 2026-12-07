@@ -814,6 +814,152 @@ test(
 );
 
 test(
+  "#2201: removing AADR 2M after preflight clears stale ToolForm parameters and disables Start until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    const jobList = [];
+    const estimates = [];
+    const submissions = [];
+    const microarrayOp = {
+      op: "microarray",
+      kind: "job",
+      params: {
+        required: ["input"],
+        properties: {
+          input: { type: "string", format: "path" },
+          formats: { type: "string" },
+          download: { type: "boolean", default: false },
+          aadr_sample_id: { type: "string" },
+        },
+      },
+    };
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixtures/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: {},
+            managedResources: {
+              hg38: { "microarray-targets": "installed" },
+              hg19: { "microarray-targets": "installed" },
+              shared: { aadr: aadrState },
+            },
+            vepCache: { versions: [] },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          downloadsAvailable: true,
+        },
+      })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/microarray-run-1(?:\?.*)?$/, (route) =>
+      route.fulfill({
+        json: {
+          id: "microarray-run-1",
+          op: "microarray",
+          status: "succeeded",
+          created: "2026-01-01T00:03:00Z",
+          finished: "2026-01-01T00:03:05Z",
+        },
+      })
+    );
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOp] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() === "POST") {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { id: "microarray-run-1" } });
+      }
+      return route.fulfill({ json: microarrayOp });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+
+    const start = page.getByRole("button", { name: "Make microarray files", exact: true });
+    await start.and(page.locator(":enabled")).waitFor();
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+
+    // Removing AADR 2M clears stale checked params, disables Start, and displays the resource error.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-uninstall-1",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor({ timeout: 12_000 });
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await aadr2m.isDisabled(), true);
+    assert.equal(await aadr2m.isChecked(), false);
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the error, runs a fresh preflight, and re-enables Start.
+    const countBeforeReinstall = estimates.length;
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+    await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    assert.equal(await aadr2m.isChecked(), true);
+    assert.ok(estimates.length > countBeforeReinstall);
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+
+    // Submitting a job and then uninstalling AADR 2M must prevent Run again from reusing stale params.
+    await start.click();
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip.getByRole("button", { name: "Run again", exact: true }).waitFor();
+    assert.equal(submissions.length, 1);
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-uninstall-3",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:04:00Z",
+      finished: "2026-01-01T00:04:05Z",
+    });
+    await formats.getByText(/AADR 2M is unavailable until/).waitFor({ timeout: 12_000 });
+    await strip.getByRole("button", { name: "Run again", exact: true }).click();
+    await formatsError.waitFor({ timeout: 12_000 });
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(submissions.length, 1);
+  }
+);
+
+test(
   "#2192: All tools categories and items render finalized WGS Extract and Lucide icons",
   { timeout: 45_000 },
   async (t) => {
@@ -848,7 +994,8 @@ test(
       ["Variant calling", "vcf"],
       ["Detailed Coverage", "coverage"],
       ["Microarray files", "microarray"],
-      ["Diploid consensus FASTA (.dfna)", "dfasta"],
+      ["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"],
+      ["YFull upload", "yfull-upload"],
       ["Y chromosome", "y-chromosome"],
       ["Mitochondrial DNA", "mtdna"],
       ["Y haplogroup", "haplogroup"],

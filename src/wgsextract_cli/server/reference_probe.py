@@ -5,18 +5,26 @@ from pathlib import Path
 
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.ref_library.assets import (
-    header_sequences,
     is_fasta_path,
-    read_fai_lengths,
-    reference_dict_path,
     reference_genomes_dir,
     resolve_reference_library,
+)
+from wgsextract_cli.core.ref_library.bounded import (
+    MAX_INDEX_BYTES,
+    BoundedCramReference,
+    IndexStatus,
+    read_bounded_fai,
+    read_bounded_metadata,
+    resolve_bounded_cram_source,
 )
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from .operations import PathGuard
+from .preflight_analysis_data import Asset
+from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
+from .transport import Diagnostic
 
-_MAX_REFERENCE_METADATA = 8 << 20
+_MAX_REFERENCE_METADATA = MAX_INDEX_BYTES
 
 
 def reference_incompatible(
@@ -94,32 +102,114 @@ def local_reference(
     return None, {}, []
 
 
+def read_bounded_fai_lengths(
+    reference: Path, guard: PathGuard
+) -> tuple[IndexStatus, dict[str, int]]:
+    """Read a FASTA's .fai contig lengths only when allowed and within 8 MiB."""
+    return read_bounded_fai(
+        reference, allowed=guard.allows, max_bytes=_MAX_REFERENCE_METADATA
+    )
+
+
+def cram_source_reference(
+    specified: Path | None,
+    lengths: dict[str, int],
+    sequences: list[dict[str, str]],
+    guard: PathGuard,
+) -> BoundedCramReference:
+    """Bounded, execution-equivalent CRAM source FASTA lookup for ``base_args()``.
+
+    Accepts a library FASTA whose contig dictionary is a superset of the CRAM's
+    ``@SQ`` dictionary (e.g. a Y/MT-only CRAM decoded by a full GRCh38 FASTA)
+    when ``base_args()`` -> ``ReferenceLibrary`` selects that FASTA and every
+    input contig matches in length and M5. Stops with ``uninspectable_index``
+    if an earlier candidate index exceeds the 8 MiB inspection bound or cannot
+    be read.
+    """
+    return resolve_bounded_cram_source(
+        specified,
+        lengths,
+        sequences,
+        allowed=guard.allows,
+        max_bytes=_MAX_REFERENCE_METADATA,
+    )
+
+
 def _reference_metadata(
     reference: Path, guard: PathGuard
 ) -> tuple[dict[str, int], list[dict[str, str]]]:
-    fai = Path(f"{reference}.fai")
-    dictionary = Path(reference_dict_path(reference))
-    sequences = []
-    if _inspectable(dictionary, guard):
-        try:
-            with dictionary.open(encoding="utf-8") as stream:
-                sequences = header_sequences(stream.read(_MAX_REFERENCE_METADATA))
-        except (OSError, UnicodeError):
-            pass
-    lengths = read_fai_lengths(reference) if _inspectable(fai, guard) else {}
-    return lengths or {
-        row["SN"]: int(row["LN"])
-        for row in sequences
-        if "SN" in row and row.get("LN", "").isdigit()
-    }, sequences
+    lengths, sequences, _ = read_bounded_metadata(
+        reference, allowed=guard.allows, max_bytes=_MAX_REFERENCE_METADATA
+    )
+    return lengths, sequences
 
 
-def _inspectable(path: Path, guard: PathGuard) -> bool:
-    try:
-        return (
-            guard.allows(path)
-            and path.is_file()
-            and path.stat().st_size <= _MAX_REFERENCE_METADATA
+def t2t_diagnostics(
+    path: Path,
+    specified: Path | None,
+    guard: PathGuard,
+    prerequisites: set[Asset],
+) -> list[Diagnostic]:
+    """Check that T2T CHM13 v2.0 is installed and indexed for YFull realignment."""
+    from wgsextract_cli.commands._extract_yfull import (
+        T2T_CODE,
+        T2T_FASTA,
+        find_t2t_reference,
+    )
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+
+    fasta = find_t2t_reference(specified, allowed=guard.allows)
+    if fasta is None:
+        urls = tuple(
+            str(row["url"])
+            for row in get_available_genomes()
+            if row.get("code") == T2T_CODE and row.get("url")
         )
-    except OSError:
-        return False
+        prerequisites.add(Asset(T2T_CODE, urls))
+        repair = reference_download_hint(path, T2T_CODE)
+        return [
+            {
+                "code": "reference_unconfirmed",
+                "field": "ref",
+                "severity": "error",
+                "message": (
+                    f"T2T CHM13 v2.0 ({T2T_FASTA}) is not installed. "
+                    "Download it from Reference data to realign Y and mtDNA reads for YFull."
+                ),
+                "path": str(path),
+                "repair_op": repair["op"],
+                "repair": repair,
+            }
+        ]
+    sidecars = fasta_sidecars(fasta)
+    if not sidecars:
+        return [
+            {
+                "code": "reference_metadata_unavailable",
+                "field": "ref",
+                "severity": "error",
+                "message": (
+                    f"T2T CHM13 v2.0 ({T2T_FASTA}) cannot be indexed in place "
+                    "(it may be ordinary gzip instead of BGZF, or unreadable). "
+                    "Recompress it as BGZF or decompress it, or reinstall "
+                    f"{T2T_CODE} from Reference data."
+                ),
+                "path": str(fasta),
+            }
+        ]
+    missing = [
+        item.name for item in sidecars if not guard.allows(item) or not item.is_file()
+    ]
+    if missing:
+        issue: Diagnostic = {
+            "code": "reference_metadata_unavailable",
+            "field": "ref",
+            "severity": "error",
+            "message": f"T2T CHM13 v2.0 ({T2T_FASTA}) is missing local sidecars: {', '.join(missing)}.",
+            "path": str(fasta),
+        }
+        if index_repair := fasta_index_hint(fasta, guard):
+            issue["repair_op"] = index_repair["op"]
+            issue["repair"] = index_repair
+        return [issue]
+    return []

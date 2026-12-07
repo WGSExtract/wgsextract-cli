@@ -196,3 +196,95 @@ test("#2180: buildDataRows leaves build-specific transfers in fallback and deriv
   const fallbackVep = buildDataRows(base({ versions: ["116_GRCh38"] }), []);
   assert.equal(fallbackVep.find((row) => row.id === "vep")?.state, "installed");
 });
+
+test("#2194: buildDataRows attaches metadata, sizes, versions and action modes to all annotation databases, ancestry and bootstrap", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {
+        clinvar: {
+          hg38: { installed: true, file: "/fixtures/ref/downloads/clinvar_hg38.vcf.gz" },
+          hg19: { installed: false },
+        },
+        revel: { hg38: { installed: false }, hg19: { installed: false } },
+        gnomad: {
+          hg38: { installed: true, file: "/fixtures/ref/downloads/gnomad_hg38.tsv.gz" },
+          hg19: { installed: false },
+        },
+        cadd: {
+          hg38: { installed: false },
+          hg19: { installed: true, file: "/fixtures/ref/downloads/cadd_hg19.tsv.gz" },
+        },
+        gerp: { hg38: { installed: false }, hg19: { installed: false } },
+        phylop: { hg38: { installed: false }, hg19: { installed: false } },
+        spliceai: { hg38: { installed: false }, hg19: { installed: false } },
+        alphamissense: { hg38: { installed: false }, hg19: { installed: false } },
+        pharmgkb: { hg38: { installed: true, file: "/fixtures/ref/downloads/pharmgkb_hg38.tsv.gz" } },
+      },
+      resourceSizes: {
+        clinvar: 205_000_000,
+        gnomad: 4_500_000_000,
+        cadd: 86_000_000_000,
+        ancestry: 16_200_000,
+      },
+      bootstrap: {
+        installed: true,
+        installedVersion: "0.3.0",
+        availableVersion: "0.4.0",
+        updateAvailable: true,
+        downloadBytes: 193_219_540,
+      },
+      ancestry: { installed: true, file: "/fixtures/ref/ancestry/wgsextract-ancestry-hgdp1kg-v1.npz" },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    resourceRemovalAllowed: true,
+    downloadsAvailable: true,
+  };
+  const jobs: Job[] = [{ id: "dl-revel", op: "ref/revel", lane: "download", status: "running", created: "2026-01-01" }];
+  const rows = buildDataRows(inventory, jobs);
+
+  const bootstrap = rows.find((row) => row.id === "bootstrap");
+  assert.equal(bootstrap?.state, "update");
+  assert.match(bootstrap?.version ?? "", /v0\.3\.0.*v0\.4\.0/);
+  assert.ok(bootstrap?.purpose && bootstrap.license && bootstrap.source);
+
+  const gnomad = rows.find((row) => row.id === "annotation-gnomad");
+  assert.equal(gnomad?.kind, "annotation");
+  assert.equal(gnomad.mode, "release-select");
+  assert.equal(gnomad.installedRelease, "4.1");
+  assert.match(gnomad.version, /v4\.1/);
+  assert.equal(gnomad.diskBytes, 4_500_000_000);
+
+  const cadd = rows.find((row) => row.id === "annotation-cadd");
+  assert.equal(cadd?.kind, "annotation");
+  assert.equal(cadd.mode, "build-select");
+  assert.equal(cadd.diskBytes, 86_000_000_000);
+
+  const revel = rows.find((row) => row.id === "annotation-revel");
+  assert.equal(revel?.state, "downloading");
+  assert.equal(revel?.activeJob?.id, "dl-revel");
+
+  const pharmgkb = rows.find((row) => row.id === "annotation-pharmgkb");
+  assert.equal(pharmgkb?.kind, "annotation");
+  assert.equal(pharmgkb.mode, "single");
+
+  const ancestry = rows.find((row) => row.id === "ancestry");
+  assert.equal(ancestry?.diskBytes, 16_200_000);
+  assert.ok(ancestry?.license.includes("CC0"));
+
+  // Every annotation row exposes purpose, source, license, version and estimated size.
+  for (const key of ["clinvar", "revel", "gnomad", "cadd", "gerp", "phylop", "spliceai", "alphamissense", "pharmgkb"]) {
+    const row = rows.find((item) => item.id === `annotation-${key}`);
+    assert.ok(row && row.kind === "annotation", key);
+    assert.equal(row.resourceId, key);
+    assert.ok(row.purpose && row.source && row.license && row.version && row.estimatedSize, key);
+  }
+
+  // Search matches source and license metadata too.
+  assert.ok(filterDataRows(rows, "all", "DeepMind").some((row) => row.id === "annotation-alphamissense"));
+  assert.ok(filterDataRows(rows, "all", "Illumina").some((row) => row.id === "annotation-spliceai"));
+});

@@ -139,6 +139,7 @@ const slugIcons: Readonly<Record<string, WgseIconName>> = {
   "chromosome-set": "chromosome",
   consensus: "genome",
   "diploid-consensus": "dfasta",
+  yfull: "yfull-upload",
   // Lineage
   "y-haplogroup": "haplogroup",
   "mt-haplogroup": "haplogroup",

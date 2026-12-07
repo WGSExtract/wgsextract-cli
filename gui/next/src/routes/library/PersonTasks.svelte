@@ -8,7 +8,16 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { yDnaEligibility } from "../../sample-sex.ts";
   import { text } from "../../strings.ts";
-  import { canMakeDna, derivedFiles, dnaTestHref, fileIssue, guidedFileHref, toolFileHref } from "./model.ts";
+  import {
+    canMakeDfasta,
+    canMakeDna,
+    canMakeYfull,
+    derivedFiles,
+    dnaTestHref,
+    fileIssue,
+    guidedFileHref,
+    toolFileHref,
+  } from "./model.ts";
 
   let {
     person,
@@ -32,6 +41,10 @@
     !alignments.length && person.files.some((file) => (file.tag === "BAM" || file.tag === "CRAM") && fileIssue(file))
   );
   const calls = $derived(sources.filter((file) => file.tag === "VCF" || file.tag === "gVCF"));
+  const dfastaFiles = $derived(person.files.filter(canMakeDfasta));
+  const dfastaInputs = $derived(preferred && canMakeDfasta(preferred) ? [preferred] : dfastaFiles);
+  const yfullFiles = $derived(person.files.filter(canMakeYfull));
+  const yfullInputs = $derived(preferred && canMakeYfull(preferred) ? [preferred] : yfullFiles);
   const reads = $derived(person.files.filter((file) => file.tag === "FASTQ"));
   const exports = $derived(
     derivedFiles(person, inventory)
@@ -86,6 +99,22 @@
         exports ? "Make another export" : text.dnaTest,
         transition ? "Use a currently available file" : "Make microarray formats for genotyping services",
         "microarray"
+      )}
+    {/if}
+    {#if dfastaFiles.length}
+      {@render item(
+        toolFileHref("diploid-consensus", person, dfastaInputs),
+        message("next.personTasks.dfasta"),
+        message("next.personTasks.dfastaNote"),
+        "dfasta"
+      )}
+    {/if}
+    {#if yfullFiles.length}
+      {@render item(
+        toolFileHref("yfull", person, yfullInputs),
+        message("next.personTasks.yfull"),
+        message("next.personTasks.yfullNote"),
+        "yfull-upload"
       )}
     {/if}
     {#if alignments.length}

@@ -7,6 +7,7 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { historicYResultNotice, maternalTool, yDnaEligibility, yResultForceNote } from "../../sample-sex.ts";
   import { preferredLineage } from "../../y-result.ts";
+  import LineageExternalLinks from "../../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
   import { guidedFileHref, lineageEvidence } from "./model.ts";
@@ -97,6 +98,7 @@
                 </a>
               </small>
               {#if evidence}<small>{evidence}</small>{/if}
+              <LineageExternalLinks op={line.op} {metrics} />
             </dd>
           {:else if line.key === "y" && yBlocked}
             <dd>{message("next.ui.routes.personAncestry.y-dna-analysis-is-unavailable")}</dd>

@@ -4,6 +4,7 @@
   import { resultFacts, scoreRows } from "./result-readers.ts";
   import { ancestryRows, reportedPopulations, reportedTree } from "../guided/ancestry.ts";
   import { yResultForceNote } from "../sample-sex.ts";
+  import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
   import ResultEvidenceTable from "./ResultEvidenceTable.svelte";
 
   let { job }: { job: Job } = $props();
@@ -102,6 +103,7 @@
     {#each scores as row, index (index)}{@render fields(row)}{/each}
     {#if tree}<p>{message("next.recipe.reportedTree", { tree })}</p>{/if}
     {#if forced}<p class="notice">{forced}</p>{/if}
+    <LineageExternalLinks op={job.op} metrics={job.result?.metrics} />
     {#if ancestry.length}
       <ul aria-label={message("next.recipe.ancestryEvidence")}>
         {#each ancestry as { key, label, share, interval } (key)}

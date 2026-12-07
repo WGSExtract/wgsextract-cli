@@ -174,7 +174,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
     y = ctx.latest_vcf(_command("lineage y"))
     mt = ctx.latest_vcf(_command("lineage mt"))
     section = _section("lineage", [y, mt], ctx)
-    from wgsextract_cli.core.lineage_links import tree_links
+    from wgsextract_cli.core.lineage_links import link_target, tree_links
 
     sex = ctx.fact("sex")
     female = bool(sex and str(sex.get("value")) == "Female")
@@ -203,6 +203,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
             )
             if x
         )
+        link_hg = link_target(haplogroup, marker=marker, mitochondrial=mitochondrial)
         section["findings"].append(
             _finding(
                 "lineage",
@@ -215,7 +216,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
                 evidence=ctx.rel(source.output("haplogroup_report")),
                 region=region,
                 manifest=ctx.rel(source.manifest),
-                links=tree_links(haplogroup, mitochondrial=mitochondrial),
+                links=tree_links(link_hg, mitochondrial=mitochondrial),
             )
         )
     summary = "; ".join(f"{f['label']} {f['value']}" for f in section["findings"])

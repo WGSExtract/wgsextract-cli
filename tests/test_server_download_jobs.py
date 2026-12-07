@@ -1028,3 +1028,163 @@ def test_1998_estimate_sizes_pinned_annotations_without_installing(tmp_path):
         assert estimate["download_bytes"] == 403_173_321
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not library.exists()
+
+
+def test_2194_annotation_bootstrap_and_ancestry_download_reviews_stay_offline(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nreference_library = "{library.as_posix()}"\n')
+    reload_settings()
+    cases = [
+        ("bootstrap", {}, "https://github.com", True),
+        ("ancestry", {}, "https://github.com", True),
+        ("clinvar", {}, "https://ftp.ncbi.nlm.nih.gov", True),
+        ("revel", {}, "https://www.openbioinformatics.org", True),
+        ("gnomad", {"release": "2.1.1"}, "https://storage.googleapis.com", True),
+        ("gnomad", {"release": "4.1"}, "https://storage.googleapis.com", True),
+        ("cadd", {"build": "hg38"}, "https://krishna.gs.washington.edu", True),
+        ("cadd", {"build": "hg19"}, "https://krishna.gs.washington.edu", True),
+        ("gerp", {"build": "hg38"}, "https://ftp.ensembl.org", True),
+        ("gerp", {"build": "hg19"}, "https://hgdownload.soe.ucsc.edu", True),
+        ("phylop", {"build": "hg38"}, "https://hgdownload.soe.ucsc.edu", True),
+        ("spliceai", {}, "https://ftp.ensembl.org", True),
+        ("alphamissense", {}, "https://storage.googleapis.com", True),
+        ("pharmgkb", {}, "https://api.clinpgx.org", False),
+    ]
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        plans: dict[tuple[str, str], dict[str, object]] = {}
+        for resource_id, options, expected_origin, sized in cases:
+            body: dict[str, object] = {"kind": "resource", "id": resource_id}
+            if options:
+                body["options"] = options
+            status, plan = client.request("POST", "/downloads", body)
+            assert status == 200, (resource_id, options, plan)
+            assert plan["kind"] == "public-download"
+            assert expected_origin in plan["origins"], (resource_id, plan["origins"])
+            assert plan["files"] and plan["folders"]
+            if sized:
+                assert isinstance(plan["download_bytes"], int)
+                assert plan["download_bytes"] > 0
+            else:
+                assert plan["download_bytes"] is None
+            plans[(resource_id, json.dumps(options, sort_keys=True))] = plan
+
+        # Distinct build / release options yield distinct reviewed plans.
+        gnomad_41_plan = plans[("gnomad", '{"release": "4.1"}')]
+        assert (
+            plans[("gnomad", '{"release": "2.1.1"}')]["plan"] != gnomad_41_plan["plan"]
+        )
+        assert str((library / "downloads").resolve()) in gnomad_41_plan["folders"]
+        assert (
+            plans[("cadd", '{"build": "hg38"}')]["plan"]
+            != plans[("cadd", '{"build": "hg19"}')]["plan"]
+        )
+        assert (
+            plans[("gerp", '{"build": "hg38"}')]["plan"]
+            != plans[("gerp", '{"build": "hg19"}')]["plan"]
+        )
+        # Disallowed options are rejected without starting jobs.
+        for bad in (
+            {"kind": "resource", "id": "clinvar", "options": {"delete": True}},
+            {"kind": "resource", "id": "gnomad", "options": {"release": "9.9"}},
+            {"kind": "resource", "id": "bootstrap", "options": {"ref": str(tmp_path)}},
+        ):
+            status, error = client.request("POST", "/downloads", bad)
+            assert (status, error["error"]["code"]) == (400, "usage")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not library.exists()
+
+
+def test_2194_gnomad_v4_refuses_symlinked_legacy_ref_outside_scope(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE, build_gnomad_af
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    allowed = tmp_path / "allowed"
+    library = allowed / "reference"
+    outside = tmp_path / "outside"
+    library.mkdir(parents=True)
+    outside.mkdir(parents=True)
+    legacy_table = outside / GNOMAD_AF_TABLE
+    legacy_table.write_bytes(b"pre-faf-placeholder")
+    (library / "ref").symlink_to(outside, target_is_directory=True)
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nreference_library = "{library.as_posix()}"\n')
+    reload_settings()
+
+    with _serve(allowed, [allowed], network="full") as client:
+        status, error = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+
+        status, error = client.request(
+            "POST",
+            "/ops/ref/gnomad",
+            {
+                "ref": str(library),
+                "release": "4.1",
+                "download": True,
+                "network": "full",
+            },
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            build_gnomad_af(str(library), download=True)
+
+    # An in-scope legacy ref/ holding an existing table is disclosed in plan folders.
+    (library / "ref").unlink()
+    in_scope_ref = library / "ref"
+    in_scope_ref.mkdir()
+    (in_scope_ref / GNOMAD_AF_TABLE).write_bytes(b"pre-faf-placeholder")
+    with _serve(allowed, [allowed], network="off") as client:
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert status == 200, plan
+        assert str(in_scope_ref.resolve()) in plan["folders"]
+
+    # A symlinked per-contig .partial inside the parts folder pointing outside
+    # allowed roots is refused at both /ops and /downloads admission and runtime.
+    from wgsextract_cli.core.gnomad_af import gnomad_v4_parts_dir
+
+    parts_dir = gnomad_v4_parts_dir(library)
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    secret = outside / "secret.txt"
+    secret.write_bytes(b"untouched")
+    (parts_dir / "chr1.tsv.gz.partial").symlink_to(secret)
+    with _serve(allowed, [allowed], network="full") as client:
+        for path, body in (
+            (
+                "/downloads",
+                {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+            ),
+            (
+                "/ops/ref/gnomad",
+                {
+                    "ref": str(library),
+                    "release": "4.1",
+                    "download": True,
+                    "network": "full",
+                },
+            ),
+        ):
+            status, error = client.request("POST", path, body)
+            assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(
+            WGSExtractError, match="symbolic link|outside the allowed folders"
+        ):
+            build_gnomad_af(str(library), download=True)
+    assert secret.read_bytes() == b"untouched"

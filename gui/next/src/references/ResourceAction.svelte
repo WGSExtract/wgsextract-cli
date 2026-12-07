@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
   import { jobHref } from "../jobs/format.ts";
-  import { manageResource, type ResourceSelection } from "./api.ts";
+  import { manageResource, removeReferenceResource, type ResourceSelection } from "./api.ts";
   import type { resourceText } from "./resource-text.ts";
   import { referenceText as t } from "./strings.ts";
 
@@ -46,7 +46,10 @@
     job = undefined;
     busy = true;
     try {
-      const result = await manageResource(target, action, controller.signal);
+      const result =
+        action === "remove"
+          ? await removeReferenceResource(target, controller.signal)
+          : await manageResource(target, action, controller.signal);
       if (result.job) {
         job = result.job.id;
         message = t.started;
