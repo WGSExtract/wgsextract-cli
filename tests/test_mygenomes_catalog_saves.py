@@ -1,6 +1,7 @@
 """Saving a My Genomes catalog (#2275): a malformed record is never dropped,
 two simultaneous saves never lose an edit, and the staged copy is never
-readable more widely than the catalog it replaces."""
+readable more widely than the catalog it replaces. A command that saves one
+entry twice never overwrites what the app saved in between (#2335)."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from tests.test_mygenomes import _cli, _data
 from wgsextract_cli.core import file_lock, genome_library
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.mygenomes import catalog
 from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
 from wgsextract_cli.core.mygenomes.outputs import record_result
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
@@ -342,3 +344,76 @@ def test_2275_a_read_only_catalog_that_cant_be_replaced_leaves_no_staged_copy(
         assert jane.config_path.read_bytes() == before
     finally:
         jane.config_path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def _app_saves_once_a_catalog_save_unlocks(
+    monkeypatch: pytest.MonkeyPatch, library: Path
+) -> list[Path]:
+    """The app records a lab file in a catalog just after the next CLI save
+    of it releases its lock. Returns the lab files the app recorded."""
+    real_write = catalog.write_genome_config
+    recorded: list[Path] = []
+
+    def app_saves_after_unlock(
+        config_path: Path, config: dict[str, Any], **options: Any
+    ) -> genome_library.GenomeConfigStamp | None:
+        written = real_write(config_path, config, **options)
+        if not recorded:
+            folder = config_path.parent
+            lab_vcf = _data(folder / "app_VarQC.vcf", 50)
+            recorded.append(lab_vcf)
+            app_entry = load_entry(folder, folder.name)
+            add_files(app_entry, [catalog_file(lab_vcf, library, origin="lab")])
+            app_entry.save()
+        return written
+
+    monkeypatch.setattr(catalog, "write_genome_config", app_saves_after_unlock)
+    return recorded
+
+
+def test_2335_set_never_overwrites_an_app_save_between_its_two_saves(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jane = create_entry("Jane", "genome", library)
+    bam = _data(jane.folder / "jane.bam", 100)
+    add_files(jane, [catalog_file(bam, library, origin="lab")])
+    jane.save()
+    recorded = _app_saves_once_a_catalog_save_unlocks(monkeypatch, library)
+
+    # Saves the origin, then the name.
+    code, text = _code_and_text(
+        "--json", "mygenomes", "set", "Jane", "--generated", str(bam),
+        "--name", "Jane Doe", "--mygenomes-library", str(library),
+    )  # fmt: skip
+
+    assert code != 0
+    assert "changed on disk while saving" in text
+    [lab_vcf] = recorded
+    saved = load_entry(jane.folder, jane.id)
+    lab_record = saved.find(lab_vcf)
+    assert lab_record is not None and lab_record.origin == "lab"
+    bam_record = saved.find(bam)
+    assert bam_record is not None and bam_record.origin == "generated"
+    assert saved.name == "Jane"
+
+
+def test_2335_add_never_overwrites_an_app_save_after_creating_the_entry(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = tmp_path / "lab"
+    bam = _data(lab / "70123456789012.bam", 500)
+    recorded = _app_saves_once_a_catalog_save_unlocks(monkeypatch, library)
+
+    # Creates the entry, then saves the files the scan found into it.
+    code, text = _code_and_text(
+        "--json", "mygenomes", "add", str(lab), "--mygenomes-library", str(library)
+    )
+
+    assert code != 0
+    assert "changed on disk while saving" in text
+    [lab_vcf] = recorded
+    folder = lab_vcf.parent
+    saved = load_entry(folder, folder.name)
+    lab_record = saved.find(lab_vcf)
+    assert lab_record is not None and lab_record.origin == "lab"
+    assert saved.find(bam) is None
