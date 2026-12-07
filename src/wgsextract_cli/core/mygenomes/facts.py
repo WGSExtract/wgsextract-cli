@@ -97,6 +97,30 @@ def file_facts(path: Path, role: Role, archive: bool = False) -> dict[str, Any]:
         vendor = microarray_vendor(path)
         return {"vendor": vendor} if vendor else {}
     if role == "fasta":
+        from wgsextract_cli.core.raw._io import peek_dfna_header
+        from wgsextract_cli.core.raw.reader import (
+            infer_dfasta_build,
+            is_dfasta_header,
+            is_dfasta_path,
+        )
+
+        header_obj = peek_dfna_header(path)
+        if is_dfasta_path(path) or is_dfasta_header(header_obj):
+            dfasta_facts: dict[str, Any] = {}
+            meta = header_obj.modifiers if header_obj is not None else {}
+            lengths: dict[str, int] | None = None
+            if header_obj is not None and (raw_ln := meta.get("LN")):
+                try:
+                    lengths = {header_obj.name: int(raw_ln)}
+                except ValueError:
+                    lengths = None
+            if build := infer_dfasta_build(meta, lengths):
+                dfasta_facts["build"] = build
+            if sample := meta.get("name", "").strip():
+                dfasta_facts["samples"] = [sample]
+            if ref_code := meta.get("reference", "").strip():
+                dfasta_facts["reference"] = ref_code
+            return dfasta_facts
         build = mtdna_fasta_build(path)
         return {"build": build} if build else {}
     header, kind = _header(path, role)

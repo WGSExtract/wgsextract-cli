@@ -195,6 +195,11 @@ def index_paths(path: str | os.PathLike[str], kind: str) -> list[str]:
     from wgsextract_cli.core import read_scope
 
     file = Path(path)
+    if kind == "dfasta":
+        candidate = Path(f"{file}.fai")
+        if read_scope.may_follow(candidate) and candidate.is_file():
+            return [str(candidate)]
+        return []
     own = {"bam": ".bai", "cram": ".crai", "vcf": ".tbi"}.get(kind)
     found: list[str] = []
     for suffix in (".csi", *([own] if own else [])):

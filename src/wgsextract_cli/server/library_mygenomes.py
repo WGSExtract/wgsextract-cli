@@ -99,7 +99,7 @@ def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
     return resolved, check
 
 
-_GENOME_ROLES = frozenset({"fastq", "alignment", "vcf", "microarray"})
+_GENOME_ROLES = frozenset({"fastq", "alignment", "vcf", "microarray", "fasta"})
 _ALLOWED_CACHE_LOCK = threading.Lock()
 _ALLOWED_CACHE: dict[Path, tuple[tuple[tuple[str, int, int], ...], frozenset[str]]] = {}
 
@@ -256,6 +256,7 @@ _INDEX_SUFFIXES: dict[str, tuple[str, ...]] = {
     "CRAM": (".crai", ".csi"),
     "VCF": (".tbi", ".csi", ".idx"),
     "gVCF": (".tbi", ".csi", ".idx"),
+    "dFASTA": (".fai", ".gzi"),
 }
 
 

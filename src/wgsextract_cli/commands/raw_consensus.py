@@ -42,6 +42,7 @@ from wgsextract_cli.core.utils import (
     popen,
     run_command,
 )
+from wgsextract_cli.core.variant_confidence_header import detect_caller
 from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     ensure_vcf_prepared,
@@ -220,7 +221,8 @@ def run_to_fasta(params: RawToFastaParams) -> None:
 
     # A BAM/CRAM: call its gVCF first, then convert that, in one run.
     stem = _strip_raw_suffixes(input_vcf)
-    if input_kind(input_vcf) == "alignment":
+    called_from_alignment = input_kind(input_vcf) == "alignment"
+    if called_from_alignment:
         if params.output is not None:
             # Checked against the alignment itself: the check below sees
             # only the gVCF.
@@ -272,6 +274,24 @@ def run_to_fasta(params: RawToFastaParams) -> None:
             )
             ref_code = _infer_reference_code(ref, params.reference_code)
 
+            vcf_header = run_command(
+                ["bcftools", "view", "-h", prepared_vcf], capture_output=True
+            ).stdout
+            detected_caller = (
+                "bcftools"
+                if called_from_alignment
+                else detect_caller(vcf_header.splitlines())
+            )
+            provenance_meta: dict[str, str] = {"uncalled": uncalled}
+            if detected_caller and detected_caller != "unknown":
+                provenance_meta["caller"] = detected_caller
+            if params.min_dp > 0:
+                provenance_meta["min_dp"] = str(params.min_dp)
+            if params.min_gq > 0:
+                provenance_meta["min_gq"] = str(params.min_gq)
+            if params.include_filtered:
+                provenance_meta["include_filtered"] = "true"
+
             logging.info(
                 RAW_LOG["raw_to_fasta_writing"].format(output=out_path)
                 + (f" (region {region})" if region else "")
@@ -291,6 +311,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         min_dp=params.min_dp,
                         min_gq=params.min_gq,
                         mask_bed=mask,
+                        metadata=provenance_meta,
                     )
                 run_command(
                     ["samtools", "faidx", str(staged_fasta)], capture_output=True
@@ -314,6 +335,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
                         min_dp=params.min_dp,
                         min_gq=params.min_gq,
                         mask_bed=mask,
+                        metadata=provenance_meta,
                     )
                 run_command(
                     ["samtools", "faidx", str(staged_fasta)], capture_output=True

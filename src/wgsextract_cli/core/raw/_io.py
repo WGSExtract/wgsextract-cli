@@ -289,13 +289,28 @@ def sanitize_vcf_header_value(value: str) -> str:
     )
 
 
+def peek_dfna_header(
+    fasta_path: str | Path, *, max_bytes: int = 8192
+) -> FastaHeader | None:
+    """Read the first ``>`` header line from a plain or gzipped ``.dfna`` file (bounded)."""
+    try:
+        with open_text_maybe_gz(fasta_path) as handle:
+            chunk = handle.read(max_bytes)
+    except (OSError, EOFError, gzip.BadGzipFile):
+        return None
+    for line in chunk.splitlines():
+        if line.startswith(">"):
+            return parse_fasta_header(line)
+        if line.strip():
+            # Non-empty content before any '>' means this is not a FASTA header.
+            return None
+    return None
+
+
 def peek_dfna_header_metadata(fasta_path: str | Path) -> dict[str, str]:
     """Read ``[key=value]`` modifiers from the first ``>`` header of a ``.dfna`` file."""
-    with open_text_maybe_gz(fasta_path) as handle:
-        for line in handle:
-            if line.startswith(">"):
-                return parse_fasta_header(line).modifiers
-    return {}
+    header = peek_dfna_header(fasta_path)
+    return dict(header.modifiers) if header is not None else {}
 
 
 def resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
@@ -395,13 +410,8 @@ def parse_declared_ln(header: FastaHeader, actual_len: int, *, kind: str) -> Non
         )
 
 
-def _finalize_insertion(
-    anchor: tuple[str, int],
-    header: FastaHeader,
-    chunks: list[str],
-    insertions: dict[tuple[str, int], InsertionContig],
-) -> None:
-    seq = "".join(chunks)
+def build_insertion_contig(header: FastaHeader, seq: str) -> InsertionContig:
+    """Validate and construct an :class:`InsertionContig` from header + sequence."""
     parse_declared_ln(header, len(seq), kind="insertion contig")
     alleles: tuple[str, str] | None = None
     anchor_alleles: tuple[str, str] | None = None
@@ -445,9 +455,16 @@ def _finalize_insertion(
                 f"does not match sequence '{seq}'."
             )
         alleles = (a1, a2) if len(a1) >= len(a2) else (a2, a1)
-    insertions[anchor] = InsertionContig(
-        seq=seq, alleles=alleles, anchor_alleles=anchor_alleles
-    )
+    return InsertionContig(seq=seq, alleles=alleles, anchor_alleles=anchor_alleles)
+
+
+def _finalize_insertion(
+    anchor: tuple[str, int],
+    header: FastaHeader,
+    chunks: list[str],
+    insertions: dict[tuple[str, int], InsertionContig],
+) -> None:
+    insertions[anchor] = build_insertion_contig(header, "".join(chunks))
 
 
 def scan_insertions_and_metadata(

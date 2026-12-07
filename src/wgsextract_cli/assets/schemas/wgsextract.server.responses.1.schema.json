@@ -721,7 +721,8 @@
             "VCF",
             "gVCF",
             "FASTQ",
-            "RAW"
+            "RAW",
+            "dFASTA"
           ]
         },
         "size_bytes": {
@@ -980,7 +981,8 @@
                 "VCF",
                 "gVCF",
                 "FASTQ",
-                "RAW"
+                "RAW",
+                "dFASTA"
               ]
             },
             {

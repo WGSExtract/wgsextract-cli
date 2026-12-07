@@ -38,7 +38,7 @@
   let error = $state("");
   let name = $state("");
   let openCount = $state(0);
-  const browseKinds = ["BAM", "CRAM", "VCF", "GVCF", "FASTQ", "RAW"];
+  const browseKinds = ["BAM", "CRAM", "VCF", "GVCF", "FASTQ", "RAW", "DFASTA"];
   const browseFiles = $derived(
     !reference && (mode === "file" || mode === "file-or-folder")
       ? formats.filter((format) => browseKinds.includes(format))

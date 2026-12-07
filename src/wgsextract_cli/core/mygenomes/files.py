@@ -39,7 +39,17 @@ ORIGIN_MODES: tuple[OriginMode, ...] = (
 
 _FASTQ = (*FASTQ_SUFFIXES, ".fastq.bz2", ".fq.bz2", ".fastq.ora")
 _VCF = (*VCF_SUFFIXES, ".bcf", ".gvcf", ".gvcf.gz")
-_FASTA = (".fa", ".fasta", ".fna", ".dfna", ".fa.gz", ".fasta.gz", ".fna.gz")
+_FASTA = (
+    ".fa",
+    ".fasta",
+    ".fna",
+    ".dfna",
+    ".fa.gz",
+    ".fasta.gz",
+    ".fna.gz",
+    ".dfna.gz",
+    ".dfna.bgz",
+)
 _MICROARRAY_CANDIDATES = (".txt", ".csv", ".tsv", ".zip", ".txt.gz", ".csv.gz", ".gz")
 INDEX_SUFFIXES = (".bai", ".crai", ".csi", ".tbi", ".fai", ".gzi")
 # Files this program keeps in a folder: never catalogued as results.
