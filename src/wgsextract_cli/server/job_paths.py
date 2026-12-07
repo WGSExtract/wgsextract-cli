@@ -19,10 +19,12 @@ from wgsextract_cli.core.artifact_facts import (
     index_paths,
     read_header,
 )
+from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
+    GENOME_SIDECARS,
     ReferenceProbe,
     ReferenceProbeLimit,
     is_fasta_path,
@@ -37,6 +39,7 @@ from wgsextract_cli.core.ref_library.bounded import (
     resolve_bounded_realign_source,
 )
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceSelection,
     library_roots,
@@ -120,6 +123,25 @@ def _online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
     if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
         candidates.append(Path(f"{fasta}.gzi"))
     return tuple(candidates)
+
+
+def _t2t_reference_files(
+    specified: Path | None, guard: PathGuard | None
+) -> tuple[Path, ...]:
+    """The files ``extract y-mt-extract --t2t``'s realignment reads: the T2T
+    CHM13 v2.0 FASTA ``find_t2t_reference`` finds (fixed names, no listing)
+    with its indexes and aligner indexes."""
+    from wgsextract_cli.commands._extract_yfull import find_t2t_reference
+
+    fasta = find_t2t_reference(
+        specified, allowed=guard.allows if guard is not None else None
+    )
+    if fasta is None:
+        return ()
+    return (
+        *_online_only_fasta_candidates(fasta),
+        *(Path(f"{fasta}{suffix}") for suffix in GENOME_SIDECARS),
+    )
 
 
 # Admission retries a selection a folder's size stopped with every entry
@@ -381,6 +403,18 @@ def online_only_input_entries(
                     for candidate in files:
                         record(ref_field, candidate)
                     reference_unconfirmed = reference_unconfirmed or unlisted
+        if op_name == "extract/y-mt-extract" and getattr(params, "t2t", False):
+            # An input already on T2T is only extracted; any other, or one
+            # whose header isn't read here, is realigned to T2T CHM13 v2.0.
+            if not genomic_inputs or not all(
+                build_from_chr1_length(sequence_lengths(_genomic_header(*item)))
+                == "t2t"
+                for item in genomic_inputs
+            ):
+                for candidate in _t2t_reference_files(
+                    getattr(params, "ref", None), guard
+                ):
+                    record("ref", candidate)
     return OnlineOnlyInputs(tuple(found), reference_unconfirmed)
 
 

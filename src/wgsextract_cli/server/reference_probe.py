@@ -6,6 +6,7 @@ from pathlib import Path
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.ref_library.bounded import (
     IndexStatus,
     ProbedReference,
@@ -225,7 +226,16 @@ def t2t_diagnostics(
                 "repair": repair,
             }
         ]
-    sidecars = fasta_sidecars(fasta)
+    # An online-only FASTA isn't sniffed for BGZF; admission names it.
+    sidecars = (
+        (
+            Path(f"{fasta}.fai"),
+            Path(reference_dict_path(fasta)),
+            Path(f"{fasta}.gzi"),
+        )
+        if is_cloud_offline_path(fasta)
+        else fasta_sidecars(fasta)
+    )
     if not sidecars:
         return [
             {

@@ -33,6 +33,7 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, find
+from wgsextract_cli.server.preflight import estimate
 from wgsextract_cli.server.reference_probe import read_bounded_fai_lengths
 
 _HG38_CHR1 = 248_956_422
@@ -280,4 +281,49 @@ def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
     reference = result.provenance.reference
     assert reference is not None
     assert (reference.path, reference.build) == (str(fasta), "hg38")
+    assert attempts == []
+
+
+def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Admission names the T2T CHM13 v2.0 FASTA and aligner index that
+    ``extract y-mt-extract --t2t`` realigns to when they are online-only, so
+    the job asks first and the estimate warns rather than calling the FASTA
+    unindexable."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    t2t = genomes / "chm13v2.0.fa.gz"
+    t2t.write_bytes(b"")
+    for suffix in (".fai", ".gzi", ".bwt"):
+        Path(f"{t2t}{suffix}").write_bytes(b"")
+    (genomes / "chm13v2.0.dict").write_bytes(b"")
+    bwt = Path(f"{t2t}.bwt")
+    bam = _write_bam_with_m5(
+        tmp_path / "sample.bam", "chr1", _HG38_CHR1, hashlib.md5(b"A").hexdigest()
+    )
+    Path(f"{bam}.bai").write_bytes(b"BAI\x01")
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, t2t, bwt)
+    attempts = _forbid_reads(monkeypatch, {t2t, bwt})
+    params = {"input": str(bam), "t2t": True, "outdir": str(tmp_path / "out")}
+    guard = PathGuard([tmp_path])
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        submission = manager.prepare_submission(
+            find("extract/y-mt-extract"), params, guard
+        )
+        rows = estimate(
+            {"op": "extract/y-mt-extract", "params": params}, guard, manager
+        )["diagnostics"]
+    finally:
+        manager.shutdown()
+
+    assert set(submission.online_only_fields) == {("ref", t2t), ("ref", bwt)}
+    warned = {row["path"] for row in rows if row["code"] == "input_online_only"}
+    assert {str(t2t), str(bwt)} <= warned
+    # Not sniffed for BGZF, so not reported as unindexable.
+    assert not [
+        row for row in rows if row["path"] == str(t2t) and row["severity"] == "error"
+    ]
     assert attempts == []
