@@ -317,9 +317,11 @@ file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
 files are allowed.
 
 Allowing online-only files (`allow_online_only=1`) approves the files
-admission named. For reference FASTAs and their indexes, the job reads no
-other online-only file: its reference discovery skips them and doesn't check
-their download checksums. For an online-only BAM, CRAM or VCF, whose header
+admission named. Reference discovery during the job skips other online-only
+FASTAs and indexes and doesn't check their download checksums. When admission
+couldn't confirm the FASTA (`reference_unconfirmed`) and the user allowed
+online-only files anyway, a tool may still read the FASTA the job selects
+([#2293](https://github.com/WGSExtract/wgsextract-cli/issues/2293)). For an online-only BAM, CRAM or VCF, whose header
 admission doesn't read, admission names every online-only FASTA the job may
 use. `reads align` and `reads realign` stop with an error rather than align to
 an online-only FASTA from a library folder, which admission can't name; choose

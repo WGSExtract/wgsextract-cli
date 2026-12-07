@@ -31,7 +31,7 @@
   is online-only; choose the FASTA as `ref` so the job can ask first. This
   includes long-read realignment with no `ref`. With `ref` set to a FASTA, the
   online-only confirmation now also lists its online-only aligner indexes and
-  dense suffix-array files, and no longer lists a leftover partial download
+  dense suffix-array files
   ([#2351](https://github.com/WGSExtract/wgsextract-cli/issues/2351)).
 - A desktop or server job on an online-only BAM, CRAM or VCF now lists every
   online-only reference FASTA it may use in the online-only confirmation, and
