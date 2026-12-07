@@ -155,6 +155,9 @@ class CatalogSnapshot:
         default_factory=dict
     )
     hidden: set[str] = field(default_factory=set)
+    # People whose genome-config.toml can't be read; listed from their folder,
+    # with destructive removal blocked until the catalog is fixed.
+    unreadable: set[str] = field(default_factory=set)
     folder_entries: list[
         tuple[Path, str, Entry, tuple[SampleWorkspace, WorkspaceState] | None]
     ] = field(default_factory=list)
@@ -166,7 +169,10 @@ def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSna
     snapshot = CatalogSnapshot(root=canon_root)
     if not canon_root.is_dir():
         return snapshot
-    for entry in mygenomes_entries(canon_root, include_removed=True):
+    unreadable: list[Path] = []
+    found = mygenomes_entries(canon_root, include_removed=True, unreadable=unreadable)
+    snapshot.unreadable = {_id(canonical_dir(folder)) for folder in unreadable}
+    for entry in found:
         folder = canonical_dir(entry.folder)
         person_id = _id(folder)
         snapshot.entries_by_person[person_id] = entry
@@ -269,7 +275,8 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
         if cached is not None and cached[0] == stamp:
             return cached[1]
     allowed: set[str] = set()
-    for entry in mygenomes_entries(canon_root, include_removed=False):
+    # An unreadable catalog allows none of its files.
+    for entry in mygenomes_entries(canon_root, include_removed=False, unreadable=[]):
         for catalog_entry in entry.files:
             if catalog_entry.hidden or catalog_entry.role not in _GENOME_ROLES:
                 continue

@@ -198,6 +198,9 @@ export const metaText = {
   get deleteOutputsPathBlocked() {
     return message("next.libraryMeta.deleteOutputsPathBlocked");
   },
+  get catalogUnreadable() {
+    return message("next.libraryMeta.catalogUnreadable");
+  },
   get deleteOutputsNotAllowed() {
     return message("next.libraryMeta.deleteOutputsNotAllowed");
   },

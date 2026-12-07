@@ -287,7 +287,9 @@ def resolve_scan(
         overlays=overlays,
         source_overlays=source_discovery.overlays,
         provenance_incomplete=(
-            person_catalog_unreadable or source_discovery.incomplete
+            person_catalog_unreadable
+            or source_discovery.incomplete
+            or bool(catalog and catalog.unreadable)
         ),
         provenance_online_only=(
             person_catalog_online_only or source_discovery.online_only
@@ -334,6 +336,8 @@ def combine_library(
             )
             if first_tested:
                 person["first_tested"] = first_tested
+            if catalog is not None and person_id in catalog.unreadable:
+                person["catalog_unreadable"] = True
             people[person_id] = person
         return people[person_id]
 

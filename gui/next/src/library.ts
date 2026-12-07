@@ -76,6 +76,7 @@ export interface Person {
   removed?: boolean;
   sex_evidence?: SexEvidence;
   avatar?: PersonAvatar;
+  catalog_unreadable?: boolean;
   files: GenomeFile[];
 }
 

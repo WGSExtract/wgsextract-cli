@@ -498,6 +498,52 @@ def test_shared_catalog_routes_refuse_a_remote_server(tmp_path: Path) -> None:
         manager.shutdown()
 
 
+def test_an_unreadable_shared_catalog_lists_the_rest_and_blocks_deletion(
+    tmp_path: Path,
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    jane = create_entry("Jane", "genome", mygenomes)
+    (jane.folder / "jane.bam").write_bytes(b"jane-bam")
+    broken = mygenomes / "Broken"
+    broken.mkdir()
+    output = broken / "wgse" / "broken_out.vcf.gz"
+    output.parent.mkdir()
+    output.write_bytes(b"broken-vcf")
+    (broken / GENOME_CONFIG_NAME).write_text("[entry\n", encoding="utf-8")
+    with _serve(
+        tmp_path,
+        [mygenomes],
+        browse_roots=[mygenomes],
+        mygenomes_root=mygenomes,
+        allow_destructive=True,
+    ) as client:
+        people = _people(client)
+        assert [f["name"] for f in people["Jane"]["files"]] == ["jane.bam"]
+        assert "catalog_unreadable" not in people["Jane"]
+        assert people["Broken"]["catalog_unreadable"] is True
+        [listed] = people["Broken"]["files"]
+        person_id = people["Broken"]["id"]
+        status, preview = client.request(
+            "GET", f"/library/people/{person_id}/removable-outputs"
+        )
+        assert status == 200
+        assert preview["destructive_allowed"] is False
+        status, refused = client.request(
+            "POST",
+            f"/library/people/{person_id}/remove",
+            {
+                "version": preview["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [listed["id"]],
+            },
+        )
+
+    assert (status, refused["error"]["code"]) == (409, "provenance_incomplete")
+    assert output.is_file()
+    assert (broken / GENOME_CONFIG_NAME).read_text(encoding="utf-8") == "[entry\n"
+
+
 def test_each_shared_catalog_edit_returns_the_version_the_next_edit_needs(
     tmp_path: Path, shared: tuple[Path, Path]
 ) -> None:
@@ -524,3 +570,19 @@ def test_each_shared_catalog_edit_returns_the_version_the_next_edit_needs(
             assert status == 200, (path, body, reply)
             version = reply["version"]
             assert version == _inventory(client)["version"]
+
+
+def test_a_shared_catalog_save_never_drops_tables_it_cannot_read(
+    tmp_path: Path,
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    body = 'files = true\n[entry]\nname = "Jane"\n'
+    _config_only_person(mygenomes / "Jane", body)
+    jane = load_entry(mygenomes / "Jane", "Jane")
+    jane.note = "renamed in the New UI"
+
+    with pytest.raises(RequestError) as refused:
+        library_mygenomes_writes.save_entry(jane)
+
+    assert (refused.value.status, refused.value.code) == (409, "conflict")
+    assert (mygenomes / "Jane" / GENOME_CONFIG_NAME).read_text() == body

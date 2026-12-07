@@ -3182,6 +3182,7 @@
 "next.libraryMeta.batchUnlistTitle.other" = "Masquer %{count} fichiers de la bibliothèque ?"  # i18n-source-hash:44e3c7a2
 "next.libraryMeta.batchUnlisted.one" = "%{count} fichier masqué."  # i18n-source-hash:9eb7126f
 "next.libraryMeta.batchUnlisted.other" = "%{count} fichiers masqués."  # i18n-source-hash:edb40b12
+"next.libraryMeta.catalogUnreadable" = "Le fichier genome-config.toml de cette personne est illisible. Les fichiers sont listés depuis le dossier, et les sorties ne peuvent pas être supprimées tant qu’il n’est pas corrigé."  # i18n-source-hash:c5a399f1
 "next.libraryMeta.clearSelection" = "Effacer"  # i18n-source-hash:719ea396
 "next.libraryMeta.deleteOutputsConfirmCheck.one" = "Je confirme la suppression définitive de ce %{count} fichier généré"  # i18n-source-hash:572ae05d
 "next.libraryMeta.deleteOutputsConfirmCheck.other" = "Je confirme la suppression définitive de ces %{count} fichiers générés"  # i18n-source-hash:3300d1a2

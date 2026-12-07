@@ -3182,6 +3182,7 @@
 "next.libraryMeta.batchUnlistTitle.other" = "%{count} Dateien aus der Bibliothek ausblenden?"  # i18n-source-hash:44e3c7a2
 "next.libraryMeta.batchUnlisted.one" = "%{count} Datei ausgeblendet."  # i18n-source-hash:9eb7126f
 "next.libraryMeta.batchUnlisted.other" = "%{count} Dateien ausgeblendet."  # i18n-source-hash:edb40b12
+"next.libraryMeta.catalogUnreadable" = "Die genome-config.toml dieser Person kann nicht gelesen werden. Dateien werden aus dem Ordner aufgelistet, und Ausgaben können erst nach der Korrektur gelöscht werden."  # i18n-source-hash:c5a399f1
 "next.libraryMeta.clearSelection" = "Auswahl aufheben"  # i18n-source-hash:719ea396
 "next.libraryMeta.deleteOutputsConfirmCheck.one" = "Ich bestätige das dauerhafte Löschen dieser %{count} erzeugten Datei"  # i18n-source-hash:572ae05d
 "next.libraryMeta.deleteOutputsConfirmCheck.other" = "Ich bestätige das dauerhafte Löschen dieser %{count} erzeugten Dateien"  # i18n-source-hash:3300d1a2

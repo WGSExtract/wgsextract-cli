@@ -937,6 +937,9 @@
         },
         "avatar": {
           "$ref": "#/$defs/LibraryAvatar"
+        },
+        "catalog_unreadable": {
+          "type": "boolean"
         }
       },
       "required": [

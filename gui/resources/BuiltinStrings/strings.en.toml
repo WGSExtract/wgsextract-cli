@@ -3182,6 +3182,7 @@
 "next.libraryMeta.batchUnlistTitle.other" = "Unlist %{count} files from the library?"
 "next.libraryMeta.batchUnlisted.one" = "Unlisted %{count} file."
 "next.libraryMeta.batchUnlisted.other" = "Unlisted %{count} files."
+"next.libraryMeta.catalogUnreadable" = "This person’s genome-config.toml can’t be read. Files are listed from the folder, and outputs can’t be deleted until it’s fixed."
 "next.libraryMeta.clearSelection" = "Clear"
 "next.libraryMeta.deleteOutputsConfirmCheck.one" = "I confirm permanently deleting this %{count} generated file"
 "next.libraryMeta.deleteOutputsConfirmCheck.other" = "I confirm permanently deleting these %{count} generated files"

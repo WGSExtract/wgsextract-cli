@@ -34,6 +34,7 @@ from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
 from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
+from wgsextract_cli.core.utils import WGSExtractError
 
 _MAX_DEPTH = 3
 
@@ -49,9 +50,17 @@ def _has_data(folder: Path) -> bool:
         return False
 
 
-def entries(root: Path | None = None, *, include_removed: bool = False) -> list[Entry]:
+def entries(
+    root: Path | None = None,
+    *,
+    include_removed: bool = False,
+    unreadable: list[Path] | None = None,
+) -> list[Entry]:
     """Every entry: a folder with a catalog (or sample workspace), or an older
-    --genome folder holding results, at most three folders deep."""
+    --genome folder holding results, at most three folders deep.
+
+    An entry whose catalog can't be read raises, unless ``unreadable`` is
+    given: then its folder is added there and the other entries are listed."""
     root = root or library_root()
     found: list[Entry] = []
 
@@ -68,7 +77,13 @@ def entries(root: Path | None = None, *, include_removed: bool = False) -> list[
                 child / WORKSPACE_FILE
             ).is_file()
             if marked or (child.name != SINGLETS_FOLDER and _has_data(child)):
-                loaded = load_entry(child, entry_id)
+                try:
+                    loaded = load_entry(child, entry_id)
+                except WGSExtractError:
+                    if unreadable is None:
+                        raise
+                    unreadable.append(child)
+                    continue
                 if include_removed or not loaded.removed:
                     found.append(loaded)
             elif depth < _MAX_DEPTH:

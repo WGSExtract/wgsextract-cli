@@ -81,14 +81,18 @@ def check_entry_writable(entry: Entry) -> None:
 
 
 def save_entry(entry: Entry) -> None:
-    """Save ``entry`` after ``check_entry_writable``."""
+    """Save ``entry`` after ``check_entry_writable``. A catalog holding
+    tables it can't represent is refused, since saving would drop them."""
     check_entry_writable(entry)
     try:
+        entry.require_readable_catalog("updating it")
         entry.save()
     except GenomeConfigChanged as error:
         raise RequestError(409, "library_changed", str(error)) from error
     except UsageError as error:
         raise RequestError(409, "online_only", str(error)) from error
+    except WGSExtractError as error:
+        raise catalog_error(error) from error
     except OSError as error:
         raise RequestError(
             500,

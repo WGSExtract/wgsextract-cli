@@ -36,7 +36,7 @@
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
-  import { personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
+  import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -269,6 +269,7 @@
   <div class="person-summary">
     <h1>{person.name}</h1>
     <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
+    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
     <PersonSex {person} editable={Boolean(edit)} />
     {#if edit}
@@ -500,6 +501,9 @@
   .person-summary p {
     margin: 3px 0 0;
     max-width: 62ch;
+  }
+  .person-summary .person-warning {
+    color: var(--c-warn);
   }
   .person-body {
     display: grid;

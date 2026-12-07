@@ -285,6 +285,7 @@ class LibraryPerson(LibraryPersonRequired, total=False):
     location: str
     sex_evidence: LibrarySex
     avatar: LibraryAvatar
+    catalog_unreadable: bool
 
 
 class Library(TypedDict):
