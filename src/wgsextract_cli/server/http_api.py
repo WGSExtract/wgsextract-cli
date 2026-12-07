@@ -28,6 +28,7 @@ from .http_request import (
     body_length,
     check_request,
     decode_body,
+    drain_unread_body,
     read_json_body,
     read_request_body,
     require_empty_body,
@@ -237,7 +238,7 @@ class Handler(LimitedHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def _send_error(self, error: RequestError) -> None:
+    def _send_error(self, error: RequestError, *, drain: bool = True) -> None:
         if self.response_started:
             self.abort_response()
             return
@@ -259,6 +260,8 @@ class Handler(LimitedHandler):
         if error.status == 401:
             headers["WWW_Authenticate"] = "Bearer"
         self._send_json(error.status, error.to_dict(), **headers)
+        if drain:
+            drain_unread_body(self)
 
     def _check_request(self, path: str, *, preflight: bool = False) -> None:
         check_request(self, path, preflight=preflight)
@@ -284,7 +287,7 @@ class Handler(LimitedHandler):
                     return super().handle_expect_100()
             raise RequestError(404, "not_found", "No matching route.")
         except RequestError as error:
-            self._send_error(error)
+            self._send_error(error, drain=False)
         return False
 
     def _dispatch(self, method: str) -> None:
