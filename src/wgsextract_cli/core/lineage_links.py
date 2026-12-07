@@ -19,13 +19,23 @@ _UNKNOWN_HAPLOGROUPS = frozenset(
 _MAX_HAPLOGROUP_LENGTH = 128
 
 
+def _has_unsafe_code_points(value: str) -> bool:
+    return any(
+        ord(ch) <= 0x1F or ord(ch) == 0x7F or 0xD800 <= ord(ch) <= 0xDFFF
+        for ch in value
+    )
+
+
+def sanitize_haplogroup_text(value: object) -> str:
+    """Return a UTF-8-safe trimmed haplogroup label for display, or ``""`` if invalid."""
+    if not isinstance(value, str) or _has_unsafe_code_points(value):
+        return ""
+    return value.strip()
+
+
 def normalize_haplogroup(haplogroup: object) -> str:
     """Return the trimmed haplogroup/marker name, or ``""`` if empty, unknown, or unsafe."""
-    if not isinstance(haplogroup, str):
-        return ""
-    if any(ord(ch) <= 0x1F or ord(ch) == 0x7F for ch in haplogroup):
-        return ""
-    cleaned = haplogroup.strip()
+    cleaned = sanitize_haplogroup_text(haplogroup)
     if (
         not cleaned
         or len(cleaned) > _MAX_HAPLOGROUP_LENGTH
