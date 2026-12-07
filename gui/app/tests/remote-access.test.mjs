@@ -2143,14 +2143,22 @@ function controlStoreFileIo(t, file) {
     const control = {
         failRenames: false,
         holdNextRename() {
-            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers() };
+            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers(), didReach: false };
             renameHold = hold;
-            return { reached: hold.reached.promise, release: () => hold.released.resolve() };
+            return {
+                reached: hold.reached.promise,
+                isReached: () => hold.didReach,
+                release: () => hold.released.resolve(),
+            };
         },
         holdNextRead() {
-            const hold = { released: Promise.withResolvers(), contents: undefined };
+            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers(), contents: undefined };
             readHold = hold;
-            return { release: () => hold.released.resolve(), contents: () => hold.contents };
+            return {
+                reached: hold.reached.promise,
+                release: () => hold.released.resolve(),
+                contents: () => hold.contents,
+            };
         },
     };
     fsPromises.rename = async (from, to) => {
@@ -2159,6 +2167,7 @@ function controlStoreFileIo(t, file) {
             const hold = renameHold;
             renameHold = undefined;
             if (hold) {
+                hold.didReach = true;
                 hold.reached.resolve();
                 await hold.released.promise;
             }
@@ -2171,6 +2180,7 @@ function controlStoreFileIo(t, file) {
         readHold = undefined;
         // Take the contents when the read starts, as a read that opened the file before a rename would.
         hold.contents = readFileSync(target, options);
+        hold.reached.resolve();
         await hold.released.promise;
         return hold.contents;
     };
@@ -2216,6 +2226,161 @@ test("#2334: a store reload that overlaps a revocation retry to the same file ca
     assert.equal(await store.authenticate(`wgse_session=${cookieValue}`, fp), undefined);
     assert.equal(store.hasPendingRevocations(), false);
     assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
+});
+
+/** Creates a store over switchable files: secondFile has one session, and firstFile is loaded with an earlier-expiring and a live session. */
+async function setupSwitchableSessionStores(t) {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-store-switch-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const firstFile = path.join(tempRoot, "first", "remote-sessions.json");
+    const secondFile = path.join(tempRoot, "second", "remote-sessions.json");
+    const thirdFile = path.join(tempRoot, "third", "remote-sessions.json");
+    let storeFile = firstFile;
+    let nowMs = Date.parse("2026-06-01T00:00:00.000Z");
+    const fp = passwordFingerprint("scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    const store = new RemoteAccessStore({
+        storePath: () => storeFile,
+        now: () => nowMs,
+        expiryCheckIntervalMs: 60_000,
+    });
+    t.after(() => store.destroyActiveResponses());
+    const expiring = await store.createSession(fp, "Mozilla/5.0 (iPhone) Safari/604.1");
+    nowMs += 24 * 60 * 60 * 1000;
+    storeFile = secondFile;
+    const second = await store.createSession(fp, "Mozilla/5.0 (Macintosh) Safari/604.1");
+    storeFile = firstFile;
+    const live = await store.createSession(fp, "Mozilla/5.0 (Linux; Android 15) Chrome/130.0");
+    return {
+        firstFile,
+        secondFile,
+        thirdFile,
+        fp,
+        store,
+        second,
+        expiring,
+        live,
+        setStoreFile(next) { storeFile = next; },
+        setNowMs(next) { nowMs = next; },
+        readIds: async (file) => JSON.parse(await readFile(file, "utf8")).map((s) => s.id),
+    };
+}
+
+test("#2342: sweepExpired after a workspace switch writes to the loaded store file, not the new one", async (t) => {
+    const {
+        firstFile, secondFile, thirdFile, fp, store, second, expiring, live, setStoreFile, setNowMs, readIds,
+    } = await setupSwitchableSessionStores(t);
+    const expiringRes = { destroyed: false, writableEnded: false, destroy() { this.destroyed = true; } };
+    const liveRes = { destroyed: false, writableEnded: false, destroy() { this.destroyed = true; } };
+    assert.ok(store.trackResponse(expiring.session.id, expiringRes));
+    assert.ok(store.trackResponse(live.session.id, liveRes));
+
+    // Switch workspace before ensureLoaded() runs, then expire one of firstFile's sessions and sweep.
+    setStoreFile(secondFile);
+    setNowMs(Date.parse(expiring.session.expiresAt) + 1);
+    const io = controlStoreFileIo(t, firstFile);
+    const heldRename = io.holdNextRename();
+    t.after(() => heldRename.release());
+    const sweep = store.sweepExpired();
+    await Promise.race([heldRename.reached, sweep]);
+    assert.equal(heldRename.isReached(), true, "sweepExpired must persist to the loaded store file, not the newly active one");
+    assert.equal(expiringRes.destroyed, true);
+    assert.equal(liveRes.destroyed, false);
+
+    // The newly active store file keeps only its own session and contains none of firstFile's sessions.
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.deepEqual((await store.listSessions(fp)).map((s) => s.id), [second.session.id]);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+
+    // Switching back reloads firstFile through its per-file queue, after the sweep write finishes.
+    setStoreFile(firstFile);
+    const heldRead = io.holdNextRead();
+    t.after(() => heldRead.release());
+    const reload = store.listSessions(fp);
+    heldRename.release();
+    await sweep;
+    heldRead.release();
+
+    assert.deepEqual((await reload).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(JSON.parse(heldRead.contents()).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(await readIds(firstFile), [live.session.id]);
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+    assert.equal(await store.authenticate(`wgse_session=${expiring.cookieValue}`, fp), undefined);
+    assert.equal(store.hasPendingRevocations(), false);
+
+    // Sweeping after switching to a workspace with no store file yet does not create that file.
+    setStoreFile(thirdFile);
+    setNowMs(Date.parse(live.session.expiresAt) + 1);
+    await store.sweepExpired();
+    assert.equal(liveRes.destroyed, true);
+    await assert.rejects(() => readFile(thirdFile, "utf8"), { code: "ENOENT" });
+    assert.deepEqual(await readIds(firstFile), []);
+    assert.deepEqual(await store.listSessions(fp), []);
+    setStoreFile(firstFile);
+    assert.deepEqual(await store.listSessions(fp), []);
+});
+
+test("#2342: trackResponse on an expired session after a workspace switch writes to the loaded store file, not the new one", async (t) => {
+    const {
+        firstFile, secondFile, fp, store, second, expiring, live, setStoreFile, setNowMs, readIds,
+    } = await setupSwitchableSessionStores(t);
+    setStoreFile(secondFile);
+    setNowMs(Date.parse(expiring.session.expiresAt) + 1);
+
+    const secondIo = controlStoreFileIo(t, secondFile);
+    const firstIo = controlStoreFileIo(t, firstFile);
+    const secondRename = secondIo.holdNextRename();
+    const firstRename = firstIo.holdNextRename();
+    t.after(() => {
+        firstRename.release();
+        secondRename.release();
+    });
+
+    const tracked = store.trackResponse(expiring.session.id, { destroyed: false, writableEnded: false, destroy() {} });
+    assert.equal(tracked, undefined);
+    await Promise.race([firstRename.reached, secondRename.reached]);
+    assert.equal(secondRename.isReached(), false, "trackResponse must not write to the newly active store file");
+    assert.equal(firstRename.isReached(), true, "trackResponse must persist to the loaded store file");
+
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.deepEqual((await store.listSessions(fp)).map((s) => s.id), [second.session.id]);
+
+    setStoreFile(firstFile);
+    const heldRead = firstIo.holdNextRead();
+    t.after(() => heldRead.release());
+    const reload = store.listSessions(fp);
+    firstRename.release();
+    heldRead.release();
+
+    assert.deepEqual((await reload).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(JSON.parse(heldRead.contents()).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(await readIds(firstFile), [live.session.id]);
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.equal(store.hasPendingRevocations(), false);
+});
+
+test("#2342: overlapping store loads across workspace switches keep each store's sessions in its own file", async (t) => {
+    const {
+        firstFile, secondFile, thirdFile, fp, store, second, expiring, live, setStoreFile, readIds,
+    } = await setupSwitchableSessionStores(t);
+    const secondIo = controlStoreFileIo(t, secondFile);
+    const heldSecondRead = secondIo.holdNextRead();
+    t.after(() => heldSecondRead.release());
+
+    setStoreFile(secondFile);
+    const createOnSecond = store.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1");
+    await heldSecondRead.reached;
+
+    // While secondFile's load is in flight, switch to thirdFile and trigger another load.
+    setStoreFile(thirdFile);
+    const listThird = store.listSessions(fp);
+    heldSecondRead.release();
+
+    const created = await createOnSecond;
+    assert.deepEqual(await listThird, []);
+    assert.deepEqual((await readIds(firstFile)).sort(), [expiring.session.id, live.session.id].sort());
+    assert.deepEqual((await readIds(secondFile)).sort(), [second.session.id, created.session.id].sort());
+    await assert.rejects(() => readFile(thirdFile, "utf8"), { code: "ENOENT" });
 });
 
 test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {
