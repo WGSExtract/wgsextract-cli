@@ -6,6 +6,9 @@ checked there. Only the reviewed file is deleted. Anything else goes back to
 its original name without replacing what may have appeared there since. If a
 crash leaves files in the quarantine folder, the next deletion in that folder
 puts them back, or logs where they are when their name is taken again.
+Each deletion locks its slot before making it and until it is gone, and
+only slots whose lock can be taken are restored from, so a deletion running
+in another server process never has its file put back.
 
 The quarantine folder and each slot must be owned by the current user and
 closed to other users: mode 0700 on POSIX, a protected owner-only DACL on
@@ -30,6 +33,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from wgsextract_cli.core.file_lock import try_local_lock
 from wgsextract_cli.core.paths import retry_windows_file_in_use
 
 from .library import _linked, file_stamp
@@ -43,6 +47,7 @@ if sys.platform == "win32":
     )
 
 QUARANTINE_FOLDER = ".wgse-delete-quarantine"
+_SLOT_LOCK_SUFFIX = ".lock"
 
 
 class _QuarantineUnavailable(Exception):
@@ -153,7 +158,7 @@ def _created(make: Callable[[], None]) -> bool:
     return True
 
 
-def _create_slot(make: Callable[[], None], quarantine_path: Path) -> None:
+def _set_up_slot(make: Callable[[], None], quarantine_path: Path) -> None:
     """Run ``make``, refusing the quarantine folder if it fails.
 
     Mapped here: on Windows the held quarantine folder reports any OSError
@@ -163,8 +168,78 @@ def _create_slot(make: Callable[[], None], quarantine_path: Path) -> None:
         make()
     except OSError as error:
         raise _refused(
-            quarantine_path, f"no private folder can be made in it: {error}"
+            quarantine_path, f"a deletion slot can't be set up in it: {error}"
         ) from None
+
+
+def _create_slot_lock(quarantine: int | Path, lock: str) -> None:
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    if isinstance(quarantine, int):
+        descriptor = os.open(lock, flags, 0o600, dir_fd=quarantine)
+    else:
+        descriptor = os.open(quarantine / lock, flags, 0o600)
+    os.close(descriptor)
+
+
+def _try_slot_lock(
+    quarantine: int | Path, lock: str
+) -> contextlib.AbstractContextManager[bool]:
+    if isinstance(quarantine, int):
+        return try_local_lock(lock, dir_fd=quarantine)
+    return try_local_lock(quarantine / lock)
+
+
+def _removed(remove: Callable[[], None]) -> bool:
+    """Run ``remove``; False while something is left in the slot."""
+    try:
+        remove()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+@contextmanager
+def _locked_slot(
+    quarantine: int | Path,
+    quarantine_path: Path,
+    token: str,
+    make: Callable[[], None],
+    remove: Callable[[], None],
+) -> Iterator[None]:
+    """Make ``token``'s slot under its lock, and hold the lock until it is gone.
+
+    The lock is taken before the slot exists, and recovery restores only
+    from slots whose lock it can take, so it never restores from a running
+    deletion. A slot left holding a file keeps its lock file, for a later
+    recovery to take. Where locks aren't supported, ``_QuarantineUnavailable``
+    falls back to deleting in place.
+    """
+    lock = token + _SLOT_LOCK_SUFFIX
+    _set_up_slot(lambda: _create_slot_lock(quarantine, lock), quarantine_path)
+    remove_lock = True
+    try:
+        with contextlib.ExitStack() as locked:
+            try:
+                held = locked.enter_context(_try_slot_lock(quarantine, lock))
+            except OSError as error:
+                raise _QuarantineUnavailable(
+                    f"{quarantine_path} can't hold a lock: {error}"
+                ) from None
+            if not held:
+                remove_lock = False
+                raise _refused(quarantine_path, f"another process holds {lock}")
+            _set_up_slot(make, quarantine_path)
+            try:
+                yield
+            finally:
+                # Fails, and keeps the slot, while anything is left in it.
+                remove_lock = _removed(remove)
+    finally:
+        if remove_lock:
+            with contextlib.suppress(OSError):
+                _unlink_entry(quarantine, lock)
 
 
 @contextmanager
@@ -203,20 +278,19 @@ def _quarantine_slot(
         quarantine = _open_child_directory(parent, QUARANTINE_FOLDER)
         try:
             _require_private(quarantine, quarantine_path, created=created)
-            _create_slot(
-                lambda: os.mkdir(token, 0o700, dir_fd=quarantine), quarantine_path
-            )
-            try:
+            with _locked_slot(
+                quarantine,
+                quarantine_path,
+                token,
+                lambda: os.mkdir(token, 0o700, dir_fd=quarantine),
+                lambda: os.rmdir(token, dir_fd=quarantine),
+            ):
                 slot = _open_child_directory(quarantine, token)
                 try:
                     _require_private(slot, slot_path, created=True)
                     yield _Slot(slot, slot_path)
                 finally:
                     os.close(slot)
-            finally:
-                # Fails, and keeps the slot, while anything is left in it.
-                with contextlib.suppress(OSError):
-                    os.rmdir(token, dir_fd=quarantine)
         finally:
             os.close(quarantine)
             with contextlib.suppress(OSError):
@@ -228,18 +302,20 @@ def _quarantine_slot(
                 root, (*folder, QUARANTINE_FOLDER), quarantine_path
             ):
                 _require_private(quarantine_path, quarantine_path, created=created)
-                _create_slot(
-                    lambda: create_owner_only_folder(slot_path), quarantine_path
-                )
-                try:
-                    with _held_quarantine_folder(
+                with (
+                    _locked_slot(
+                        quarantine_path,
+                        quarantine_path,
+                        token,
+                        lambda: create_owner_only_folder(slot_path),
+                        slot_path.rmdir,
+                    ),
+                    _held_quarantine_folder(
                         root, (*folder, QUARANTINE_FOLDER, token), slot_path
-                    ) as slot_handle:
-                        _require_private(slot_handle, slot_path, created=True)
-                        yield _Slot(slot_handle, slot_path)
-                finally:
-                    with contextlib.suppress(OSError):
-                        slot_path.rmdir()
+                    ) as slot_handle,
+                ):
+                    _require_private(slot_handle, slot_path, created=True)
+                    yield _Slot(slot_handle, slot_path)
         finally:
             with contextlib.suppress(OSError):
                 quarantine_path.rmdir()
@@ -415,6 +491,75 @@ def _restore_slot(slot: _Slot, parent: int | Path, original: Path) -> bool:
     return True
 
 
+def _restore_named_slot(
+    quarantine: int | Path,
+    root: Path,
+    folder: tuple[str, ...],
+    token: str,
+    parent: int | Path,
+) -> bool:
+    """``_restore_slot`` for ``token``; True when that slot is already gone."""
+    slot_path = root.joinpath(*folder, QUARANTINE_FOLDER, token)
+    original = root.joinpath(*folder)
+    if sys.platform != "win32":
+        assert isinstance(quarantine, int)
+        try:
+            slot = _open_child_directory(quarantine, token)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        try:
+            return _restore_slot(_Slot(slot, slot_path), parent, original)
+        finally:
+            os.close(slot)
+    try:
+        with _directory(
+            root, (*folder, QUARANTINE_FOLDER, token), pin=False
+        ) as slot_handle:
+            return _restore_slot(_Slot(slot_handle, slot_path), parent, original)
+    except RequestError as error:
+        return error.status == 404
+
+
+def _recover_slot(
+    quarantine: int | Path,
+    root: Path,
+    folder: tuple[str, ...],
+    token: str,
+    parent: int | Path,
+) -> None:
+    """Restore ``token``'s slot unless a running deletion holds its lock.
+
+    A slot that ends up empty is removed with its lock file. One whose lock
+    file is missing or can't be locked wasn't left by a deletion this
+    recovery can tell has ended, so it is skipped and logged.
+    """
+    slot_path = root.joinpath(*folder, QUARANTINE_FOLDER, token)
+    lock = token + _SLOT_LOCK_SUFFIX
+    removed = False
+    with contextlib.ExitStack() as locked:
+        try:
+            held = locked.enter_context(_try_slot_lock(quarantine, lock))
+        except OSError as error:
+            logging.warning(
+                f"Didn't restore anything from {slot_path}: its lock {lock} "
+                f"can't be taken: {error}"
+            )
+            return
+        if not held:
+            logging.info(f"Skipped {slot_path}: another deletion is using it.")
+            return
+        if _restore_named_slot(quarantine, root, folder, token, parent):
+            if isinstance(quarantine, int):
+                removed = _removed(lambda: os.rmdir(token, dir_fd=quarantine))
+            else:
+                removed = _removed((quarantine / token).rmdir)
+    if removed:
+        with contextlib.suppress(OSError):
+            _unlink_entry(quarantine, lock)
+
+
 def restore_quarantined_outputs(
     parent: int | Path, root: Path, folder: tuple[str, ...]
 ) -> None:
@@ -423,10 +568,10 @@ def restore_quarantined_outputs(
     Never deletes a file; entries whose name is taken again are left and logged.
     Nothing is restored from a quarantine folder or slot that another user
     owns or can change; the quarantine folder's refusal is logged here and
-    fails the deletion that follows.
+    fails the deletion that follows. Slots of deletions still running, in
+    this or another process, are skipped.
     """
     quarantine_path = root.joinpath(*folder, QUARANTINE_FOLDER)
-    original = root.joinpath(*folder)
     try:
         if sys.platform != "win32":
             assert isinstance(parent, int)
@@ -437,19 +582,8 @@ def restore_quarantined_outputs(
             try:
                 _require_private(quarantine, quarantine_path, created=False)
                 for token in os.listdir(quarantine):
-                    try:
-                        slot = _open_child_directory(quarantine, token)
-                    except OSError:
-                        continue
-                    try:
-                        restored = _restore_slot(
-                            _Slot(slot, quarantine_path / token), parent, original
-                        )
-                    finally:
-                        os.close(slot)
-                    if restored:
-                        with contextlib.suppress(OSError):
-                            os.rmdir(token, dir_fd=quarantine)
+                    if not token.endswith(_SLOT_LOCK_SUFFIX):
+                        _recover_slot(quarantine, root, folder, token, parent)
             finally:
                 os.close(quarantine)
             with contextlib.suppress(OSError):
@@ -465,20 +599,8 @@ def restore_quarantined_outputs(
         with _directory(root, (*folder, QUARANTINE_FOLDER), pin=False):
             _require_private(quarantine_path, quarantine_path, created=False)
             for token in os.listdir(quarantine_path):
-                try:
-                    with _directory(
-                        root, (*folder, QUARANTINE_FOLDER, token), pin=False
-                    ) as slot_handle:
-                        restored = _restore_slot(
-                            _Slot(slot_handle, quarantine_path / token),
-                            parent,
-                            original,
-                        )
-                except RequestError:
-                    continue
-                if restored:
-                    with contextlib.suppress(OSError):
-                        (quarantine_path / token).rmdir()
+                if not token.endswith(_SLOT_LOCK_SUFFIX):
+                    _recover_slot(quarantine_path, root, folder, token, parent)
         with contextlib.suppress(OSError):
             quarantine_path.rmdir()
     except (OSError, RequestError, _QuarantineUnavailable) as error:

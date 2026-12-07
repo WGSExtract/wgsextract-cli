@@ -292,6 +292,39 @@ def test_2252_next_deletion_restores_files_left_by_an_interrupted_one(
     assert str(taken) in caplog.text
 
 
+def test_2252_recovery_skips_the_slot_of_a_deletion_still_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two deleters share a folder, as two server processes can."""
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    first = _make_file(folder / "calls.vcf.gz", b"generated")
+    second = _make_file(folder / "calls.bam", b"aligned")
+    guard = PathGuard([root], allow_destructive=True)
+    first_verified = verify_regular_file_in_root(first, guard)
+    second_verified = verify_regular_file_in_root(second, guard)
+    # The second deletion recovers the folder while the first holds its
+    # file in quarantine, before checking and unlinking it there.
+    _before_first_rename(
+        monkeypatch,
+        lambda: None,
+        lambda: unlink_verified_file(
+            second_verified, guard, expected_stamp=file_stamp(second_verified.info)
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        unlink_verified_file(
+            first_verified, guard, expected_stamp=file_stamp(first_verified.info)
+        )
+
+    assert not first.exists()
+    assert not second.exists()
+    assert "another deletion is using it" in caplog.text
+    assert "Restored" not in caplog.text
+    assert not (folder / QUARANTINE_FOLDER).exists()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
 def test_2252_quarantine_folder_is_private_while_in_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -368,12 +401,9 @@ def test_2252_writable_slot_is_never_restored_from(
     root = tmp_path / "genomes"
     folder = root / "Ann" / "wgse"
     output = _make_file(folder / "calls.vcf.gz", b"generated")
-    quarantine = folder / QUARANTINE_FOLDER
-    planted = _make_file(quarantine / "a" / "planted.bam", b"planted")
-    (quarantine / "a").chmod(0o777)
-    left = _make_file(quarantine / "b" / "left.bam", b"left-behind")
-    (quarantine / "b").chmod(0o700)
-    quarantine.chmod(0o700)
+    planted = _leave_in_quarantine(root, folder, "planted.bam", b"planted")
+    planted.parent.chmod(0o777)
+    left = _leave_in_quarantine(root, folder, "left.bam", b"left-behind")
     guard = PathGuard([root], allow_destructive=True)
 
     with caplog.at_level(logging.WARNING):

@@ -754,7 +754,9 @@ without making another edit.
   the file stays in the quarantine folder and the error
   (500 `delete_restore_failed`) says where it is. If the server stops
   mid-deletion, the next deletion in that folder puts leftovers back, or
-  logs a warning naming any it can't. You can also move them back yourself
+  logs a warning naming any it can't. A deletion still running in another
+  server process holds a lock on its slot (`<id>.lock` beside it), and its
+  file is never put back. You can also move them back yourself
   from `.wgse-delete-quarantine/<id>/`. The quarantine folders are open
   only to the user running the server (mode 0700, or on Windows an
   owner-only access list that inherits nothing from the output folder).
