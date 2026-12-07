@@ -422,15 +422,12 @@ def test_cli_startup_migration_writes_only_in_the_configured_state_directory(
     state_directory set, its marker and lock stay there on macOS too, never in
     the default state folder (a source checkout's own state/)."""
     configured = tmp_path / "configured"
-    default = tmp_path / "default-state"
     own = tmp_path / "own.toml"
     own.write_text(state_directory_setting(configured), encoding="utf-8")
-    monkeypatch.setattr(
-        "wgsextract_cli.core.last_run._default_state_directory", lambda: default
-    )
     monkeypatch.setattr(sys, "platform", platform)
 
     cli_main.main(["--config", str(own), "config"])
 
     assert (configured / "state" / MARKER_FILENAME).is_file()
-    assert not default.exists()
+    # The suite's stand-in for the default state folder, the per-test home.
+    assert not (Path.home() / "state").exists()
