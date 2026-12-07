@@ -2444,6 +2444,99 @@ test("#2342: overlapping store loads across workspace switches keep each store's
     await assert.rejects(() => readFile(thirdFile, "utf8"), { code: "ENOENT" });
 });
 
+test("#2358: logout after a workspace switch revokes the session in the store file it authenticated against, never the new one", async (t) => {
+    const {
+        firstFile, secondFile, fp, store, expiring, live, setStoreFile, readIds,
+    } = await setupSwitchableSessionStores(t);
+    assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+    const secondBefore = await readFile(secondFile, "utf8");
+    const secondIo = controlStoreFileIo(t, secondFile);
+    secondIo.failRenames = true;
+
+    // The workspace switches before the logout route revokes the session it authenticated under the first store.
+    setStoreFile(secondFile);
+    const firstIo = controlStoreFileIo(t, firstFile);
+    const heldRename = firstIo.holdNextRename();
+    t.after(() => heldRename.release());
+    const logout = store.revokeSession(live.session.id);
+    await Promise.race([heldRename.reached, logout]);
+    assert.equal(heldRename.isReached(), true, "Logout must write the store file the session authenticated against");
+
+    // Switching back reloads the first file through its queue, after the logout write.
+    setStoreFile(firstFile);
+    const heldRead = firstIo.holdNextRead();
+    t.after(() => heldRead.release());
+    const reload = store.authenticate(`wgse_session=${live.cookieValue}`, fp);
+    heldRename.release();
+    assert.equal(await logout, true);
+    heldRead.release();
+
+    assert.equal(await reload, undefined, "The signed-out session is refused after switching back");
+    assert.deepEqual(JSON.parse(heldRead.contents()).map((s) => s.id), [expiring.session.id]);
+    assert.deepEqual(await readIds(firstFile), [expiring.session.id]);
+    assert.equal((await store.authenticate(`wgse_session=${expiring.cookieValue}`, fp))?.id, expiring.session.id);
+    assert.equal(await readFile(secondFile, "utf8"), secondBefore, "The newly active store file is never written");
+    assert.equal(store.hasPendingRevocations(), false);
+    const restarted = new RemoteAccessStore({ storePath: () => firstFile });
+    assert.equal(await restarted.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+});
+
+test("#2358: a failed logout write to the original store file stays pending under that file until a retry writes it", async (t) => {
+    const {
+        firstFile, secondFile, fp, store, expiring, live, setStoreFile, readIds,
+    } = await setupSwitchableSessionStores(t);
+    assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+    const secondBefore = await readFile(secondFile, "utf8");
+    const secondIo = controlStoreFileIo(t, secondFile);
+    secondIo.failRenames = true;
+    const firstIo = controlStoreFileIo(t, firstFile);
+    firstIo.failRenames = true;
+
+    setStoreFile(secondFile);
+    await assert.rejects(() => store.revokeSession(live.session.id), /EIO/);
+    assert.equal(store.hasPendingRevocations(), true, "Settings learns a sign-out is waiting to be saved");
+    assert.ok((await readIds(firstFile)).includes(live.session.id), "The failed write leaves the session on disk");
+
+    // While the write is pending, switching back to the first store keeps the session out.
+    setStoreFile(firstFile);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+    setStoreFile(secondFile);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+    // A retry while the first file still fails must not report success.
+    await assert.rejects(() => store.flushPendingRevocations(), /EIO/);
+    assert.equal(store.hasPendingRevocations(), true);
+
+    // The logout retry from the second store writes the first file.
+    firstIo.failRenames = false;
+    await store.flushPendingRevocations();
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.deepEqual(await readIds(firstFile), [expiring.session.id]);
+    assert.equal(await readFile(secondFile, "utf8"), secondBefore, "The newly active store file is never written");
+    setStoreFile(firstFile);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+    const restarted = new RemoteAccessStore({ storePath: () => firstFile });
+    assert.equal(await restarted.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+});
+
+test("#2358: Sign out all after a workspace switch revokes sessions in every store file this process loaded", async (t) => {
+    const {
+        firstFile, secondFile, thirdFile, fp, store, second, expiring, live, setStoreFile, readIds,
+    } = await setupSwitchableSessionStores(t);
+    setStoreFile(secondFile);
+    assert.deepEqual((await store.listSessions(fp)).map((s) => s.id), [second.session.id]);
+    setStoreFile(thirdFile);
+
+    await store.revokeAll();
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.deepEqual(await readIds(firstFile), []);
+    assert.deepEqual(await readIds(secondFile), []);
+    await assert.rejects(() => readFile(thirdFile, "utf8"), { code: "ENOENT" });
+    for (const [storeFile, session] of [[firstFile, expiring], [firstFile, live], [secondFile, second]]) {
+        setStoreFile(storeFile);
+        assert.equal(await store.authenticate(`wgse_session=${session.cookieValue}`, fp), undefined);
+    }
+});
+
 test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {
     let env;
     const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
