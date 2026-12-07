@@ -359,6 +359,34 @@ def read_fai_lengths(
     return lengths
 
 
+def reference_files(fasta: PathInput) -> tuple[Path, ...]:
+    """``fasta`` and the files made from it beside it that tools read: its
+    indexes, sequence dictionary and aligner indexes."""
+    return (
+        Path(fasta),
+        Path(reference_dict_path(fasta)),
+        *(Path(f"{fasta}{suffix}") for suffix in GENOME_SIDECARS),
+    )
+
+
+def refuse_unapproved_online_only_reference(fasta: PathInput) -> None:
+    """Stop a server job before a tool reads ``fasta`` or one of its
+    ``reference_files`` that is online-only and wasn't among the files its
+    admission disclosed and the user approved: reading it would download it.
+    The CLI, which asks nobody, is unchanged."""
+    if not execution_context.current().server_job:
+        return
+    for path in reference_files(fasta):
+        if execution_context.is_unapproved_online_only(path):
+            from wgsextract_cli.core.utils import UsageError
+
+            raise UsageError(
+                f"{path.name} is online-only, and this job wasn't allowed to "
+                f"download it. Make it available on this device, or choose "
+                f"{Path(fasta).name} as --ref so the job can ask first."
+            )
+
+
 def fasta_build(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str | None:
     """The build a FASTA declares itself to be ("hg19", "hg38" or "t2t"), from
     its indexes (``fasta_index_build``), the description on its first header

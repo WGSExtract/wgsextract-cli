@@ -24,12 +24,12 @@ from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
-    GENOME_SIDECARS,
     ReferenceProbe,
     ReferenceProbeLimit,
     is_fasta_path,
     reference_dict_path,
     reference_fasta_candidates,
+    reference_files,
     reference_genomes_dir,
     resolve_input_reference_fasta,
     resolve_reference_library,
@@ -138,10 +138,13 @@ def _t2t_reference_files(
     )
     if fasta is None:
         return ()
-    return (
-        *_online_only_fasta_candidates(fasta),
-        *(Path(f"{fasta}{suffix}") for suffix in GENOME_SIDECARS),
-    )
+    return (*_online_only_fasta_candidates(fasta), *reference_files(fasta)[1:])
+
+
+# Operations that align to their --ref FASTA, reading its aligner indexes.
+# (A FASTA they choose from a library isn't disclosed: the worker refuses it
+# when online-only, refuse_unapproved_online_only_reference().)
+_ALIGNMENT_OPERATIONS = frozenset({"reads/align", "reads/realign"})
 
 
 # Admission retries a selection a folder's size stopped with every entry
@@ -349,7 +352,10 @@ def online_only_input_entries(
                     ):
                         genomic_inputs.append((path, kind))
                 elif is_fasta_path(path):
-                    for sidecar in _online_only_fasta_candidates(path)[1:]:
+                    sidecars = _online_only_fasta_candidates(path)[1:]
+                    if field.name == "ref" and op_name in _ALIGNMENT_OPERATIONS:
+                        sidecars += reference_files(path)[1:]  # aligner indexes
+                    for sidecar in sidecars:
                         record(field.name, sidecar)
                 elif path.name.casefold().endswith(
                     (".tsv.gz", ".tab.gz", ".txt.gz", ".bed.gz")

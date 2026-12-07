@@ -30,7 +30,10 @@ from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
-from wgsextract_cli.core.ref_library.assets import sequence_signature
+from wgsextract_cli.core.ref_library.assets import (
+    refuse_unapproved_online_only_reference,
+    sequence_signature,
+)
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.jobs import JobManager
@@ -387,3 +390,64 @@ def test_2351_chip_reference_lookup_lists_a_bounded_folder(
 
     assert find_local_fasta_for_build("hg38") is None
     assert len(listed) == 257
+
+
+@pytest.mark.parametrize("command", ["align", "realign"])
+def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """reads align/realign with a library folder as --ref: admission can't
+    name the FASTA the worker picks, so a server job stops before aligning
+    to an online-only one instead of downloading it."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+    options: dict[str, Any] = {
+        "r1": reads,
+        "ref": tmp_path / "reflib",
+        "outdir": tmp_path / "out",
+        "aligner": "bwa",
+        "native_aligners": "off",
+    }
+
+    with execution_context.bound(server_job=True):
+        result = (
+            api.reads.align(api.ReadsAlignParams(**options), check=False)
+            if command == "align"
+            else api.reads.realign(
+                api.ReadsRealignParams(input=reads, **options), check=False
+            )
+        )
+
+    assert result.error is not None
+    assert "hg38.fa is online-only" in result.error.message
+    assert attempts == []
+
+
+def test_2351_alignment_discloses_and_then_accepts_an_explicit_refs_aligner_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An explicit --ref's online-only aligner index is disclosed at
+    admission, so once approved the worker aligns to it."""
+    fasta = _fasta(tmp_path, "hg38.fa", _HG38_CHR1)
+    bwt = Path(f"{fasta}.bwt")
+    bwt.write_bytes(b"")
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
+    _offline(monkeypatch, bwt)
+
+    disclosed, refused = run_approved_job(
+        tmp_path,
+        monkeypatch,
+        "reads/align",
+        {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")},
+        lambda: refuse_unapproved_online_only_reference(fasta),
+    )
+
+    assert disclosed == (bwt,)
+    assert refused is None
