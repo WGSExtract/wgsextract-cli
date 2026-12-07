@@ -2370,21 +2370,22 @@ test("#2273: remote requests paused in authenticate() or login verifyPassword() 
     const configWrites = failRenamesOnto(t, "config.toml");
     const baseListener = createTestRemoteListener(t, () => env.handler, () => env.port);
     let failNextEnableSync = false;
+    let rollbackWriteFailures = 2;
     const remoteListener = {
         ...baseListener,
         async sync(options) {
             if (options.enabled && failNextEnableSync) {
                 failNextEnableSync = false;
-                configWrites.failNext = 2;
+                configWrites.failNext = rollbackWriteFailures;
                 throw new Error("simulated listener bind failure before revokeAll");
             }
             return baseListener.sync(options);
         },
     };
     let verifyPaused;
-    const verifyPausedPromise = new Promise((resolve) => { verifyPaused = resolve; });
+    let verifyPausedPromise = new Promise((resolve) => { verifyPaused = resolve; });
     let releaseVerify;
-    const releaseVerifyPromise = new Promise((resolve) => { releaseVerify = resolve; });
+    let releaseVerifyPromise = new Promise((resolve) => { releaseVerify = resolve; });
     let pauseNextVerify = false;
     env = await setupServer(t, {
         remoteListener,
@@ -2411,9 +2412,9 @@ test("#2273: remote requests paused in authenticate() or login verifyPassword() 
     // Pause authenticate() after it resolves the session (simulating a slow last-seen write).
     const origAuthenticate = env.remoteAccessStore.authenticate.bind(env.remoteAccessStore);
     let authPaused;
-    const authPausedPromise = new Promise((resolve) => { authPaused = resolve; });
+    let authPausedPromise = new Promise((resolve) => { authPaused = resolve; });
     let releaseAuth;
-    const releaseAuthPromise = new Promise((resolve) => { releaseAuth = resolve; });
+    let releaseAuthPromise = new Promise((resolve) => { releaseAuth = resolve; });
     let pauseNextAuth = true;
     env.remoteAccessStore.authenticate = async (...args) => {
         const session = await origAuthenticate(...args);
@@ -2455,4 +2456,41 @@ test("#2273: remote requests paused in authenticate() or login verifyPassword() 
     assert.equal(refusedLogin.status, 403);
     assert.equal(refusedLogin.json().code, "remote_access_suppressed");
     assert.equal(refusedLogin.headers["set-cookie"], undefined);
+
+    // Only the checked rollback fails, so the fallback turns remote access off. Requests paused with the earlier
+    // enabled config stay refused: suppression stays on until Settings changes remote access again.
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "working-password-2" } })).status, 200);
+    const signedInAgain = await lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-2" } });
+    assert.equal(signedInAgain.status, 200);
+    authPausedPromise = new Promise((resolve) => { authPaused = resolve; });
+    releaseAuthPromise = new Promise((resolve) => { releaseAuth = resolve; });
+    verifyPausedPromise = new Promise((resolve) => { verifyPaused = resolve; });
+    releaseVerifyPromise = new Promise((resolve) => { releaseVerify = resolve; });
+    pauseNextAuth = true;
+    const pausedStream = lanClient("/api/next/jobs/qc1/events", { cookie: cookiePair(signedInAgain.headers["set-cookie"]) });
+    await authPausedPromise;
+    pauseNextVerify = true;
+    const pausedLogin = lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-2" } });
+    await verifyPausedPromise;
+
+    rollbackWriteFailures = 1;
+    failNextEnableSync = true;
+    const turnedOff = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "failed-change-pw-2" },
+    });
+    assert.equal(turnedOff.status, 500);
+    assert.equal(turnedOff.json().code, "remote_access_rolled_back_off");
+    assert.equal(parseToml(await readFile(env.configFile, "utf8")).remote_access.enabled, false);
+    assert.equal(isRemoteAccessSuppressed(env.context), true);
+
+    releaseAuth();
+    releaseVerify();
+    const [refusedPausedStream, refusedPausedLogin] = await Promise.all([pausedStream, pausedLogin]);
+    assert.equal(refusedPausedStream.status, 403);
+    assert.equal(refusedPausedStream.json().code, "remote_access_suppressed");
+    assert.equal(env.sseClients.size, 0);
+    assert.deepEqual(env.upstreamRequests, []);
+    assert.equal(refusedPausedLogin.status, 403);
+    assert.equal(refusedPausedLogin.json().code, "remote_access_suppressed");
+    assert.equal(refusedPausedLogin.headers["set-cookie"], undefined);
 });

@@ -127,10 +127,11 @@ async function syncListener(
 }
 
 /**
- * Contexts whose remote access stays suppressed after enable or change_password failed and couldn't turn
- * it off, so config.toml may still be on with the password that change reported as failed. The listener
- * stays stopped, and login and remote sessions are refused on every listener, including a primary server
- * bound to a wildcard address. Only a successful enable, change_password or disable in Settings clears it.
+ * Contexts whose remote access stays suppressed after enable or change_password failed to roll back, so
+ * config.toml may still be on with the password that change reported as failed, or requests paused with the
+ * earlier enabled config may still hold a session. The listener stays stopped, and login and remote sessions
+ * are refused on every listener, including a primary server bound to a wildcard address. Only a successful
+ * enable, change_password or disable in Settings clears it.
  */
 const remoteListenSuppressed = new WeakSet<RequestHandlerContext>();
 
@@ -248,7 +249,9 @@ export function remoteAccessPostRoutes(
         }
         const disabled = await writeRemoteAccessConfig(filePath, { enabled: false }, check).then(() => true, () => false);
         if (disabled) {
-            remoteListenSuppressed.delete(context);
+            // Keep suppression on: sessions revoked here (or left behind by a failed revocation write) must
+            // not resume a request paused with the earlier enabled config. Only Settings clears it.
+            await store.revokeAll().catch(() => undefined);
             return new HttpError(500, "Could not update remote access, so it was turned off.", "remote_access_rolled_back_off");
         }
         return new HttpError(
