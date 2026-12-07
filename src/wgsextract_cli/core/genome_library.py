@@ -330,6 +330,7 @@ def write_genome_config(
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     # Created with the existing file's mode (the umask can only narrow it).
     descriptor = os.open(temp, flags, 0o666 if mode is None else mode & 0o777)
+    committed = False
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(payload)
@@ -339,6 +340,9 @@ def write_genome_config(
             os.chmod(temp, mode)
 
         def publish() -> None:
+            nonlocal committed
+            if committed:
+                return
             with genome_config_lock(target) as confirm_held:
                 if check_stamp and genome_config_stamp(target) != expected_stamp:
                     raise GenomeConfigChanged(
@@ -346,13 +350,20 @@ def write_genome_config(
                     )
                 confirm_held()
                 os.replace(temp, target)
+                committed = True
 
         # The staged file is closed above: Windows refuses to rename an open
         # file. Each try takes the lock afresh, so none is held while waiting.
         retry_windows_file_in_use(publish)
-    except BaseException:
-        _discard_staged_config(temp)
-        raise
+    except BaseException as error:
+        if not committed:
+            _discard_staged_config(temp)
+            raise
+        if not isinstance(error, Exception):
+            raise
+        # Saved: only removing the lock failed, which the next save reclaims.
+        # Reporting a failure would leave the caller's stamp stale.
+        logging.warning(f"Saved {config_path}, but couldn't remove its lock: {error}")
 
 
 def _discard_staged_config(temp: Path) -> None:

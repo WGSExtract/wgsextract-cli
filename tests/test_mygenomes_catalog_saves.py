@@ -4,6 +4,7 @@ readable more widely than the catalog it replaces."""
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ from typing import Any
 import pytest
 
 from tests.test_mygenomes import _cli, _data
-from wgsextract_cli.core import genome_library
+from wgsextract_cli.core import file_lock, genome_library
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
@@ -230,6 +231,34 @@ def test_2275_a_catalog_save_that_lost_its_lock_never_publishes(
     assert jane.config_path.read_bytes() == before
     assert sorted(p.name for p in jane.folder.glob(".*.tmp")) == []
     assert json.loads(lock.read_text(encoding="utf-8"))["host"] == "another-computer"
+
+
+def test_2275_a_catalog_saved_but_whose_lock_stays_counts_as_saved(
+    library: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    jane = create_entry("Jane", "genome", library)
+    real_unlink = file_lock._LockFile.unlink
+    refused: list[str] = []
+
+    def refuse_first_unlock(lock: Any) -> None:
+        if not refused:
+            refused.append(str(lock))
+            raise OSError(errno.EIO, "I/O error", str(lock))
+        real_unlink(lock)
+
+    monkeypatch.setattr(file_lock._LockFile, "unlink", refuse_first_unlock)
+    jane.note = "saved"
+    with caplog.at_level(logging.WARNING):
+        jane.save()
+
+    assert refused == [str(jane.folder.resolve() / f".{GENOME_CONFIG_NAME}.lock")]
+    assert f"Saved {jane.config_path}, but couldn't remove its lock" in caplog.text
+    assert load_entry(jane.folder, jane.id).note == "saved"
+    assert jane.config_stamp == genome_library.genome_config_stamp(jane.config_path)
+    # The stamp moved on, and the lock left behind is reclaimed.
+    jane.note = "saved again"
+    jane.save()
+    assert load_entry(jane.folder, jane.id).note == "saved again"
 
 
 def test_2275_genome_discovery_warns_when_the_catalog_lock_is_held(
