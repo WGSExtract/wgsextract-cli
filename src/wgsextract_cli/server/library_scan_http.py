@@ -170,42 +170,48 @@ def _resolve_in_allowed_roots(
         raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
     lexical_roots, real_roots = root_sets
     lexical = os.path.normpath(os.path.abspath(expanded))
-    lexical_ok = False
+    matched_lex: tuple[str, str] | None = None
     for lex_root in lexical_roots:
         lex_prefix = lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
-        if (
-            lexical == lex_root
-            or lexical.startswith(lex_prefix)
-            or (os.name == "nt" and _within_root(lexical, lex_root))
+        if lexical == lex_root or (
+            os.name == "nt" and os.path.normcase(lexical) == os.path.normcase(lex_root)
         ):
-            lexical_ok = True
+            matched_lex = (lex_root, "")
             break
-    if not lexical_ok:
+        if _within_root(lexical, lex_root):
+            matched_lex = (lex_root, lexical[len(lex_prefix) :])
+            break
+    if matched_lex is None:
         raise RequestError(
             403,
             "path_not_allowed",
             "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
         )
-    real = os.path.normpath(os.path.realpath(lexical))
+    lex_base, lex_rel = matched_lex
+    if lex_rel:
+        safe_lex = os.path.normpath(os.path.join(lex_base, lex_rel))
+        lex_prefix = lex_base if lex_base.endswith(os.sep) else lex_base + os.sep
+        if not safe_lex.startswith(lex_prefix):
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
+            )
+    else:
+        safe_lex = lex_base
+
+    real = os.path.normpath(os.path.realpath(safe_lex))
     for root_real in real_roots:
         prefix = root_real if root_real.endswith(os.sep) else root_real + os.sep
-        if (
-            real == root_real
-            or real.startswith(prefix)
-            or (os.name == "nt" and _within_root(real, root_real))
+        if real == root_real or (
+            os.name == "nt" and os.path.normcase(real) == os.path.normcase(root_real)
         ):
-            if preserve_leaf:
-                for lex_root in lexical_roots:
-                    lex_prefix = (
-                        lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
-                    )
-                    if (
-                        lexical == lex_root
-                        or lexical.startswith(lex_prefix)
-                        or (os.name == "nt" and _within_root(lexical, lex_root))
-                    ):
-                        return Path(lexical)
-            return Path(real)
+            return Path(safe_lex) if preserve_leaf else Path(root_real)
+        if _within_root(real, root_real):
+            safe_real = os.path.normpath(os.path.join(root_real, real[len(prefix) :]))
+            if not safe_real.startswith(prefix):
+                continue
+            return Path(safe_lex) if preserve_leaf else Path(safe_real)
     raise RequestError(
         403,
         "path_not_allowed",
