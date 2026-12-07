@@ -156,7 +156,11 @@ def caller_diagnostics(
 
             ref = (
                 local_reference(
-                    params.ref, reads, _alignment_header(reads), guard
+                    params.ref,
+                    reads,
+                    _alignment_header(reads),
+                    guard,
+                    operation="vcf/deepvariant",
                 ).fasta
                 if reads
                 else None

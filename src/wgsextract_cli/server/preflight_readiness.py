@@ -743,7 +743,9 @@ def _reference_diagnostics(
     reference, reference_lengths, dictionary, unconfirmed = (
         cram_source_reference(specified, header, guard)
         if name == "extract/y-mt-extract" and kind == "cram"
-        else local_reference(specified, path, header, guard, alignment=alignment)
+        else local_reference(
+            specified, path, header, guard, operation=name, alignment=alignment
+        )
     )
     if reference is None:
         if (

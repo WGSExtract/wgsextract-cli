@@ -61,20 +61,27 @@ def _guarded(guard: PathGuard | None) -> AbstractContextManager[None]:
     return nullcontext() if guard is None else read_scope.limited_to(guard.allows)
 
 
+# Operations whose worker passes a VCF input's signature to ReferenceLibrary
+# (commands/microarray.py); every worker passes a BAM or CRAM's.
+_VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
+
+
 def local_reference(
     specified: Path | None,
     input_path: Path,
     header: str,
     guard: PathGuard | None,
     *,
+    operation: str,
     alignment: bool = True,
 ) -> ProbedReference:
-    """The FASTA the worker's ``ReferenceLibrary`` selects for ``input_path``
-    (or ``specified`` itself, as ``resolve_reference()`` falls back to), with
-    its bounded local ``.fai`` lengths and ``.dict`` rows, whether or not they
-    match the input. Unconfirmed when selecting it or reading those indexes
-    reaches a probe bound."""
-    md5_sig = calculate_bam_md5("", header=header) if alignment else None
+    """The FASTA ``operation``'s worker selects with ``ReferenceLibrary`` for
+    ``input_path`` (or ``specified`` itself, as ``resolve_reference()`` falls
+    back to), with its bounded local ``.fai`` lengths and ``.dict`` rows,
+    whether or not they match the input. Unconfirmed when selecting it or
+    reading those indexes reaches a probe bound."""
+    signature = alignment or operation in _VCF_SIGNATURE_OPERATIONS
+    md5_sig = calculate_bam_md5("", header=header) if signature else None
     with _guarded(guard):
         fasta, unconfirmed = resolve_metadata_reference(
             specified, md5_sig=md5_sig, header=header, input_path=input_path

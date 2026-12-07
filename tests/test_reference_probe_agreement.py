@@ -283,7 +283,7 @@ def _seed_problems(
 ) -> list[str]:
     guard = PathGuard([root])
     with _preflight_bounds(layout.forbidden):
-        generic = local_reference(ref, bam, header, guard)
+        generic = local_reference(ref, bam, header, guard, operation="vcf/call")
         cram = cram_source_reference(ref, header, guard)
     # The worker: a command's ReferenceLibrary, and base_args()'s -T FASTA
     # (or the explicit --ref it refuses).

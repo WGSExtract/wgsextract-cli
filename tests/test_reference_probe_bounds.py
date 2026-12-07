@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from tests.htslib_helpers import needs_tools
 from wgsextract_cli.core import config
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.ref_library.assets import (
@@ -23,8 +24,13 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
     reference_fasta_candidates,
 )
-from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.ref_library.resolver import (
+    ReferenceLibrary,
+    resolve_metadata_reference,
+)
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
+from wgsextract_cli.core.variant_files import calculate_bam_md5
+from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.server.operations import PathGuard
 from wgsextract_cli.server.reference_probe import local_reference, unconfirmed_message
 
@@ -136,7 +142,11 @@ def test_2291_probe_reads_no_sample_facts_through_a_link_outside_the_allowed_fol
     monkeypatch.setattr(builtins, "open", guarded_open)
 
     reference = local_reference(
-        None, bam, "@SQ\tSN:chr1\tLN:248956422\n", PathGuard([allowed])
+        None,
+        bam,
+        "@SQ\tSN:chr1\tLN:248956422\n",
+        PathGuard([allowed]),
+        operation="bam/to-cram",
     )
 
     # A command would read the linked facts, so the FASTA stays unconfirmed.
@@ -169,6 +179,55 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
     # Its .dict's M5s can't be checked, so the lengths alone confirm nothing.
     for specified in (None, fasta):
         reference = local_reference(
-            specified, tmp_path / "sample.bam", header, PathGuard([tmp_path])
+            specified,
+            tmp_path / "sample.bam",
+            header,
+            PathGuard([tmp_path]),
+            operation="vcf/call",
         )
         assert reference == (None, {}, [], dict_path)
+
+
+@needs_tools("bcftools")
+def test_2291_microarray_preflight_selects_a_chry_vcf_fasta_by_its_signature(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    default = library / REF_GENOME_FILENAMES["hg19"]
+    custom = library / "custom_y.fa"
+    for fasta, lengths in (
+        (default, {"chr1": 249250621, "chrY": 59373566}),
+        (custom, {"chrY": 57227415}),
+    ):
+        fasta.write_text(">chrY\nACGT\n", encoding="utf-8")
+        Path(f"{fasta}.fai").write_text(
+            "".join(
+                f"{name}\t{length}\t6\t60\t61\n" for name, length in lengths.items()
+            ),
+            encoding="utf-8",
+        )
+    vcf = tmp_path / "y.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=57227415>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrY\t2781480\t.\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    probe = probe_vcf_header(vcf)
+    assert probe is not None and probe.text
+
+    # microarray's worker passes the VCF's signature, so it selects the custom FASTA.
+    worker = ReferenceLibrary(None, calculate_bam_md5(vcf, None), input_path=vcf).fasta
+    preflight = local_reference(
+        None,
+        vcf,
+        probe.text,
+        PathGuard([tmp_path]),
+        operation="microarray",
+        alignment=False,
+    )
+
+    assert worker == str(custom)
+    assert preflight.fasta == custom
