@@ -50,6 +50,11 @@ interface InflightPhoto {
 
 const photoCache = new Map<string, CachedPhoto>();
 const inflight = new Map<string, InflightPhoto>();
+const photoGeneration = new Map<string, number>();
+
+function bumpGeneration(personId: string): void {
+  photoGeneration.set(personId, (photoGeneration.get(personId) ?? 0) + 1);
+}
 
 function slotKey(personId: string, size?: PhotoThumbSize): string {
   return `${personId}:${size ?? "full"}`;
@@ -222,6 +227,7 @@ export async function downscalePhotoBlob(blob: Blob, maxSize: PhotoThumbSize): P
 }
 
 export function invalidatePersonPhoto(personId: string): void {
+  bumpGeneration(personId);
   for (const [slot, entry] of [...photoCache.entries()]) {
     if (entry.personId === personId) {
       evictEntry(slot, entry);
@@ -240,16 +246,22 @@ export function syncPersonPhotoCache(people: readonly Pick<Person, "id" | "avata
   for (const person of people) {
     activeKeys.set(person.id, person.avatar ? basePhotoKey(person.id, person.avatar) : null);
   }
+  const invalidated = new Set<string>();
   for (const [slot, entry] of [...photoCache.entries()]) {
     if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
+      invalidated.add(entry.personId);
       evictEntry(slot, entry);
     }
   }
   for (const [requestKey, entry] of [...inflight.entries()]) {
     if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
+      invalidated.add(entry.personId);
       inflight.delete(requestKey);
       entry.controller.abort();
     }
+  }
+  for (const personId of invalidated) {
+    bumpGeneration(personId);
   }
 }
 
@@ -383,8 +395,15 @@ async function loadPersonPhotoEntry(
     // Another size may already be downloading an original that fills this slot too.
     const sibling = siblingInflight(remote, baseKey, size);
     if (sibling) {
+      const generation = photoGeneration.get(personId) ?? 0;
       await subscribeInflight(sibling.entry, sibling.requestKey, signal).catch(() => null);
-      if (signal.aborted) return null;
+      if (
+        signal.aborted ||
+        sibling.entry.controller.signal.aborted ||
+        (photoGeneration.get(personId) ?? 0) !== generation
+      ) {
+        return null;
+      }
       const derived = liveEntry(personId, avatar, size);
       if (derived) return derived;
     }

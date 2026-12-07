@@ -626,3 +626,54 @@ test("#2218: a small original the browser can't shrink stays cached in one share
   invalidatePersonPhoto(personId);
   assert.deepEqual(env.revokedUrls, [lease.url]);
 });
+
+test("#2218: invalidating a photo while another thumbnail size waits does not start a stale fetch", async (t) => {
+  const personId = "cross-size-invalidated";
+  t.after(() => invalidatePersonPhoto(personId));
+
+  const pendingResponses: { signal: AbortSignal | undefined; response: Deferred<Response> }[] = [];
+  const env = stubPhotoEnv(t, (_input, init) => {
+    const response = deferred<Response>();
+    pendingResponses.push({ signal: init?.signal ?? undefined, response });
+    return response.promise;
+  });
+
+  // Case 1: explicit invalidatePersonPhoto while 256 px waits on an in-flight 64 px load.
+  const c64 = new AbortController();
+  const c256 = new AbortController();
+  const load64 = loadPersonPhoto(personId, sampleAvatar, false, c64.signal, 64);
+  const load256 = loadPersonPhoto(personId, sampleAvatar, false, c256.signal, 256);
+  assert.equal(pendingResponses.length, 1);
+
+  invalidatePersonPhoto(personId);
+  assert.equal(pendingResponses[0]?.signal?.aborted, true);
+  assert.equal(c256.signal.aborted, false);
+
+  pendingResponses[0]?.response.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+  assert.equal(await load64, null);
+  assert.equal(await load256, null);
+  assert.equal(pendingResponses.length, 1);
+  assert.deepEqual(env.createdUrls, []);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+
+  // Case 2: syncPersonPhotoCache invalidating the avatar while 256 px waits on 64 px.
+  const updatedAvatar: PersonAvatar = { ...sampleAvatar, etag: "etag-2", mtime: sampleAvatar.mtime + 1_000 };
+  const c64Sync = new AbortController();
+  const c256Sync = new AbortController();
+  const syncLoad64 = loadPersonPhoto(personId, sampleAvatar, false, c64Sync.signal, 64);
+  const syncLoad256 = loadPersonPhoto(personId, sampleAvatar, false, c256Sync.signal, 256);
+  assert.equal(pendingResponses.length, 2);
+
+  syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
+  assert.equal(pendingResponses[1]?.signal?.aborted, true);
+  assert.equal(c256Sync.signal.aborted, false);
+
+  pendingResponses[1]?.response.resolve(new Response(new Uint8Array([4, 5, 6]), { status: 200 }));
+  assert.equal(await syncLoad64, null);
+  assert.equal(await syncLoad256, null);
+  assert.equal(pendingResponses.length, 2);
+  assert.deepEqual(env.createdUrls, []);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+});
