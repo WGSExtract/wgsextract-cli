@@ -148,6 +148,42 @@ def _created(make: Callable[[], None]) -> bool:
     return True
 
 
+def _create_slot(make: Callable[[], None], quarantine_path: Path) -> None:
+    """Run ``make``, refusing the quarantine folder if it fails.
+
+    Mapped here: on Windows the held quarantine folder reports any OSError
+    crossing it as a denial.
+    """
+    try:
+        make()
+    except OSError as error:
+        raise _refused(
+            quarantine_path, f"no private folder can be made in it: {error}"
+        ) from None
+
+
+@contextmanager
+def _held_quarantine_folder(
+    root: Path, parts: tuple[str, ...], path: Path
+) -> Iterator[int | Path]:
+    """Hold ``parts`` unpinned, refusing it when ``_directory`` can't open it.
+
+    Unpinned: Windows refuses to rename into a folder held without write
+    sharing. The held chain still refuses reparse points and replacement, so
+    the security checks by path see held folders. Another user's owner-only
+    quarantine can't be opened at all; that is refused like any other
+    quarantine this user can't trust, not reported as a denied location.
+    """
+    with contextlib.ExitStack() as held:
+        try:
+            handle = held.enter_context(_directory(root, parts, pin=False))
+        except RequestError as error:
+            if error.status not in (403, 404):
+                raise
+            raise _refused(path, "it can't be opened") from None
+        yield handle
+
+
 @contextmanager
 def _quarantine_slot(
     parent: int | Path, root: Path, folder: tuple[str, ...]
@@ -162,7 +198,9 @@ def _quarantine_slot(
         quarantine = _open_child_directory(parent, QUARANTINE_FOLDER)
         try:
             _require_private(quarantine, quarantine_path, created=created)
-            os.mkdir(token, 0o700, dir_fd=quarantine)
+            _create_slot(
+                lambda: os.mkdir(token, 0o700, dir_fd=quarantine), quarantine_path
+            )
             try:
                 slot = _open_child_directory(quarantine, token)
                 try:
@@ -181,15 +219,16 @@ def _quarantine_slot(
     else:
         created = _created(lambda: create_owner_only_folder(quarantine_path))
         try:
-            # Unpinned: Windows refuses to rename into a folder held without
-            # write sharing. The held chain still refuses reparse points and
-            # replacement, so the security checks by path see held folders.
-            with _directory(root, (*folder, QUARANTINE_FOLDER), pin=False):
+            with _held_quarantine_folder(
+                root, (*folder, QUARANTINE_FOLDER), quarantine_path
+            ):
                 _require_private(quarantine_path, quarantine_path, created=created)
-                create_owner_only_folder(slot_path)
+                _create_slot(
+                    lambda: create_owner_only_folder(slot_path), quarantine_path
+                )
                 try:
-                    with _directory(
-                        root, (*folder, QUARANTINE_FOLDER, token), pin=False
+                    with _held_quarantine_folder(
+                        root, (*folder, QUARANTINE_FOLDER, token), slot_path
                     ) as slot_handle:
                         _require_private(slot_handle, slot_path, created=True)
                         yield _Slot(slot_handle, slot_path)

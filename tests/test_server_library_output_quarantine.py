@@ -202,6 +202,45 @@ def test_2252_output_gone_before_quarantine_is_library_changed(
     assert not (output.parent / QUARANTINE_FOLDER).exists()
 
 
+def _fail_slot_creation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse to create any folder inside the quarantine folder."""
+
+    def fail_inside_quarantine(make: Callable[..., None]) -> Callable[..., None]:
+        def create(path: Any, *args: Any, **kwargs: Any) -> None:
+            if Path(path).name != QUARANTINE_FOLDER:
+                raise PermissionError(errno.EACCES, "denied")
+            make(path, *args, **kwargs)
+
+        return create
+
+    if sys.platform == "win32":
+        monkeypatch.setattr(
+            library_output_quarantine,
+            "create_owner_only_folder",
+            fail_inside_quarantine(library_output_quarantine.create_owner_only_folder),
+        )
+    else:
+        monkeypatch.setattr(os, "mkdir", fail_inside_quarantine(os.mkdir))
+
+
+def test_2252_slot_that_cannot_be_created_is_a_refusal_not_a_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    _hold_slot_like_windows(monkeypatch)
+    _fail_slot_creation(monkeypatch)
+
+    with pytest.raises(RequestError) as error:
+        _delete(output, guard)
+
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert str(output.parent / QUARANTINE_FOLDER) in str(error.value)
+    assert output.read_bytes() == b"generated"
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
 def test_2252_swapped_output_keeps_its_unreviewed_sidecar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
