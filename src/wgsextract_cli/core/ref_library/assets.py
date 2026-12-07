@@ -366,7 +366,7 @@ def fasta_build(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str
     sequence."""
     return (
         fasta_index_build(fasta, probe=probe)
-        or build_from_path(_fasta_description(fasta))
+        or build_from_path(_fasta_description(fasta, probe=probe))
         or build_from_path(Path(fasta).name)
     )
 
@@ -384,14 +384,14 @@ def fasta_index_build(
         return build
     dict_path = Path(reference_dict_path(fasta))
     allow_offline = execution_context.current().allow_online_only
-    readable = (
-        read_scope.may_follow(dict_path)
-        and (allow_offline or not is_cloud_offline_path(dict_path))
-        and dict_path.is_file()
-    )
-    if readable:
-        _check_probe_bounds(dict_path, probe)
     try:
+        readable = (
+            read_scope.may_follow(dict_path)
+            and (allow_offline or not is_cloud_offline_path(dict_path))
+            and dict_path.is_file()
+        )
+        if readable:
+            _check_probe_bounds(dict_path, probe)
         dictionary = (
             header_sequences(dict_path.read_text(encoding="utf-8")) if readable else []
         )
@@ -415,10 +415,11 @@ def fasta_index_build(
     return next(iter(assemblies)) if len(assemblies) == 1 else None
 
 
-def _fasta_description(fasta: PathInput) -> str:
+def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str:
     """The text after the name on a FASTA's first header line, such as
     Ensembl's "dna:chromosome chromosome:GRCh38:1:..." or NCBI's
-    "Homo sapiens chromosome 1, GRCh38.p14 Primary Assembly"."""
+    "Homo sapiens chromosome 1, GRCh38.p14 Primary Assembly". A probe reads
+    only a regular file: opening a FIFO would block."""
     import gzip
     import zlib
 
@@ -427,6 +428,8 @@ def _fasta_description(fasta: PathInput) -> str:
         not execution_context.current().allow_online_only
         and is_cloud_offline_path(path)
     ):
+        return ""
+    if probe is not None and not Path(path).is_file():
         return ""
     opener = gzip.open if path.lower().endswith(".gz") else open
     try:
