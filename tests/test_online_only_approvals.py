@@ -30,6 +30,7 @@ from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
+from wgsextract_cli.core.ref_library import download_manifest
 from wgsextract_cli.core.ref_library.assets import (
     refuse_unapproved_online_only_reference,
     sequence_signature,
@@ -657,3 +658,51 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
         manager.shutdown()
 
     assert submission.online_only == (fasta,)
+
+
+def test_2351_server_job_does_not_open_an_online_only_download_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a local library FASTA and an online-only .download.json manifest,
+    admission discloses neither file, so a server job skips verification
+    instead of opening the manifest; the CLI still verifies as before."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    manifest = _write_download_manifest(fasta)
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, manifest)
+    hashed: list[Path] = []
+    real_file_digest = download_manifest.file_digest
+
+    def record_digest(path: Path, cancel: Any = None) -> tuple[str, int]:
+        hashed.append(path)
+        return real_file_digest(path, cancel)
+
+    monkeypatch.setattr(download_manifest, "file_digest", record_digest)
+
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, {manifest})
+        disclosed, selected = run_approved_job(
+            tmp_path,
+            monkeypatch,
+            "reads/align",
+            {
+                "r1": str(reads),
+                "ref": str(tmp_path / "reflib"),
+                "outdir": str(tmp_path / "out"),
+            },
+            lambda: ReferenceLibrary(tmp_path / "reflib", None).fasta,
+        )
+
+    assert disclosed == ()
+    assert selected == str(fasta)
+    assert hashed == []
+    assert attempts == []
+
+    # Outside a server job, the CLI keeps verifying the managed FASTA.
+    cli_library = ReferenceLibrary(tmp_path / "reflib", None)
+    assert cli_library.fasta == str(fasta)
+    assert hashed == [fasta]

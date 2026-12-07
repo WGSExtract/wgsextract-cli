@@ -380,18 +380,22 @@ class ReferenceLibrary:
 
     def verify_fasta(self) -> None:
         """Check a resolved managed FASTA before analysis, not during preflight.
-        A server job doesn't hash an online-only FASTA its admission didn't
-        disclose: hashing would download it. Nothing records it as checked,
-        so a tool that then reads it must still refuse it
+        A server job skips verification when the FASTA or its download manifest
+        is online-only and undisclosed by admission: reading either would
+        download it. Nothing records the FASTA as checked, so a tool that then
+        reads an online-only FASTA must still refuse it
         (``refuse_unapproved_online_only_reference``)."""
-        from .download_manifest import verify_if_recorded
+        from .download_manifest import manifest_path, verify_if_recorded
 
-        if not self.fasta or (
-            execution_context.current().server_job
-            and execution_context.is_unapproved_online_only(self.fasta)
+        if not self.fasta:
+            return
+        fasta = Path(self.fasta)
+        if execution_context.current().server_job and (
+            execution_context.is_unapproved_online_only(fasta)
+            or execution_context.is_unapproved_online_only(manifest_path(fasta))
         ):
             return
-        verify_if_recorded(Path(self.fasta))
+        verify_if_recorded(fasta)
 
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None
