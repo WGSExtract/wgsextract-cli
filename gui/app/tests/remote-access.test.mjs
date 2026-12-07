@@ -52,7 +52,9 @@ function wgsManifest() {
 }
 
 async function rawRequest(baseURL, target, { method = "GET", headers = {}, body } = {}) {
-    const payload = body === undefined ? undefined : (typeof body === "string" ? body : JSON.stringify(body));
+    const payload = body === undefined
+        ? undefined
+        : (Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body));
     return new Promise((resolve, reject) => {
         const req = httpRequest(baseURL, {
             path: target,
@@ -65,10 +67,12 @@ async function rawRequest(baseURL, target, { method = "GET", headers = {}, body 
             try {
                 const chunks = [];
                 for await (const chunk of response) chunks.push(chunk);
-                const text = Buffer.concat(chunks).toString("utf8");
+                const buffer = Buffer.concat(chunks);
+                const text = buffer.toString("utf8");
                 resolve({
                     status: response.statusCode,
                     headers: response.headers,
+                    buffer,
                     text,
                     json() { return JSON.parse(text); },
                 });
@@ -128,6 +132,12 @@ async function setupServer(t, {
 
     const libraryId = createHash("sha256").update(vcfPath).digest("hex");
     const largeLibraryId = createHash("sha256").update(largePath).digest("hex");
+    const onlineOnlyPath = path.join(allowedRoot, "cloud-only.vcf.gz");
+    await writeFile(onlineOnlyPath, "cloud-placeholder");
+    const onlineOnlyLibraryId = createHash("sha256").update(onlineOnlyPath).digest("hex");
+    const personId = "a".repeat(32);
+    const photoPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const photoEtag = '"remote-photo-v1"';
     const outputs = [
         { path: reportPath },
         { path: vcfPath },
@@ -137,9 +147,24 @@ async function setupServer(t, {
     let allowedPaths = allowedFiles ? [allowedRoot] : [];
     const cliToken = "fake-cli-bearer-token-never-exposed";
     const sseClients = new Set();
+    const upstreamRequests = [];
     const upstream = createServer((req, res) => {
         if (req.headers.authorization !== `Bearer ${cliToken}`) {
             res.writeHead(401).end();
+            return;
+        }
+        upstreamRequests.push(`${req.method} ${req.url}`);
+        if (req.url?.startsWith(`/v1/library/people/${personId}/photo`) && (req.method === "GET" || req.method === "HEAD")) {
+            if (req.headers["if-none-match"] === photoEtag) {
+                res.writeHead(304, { etag: photoEtag }).end();
+                return;
+            }
+            res.writeHead(200, {
+                "content-type": "image/png",
+                "content-length": String(photoPng.length),
+                etag: photoEtag,
+            });
+            res.end(req.method === "HEAD" ? undefined : photoPng);
             return;
         }
         if (req.url?.startsWith("/v1/jobs/qc1/events")) {
@@ -172,6 +197,7 @@ async function setupServer(t, {
                     files: [
                         { id: libraryId, name: "variants.vcf.gz", location: vcfPath, size_bytes: 24, status: "ready" },
                         { id: largeLibraryId, name: "large-download.bin", location: largePath, size_bytes: 32 * 1024 * 1024, status: "ready" },
+                        { id: onlineOnlyLibraryId, name: "cloud-only.vcf.gz", location: onlineOnlyPath, size_bytes: 17, status: "online_only" },
                     ],
                 }],
                 unassigned: [],
@@ -253,6 +279,11 @@ async function setupServer(t, {
         configFile,
         libraryId,
         largeLibraryId,
+        onlineOnlyLibraryId,
+        personId,
+        photoPng,
+        photoEtag,
+        upstreamRequests,
         tempRoot,
         context,
         handler,
@@ -1859,3 +1890,91 @@ test(
     },
 );
 
+test("#2269: remote session gets 403 on all Library cluster mutating/local routes while read-only photo and online-only checks hold", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "library-cluster-secret" } });
+    const login = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "library-cluster-secret" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" },
+    });
+    assert.equal(login.status, 200);
+    const cookie = cookiePair(login.headers["set-cookie"]);
+    const person = `/v1/library/people/${env.personId}`;
+    const fileHex = "c".repeat(64);
+    const version = "d".repeat(64);
+
+    // Every new/mutating/local-only Library cluster route must refuse a signed-in remote session with 403
+    // and must never reach the upstream local CLI job server.
+    env.upstreamRequests.length = 0;
+    const refusedRoutes = [
+        // Photo upload / delete / local read routes
+        ["POST", `${person}/photo`, env.photoPng, { "content-type": "image/png" }],
+        ["POST", `${person}/photo`, { bad: true }, { "content-type": "application/json" }],
+        ["DELETE", `${person}/photo`, undefined, {}],
+        ["GET", `${person}/photo`, undefined, {}],
+        ["HEAD", `${person}/photo`, undefined, {}],
+        ["POST", `/api/next/people/${env.personId}/photo`, env.photoPng, { "content-type": "image/png" }],
+        ["POST", `/api/next/people/${env.personId}/photo`, {}, { "content-type": "application/json" }],
+        ["DELETE", `/api/next/people/${env.personId}/photo`, undefined, {}],
+        // Person creation, metadata edits, primary alignment, removal & removable-outputs preview
+        ["POST", "/v1/library/people", { version, name: "New person", relationship: "Sister", note: "" }, {}],
+        ["POST", person, { version, name: "Edited", note: "note", first_tested: "2021" }, {}],
+        ["POST", `${person}/remove`, { version, confirmed: true, delete_outputs: true }, {}],
+        ["POST", `${person}/primary`, { version, file_id: fileHex }, {}],
+        ["GET", `${person}/removable-outputs`, undefined, {}],
+        // File visibility (single & batch) and origin metadata edits
+        ["POST", `/v1/library/files/${fileHex}/visibility`, { version, confirmed: true, listed: false }, {}],
+        ["POST", "/v1/library/files/visibility", { version, confirmed: true, listed: false, file_ids: [fileHex] }, {}],
+        ["POST", "/v1/library/files/origin", { version, file_ids: [fileHex], origin: "generated" }, {}],
+        // Folder scan, registration, and suggestions
+        ["POST", "/v1/library/scan", { root: "root", path: "family" }, {}],
+        ["POST", "/v1/library/register", { files: [] }, {}],
+        ["POST", "/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }, {}],
+        ["DELETE", "/v1/library/suggest?id=example", undefined, {}],
+        // Online-only job rerun & alternate-output flags
+        ["POST", "/v1/jobs/qc1/alternate-output?allow_online_only=1", { output: "out.vcf" }, {}],
+        ["POST", "/v1/jobs/qc1/rerun", { resume: true, allowOnlineOnly: true }, {}],
+    ];
+    for (const [method, target, body, extraHeaders] of refusedRoutes) {
+        const res = await env.remote(target, { method, body, cookie, headers: extraHeaders });
+        assert.equal(res.status, 403, `Remote session must get 403 on ${method} ${target}`);
+        // Also verify a loopback request carrying only a remote session cookie gets 403.
+        const loopbackRes = await rawRequest(env.baseURL, target, {
+            method,
+            body,
+            headers: {
+                cookie,
+                ...(method === "POST" ? { "content-type": "application/json", origin: env.baseURL } : {}),
+                ...extraHeaders,
+            },
+        });
+        assert.equal(loopbackRes.status, 403, `Loopback remote session must get 403 on ${method} ${target}`);
+    }
+    assert.deepEqual(env.upstreamRequests, [], "Refused remote requests must never reach the local CLI server");
+
+    // Read-only remote avatar route requires auth (401 without session) and succeeds for a signed-in remote session.
+    const remotePhoto = `/api/next/people/${env.personId}/photo?v=1`;
+    assert.equal((await env.remote(remotePhoto)).status, 401);
+    const photoGet = await env.remote(remotePhoto, { cookie });
+    assert.equal(photoGet.status, 200);
+    assert.equal(photoGet.headers["content-type"], "image/png");
+    assert.equal(photoGet.headers["x-content-type-options"], "nosniff");
+    assert.deepEqual(photoGet.buffer, env.photoPng);
+    const photoHead = await env.remote(remotePhoto, { method: "HEAD", cookie });
+    assert.equal(photoHead.status, 200);
+    assert.equal(photoHead.buffer.length, 0);
+    const photoNotModified = await env.remote(remotePhoto, { cookie, headers: { "if-none-match": env.photoEtag } });
+    assert.equal(photoNotModified.status, 304);
+    // A stray wgse_file cookie alongside wgse_session does not break read-only photo fetches.
+    const photoWithFileCookie = await env.remote(remotePhoto, { cookie: `${cookie}; wgse_file=stale` });
+    assert.equal(photoWithFileCookie.status, 200);
+
+    // Online-only library entries still fail with 409 for remote sessions (never triggering cloud hydration).
+    const onlineOnlyPrep = await env.remote(`/api/next/files/library/${env.onlineOnlyLibraryId}/download`, {
+        method: "POST",
+        cookie,
+    });
+    assert.equal(onlineOnlyPrep.status, 409);
+    assert.match(onlineOnlyPrep.json().error, /Make cloud-only\.vcf\.gz available on this device first\./);
+});

@@ -18,6 +18,11 @@ from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.alignment.publication import alignment_unindex_candidates
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
+from wgsextract_cli.core.paths import (
+    absolute_path,
+    is_cloud_offline,
+    online_only_message,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
@@ -164,7 +169,8 @@ def inspect_submission(
             if not isinstance(path, Path) or not guard.allows(path):
                 continue
             try:
-                mode = path.stat().st_mode
+                info = path.stat()
+                mode = info.st_mode
             except OSError:
                 code = (
                     "reference_missing"
@@ -181,6 +187,17 @@ def inspect_submission(
                         repair=repair_hint("ref/library-list", path)
                         if code == "reference_missing"
                         else None,
+                    )
+                )
+                continue
+            if is_cloud_offline(info):
+                diagnostics.append(
+                    diagnostic(
+                        "input_online_only",
+                        field.name,
+                        online_only_message(path),
+                        severity="warning",
+                        path=path,
                     )
                 )
                 continue
@@ -202,9 +219,57 @@ def inspect_submission(
             name, params, values, checked, guard, prerequisites, variant_verdicts
         )
     )
+    deduped: list[Diagnostic] = []
+    seen_online_only: set[Path] = set()
+    for item in diagnostics:
+        if item["code"] == "input_online_only" and (raw_path := item.get("path")):
+            key = absolute_path(raw_path)
+            if key in seen_online_only:
+                continue
+            seen_online_only.add(key)
+        deduped.append(item)
+    diagnostics = deduped
+    submission_entries = (
+        submission.online_only_fields
+        if submission.online_only_fields
+        else tuple(("input", path) for path in submission.online_only)
+    )
+    for field_name, path in submission_entries:
+        key = absolute_path(path)
+        if key in seen_online_only:
+            continue
+        seen_online_only.add(key)
+        diagnostics.append(
+            diagnostic(
+                "input_online_only",
+                field_name,
+                online_only_message(path),
+                severity="warning",
+                path=path,
+            )
+        )
+    for path in submission.online_only:
+        key = absolute_path(path)
+        if key in seen_online_only:
+            continue
+        seen_online_only.add(key)
+        diagnostics.append(
+            diagnostic(
+                "input_online_only",
+                "input",
+                online_only_message(path),
+                severity="warning",
+                path=path,
+            )
+        )
+    has_online_only_inputs = any(
+        item["code"] == "input_online_only" and item["field"] == "inputs"
+        for item in diagnostics
+    )
     if (
         name == "ancestry/relate"
         and values.get("require_pair")
+        and not has_online_only_inputs
         and not any(item["severity"] == "error" for item in diagnostics)
         and not has_relatedness_pair(checked.get("inputs", []), guard)
     ):

@@ -109,6 +109,7 @@ export function summarizeDevice(userAgentHeader: string | string[] | undefined):
 
 const remoteJobReadPattern = /^\/api\/next\/jobs\/[A-Za-z0-9-]+(?:\/(?:events|outputs|relatedness|report|variants))?$/;
 const remoteFileRoutePattern = /^\/api\/next\/files\/(?:jobs\/[A-Za-z0-9-]+\/[A-Za-z0-9_-]{43}|library\/[a-f0-9]{64})\/(?:view|download)$/;
+const remotePersonPhotoPattern = /^\/api\/next\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
 
 /**
  * Strict allow-list of API routes accessible to a signed-in remote session.
@@ -122,10 +123,12 @@ export function isRemoteSessionAllowedRoute(method: string, pathname: string): b
             || pathname === "/api/next/library"
             || pathname === "/api/next/jobs"
             || remoteJobReadPattern.test(pathname)
-            || remoteFileRoutePattern.test(pathname);
+            || remoteFileRoutePattern.test(pathname)
+            || remotePersonPhotoPattern.test(pathname);
     }
     if (method === "HEAD") {
-        return remoteFileRoutePattern.test(pathname);
+        return remoteFileRoutePattern.test(pathname)
+            || remotePersonPhotoPattern.test(pathname);
     }
     if (method === "POST") {
         return pathname === "/api/remote-access/logout"

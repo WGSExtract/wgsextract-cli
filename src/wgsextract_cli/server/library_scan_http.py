@@ -8,6 +8,7 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.mygenomes.catalog import Entry
 from wgsextract_cli.core.mygenomes.files import (
     LAYOUT_MODES,
     ORIGIN_MODES,
@@ -18,13 +19,14 @@ from wgsextract_cli.core.mygenomes.files import (
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.plan import apply_plan
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
+from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
-from .library_mygenomes import (
-    _GENOME_ROLES,
-    canonical_dir,
-    canonical_file,
+from .library_mygenomes import _GENOME_ROLES, canonical_dir, canonical_file
+from .library_mygenomes_writes import (
+    catalog_error,
+    check_entry_writable,
     move_mygenomes_file_person,
     set_mygenomes_file_origin,
 )
@@ -301,7 +303,10 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
     layout: LayoutMode = layout_raw
     origin_mode: OriginMode = origin_raw
     target = _walk_allowed_path(raw_path, _allowed_root_pairs(http), want_dir=True)
-    known = mygenomes_entries(mygenomes_root, include_removed=False)
+    try:
+        known = mygenomes_entries(mygenomes_root, include_removed=False)
+    except WGSExtractError as error:
+        raise catalog_error(error) from None
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
     try:
         plan = scan(
@@ -349,7 +354,9 @@ def _validated_plan_files(
                 "path_not_allowed",
                 "Only regular local non-symlink files can be imported.",
             )
-        canon_path, _ = resolved
+        canon_path, info = resolved
+        if is_cloud_offline(info):
+            raise RequestError(409, "online_only", online_only_message(canon_path))
         # Never trust client-supplied role; classify server-side.
         role, _archive = classify(canon_path)
         if role not in _GENOME_ROLES:
@@ -366,6 +373,15 @@ def _validated_plan_files(
     return validated
 
 
+def _check_plan_catalogs_writable(plan: dict[str, Any], known: list[Entry]) -> None:
+    """Refuse an import that would write a linked or online-only catalog."""
+    by_id = {entry.id: entry for entry in known}
+    for section in ("entries", "singlets"):
+        for item in plan[section]:
+            if (target := by_id.get(item.get("merge_into", ""))) is not None:
+                check_entry_writable(target)
+
+
 def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
     """Apply a user-reviewed scan plan to the shared My Genomes library."""
     mygenomes_root = _require_mygenomes(http)
@@ -376,7 +392,10 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise RequestError(400, "usage", f"Expected a valid scan plan ({PLAN_SCHEMA}).")
     with http.server.library_registry.lock:
         _check_version_locked(http, data.get("version"))
-        known = mygenomes_entries(mygenomes_root, include_removed=False)
+        try:
+            known = mygenomes_entries(mygenomes_root, include_removed=False)
+        except WGSExtractError as error:
+            raise catalog_error(error) from None
         entry_id_by_person = {_id(canonical_dir(e.folder)): e.id for e in known}
         normalized: dict[str, Any] = {
             "schema": PLAN_SCHEMA,
@@ -424,6 +443,7 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                         )
                     copy["merge_into"] = mapped
                 normalized[section].append(copy)
+        _check_plan_catalogs_writable(normalized, known)
         try:
             imported = apply_plan(normalized, mygenomes_root)
         except (UsageError, WGSExtractError) as exc:
@@ -441,7 +461,11 @@ def set_file_origin_route(http: Handler, file_id: str, data: object) -> dict[str
         raise RequestError(400, "usage", "Choose lab or generated origin.")
     with http.server.library_registry.lock:
         _check_version_locked(http, data.get("version"))
-        if not set_mygenomes_file_origin(mygenomes_root, file_id, origin):
+        try:
+            found = set_mygenomes_file_origin(mygenomes_root, file_id, origin)
+        except WGSExtractError as error:
+            raise catalog_error(error) from None
+        if not found:
             raise RequestError(
                 404, "not_found", "That file is no longer in the library."
             )
@@ -472,12 +496,15 @@ def move_file_person_route(http: Handler, file_id: str, data: object) -> dict[st
         )
     with http.server.library_registry.lock:
         _check_version_locked(http, data.get("version"))
-        moved = move_mygenomes_file_person(
-            mygenomes_root,
-            file_id,
-            target_person_id=target_pid,
-            new_name=new_name,
-        )
+        try:
+            moved = move_mygenomes_file_person(
+                mygenomes_root,
+                file_id,
+                target_person_id=target_pid,
+                new_name=new_name,
+            )
+        except WGSExtractError as error:
+            raise catalog_error(error) from None
         if moved is None:
             raise RequestError(
                 404, "not_found", "That file or destination person was not found."

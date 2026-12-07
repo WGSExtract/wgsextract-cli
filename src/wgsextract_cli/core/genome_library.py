@@ -1,14 +1,18 @@
 import contextlib
 import logging
+import os
 import re
+import stat
 import sys
 from argparse import Namespace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from uuid import uuid4
 
 import tomli_w
 
 from wgsextract_cli.core.config import mygenomes_library, read_toml
+from wgsextract_cli.core.paths import retry_windows_file_in_use
 from wgsextract_cli.core.utils import WGSExtractError
 
 if sys.version_info >= (3, 11):
@@ -174,7 +178,7 @@ def _load_or_create_genome_config(
 
 
 def read_genome_config(config_path: Path) -> dict[str, Any]:
-    if not config_path.exists():
+    if not config_path.exists() and not config_path.is_symlink():
         return {}
     try:
         return read_toml(config_path)
@@ -209,8 +213,8 @@ def _discover_genome_files(
     return discovered
 
 
-def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
-    """Write the known path keys (or commented placeholders), keeping any other keys."""
+def format_genome_config(config: dict[str, Any]) -> str:
+    """Format the known path keys (or commented placeholders), keeping any other keys."""
     lines = [
         "# WGS Extract per-genome configuration",
         "# Paths are relative to this genome folder unless absolute.",
@@ -226,7 +230,70 @@ def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
     text = "\n".join(lines) + "\n"
     if extra:
         text += "\n" + tomli_w.dumps(extra)
-    config_path.write_text(text, encoding="utf-8", newline="\n")
+    return text
+
+
+GenomeConfigStamp = tuple[int, int, int, int]
+
+
+class GenomeConfigChanged(WGSExtractError):
+    """``genome-config.toml`` changed on disk since it was read."""
+
+
+def genome_config_stamp(config_path: Path) -> GenomeConfigStamp | None:
+    """The identity of ``config_path`` as last written, or None when missing."""
+    try:
+        info = config_path.stat()
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def write_genome_config(
+    config_path: Path,
+    config: dict[str, Any],
+    *,
+    expected_stamp: GenomeConfigStamp | None = None,
+    check_stamp: bool = False,
+) -> None:
+    """Write the known path keys (or commented placeholders), keeping any other keys.
+
+    The file is replaced atomically, so a crash or a concurrent reader never
+    sees it half written. With ``check_stamp`` the write is refused with
+    ``GenomeConfigChanged`` when the file's ``genome_config_stamp`` is no
+    longer ``expected_stamp``.
+    """
+    target = config_path.resolve() if config_path.is_symlink() else config_path
+    payload = format_genome_config(config).encode("utf-8")
+    try:
+        mode: int | None = stat.S_IMODE(target.stat().st_mode)
+    except FileNotFoundError:
+        mode = None
+    temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    # O_BINARY keeps Windows from writing the LF line endings as CRLF.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(temp, flags, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode is not None:
+            os.chmod(temp, mode)
+
+        def publish() -> None:
+            if check_stamp and genome_config_stamp(target) != expected_stamp:
+                raise GenomeConfigChanged(
+                    f"{config_path} changed on disk while saving; reload and try again."
+                )
+            os.replace(temp, target)
+
+        # The staged file is closed above: Windows refuses to rename an open file.
+        retry_windows_file_in_use(publish)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
 
 
 def _set_alignment_input(

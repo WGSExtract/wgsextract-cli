@@ -17,7 +17,6 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesShowParams,
 )
 from wgsextract_cli.cli.registration.mygenomes import register as register
-from wgsextract_cli.core.genome_library import fastq_mate
 from wgsextract_cli.core.mygenomes.catalog import (
     SINGLETS_FOLDER,
     Entry,
@@ -32,8 +31,12 @@ from wgsextract_cli.core.mygenomes.plan import (
     catalog_file,
     remove_entry,
     remove_files,
+    set_entry_metadata,
+    set_origin,
+    set_primary,
 )
 from wgsextract_cli.core.mygenomes.scan import scan
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_workspace import FACTS, SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -91,6 +94,8 @@ def _file_line(view: dict[str, Any]) -> str:
     notes = [view["origin"], view["role"]]
     if view["archive"]:
         notes.append("zipped")
+    if view.get("online_only"):
+        notes.append("online only")
     if not view["exists"]:
         notes.append("missing")
     return f"  {view['path']}  ({', '.join(notes)})"
@@ -105,6 +110,8 @@ def run_show(params: MyGenomesShowParams) -> None:
     details = {**summary(found, files), "file_list": [v.to_json() for v in files]}
     current_result().set_details(details)
     human_output(f"{found.name} ({found.id}): {found.folder}")
+    if photo := details.get("photo"):
+        human_output(f"  Photo: {photo['path']} ({photo['media_type']})")
     for view in details["file_list"]:
         human_output(_file_line(view))
 
@@ -202,6 +209,9 @@ def run_add(params: MyGenomesAddParams) -> None:
             [{"id": made.id, "name": made.name, "created": True, "added": []}]
         )
         return
+    for path in params.paths:
+        if path.is_file() and is_cloud_offline_path(path):
+            raise UsageError(online_only_message(path))
     plan = scan(
         list(params.paths),
         entries(params.library),
@@ -271,34 +281,6 @@ def run_remove(params: MyGenomesRemoveParams) -> None:
     )
 
 
-def _set_primary(target: Entry, path: Path) -> None:
-    f = target.find(path)
-    if f is None:
-        raise UsageError(f"{path} is not a file of {target.id}; add it first.")
-    if f.role == "alignment":
-        target.set_primary("alignment", f.path)
-    elif f.role == "vcf":
-        target.set_primary("vcf", f.path)
-    elif f.role == "fastq":
-        target.set_primary(
-            "fastq_r2" if fastq_mate(f.path) == 2 else "fastq_r1", f.path
-        )
-    else:
-        raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
-
-
-def _set_origin(target: Entry, path: Path, origin: Origin, library: Path) -> None:
-    f = target.find(path)
-    if f is None:
-        absolute = path.absolute()
-        # A file the entry's folder holds is listed without being catalogued.
-        if not absolute.is_relative_to(target.folder) or target.is_excluded(absolute):
-            raise UsageError(f"{path} is not a file of {target.id}; add it first.")
-        f = catalog_file(absolute, library)
-        target.files.append(f)
-    f.origin = origin
-
-
 def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
     lab: Origin = "lab"
     generated: Origin = "generated"
@@ -314,7 +296,7 @@ def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
     ):
         for path in paths:
             origin = next(o for p, o in marks if p == path)
-            _set_origin(target, path, origin, library)
+            set_origin(target, path, origin, library)
         target.save()
         changed.append(target)
     return changed
@@ -329,16 +311,14 @@ def run_set(params: MyGenomesSetParams) -> None:
         human_output(f"Updated {len(changed)} Microarray Singlets tester(s).")
         return
     target = changed[0] if changed else entry(params.entry, params.library)
-    if params.name is not None:
-        if not params.name.strip():
-            raise UsageError("--name can't be empty.")
-        target.name = params.name.strip()
-    if params.sample_id is not None:
-        target.sample_id = params.sample_id.strip()
-    if params.first_tested is not None:
-        target.first_tested = params.first_tested.strip()
+    set_entry_metadata(
+        target,
+        name=params.name,
+        sample_id=params.sample_id,
+        first_tested=params.first_tested,
+    )
     for path in params.primary or ():
-        _set_primary(target, Path(path))
+        set_primary(target, Path(path))
     target.save()
     if params.sex is not None:
         sex = FACTS["sex"].normalize(params.sex)

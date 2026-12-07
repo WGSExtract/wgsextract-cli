@@ -4,7 +4,8 @@ and the one-row summary of an entry shown in the library table."""
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+import stat
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,10 @@ from wgsextract_cli.core.mygenomes.files import (
     is_index,
 )
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
+from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
+from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
+from wgsextract_cli.core.utils import WGSExtractError
 
 _MAX_DEPTH = 3
 
@@ -46,9 +50,17 @@ def _has_data(folder: Path) -> bool:
         return False
 
 
-def entries(root: Path | None = None, *, include_removed: bool = False) -> list[Entry]:
+def entries(
+    root: Path | None = None,
+    *,
+    include_removed: bool = False,
+    unreadable: list[Path] | None = None,
+) -> list[Entry]:
     """Every entry: a folder with a catalog (or sample workspace), or an older
-    --genome folder holding results, at most three folders deep."""
+    --genome folder holding results, at most three folders deep.
+
+    An entry whose catalog can't be read raises, unless ``unreadable`` is
+    given: then its folder is added there and the other entries are listed."""
     root = root or library_root()
     found: list[Entry] = []
 
@@ -65,7 +77,13 @@ def entries(root: Path | None = None, *, include_removed: bool = False) -> list[
                 child / WORKSPACE_FILE
             ).is_file()
             if marked or (child.name != SINGLETS_FOLDER and _has_data(child)):
-                loaded = load_entry(child, entry_id)
+                try:
+                    loaded = load_entry(child, entry_id)
+                except WGSExtractError:
+                    if unreadable is None:
+                        raise
+                    unreadable.append(child)
+                    continue
                 if include_removed or not loaded.removed:
                     found.append(loaded)
             elif depth < _MAX_DEPTH:
@@ -76,6 +94,52 @@ def entries(root: Path | None = None, *, include_removed: bool = False) -> list[
     return found
 
 
+@dataclass(frozen=True)
+class LibraryOrigins:
+    """The origin the library's entries give a file today, as the New UI
+    Library's effective origin does: a ``[[files]]`` record (``lab`` from any
+    catalog wins), an entry's exclusion (``lab``), or the nearest entry folder
+    holding it (``generated`` when the entry was made here or the file sits in
+    an output folder, else ``lab``). Being in the library alone decides
+    nothing."""
+
+    recorded: dict[str, Origin]
+    excluded: frozenset[str]
+    folders: tuple[tuple[Path, bool], ...]
+
+    @classmethod
+    def of(cls, known: Iterable[Entry]) -> LibraryOrigins:
+        recorded: dict[str, Origin] = {}
+        excluded: set[str] = set()
+        folders: list[tuple[Path, bool]] = []
+        for entry in known:
+            for f in entry.files:
+                key = path_key(f.path)
+                if recorded.get(key) != "lab":
+                    recorded[key] = f.origin
+            excluded.update(path_key(entry.folder / rel) for rel in entry.excluded)
+            folders.append((entry.folder.absolute(), bool(entry.created)))
+        return cls(recorded, frozenset(excluded), tuple(folders))
+
+    def origin(self, path: Path) -> Origin | None:
+        """``path``'s origin from the entries, or None when none covers it."""
+        key = path_key(path)
+        if key in self.recorded:
+            return self.recorded[key]
+        if key in self.excluded:
+            return "lab"
+        absolute = path.absolute()
+        enclosing = [
+            (folder, created)
+            for folder, created in self.folders
+            if absolute.is_relative_to(folder)
+        ]
+        if not enclosing:
+            return None
+        _, created = max(enclosing, key=lambda item: len(item[0].parts))
+        return "generated" if created or generated_origin(absolute) else "lab"
+
+
 @dataclass
 class FileView:
     """A file of an entry as listed: catalogued, or found in its folder."""
@@ -84,10 +148,11 @@ class FileView:
     exists: bool
     in_folder: bool
     indexes: list[Path]
+    online_only: bool = False
 
     def to_json(self) -> dict[str, Any]:
         f = self.file
-        return {
+        shown: dict[str, Any] = {
             "path": str(f.path),
             "name": f.path.name,
             "role": f.role,
@@ -100,6 +165,9 @@ class FileView:
             "indexes": [str(p) for p in self.indexes],
             "stats": f.stats,
         }
+        if self.online_only:
+            shown["online_only"] = True
+        return shown
 
 
 def _folder_files(entry: Entry) -> Iterator[Path]:
@@ -132,11 +200,22 @@ def entry_files(entry: Entry, *, include_hidden: bool = False) -> list[FileView]
         if f.hidden and not include_hidden:
             hidden_keys.add(key)
             continue
-        exists = f.path.is_file()
-        if exists:
-            stat = f.path.stat()
-            f.size = stat.st_size
-        views[key] = FileView(f, exists, f.path.is_relative_to(entry.folder), [])
+        try:
+            info = f.path.stat()
+            exists = stat.S_ISREG(info.st_mode)
+        except OSError:
+            info = None
+            exists = False
+        online_only = bool(info is not None and exists and is_cloud_offline(info))
+        if exists and info is not None:
+            f.size = info.st_size
+        views[key] = FileView(
+            f,
+            exists,
+            f.path.is_relative_to(entry.folder),
+            [],
+            online_only=online_only,
+        )
     for path in _folder_files(entry):
         key = path_key(path)
         if is_index(path):
@@ -144,16 +223,19 @@ def entry_files(entry: Entry, *, include_hidden: bool = False) -> list[FileView]
         elif (
             key not in views and key not in hidden_keys and not entry.is_excluded(path)
         ):
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            online_only = is_cloud_offline(info)
             role, archive = classify(path)
             # An entry the catalog made holds only outputs; an older --genome
             # folder may hold the lab's files too.
             origin: Origin = (
                 "generated" if entry.created or generated_origin(path) else "lab"
             )
-            made = CatalogFile(
-                path, role, origin, size=path.stat().st_size, archive=archive
-            )
-            views[key] = FileView(made, True, True, [])
+            made = CatalogFile(path, role, origin, size=info.st_size, archive=archive)
+            views[key] = FileView(made, True, True, [], online_only=online_only)
     for view in views.values():
         view.indexes = _indexes(view.file.path)
     return sorted(
@@ -179,6 +261,7 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
         p.stat().st_size for v in present for p in v.indexes
     )
     primary = entry.primary
+    photo = detect_person_photo(entry.folder, person_name=entry.name)
     return {
         "id": entry.id,
         "name": entry.name,
@@ -200,12 +283,21 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
             (str(v.file.path) for v in present if v.file.role == "microarray"), ""
         ),
         "outputs": sum(v.in_folder and v.file.origin == "generated" for v in present),
+        "photo": (
+            {
+                "path": photo.rel_path,
+                "mtime": photo.mtime_ms,
+                "media_type": photo.media_type,
+            }
+            if photo is not None
+            else None
+        ),
     }
 
 
 def _fact(entry: Entry, name: str) -> str:
     workspace = SampleWorkspace(entry.folder)
-    if not workspace.path.is_file():
+    if not workspace.path.is_file() or is_cloud_offline_path(workspace.path):
         return ""
     fact = workspace.fact(name, None)
     if fact is None:

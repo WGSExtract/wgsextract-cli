@@ -22,12 +22,15 @@ from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_KEYS,
     GENOME_CONFIG_NAME,
+    GenomeConfigStamp,
+    genome_config_stamp,
     genome_folder,
     read_genome_config,
     write_genome_config,
 )
 from wgsextract_cli.core.mygenomes.files import ROLES, Origin, Role
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 Kind = Literal["genome", "microarray"]
 KINDS: tuple[Kind, ...] = ("genome", "microarray")
@@ -125,6 +128,9 @@ class Entry:
     files: list[CatalogFile] = field(default_factory=list)
     excluded: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    config_online_only: bool = False
+    # The catalog as read: saving refuses to overwrite a later edit.
+    config_stamp: GenomeConfigStamp | None = None
 
     @property
     def config_path(self) -> Path:
@@ -157,7 +163,7 @@ class Entry:
     def is_excluded(self, path: Path) -> bool:
         return path_key(path) in {path_key(self.folder / p) for p in self.excluded}
 
-    def save(self) -> None:
+    def to_document(self) -> dict[str, Any]:
         entry: dict[str, Any] = {"name": self.name, "kind": self.kind}
         for key in ("sample_id", "first_tested", "created", "note", "relationship"):
             if getattr(self, key):
@@ -170,22 +176,96 @@ class Entry:
         document["entry"] = entry
         if self.files:
             document["files"] = [f.to_toml(self.folder) for f in self.files]
+        return document
+
+    def save(self) -> None:
+        if (
+            self.config_online_only
+            or is_cloud_offline_path(self.config_path, follow_symlinks=False)
+            or is_cloud_offline_path(self.config_path)
+        ):
+            raise UsageError(online_only_message(self.config_path))
+        document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
-        write_genome_config(self.config_path, document)
+        write_genome_config(
+            self.config_path,
+            document,
+            expected_stamp=self.config_stamp,
+            check_stamp=True,
+        )
         self.raw = document
+        self.config_stamp = genome_config_stamp(self.config_path)
+
+    def require_readable_catalog(self, action: str) -> None:
+        """Fail closed before destructive or output-eligibility checks when
+        the entry's catalog is online-only or unreadable."""
+        if (
+            self.config_online_only
+            or is_cloud_offline_path(self.config_path, follow_symlinks=False)
+            or is_cloud_offline_path(self.config_path)
+        ):
+            raise WGSExtractError(
+                f"This person's {GENOME_CONFIG_NAME} is online-only; "
+                f"make it available offline before {action}."
+            )
+        if not self.config_path.exists() and not self.config_path.is_symlink():
+            return
+        if is_malformed_catalog(read_genome_config(self.config_path), self.folder):
+            raise WGSExtractError(
+                f"This person's {GENOME_CONFIG_NAME} is unreadable; "
+                f"fix it before {action}."
+            )
 
 
-def load_entry(folder: Path, entry_id: str) -> Entry:
-    """The entry in ``folder``; a folder without a catalog yet (an older
-    --genome folder) is an entry named after the folder."""
-    raw = read_genome_config(folder / GENOME_CONFIG_NAME)
+def is_malformed_catalog(raw: dict[str, Any], folder: Path) -> bool:
+    """Whether a parsed ``genome-config.toml`` holds anything ``entry_from_raw``
+    would silently drop: a non-table ``[entry]``, a non-list ``excluded``, or
+    ``files`` that isn't a list of ``[[files]]`` records each with a path and
+    a known role. Listing tolerates such a catalog; destructive and
+    output-eligibility decisions treat it as unreadable."""
+    raw_entry = raw.get("entry")
+    if raw_entry is not None and not isinstance(raw_entry, dict):
+        return True
+    if isinstance(raw_entry, dict) and not isinstance(
+        raw_entry.get("excluded", []), list
+    ):
+        return True
+    raw_files = raw.get("files")
+    if raw_files is None:
+        return False
+    if not isinstance(raw_files, list):
+        return True
+    try:
+        return any(
+            not isinstance(item, dict) or CatalogFile.from_toml(item, folder) is None
+            for item in raw_files
+        )
+    except (RuntimeError, ValueError):
+        return True
+
+
+def entry_from_raw(
+    folder: Path,
+    entry_id: str,
+    raw: dict[str, Any],
+    *,
+    config_online_only: bool = False,
+    config_stamp: GenomeConfigStamp | None = None,
+) -> Entry:
+    """Build an ``Entry`` from an already-parsed ``genome-config.toml`` mapping."""
     found = raw.get("entry")
     table: dict[str, Any] = found if isinstance(found, dict) else {}
-    files = [
-        parsed
-        for item in raw.get("files", [])
-        if isinstance(item, dict) and (parsed := CatalogFile.from_toml(item, folder))
-    ]
+    raw_files = raw.get("files")
+    files = (
+        [
+            parsed
+            for item in raw_files
+            if isinstance(item, dict)
+            and (parsed := CatalogFile.from_toml(item, folder))
+        ]
+        if isinstance(raw_files, list)
+        else []
+    )
     kind = table.get("kind")
     excluded = table.get("excluded", [])
     return Entry(
@@ -202,6 +282,28 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
         files=files,
         excluded=[str(p) for p in excluded] if isinstance(excluded, list) else [],
         raw=raw,
+        config_online_only=config_online_only,
+        config_stamp=config_stamp,
+    )
+
+
+def load_entry(folder: Path, entry_id: str) -> Entry:
+    """The entry in ``folder``; a folder without a catalog yet (an older
+    --genome folder) is an entry named after the folder."""
+    config_path = folder / GENOME_CONFIG_NAME
+    config_online_only = is_cloud_offline_path(
+        config_path, follow_symlinks=False
+    ) or is_cloud_offline_path(config_path)
+    # Stamped before reading, so an edit in between fails the save instead
+    # of being overwritten.
+    stamp = genome_config_stamp(config_path)
+    raw = {} if config_online_only else read_genome_config(config_path)
+    return entry_from_raw(
+        folder,
+        entry_id,
+        raw,
+        config_online_only=config_online_only,
+        config_stamp=stamp,
     )
 
 

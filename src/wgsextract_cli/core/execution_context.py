@@ -57,6 +57,7 @@ class ExecutionContext:
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
     server_job: bool = False
+    allow_online_only: bool = False
     conversion_evidence: Mapping[str, Any] | None = None
 
 

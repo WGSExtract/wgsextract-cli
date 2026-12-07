@@ -127,7 +127,7 @@ class Health(TypedDict):
     version: str
 
 
-GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "unknown"]
 
 
 class LibraryFileRequired(TypedDict):
@@ -135,7 +135,7 @@ class LibraryFileRequired(TypedDict):
     name: str
     kind: GenomeKind
     size_bytes: int
-    status: Literal["ready", "needs_fix"]
+    status: Literal["ready", "needs_fix", "online_only"]
 
 
 class LibraryReadiness(TypedDict, total=False):
@@ -215,7 +215,6 @@ class CoverageOutcome(CoverageOutcomeRequired, total=False):
 
 class LibraryFile(LibraryFileRequired, total=False):
     generation: str
-    origin: Literal["lab", "generated"]
     build: str
     ref: str
     depth: float
@@ -240,6 +239,36 @@ class LibraryFile(LibraryFileRequired, total=False):
     job: str
     active_job: str
     compressed_copy_id: str
+    origin: Literal["lab", "generated"]
+    primary: bool
+
+
+AvatarMediaType = Literal[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/heic",
+    "image/heif",
+]
+
+
+class LibraryAvatar(TypedDict):
+    path: str
+    mtime: int
+    media_type: AvatarMediaType
+    etag: str
+    removable: bool
+
+
+class LibraryAvatarUpdate(TypedDict):
+    avatar: LibraryAvatar
+
+
+class LibraryAvatarRemoval(TypedDict):
+    removed: bool
+    avatar: LibraryAvatar | None
 
 
 class LibraryPersonRequired(TypedDict):
@@ -251,9 +280,12 @@ class LibraryPersonRequired(TypedDict):
 class LibraryPerson(LibraryPersonRequired, total=False):
     note: str
     relationship: str
+    first_tested: str
     folder: str
     location: str
     sex_evidence: LibrarySex
+    avatar: LibraryAvatar
+    catalog_unreadable: bool
 
 
 class Library(TypedDict):
@@ -287,6 +319,7 @@ class BrowseEntryRequired(TypedDict):
 
 class BrowseEntry(BrowseEntryRequired, total=False):
     file_version: LibraryVersion
+    online_only: bool
 
 
 class LibraryBrowse(TypedDict):
@@ -333,6 +366,19 @@ class LibraryRevision(TypedDict):
     version: LibraryVersion
 
 
+class LibraryPersonCreateRequired(LibraryRevision):
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+
+
+class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
+    note: Annotated[str, Constraints(pattern="^.{0,500}$")]
+    relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+
+
+class LibraryPersonCreated(LibraryRevision):
+    person_id: str
+
+
 class LibraryPersonUpdateRequired(LibraryRevision):
     name: Annotated[str, Constraints(pattern="^.{1,120}$")]
     note: Annotated[str, Constraints(pattern="^.{0,500}$")]
@@ -340,14 +386,82 @@ class LibraryPersonUpdateRequired(LibraryRevision):
 
 class LibraryPersonUpdate(LibraryPersonUpdateRequired, total=False):
     relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+    first_tested: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
 class LibraryConfirmation(LibraryRevision):
     confirmed: Literal[True]
 
 
+class LibraryPersonRemove(LibraryConfirmation, total=False):
+    delete_outputs: bool
+    delete_file_ids: Annotated[
+        list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)
+    ]
+
+
+class LibraryPersonRemoved(LibraryRevision, total=False):
+    deleted: list[str]
+
+
+class LibraryRemovableFile(TypedDict):
+    id: LibraryVersion
+    name: str
+    path: str
+    size_bytes: int
+    indexes: list[str]
+
+
+class LibraryRemovableOutputs(TypedDict):
+    version: LibraryVersion
+    destructive_allowed: bool
+    files: list[LibraryRemovableFile]
+
+
+class LibraryPrimaryUpdateRequired(LibraryRevision):
+    file_id: LibraryVersion
+
+
+class LibraryPrimaryUpdate(LibraryPrimaryUpdateRequired, total=False):
+    mate_file_id: LibraryVersion
+
+
+class LibraryFileOriginUpdate(LibraryRevision):
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
+    origin: Literal["lab", "generated"]
+
+
 class LibraryVisibility(LibraryConfirmation):
     listed: bool
+
+
+class LibraryBatchVisibility(LibraryConfirmation):
+    listed: bool
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
+
+
+class LibraryFolderScanRequest(TypedDict):
+    root: Annotated[str, Constraints(minLength=1)]
+    path: str
+
+
+class LibraryFolderScanFileRequired(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind
+    size_bytes: int
+    in_library: bool
+
+
+class LibraryFolderScanFile(LibraryFolderScanFileRequired, total=False):
+    file_version: LibraryVersion
+    online_only: bool
+    build: str
+    vendor: str
+    origin: Literal["lab", "generated"]
+    unlisted: bool
+    existing_person_id: str
 
 
 class LibraryOriginUpdate(LibraryRevision):
@@ -425,6 +539,29 @@ class LibraryImportRequest(LibraryRevision):
 
 class LibraryImportResult(LibraryRevision):
     imported: list[LibraryImportItem]
+
+
+class LibraryFolderScanProposalRequired(TypedDict):
+    key: str
+    kind: Literal["genome", "microarray"]
+    name: str
+    folder: str
+    files: list[LibraryFolderScanFile]
+
+
+class LibraryFolderScanProposal(LibraryFolderScanProposalRequired, total=False):
+    sample_id: str
+    existing_person_id: str
+    other_names: list[str]
+
+
+class LibraryFolderScanResult(TypedDict):
+    root: str
+    path: str
+    folder_name: str
+    proposals: list[LibraryFolderScanProposal]
+    file_count: int
+    truncated: bool
 
 
 class Index(TypedDict):

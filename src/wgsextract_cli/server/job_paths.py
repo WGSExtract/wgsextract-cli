@@ -2,19 +2,41 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
 from wgsextract_cli.api._ref_genomes import RefIndexParams
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.alignment.metadata import vcf_metadata_build_hint
+from wgsextract_cli.core.artifact_facts import (
+    assembly_of,
+    header_lengths,
+    index_paths,
+    read_header,
+)
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
-from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
+from wgsextract_cli.core.ref_library.assets import (
+    header_sequences,
+    is_fasta_path,
+    reference_dict_path,
+    reference_genomes_dir,
+    sequence_signature,
+)
+from wgsextract_cli.core.ref_library.bounded import MAX_INDEX_BYTES
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.variant_files import is_vcf_path
+from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from .download_jobs import bind_destination, is_download
 from .operations import (
@@ -27,6 +49,7 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
+from .reference_probe import local_reference
 from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic, JobInputs
 
@@ -71,16 +94,190 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
     return None
 
 
+_OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
+
+
+def _online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
+    candidates = [
+        fasta,
+        Path(f"{fasta}.fai"),
+        Path(reference_dict_path(fasta)),
+        manifest_path(fasta),
+    ]
+    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
+        candidates.append(Path(f"{fasta}.gzi"))
+    return tuple(candidates)
+
+
+def _genomic_header(path: Path, kind: str) -> str:
+    if kind == "cram":
+        return read_cram_header(path) or ""
+    if kind == "vcf":
+        probe = probe_vcf_header(path)
+        return (probe.text or "") if probe else ""
+    return read_header(path, kind) or ""
+
+
+def online_only_input_entries(
+    op_name: str,
+    params: Params,
+    values: Mapping[str, Any],
+    guard: PathGuard | None,
+) -> tuple[tuple[str, Path], ...]:
+    """Return ``(field, path)`` pairs for Windows online-only inputs, sidecars,
+    and metadata-resolved reference dependencies."""
+    skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
+    if op_name == "vcf/annotate" and values.get("ann_vcf"):
+        skipped.add("ref")
+    if params.VCF_INPUT_OVERRIDES_INPUT:
+        if values.get("proband"):
+            skipped.update(("input", "vcf_input"))
+        elif values.get("vcf_input"):
+            skipped.add("input")
+    found: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+
+    def record(field_name: str, candidate: Path) -> None:
+        key = absolute_path(candidate)
+        if key in seen:
+            return
+        if guard is not None and not guard.allows(candidate):
+            return
+        if is_cloud_offline_path(candidate):
+            seen.add(key)
+            found.append((field_name, candidate))
+
+    fields = param_fields(type(params))
+    field_names = {field.name for field in fields}
+    genomic_inputs: list[tuple[Path, str]] = []
+    scope = (
+        read_scope.limited_to(guard.allows)
+        if guard is not None
+        else contextlib.nullcontext()
+    )
+    with scope:
+        for field in fields:
+            if not field.spec.path or field.name in skipped:
+                continue
+            value = getattr(params, field.name)
+            paths = value if isinstance(value, tuple) else (value,)
+            for path in paths:
+                if not isinstance(path, Path):
+                    continue
+                record(field.name, path)
+                suffix = path.suffix.casefold()
+                if suffix in {".bam", ".cram", ".bcf"}:
+                    kind = suffix[1:]
+                elif is_vcf_path(path) or path.name.casefold().endswith(
+                    (".gvcf", ".gvcf.gz", ".gvcf.bgz")
+                ):
+                    kind = "vcf"
+                else:
+                    kind = None
+                if kind is not None:
+                    for idx in index_paths(path, kind):
+                        record(field.name, Path(idx))
+                    if (
+                        (guard is None or guard.allows(path))
+                        and path.is_file()
+                        and not is_cloud_offline_path(path)
+                    ):
+                        genomic_inputs.append((path, kind))
+                elif is_fasta_path(path):
+                    for sidecar in _online_only_fasta_candidates(path)[1:]:
+                        record(field.name, sidecar)
+                elif path.name.casefold().endswith(
+                    (".tsv.gz", ".tab.gz", ".txt.gz", ".bed.gz")
+                ):
+                    for ext in (".tbi", ".csi"):
+                        record(field.name, Path(f"{path}{ext}"))
+
+        ref_field = "input_ref" if op_name == "reads/realign" else "ref"
+        if ref_field in field_names and ref_field not in skipped and genomic_inputs:
+            specified = getattr(params, ref_field, None)
+            if specified is None or (
+                isinstance(specified, Path)
+                and (guard is None or guard.allows(specified))
+                and specified.is_dir()
+            ):
+                for input_path, kind in genomic_inputs:
+                    alignment = kind in {"bam", "cram"}
+                    if (
+                        (kind == "bam" and op_name == "bam/to-bam")
+                        or (op_name == "reads/realign" and kind != "cram")
+                        or (
+                            not alignment
+                            and op_name in {"vcf/annotate", "vep/run", "vcf/impute"}
+                        )
+                    ):
+                        continue
+                    header = _genomic_header(input_path, kind)
+                    if not header:
+                        continue
+                    lengths = header_lengths(header)
+                    sequences = header_sequences(header) if alignment else []
+                    md5_sig = sequence_signature(lengths) if lengths else None
+                    build = assembly_of(lengths) or (
+                        None if alignment else vcf_metadata_build_hint(header)
+                    )
+                    resolved_refs: list[Path] = []
+                    reference, _, _ = local_reference(
+                        specified,
+                        input_path,
+                        lengths,
+                        sequences,
+                        guard,
+                        allow_subset=not alignment,
+                    )
+                    if reference is not None:
+                        resolved_refs.append(reference)
+                    for candidate_input in (None, input_path):
+                        worker_ref = resolve_metadata_reference(
+                            specified,
+                            md5_sig=md5_sig,
+                            build=build,
+                            input_path=candidate_input,
+                            max_index_bytes=MAX_INDEX_BYTES,
+                        )
+                        if worker_ref is not None:
+                            resolved_refs.append(worker_ref)
+                    for ref_path in resolved_refs:
+                        for candidate in _online_only_fasta_candidates(ref_path):
+                            record(ref_field, candidate)
+    return tuple(found)
+
+
+def online_only_input_paths(
+    op_name: str,
+    params: Params,
+    values: Mapping[str, Any],
+    guard: PathGuard | None,
+) -> tuple[Path, ...]:
+    """Return Windows online-only input files or companion sidecars for a submission."""
+    return tuple(
+        path for _, path in online_only_input_entries(op_name, params, values, guard)
+    )
+
+
 @dataclass(frozen=True)
 class Submission:
     values: dict[str, Any]
     params: Params
     outdir: str
     diagnostic: Diagnostic | None
+    online_only: tuple[Path, ...] = ()
+    online_only_fields: tuple[tuple[str, Path], ...] = ()
 
-    def require_admissible(self) -> None:
+    def require_admissible(self, *, allow_online_only: bool = False) -> None:
         if (issue := self.diagnostic) and issue["severity"] == "error":
             raise RequestError(400, issue["code"], issue["message"])
+        if self.online_only and not allow_online_only:
+            names = ", ".join(path.name for path in self.online_only)
+            raise RequestError(
+                409,
+                "file_online_only",
+                f"Make {names} available on this device first.",
+            )
 
 
 def prepare_submission(
@@ -93,6 +290,7 @@ def prepare_submission(
     allow_large_download: bool,
     rerun: bool,
     default_outdir: str | None,
+    allow_online_only: bool = False,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     original = params_from_json(op, raw)
@@ -116,11 +314,19 @@ def prepare_submission(
         values["allow_large_download"] = True
     values = expand_paths(op, values)
     checked = params_from_json(op, values)
-    if guard is not None:
-        guard.check_effective_locations(checked)
-    elif bound and allowed is not None:
-        PathGuard(allowed).check_effective_locations(checked)
+    location_guard = (
+        guard
+        if guard is not None
+        else PathGuard(allowed)
+        if bound and allowed is not None
+        else None
+    )
+    if location_guard is not None:
+        location_guard.check_explicit_locations(checked)
     effective = with_config_defaults(checked)
+    online_only_entries = online_only_input_entries(op.name, effective, values, guard)
+    if location_guard is not None and (allow_online_only or not online_only_entries):
+        location_guard.check_implied_locations(checked)
     require_output_folder(op, values, default_outdir)
     try:
         if guard is None:
@@ -136,6 +342,7 @@ def prepare_submission(
         and isinstance(effective, RefIndexParams)
         and effective.ref is not None
         and effective.ref.is_file()
+        and not is_cloud_offline_path(effective.ref)
         and not safe_ref_index_destination(effective.ref, guard, effective.aligner)
     ):
         issue = {
@@ -150,6 +357,8 @@ def prepare_submission(
         effective,
         output_folder(op, values, default_outdir),
         issue,
+        online_only=tuple(path for _, path in online_only_entries),
+        online_only_fields=online_only_entries,
     )
 
 
