@@ -6,7 +6,8 @@
   testers and the app saved one meanwhile, the error names the testers
   already saved. `mygenomes add`, which saves a new person's
   `genome-config.toml` twice, now refuses the second save when the app saved
-  it in between, instead of overwriting the app's change. `examples
+  it in between, instead of overwriting the app's change, and the error
+  names the people it already made or updated. `examples
   download` run again keeps the person and file records My Genomes saved in
   the example's `genome-config.toml` and any input chosen by hand, and
   saves it with the same lock and change check as other catalog saves. A

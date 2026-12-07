@@ -32,7 +32,8 @@ from wgsextract_cli.core.mygenomes.catalog import (
     load_entry,
 )
 from wgsextract_cli.core.mygenomes.outputs import record_result
-from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.core.mygenomes.plan import add_files, apply_plan, catalog_file
+from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.utils import WGSExtractError
 
 
@@ -473,7 +474,46 @@ def test_2335_add_never_overwrites_an_app_save_after_creating_the_entry(
     assert "changed on disk while saving" in text
     [lab_vcf] = recorded
     folder = lab_vcf.parent
+    assert f"Already saved: made {folder.name}, with no files yet." in text
     saved = load_entry(folder, folder.name)
     lab_record = saved.find(lab_vcf)
     assert lab_record is not None and lab_record.origin == "lab"
     assert saved.find(bam) is None
+
+
+def test_2335_import_names_what_it_saved_before_a_refused_save(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
+        ],
+    }
+    real_write = catalog.write_genome_config
+
+    def app_saves_bob_once_made(
+        config_path: Path, config: dict[str, Any], **options: Any
+    ) -> genome_library.GenomeConfigStamp | None:
+        made = not config_path.exists()
+        written = real_write(config_path, config, **options)
+        if made and config_path.parent.name == "Bob":
+            app_entry = load_entry(config_path.parent, "Bob")
+            app_entry.note = "saved by the app"
+            app_entry.save()
+        return written
+
+    monkeypatch.setattr(catalog, "write_genome_config", app_saves_bob_once_made)
+
+    with pytest.raises(genome_library.GenomeConfigChanged) as refused:
+        apply_plan(plan, library)
+
+    assert str(refused.value).endswith(
+        "Already saved: made Ann (1 file added); made Bob, with no files yet."
+    )
+    assert load_entry(library / "Ann", "Ann").find(ann_bam) is not None
+    bob = load_entry(library / "Bob", "Bob")
+    assert bob.note == "saved by the app" and bob.find(bob_bam) is None
