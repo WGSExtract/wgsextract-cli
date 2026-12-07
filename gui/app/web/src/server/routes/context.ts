@@ -4,6 +4,8 @@ import type { JobServer } from "../job-server.js";
 import type { DynamicActions } from "../manifest-lookup.js";
 import type { EmitEvent } from "../ndjson.js";
 import type { NativePickerEndpoint } from "../path-picker.js";
+import type { RemoteAccessStore } from "../remote-access.js";
+import type { RemoteListener } from "../remote-listener.js";
 import type { WorkspaceMoveTarget } from "../workspace-move.js";
 import type { AppUI } from "../ui-preference.js";
 
@@ -47,6 +49,17 @@ export interface RequestHandlerContext {
     nativePicker?: NativePickerEndpoint | undefined;
     /** Backend-only credential storage override for embedding hosts and tests. */
     remoteViewerConfigFile?: string;
+    /** Optional remote-access session store override for tests. */
+    remoteAccessStore?: RemoteAccessStore;
+    /** Optional password hash/verify overrides for deterministic concurrency tests. */
+    remoteAccessCrypto?: {
+        hashPassword?: (password: string) => Promise<string>;
+        verifyPassword?: (password: string, storedHash: string) => Promise<boolean>;
+    };
+    /** Optional dedicated all-interfaces listener managed when remote access is enabled. */
+    remoteListener?: RemoteListener;
+    /** True when the primary server was explicitly launched on a wildcard interface (0.0.0.0 or ::). */
+    wildcardHost?: boolean;
     repoRoot: string;
     runProcess: RunProcess;
     shutdown: (reason: string) => void;

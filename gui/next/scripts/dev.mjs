@@ -146,7 +146,8 @@ try {
             const pathname = (request.url ?? "").split("?", 1)[0];
             if (
               (request.method === "GET" || request.method === "HEAD") &&
-              (pathname === "/next" ||
+              (pathname === "/sign-in" ||
+                pathname === "/next" ||
                 (pathname.startsWith("/next/") &&
                   !/^\/next\/(?:@|src\/|node_modules\/|assets\/|index\.html$)/.test(pathname)))
             ) {

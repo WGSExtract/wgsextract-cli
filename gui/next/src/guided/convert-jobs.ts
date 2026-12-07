@@ -94,6 +94,41 @@ export function watchConversion(
   };
 }
 
+export function createConversionTracker(
+  conversions: Map<string, ConvertSubmission>,
+  watchers: Map<string, () => void>,
+  signal: AbortSignal,
+  onSucceeded: (id: string) => void
+) {
+  return (key: string, id: string, status?: JobStatus) => {
+    if (signal.aborted) return;
+    watchers.get(key)?.();
+    watchers.delete(key);
+    conversions.set(key, { state: "submitted", id, status });
+    if (status === "succeeded") onSucceeded(id);
+    if (!isActive(status)) return;
+    watchers.set(
+      key,
+      watchConversion(
+        id,
+        (next) => {
+          conversions.set(key, { state: "submitted", id, status: next });
+          if (!isActive(next)) watchers.delete(key);
+          if (next === "succeeded") onSucceeded(id);
+        },
+        (missing) => {
+          const submission = conversions.get(key);
+          if (submission?.state === "submitted" && submission.id === id) {
+            conversions.set(key, { ...submission, statusUnavailable: true });
+          }
+          if (missing) watchers.delete(key);
+        },
+        true
+      )
+    );
+  };
+}
+
 export function statusText(status?: JobStatus) {
   switch (status) {
     case "queued":

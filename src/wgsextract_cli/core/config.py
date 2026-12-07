@@ -97,6 +97,7 @@ def _validate_config_types(
         DEV_SETTINGS,
         DEV_TABLE,
         MOVED_TO_DEV,
+        REMOTE_ACCESS_SETTINGS,
         SERVER_SETTINGS,
         SETTINGS,
         STORAGE_SETTINGS,
@@ -104,7 +105,11 @@ def _validate_config_types(
         check_values,
     )
 
-    for table, schema in (("server", SERVER_SETTINGS), ("storage", STORAGE_SETTINGS)):
+    for table, schema in (
+        ("server", SERVER_SETTINGS),
+        ("storage", STORAGE_SETTINGS),
+        ("remote_access", REMOTE_ACCESS_SETTINGS),
+    ):
         values = config.get(table, {})
         if not isinstance(values, Mapping):
             raise WGSExtractError(f"Invalid [{table}] table in {config_path}.")
@@ -358,6 +363,7 @@ def _settings_file(config_path: Path) -> dict[str, Any]:
         DEV_SETTINGS,
         DEV_TABLE,
         MOVED_TO_DEV,
+        REMOTE_ACCESS_SETTINGS,
         SERVER_SETTINGS,
         SETTINGS,
         STORAGE_SETTINGS,
@@ -378,12 +384,16 @@ def _settings_file(config_path: Path) -> dict[str, Any]:
         - SETTINGS.keys()
         - CONFIG_ALIASES.keys()
         - MOVED_TO_DEV.keys()
-        - {DEV_TABLE, "server", "storage"},
+        - {DEV_TABLE, "server", "storage", "remote_access"},
         [*SETTINGS, *CONFIG_ALIASES],
         str(config_path),
     )
     dev = config.get(DEV_TABLE)
-    for table, schema in (("server", SERVER_SETTINGS), ("storage", STORAGE_SETTINGS)):
+    for table, schema in (
+        ("server", SERVER_SETTINGS),
+        ("storage", STORAGE_SETTINGS),
+        ("remote_access", REMOTE_ACCESS_SETTINGS),
+    ):
         values = config.get(table)
         if isinstance(values, dict):
             _warn_unknown(
@@ -509,10 +519,12 @@ def settings_from(values: Mapping[str, object]) -> Settings:
     from wgsextract_cli.core.settings_schema import (
         DEV_SETTINGS,
         DEV_TABLE,
+        REMOTE_ACCESS_SETTINGS,
         SERVER_SETTINGS,
         SETTINGS,
         STORAGE_SETTINGS,
         DevSettings,
+        RemoteAccessSettings,
         ServerSettings,
         Settings,
         StorageSettings,
@@ -557,6 +569,18 @@ def settings_from(values: Mapping[str, object]) -> Settings:
                     for _, name, value in check_values(
                         cast(Mapping[str, object], values.get("storage", {})),
                         STORAGE_SETTINGS,
+                    )
+                },
+            )
+        ),
+        remote_access=RemoteAccessSettings(
+            **cast(
+                dict[str, Any],
+                {
+                    name: value
+                    for _, name, value in check_values(
+                        cast(Mapping[str, object], values.get("remote_access", {})),
+                        REMOTE_ACCESS_SETTINGS,
                     )
                 },
             )
@@ -615,7 +639,7 @@ def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> No
     for legacy_key in LEGACY_SETTINGS:
         config.pop(legacy_key, None)
     for key, value in updates.items():
-        if key in (DEV_TABLE, "server", "storage"):
+        if key in (DEV_TABLE, "server", "storage", "remote_access"):
             _update_table(
                 config,
                 value,
