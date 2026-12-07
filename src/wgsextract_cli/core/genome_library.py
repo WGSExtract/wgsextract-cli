@@ -163,6 +163,8 @@ def _load_or_create_genome_config(
     genome_dir: Path, *, discover_vcf: bool = True, persist: bool = True
 ) -> dict[str, Any]:
     config_path = genome_dir / GENOME_CONFIG_NAME
+    # Taken before reading: a catalog another run saves meanwhile is kept.
+    stamp = genome_config_stamp(config_path)
     raw = read_genome_config(config_path)
     existing = {key: value for key, value in raw.items() if isinstance(value, str)}
     discovered = _discover_genome_files(genome_dir, existing, discover_vcf=discover_vcf)
@@ -172,7 +174,17 @@ def _load_or_create_genome_config(
 
     if persist and (additions or not config_path.exists()):
         try:
-            write_genome_config(config_path, {**raw, **additions})
+            write_genome_config(
+                config_path,
+                {**raw, **additions},
+                expected_stamp=stamp,
+                check_stamp=True,
+            )
+        except GenomeConfigChanged:
+            logging.warning(
+                f"Didn't save the files found to {config_path}: another run "
+                "changed it meanwhile."
+            )
         except OSError as e:  # a read-only genome folder still works
             logging.warning(f"Couldn't save {config_path}: {e}")
 

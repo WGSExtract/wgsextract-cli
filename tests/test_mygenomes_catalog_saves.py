@@ -11,6 +11,7 @@ import stat
 import sys
 import threading
 import time
+from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,6 +24,7 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
 from wgsextract_cli.core.mygenomes.outputs import record_result
+from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.utils import WGSExtractError
 
 
@@ -194,3 +196,34 @@ def test_2275_a_catalog_lock_another_computer_left_is_reclaimed(library: Path) -
 
     assert load_entry(jane.folder, jane.id).note == "saved"
     assert not lock.exists()
+
+
+def test_2275_genome_discovery_keeps_a_catalog_saved_while_it_scanned(
+    library: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    folder = library / "Jane"
+    bam = _data(folder / "jane.bam", 100)
+    lab_vcf = _data(folder / "jane_VarQC.vcf", 50)
+    real_read = genome_library.read_genome_config
+    app_saved: list[Path] = []
+
+    def app_saves_meanwhile(config_path: Path) -> dict[str, Any]:
+        raw = real_read(config_path)
+        if not app_saved:
+            # The app records a lab file once this run has read the catalog.
+            app_saved.append(config_path)
+            app_entry = load_entry(folder, "Jane")
+            add_files(app_entry, [catalog_file(lab_vcf, library, origin="lab")])
+            app_entry.save()
+        return raw
+
+    monkeypatch.setattr(genome_library, "read_genome_config", app_saves_meanwhile)
+    args = Namespace(genome="Jane", outdir=None, input=None)
+
+    with caplog.at_level(logging.WARNING):
+        genome_library.apply_genome_selection(args, set())
+
+    assert args.input == str(bam)
+    assert "another run changed it meanwhile" in caplog.text
+    saved = load_entry(folder, "Jane").find(lab_vcf)
+    assert saved is not None and saved.origin == "lab"
