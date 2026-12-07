@@ -88,11 +88,30 @@ def _check_staging(*paths: Path) -> None:
             raise MirrorError(f"mirror staging path ({path}) {refusal}")
 
 
+def _verify_folder(path: Path, folder: int) -> None:
+    """Confirm the opened folder is still the allowed one at ``path.parent``.
+
+    O_NOFOLLOW guards only the folder itself, so an ancestor swapped for a
+    link after the scope check would lead the open outside the allowed
+    folders. Checked before the file is opened, so O_CREAT can't create it
+    outside them.
+    """
+    changed = MirrorError(f"mirror staging path ({path}) changed when opened")
+    try:
+        named = os.stat(path.parent)
+    except OSError as exc:
+        raise changed from exc
+    if not read_scope.may_follow(path) or not os.path.samestat(named, os.fstat(folder)):
+        raise changed
+
+
 def _open_staged(path: Path, flags: int, mode: str) -> IO[bytes]:
     """Open a staged file without following a link at it or its folder.
 
-    POSIX opens relative to the folder with O_NOFOLLOW; elsewhere the opened
-    file must still be the regular, unlinked file at ``path``.
+    POSIX opens relative to the verified folder with O_NOFOLLOW; elsewhere the
+    opened file must still be the regular, unlinked file at ``path``. A file
+    opened for writing must have no other hard link, which could be a file
+    outside the allowed folders.
     """
     _check_staging(path)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
@@ -104,8 +123,15 @@ def _open_staged(path: Path, flags: int, mode: str) -> IO[bytes]:
             folder = os.open(
                 path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow
             )
+            _verify_folder(path, folder)
             fd = os.open(path.name, flags, 0o666, dir_fd=folder)
         else:
+            # Known residual risk on Windows: the open resolves the folders at
+            # that moment, and the lstat below resolves through them again, so
+            # a folder swapped for a junction between the scope check and the
+            # open isn't caught, and O_CREAT may first create an empty file
+            # outside the allowed folders. It needs a concurrent local writer
+            # in the library.
             fd = os.open(path, flags, 0o666)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.EMLINK):
@@ -120,6 +146,8 @@ def _open_staged(path: Path, flags: int, mode: str) -> IO[bytes]:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
             raise MirrorError(f"mirror staging path ({path}) is not a regular file")
+        if flags & (os.O_WRONLY | os.O_RDWR) and opened.st_nlink != 1:
+            raise MirrorError(f"mirror staging path ({path}) has another hard link")
         if not relative:
             named = os.lstat(path)
             if is_reparse_link(named) or not os.path.samestat(named, opened):
