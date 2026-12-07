@@ -537,13 +537,16 @@ def reference_fasta_candidates(
     root = Path(directory)
     if not read_scope.may_follow(root) or not root.is_dir():
         return []
-    entries = list(
-        root.iterdir()
-        if probe is None
-        else islice(root.iterdir(), probe.max_entries + 1)
-    )
-    if probe is not None and len(entries) > probe.max_entries:
-        raise ReferenceProbeLimit(root)
+    if probe is None:
+        entries = list(root.iterdir())
+    else:
+        # Path.iterdir() lists the whole folder before yielding its first entry.
+        with os.scandir(root) as listing:
+            entries = [
+                Path(entry.path) for entry in islice(listing, probe.max_entries + 1)
+            ]
+        if len(entries) > probe.max_entries:
+            raise ReferenceProbeLimit(root)
     return [
         str(file)
         for file in sorted(entries)

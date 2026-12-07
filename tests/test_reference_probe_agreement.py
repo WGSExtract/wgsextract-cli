@@ -215,23 +215,29 @@ def _make_layout(
 def _preflight_bounds(forbidden: set[Path]) -> Iterator[None]:
     """Fail on opening an online-only or oversized file, or on listing more of
     a folder than the probe's bound."""
-    real_open, real_iterdir = builtins.open, Path.iterdir
+    real_open, real_scandir = builtins.open, os.scandir
 
     def guarded_open(file: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(file, (str, os.PathLike)) and Path(file) in forbidden:
             raise AssertionError(f"preflight opened {file}")
         return real_open(file, *args, **kwargs)
 
-    def bounded_iterdir(self: Path) -> Iterator[Path]:
-        for count, entry in enumerate(real_iterdir(self), 1):
-            if count > _BOUNDS.max_entries + 1:
-                raise AssertionError(f"preflight listed all of {self}")
-            yield entry
+    @contextmanager
+    def bounded_scandir(path: Any = ".") -> Iterator[Iterator[os.DirEntry[str]]]:
+        with real_scandir(path) as listing:
+
+            def entries() -> Iterator[os.DirEntry[str]]:
+                for count, entry in enumerate(listing, 1):
+                    if count > _BOUNDS.max_entries + 1:
+                        raise AssertionError(f"preflight listed all of {path}")
+                    yield entry
+
+            yield entries()
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(builtins, "open", guarded_open)
         patch.setattr(io, "open", guarded_open)
-        patch.setattr(Path, "iterdir", bounded_iterdir)
+        patch.setattr(os, "scandir", bounded_scandir)
         yield
 
 

@@ -17,8 +17,11 @@ import pytest
 from wgsextract_cli.core import config
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     fasta_index_build,
     reference_dict_path,
+    reference_fasta_candidates,
 )
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 
@@ -62,3 +65,40 @@ def test_2291_probe_never_opens_a_fifo_named_like_a_known_genome(
 
     # The worker selects it by name too; reading it is the worker's problem.
     assert resolve_metadata_reference(None, md5_sig=None).fasta == fifo
+
+
+def test_2291_probe_enumerates_at_most_one_entry_past_its_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = ReferenceProbe()
+    for index in range(2 * probe.max_entries):
+        (tmp_path / f"f{index:03d}.fa").touch()
+    enumerated = 0
+    real_scandir = os.scandir
+
+    class CountingListing:
+        def __init__(self, path: Any) -> None:
+            self._listing = real_scandir(path)
+
+        def __enter__(self) -> CountingListing:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self._listing.close()
+
+        def __iter__(self) -> CountingListing:
+            return self
+
+        def __next__(self) -> os.DirEntry[str]:
+            nonlocal enumerated
+            entry = next(self._listing)
+            enumerated += 1
+            return entry
+
+    monkeypatch.setattr(os, "scandir", CountingListing)
+
+    with pytest.raises(ReferenceProbeLimit) as limit:
+        reference_fasta_candidates(tmp_path, probe=probe)
+
+    assert limit.value.path == tmp_path
+    assert enumerated == probe.max_entries + 1
