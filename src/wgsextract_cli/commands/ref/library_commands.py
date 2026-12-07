@@ -153,7 +153,9 @@ def run_ancestry_reference(params: RefAncestryParams) -> None:
         return
     path = ancestry_reference.install(reflib, cancel=cancel_event())
     current_result().add_output(path, "reference_resource")
-    logging.info(f"Installed the {name}: {path}")
+    regions = ancestry_reference.install_regions(reflib, cancel=cancel_event())
+    current_result().add_output(regions, "reference_resource")
+    logging.info(f"Installed the {name}: {path}, {regions.name}")
 
 
 def run_gnomad_sv(params: RefGnomadSvParams) -> None:

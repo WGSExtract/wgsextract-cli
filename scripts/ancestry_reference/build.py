@@ -26,6 +26,12 @@ Steps:
   Prints its SHA-256 for src/wgsextract_cli/core/ancestry_reference.py.
   Supply the local FASTA paths in the configuration file's
   ``[ancestry_reference.fasta]`` table (keys ``GRCh38``, ``GRCh37``, ``CHM13``).
+- ``regions --base FILE``: the regional view's file (regions.py): each named
+  region's allele frequencies over its training samples, aligned with the
+  base reference FILE (the package step's .npz) and pinned to its SHA-256.
+  Prints its SHA-256 for src/wgsextract_cli/core/ancestry_reference.py.
+- ``validate-regions``: leave-one-out and held-out fits against the regions,
+  written to ``regions-validation.json``.
 
 The data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
 released by gnomAD without access restrictions under CC0 1.0.
@@ -284,13 +290,20 @@ def reference_fastas(config: Path) -> dict[str, str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "step", choices=("fetch", "export", "prepare", "train", "package")
-    )
+        "step",
+        choices=(
+            "fetch", "export", "prepare", "train", "package", "regions",
+            "validate-regions",
+        ),
+    )  # fmt: skip
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--k", type=int, nargs="+", default=[7, 12])
     parser.add_argument("--sets", nargs="+", default=["train", "all"])
     parser.add_argument("--config", type=Path, help="Local FASTA config for package")
+    parser.add_argument(
+        "--base", type=Path, help="The package step's .npz, for the regions step"
+    )
     args = parser.parse_args()
     if args.step == "fetch":
         fetch(args.work)
@@ -300,6 +313,16 @@ def main() -> None:
         prepare(args.work)
     elif args.step == "train":
         train(args.work, args.k, args.threads, args.sets)
+    elif args.step == "regions":
+        if args.base is None or not args.base.is_file():
+            parser.error("regions requires --base with the package step's .npz")
+        from scripts.ancestry_reference.regions import build_regions
+
+        build_regions(args.work, args.base)
+    elif args.step == "validate-regions":
+        from scripts.ancestry_reference.regions import validate_regions
+
+        validate_regions(args.work, args.threads)
     else:
         if args.config is None:
             parser.error(

@@ -1,7 +1,7 @@
 # Ancestral Roots, an admixture calculator (`ancestry admixture`)
 
 `wgsextract ancestry admixture` estimates what share of a genome is best matched by
-each of a set of reference components, the way ADMIXTURE does. There are two
+each of a set of reference components, the way ADMIXTURE does. There are three
 views:
 
 - **Continental (K=7):** Sub-Saharan African, European, Middle Eastern,
@@ -9,6 +9,18 @@ views:
 - **Sub-continental (K=12):** the continental components split into, for
   example, West African (Senegambia) and West-Central and East African, or
   Northern European and Middle Eastern and Mediterranean.
+- **Regions (37):** named groups of the reference populations, such as
+  Nigerian, British and Irish, Finnish, Sardinian, Levantine, South Indian,
+  Kalash, Japanese, Southern Han Chinese or Indigenous Amazonian. This view
+  comes from a second, optional reference file (see [Reference](#reference)).
+
+K=7 and K=12 are unsupervised: ADMIXTURE finds the components, and they are
+named afterwards from the populations that carry them most. The regions are
+supervised: each is defined in advance as a group of reference populations,
+and its allele frequencies are its samples'. Neighbouring regions, such as
+British and Irish and Western European, or Northern and Southern Han Chinese,
+share most of their ancestry. A share often spreads over them, and their
+intervals are wide, so read a group of neighbouring regions together.
 
 In the desktop app this is **Ancestral Roots**, a task page of its
 own and the first button of **BAM / CRAM: Analyze & Report: Haplogroup
@@ -61,6 +73,32 @@ CHM13 = "/path/to/CHM13.fa"
 Index each FASTA with `samtools faidx` first. Relative paths are resolved from
 the configuration file's directory.
 
+### The regional view
+
+The regions come from a second file, `wgsextract-ancestry-regions-hgdp1kg-v1.npz`
+(about 10 MB), in release `ancestry-regions-1`. It holds each region's allele
+frequencies at the same sites as the first file and pins that file's SHA-256.
+`ref ancestry --install` installs both, and `--download` fetches both.
+Without it the run gives K=7 and K=12 only, and the log says how to add it.
+If it can't be downloaded, the run goes on without it. If it is installed but
+fails its own pin, the run stops, as for the first file.
+
+Each region is a group of the training populations (sample counts in
+parentheses on the result card). A region's frequency at a site is
+(alt alleles + 0.5) / (called alleles + 1) over its samples, so an allele
+absent from a small region isn't impossible there. Admixed populations aren't
+sources: the African Caribbean (ACB), African American (ASW), Colombian (CLM
+and HGDP's), Mexican (MXL), Peruvian (PEL) and Puerto Rican (PUR) samples, and
+HGDP's Hazara and Uygur. The regions describe them as mixtures. The populations
+of each region are in `scripts/ancestry_reference/regions.py`, and
+`build.py regions --base <the first file>` rebuilds the file from the same
+training samples.
+
+The reference has no samples from many places, for example Scandinavia,
+Germany, Poland, the Balkans, Turkey, Iran, the Caucasus south of the Adygei,
+the Arabian Peninsula, the Horn of Africa, the Andes and much of Southeast
+Asia. People from there get shares of the nearest regions that are present.
+
 Without a verified local reference, the default command errors without a
 connection attempt and asks for `--download`. See [privacy](privacy.md) for
 hosts, request data and the `allow_reference_downloads` config setting.
@@ -105,8 +143,8 @@ These rules also apply to the ancestry PCs used by `health pgs`.
 
 | File | Contents |
 | :--- | :--- |
-| `<stem>.ancestry.tsv` | For K=7 and K=12, one row per component: name, region, mixture share, 95% interval and the reference populations that carry it most |
-| `<stem>.ancestry.manifest.json` | The [result manifest](result-manifest.md). Metrics: `ancestry_k7_<component>` and `ancestry_k12_<component>`, each with `_lower`/`_upper`; `ancestry_sites`, `ancestry_sites_available`, `ancestry_depth`, `ancestry_build`, `ancestry_confidence`; for a VCF or microarray file, also the sample's projection onto the reference PCA, `ancestry_pc1`…`ancestry_pc10`, and the share of the sites it used, `ancestry_pca_sites_fraction` (a site without data counts at the reference mean, pulling the PCs toward the centre) |
+| `<stem>.ancestry.tsv` | For K=7, K=12 and the regions (`k` is `regions`), one row per component: name, region, mixture share, 95% interval and the reference populations that carry it most (for a region, its source populations) |
+| `<stem>.ancestry.manifest.json` | The [result manifest](result-manifest.md). Metrics: `ancestry_k7_<component>`, `ancestry_k12_<component>` and, with the regional view, `ancestry_regions_<region>`, each with `_lower`/`_upper`; `ancestry_regions_version` (empty without the regional view); `ancestry_sites`, `ancestry_sites_available`, `ancestry_depth`, `ancestry_build`, `ancestry_confidence`; for a VCF or microarray file, also the sample's projection onto the reference PCA, `ancestry_pc1`…`ancestry_pc10`, and the share of the sites it used, `ancestry_pca_sites_fraction` (a site without data counts at the reference mean, pulling the PCs toward the centre) |
 
 The 95% intervals come from a block bootstrap over the sites
 (`--bootstrap N` replicates, default 100; 0 skips them). Blocks of 500
@@ -145,6 +183,36 @@ never used in training) in #620:
 - **Runtime:** a 30x CRAM takes about 20 minutes with 2 threads (reading the
   sites), and under 350 MB of RAM. A VCF takes about 2 minutes, and a
   microarray file seconds.
+
+### Regions
+
+Measured with `build.py validate-regions`. Up to 12 training samples of each
+source population were each fitted against regions whose frequencies leave
+that sample out (758 fits), and the 249 held-out 1000 Genomes samples against
+the full regions:
+
+- **Continent:** on average 95% of a sample's ancestry falls in regions of
+  its own continent (its gnomAD genetic region).
+- **Own region:** the sample's own region is its largest share for 82% of
+  samples, with on average 54% of its ancestry. Groups with a long separate
+  history are told apart best: Pima 99%, Surui 95%, Papuan 94%, Mbuti 92%,
+  Esan 89%, Karitiana 86%, Japanese 85%, Yoruba 82%, Kalash 75%, Finnish 73%.
+- **Neighbours share their ancestry:** British (GBR) samples get about 35%
+  British and Irish and 41% Western European; Han Chinese split between
+  Northern and Southern Han; Bengali, Punjabi and Sindhi samples spread along
+  the South Asian regions; Russians spread over Finnish, Western and Eastern
+  European. The Tujia, Miao, Tu, Naxi and Yi get more Han Chinese than
+  Southwest Chinese highland or Mongolic and Tungusic. The Adygei and the
+  Pashtuns get their own region for under a fifth of samples.
+- **Admixed samples:** Peruvians (PEL) get about 51% Indigenous North and
+  Central American and 18% Indigenous Amazonian, because there is no Andean
+  region. Mexican Americans (MXL) get 46% Indigenous North and Central
+  American, and African Caribbean (ACB) and African American (ASW) samples
+  are mostly Nigerian.
+- **A group missing from the reference:** HG002, an Ashkenazi Jewish
+  genome (Genome in a Bottle 30x BAM), gets Italian 28%, Levantine 21%,
+  Western European 14%, Iberian 13%, Arabian 7% and Sardinian 6%.
+- **Runtime:** the regional fit adds under a minute.
 
 ## Warnings and errors
 

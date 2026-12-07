@@ -116,3 +116,105 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
         "GRCh37": 12,
         "CHM13": 12,
     }
+
+
+def _write_bed(
+    prefix: Path, dosages: list[list[int]], sites: list[tuple[int, int]]
+) -> None:
+    """A SNP-major PLINK set of (samples x sites) alt dosages (-1 missing);
+    A1 is the alt allele, as Hail writes it."""
+    code = {2: 0b00, -1: 0b01, 1: 0b10, 0: 0b11}
+    n = len(dosages)
+    body = bytearray()
+    for j in range(len(sites)):
+        packed = [0] * ((n + 3) // 4)
+        for i in range(n):
+            packed[i // 4] |= code[dosages[i][j]] << (2 * (i % 4))
+        body += bytes(packed)
+    prefix.with_suffix(".bed").write_bytes(b"\x6c\x1b\x01" + bytes(body))
+    prefix.with_suffix(".fam").write_text(
+        "".join(f"0 s{i} 0 0 0 0\n" for i in range(n)), encoding="utf-8"
+    )
+    prefix.with_suffix(".bim").write_text(
+        "".join(f"{c} snp{j} 0 {p} A G\n" for j, (c, p) in enumerate(sites)),
+        encoding="utf-8",
+    )
+
+
+def test_regions_step_builds_supervised_frequencies_pinned_to_the_base(
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    sys.path.insert(0, str(BUILD.parents[2]))
+    from scripts.ancestry_reference.regions import ADMIXED, NAME, REGIONS
+
+    work = tmp_path / "work"
+    (work / "data").mkdir(parents=True)
+    (work / "sets").mkdir()
+    populations = [p for _, _, pops in REGIONS for p in pops] + list(ADMIXED)
+    # Two samples per population; at site 0 the first region's samples carry
+    # 2, 1 alt alleles and everyone else none; site 1 is missing for sample 0.
+    first = set(REGIONS[0][2])
+    samples = [p for p in populations for _ in range(2)]
+    dosages = []
+    for i, p in enumerate(samples):
+        site0 = (2 if i % 2 == 0 else 1) if p in first else 0
+        dosages.append([site0, -1 if i == 0 else 1, 0])
+    sites = [(1, 100), (1, 200), (2, 50)]
+    _write_bed(work / "sets" / "train", dosages, sites)
+    (work / "data/gnomad_meta_v1.tsv").write_text(
+        "s\thgdp_tgp_meta.Population\n"
+        + "".join(f"s{i}\t{p}\n" for i, p in enumerate(samples)),
+        encoding="utf-8",
+    )
+    base = tmp_path / "base.npz"
+    np.savez(
+        base,
+        chrom_GRCh38=np.array([c for c, _ in sites], dtype=np.uint8),
+        pos_GRCh38=np.array([p for _, p in sites], dtype=np.int32),
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(BUILD), "regions", "--work", str(work), "--base", str(base)],
+        text=True, encoding="utf-8", capture_output=True, timeout=60,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    with np.load(work / NAME, allow_pickle=False) as data:
+        p = data["P"].astype(float) / 65535
+        info = json.loads(str(data["info"]))
+    assert p.shape == (3, len(REGIONS))
+    import hashlib
+
+    assert info["base_sha256"] == hashlib.sha256(base.read_bytes()).hexdigest()
+    assert [r["name"] for r in info["regions"]] == [name for name, _, _ in REGIONS]
+    # Admixed populations are not sources.
+    assert info["training_samples"] == 2 * (len(populations) - len(ADMIXED))
+    n_first = 2 * len(first)
+    # Half a pseudo-allele each way: (alt + 0.5) / (called + 1).
+    assert p[0, 0] == pytest.approx((1.5 * n_first + 0.5) / (2 * n_first + 1), abs=1e-4)
+    assert p[0, 1] == pytest.approx(0.5 / (2 * 2 * len(REGIONS[1][2]) + 1), abs=1e-4)
+    assert p[1, 0] == pytest.approx(
+        (n_first - 1 + 0.5) / (2 * (n_first - 1) + 1), abs=1e-4
+    )
+
+
+def test_regions_step_refuses_a_base_with_other_sites(tmp_path: Path) -> None:
+    import numpy as np
+
+    work = tmp_path / "work"
+    (work / "data").mkdir(parents=True)
+    (work / "sets").mkdir()
+    _write_bed(work / "sets" / "train", [[0, 1]], [(1, 100), (1, 200)])
+    (work / "data/gnomad_meta_v1.tsv").write_text(
+        "s\thgdp_tgp_meta.Population\ns0\tGBR\n", encoding="utf-8"
+    )
+    base = tmp_path / "base.npz"
+    np.savez(base, chrom_GRCh38=np.array([1, 1], dtype=np.uint8),
+             pos_GRCh38=np.array([100, 201], dtype=np.int32))  # fmt: skip
+    result = subprocess.run(
+        [sys.executable, str(BUILD), "regions", "--work", str(work), "--base", str(base)],
+        text=True, encoding="utf-8", capture_output=True, timeout=60,
+    )  # fmt: skip
+    assert result.returncode != 0
+    assert "doesn't hold base.npz's sites" in result.stderr

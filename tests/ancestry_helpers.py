@@ -193,3 +193,30 @@ def raw_23andme(sample: dict, path: Path) -> Path:
         lines.append(f"rs{i}\t{c}\t{pos}\t{(ref + ref, ref + alt, alt + alt)[g]}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def regions_file(fixture: dict, dest: Path, extra: int = 3, seed: int = 5) -> str:
+    """A regional view for ``fixture``'s reference at ``dest``: its first seven
+    regions are the K=7 components (so the person's regional shares are the
+    K=7 truth), then ``extra`` random ones. Returns its SHA-256."""
+    with np.load(fixture["reflib"] / "ancestry" / NAME) as data:
+        p7 = data["P7"]
+    rng = np.random.default_rng(seed)
+    others = np.round(rng.beta(0.5, 0.5, size=(len(p7), extra)) * 65535)
+    names = [f"Region {j + 1}" for j in range(7 + extra)]
+    info = {
+        "version": 1,
+        "base_sha256": fixture["sha256"],
+        "regions": [
+            {"name": name, "region": "AFR", "populations": {f"Pop{j}": 10}}
+            for j, name in enumerate(names)
+        ],
+    }
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as f:
+        np.savez_compressed(
+            f,
+            P=np.concatenate([p7, others.astype(np.uint16)], axis=1),
+            info=np.array(json.dumps(info)),
+        )
+    return hashlib.sha256(dest.read_bytes()).hexdigest()

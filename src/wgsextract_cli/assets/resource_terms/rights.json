@@ -509,7 +509,7 @@
     },
     {
       "catalog": "release",
-      "entries": ["ancestry-ref-1"],
+      "entries": ["ancestry-ref-1", "ancestry-regions-1"],
       "source_url": "https://storage.googleapis.com/gcp-public-data--gnomad/release/3.1/secondary_analyses/hgdp_1kg/",
       "license": "CC0-1.0 (gnomAD primary data); terms for all derived components unspecified",
       "license_url": "https://gnomad.broadinstitute.org/terms",

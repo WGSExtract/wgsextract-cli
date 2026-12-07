@@ -14,6 +14,13 @@ checked against a pinned SHA-256 before every load. It holds:
   the reference populations that carry it most;
 - a PCA of the 3,129 training samples: allele frequencies, SNP loadings, and
   the samples' scores with their population and region.
+
+A second, optional file, ``wgsextract-ancestry-regions-hgdp1kg-v1.npz``, holds
+the regional view: the allele frequencies of 37 named regions, each a group of
+reference populations (supervised, unlike K=7 and K=12), aligned row for row
+with the first file's sites and pinned to its SHA-256. ``ref ancestry
+--install`` installs both; ``ancestry admixture`` adds the regional view when
+it is installed (or downloads it with ``--download``).
 """
 
 from __future__ import annotations
@@ -21,6 +28,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -41,6 +49,12 @@ URL = (
 )
 SHA256 = "c7fab2fac52e75900de0e5c239c1a480b239bf3a49ee3ecafe032aae437a5688"
 KS = (7, 12)
+REGIONS_NAME = "wgsextract-ancestry-regions-hgdp1kg-v1.npz"
+REGIONS_URL = (
+    "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
+    f"ancestry-regions-1/{REGIONS_NAME}"
+)
+REGIONS_SHA256 = "221ea8b78c8edfdbf93284cb393ec8721cd234f3e65c4808602fb148e1bad443"
 # The reference's coordinate sets, by the CLI's canonical build names.
 BUILDS = {"hg38": "GRCh38", "hg19": "GRCh37", "t2t": "CHM13"}
 SOURCE = (
@@ -122,6 +136,41 @@ class AncestryReference:
         }
 
 
+class RegionalReference:
+    """The regional view: one supervised component per named region."""
+
+    def __init__(self, path: Path) -> None:
+        import numpy as np
+
+        with np.load(path, allow_pickle=False) as data:
+            self._p = data["P"]
+            self.info: dict[str, Any] = json.loads(str(data["info"]))
+        self.path = path
+
+    @property
+    def version(self) -> int:
+        return int(self.info["version"])
+
+    def frequencies(self) -> np.ndarray:
+        """(sites, regions) alt-allele frequency, rows as the base reference's."""
+        import numpy as np
+
+        p: np.ndarray = self._p.astype(np.float64) / 65535.0
+        return p
+
+    def components(self) -> list[Component]:
+        """Each region, with its source populations (and their training
+        sample counts) as ``top_populations``."""
+        return [
+            Component(
+                r["name"],
+                r["region"],
+                {p: float(n) for p, n in r["populations"].items()},
+            )
+            for r in self.info["regions"]
+        ]
+
+
 def library_for(ref: str | None) -> str:
     """The library whose reference ``ancestry admixture --ref ref`` uses: an external
     FASTA chooses only the sequence; the reference is in the configured
@@ -151,6 +200,14 @@ def installed(reflib: str | None = None) -> bool:
     return path(reflib).is_file()
 
 
+def regions_path(reflib: str | None = None) -> Path:
+    return folder(reflib) / REGIONS_NAME
+
+
+def regions_installed(reflib: str | None = None) -> bool:
+    return regions_path(reflib).is_file()
+
+
 def install(
     reflib: str | None = None,
     progress: ProgressCallback | None = None,
@@ -170,6 +227,30 @@ def install(
         resolve_release_digest=False,
     ):
         raise WGSExtractError(f"Could not download the ancestry reference {NAME}.")
+    return dest
+
+
+def install_regions(
+    reflib: str | None = None,
+    progress: ProgressCallback | None = None,
+    cancel: CancelEvent | None = None,
+) -> Path:
+    """Download the regional view if it isn't there; returns its path."""
+    dest = regions_path(reflib)
+    if dest.is_file() and _sha256(dest) == REGIONS_SHA256:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not download_file(
+        REGIONS_URL,
+        str(dest),
+        progress,
+        cancel,
+        expected_sha256=REGIONS_SHA256,
+        resolve_release_digest=False,
+    ):
+        raise WGSExtractError(
+            f"Could not download the regional ancestry reference {REGIONS_NAME}."
+        )
     return dest
 
 
@@ -205,3 +286,51 @@ def load(
             "delete it ('wgsextract ref ancestry --delete') and run again."
         )
     return _load(str(file), file.stat().st_mtime)
+
+
+@functools.lru_cache(maxsize=2)
+def _load_regions(file: str, mtime: float) -> RegionalReference:
+    return RegionalReference(Path(file))
+
+
+def load_regions(
+    reflib: str | None = None,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelEvent | None = None,
+) -> RegionalReference | None:
+    """The verified regional view, downloaded first when missing if this run
+    may download; None when it is missing and can't be downloaded (the view
+    is optional, so a failed download doesn't fail the run). An installed
+    file that fails its pin is an error, as for the base reference."""
+    from wgsextract_cli.core.network_policy import (
+        DownloadRequired,
+        NetworkRestricted,
+        require_download,
+    )
+
+    file = regions_path(reflib)
+    if not file.is_file():
+        try:
+            require_download(
+                "HGDP+1KG regional ancestry reference",
+                "wgsextract ref ancestry --install",
+            )
+            install_regions(reflib, progress, cancel)
+        except (DownloadRequired, NetworkRestricted):
+            return None
+        except WGSExtractError as error:
+            logging.warning(f"{error} Continuing without the regional view.")
+            return None
+    if _sha256(file) != REGIONS_SHA256:
+        raise WGSExtractError(
+            f"The regional ancestry reference {file} doesn't match its pinned "
+            "SHA-256; delete it ('wgsextract ref ancestry --delete') and run again."
+        )
+    regions = _load_regions(str(file), file.stat().st_mtime)
+    if regions.info.get("base_sha256") != SHA256:
+        raise WGSExtractError(
+            f"The regional ancestry reference {file} was built for another "
+            f"version of {NAME}."
+        )
+    return regions

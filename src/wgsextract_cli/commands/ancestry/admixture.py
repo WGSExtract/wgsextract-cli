@@ -107,6 +107,10 @@ GUIDE = "docs/ancestry.md"
 MIN_SITES = 2_000
 WARN_SITES = 10_000
 _PASSING = (".", "PASS")
+# The `k` column value, metric prefix and card section of the regional view.
+REGIONS_VIEW = "regions"
+# (K or REGIONS_VIEW, projection, its components)
+View = tuple[str, ancestry.Projection, list[ancestry_reference.Component]]
 _SLUG = re.compile(r"[^a-z0-9]+")
 _AUTOSOMES = frozenset(str(c) for c in range(1, 23))
 
@@ -629,6 +633,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         expand_path(params.ref) if params.ref else None
     )
     reference = ancestry_reference.load(reflib, cancel=cancel_event())
+    regions = ancestry_reference.load_regions(reflib, cancel=cancel_event())
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
@@ -644,6 +649,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             genotypes, source, fasta = _microarray_genotypes(params, reference)
     result.add_input(source, "input")
     result.add_input(reference.path, "ancestry_reference")
+    if regions is not None:
+        result.add_input(regions.path, "ancestry_regions_reference")
     if fasta:
         result.set_reference(fasta)
     n = len(genotypes.rows)
@@ -663,6 +670,26 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             genotypes.likelihoods,
             bootstrap=params.bootstrap,
         )
+    views: list[View] = [
+        (str(k), projection, reference.components(k))
+        for k, projection in projections.items()
+    ]
+    if regions is not None:
+        logging.info(f"Estimating regional proportions from {n:,} sites...")
+        views.append((
+            REGIONS_VIEW,
+            ancestry.project(
+                regions.frequencies()[genotypes.rows],
+                genotypes.likelihoods,
+                bootstrap=params.bootstrap,
+            ),
+            regions.components(),
+        ))  # fmt: skip
+    else:
+        logging.info(
+            "The regional view isn't installed; run 'wgsextract ref ancestry "
+            "--install' (or add --download) to add it."
+        )
     with (
         atomic_output(table) as staged,
         open(staged, "w", encoding="utf-8", newline="\n") as f,
@@ -670,13 +697,12 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         f.write(
             "k\tcomponent\tregion\tproportion\tlower_95\tupper_95\treference_populations\n"
         )
-        for k, projection in projections.items():
-            components = reference.components(k)
+        for view, projection, components in views:
             for j in np.argsort(-projection.proportions):
                 c = components[j]
                 pops = ", ".join(c.top_populations)
                 f.write(
-                    f"{k}\t{c.name}\t{c.region}\t{projection.proportions[j]:.4f}\t"
+                    f"{view}\t{c.name}\t{c.region}\t{projection.proportions[j]:.4f}\t"
                     f"{projection.lower[j]:.4f}\t{projection.upper[j]:.4f}\t{pops}\n"
                 )
     result.set_manifest_stem(outdir / stem)
@@ -692,13 +718,15 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         else None,
         "ancestry_build": genotypes.build,
         "ancestry_reference_version": reference.version,
+        "ancestry_regions_version": regions.version if regions is not None else None,
         "ancestry_confidence": confidence,
     }
     populations = {}
-    for k, projection in projections.items():
-        for c, value, lo, hi in zip(reference.components(k), projection.proportions,
+    for view, projection, components in views:
+        prefix = "ancestry_regions" if view == REGIONS_VIEW else f"ancestry_k{view}"
+        for c, value, lo, hi in zip(components, projection.proportions,
                                     projection.lower, projection.upper, strict=True):  # fmt: skip
-            component_key = f"ancestry_k{k}_{_slug(c.name)}"
+            component_key = f"{prefix}_{_slug(c.name)}"
             metrics[component_key] = round(float(value), 4)
             populations[component_key] = list(c.top_populations)
             if params.bootstrap:
@@ -716,13 +744,12 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             metrics[f"ancestry_pc{i}"] = round(float(value), 4)
     result.add_metrics(**metrics)
     result.set_details({"reference_populations": populations})
-    _report(projections, reference, genotypes, n)
+    _report(views, genotypes, n)
     set_card_title(result, "Ancestral Roots")
     set_card_html(
         result,
         render_card_html(
-            projections,
-            {k: reference.components(k) for k in projections},
+            views,
             sites=n,
             sites_available=genotypes.sites_available,
             build=genotypes.build,
@@ -753,12 +780,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         )
 
 
-def _report(
-    projections: dict[int, ancestry.Projection],
-    reference: ancestry_reference.AncestryReference,
-    genotypes: Genotypes,
-    n: int,
-) -> None:
+def _report(views: list[View], genotypes: Genotypes, n: int) -> None:
     depth = (
         f", mean depth {genotypes.depth:.1f}x" if genotypes.depth is not None else ""
     )
@@ -767,9 +789,8 @@ def _report(
         f"({genotypes.build}{depth}). These are shares of reference populations "
         "(HGDP and 1000 Genomes), not an ethnicity."
     )
-    for k, projection in projections.items():
-        human_output(f"\nK={k}:")
-        components = reference.components(k)
+    for view, projection, components in views:
+        human_output("\nRegions:" if view == REGIONS_VIEW else f"\nK={view}:")
         for j in np.argsort(-projection.proportions):
             if projection.upper[j] < 0.005:
                 continue
