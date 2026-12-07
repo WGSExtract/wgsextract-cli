@@ -36,8 +36,8 @@ from .library_metadata import (
     removable_outputs_version,
     sync_deleted_output_catalogs,
 )
-from .library_mygenomes import (
-    add_catalog_person_folders,
+from .library_mygenomes import add_catalog_person_folders
+from .library_mygenomes_writes import (
     apply_mygenomes_edit,
     apply_mygenomes_registration,
     catalog_error,

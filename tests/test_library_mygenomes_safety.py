@@ -15,7 +15,7 @@ from tests.test_server_library import _choice, _inventory
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import load_entry
-from wgsextract_cli.server import library_mygenomes
+from wgsextract_cli.server import library_mygenomes_writes
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard
@@ -94,7 +94,7 @@ def test_origin_write_refuses_online_only_shared_catalog(
         before = config.read_bytes()
         config_inode = config.stat().st_ino
         monkeypatch.setattr(
-            library_mygenomes,
+            library_mygenomes_writes,
             "is_cloud_offline",
             lambda info: info.st_ino == config_inode,
         )

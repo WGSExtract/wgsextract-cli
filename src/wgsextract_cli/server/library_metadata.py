@@ -46,7 +46,7 @@ from .library_catalog_sync import (
     sync_mygenomes_restore_files,
 )
 from .library_lineage import LibraryIdentity, LibraryResult
-from .library_mygenomes import sync_catalog_visibility
+from .library_mygenomes_writes import sync_catalog_visibility
 from .library_outputs import (
     SidecarStamp,
     VerifiedFile,

@@ -23,10 +23,8 @@ from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
-from .library_mygenomes import (
-    _GENOME_ROLES,
-    canonical_dir,
-    canonical_file,
+from .library_mygenomes import _GENOME_ROLES, canonical_dir, canonical_file
+from .library_mygenomes_writes import (
     catalog_error,
     check_entry_writable,
     move_mygenomes_file_person,

@@ -1,9 +1,10 @@
-"""Shared My Genomes catalog bridge for the local HTTP server library.
+"""Shared My Genomes catalog reads for the local HTTP server library.
 
 Classic My Genomes (`wgsextract mygenomes`) and New UI Library (`/v1/library`)
 share `<mygenomes_library>/<Entry>/genome-config.toml` as their single source
 of truth so entries, renames, file assignments, removals, and visibility edits
-carry over immediately when switching between views.
+carry over immediately when switching between views. Writes to those
+catalogs live in ``library_mygenomes_writes``.
 """
 
 from __future__ import annotations
@@ -12,33 +13,20 @@ import os
 import stat
 import sys
 import threading
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.folder_scope import is_network_path
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
-    create_entry,
-    path_key,
 )
 from wgsextract_cli.core.mygenomes.files import microarray_vendor
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
-from wgsextract_cli.core.mygenomes.library import entry_files
-from wgsextract_cli.core.mygenomes.plan import (
-    add_files,
-    catalog_file,
-    choose_primary,
-    remove_files,
-    set_entry_metadata,
-)
 from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
-from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import (
     _add_facts,
@@ -50,13 +38,12 @@ from .library import (
     file_stamp,
 )
 from .library_browse import _apple_path, canonical_library_scope
-from .operations import PathGuard, RequestError
+from .operations import PathGuard
 from .transport import LibraryFile
 
 if TYPE_CHECKING:
     from .library import LibraryScan
-    from .library_registry import PersonEdit, Registry, ResolvedScan
-    from .transport import LibraryPerson
+    from .library_registry import Registry
 
 
 def canonical_dir(path: Path) -> Path:
@@ -103,66 +90,12 @@ def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
     return resolved, check
 
 
-def check_entry_writable(entry: Entry) -> None:
-    """Refuse linked, non-regular or online-only catalogs before writing."""
-    for path in (entry.folder, entry.config_path):
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError as error:
-            raise RequestError(
-                409,
-                "conflict",
-                f"Could not read {GENOME_CONFIG_NAME} in {entry.folder}: {error}",
-            ) from error
-        if _linked(info) or (
-            path == entry.config_path and not stat.S_ISREG(info.st_mode)
-        ):
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                "Refusing to write a My Genomes catalog through a symbolic link "
-                "or non-regular file.",
-            )
-        if path == entry.config_path and is_cloud_offline(info):
-            raise RequestError(
-                409,
-                "online_only",
-                f"{GENOME_CONFIG_NAME} in {entry.folder} is online-only; make it "
-                "available offline before updating it.",
-            )
-    if entry.config_online_only:
-        raise RequestError(
-            409,
-            "online_only",
-            f"{GENOME_CONFIG_NAME} in {entry.folder} is online-only; make it "
-            "available offline before updating it.",
-        )
-
-
-def save_entry(entry: Entry) -> None:
-    """Save ``entry`` after ``check_entry_writable``."""
-    check_entry_writable(entry)
-    try:
-        entry.save()
-    except UsageError as error:
-        raise RequestError(409, "online_only", str(error)) from error
-    except OSError as error:
-        raise RequestError(
-            500,
-            "catalog_save_failed",
-            f"Could not save {GENOME_CONFIG_NAME} in {entry.folder}: {error}",
-        ) from error
-
-
-def catalog_error(error: WGSExtractError) -> RequestError:
-    """A fail-closed conflict when a My Genomes catalog can't be read or updated."""
-    return RequestError(409, "conflict", f"My Genomes couldn't be updated: {error}")
-
-
 _GENOME_ROLES = frozenset({"fastq", "alignment", "vcf", "microarray"})
+
+
 _ALLOWED_CACHE_LOCK = threading.Lock()
+
+
 _ALLOWED_CACHE: dict[Path, tuple[tuple[tuple[str, int, int], ...], frozenset[str]]] = {}
 
 
@@ -383,157 +316,6 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
     return frozen
 
 
-def _find_entry_by_person_id(
-    mygenomes_root: Path, person_id: str, *, include_removed: bool = True
-) -> tuple[Entry, Path] | None:
-    canon_root = canonical_dir(mygenomes_root)
-    if not canon_root.is_dir():
-        return None
-    for entry in mygenomes_entries(canon_root, include_removed=include_removed):
-        folder = canonical_dir(entry.folder)
-        if _id(folder) == person_id:
-            return entry, folder
-    return None
-
-
-def _catalogued_origin(entries: Iterable[Entry], path: Path) -> str | None:
-    """The origin any catalog records for ``path``, failing closed to ``lab``."""
-    found: str | None = None
-    for other in entries:
-        if (item := other.find(path)) is not None:
-            if item.origin == "lab":
-                return "lab"
-            found = item.origin
-    return found
-
-
-def _remove_file_from_other_entries(
-    known: Iterable[Entry], path: Path, *, keep_folder: Path
-) -> None:
-    keep_key = path_key(keep_folder)
-    changed: list[Entry] = []
-    for other in known:
-        if path_key(other.folder) == keep_key:
-            continue
-        if other.find(path) is not None or path.absolute().is_relative_to(other.folder):
-            check_entry_writable(other)
-            if remove_files(other, [path]):
-                changed.append(other)
-    for other in changed:
-        save_entry(other)
-
-
-def register_in_mygenomes(
-    mygenomes_root: Path,
-    selection_path: Path,
-    *,
-    person_id: str | None,
-    name: str,
-    existing_files: Iterable[Path] = (),
-    existing_note: str = "",
-    existing_relationship: str = "",
-) -> tuple[str, Entry]:
-    """Persist a New UI file assignment directly into ``mygenomes_root``."""
-    canon_root = canonical_dir(mygenomes_root)
-    canon_root.mkdir(parents=True, exist_ok=True)
-    known = mygenomes_entries(canon_root, include_removed=True)
-    prior_origin = _catalogued_origin(known, selection_path)
-    target: Entry | None = None
-    target_folder: Path | None = None
-    if person_id is not None:
-        found = _find_entry_by_person_id(canon_root, person_id, include_removed=True)
-        if found is not None:
-            target, target_folder = found
-            check_entry_writable(target)
-            target.removed = False
-    if target is None:
-        target = create_entry(name, "genome", canon_root)
-        target_folder = canonical_dir(target.folder)
-        if existing_note:
-            target.note = existing_note
-        if existing_relationship:
-            target.relationship = existing_relationship
-        promoted: list[CatalogFile] = []
-        for path in existing_files:
-            if path_key(path) == path_key(selection_path):
-                continue
-            try:
-                promoted.append(catalog_file(path, canon_root, user=False))
-            except Exception:
-                continue
-        if promoted:
-            add_files(target, promoted)
-    assert target_folder is not None
-    _remove_file_from_other_entries(known, selection_path, keep_folder=target_folder)
-    cf = catalog_file(selection_path, canon_root, user=True)
-    if prior_origin in ("lab", "generated"):
-        # Keep catalog provenance: a lab original stays protected when moved.
-        cf.origin = prior_origin  # type: ignore[assignment]
-    add_files(target, [cf])
-    save_entry(target)
-    return _id(canonical_dir(target.folder)), target
-
-
-def edit_person_in_mygenomes(
-    mygenomes_root: Path, person_id: str, changes: PersonEdit
-) -> bool:
-    """Apply a person edit or removal directly to the matching ``genome-config.toml``."""
-    found = _find_entry_by_person_id(mygenomes_root, person_id, include_removed=True)
-    if found is None:
-        return False
-    target, _ = found
-    if changes.get("removed"):
-        try:
-            children = list(target.folder.iterdir())
-        except OSError:
-            only_config = False
-        else:
-            # A catalog that still records files keeps their provenance.
-            only_config = not target.files and all(
-                child.name == target.config_path.name
-                and not child.is_symlink()
-                and child.is_file()
-                for child in children
-            )
-        if only_config:
-            target.config_path.unlink(missing_ok=True)
-            try:
-                target.folder.rmdir()
-            except OSError:
-                pass
-        else:
-            # Removed entries keep their [[files]] records so lab and generated
-            # provenance still protects those files from output deletion.
-            target.removed = True
-            for key in list(target.primary):
-                target.set_primary(key, None)
-            save_entry(target)
-        return True
-    if "name" in changes:
-        target.name = changes["name"]
-    if "note" in changes:
-        target.note = changes["note"]
-    if "relationship" in changes:
-        target.relationship = changes["relationship"]
-    if "first_tested" in changes:
-        set_entry_metadata(target, first_tested=changes["first_tested"])
-    save_entry(target)
-    return True
-
-
-def create_person_in_mygenomes(mygenomes_root: Path, changes: PersonEdit) -> str:
-    """Create an empty shared My Genomes entry for a New UI person."""
-    canon_root = canonical_dir(mygenomes_root)
-    canon_root.mkdir(parents=True, exist_ok=True)
-    target = create_entry(changes["name"], "genome", canon_root)
-    target.note = changes.get("note", "")
-    target.relationship = changes.get("relationship", "")
-    if first_tested := changes.get("first_tested"):
-        set_entry_metadata(target, first_tested=first_tested)
-    save_entry(target)
-    return _id(canonical_dir(target.folder))
-
-
 def add_catalog_person_folders(
     mygenomes_root: Path, scanned: LibraryScan, guard: PathGuard
 ) -> None:
@@ -541,169 +323,6 @@ def add_catalog_person_folders(
     catalog = load_mygenomes_catalog(mygenomes_root, guard)
     for person_id in catalog.active_people:
         scanned.person_folders.setdefault(person_id, catalog.person_folders[person_id])
-
-
-def set_visibility_in_mygenomes(
-    mygenomes_root: Path, paths: Iterable[Path], *, listed: bool
-) -> set[str]:
-    """Sync file unlists/restores with every My Genomes entry owning ``paths``.
-
-    Every affected catalog is checked before any is written, so a linked or
-    online-only catalog leaves all of them unchanged. Returns the path keys
-    a catalog now records.
-    """
-    canon_root = canonical_dir(mygenomes_root)
-    if not canon_root.is_dir():
-        return set()
-    wanted = list(paths)
-    persisted: set[str] = set()
-    changed: list[Entry] = []
-    for target in mygenomes_entries(canon_root, include_removed=True):
-        entry_changed = False
-        for path in wanted:
-            existing = target.find(path)
-            inside = path.absolute().is_relative_to(target.folder)
-            if existing is None and not inside:
-                continue
-            persisted.add(path_key(path))
-            relative = (
-                path.absolute().relative_to(target.folder).as_posix()
-                if inside
-                else None
-            )
-            if listed:
-                if existing is not None and existing.hidden:
-                    existing.hidden = False
-                    entry_changed = True
-                if relative is not None and relative in target.excluded:
-                    target.excluded = [p for p in target.excluded if p != relative]
-                    entry_changed = True
-            else:
-                if existing is not None and not existing.hidden:
-                    existing.hidden = True
-                    entry_changed = True
-                if relative is not None and relative not in target.excluded:
-                    target.excluded.append(relative)
-                    entry_changed = True
-                for key, chosen in list(target.primary.items()):
-                    if path_key(chosen) == path_key(path):
-                        target.set_primary(key, None)
-                        entry_changed = True
-        if entry_changed:
-            choose_primary(target)
-            changed.append(target)
-    for target in changed:
-        check_entry_writable(target)
-    for target in changed:
-        save_entry(target)
-    return persisted
-
-
-def sync_catalog_visibility(
-    mygenomes_root: Path | None,
-    file_ids: Iterable[str],
-    listed: bool,
-    scanned: ResolvedScan,
-) -> set[str]:
-    """Unlist or restore catalogued files in ``genome-config.toml``.
-
-    Returns the file IDs a My Genomes catalog now records, and updates the
-    snapshot's hidden set to match.
-    """
-    catalog = scanned.catalog
-    paths = {fid: scanned.locations[fid] for fid in file_ids}
-    if mygenomes_root is None or catalog is None or not paths:
-        return set()
-    try:
-        persisted = set_visibility_in_mygenomes(
-            mygenomes_root, paths.values(), listed=listed
-        )
-    except WGSExtractError as error:
-        raise catalog_error(error) from error
-    done = {fid for fid, path in paths.items() if path_key(path) in persisted}
-    for fid in done:
-        if listed:
-            catalog.hidden.discard(fid)
-        else:
-            catalog.hidden.add(fid)
-    return done
-
-
-def migrate_registry_to_mygenomes(mygenomes_root: Path, registry: Registry) -> bool:
-    """One-time migration of legacy ``library.json`` assignments/edits into ``mygenomes_root``."""
-    if not registry.assignments and not registry.people:
-        return False
-    canon_root = canonical_dir(mygenomes_root)
-    modified = False
-
-    # First, migrate person edits for entries that already exist in mygenomes_root.
-    if canon_root.is_dir():
-        for person_id in list(registry.people):
-            edit = registry.people[person_id]
-            found = _find_entry_by_person_id(
-                canon_root, person_id, include_removed=True
-            )
-            if found is None:
-                continue
-            target, _ = found
-            if edit.get("removed"):
-                if not target.removed:
-                    edit_person_in_mygenomes(canon_root, person_id, edit)
-            else:
-                if "name" in edit:
-                    target.name = edit["name"]
-                if "note" in edit:
-                    target.note = edit["note"]
-                if "relationship" in edit:
-                    target.relationship = edit["relationship"]
-                save_entry(target)
-            del registry.people[person_id]
-            modified = True
-
-    # Next, migrate explicit file assignments grouped by person.
-    grouped: dict[str, list[tuple[str, dict[str, Any]]]] = {}
-    for file_id, assignment in list(registry.assignments.items()):
-        location = assignment.get("location")
-        if not isinstance(location, str) or not location:
-            continue
-        resolved = canonical_file(Path(location))
-        if resolved is None:
-            continue
-        grouped.setdefault(assignment["person"], []).append(
-            (file_id, {"assignment": assignment, "path": resolved[0]})
-        )
-    for person_id, items in grouped.items():
-        edit = registry.people.get(person_id, {})
-        if edit.get("removed"):
-            for file_id, _ in items:
-                registry.assignments.pop(file_id, None)
-            registry.people.pop(person_id, None)
-            modified = True
-            continue
-        name = edit.get("name") or items[0][1]["assignment"]["name"]
-        note = edit.get("note", "")
-        relationship = edit.get("relationship", "")
-        target_person_id: str | None = person_id
-        migrated_any = False
-        for file_id, item in items:
-            try:
-                target_person_id, _ = register_in_mygenomes(
-                    canon_root,
-                    item["path"],
-                    person_id=target_person_id,
-                    name=name,
-                    existing_note=note,
-                    existing_relationship=relationship,
-                )
-            except Exception:
-                continue
-            registry.assignments.pop(file_id, None)
-            migrated_any = True
-            modified = True
-        if migrated_any and person_id in registry.people:
-            del registry.people[person_id]
-            modified = True
-    return modified
 
 
 def overlay_mygenomes(
@@ -741,205 +360,3 @@ def overlay_mygenomes(
         if file_id in catalog.workspaces:
             scanned.workspaces[file_id] = catalog.workspaces[file_id]
     return catalog
-
-
-def apply_mygenomes_edit(
-    mygenomes_root: Path,
-    person_id: str,
-    changes: PersonEdit,
-    registry: Registry,
-    scanned: ResolvedScan,
-    guard: PathGuard,
-) -> bool:
-    """Write a person edit/removal to ``genome-config.toml`` and update ``scanned``."""
-    if not edit_person_in_mygenomes(mygenomes_root, person_id, changes):
-        return False
-    registry.people.pop(person_id, None)
-    catalog = scanned.catalog
-    if changes.get("removed"):
-        for fid in [
-            fid
-            for fid, item in registry.assignments.items()
-            if item["person"] == person_id
-        ]:
-            del registry.assignments[fid]
-        if catalog is not None:
-            catalog.active_people.discard(person_id)
-            catalog.removed.add(person_id)
-        for fid in [
-            fid
-            for fid, (_, pid) in scanned.files.items()
-            if pid == person_id and not guard.allows_in_roots(scanned.locations[fid])
-        ]:
-            del scanned.files[fid]
-            scanned.stamps.pop(fid, None)
-            scanned.locations.pop(fid, None)
-        return True
-    if "name" in changes:
-        scanned.names[person_id] = changes["name"]
-    if catalog is not None:
-        if "note" in changes:
-            if changes["note"]:
-                catalog.notes[person_id] = changes["note"]
-            else:
-                catalog.notes.pop(person_id, None)
-        if "relationship" in changes:
-            if changes["relationship"]:
-                catalog.relationships[person_id] = changes["relationship"]
-            else:
-                catalog.relationships.pop(person_id, None)
-    return True
-
-
-def apply_mygenomes_registration(
-    mygenomes_root: Path,
-    selection_path: Path,
-    file_id: str,
-    old_person_id: str | None,
-    name: str,
-    existing_person: LibraryPerson | None,
-    registry: Registry,
-    scanned: ResolvedScan,
-) -> tuple[str, str]:
-    """Write a file registration to ``genome-config.toml`` and update ``scanned``."""
-    existing_files = (
-        [
-            scanned.locations[item["id"]]
-            for item in existing_person["files"]
-            if item["id"] in scanned.locations
-        ]
-        if existing_person is not None
-        else []
-    )
-    person_id, target = register_in_mygenomes(
-        mygenomes_root,
-        selection_path,
-        person_id=old_person_id,
-        name=name,
-        existing_files=existing_files,
-        existing_note=existing_person.get("note", "") if existing_person else "",
-        existing_relationship=existing_person.get("relationship", "")
-        if existing_person
-        else "",
-    )
-    scanned.person_folders[person_id] = canonical_dir(target.folder)
-    for alias in scanned.aliases.get(file_id, set()):
-        registry.assignments.pop(alias, None)
-    registry.assignments.pop(file_id, None)
-    if file_id in scanned.files:
-        reg_entry = target.find(selection_path)
-        if reg_entry is not None:
-            scanned.files[file_id][0]["origin"] = reg_entry.origin
-    if old_person_id and old_person_id != person_id:
-        for fid, (fitem, pid) in list(scanned.files.items()):
-            if pid == old_person_id:
-                loc = scanned.locations.get(fid)
-                if loc is not None and (found := target.find(loc)) is not None:
-                    fitem["origin"] = found.origin
-                scanned.files[fid] = (fitem, person_id)
-                registry.assignments.pop(fid, None)
-        registry.people.pop(old_person_id, None)
-    if scanned.catalog is not None:
-        scanned.catalog.active_people.add(person_id)
-        scanned.catalog.removed.discard(person_id)
-        if target.note:
-            scanned.catalog.notes[person_id] = target.note
-        if target.relationship:
-            scanned.catalog.relationships[person_id] = target.relationship
-    return person_id, target.name
-
-
-def _locate_mygenomes_file(
-    mygenomes_root: Path, file_id: str
-) -> tuple[Entry, Path, CatalogFile] | None:
-    """Find the My Genomes entry and CatalogFile for ``file_id``."""
-    canon_root = canonical_dir(mygenomes_root)
-    if not canon_root.is_dir():
-        return None
-    for entry in mygenomes_entries(canon_root, include_removed=False):
-        for view in entry_files(entry, include_hidden=True):
-            resolved = canonical_file(view.file.path)
-            if resolved is None:
-                continue
-            canon_path, _ = resolved
-            if _id(canon_path) != file_id:
-                continue
-            existing = entry.find(view.file.path)
-            if existing is None:
-                existing = catalog_file(
-                    canon_path,
-                    canon_root,
-                    role=view.file.role,
-                    origin=view.file.origin,
-                )
-                entry.files.append(existing)
-            return entry, canon_path, existing
-    return None
-
-
-def set_mygenomes_file_origin(mygenomes_root: Path, file_id: str, origin: str) -> bool:
-    """Persist a file's ``lab`` / ``generated`` origin in ``genome-config.toml``."""
-    if origin not in ("lab", "generated"):
-        return False
-    found = _locate_mygenomes_file(mygenomes_root, file_id)
-    if found is None:
-        return False
-    entry, _canon_path, target = found
-    target.origin = origin  # type: ignore[assignment]
-    choose_primary(entry)
-    save_entry(entry)
-    return True
-
-
-def move_mygenomes_file_person(
-    mygenomes_root: Path,
-    file_id: str,
-    *,
-    target_person_id: str | None = None,
-    new_name: str | None = None,
-) -> tuple[str, str] | None:
-    """Move a catalogued file to another existing or newly created person."""
-    found = _locate_mygenomes_file(mygenomes_root, file_id)
-    if found is None:
-        return None
-    source, canon_path, item = found
-    canon_root = canonical_dir(mygenomes_root)
-    if target_person_id:
-        located = _find_entry_by_person_id(
-            canon_root, target_person_id, include_removed=False
-        )
-        if located is None:
-            return None
-        dest, dest_folder = located
-    else:
-        clean_name = (new_name or "").strip()
-        if not clean_name:
-            return None
-        dest = create_entry(
-            clean_name,
-            "microarray" if item.role == "microarray" else "genome",
-            canon_root,
-        )
-        dest_folder = canonical_dir(dest.folder)
-    dest_person_id = _id(dest_folder)
-    if path_key(source.folder) == path_key(dest.folder):
-        return dest_person_id, dest.name
-    moved = CatalogFile(
-        path=canon_path,
-        role=item.role,
-        origin=item.origin,
-        size=item.size,
-        mtime=item.mtime,
-        added=item.added,
-        user=True,
-        archive=item.archive,
-        hidden=False,
-        stats=dict(item.stats),
-    )
-    check_entry_writable(source)
-    check_entry_writable(dest)
-    add_files(dest, [moved])
-    save_entry(dest)
-    remove_files(source, [item.path])
-    save_entry(source)
-    return dest_person_id, dest.name
