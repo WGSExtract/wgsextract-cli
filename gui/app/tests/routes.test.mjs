@@ -2474,6 +2474,25 @@ test("#2009: only actions detached for the interface switch finish after the log
   assert.equal(jobHistory.filter((job) => job.kind === "success").length, 1);
 });
 
+test("a quiet action runs without a Run history entry", async (t) => {
+  const { baseURL, context, tempRoot } = await withTestServer(t);
+  const action = context.manifest.pages[0].sections[0].actions.find((item) => item.id === "run");
+  action.quiet = true;
+
+  const events = await readNDJSON(await apiFetch(baseURL, "/api/run/stream", {
+    body: { action: { pageID: "main", sectionID: "run", actionID: "run" }, context: runContext },
+  }));
+
+  const start = events.find((event) => event.type === "start");
+  const complete = events.find((event) => event.type === "complete");
+  assert.ok(start && complete);
+  assert.equal(start.historyJobID, undefined);
+  assert.equal(complete.result.exitCode, 0);
+  assert.equal(complete.result.historyCardID, undefined);
+  const { loadBundleState } = await import("../dist/web/src/server/bundle-state.js");
+  assert.deepEqual((await loadBundleState(tempRoot)).jobHistory, []);
+});
+
 test("a declared result document is read from stdout, and only its files can be opened", async (t) => {
   const { baseURL, calls, context, tempRoot } = await withTestServer(t);
   context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"], arguments: ["--json"] };

@@ -512,6 +512,11 @@
           "type": "boolean",
           "default": false
         },
+        "quiet": {
+          "description": "Runs the command as a background edit, such as removing a file from a list: the page refreshes, but no Jobs entry or Run history is kept. A failure still opens an error tab with the command's output. Only for an action with a command.",
+          "type": "boolean",
+          "default": false
+        },
         "openOutput": {
           "description": "Output roles, in order of preference: when the run ends, the first output with one of them opens in the system's default app, such as a tool's own HTML report. See devdocs/result-documents.md.",
           "type": "array",
