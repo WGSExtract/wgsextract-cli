@@ -15,7 +15,7 @@ Oxford Nanopore. This page covers three things:
 
 | Output | Format and conventions |
 | :--- | :--- |
-| `align`, `realign` | Coordinate-sorted, indexed BAM or CRAM (`--format`). There is one read group: `ID` is the reads' file stem, `SM`/`LB` come from `--sample`, and `PL` comes from `--platform`. Duplicates are marked with samblaster on short reads. There is no base quality recalibration. |
+| `reads align`, `reads realign` | Coordinate-sorted, indexed BAM or CRAM (`--format`). There is one read group: `ID` is the reads' file stem, `SM`/`LB` come from `--sample`, and `PL` comes from `--platform`. Duplicates are marked with samblaster on short reads. There is no base quality recalibration. |
 | CRAM | Decodes only with the exact FASTA it was written against, which is the one in your reference library (`ref library --list`). Pass the same file to every downstream tool. A different "GRCh38" (for example GATK's `Homo_sapiens_assembly38.fasta` against our `hs38DH`) has different extra contigs and cannot decode it. When in doubt, convert with `bam to-bam`. Tools we run never fetch a CRAM's reference over the network: while a command runs, htslib's `REF_PATH` keeps only your local entries (http, https and ftp entries are dropped), or is htslib's local `hts-ref` cache folder when you have none, so a missing reference fails instead of being looked up on EBI's server. |
 | `vcf snp`/`indel`/`gatk`/`deepvariant`/... | bgzipped, tabix-indexed, single-sample VCF named after the input, with chromosome names as in the reference. |
 | `vcf table` | `<stem>_variants.tsv` and `<stem>_variants.sqlite`: one row per carried ALT allele with fixed, typed columns (position, gene, consequence, HGVS, ClinVar, gnomAD AF, genotype, depth, ...). See [Variant table](variant-table.md). |
@@ -56,7 +56,7 @@ nextflow run nf-core/sarek -r <VERSION> -profile docker \
   with its `.fai`, plus `--igenomes_ignore`. Sarek builds the rest of the
   indexes it needs.
   - `--genome GATK.GRCh38` only works for CRAMs aligned to that exact FASTA.
-  - Re-align to it first with `wgsextract realign` if you want sarek's
+  - Re-align to it first with `wgsextract reads realign` if you want sarek's
     bundled resources.
 - **Several samples.** Add a row per sample and `--joint_germline` to get a
   joint-called VCF.
@@ -68,7 +68,7 @@ Sarek's germline outputs, and what to do with them here:
 | `variant_calling/<tool>/<sample>/<sample>.<tool>.vcf.gz` | `microarray --input ...`, `lineage ...`, `vcf annotate`/`vcf clinvar`, `vcf to-fasta` |
 | `variant_calling/deepvariant/<sample>/<sample>.deepvariant.g.vcf.gz`, `.../haplotypecaller/<sample>/<sample>.haplotypecaller.g.vcf.gz` (gVCF) | `microarray --input ...` (see [Bringing VCFs back](#bringing-vcfs-back)) |
 | `variant_calling/haplotypecaller/joint_variant_calling/joint_germline.vcf.gz` (multi-sample) | `microarray --input ... --sample P1_N`, `vcf to-fasta --sample P1_N` |
-| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `extract`, `typing` and `info`. Use sarek's reference (`--ref`). |
+| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `extract`, `health` and `info`. Use sarek's reference (`--ref`). |
 | `multiqc/multiqc_data/` and the report | Combine with ours; see [MultiQC](#multiqc) below. |
 
 ## wf-human-variation (Oxford Nanopore)
@@ -80,7 +80,7 @@ nextflow run epi2me-labs/wf-human-variation -profile standard \
   --sample_name SAMPLE --snp --sv --out_dir wf-hv
 ```
 
-- **Reads and methylation.** Our `align`/`realign` keep the MM/ML
+- **Reads and methylation.** Our `reads align`/`reads realign` keep the MM/ML
   methylation tags on ONT reads, so `--mod` works on our BAMs.
 - **Reference.** Pass the same reference the BAM was aligned to.
 - **gVCF.** Add `--GVCF` for a gVCF alongside the VCF.
@@ -147,7 +147,7 @@ manifests and hand them to any MultiQC run, such as sarek's own:
 
 ```bash
 wgsextract info --detailed --json --input sample.cram > runs/sample.info.json
-wgsextract lineage mt-haplogroup --input sample.cram --outdir runs
+wgsextract lineage mt --input sample.cram --outdir runs
 wgsextract qc multiqc-metrics --input runs --outdir runs/multiqc
 multiqc sarek/ runs/multiqc            # our sections join sarek's report
 ```

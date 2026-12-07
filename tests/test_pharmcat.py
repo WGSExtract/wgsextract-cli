@@ -13,8 +13,8 @@ from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, writ
 from tests.http_server import RangeServer
 from tests.test_pharmcat_resources import reference_archive, update_positions
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import pharmcat
-from wgsextract_cli.commands.vcf.pharmcat import (
+from wgsextract_cli.commands.health import pharmcat
+from wgsextract_cli.commands.health.pharmcat import (
     merge_outside_calls,
     prepare_input,
     summarize,
@@ -228,7 +228,7 @@ def test_pharmcat_runs_its_pipeline_on_the_gene_regions_in_its_names(
     out.mkdir()
     (out / "pharmcat.jar").touch()
     caplog.set_level(logging.INFO)
-    run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
+    run_wgsextract("health", "pgx", "--vcf-input", vcf, "--pharmcat-dir",
                    str(release), "--outdir", str(out), "--absent-to-ref")  # fmt: skip
 
     run = json.loads((release / "run.json").read_text(encoding="utf-8"))
@@ -277,8 +277,8 @@ def test_732_rare_imputed_allele_remains_low_confidence_pgx_evidence(
             '##INFO=<ID=RAF,Number=A,Type=Float,Description="Panel AF">\n'
         ),
     )
-    result = api.vcf.pharmcat(
-        api.VcfPharmcatParams(
+    result = api.health.pgx(
+        api.HealthPgxParams(
             vcf_input=Path(vcf), pharmcat_dir=release, outdir=tmp_path / "out"
         )
     )
@@ -296,15 +296,15 @@ def test_732_rare_imputed_allele_remains_low_confidence_pgx_evidence(
 def test_issue_622_windows_report_says_cyp2d6_not_called_with_spaced_paths(
     tmp_path, pharmcat_env, monkeypatch, caplog
 ):
-    # Windows has no `typing cyp2d6`, so without outside calls the run must say
+    # Windows has no `health cyp2d6`, so without outside calls the run must say
     # CYP2D6 wasn't called; paths with spaces reach the pipeline intact.
     monkeypatch.setattr(runtime, "is_windows_host", lambda: True)
     release = _release(tmp_path / "Pharm CAT" / "release 3.4")
     vcf = _vcf(tmp_path / "my genome.vcf.gz", SNPS)
     out = tmp_path / "My Results"
     caplog.set_level(logging.INFO)
-    result = api.vcf.pharmcat(
-        api.VcfPharmcatParams(vcf_input=Path(vcf), pharmcat_dir=release, outdir=out)
+    result = api.health.pgx(
+        api.HealthPgxParams(vcf_input=Path(vcf), pharmcat_dir=release, outdir=out)
     )
     assert (out / "my genome.phenotype.json").is_file()
     argv = json.loads((release / "run.json").read_text(encoding="utf-8"))["argv"]
@@ -326,7 +326,7 @@ def test_issue_622_windows_process_count_stays_within_61_on_many_cores(
     monkeypatch.setattr(os, "cpu_count", lambda: 128)
     release = _release(tmp_path / "pharmcat")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
-    run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
+    run_wgsextract("health", "pgx", "--vcf-input", vcf, "--pharmcat-dir",
                    str(release))  # fmt: skip
     argv = json.loads((release / "run.json").read_text(encoding="utf-8"))["argv"]
     # contract: Python's ProcessPoolExecutor on Windows allows at most 61 workers.
@@ -338,7 +338,7 @@ def test_pharmcat_takes_an_uncompressed_vcf(tmp_path, pharmcat_env):
     release = _release(tmp_path / "pharmcat")
     plain = tmp_path / "s.vcf"
     plain.write_text("\n".join(_view(_vcf(tmp_path / "gz.vcf.gz", SNPS))) + "\n", encoding="utf-8")  # fmt: skip
-    run_wgsextract("vcf", "pharmcat", "--vcf-input", str(plain), "--pharmcat-dir",
+    run_wgsextract("health", "pgx", "--vcf-input", str(plain), "--pharmcat-dir",
                    str(release))  # fmt: skip
     assert len(_view(release / "seen.vcf.gz", "-H")) == 1
 
@@ -390,7 +390,7 @@ def test_pharmcat_merges_outside_calls_where_its_pipeline_looks(
     hla = tmp_path / "s.hla.pharmcat.tsv"
     hla.write_text("HLA-B\t*57:01/*07:02\n", encoding="utf-8")
     caplog.set_level(logging.INFO)
-    run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
+    run_wgsextract("health", "pgx", "--vcf-input", vcf, "--pharmcat-dir",
                    str(release), "--outside-call", str(cyp2d6), "--outside-call",
                    str(hla))  # fmt: skip
 
@@ -408,8 +408,8 @@ def test_845_stale_outside_calls_do_not_change_rerun_phenotypes_or_provenance(
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     outside = tmp_path / "calls.tsv"
     outside.write_text("CYP2D6\t*1/*1\n", encoding="utf-8")
-    first = api.vcf.pharmcat(
-        api.VcfPharmcatParams(
+    first = api.health.pgx(
+        api.HealthPgxParams(
             vcf_input=Path(vcf),
             pharmcat_dir=release,
             outdir=tmp_path,
@@ -425,8 +425,8 @@ def test_845_stale_outside_calls_do_not_change_rerun_phenotypes_or_provenance(
     assert "CYP2D6" in {g["gene"] for g in first.details["pharmcat_genes"]}
     # A different input retaining the output basename must not inherit the call.
     _vcf(tmp_path / "s.vcf.gz", SNPS.replace("0/1", "1/1"))
-    second = api.vcf.pharmcat(
-        api.VcfPharmcatParams(
+    second = api.health.pgx(
+        api.HealthPgxParams(
             vcf_input=Path(vcf),
             pharmcat_dir=release,
             outdir=tmp_path,
@@ -453,7 +453,7 @@ def test_845_missing_new_phenotypes_cannot_publish_a_stale_outside_call_result(
     (release / "omit-phenotypes").write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="readable phenotypes"):
         run_wgsextract(
-            "vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir", str(release)
+            "health", "pgx", "--vcf-input", vcf, "--pharmcat-dir", str(release)
         )
     assert json.loads(previous.read_text(encoding="utf-8"))["geneReports"]["CYP2D6"]["old"]  # fmt: skip
     assert old_report.read_text(encoding="utf-8") == "previous report"
@@ -487,8 +487,8 @@ def test_842_contig_without_length_retains_reference_calls_and_confidence_gene(
         header=QUALITY_HEADER,
         length=None,
     )
-    result = api.vcf.pharmcat(
-        api.VcfPharmcatParams(
+    result = api.health.pgx(
+        api.HealthPgxParams(
             vcf_input=Path(vcf),
             pharmcat_dir=release,
             outdir=tmp_path / "out",
@@ -537,7 +537,7 @@ def test_842_missing_genotype_and_minimum_block_depth_never_become_confident_ref
         vcf, str(release), str(release / REFERENCE_FASTA), str(work)
     )
     assert all(row.split("\t")[9] == "./." for row in _view(prepared, "-H"))
-    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.VcfPharmcatParams())
+    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.HealthPgxParams())
     (multi,) = [f.manifest() for f in confidence.findings if len(f.ref) == 2]
     assert multi["confidence"] == "low"
     assert multi["depth"] == depth and multi["genotype_quality"] == 60
@@ -561,7 +561,7 @@ def test_842_structural_reference_does_not_establish_sequence_confidence_in_end_
         vcf, str(release), str(release / REFERENCE_FASTA), str(work)
     )
     assert not [r for r in _view(prepared, "-H") if len(r.split("\t")[3]) == 2]
-    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.VcfPharmcatParams())
+    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.HealthPgxParams())
     (finding,) = [f.manifest() for f in confidence.findings if f.pos == 105]
     assert finding["PGX_STATE"] == "absent"
     assert finding["confidence"] == "low"
@@ -593,7 +593,7 @@ def test_842_overlapping_no_call_keeps_worst_quality_for_single_and_multibase_de
         for r in _view(prepared, "-H")
         if r.split("\t")[1] == "105"
     )
-    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.VcfPharmcatParams())
+    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.HealthPgxParams())
     findings = [f.manifest() for f in confidence.findings if f.pos == 105]
     assert {len(f["ref"]) for f in findings} == {1, 2}
     for finding in findings:
@@ -617,8 +617,8 @@ def test_842_weak_reference_block_keeps_low_gq_in_user_confidence(
         f"{{c}}\t100\t.\t{_base(100)}\t<NON_REF>\t.\tPASS\tEND=110\tGT:DP:GQ\t0/0:30:2\n",
         header=QUALITY_HEADER,
     )
-    result = api.vcf.pharmcat(
-        api.VcfPharmcatParams(
+    result = api.health.pgx(
+        api.HealthPgxParams(
             vcf_input=Path(vcf),
             pharmcat_dir=release,
             outdir=tmp_path / "out",
@@ -708,7 +708,7 @@ def test_842_missing_multibase_fill_requires_conflict_free_whole_span(
             _base(105),
             genotype,
         )
-    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.VcfPharmcatParams())
+    confidence = pharmcat.label_pgx_calls(vcf, str(work), api.HealthPgxParams())
     finding = next(
         f.manifest() for f in confidence.findings if f.pos == 105 and len(f.ref) == 2
     )
@@ -729,7 +729,7 @@ def test_a_failed_pharmcat_run_is_an_error_and_leaves_no_work_files(
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match=r"PharmCAT failed \(exit 3\)"):
-        run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
+        run_wgsextract("health", "pgx", "--vcf-input", vcf, "--pharmcat-dir",
                        str(release), "--outdir", str(out))  # fmt: skip
     assert list(out.iterdir()) == []
 
@@ -739,7 +739,7 @@ def test_pharmcat_refuses_a_grch37_vcf(tmp_path, pharmcat_env):
     _release(tmp_path / "lib" / "pharmcat")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS, build="GRCh37")
     with pytest.raises(WGSExtractError, match="needs a GRCh38 VCF; .* is hg19"):
-        run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--ref",
+        run_wgsextract("health", "pgx", "--vcf-input", vcf, "--ref",
                        str(tmp_path / "lib"))  # fmt: skip
     assert not (tmp_path / "lib" / "pharmcat" / "run.json").exists()
 
@@ -751,7 +751,7 @@ def test_pharmcat_refuses_a_grch37_vcf_without_a_reference_library(
     release = _release(tmp_path / "pharmcat")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS, build="GRCh37")
     with pytest.raises(WGSExtractError, match="needs a GRCh38 VCF"):
-        run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
+        run_wgsextract("health", "pgx", "--vcf-input", vcf, "--pharmcat-dir",
                        str(release))  # fmt: skip
 
 
@@ -761,7 +761,7 @@ def test_pharmcat_without_its_environment_says_how_to_install_it(tmp_path, monke
     release = _release(tmp_path / "pharmcat")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     with pytest.raises(WGSExtractError, match="pixi install --locked -e pharmcat"):
-        run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
+        run_wgsextract("health", "pgx", "--vcf-input", vcf, "--pharmcat-dir",
                        str(release))  # fmt: skip
 
 
@@ -772,8 +772,8 @@ def test_1931_pharmcat_does_not_start_without_its_official_positions_file(
     release = _release(tmp_path / "pharmcat")
     (release / "pharmcat_positions.vcf.bgz").unlink()
     sample = Path(_vcf(tmp_path / "sample.vcf.gz", SNPS))
-    result = api.vcf.pharmcat(
-        api.VcfPharmcatParams(vcf_input=sample, pharmcat_dir=release), check=False
+    result = api.health.pgx(
+        api.HealthPgxParams(vcf_input=sample, pharmcat_dir=release), check=False
     )
     assert result.error and "pharmcat_positions.vcf.bgz" in result.error.message
     assert not (release / "run.json").exists()
@@ -793,10 +793,10 @@ def test_1052_pharmcat_reference_requires_consent_and_cached_runs_stay_offline(
         resources, "REFERENCE_SHA256", hashlib.sha256(archive).hexdigest()
     )
     sample = Path(_vcf(tmp_path / "sample.vcf.gz", SNPS))
-    params = api.VcfPharmcatParams(
+    params = api.HealthPgxParams(
         vcf_input=sample, pharmcat_dir=release, outdir=tmp_path / "out"
     )
-    refused = api.vcf.pharmcat(params, check=False)
+    refused = api.health.pgx(params, check=False)
     assert refused.exit_code == 2
     assert refused.error and "reference.fna.bgz" in refused.error.message
     assert "--download" in refused.error.message
@@ -804,10 +804,10 @@ def test_1052_pharmcat_reference_requires_consent_and_cached_runs_stay_offline(
 
     with closing(RangeServer(archive)) as server:
         monkeypatch.setattr(resources, "REFERENCE_URL", server.url)
-        permitted = api.vcf.pharmcat(replace(params, download=True), check=False)
+        permitted = api.health.pgx(replace(params, download=True), check=False)
     assert permitted.exit_code == 0, permitted.error
     assert (tmp_path / "out" / "sample.phenotype.json").is_file()
-    cached = api.vcf.pharmcat(replace(params, outdir=tmp_path / "cached"), check=False)
+    cached = api.health.pgx(replace(params, outdir=tmp_path / "cached"), check=False)
     assert cached.exit_code == 0, cached.error
     assert (tmp_path / "cached" / "sample.phenotype.json").is_file()
 
@@ -847,7 +847,7 @@ def test_a_depth_only_gvcf_given_directly_reads_its_blocks_as_reference_evidence
     tmp_path, pharmcat_env, monkeypatch
 ):
     """PR 1060 review: vcf call --reference-evidence gvcf writes SNPs and
-    indels only as bcftools' depth-only gVCF. Given to vcf pharmcat directly,
+    indels only as bcftools' depth-only gVCF. Given to health pgx directly,
     its variants are the calls and its blocks the reference evidence, so a
     covered definition is reference, not a no-call for want of GQ."""
     from wgsextract_cli.core.reference_evidence import DEPTH_ONLY, Provenance
@@ -868,7 +868,7 @@ def test_a_depth_only_gvcf_given_directly_reads_its_blocks_as_reference_evidence
         + provenance
         + "\n",
     )
-    run_wgsextract("vcf", "pharmcat", "--vcf-input", gvcf, "--pharmcat-dir",
+    run_wgsextract("health", "pgx", "--vcf-input", gvcf, "--pharmcat-dir",
                    str(release), "--outdir", str(tmp_path / "out"))  # fmt: skip
 
     rows = [r.split("\t") for r in _view(release / "seen.vcf.gz", "-H")]

@@ -151,7 +151,7 @@ def test_1923_empty_shared_section_reports_source_failure(
             section["genes"] = []
             section["sources"][0]["status"] = status
             section["sources"].append(
-                dict(section["sources"][0], command="typing cyp2d6", status="ok")
+                dict(section["sources"][0], command="health cyp2d6", status="ok")
             )
 
         return _edited(runs["november"], tmp_path / f"{status}.json", edit)

@@ -82,7 +82,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "sort",
               "--input",
               "{{bam_path}}"
@@ -131,7 +131,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "sort",
               "--input",
               "{{bam_path}}"
@@ -166,7 +166,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "sort",
               "--input",
               "{{bam_path}}"
@@ -212,7 +212,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "unsort",
               "--input",
               "{{bam_path}}"
@@ -237,7 +237,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "index",
               "--input",
               "{{bam_path}}"
@@ -272,7 +272,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "index",
               "--input",
               "{{bam_path}}"
@@ -293,7 +293,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "index",
               "--input",
               "{{bam_path}}"
@@ -325,7 +325,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "unindex",
               "--input",
               "{{bam_path}}"
@@ -413,8 +413,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "reads",
               "repair",
-              "ftdna-bam",
               "--input",
               "{{bam_path}}"
             ],
@@ -714,8 +714,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "extract",
-              "bam-subset",
+              "reads",
+              "subset",
               "--input",
               "{{bam_path}}"
             ],
@@ -842,6 +842,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "reads",
               "realign",
               "--input",
               "{{bam_path}}",
@@ -2490,7 +2491,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "bam",
+              "reads",
               "merge",
               "{{merge_input_1}}",
               "{{merge_input_2}}"

@@ -49,8 +49,8 @@ _Job = TypeVar("_Job", bound="AlignJob")
 @dataclass(kw_only=True)
 class AlignJob:
     """One alignment: its settings, with paths as strings, and what earlier
-    stages learnt about its reads. ``align`` builds one from ``AlignParams``;
-    realign one from ``RealignParams``, pointing ``r1``/``r2`` at the reads it
+    stages learnt about its reads. ``reads align`` builds one from ``ReadsAlignParams``;
+    ``reads realign`` one from ``ReadsRealignParams``, pointing ``r1``/``r2`` at the reads it
     extracted or streams."""
 
     r1: str | None = None
@@ -101,7 +101,7 @@ class AlignJob:
         job = cls(
             **job_values(params, cls), memory_explicit=params.explicitly_set("memory")
         )
-        if params.COMMAND not in ("align", "realign"):
+        if params.COMMAND not in ("reads align", "reads realign"):
             return job
         configured = job.output_profile or typed_settings().output_profile
         job.format, job.output_profile = resolve_alignment_output(

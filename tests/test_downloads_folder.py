@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.htslib_helpers import run_wgsextract
-from wgsextract_cli.commands.genotyping.hla import index_folder
+from wgsextract_cli.commands.health.hla import index_folder
 from wgsextract_cli.core.gene_map import gene_coords
 from wgsextract_cli.core.ref_library.processing import normalize_bootstrap_layout
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -123,7 +123,7 @@ def test_interrupted_download_in_ref_resumes_there(tmp_path):
 
 def test_complete_hla_index_in_ref_wins_over_an_empty_downloads_folder(tmp_path):
     """#1141 review: an empty downloads/t1k_hla hid a complete ref/ index, so
-    offline `typing hla` asked for --download."""
+    offline `health hla` asked for --download."""
     _put(tmp_path / "ref" / "t1k_hla" / "hla_dna_seq.fa", ">A*01:01\nACGT\n")
     (tmp_path / "downloads" / "t1k_hla").mkdir(parents=True)
 

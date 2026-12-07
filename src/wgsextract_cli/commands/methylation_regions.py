@@ -59,7 +59,7 @@ def run_regions(params: MethylationRegionsParams) -> None:
         if not alignment_index(path):
             raise WGSExtractError(
                 f"{path} needs an index (.bai/.csi/.crai): "
-                "run `wgsextract bam index` on the haplotagged alignment."
+                "run `wgsextract reads index` on the haplotagged alignment."
             )
         verify_dependencies(["modkit"])
         log_dependency_info(["modkit"])

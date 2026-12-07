@@ -140,7 +140,7 @@ def kit(tmp_path) -> str:
 
 def _call(kit, outdir, *argv) -> str:
     run_wgsextract(
-        "lineage", "y-haplogroup", "--input", kit, "--outdir", str(outdir),
+        "lineage", "y", "--input", kit, "--outdir", str(outdir),
         "--no-ref-inference", "--build", "hg38", *argv,
     )  # fmt: skip
     rows = (outdir / "yleaf/hg_prediction.hg").read_text(encoding="utf-8").splitlines()

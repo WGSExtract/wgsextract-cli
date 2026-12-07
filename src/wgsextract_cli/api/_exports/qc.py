@@ -17,17 +17,8 @@ from ..qc import (
     MultiqcParams as MultiqcParams,
 )
 from ..qc import (
-    QcAncestryParams as QcAncestryParams,
-)
-from ..qc import (
     QcContaminationParams as QcContaminationParams,
 )
 from ..qc import (
-    QcRohParams as QcRohParams,
-)
-from ..qc import (
     QcVcfParams as QcVcfParams,
-)
-from ..qc import (
-    RelateParams as RelateParams,
 )

@@ -185,10 +185,10 @@ const copy: Readonly<Record<string, FieldCopy>> = {
 
 const lineageBuild: FieldCopy = ["Reference build override", "Leave blank to use the detected build."];
 const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
-  align: {
+  "reads/align": {
     r1: ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
   },
-  "bam/merge": {
+  "reads/merge": {
     sample: ["next.data.recipe.output-read-group-sample-sm", "next.data.recipe.use-this-sample-name-for-every"],
     inputs: ["next.data.recipe.input-files", "next.data.recipe.choose-two-or-more-coordinate-sorted"],
   },
@@ -200,7 +200,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
     r1: ["next.data.recipe.read-fastq-filename", "next.data.recipe.a-bare-name-goes-in-the"],
     r2: ["next.data.recipe.read-fastq-filename-2", "next.data.recipe.a-bare-name-goes-in-the"],
   },
-  basecall: {
+  "reads/basecall": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-pod5-file-or-a"],
     model: ["next.data.recipe.basecalling-model", "next.data.recipe.choose-a-dorado-model-or-local"],
   },
@@ -216,7 +216,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
       "next.data.recipe.summarize-calls-by-chromosome-and-save",
     ],
   },
-  "lineage/y-haplogroup": { build: lineageBuild },
+  "lineage/y": { build: lineageBuild },
   "lineage/y-str": { build: lineageBuild },
   "methylation/pileup": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-coordinate-sorted-indexed-bam"],
@@ -246,7 +246,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
       "next.data.recipe.remove-the-saved-platform-without-changing",
     ],
   },
-  "score/pgs": {
+  "health/pgs": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-vcf-or-gvcf-if"],
     build: ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
   },

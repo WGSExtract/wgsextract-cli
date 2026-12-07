@@ -55,7 +55,7 @@ test("GUI error surfaces render clickable doc links for CLI and GUI doc referenc
     assert.match(
         renderResultSummary({
             status: "failed",
-            command: "qc ancestry",
+            command: "ancestry admixture",
             error: { code: "download_required", message: msg },
             warnings: [{ code: "hint", message: "Check gui/docs/settings.md." }],
             metrics: {},

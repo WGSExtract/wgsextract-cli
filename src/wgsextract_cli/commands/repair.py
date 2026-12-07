@@ -13,8 +13,8 @@ from typing import IO, TextIO
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
+from wgsextract_cli.api._specs.reads import ReadsRepairParams
 from wgsextract_cli.api._specs.repair import (
-    RepairFtdnaBamParams,
     RepairFtdnaVcfParams,
 )
 from wgsextract_cli.cli.registration.repair import register as register
@@ -49,7 +49,7 @@ def repair_bam(args: argparse.Namespace) -> None:
     if _input_was_explicit(args) and args.input:
         _cli_repair_bam(args)
         return
-    # Pipe mode: samtools view -h in.bam | wgsextract repair ftdna-bam | samtools view -b
+    # Pipe mode: samtools view -h in.bam | wgsextract reads repair | samtools view -b
     _refuse_json_in_pipe_mode()
     logging.info(LOG_MESSAGES["repair_bam"])
     repair_bam_stream(sys.stdin, sys.stdout)
@@ -65,7 +65,7 @@ def repair_vcf(args: argparse.Namespace) -> None:
     repair_vcf_stream(sys.stdin, sys.stdout)
 
 
-def repair_bam_file(params: RepairFtdnaBamParams) -> None:
+def repair_bam_file(params: ReadsRepairParams) -> None:
     """Stream samtools view -h | repair | samtools view -b without temp SAM files."""
     input_path = expand_path(params.input)
     if not Path(input_path).is_file():
@@ -215,7 +215,7 @@ def repair_bam_stream(input_stream: TextIO, output_stream: TextIO) -> tuple[int,
 
 
 def _repair_output_path(
-    params: RepairFtdnaBamParams | RepairFtdnaVcfParams, extension: str
+    params: ReadsRepairParams | RepairFtdnaVcfParams, extension: str
 ) -> str:
     input_path = expand_path(params.input)
     name = f"{input_stem(input_path)}_repaired{extension}"
@@ -279,5 +279,5 @@ def _open_text_variant_input(path: str) -> TextIO:
     return open(path, encoding="utf-8", errors="replace")
 
 
-_cli_repair_bam = cli_handler(RepairFtdnaBamParams, repair_bam_file)
+_cli_repair_bam = cli_handler(ReadsRepairParams, repair_bam_file)
 _cli_repair_vcf = cli_handler(RepairFtdnaVcfParams, repair_vcf_file)

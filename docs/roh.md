@@ -1,17 +1,17 @@
-# Runs of homozygosity (`qc roh`)
+# Runs of homozygosity (`ancestry roh`)
 
 A run of homozygosity (ROH) is a stretch of a chromosome where both copies
 are identical. Short runs are in everyone's genome. Long runs on many
 chromosomes usually mean the parents share ancestry. A single long run over
 an imprinted region can mean both copies came from one parent
 (uniparental isodisomy), which for a few regions causes a known imprinting
-disorder. `qc roh` finds the runs in a VCF and flags that last case for
+disorder. `ancestry roh` finds the runs in a VCF and flags that last case for
 review, using population allele frequencies you have on disk.
 
 ```sh
-wgsextract qc roh --input sample.vcf.gz \
+wgsextract ancestry roh --input sample.vcf.gz \
   --af-file gnomad.genomes.v4.1.sites.chr15.vcf.bgz --af-tag AF --regions chr15
-wgsextract qc roh --input sample.vcf.gz --af-file 1kgp_af.tab.gz --af-build hg38
+wgsextract ancestry roh --input sample.vcf.gz --af-file 1kgp_af.tab.gz --af-build hg38
 ```
 
 It needs bcftools, bgzip and tabix, and runs offline: nothing is downloaded,
@@ -23,7 +23,7 @@ and no sample data leaves the computer.
 so the frequencies change the answer. On HG00096's chromosome 20 a constant
 AF of 0.4 (OwnGenome's choice) found 4.5 times as many runs as real
 1000 Genomes frequencies at the same sites, including two of 1-4 Mb
-([comparison](#validation)). `qc roh` therefore needs real frequencies:
+([comparison](#validation)). `ancestry roh` therefore needs real frequencies:
 `--af-file` is required, and there is no constant fallback.
 
 `--af-file` takes either:
@@ -40,7 +40,7 @@ Its build must be the sample's. A VCF's build is read from its contig lengths
 sample. Record the release with `--af-release "gnomAD v4.1 genomes"`; the
 file's size and digest are recorded in any case.
 
-gnomAD's per-chromosome VCFs are large. To keep only what `qc roh` reads,
+gnomAD's per-chromosome VCFs are large. To keep only what `ancestry roh` reads,
 stream one through bcftools once:
 
 ```sh
@@ -63,7 +63,7 @@ rather than replace the table under it. Without a reference
 library the table is made for each run.
 
 **Terms.** gnomAD's primary data are CC0, with attribution requested; its
-SpliceAI annotations are CC BY-NC, and `qc roh` doesn't use them. 1000
+SpliceAI annotations are CC BY-NC, and `ancestry roh` doesn't use them. 1000
 Genomes data are available without embargo, cited as the project asks.
 Snapshots of both terms are in `src/wgsextract_cli/assets/resource_terms/`.
 You download the file yourself; WGS Extract doesn't redistribute it.
@@ -72,7 +72,7 @@ bcftools' own code is MIT/Expat, but the Bioconda build that pixi installs
 (1.24) links the GNU Scientific Library, which makes that binary
 GPL-3.0-or-later (its package metadata says so). WGS Extract runs it as a
 separate program, and is GPL-3.0-or-later itself, so the terms are
-compatible either way. The `qc roh` code is new, not adapted from
+compatible either way. The `ancestry roh` code is new, not adapted from
 OwnGenome.
 
 ## Markers and model
@@ -214,7 +214,7 @@ lists and parameters.
 Real frequencies gave 78% fewer runs (30% with variants only) and 65% less
 ROH (12%) than a constant 0.4; the OwnGenome comparison reported 42% and
 31% on the NYGC callset. No run reached 5 Mb either way.
-`qc roh --min-gq 0` (the export has no GQ) gives the first row; its F_ROH (0)
+`ancestry roh --min-gq 0` (the export has no GQ) gives the first row; its F_ROH (0)
 is chromosome 20's alone.
 
 **HG002, whole genome.** The GIAB v4.2.1 benchmark VCF (variants only,

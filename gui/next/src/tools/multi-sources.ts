@@ -25,7 +25,7 @@ const reads = ["CRAM", "BAM"];
 const variants = ["VCF", "GVCF", "BCF"];
 
 const rules: Readonly<Record<string, SourceRule | undefined>> = {
-  "qc/relate": {
+  "ancestry/relate": {
     field: "inputs",
     title: "Whose genomes?",
     accepts: "an indexed BAM or CRAM, a VCF, or a .somalier sketch",
@@ -36,7 +36,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     excludeGvcf: true,
     guidance: "Choose at least two samples. You can use a joint VCF or add a .somalier sketch from an earlier run.",
   },
-  "bam/merge": {
+  "reads/merge": {
     field: "inputs",
     title: "Read files to merge",
     accepts: "a coordinate-sorted BAM or CRAM",
@@ -84,7 +84,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     onePerson: true,
     guidance: "Use variant files from the same sample as the alignment. Leave empty to use the alignment alone.",
   },
-  "vcf/pharmcat": {
+  "health/pgx": {
     field: "outside_call",
     title: "Outside calls (optional)",
     accepts: "a local PharmCAT outside-call file",

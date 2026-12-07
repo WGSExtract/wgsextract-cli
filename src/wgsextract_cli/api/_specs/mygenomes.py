@@ -286,3 +286,22 @@ class MyGenomesSetParams(_LibraryWriteParams):
             raise UsageError(
                 "Only --lab and --generated apply to the Microarray Singlets; change a tester by their entry."
             )
+
+
+@dataclass(frozen=True, kw_only=True)
+class MyGenomesMigrateParams(_LibraryParams):
+    """Rewrite retired CLI command names and server op names in existing result
+    manifests, personal reports and saved job records on disk. Safe to run
+    repeatedly; foreign files and already-migrated manifests are left untouched."""
+
+    COMMAND = "mygenomes migrate"
+    LOCAL_ONLY = True
+
+    paths: tuple[Path, ...] = param(
+        (),
+        help="Additional result folders or JSON files to migrate alongside the "
+        "configured library, output folder, workspace and server job history.",
+        metavar="PATH",
+        path="file_or_directory",
+        positional=True,
+    )

@@ -7,7 +7,7 @@ export interface SexEvidence {
   declared: boolean;
 }
 
-export const yDnaOperations = new Set(["lineage/y-haplogroup", "lineage/y-str", "lineage/y-private"]);
+export const yDnaOperations = new Set(["lineage/y", "lineage/y-str", "lineage/y-private"]);
 
 export function sampleSex(person: Person): SexEvidence | undefined {
   if (person.sex_evidence) return person.sex_evidence;
@@ -77,7 +77,7 @@ export function yResultForceNote(job?: YResultJob) {
 }
 
 export function historicYResultNotice(job: YResultJob, person?: Person, file?: GenomeFile) {
-  if (job.op !== "lineage/y-haplogroup") return;
+  if (job.op !== "lineage/y") return;
   if (person && job.result?.metrics?.vcf_multisample === true) return message("next.library.sex.multisample");
   if (yResultForceNote(job)) return;
   const source = file?.y_sex_evidence ?? file?.sex_evidence;

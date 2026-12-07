@@ -4,8 +4,8 @@ import { catalog } from "./catalog.ts";
 import { sourceRule } from "./multi-sources.ts";
 
 const mainRecipes = new Set([
-  "align",
-  "realign",
+  "reads/align",
+  "reads/realign",
   "vcf/call",
   "vcf/deepvariant",
   "vcf/gatk",
@@ -14,7 +14,7 @@ const mainRecipes = new Set([
   "vcf/table",
   "report",
   "vcf/trio",
-  "score/pgs",
+  "health/pgs",
   "microarray",
   "vcf/chain-annotate",
   "vcf/gnomad",

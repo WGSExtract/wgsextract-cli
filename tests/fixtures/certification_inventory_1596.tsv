@@ -1,17 +1,13 @@
-align	Validated
 analyze batch-gen	Tested
 analyze comprehensive	Tested
+ancestry admixture	Experimental
+ancestry relate	Tested
+ancestry roh	Tested
 bam identify	Tested
-bam index	Tested
-bam merge	Tested
-bam sort	Tested
 bam to-bam	Tested
 bam to-cram	Tested
 bam to-ubam	Tested
 bam unalign	Tested
-bam unindex	Tested
-bam unsort	Tested
-basecall	Experimental
 benchmark	Tested
 cohort summarize	Tested
 config	Tested
@@ -22,7 +18,6 @@ deps ready	Tested
 deps uninstall	Experimental
 example-genome download	Experimental
 example-genome list	Tested
-extract bam-subset	Tested
 extract custom	Tested
 extract mito-fasta	Tested
 extract mito-vcf	Tested
@@ -32,37 +27,53 @@ extract unmapped	Tested
 extract y-mt-extract	Tested
 extract ydna-bam	Tested
 extract ydna-vcf	Tested
-fastq archive	Tested
-fastq restore	Tested
+health acmg	Experimental
+health callability	Tested
+health cyp2d6	Experimental
+health hla	Experimental
+health panel audit	Experimental
+health panel bed	Tested
+health panel check	Tested
+health paralogs	Experimental
+health pgs	Experimental
+health pgx	Experimental
+health repeats	Validated
+health smn	Experimental
+health target-cnv	Tested
 help	Tested
 info	Tested
 info calculate-coverage	Tested
 info chip	Tested
 info coverage-sample	Tested
 info gene	Tested
-lineage mt-haplogroup	Tested
-lineage y-haplogroup	Tested
+lineage mt	Tested
+lineage y	Tested
 lineage y-private	Experimental
 lineage y-str	Tested
 lookup	Tested
 methylation pileup	Tested
 methylation regions	Validated
 microarray	Validated
-panel audit	Experimental
-panel bed	Tested
-panel check	Tested
 pet-align	Tested
-qc ancestry	Experimental
 qc contamination	Tested
 qc fake-data	Tested
 qc fastp	Tested
 qc fastqc	Tested
 qc multiqc	Tested
 qc multiqc-metrics	Tested
-qc relate	Tested
-qc roh	Tested
 qc vcf	Tested
-realign	Validated
+reads align	Validated
+reads archive	Tested
+reads basecall	Experimental
+reads index	Tested
+reads merge	Tested
+reads realign	Validated
+reads repair	Tested
+reads restore	Tested
+reads sort	Tested
+reads subset	Tested
+reads unindex	Tested
+reads unsort	Tested
 ref aadr	Experimental
 ref acmg-data	Experimental
 ref alphamissense	Tested
@@ -95,7 +106,6 @@ ref status	Tested
 ref test-genome	Tested
 ref verify	Tested
 ref ybrowse	Tested
-repair ftdna-bam	Tested
 repair ftdna-vcf	Tested
 report	Tested
 report-delta	Tested
@@ -103,22 +113,13 @@ report-issue	Tested
 sample set	Tested
 sample show	Tested
 sample unset	Tested
-score pgs	Experimental
 serve	Tested
 sign create	Tested
 sign verify	Tested
-typing cyp2d6	Experimental
-typing hla	Experimental
-typing paraphase	Experimental
-typing smn	Experimental
-typing str	Validated
-typing target-cnv	Tested
-vcf acmg	Experimental
 vcf alphamissense	Tested
 vcf annotate	Tested
 vcf cadd	Tested
 vcf call	Tested
-vcf callability	Tested
 vcf chain-annotate	Tested
 vcf clair3	Validated
 vcf clinvar	Tested
@@ -135,7 +136,6 @@ vcf gtex	Tested
 vcf impute	Validated
 vcf indel	Validated
 vcf info	Tested
-vcf pharmcat	Experimental
 vcf pharmgkb	Tested
 vcf phase	Validated
 vcf phylop	Tested

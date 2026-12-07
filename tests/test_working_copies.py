@@ -18,7 +18,7 @@ from tests.disk_volumes import GIB, Volumes, fake_mountinfo
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
 from tests.server_helpers import Client, _serve
 from tests.test_chunked_realign import ont as ont
-from wgsextract_cli.api import align, info, mygenomes, vcf
+from wgsextract_cli.api import info, mygenomes, reads, vcf
 from wgsextract_cli.api import sample as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
@@ -929,7 +929,7 @@ def test_2082_chunked_realign_reads_copy_without_changing_original_lineage(
     cram = archive / "reads.cram"
     shutil.copyfile(ont["cram"], cram)
     shutil.copyfile(ont["cram"] + ".crai", Path(f"{cram}.crai"))
-    params = align.RealignParams(
+    params = reads.ReadsRealignParams(
         input=cram,
         ref=Path(ont["ref"]),
         outdir=tmp_path / "aligned",
@@ -940,7 +940,7 @@ def test_2082_chunked_realign_reads_copy_without_changing_original_lineage(
         chunk_size=str(cram.stat().st_size // 8),
     )
     with scoped_config(_config(tmp_path, ssd, "always")):
-        result = align.realign(params)
+        result = reads.realign(params)
     alignment = next(output for output in result.outputs if output.role == "alignment")
     assert str(cram) in {record.path for record in result.inputs}
     assert ".wgse-working-copies" not in json.dumps(result.to_dict())

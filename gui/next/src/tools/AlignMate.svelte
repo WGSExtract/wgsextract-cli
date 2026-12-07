@@ -39,7 +39,7 @@
       (entry) =>
         (person === null || entry.person === person) &&
         entry.file.id !== primary &&
-        compatibleFile(entry.file, "align", "r2")
+        compatibleFile(entry.file, "reads/align", "r2")
     )
   );
 </script>
@@ -70,7 +70,7 @@
         </select>
       </label>
     {/if}
-    <FieldControl {field} op="align" {value} {error} {disabled} {update} />
+    <FieldControl {field} op="reads/align" {value} {error} {disabled} {update} />
   {/if}
 </section>
 

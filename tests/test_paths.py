@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.home_isolation import state_directory_setting
 from wgsextract_cli.commands._extract_helpers import cleanup_files, derive_output_path
 from wgsextract_cli.core import config, paths, tool_commands
 from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
@@ -220,11 +221,14 @@ def test_expansion_preserves_command_syntax_and_empty_settings() -> None:
     assert expand_path("~/reference") == str(Path.home() / "reference")
 
 
-def test_unresolved_config_home_does_not_block_cli_startup() -> None:
+def test_unresolved_config_home_does_not_block_cli_startup(tmp_path: Path) -> None:
     missing = "~wgsextract-no-such-user-101/reference"
     settings_file = config.get_config_path()
     settings_file.parent.mkdir(parents=True, exist_ok=True)
-    settings_file.write_text(f'reference_library = "{missing}"\n', encoding="utf-8")
+    settings_file.write_text(
+        state_directory_setting(tmp_path) + f'reference_library = "{missing}"\n',
+        encoding="utf-8",
+    )
     result = run_command(
         [sys.executable, "-m", "wgsextract_cli.main", "config"],
         capture_output=True,

@@ -48,7 +48,7 @@ def qualify(output: Path, prefix: Path) -> None:
             "-m",
             "wgsextract_cli.main",
             "lineage",
-            "y-haplogroup",
+            "y",
             "--help",
         ],
         capture_output=True,

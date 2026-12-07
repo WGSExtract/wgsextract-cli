@@ -119,7 +119,7 @@ jobs:
       - name: Check native lineage and VEP entry points
         if: inputs.os == 'linux-arm64'
         run: |
-          pixi run --no-install wgsextract lineage y-haplogroup --help > /dev/null
+          pixi run --no-install wgsextract lineage y --help > /dev/null
           pixi run -e vep --no-install vep --help > /dev/null
       - name: Import moved modules and collect the full suite
         if: github.event_name == 'pull_request' && strategy.job-index == 0 && inputs.move-modules != '[]'

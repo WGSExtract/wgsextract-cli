@@ -90,13 +90,13 @@ Y-DNA extraction can produce smaller alignment or variant files for lineage tool
 ```
 wgsextract --input sample.bam extract ydna-bam
 wgsextract --input sample.bam extract ydna-vcf
-wgsextract --input sample.bam lineage y-haplogroup
+wgsextract --input sample.bam lineage y
 wgsextract --input sample.bam lineage y-str --panel Y-37
 ```
 
-Native Yleaf-derived results go to `<outdir>/yleaf/`: prediction TSV, marker tables and `run.json` record the upstream/data tag, build, tree and QC settings. No external Yleaf installation is needed. Tables download on demand, with pinned SHA-256 verification, into the configured reference library. CRAM and variant-only VCF inference require the matching `--ref`; targeted VCF panels should use `--no-ref-inference`. Choose `--tree yfull|yfull_v10|ftdna|isogg`; the default `yfull` is a pinned YFull YTree release (14.06.0), whose tree (CC-BY-4.0) and YBrowse-derived marker tables (CC-BY-SA) are separate [data modules](reference.html#licences){.inline-link}, and results and `run.json` record the tree's name, version, date and license. Register your own trees in config.toml `[y_trees.<id>]` tables (local files, or URLs pinned by SHA-256), or pass a one-off `--tree-file` with `--pos-file`; the `y_tree` setting picks the default tree (see the native Yleaf README). A missing or `NA` haplogroup is an error, not a successful prediction. Credits: Yleaf authors at Erasmus MC; Ralf et al., *Mol Biol Evol* (2018), [doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032). Use `lineage mt-haplogroup` for the maternal haplogroup with Haplogrep 3 (version 3 or later is required).
+Native Yleaf-derived results go to `<outdir>/yleaf/`: prediction TSV, marker tables and `run.json` record the upstream/data tag, build, tree and QC settings. No external Yleaf installation is needed. Tables download on demand, with pinned SHA-256 verification, into the configured reference library. CRAM and variant-only VCF inference require the matching `--ref`; targeted VCF panels should use `--no-ref-inference`. Choose `--tree yfull|yfull_v10|ftdna|isogg`; the default `yfull` is a pinned YFull YTree release (14.06.0), whose tree (CC-BY-4.0) and YBrowse-derived marker tables (CC-BY-SA) are separate [data modules](reference.html#licences){.inline-link}, and results and `run.json` record the tree's name, version, date and license. Register your own trees in config.toml `[y_trees.<id>]` tables (local files, or URLs pinned by SHA-256), or pass a one-off `--tree-file` with `--pos-file`; the `y_tree` setting picks the default tree (see the native Yleaf README). A missing or `NA` haplogroup is an error, not a successful prediction. Credits: Yleaf authors at Erasmus MC; Ralf et al., *Mol Biol Evol* (2018), [doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032). Use `lineage mt` for the maternal haplogroup with Haplogrep 3 (version 3 or later is required).
 
-`lineage mt-haplogroup` classifies against `--tree phylotree-fu-rcrs` (PhyloTree 17 Forensic Update 1.3, the default), `phylotree-rcrs` (PhyloTree 17.3) or `mitotree-rcrs` (Mitotree 2026.05.06); set the default with the `haplogrep_tree` setting. Trees download on first use from their upstream GitHub releases, with pinned SHA-256 verification of the archive and every file, into `<reference library>/haplogrep3/trees/`. `haplogrep_results.txt` and the result manifest record the tree and the Haplogrep version. `--contamination` also runs haplocheck (Weissensteiner et al., *Genome Research* 2021): from a BAM/CRAM it calls heteroplasmies with mutserve first; a VCF must carry heteroplasmy levels (FORMAT/AF). Its report, `haplocheck_contamination.txt`, gives the contamination status and level, and a `YES` adds an `mt_contamination` warning. Haplogrep 3 and haplocheck are Java tools from Bioconda; native Windows ARM64 runs restricted builds of them that accept VCF and BAM/CRAM input but not FASTA.
+`lineage mt` classifies against `--tree phylotree-fu-rcrs` (PhyloTree 17 Forensic Update 1.3, the default), `phylotree-rcrs` (PhyloTree 17.3) or `mitotree-rcrs` (Mitotree 2026.05.06); set the default with the `haplogrep_tree` setting. Trees download on first use from their upstream GitHub releases, with pinned SHA-256 verification of the archive and every file, into `<reference library>/haplogrep3/trees/`. `haplogrep_results.txt` and the result manifest record the tree and the Haplogrep version. `--contamination` also runs haplocheck (Weissensteiner et al., *Genome Research* 2021): from a BAM/CRAM it calls heteroplasmies with mutserve first; a VCF must carry heteroplasmy levels (FORMAT/AF). Its report, `haplocheck_contamination.txt`, gives the contamination status and level, and a `YES` adds an `mt_contamination` warning. Haplogrep 3 and haplocheck are Java tools from Bioconda; native Windows ARM64 runs restricted builds of them that accept VCF and BAM/CRAM input but not FASTA.
 
 `lineage y-str` writes FamilyTreeDNA Y-12 to Y-111, PowerPlex Y23 or Yfiler Plus repeat counts to `<outdir>/ystr/`, including an FTDNA-ordered CSV. Markers that short reads cannot span are reported as no-calls rather than guessed. 99.9% of calls on 30x 1000 Genomes samples match their published PowerPlex Y23 typings.
 :::
@@ -138,9 +138,9 @@ wgsextract vcf filter --vcf-input calls.vcf.gz --gene BRCA1
 wgsextract vcf filter --vcf-input calls.vcf.gz --expr 'QUAL>30'
 
 # Pharmacogenomics: CYP2D6 and HLA from the reads, the rest from the VCF
-wgsextract --input sample.cram --outdir out typing cyp2d6
-wgsextract --input sample.cram --outdir out typing hla
-wgsextract vcf pharmcat --vcf-input calls.vcf.gz \
+wgsextract --input sample.cram --outdir out health cyp2d6
+wgsextract --input sample.cram --outdir out health hla
+wgsextract health pgx --vcf-input calls.vcf.gz \
   --outside-call out/sample.cyp2d6.pharmcat.tsv --outside-call out/sample.hla.pharmcat.tsv
 ```
 :::
@@ -160,7 +160,7 @@ SV and CNV workflows look for larger changes. These can be sensitive to sequenci
 
 ::: card
 ### Annotation and filtering
-Annotation tools such as VEP add biological context. Download annotation data with the `ref` commands first; `ref spliceai` fetches Ensembl's open hg38 scores, while hg19 needs a manual BaseSpace download. Gene filters need gene maps from `ref gene-map` (hg19/hg38 only). A filtered list is not a diagnosis. Some genes need reads rather than a VCF: `typing` calls CYP2D6, HLA and repeat expansions from a whole-genome BAM/CRAM.
+Annotation tools such as VEP add biological context. Download annotation data with the `ref` commands first; `ref spliceai` fetches Ensembl's open hg38 scores, while hg19 needs a manual BaseSpace download. Gene filters need gene maps from `ref gene-map` (hg19/hg38 only). A filtered list is not a diagnosis. Some genes need reads rather than a VCF: `health` calls CYP2D6, HLA and repeat expansions from a whole-genome BAM/CRAM.
 
 For research on noncoding variants, `vcf regulatory` adds offline [SCREEN cCRE overlap](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/regulatory-annotation.md){.inline-link} on GRCh38, including promoter-like and enhancer-like elements.
 `vcf gtex` separately writes offline [GTEx v10 eQTL matches](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/gtex-annotation.md){.inline-link} for exact GRCh38 alleles.
@@ -172,7 +172,7 @@ For research on noncoding variants, `vcf regulatory` adds offline [SCREEN cCRE o
 :::
 
 ::: callout
-{{ text: **NVIDIA GPU option:** `align`, `realign`, `vcf gatk` and `vcf deepvariant` accept `--gpu` for Parabricks on Linux x86_64. Prepare Docker, NVIDIA Container Toolkit, a suitable GPU (16 GB+), and the Parabricks image yourself; the CLI only validates them. Native Windows/macOS and Linux ARM64 GPU paths are unsupported; WSL2 is untested. Ultima flow workflows are not supported by this path. See [GPU setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md#nvidia-gpus-parabricks){.inline-link} and [hardware and acceleration](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md){.inline-link}. }}
+{{ text: **NVIDIA GPU option:** `reads align`, `reads realign`, `vcf gatk` and `vcf deepvariant` accept `--gpu` for Parabricks on Linux x86_64. Prepare Docker, NVIDIA Container Toolkit, a suitable GPU (16 GB+), and the Parabricks image yourself; the CLI only validates them. Native Windows/macOS and Linux ARM64 GPU paths are unsupported; WSL2 is untested. Ultima flow workflows are not supported by this path. See [GPU setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md#nvidia-gpus-parabricks){.inline-link} and [hardware and acceleration](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md){.inline-link}. }}
 :::
 :::
 :::
@@ -188,7 +188,7 @@ Raw reads are closest to the sequencer output. They preserve information before 
 
 If you plan to compare outputs with third-party services, choose the reference build intentionally. Aligning to hg38 and then trying to use hg19-specific annotations or SNP chip positions can produce confusing results unless you lift over or regenerate the appropriate files.
 
-An explicit `--aligner` is always used as given, and combinations that make no sense (for example `--aligner bwa` with a PacBio platform) are rejected rather than silently changed. minimap2 accepts the PacBio preset names `ccs` and `subread`, mapped to `map-hifi` and `map-pb`. `realign` checks free disk space before starting and reuses previously extracted FASTQs when they exist. Ultima Genomics BAM/CRAMs (`PL:ULTIMA`) are recognized and aligned with BWA-MEM, preserving available flow tags (`tp`, `t0`) in the correct orientation. GATK supplies flow-mode duplicate marking; without it, samtools marking is used with a warning. bcftools uses `-X ultima`; GATK flow calling and DeepVariant's `ULTIMA` model additionally require flow metadata and tags.
+An explicit `--aligner` is always used as given, and combinations that make no sense (for example `--aligner bwa` with a PacBio platform) are rejected rather than silently changed. minimap2 accepts the PacBio preset names `ccs` and `subread`, mapped to `map-hifi` and `map-pb`. `reads realign` checks free disk space before starting and reuses previously extracted FASTQs when they exist. Ultima Genomics BAM/CRAMs (`PL:ULTIMA`) are recognized and aligned with BWA-MEM, preserving available flow tags (`tp`, `t0`) in the correct orientation. GATK supplies flow-mode duplicate marking; without it, samtools marking is used with a warning. bcftools uses `-X ultima`; GATK flow calling and DeepVariant's `ULTIMA` model additionally require flow metadata and tags.
 
 Ultima data includes MyHeritage and Nebula/DNA360 WGS. Automatic DeepVariant `ULTIMA` selection requires an Ultima read group, its flow order (`FO`), and detected flow tags; prepare the experimental `google/deepvariant:gh1100-ultima` image for that path, which is not enabled on ARM64. MyHeritage CRAMs without flow tags are called as ordinary short reads instead: by default DeepVariant selects `WGS`, using `google/deepvariant:1.10.0` on Linux x86_64/macOS or the locally built ARM64 image on Linux ARM64. The selected image must already be installed for the Docker path. Low-pass MyHeritage WGS (about 2x) is too shallow for reliable genotypes without imputation, which WGS Extract does not provide. `info` recognizes MyHeritage's Ultima read names (v0.6.6 and later).
 
@@ -201,16 +201,16 @@ Paired short-read realignment streams into BWA/BWA-MEM2 without FASTQ intermedia
 ```
 wgsextract --input sample_R1.fastq.gz qc fastqc
 wgsextract qc fastp --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz
-wgsextract align --r1 sample_fp_1.fastq.gz --r2 sample_fp_2.fastq.gz --ref /refs/hs38.fa
+wgsextract reads align --r1 sample_fp_1.fastq.gz --r2 sample_fp_2.fastq.gz --ref /refs/hs38.fa
 
 # Long reads: pick the platform; the aligner follows (pbmm2 or minimap2)
-wgsextract align --r1 sample.hifi.fastq.gz --platform hifi --ref /refs/hs38.fa
+wgsextract reads align --r1 sample.hifi.fastq.gz --platform hifi --ref /refs/hs38.fa
 
 # Ultima Genomics reads (single-end FASTQ): flow-aware alignment and duplicates
-wgsextract align --r1 sample.ultima.fastq.gz --platform ultima --ref /refs/hs38.fa
+wgsextract reads align --r1 sample.ultima.fastq.gz --platform ultima --ref /refs/hs38.fa
 
 # Re-align an existing BAM/CRAM to a different reference (Ultima detected from its read group)
-wgsextract --input sample.hg19.bam --ref /refs/hs38.fa realign
+wgsextract --input sample.hg19.bam --ref /refs/hs38.fa reads realign
 ```
 :::
 :::
@@ -231,7 +231,7 @@ Before deleting a larger original file, make sure the converted file opens, inde
 ::: card
 ### Sort
 ```
-wgsextract --input sample.bam bam sort
+wgsextract --input sample.bam reads sort
 ```
 Required by most variant callers and random-access tools. Writes `sample_sorted.bam` (or `_sorted.cram` for CRAM input). Coordinate sorting is different from name sorting; use the one expected by your downstream command.
 :::
@@ -239,7 +239,7 @@ Required by most variant callers and random-access tools. Writes `sample_sorted.
 ::: card
 ### Index
 ```
-wgsextract --input sample_sorted.bam bam index
+wgsextract --input sample_sorted.bam reads index
 ```
 Creates `.bai` or `.crai` random-access indexes. Keep indexes beside the primary alignment file so tools can find them automatically.
 :::

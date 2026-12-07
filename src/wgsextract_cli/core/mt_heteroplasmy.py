@@ -1,6 +1,6 @@
 """mtDNA heteroplasmy evidence from mutserve, checked at reviewed variants (#1175).
 
-``lineage mt-haplogroup --contamination`` keeps mutserve's calls (VCF, with
+``lineage mt --contamination`` keeps mutserve's calls (VCF, with
 each call's level, FORMAT/AF) and its per-position read table (``--write-raw``:
 depth and base fractions on each strand) in the mtDNA reference the reads were
 called against. :func:`assess` reads them at each variant of the bundled

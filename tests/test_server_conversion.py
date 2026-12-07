@@ -156,8 +156,8 @@ def test_1992_guided_convert_runs_offline_without_replacing_its_source(
         cram = convert("bam/to-cram", cram_version="3.0")["alignment"]
         cram_bytes = cram.read_bytes()
         round_trip = convert("bam/to-bam", str(cram))["alignment"]
-        sorted_bam = convert("bam/sort")["sorted_alignment"]
-        subset = convert("extract/bam-subset", str(cram), fraction=0.5)["subset_bam"]
+        sorted_bam = convert("reads/sort")["sorted_alignment"]
+        subset = convert("reads/subset", str(cram), fraction=0.5)["subset_bam"]
         fastqs = convert("bam/unalign")
         unaligned = convert("bam/to-ubam", str(cram))["unaligned_bam"]
         status, denied = client.request(
@@ -307,7 +307,7 @@ def test_2066_guided_lineage_requires_complete_single_sample_bam(
     report.write_text("Sample\tHaplogroup\nAlice\tH1\n", encoding="utf-8")
     job = _saved_library_result(
         tmp_path,
-        "lineage/mt-haplogroup",
+        "lineage/mt",
         source,
         FileRecord.describe(report, "haplogroup_report"),
         input=source.path,
@@ -435,7 +435,7 @@ def test_2061_an_alignment_with_an_unnamed_read_group_is_not_single_sample(
         assert files[kit.name]["person_sources_complete"] is False
 
 
-@pytest.mark.parametrize("op", ["align", "realign"])
+@pytest.mark.parametrize("op", ["reads/align", "reads/realign"])
 def test_2061_alignment_output_sample_label_keeps_person_lineage(
     tmp_path: Path, work: Path, op: str
 ) -> None:
@@ -457,7 +457,7 @@ def test_2061_alignment_output_sample_label_keeps_person_lineage(
     source, output = records
     assert output.artifact is not None
     output.artifact.sources = [edge(source)]
-    source_param = "r1" if op == "align" else "input"
+    source_param = "r1" if op == "reads/align" else "input"
     _saved_library_result(
         tmp_path,
         op,
@@ -472,7 +472,7 @@ def test_2061_alignment_output_sample_label_keeps_person_lineage(
         assert files["aligned.bam"]["person_sources_complete"] is True
 
 
-@pytest.mark.parametrize("op", ["bam/merge", "bam/to-ubam"])
+@pytest.mark.parametrize("op", ["reads/merge", "bam/to-ubam"])
 def test_2061_bam_output_sample_label_keeps_person_lineage(
     tmp_path: Path, work: Path, op: str
 ) -> None:
@@ -486,9 +486,9 @@ def test_2061_bam_output_sample_label_keeps_person_lineage(
             ],
             work / f"reads-{index}.bam",
         )
-        for index in range(1, 3 if op == "bam/merge" else 2)
+        for index in range(1, 3 if op == "reads/merge" else 2)
     ]
-    params = {"inputs": sources} if op == "bam/merge" else {"input": sources[0]}
+    params = {"inputs": sources} if op == "reads/merge" else {"input": sources[0]}
     with _serve(tmp_path, [work]) as http:
         job = _job(
             http, op, **params, sample="output-label", outdir=str(work), threads=1
@@ -625,7 +625,7 @@ def test_2005_lossy_subsets_never_qualify_even_when_they_keep_every_read(
     with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
         conversion = _convert(client, bam, ref, region="chr1")
         # A region-restricted conversion is ineligible independently of the size.
-        subset = _convert(client, bam, ref, "extract/bam-subset", fraction=0.999)
+        subset = _convert(client, bam, ref, "reads/subset", fraction=0.999)
         subset_path = subset["result"]["outputs"][0]["path"]
         counts = [
             run_command(["samtools", "view", "-c", path], capture_output=True).stdout

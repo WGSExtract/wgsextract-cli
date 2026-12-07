@@ -1,4 +1,4 @@
-# Offline tooling to build the qc ancestry reference (issue #620).
+# Offline tooling to build the ancestry admixture reference (issue #620).
 # Not part of the CLI: `pixi run -m scripts/ancestry_reference/pixi.toml build ...`.
 [workspace]
 name = "wgsextract-ancestry-reference"

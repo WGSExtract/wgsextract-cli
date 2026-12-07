@@ -60,12 +60,17 @@ from .operations import PathGuard
 from .transport import DiskEstimate, Estimate
 
 _STEPS = {
-    "align": ["Align reads", "Sort alignment", "Index alignment"],
-    "realign": ["Prepare reads", "Align reads", "Sort alignment", "Index alignment"],
-    "bam/sort": ["Sort reads", "Write sorted alignment", "Index alignment"],
+    "reads/align": ["Align reads", "Sort alignment", "Index alignment"],
+    "reads/realign": [
+        "Prepare reads",
+        "Align reads",
+        "Sort alignment",
+        "Index alignment",
+    ],
+    "reads/sort": ["Sort reads", "Write sorted alignment", "Index alignment"],
     "bam/to-bam": ["Convert alignment to BAM", "Index alignment"],
     "bam/to-cram": ["Convert alignment to CRAM", "Index alignment"],
-    "bam/index": ["Index alignment"],
+    "reads/index": ["Index alignment"],
     "vcf/index": ["Index variants"],
     "vcf/bgzf": ["Compress variants", "Index variants"],
     "vcf/sort": ["Sort variants", "Index variants"],
@@ -84,9 +89,9 @@ _STEPS = {
     "vcf/impute": ["Impute genotypes", "Write and index variants"],
 }
 _MODELED: dict[str, Operation] = {
-    "align": "align",
-    "realign": "realign",
-    "bam/sort": "sort",
+    "reads/align": "align",
+    "reads/realign": "realign",
+    "reads/sort": "sort",
     "bam/to-bam": "to-bam",
     "bam/to-cram": "to-cram",
     "vcf/snp": "snp",
@@ -95,11 +100,11 @@ _MODELED: dict[str, Operation] = {
     "vcf/deepvariant": "deepvariant",
 }
 _DURATIONS = {
-    "align": "ButtonAlignBAM",
-    "bam/sort": "GenSortedBAM",
+    "reads/align": "ButtonAlignBAM",
+    "reads/sort": "GenSortedBAM",
     "bam/to-bam": "CRAMtoBAM",
     "bam/to-cram": "BAMtoCRAM",
-    "bam/index": "GenBAMIndex",
+    "reads/index": "GenBAMIndex",
     "microarray": "ButtonMicroarrayDNA",
     "vcf/snp": "ButtonSNPVCF",
     "vcf/indel": "ButtonInDelVCF",
@@ -107,10 +112,10 @@ _DURATIONS = {
 _MAX_FAI_BYTES = 8 << 20
 _NO_DOWNLOADS = frozenset(
     {
-        "bam/sort",
+        "reads/sort",
         "bam/to-bam",
         "bam/to-cram",
-        "bam/index",
+        "reads/index",
         "vcf/index",
         "vcf/bgzf",
         "vcf/sort",
@@ -175,11 +180,11 @@ def plan_resources(
         if name in {"bam/to-bam", "bam/to-cram"}
         else thread_plan.sort
     )
-    if name in {"bam/index", "vcf/index", "vcf/annotate", "vcf/chain-annotate"}:
+    if name in {"reads/index", "vcf/index", "vcf/annotate", "vcf/chain-annotate"}:
         # A wrapper need not use the caller's general-purpose thread setting.
-        if name in {"bam/index", "vcf/index"}:
+        if name in {"reads/index", "vcf/index"}:
             result["threads"] = 1
-    elif name in {"align", "realign"}:
+    elif name in {"reads/align", "reads/realign"}:
         # With more than one stage, automatic tuning can use different counts.
         result["threads"] = getattr(params, "threads", None)
     else:
@@ -193,7 +198,7 @@ def plan_resources(
 
     if not outdir or is_network_path(outdir):
         return
-    if name == "bam/index" and path is not None and _is_alignment(path):
+    if name == "reads/index" and path is not None and _is_alignment(path):
         _publish(result, [estimate_alignment_index(path)], guard)
     elif isinstance(params, VcfCallParams) and path is not None:
         _multi_call(result, params, path, outdir, temp, reference, threads, guard)
@@ -218,7 +223,7 @@ def plan_resources(
                 "VEP's effective engine and any upstream variant calling are not sized."
             )
     elif (operation := _MODELED.get(name)) and (
-        _is_alignment(path) or name in {"align", "realign"}
+        _is_alignment(path) or name in {"reads/align", "reads/realign"}
     ):
         plan = _single(
             result, operation, params, values, path, checked, outdir, temp,

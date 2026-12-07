@@ -144,7 +144,7 @@ def _basecall(tmp_path, source, **params):
     params.setdefault("models_dir", tmp_path / "models")
     params.setdefault("device", "cpu")
     params.setdefault("outdir", tmp_path / "out")
-    return api.align.basecall(api.BasecallParams(input=source, **params))
+    return api.reads.basecall(api.ReadsBasecallParams(input=source, **params))
 
 
 def test_1052_basecall_model_selection_requires_explicit_download(tmp_path):
@@ -188,7 +188,7 @@ def test_modified_bases_survive_into_the_aligned_bam(tmp_path, genome, dorado):
     assert argv[-2:] == ["--modified-bases", "5mCG_5hmCG"]
 
     run_wgsextract(
-        "align", "--r1", str(bam), "--ref", str(ref), "--outdir",
+        "reads", "align", "--r1", str(bam), "--ref", str(ref), "--outdir",
         str(tmp_path / "aligned"), "--threads", "1", "--memory", "256M",
     )  # fmt: skip
 
@@ -209,7 +209,7 @@ def test_modified_bases_survive_into_the_aligned_bam(tmp_path, genome, dorado):
 
 def _align(bam, ref, outdir):
     run_wgsextract(
-        "align", "--r1", str(bam), "--ref", str(ref), "--outdir", str(outdir),
+        "reads", "align", "--r1", str(bam), "--ref", str(ref), "--outdir", str(outdir),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
     [aligned] = Path(outdir).glob("*.bam")
@@ -257,7 +257,7 @@ def test_realign_keep_fastq_keeps_the_basecaller_models(tmp_path, genome, dorado
     aligned = _align(tmp_path / "out" / "run.hac.bam", ref, tmp_path / "aligned")
 
     run_wgsextract(
-        "realign", "--input", str(aligned), "--ref", str(ref), "--keep-fastq",
+        "reads", "realign", "--input", str(aligned), "--ref", str(ref), "--keep-fastq",
         "--outdir", str(tmp_path / "re"), "--threads", "1", "--memory", "256M",
     )  # fmt: skip
 

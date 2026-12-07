@@ -20,7 +20,7 @@ test("guided Convert switches from CRAM to BAM without passing CRAM-only setting
 
 test("guided Convert sends a fraction for read subsets and refuses invalid or nonlocal inputs", () => {
   const input = "/samples/fixture.bam";
-  const op = "extract/bam-subset";
+  const op = "reads/subset";
   for (const percent of [0, 100, NaN, undefined]) {
     assert.equal(convertRequest({ input, op, percent }), undefined);
   }

@@ -17,7 +17,7 @@ from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import RangeServer
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._runtime import Cancelled
-from wgsextract_cli.commands.vcf.pharmcat import pharmcat_directory
+from wgsextract_cli.commands.health.pharmcat import pharmcat_directory
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core import pharmcat_resources as resources
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor

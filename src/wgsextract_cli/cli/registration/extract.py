@@ -4,7 +4,6 @@ import argparse
 
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.extract import (
-    BamSubsetParams,
     CustomParams,
     ExtractRegionParams,
     MitoFastaParams,
@@ -73,11 +72,6 @@ CERTIFICATION = {
         "test_extract_region.py",
         "Regional BAM and CRAM outputs checked on fixture alignments.",
     ),
-    "extract bam-subset": tested(
-        _REVIEWED,
-        "test_extract_commands.py",
-        "Read fraction and output checked on fixture BAMs.",
-    ),
 }
 
 NEEDS = {
@@ -92,11 +86,9 @@ NEEDS = {
     "extract unmapped": _n(MINUTES, *_SAM, optional="bcftools"),
     "extract custom": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
     "extract region": _n(HOURS, *_SAM, optional="bcftools bgzip tabix"),
-    "extract bam-subset": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
 }
 
 
-cmd_bam_subset = command_handler("wgsextract_cli.commands.extract", "cmd_bam_subset")
 cmd_custom = command_handler("wgsextract_cli.commands.extract", "cmd_custom")
 cmd_mito_fasta = command_handler("wgsextract_cli.commands.extract", "cmd_mito_fasta")
 cmd_mito_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_mito_vcf")
@@ -122,7 +114,6 @@ def register(
         ("mito-fasta", MitoFastaParams, cmd_mito_fasta),
         ("mito-vcf", MitoVcfParams, cmd_mito_vcf),
         ("mt-bam", MtBamParams, cmd_mt_bam),
-        ("bam-subset", BamSubsetParams, cmd_bam_subset),
         ("ydna-bam", YdnaBamParams, cmd_ydna_bam),
         ("ydna-vcf", YdnaVcfParams, cmd_ydna_vcf),
         ("y-mt-extract", YMtExtractParams, cmd_y_mt_extract),

@@ -112,7 +112,7 @@
             </button>
           {/if}
           {#if canEdit && !reserved(file.id)}
-            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "bam/sort" || op === "ref/index" || ((op === "vcf/bgzf" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
+            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "reads/sort" || op === "ref/index" || ((op === "vcf/bgzf" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
               {@const action = repairTarget({ repair }, "")}
               {#if action}
                 <a
@@ -128,7 +128,7 @@
                 </a>
               {/if}
             {/each}
-            {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress || file.readiness?.quick_sort) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "bam/sort")}
+            {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress || file.readiness?.quick_sort) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "reads/sort")}
               <AddIndex {file} onSubmitted={submitted} />
             {/if}
           {/if}

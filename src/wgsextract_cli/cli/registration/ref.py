@@ -485,13 +485,13 @@ def register(
         "somalier",
         RefSomalierParams,
         cmd_somalier,
-        "Explicitly fetch somalier's hash-pinned sites and 1000 Genomes sketches for qc relate.",
+        "Explicitly fetch somalier's hash-pinned sites and 1000 Genomes sketches for ancestry relate.",
     )
     add(
         "ancestry",
         RefAncestryParams,
         cmd_ancestry_reference,
-        "Fetch the hash-pinned ancestry reference for qc ancestry.",
+        "Fetch the hash-pinned ancestry reference for ancestry admixture.",
     )
     add(
         "gnomad-sv",

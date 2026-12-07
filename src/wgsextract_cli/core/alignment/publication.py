@@ -61,7 +61,7 @@ def alignment_sidecars(
 
 
 def alignment_unindex_candidates(source: Path) -> tuple[Path, ...]:
-    """Candidate index paths ``bam unindex`` checks and removes for ``source``,
+    """Candidate index paths ``reads unindex`` checks and removes for ``source``,
     derived from its detected content format rather than its extension."""
     return tuple(
         dict.fromkeys(

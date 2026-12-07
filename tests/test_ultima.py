@@ -244,7 +244,7 @@ def test_align_ultima_bam_carries_flow_tags_through_bwa(tmp_path):
     read = (f"r1\t4\t*\t0\t0\t*\t*\t0\t0\t{seq.translate(comp)[::-1]}\t{'I' * 100}"
             f"\ttp:B:c,{tp}\tt0:Z:{t0}\tRG:Z:Z0138")  # fmt: skip
     bam = sam_to_bam([_RG, read], tmp_path / "ug.bam")
-    run_wgsextract("align", "--r1", bam, "--ref", str(ref), "--outdir",
+    run_wgsextract("reads", "align", "--r1", bam, "--ref", str(ref), "--outdir",
                    str(tmp_path / "o"))  # fmt: skip
     (out,) = [r for r in _samtools_reads(tmp_path / "o" / "ug_aligned.bam")
               if not int(r.split("\t")[1]) & 0x900]  # fmt: skip

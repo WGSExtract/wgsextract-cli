@@ -28,29 +28,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "--outdir, else beside the input.",
         f"wgsextract qc vcf {_VCF_IN}",
     ),
-    "qc relate": _h(
-        "relate.samples.tsv, relate.pairs.tsv, HTML and somalier/ sketches. "
-        "See docs/relate.md.",
-        "wgsextract qc relate me.cram",
-        "wgsextract qc relate child.cram mother.cram father.cram --ped trio.ped",
-        "wgsextract qc relate me.cram somalier/cousin.somalier --no-ancestry",
-    ),
-    "qc ancestry": _h(
-        "<stem>.ancestry.tsv: K=7 and K=12 proportions with confidence intervals.",
-        "wgsextract qc ancestry --input sample.cram",
-        "wgsextract qc ancestry --input 23andme_raw.txt",
-    ),
     "qc contamination": _h(
         "<stem>.contamination.selfSM (FREEMIX) and <stem>.contamination.Ancestry.",
         "wgsextract qc contamination --input sample.cram",
         "wgsextract qc contamination --input sample.bam --sites 10k",
-    ),
-    "qc roh": _h(
-        "<stem>.roh.tsv (runs), <stem>.roh.json (wgsextract.roh/1: evidence, "
-        "scope, F_ROH, isodisomy review flags, provenance) and "
-        "<stem>.roh.markers.tsv.gz.",
-        "wgsextract qc roh --input sample.vcf.gz --af-file gnomad.genomes.v4.1.sites.chr15.vcf.bgz --regions chr15",
-        "wgsextract qc roh --input sample.vcf.gz --af-file 1kgp_af.vcf.gz --af-tag EUR_AF",
     ),
     "qc fake-data": _h(
         "fake.cram, fake.bam, fake.vcf or fake_R1/_R2.fastq.gz, and the fake "

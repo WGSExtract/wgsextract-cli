@@ -24,8 +24,8 @@ const alignment: Reader = {
 };
 const variants: Reader = { metrics: [["variants", "count"]] };
 const recipes: Readonly<Record<string, Reader>> = {
-  align: alignment,
-  realign: alignment,
+  "reads/align": alignment,
+  "reads/realign": alignment,
   "vcf/call": {
     metrics: [
       ["types", "text"],
@@ -60,7 +60,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["comphet_variants", "count"],
     ],
   },
-  "score/pgs": { scores: true },
+  "health/pgs": { scores: true },
   "vcf/chain-annotate": {
     metrics: [
       ["annotations_applied", "text"],
@@ -104,7 +104,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["freemix_confidence", "text"],
     ],
   },
-  "qc/relate": {
+  "ancestry/relate": {
     relatedness: true,
     metrics: [
       ["samples", "count"],
@@ -129,9 +129,9 @@ const recipes: Readonly<Record<string, Reader>> = {
   },
   "bam/to-cram": alignment,
   "bam/to-bam": alignment,
-  "bam/sort": alignment,
-  "bam/unsort": alignment,
-  "bam/unindex": { metrics: [["removed_indexes", "count"]] },
+  "reads/sort": alignment,
+  "reads/unsort": alignment,
+  "reads/unindex": { metrics: [["removed_indexes", "count"]] },
   "extract/mito-vcf": variants,
   "extract/ydna-vcf": variants,
   "sign/create": { metrics: [["files", "count"]] },
@@ -145,14 +145,14 @@ const recipes: Readonly<Record<string, Reader>> = {
   "sample/show": { inspection: true },
   "sample/set": { inspection: true },
   "sample/unset": { inspection: true },
-  "lineage/mt-haplogroup": {
+  "lineage/mt": {
     metrics: [
       ["haplogroup", "text"],
       ["haplogroup_quality", "number"],
       ["mt_contamination", "text"],
     ],
   },
-  "lineage/y-haplogroup": {
+  "lineage/y": {
     metrics: [
       ["haplogroup", "text"],
       ["haplogroup_marker", "text"],
@@ -166,7 +166,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["called", "count"],
     ],
   },
-  "qc/ancestry": {
+  "ancestry/admixture": {
     metrics: [
       ["ancestry_sites", "count"],
       ["ancestry_build", "text"],

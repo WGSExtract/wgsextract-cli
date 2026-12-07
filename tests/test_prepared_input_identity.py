@@ -80,8 +80,8 @@ def test_1093_pharmcat_reports_keep_the_supplied_plain_symlink_basename(
     except OSError as error:
         pytest.skip(f"Symlinks unavailable: {error}")
     output = tmp_path / "out"
-    api.vcf.pharmcat(
-        api.VcfPharmcatParams(vcf_input=source, pharmcat_dir=release, outdir=output)
+    api.health.pgx(
+        api.HealthPgxParams(vcf_input=source, pharmcat_dir=release, outdir=output)
     )
     assert (output / "sample.report.html").is_file()
     assert (output / "sample.phenotype.json").is_file()

@@ -217,7 +217,7 @@ The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
 
 For the guided ancestry workflow, `--mock-guided` allows same-origin
-submissions for `qc/ancestry` and the two lineage operations on the
+submissions for `ancestry/admixture` and the two lineage operations on the
 loopback mock. The preview does not fetch models or read real genomes.
 The guided form uses a new output directory per run under `WGSEv6` beside
 the source, so operations with fixed report names cannot overwrite one
@@ -283,7 +283,7 @@ the Phase 0 scaffold.
 ### Guided conversion
 
 Convert submits existing typed operations (`bam/to-cram`, `bam/to-bam`,
-`bam/sort`, `bam/unalign`, `bam/to-ubam`, `extract/bam-subset`) with networking
+`reads/sort`, `bam/unalign`, `bam/to-ubam`, `reads/subset`) with networking
 off. Each run writes into a separate `convert-*` directory under the selected
 folder or the source's `WGSEv6` output area. Person-scoped forms use only ready
 BAM/CRAM files assigned to that person. The task leaves the source in place

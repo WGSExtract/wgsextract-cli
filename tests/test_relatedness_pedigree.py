@@ -37,8 +37,8 @@ def test_1993_expected_pedigree_uses_unknowns_for_unmapped_inputs(
 def test_1993_generated_pedigree_does_not_assert_unknown_pairs(
     family: Path, tmp_path: Path
 ) -> None:
-    result = api.qc.relate(
-        api.RelateParams(
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=tuple(
                 family / f"{name}.bam" for name in ("dad", "mom", "kid", "stranger")
             ),

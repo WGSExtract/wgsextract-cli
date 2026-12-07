@@ -41,7 +41,7 @@ def test_fastq_archive_1432_preserves_noncanonical_bytes_and_duplicate_names(
     r2.write_bytes(gz)
     assert main(
         [
-            "fastq",
+            "reads",
             "archive",
             "--r1",
             str(r1),
@@ -55,8 +55,8 @@ def test_fastq_archive_1432_preserves_noncanonical_bytes_and_duplicate_names(
     result = json.loads(capsys.readouterr().out)
     assert {item["role"] for item in result["inputs"]} == {"fastq_r1", "fastq_r2"}
     assert {item["role"] for item in result["outputs"]} == {"fastq_archive"}
-    result = api.fastq.restore(
-        api.FastqRestoreParams(input=archive, output=restored[0], output_r2=restored[1])
+    result = api.reads.restore(
+        api.ReadsRestoreParams(input=archive, output=restored[0], output_r2=restored[1])
     )
     assert [item.role for item in result.inputs] == ["fastq_archive"]
     assert {item.role for item in result.outputs} == {"fastq_r1", "fastq_r2"}
@@ -76,13 +76,13 @@ def test_fastq_archive_1432_checks_digest_before_publishing_either_mate(
     r1, r2, archive = (tmp_path / name for name in ("r1.fq", "r2.fq", "reads.wgfq"))
     r1.write_bytes(R1)
     r2.write_bytes(R2)
-    api.fastq.archive(api.FastqArchiveParams(r1=r1, r2=r2, output=archive))
+    api.reads.archive(api.ReadsArchiveParams(r1=r1, r2=r2, output=archive))
     contents = bytearray(archive.read_bytes())
     contents[offset] ^= 1
     archive.write_bytes(contents)
     first, second = (tmp_path / name for name in ("restored1.fq", "restored2.fq"))
-    result = api.fastq.restore(
-        api.FastqRestoreParams(input=archive, output=first, output_r2=second),
+    result = api.reads.restore(
+        api.ReadsRestoreParams(input=archive, output=first, output_r2=second),
         check=False,
     )
     assert result.error and result.error.code == "fastq_restore_failed"
@@ -100,8 +100,8 @@ def test_fastq_archive_1432_rejects_wrong_pairing(tmp_path, wrong):
     r1, r2, archive = (tmp_path / name for name in ("r1.fq", "r2.fq", "reads.wgfq"))
     r1.write_bytes(b"@alpha/1\nA\n+\n!\n")
     r2.write_bytes(wrong)
-    result = api.fastq.archive(
-        api.FastqArchiveParams(r1=r1, r2=r2, output=archive), check=False
+    result = api.reads.archive(
+        api.ReadsArchiveParams(r1=r1, r2=r2, output=archive), check=False
     )
     assert result.error and result.error.code == "fastq_archive_failed"
     assert "pair 1" in result.error.message
@@ -116,13 +116,13 @@ def test_fastq_archive_1432_restores_single_end_and_refuses_to_replace_a_source(
     )
     original = b"@plain\nACGTT\n+\n!@#$%\n@plain\nNG\n+\n##\n"
     reads.write_bytes(original)
-    api.fastq.archive(api.FastqArchiveParams(r1=reads, output=archive))
-    result = api.fastq.restore(
-        api.FastqRestoreParams(input=archive, output=reads), check=False
+    api.reads.archive(api.ReadsArchiveParams(r1=reads, output=archive))
+    result = api.reads.restore(
+        api.ReadsRestoreParams(input=archive, output=reads), check=False
     )
     assert result.error and result.error.code == "fastq_output_conflict"
     assert reads.read_bytes() == original
-    api.fastq.restore(api.FastqRestoreParams(input=archive, output=restored))
+    api.reads.restore(api.ReadsRestoreParams(input=archive, output=restored))
     assert restored.read_bytes() == original
 
 
@@ -134,8 +134,8 @@ def test_fastq_archive_refuses_a_mate_where_its_manifest_will_go(tmp_path):
     r2.parent.mkdir(parents=True)
     r1.write_bytes(R1)
     r2.write_bytes(R2)
-    result = api.fastq.archive(
-        api.FastqArchiveParams(r1=r1, r2=r2, output=lab / "reads.wgfq"), check=False
+    result = api.reads.archive(
+        api.ReadsArchiveParams(r1=r1, r2=r2, output=lab / "reads.wgfq"), check=False
     )
     assert result.error and result.error.code == "fastq_output_conflict"
     assert r2.read_bytes() == R2
@@ -145,10 +145,10 @@ def test_fastq_archive_1432_refuses_nested_restore_paths_before_writing(tmp_path
     r1, r2, archive = (tmp_path / name for name in ("r1.fq", "r2.fq", "reads.wgfq"))
     r1.write_bytes(R1)
     r2.write_bytes(R2)
-    api.fastq.archive(api.FastqArchiveParams(r1=r1, r2=r2, output=archive))
+    api.reads.archive(api.ReadsArchiveParams(r1=r1, r2=r2, output=archive))
     first = tmp_path / "first"
-    result = api.fastq.restore(
-        api.FastqRestoreParams(input=archive, output=first, output_r2=first / "r2.fq"),
+    result = api.reads.restore(
+        api.ReadsRestoreParams(input=archive, output=first, output_r2=first / "r2.fq"),
         check=False,
     )
     assert result.error and result.error.code == "fastq_output_conflict"
@@ -164,7 +164,7 @@ def test_fastq_archive_1432_failure_card_cannot_overwrite_a_mate(tmp_path):
     with pytest.raises(SystemExit) as error:
         main(
             [
-                "fastq",
+                "reads",
                 "archive",
                 "--r1",
                 str(r1),
@@ -185,7 +185,7 @@ def test_1726_fastq_error_links_to_help_in_stderr_manifest_and_card(tmp_path, ca
     with pytest.raises(SystemExit) as error:
         main(
             [
-                "fastq",
+                "reads",
                 "restore",
                 "--input",
                 str(tmp_path / "missing.wgfq"),
@@ -219,7 +219,7 @@ def test_fastq_archive_1432_refuses_missing_newline_between_blocks(tmp_path):
         reads = tmp_path / f"r{i}.fq"
         archive = tmp_path / f"r{i}.wgfq"
         reads.write_bytes(content)
-        api.fastq.archive(api.FastqArchiveParams(r1=reads, output=archive))
+        api.reads.archive(api.ReadsArchiveParams(r1=reads, output=archive))
         archives.append(archive.read_bytes())
     # Use two individually valid blocks and recompute the stream checksum.
     invalid = tmp_path / "joined.wgfq"
@@ -227,8 +227,8 @@ def test_fastq_archive_1432_refuses_missing_newline_between_blocks(tmp_path):
         archives[0][:-40] + archives[1][7:-32] + hashlib.sha256(first + second).digest()
     )
     restored = tmp_path / "restore.fq"
-    result = api.fastq.restore(
-        api.FastqRestoreParams(input=invalid, output=restored), check=False
+    result = api.reads.restore(
+        api.ReadsRestoreParams(input=invalid, output=restored), check=False
     )
     assert result.error and result.error.code == "fastq_restore_failed"
     assert "line ending" in result.error.message
@@ -243,8 +243,8 @@ def test_fastq_archive_1432_restores_two_bit_streams_with_sparse_literals(tmp_pa
     quality = b"F:,#" * 31 + b"~" + b"#:F," * 18 + b"!"
     original = b"@packed\n" + bases + b"\n+packed\n" + quality
     reads.write_bytes(original)
-    api.fastq.archive(api.FastqArchiveParams(r1=reads, output=archive))
-    api.fastq.restore(api.FastqRestoreParams(input=archive, output=restored))
+    api.reads.archive(api.ReadsArchiveParams(r1=reads, output=archive))
+    api.reads.restore(api.ReadsRestoreParams(input=archive, output=restored))
     assert restored.read_bytes() == original
 
 
@@ -253,11 +253,11 @@ def test_fastq_archive_1432_expands_home_paths_in_the_python_api(tmp_path, monke
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     original = b"@home\nA\n+\n!\n"
     (tmp_path / "r.fq").write_bytes(original)
-    api.fastq.archive(
-        api.FastqArchiveParams(r1=Path("~/r.fq"), output=Path("~/r.wgfq"))
+    api.reads.archive(
+        api.ReadsArchiveParams(r1=Path("~/r.fq"), output=Path("~/r.wgfq"))
     )
-    result = api.fastq.restore(
-        api.FastqRestoreParams(input=Path("~/r.wgfq"), output=Path("~/restored.fq"))
+    result = api.reads.restore(
+        api.ReadsRestoreParams(input=Path("~/r.wgfq"), output=Path("~/restored.fq"))
     )
     assert (tmp_path / "restored.fq").read_bytes() == original
     assert Path(result.outputs[0].path) == tmp_path / "restored.fq"
@@ -270,8 +270,8 @@ def test_fastq_archive_1432_preserves_a_line_at_the_documented_limit(tmp_path):
     bases = b"A" * ((8 << 20) - 1)
     original = b"@long\n" + bases + b"\n+\n" + b"F" * len(bases) + b"\n"
     reads.write_bytes(original)
-    api.fastq.archive(api.FastqArchiveParams(r1=reads, output=archive))
-    api.fastq.restore(api.FastqRestoreParams(input=archive, output=restored))
+    api.reads.archive(api.ReadsArchiveParams(r1=reads, output=archive))
+    api.reads.restore(api.ReadsRestoreParams(input=archive, output=restored))
     assert restored.read_bytes() == original
 
 
@@ -282,10 +282,10 @@ def test_fastq_archive_1432_allows_distinct_case_on_case_sensitive_storage(tmp_p
     r1, r2, archive = (tmp_path / name for name in ("r1.fq", "r2.fq", "reads.wgfq"))
     r1.write_bytes(R1)
     r2.write_bytes(R2)
-    api.fastq.archive(api.FastqArchiveParams(r1=r1, r2=r2, output=archive))
+    api.reads.archive(api.ReadsArchiveParams(r1=r1, r2=r2, output=archive))
     first, second = (tmp_path / name for name in ("mate.fq", "MATE.fq"))
-    api.fastq.restore(
-        api.FastqRestoreParams(input=archive, output=first, output_r2=second)
+    api.reads.restore(
+        api.ReadsRestoreParams(input=archive, output=first, output_r2=second)
     )
     assert (first.read_bytes(), second.read_bytes()) == (R1, R2)
 
@@ -299,8 +299,8 @@ def test_fastq_archive_1447_refuses_a_manifest_that_aliases_its_source(tmp_path)
     source.write_bytes(R1)
     manifest.hardlink_to(source)
 
-    result = api.fastq.archive(
-        api.FastqArchiveParams(r1=source, output=archive), check=False
+    result = api.reads.archive(
+        api.ReadsArchiveParams(r1=source, output=archive), check=False
     )
 
     assert result.error and result.error.code == "fastq_output_conflict"
@@ -316,13 +316,13 @@ def test_fastq_restore_1447_manifest_cannot_replace_the_second_mate(tmp_path):
     r1, r2, archive = (tmp_path / name for name in ("r1.fq", "r2.fq", "reads.wgfq"))
     r1.write_bytes(R1)
     r2.write_bytes(R2)
-    api.fastq.archive(api.FastqArchiveParams(r1=r1, r2=r2, output=archive))
+    api.reads.archive(api.ReadsArchiveParams(r1=r1, r2=r2, output=archive))
     first = tmp_path / "restored.fq"
     (tmp_path / "manifests").mkdir(exist_ok=True)
     second = tmp_path / "manifests" / "RESTORED.FQ.MANIFEST.JSON"
 
-    result = api.fastq.restore(
-        api.FastqRestoreParams(input=archive, output=first, output_r2=second),
+    result = api.reads.restore(
+        api.ReadsRestoreParams(input=archive, output=first, output_r2=second),
         check=False,
     )
 

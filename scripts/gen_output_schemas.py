@@ -46,7 +46,7 @@ SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
 ROH_OUTPUT = SCHEMAS / "wgsextract.roh.1.schema.json"
 HP_OUTPUT = SCHEMAS / "wgsextract.methylation-regions-hp.1.schema.json"
 PARAPHASE_OUTPUT = SCHEMAS / "wgsextract.paraphase.1.schema.json"
-# An input format, not an output: the research panel files `panel check` reads.
+# An input format, not an output: the research panel files `health panel check` reads.
 PANEL_INPUT = SCHEMAS / "wgsextract.panel.1.schema.json"
 
 
@@ -70,7 +70,7 @@ def roh_schema() -> dict[str, object]:
         shapes=shapes,
         schema_id="urn:wgsextract:schema:roh:1",
         title=r.SCHEMA_ID,
-        description="qc roh: runs of homozygosity, their marker evidence, the "
+        description="ancestry roh: runs of homozygosity, their marker evidence, the "
         "assessed scope and F_ROH, isodisomy review flags over imprinted "
         "regions, and the provenance of the population frequencies "
         "(docs/roh.md).",
@@ -164,7 +164,7 @@ def documents() -> dict[Path, dict[str, object]]:
             },
             schema_id="urn:wgsextract:schema:paraphase:1",
             title=paraphase_document.SCHEMA_ID,
-            description="Normalized copy number and haplotype calls from typing paraphase.",
+            description="Normalized copy number and haplotype calls from health paralogs.",
         ),
         PANEL_INPUT: panel_schema(),
     }

@@ -88,47 +88,6 @@ class _ConvertParams(_InputParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class BamSortParams(_ConvertParams):
-    """Coordinate-sort and index the input as ``<input>_sorted.bam`` (or
-    ``.cram``), optionally limited to a region or gene. A whole-file sort first
-    checks that the temporary and final files fit on disk."""
-
-    COMMAND = "bam sort"
-
-    memory: str | None = memory_param()
-    region: str | None = _region_param()
-    gene: str | None = _gene_param()
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamIndexParams(_InputParams):
-    """Index the input in place (``.bai`` or ``.crai``)."""
-
-    COMMAND = "bam index"
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamUnindexParams(_InputParams):
-    """Delete the input's index files (``.bai``, ``.crai``, ``.csi``)."""
-
-    COMMAND = "bam unindex"
-    DELETES = True
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamUnsortParams(_InputParams):
-    """A name-sorted copy as ``<input>_unsorted.bam`` (or ``.cram``): Picard
-    and GATK's queryname order (``SO:queryname``), so mates sit side by side
-    as in an interleaved FASTQ. An unaligned BAM is refused: its reads are in
-    this order already."""
-
-    COMMAND = "bam unsort"
-
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param()
-
-
-@dataclass(frozen=True, kw_only=True)
 class BamToCramParams(_ConvertParams):
     """Convert to an indexed ``<input>.cram``, optionally limited to a region
     or gene."""
@@ -211,66 +170,6 @@ class BamIdentifyParams(_InputParams):
         "@PG and @CO lines.",
         action="store_true",
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamMergeParams(Params):
-    """Merge coordinate-sorted BAM/CRAM files of one sample aligned to the
-    same reference (lanes, or several flow-cell runs) into one indexed file.
-
-    Each run keeps its own read group, all with one sample name (SM) and
-    platform (PL): an input without ``@RG`` lines gets one named after its
-    file. Identical ``@RG`` lines in several inputs are one read group;
-    conflicting ones get distinct IDs, with a warning. Inputs naming different
-    samples or platforms, or repeating each other's reads, are refused.
-    Methylation (MM/ML) and other tags are kept. Reports each input's and the
-    merged file's autosomal depth."""
-
-    COMMAND = "bam merge"
-
-    inputs: tuple[Path, ...] = param(
-        help="Coordinate-sorted BAM/CRAM files aligned to the same reference.",
-        metavar="FILE",
-        path="file",
-        positional=True,
-        required_message="bam merge needs at least two input files.",
-        doc="Two or more coordinate-sorted BAM/CRAM files aligned to the same "
-        "reference.",
-    )
-    output: str | None = param(
-        None,
-        help="Output file name or path (a bare name goes in --outdir; "
-        "default: merged.bam, or merged.cram with --cram).",
-        doc="Output file name or path; a bare name goes in outdir (default: "
-        "merged.bam, or merged.cram with cram).",
-        may_name_file=True,
-    )
-    cram: bool = param(False, help="Write CRAM instead of BAM.", action="store_true")
-    attach_rg: bool = param(
-        False,
-        help="Name every input's read group after its file, even when all "
-        "have @RG lines (inputs without them always get one).",
-        action="store_true",
-    )
-    sample: str | None = param(
-        None,
-        help="Sample name (SM) for every read group; needed when the inputs "
-        "name different samples, e.g. one person's runs labelled differently "
-        "(default: the inputs' sample name, else the output file name).",
-        sample_role="output_label",
-    )
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param("the first input's folder")
-    threads: int | None = threads_param()
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        validate_read_group_value("--sample", self.sample)
-        if self.sample is not None and not self.sample.strip():
-            raise UsageError("--sample must not be blank.")
-        if self.attach_rg:
-            for path in self.inputs:
-                validate_read_group_value("Input file name", path.name)
 
 
 @dataclass(frozen=True, kw_only=True)

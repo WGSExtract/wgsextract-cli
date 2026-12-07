@@ -377,7 +377,7 @@ def test_y_haplogroup_refuses_a_female_sample_before_yleaf(tmp_path):
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
 
     with pytest.raises(WGSExtractError, match="female, declared"):
-        run_wgsextract("lineage", "y-haplogroup", "--input", bam)
+        run_wgsextract("lineage", "y", "--input", bam)
     assert not (tmp_path / "yleaf").exists()
 
 

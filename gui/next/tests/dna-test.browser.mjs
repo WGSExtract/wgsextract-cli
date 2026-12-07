@@ -154,7 +154,7 @@ test(
       route.fulfill({
         json: {
           ready: false,
-          diagnostics: [{ code: "index_missing", message: "No usable index.", repair_op: "bam/index", path: input }],
+          diagnostics: [{ code: "index_missing", message: "No usable index.", repair_op: "reads/index", path: input }],
           disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
         },
       })
@@ -179,7 +179,7 @@ test(
     const after = await run.boundingBox();
     assert.ok(before.y + before.height <= 620 && Math.abs(before.y - after.y) <= 1);
     await repair.press("Enter");
-    await page.waitForURL(/\/next\/tools\/sort-index\?op=bam%2Findex/);
+    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex/);
     assert.equal(page.url().includes(input), false);
   }
 );

@@ -32,7 +32,7 @@ const info = (input: string) => ({ input });
 
 export const analyses: readonly Analysis[] = [
   {
-    op: "qc/ancestry",
+    op: "ancestry/admixture",
     get title() {
       return t.ancestry;
     },
@@ -46,7 +46,7 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref,
   },
   {
-    op: "lineage/mt-haplogroup",
+    op: "lineage/mt",
     get title() {
       return t.mt;
     },
@@ -60,7 +60,7 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref,
   },
   {
-    op: "lineage/y-haplogroup",
+    op: "lineage/y",
     get title() {
       return t.y;
     },

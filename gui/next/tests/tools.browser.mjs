@@ -168,7 +168,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
   const toggle = { type: "boolean", default: false };
   const cases = [
     ["merge-fastq", "fastq/merge", "Merge FASTQ files", "Join sequencing lanes", { input: path, merge_lanes: toggle }],
-    ["split-fastq", "fastq/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
+    ["split-fastq", "reads/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
     [
       "compare-raw",
       "microarray/compare",
@@ -298,14 +298,16 @@ test(
       { id: "kit", name: "Kit owner", files: [file("chip", "kit.txt", "KIT")] },
     ];
     await page.route(/\/v1\/library(\?|$)/, (route) => route.fulfill({ json: { people, unassigned: [] } }));
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "qc/relate", kind: "job" }] } }));
+    await page.route("**/v1/ops", (route) =>
+      route.fulfill({ json: { ops: [{ op: "ancestry/relate", kind: "job" }] } })
+    );
     let relatednessRuns = 0;
-    await page.route("**/v1/ops/qc/relate", (route) =>
+    await page.route("**/v1/ops/ancestry/relate", (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ status: 202, json: { id: `relatedness-${++relatednessRuns}` } })
         : route.fulfill({
             json: {
-              op: "qc/relate",
+              op: "ancestry/relate",
               kind: "job",
               params: {
                 required: ["inputs"],
@@ -324,7 +326,7 @@ test(
       return route.fulfill({
         json: {
           id,
-          op: "qc/relate",
+          op: "ancestry/relate",
           status: "succeeded",
           result: {
             outputs: [
@@ -576,15 +578,15 @@ test(
         json: {
           ops: [
             { op: coverage, kind: "query" },
-            { op: "bam/index", kind: "job" },
+            { op: "reads/index", kind: "job" },
           ],
         },
       })
     );
-    await page.route("**/v1/ops/bam/index", (route) =>
+    await page.route("**/v1/ops/reads/index", (route) =>
       route.fulfill({
         json: {
-          op: "bam/index",
+          op: "reads/index",
           kind: "job",
           params: {
             required: ["input"],
@@ -598,7 +600,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
         json:
-          route.request().postDataJSON().op === "bam/index"
+          route.request().postDataJSON().op === "reads/index"
             ? ready
             : {
                 ...ready,
@@ -609,7 +611,7 @@ test(
                     field: "input",
                     severity: "error",
                     message: "No usable index was found.",
-                    repair: { op: "bam/index", path: input, params: { input } },
+                    repair: { op: "reads/index", path: input, params: { input } },
                   },
                 ],
               },
@@ -625,7 +627,7 @@ test(
     await field.fill(input);
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByRole("link", { name: "Open index repair" }).click();
-    await page.waitForURL(/\/next\/tools\/sort-index\?op=bam%2Findex&repair=/);
+    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex&repair=/);
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
     assert.doesNotMatch(page.url(), /reads\.bam/);
@@ -653,7 +655,7 @@ test(
                   field: "input",
                   severity: "error",
                   message: "No usable index was found.",
-                  repair_op: "bam/index",
+                  repair_op: "reads/index",
                 },
               ],
             }
@@ -905,7 +907,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   });
   const samplePath = "/fixture/sample.bam";
   const bamUnindex = {
-    op: "bam/unindex",
+    op: "reads/unindex",
     kind: "job",
     destructive: true,
     summary: "Delete the input's index files (`.bai`, `.crai`, `.csi`).",
@@ -933,7 +935,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
     })
   );
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [bamUnindex] } }));
-  await page.route("**/v1/ops/bam/unindex", (route) => {
+  await page.route("**/v1/ops/reads/unindex", (route) => {
     if (route.request().method() === "GET") {
       return route.fulfill({ json: bamUnindex });
     }
@@ -943,7 +945,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
     submissions.push({ id, body });
     jobs.set(id, {
       id,
-      op: "bam/unindex",
+      op: "reads/unindex",
       status: "succeeded",
       created: now,
       started: now,
@@ -982,7 +984,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
       : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
   });
 
-  await page.goto(`${url}/next/tools/sort-index/${slugFor("fixture")}/${slugFor("alignment")}?op=bam%2Funindex`);
+  await page.goto(`${url}/next/tools/sort-index/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
   await page.getByText(/Preflight checks passed/).waitFor();
   const strip = page.getByRole("region", { name: "Tool actions" });
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });

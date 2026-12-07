@@ -575,7 +575,13 @@ class TestCLILogic(unittest.TestCase):
         settings["genome_library"] = genome_root
         try:
             args = Namespace(
-                command="align", genome="sue", input=None, outdir=None, r1=None, r2=None
+                command="reads",
+                reads_cmd="align",
+                genome="sue",
+                input=None,
+                outdir=None,
+                r1=None,
+                r2=None,
             )
             apply_genome_selection(args, explicit_dests=set())
         finally:
@@ -602,7 +608,8 @@ class TestCLILogic(unittest.TestCase):
         settings["genome_library"] = genome_root
         try:
             args = Namespace(
-                command="align",
+                command="reads",
+                reads_cmd="align",
                 genome="pacbio",
                 input=None,
                 outdir=None,
@@ -884,7 +891,8 @@ class TestCLILogic(unittest.TestCase):
         settings["genome_library"] = genome_root
         try:
             args = Namespace(
-                command="align",
+                command="reads",
+                reads_cmd="align",
                 genome="multi-fastq",
                 input=None,
                 outdir=None,
@@ -919,7 +927,8 @@ class TestCLILogic(unittest.TestCase):
         settings["genome_library"] = genome_root
         try:
             args = Namespace(
-                command="align",
+                command="reads",
+                reads_cmd="align",
                 genome="explicit-r1",
                 input=None,
                 outdir=None,
@@ -953,7 +962,8 @@ class TestCLILogic(unittest.TestCase):
         settings["genome_library"] = genome_root
         try:
             args = Namespace(
-                command="align",
+                command="reads",
+                reads_cmd="align",
                 genome="mismatch",
                 input=None,
                 outdir=None,
@@ -984,7 +994,13 @@ class TestCLILogic(unittest.TestCase):
         settings["genome_library"] = genome_root
         try:
             args = Namespace(
-                command="align", genome="srr", input=None, outdir=None, r1=None, r2=None
+                command="reads",
+                reads_cmd="align",
+                genome="srr",
+                input=None,
+                outdir=None,
+                r1=None,
+                r2=None,
             )
             apply_genome_selection(args, explicit_dests=set())
         finally:

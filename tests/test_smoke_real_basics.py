@@ -119,8 +119,8 @@ class TestExtractBasicsSmoke:
     def test_extract_bam_subset_region(self):
         """4. Extract Subset (Region)"""
         args = [
-            "extract",
-            "bam-subset",
+            "reads",
+            "subset",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -206,6 +206,7 @@ class TestAlignBasicsSmoke:
 
         # 2. Align to BAM
         args = [
+            "reads",
             "align",
             "--r1",
             r1,
@@ -254,6 +255,7 @@ class TestAlignBasicsSmoke:
         ref = glob.glob(os.path.join(self.fastq_dir, "fake_ref_hg38_*.fa"))[0]
 
         args = [
+            "reads",
             "align",
             "--r1",
             r1,
@@ -290,7 +292,7 @@ class TestBamBasicsSmoke:
 
         test_bam = os.path.join(self.outdir, "test.bam")
         shutil.copy(self.fake_bam, test_bam)
-        rc, stdout, stderr = run_cli(["bam", "index", "--input", test_bam])
+        rc, stdout, stderr = run_cli(["reads", "index", "--input", test_bam])
         assert rc == 0
         assert os.path.exists(test_bam + ".bai")
         assert verify_bam(test_bam)
@@ -346,16 +348,16 @@ class TestBamAdvancedSmoke:
 
         test_bam = os.path.join(self.outdir, "test_unindex.bam")
         shutil.copy(self.fake_bam, test_bam)
-        run_cli(["bam", "index", "--input", test_bam])
+        run_cli(["reads", "index", "--input", test_bam])
         assert os.path.exists(test_bam + ".bai")
 
-        rc, stdout, stderr = run_cli(["bam", "unindex", "--input", test_bam])
+        rc, stdout, stderr = run_cli(["reads", "unindex", "--input", test_bam])
         assert rc == 0
         assert not os.path.exists(test_bam + ".bai")
 
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools missing")
     def test_bam_unsort(self):
-        args = ["bam", "unsort", "--input", self.fake_bam, "--outdir", self.outdir]
+        args = ["reads", "unsort", "--input", self.fake_bam, "--outdir", self.outdir]
         rc, stdout, stderr = run_cli(args)
         assert rc == 0
         unsorted_bam = os.path.join(self.outdir, "fake_unsorted.bam")
@@ -640,7 +642,7 @@ class TestRepairBasicsSmoke:
             "@SQ\tSN:chr1\tLN:1000\n"
             "read 1\t99\tchr1\t100\t60\t100M\t=\t200\t100\tAAAAAAAAAA\t##########\n"
         )
-        rc, stdout, stderr = run_cli(["repair", "ftdna-bam"], stdin_str=sam_content)
+        rc, stdout, stderr = run_cli(["reads", "repair"], stdin_str=sam_content)
         assert rc == 0
         assert "read:1" in stdout
 
@@ -678,7 +680,7 @@ class TestLineageSmoke:
             pytest.skip("Native Yleaf reference tables are not cached")
         args = [
             "lineage",
-            "y-haplogroup",
+            "y",
             "--download",
             "--input",
             self.fake_vcf,

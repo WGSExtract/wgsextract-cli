@@ -430,8 +430,8 @@ test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths 
   assert.equal(routeHref("library"), "/next/library");
   assert.equal(routeHref("people/minoo-bassari-8dsaf2"), "/next/people/minoo-bassari-8dsaf2");
   assert.equal(
-    routeHref("tools/sort-index/minoo-bassari-8dsaf2", new URLSearchParams({ op: "bam/index" })),
-    "/next/tools/sort-index/minoo-bassari-8dsaf2?op=bam%2Findex"
+    routeHref("tools/sort-index/minoo-bassari-8dsaf2", new URLSearchParams({ op: "reads/index" })),
+    "/next/tools/sort-index/minoo-bassari-8dsaf2?op=reads%2Findex"
   );
 
   assert.equal(routeFromLocation("/next"), "");

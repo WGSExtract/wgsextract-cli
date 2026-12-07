@@ -3504,7 +3504,7 @@
 "next.relatedness.siblings" = "Vollgeschwister"  # i18n-source-hash:3ce9b525
 "next.relatedness.sites" = "Gemeinsame Positionen"  # i18n-source-hash:b213dce7
 "next.relatedness.third" = "3. Grad"  # i18n-source-hash:206fa05a
-"next.relatedness.thresholds" = "WGS Extract (qc relate) verwendet den Verwandtschaftswert von somalier, das Doppelte des Kinship-Koeffizienten. Die Schwellen sind 0,75 für dieselbe Person oder eineiige Zwillinge, 0,375 für den 1. Grad, 0,1875 für den 2. Grad und 0,09 für den 3. Grad. Niedrigere Werte gelten als nicht verwandt. Beim 1. Grad spricht ein IBS0-Anteil unter 1 % der gemeinsamen Positionen für Elternteil und Kind, sonst für Vollgeschwister. Für eine Schätzung müssen mindestens 500 Positionen in beiden Proben genotypisiert sein."  # i18n-source-hash:e7e68996
+"next.relatedness.thresholds" = "WGS Extract (ancestry relate) verwendet den Verwandtschaftswert von somalier, das Doppelte des Kinship-Koeffizienten. Die Schwellen sind 0,75 für dieselbe Person oder eineiige Zwillinge, 0,375 für den 1. Grad, 0,1875 für den 2. Grad und 0,09 für den 3. Grad. Niedrigere Werte gelten als nicht verwandt. Beim 1. Grad spricht ein IBS0-Anteil unter 1 % der gemeinsamen Positionen für Elternteil und Kind, sonst für Vollgeschwister. Für eine Schätzung müssen mindestens 500 Positionen in beiden Proben genotypisiert sein."  # i18n-source-hash:e6b87d3a
 "next.relatedness.title" = "Geschätzte Verwandtschaft"  # i18n-source-hash:05ec3db5
 "next.relatedness.unavailable" = "Die Einzelheiten zu den Paaren sind hier nicht verfügbar. Die Originalergebnisse finden Sie in den gespeicherten Dateien unten."  # i18n-source-hash:efce9132
 "next.relatedness.unrelated" = "Nicht verwandt"  # i18n-source-hash:2f1e4e77

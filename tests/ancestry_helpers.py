@@ -1,4 +1,4 @@
-"""A tiny ancestry reference and a sample drawn from it, for `qc ancestry` tests.
+"""A tiny ancestry reference and a sample drawn from it, for `ancestry admixture` tests.
 
 A random 3-contig reference (chr1-chr3, standing in for GRCh38 with --build),
 an ancestry reference .npz with SITES sites and random component frequencies

@@ -12,6 +12,7 @@ from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.mygenomes import MyGenomesAddParams as MyGenomesAddParams
 from ._specs.mygenomes import MyGenomesImportParams as MyGenomesImportParams
 from ._specs.mygenomes import MyGenomesListParams as MyGenomesListParams
+from ._specs.mygenomes import MyGenomesMigrateParams as MyGenomesMigrateParams
 from ._specs.mygenomes import MyGenomesRemoveParams as MyGenomesRemoveParams
 from ._specs.mygenomes import MyGenomesScanParams as MyGenomesScanParams
 from ._specs.mygenomes import MyGenomesSetParams as MyGenomesSetParams
@@ -104,3 +105,14 @@ def set_entry(
 ) -> CommandResult:
     """Change an entry; ``details`` is its row afterwards."""
     return _run("run_set", params, progress=progress, cancel=cancel, check=check)
+
+
+def migrate(
+    params: MyGenomesMigrateParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Rewrite retired command/op names in existing manifests and job records."""
+    return _run("run_migrate", params, progress=progress, cancel=cancel, check=check)

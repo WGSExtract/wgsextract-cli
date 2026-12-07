@@ -29,9 +29,9 @@ def test_2110_batch_preflight_does_not_require_a_fasta_for_bam_coverage_or_y(
     with _serve(tmp_path, [tmp_path]) as client:
         for op, requires_fasta in (
             ("info/coverage-sample", False),
-            ("lineage/y-haplogroup", False),
-            ("lineage/mt-haplogroup", True),
-            ("qc/ancestry", True),
+            ("lineage/y", False),
+            ("lineage/mt", True),
+            ("ancestry/admixture", True),
         ):
             status, body = client.request(
                 "POST", "/estimate", {"op": op, "params": {"input": str(bam)}}
@@ -62,8 +62,8 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
     )
     with _serve(tmp_path, [tmp_path], network="off") as client:
         for op, name in (
-            ("lineage/mt-haplogroup", "Haplogrep tree"),
-            ("lineage/y-haplogroup", "Yleaf"),
+            ("lineage/mt", "Haplogrep tree"),
+            ("lineage/y", "Yleaf"),
             ("microarray", "hg38ToHg19.over.chain.gz"),
         ):
             status, body = client.request(
@@ -85,7 +85,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
             "POST",
             "/estimate",
             {
-                "op": "lineage/mt-haplogroup",
+                "op": "lineage/mt",
                 "params": {"input": str(calls), "network": "full", "download": True},
             },
         )
@@ -106,7 +106,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
             "POST",
             "/estimate",
             {
-                "op": "lineage/mt-haplogroup",
+                "op": "lineage/mt",
                 "params": {"input": str(calls), "ref": str(selected)},
             },
         )
@@ -135,7 +135,7 @@ def test_2110_mt_preflight_accepts_a_mitochondrial_fasta_for_a_whole_genome_bam(
             "POST",
             "/estimate",
             {
-                "op": "lineage/mt-haplogroup",
+                "op": "lineage/mt",
                 "params": {"input": str(bam), "ref": str(mito)},
             },
         )
@@ -162,7 +162,7 @@ def test_2110_a_y_vcf_rejects_a_disjoint_fasta_and_accepts_a_contig_alias(
             status, body = client.request(
                 "POST",
                 "/estimate",
-                {"op": "lineage/y-haplogroup", "params": {"input": str(calls)}},
+                {"op": "lineage/y", "params": {"input": str(calls)}},
             )
             assert status == 200
             return {row["code"] for row in body["diagnostics"]}

@@ -1,4 +1,4 @@
-"""Population allele frequencies for `qc roh` (#1174).
+"""Population allele frequencies for `ancestry roh` (#1174).
 
 bcftools roh reads frequencies from a tabix-indexed ``CHROM POS REF,ALT AF``
 table whose contigs are named as the sample's. ``prepare`` makes that table
@@ -82,7 +82,7 @@ class AfSource:
 def _missing(path: Path) -> CodedError:
     return CodedError(
         "roh_af_missing",
-        f"Population allele-frequency file {path} not found. qc roh needs local "
+        f"Population allele-frequency file {path} not found. ancestry roh needs local "
         "population frequencies on the sample's build: a gnomAD or 1000 Genomes "
         "sites VCF/BCF (--af-tag names its frequency field) or a bcftools roh "
         f"table (4 tab-separated columns: CHROM, POS, REF,ALT, AF). Nothing is downloaded for you; see "

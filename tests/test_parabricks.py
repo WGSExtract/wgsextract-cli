@@ -129,7 +129,7 @@ def test_fq2bam_aligns_with_the_read_group_and_alt_file(tmp_path, gpu, genome, p
     out = tmp_path / "out"
 
     run_wgsextract(
-        "align", "--gpu", "--r1", str(r1), *(["--r2", str(r2)] if paired else []),
+        "reads", "align", "--gpu", "--r1", str(r1), *(["--r2", str(r2)] if paired else []),
         "--ref", str(ref), "--outdir", str(out), "--format", "CRAM",
         "--sample", "ladan",
     )  # fmt: skip
@@ -173,7 +173,7 @@ def test_gpu_hifi_reads_use_parabricks_minimap2(tmp_path, gpu, genome, aligner, 
     out = tmp_path / "out"
 
     run_wgsextract(
-        "align", "--gpu", "--r1", str(reads), "--ref", str(ref),
+        "reads", "align", "--gpu", "--r1", str(reads), "--ref", str(ref),
         "--outdir", str(out), "--platform", "hifi", "--aligner", aligner,
         "--sample", "HG00733",
     )  # fmt: skip
@@ -203,7 +203,7 @@ def test_unaligned_bam_read_groups_without_a_sample_get_one(tmp_path, gpu, genom
     out = tmp_path / "out"
 
     run_wgsextract(
-        "align", "--gpu", "--r1", str(unaligned), "--ref", str(ref),
+        "reads", "align", "--gpu", "--r1", str(unaligned), "--ref", str(ref),
         "--outdir", str(out), "--platform", "hifi", "--sample", "HG00732",
     )  # fmt: skip
 
@@ -234,7 +234,7 @@ def test_gpu_alignment_without_a_parabricks_equivalent_is_refused(
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match=message):
         run_wgsextract(
-            "align", "--gpu", "--r1", str(tmp_path / "r1.fq"), "--ref", str(ref),
+            "reads", "align", "--gpu", "--r1", str(tmp_path / "r1.fq"), "--ref", str(ref),
             "--outdir", str(out), *options,
         )  # fmt: skip
     assert not out.exists() or not any(out.iterdir())
@@ -261,7 +261,7 @@ def test_gpu_refuses_long_reads_in_a_cram_or_sam(tmp_path, gpu, genome, suffix):
 
     with pytest.raises(UsageError, match="--gpu"):
         run_wgsextract(
-            "align", "--gpu", "--r1", str(reads), "--ref", str(ref),
+            "reads", "align", "--gpu", "--r1", str(reads), "--ref", str(ref),
             "--outdir", str(out), "--platform", "hifi",
         )  # fmt: skip
     assert not out.exists() or not any(out.iterdir())
@@ -365,10 +365,10 @@ def _gpu_align(tmp_path, genome, check=True, **options):
     seq, ref = genome
     r1, r2 = tmp_path / "reads" / "s_R1.fq", tmp_path / "reads" / "s_R2.fq"
     write_read_pairs(seq, r1, r2, range(0, 5_000, 50))
-    params = api.AlignParams(
+    params = api.ReadsAlignParams(
         r1=r1, r2=r2, ref=ref, gpu=True, outdir=tmp_path / "out", **options
     )
-    return api.align.align(params, check=check)
+    return api.reads.align(params, check=check)
 
 
 def _codes(result):
@@ -427,8 +427,8 @@ def test_a_16_gb_gpu_runs_minimap2_in_low_memory_mode(tmp_path, gpu, genome):
     seq, ref = genome
     reads = tmp_path / "reads" / "movie.fq"
     _hifi_fastq(seq, reads)
-    result = api.align.align(
-        api.AlignParams(
+    result = api.reads.align(
+        api.ReadsAlignParams(
             r1=reads, ref=ref, gpu=True, platform="hifi", outdir=tmp_path / "out"
         )
     )
@@ -536,7 +536,7 @@ def test_realign_refuses_a_busy_gpu_before_extracting_reads(tmp_path, gpu):
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="free GPU memory"):
         run_wgsextract(
-            "realign", "--gpu", "--input", sample.bam, "--ref", sample.ref,
+            "reads", "realign", "--gpu", "--input", sample.bam, "--ref", sample.ref,
             "--outdir", str(out),
         )  # fmt: skip
     assert not list(out.glob("*.fastq.gz")) and gpu.runs() == []
@@ -556,7 +556,7 @@ def test_realign_dry_run_needs_no_gpu(tmp_path, gpu, monkeypatch, problem):
     sample = snp_sample(tmp_path, read_group="@RG\tID:rg\tSM:S\tPL:ILLUMINA")
     out = tmp_path / "out"
     run_wgsextract(
-        "realign", "--gpu", "--dry-run", "--input", sample.bam,
+        "reads", "realign", "--gpu", "--dry-run", "--input", sample.bam,
         "--ref", sample.ref, "--outdir", str(out),
     )  # fmt: skip
     assert gpu.runs() == [] and not list(out.glob("*.bam"))
@@ -574,7 +574,7 @@ def test_rerunning_a_finished_gpu_realign_needs_no_free_gpu(tmp_path, gpu, genom
          "-r", "ID:rg", "-r", "SM:S", "-r", "PL:ILLUMINA"]
     )  # fmt: skip
     out = tmp_path / "out"
-    argv = ("realign", "--gpu", "--input", str(ubam), "--ref", str(ref),
+    argv = ("reads", "realign", "--gpu", "--input", str(ubam), "--ref", str(ref),
             "--outdir", str(out))  # fmt: skip
     run_wgsextract(*argv)
     (bam,) = out.glob("*_aligned.bam")

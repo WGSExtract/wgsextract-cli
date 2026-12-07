@@ -202,7 +202,7 @@ def inspect_submission(
         )
     )
     if (
-        name == "qc/relate"
+        name == "ancestry/relate"
         and values.get("require_pair")
         and not any(item["severity"] == "error" for item in diagnostics)
         and not has_relatedness_pair(checked.get("inputs", []), guard)
@@ -330,7 +330,7 @@ def estimate(
 
 
 def _removal_targets(name: str, checked: dict[str, list[Path]]) -> list[str]:
-    if name == "bam/unindex" and (sources := checked.get("input")):
+    if name == "reads/unindex" and (sources := checked.get("input")):
         return [path.name for path in alignment_unindex_candidates(sources[0])]
     if name == "vcf/unindex" and (
         sources := checked.get("vcf_input") or checked.get("input")

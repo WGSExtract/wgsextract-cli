@@ -60,7 +60,7 @@ export function prepareToolCheck(context: ToolCheckContext) {
   if (multi && multiSelected.length < multi.minimum && !jointVcf) {
     if (multi.primary) delete problems[multi.primary];
     problems[multi.field] =
-      op === "qc/relate"
+      op === "ancestry/relate"
         ? formText.selectAtLeastTwoSamplesOr
         : multi.minimum === 1
           ? formText.selectAtLeastOneFileOr

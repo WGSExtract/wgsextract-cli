@@ -63,7 +63,7 @@ export function relatednessSamples(text?: string) {
 
 export type RelatednessSample = NonNullable<ReturnType<typeof relatednessSamples>>[number];
 
-// Mirror qc/relate.py for native somalier tables. Prefer the CLI's unrounded estimate and flag when saved.
+// Mirror ancestry/relate.py for native somalier tables. Prefer the CLI's unrounded estimate and flag when saved.
 function classify(coefficient?: number, ibs0?: number, sites?: number, calledOnly = false): Estimate {
   if (sites !== undefined && sites < 500) return "lowSites";
   if (calledOnly) return "calledOnly";

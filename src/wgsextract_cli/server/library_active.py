@@ -24,7 +24,7 @@ def preferred_active_sources(
 
 
 def realign_source(job: Job, roots: list[str] | None) -> SourceStamp | None:
-    if job.op != "realign" or not roots:
+    if job.op != "reads/realign" or not roots:
         return None
     requested = job.params.get("input")
     if not isinstance(requested, str):

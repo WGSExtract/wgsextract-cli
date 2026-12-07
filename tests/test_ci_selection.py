@@ -272,7 +272,8 @@ def test_914_shared_inputs_fail_open(path: str) -> None:
 def test_914_workflow_only_selects_ci_tests_and_only_changed_os_smoke() -> None:
     paths = [".github/workflows/macos_ci.yml"]
     selection = select_tests(paths)
-    assert selection == sorted(CI_TESTS)
+    # The retired-command scan reads workflow files, so workflow edits run it too.
+    assert selection == sorted({*CI_TESTS, "tests/test_command_renames.py"})
     matrix = os_selection(paths, selection, cli=False)
     assert matrix["macos"]
     assert not any(matrix[os] for os in ("ubuntu", "windows", "arm64"))

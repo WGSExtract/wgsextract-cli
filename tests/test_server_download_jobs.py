@@ -46,7 +46,7 @@ def test_2009_pgs_retry_discloses_catalog_data_without_reusing_approval(tmp_path
     saved.mkdir(parents=True)
     original = Job(
         id="interrupted-pgs",
-        op="score/pgs",
+        op="health/pgs",
         kind="job",
         status="interrupted",
         params={

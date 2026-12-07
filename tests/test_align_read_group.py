@@ -44,7 +44,7 @@ def test_read_group_platform_follows_platform():
 @pytest.mark.parametrize("sample", ["sample\tname", "sample\nname", "sample\\name"])
 def test_1924_api_rejects_unsafe_sample(sample, tmp_path):
     with pytest.raises(UsageError, match="--sample") as error:
-        api.AlignParams(r1=tmp_path / "reads.fq", sample=sample)
+        api.ReadsAlignParams(r1=tmp_path / "reads.fq", sample=sample)
     assert repr(sample) in str(error.value)
     with pytest.raises(UsageError, match="--sample"):
         read_group("reads", sample)
@@ -53,7 +53,7 @@ def test_1924_api_rejects_unsafe_sample(sample, tmp_path):
 def test_1924_api_and_read_group_reject_unsafe_file_stem(tmp_path):
     stem = "reads\tname"
     with pytest.raises(UsageError, match="--r1"):
-        api.AlignParams(r1=tmp_path / f"{stem}.fq")
+        api.ReadsAlignParams(r1=tmp_path / f"{stem}.fq")
     with pytest.raises(UsageError, match="file stem"):
         read_group(stem)
 
@@ -61,8 +61,8 @@ def test_1924_api_and_read_group_reject_unsafe_file_stem(tmp_path):
 def test_1924_realign_only_checks_the_path_used_for_the_read_group(tmp_path):
     bam = tmp_path / "input\tname.bam"
     with pytest.raises(UsageError, match="--input"):
-        api.RealignParams(input=bam)
-    api.RealignParams(input=bam, r1=tmp_path / "reads.fq")
+        api.ReadsRealignParams(input=bam)
+    api.ReadsRealignParams(input=bam, r1=tmp_path / "reads.fq")
 
 
 @needs_tools("bwa", "samtools")
@@ -73,7 +73,7 @@ def test_1924_cli_rejects_sample_with_tab_without_writing_bam(tmp_path):
     r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
     write_read_pairs(genome, r1, r2, range(0, 1000, 50))
     argv = (
-        "align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref),
+        "reads", "align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref),
         "--outdir", str(tmp_path), "--aligner", "bwa", "--native-aligners", "off",
         "--threads", "1",
     )  # fmt: skip
