@@ -8,7 +8,11 @@ import pytest
 
 from tests.test_personal_report import _manifest, _touch
 from wgsextract_cli.core import personal_report as pr
-from wgsextract_cli.core.lineage_links import link_target, tree_links
+from wgsextract_cli.core.lineage_links import (
+    link_target,
+    normalize_haplogroup,
+    tree_links,
+)
 
 
 def test_2171_tree_links_builds_yfull_and_hras_urls_with_encoding() -> None:
@@ -175,3 +179,56 @@ def test_2171_personal_report_omits_links_for_unknown_haplogroup(
     html_text = pr.render_html(report)
     assert "yfull.com" not in html_text
     assert "hras.yseq.net" not in html_text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "R-\ud800",
+        "R-\ud800a",
+        "R-\udc00",
+        "\udc00\ud800",
+        "\ud83d\ude00",
+    ],
+)
+def test_2314_rejects_surrogate_code_points(value: str) -> None:
+    assert normalize_haplogroup(value) == ""
+    assert tree_links(value) == []
+    assert tree_links(value, mitochondrial=True) == []
+    assert link_target("R1b1", marker=value) == "R1b1"
+
+
+def test_2314_valid_supplementary_unicode_still_encodes() -> None:
+    assert normalize_haplogroup("R-\U0001f600") == "R-\U0001f600"
+    links = dict(tree_links("R-\U0001f600"))
+    assert links["YFull"] == "https://www.yfull.com/tree/R-%F0%9F%98%80/"
+    assert links["HRAS"] == "https://hras.yseq.net/?dna_type=y&hg=R-%F0%9F%98%80"
+
+
+@pytest.mark.parametrize("malformed_marker", ["R-\ud800", "R-\udc00"])
+def test_2314_personal_report_falls_back_when_marker_has_lone_surrogate(
+    tmp_path: Path, malformed_marker: str
+) -> None:
+    folder = tmp_path / "sample_surrogate_marker"
+    folder.mkdir()
+    cram = _touch(folder / "sample.cram")
+    _manifest(
+        folder,
+        "y_run",
+        "lineage y",
+        inputs=((cram, "input"),),
+        outputs=((_touch(folder / "y_hg.txt"), "haplogroup_report"),),
+        metrics={
+            "haplogroup": "J-ZS241",
+            "haplogroup_marker": malformed_marker,
+            "qc_score": 0.99,
+        },
+    )
+
+    report = pr.build_report(folder)
+    (finding,) = report["sections"]["lineage"]["findings"]
+    assert finding["value"] == "J-ZS241"
+    y_urls = {link["label"]: link["url"] for link in finding["links"]}
+    assert y_urls["YFull"] == "https://www.yfull.com/tree/J-ZS241/"
+    assert y_urls["HRAS"] == "https://hras.yseq.net/?dna_type=y&hg=J-ZS241"
+    assert y_urls["FTDNA"] == "https://discover.familytreedna.com/y-dna/J-ZS241/tree"
