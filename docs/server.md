@@ -303,6 +303,19 @@ and reads the alignment header without decoding reads. It also checks
 VCF/BCF headers and BGZF end markers. These checks cannot verify every
 record or detect corruption in intervening blocks.
 
+Preflight selects the local FASTA by the job's own rules, so it checks the
+FASTA the job will use. It opens no online-only file and no index over 8 MiB,
+and lists at most 256 entries of a folder; reaching either limit first leaves
+the reference unconfirmed. For a VCF whose header names no build, preflight
+checks the FASTA the job would guess and warns (`reference_unconfirmed`),
+since the job reads the VCF's records for its build and may use another.
+Job admission names the online-only files of the FASTA the job will use, and
+lists whole folders to find it. If it still can't confirm that FASTA, it names
+the online-only files of every FASTA the job may use. Only if it can't list a
+folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
+file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
+files are allowed.
+
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
 older index is not necessarily stale: preflight checks what the index
