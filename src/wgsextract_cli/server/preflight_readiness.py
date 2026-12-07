@@ -755,7 +755,14 @@ def _reference_diagnostics(
         probed = local_reference(
             specified, path, header, guard, operation=name, alignment=alignment
         )
-    reference, reference_lengths, dictionary, unconfirmed, needs_records = probed
+    (
+        reference,
+        reference_lengths,
+        dictionary,
+        unconfirmed,
+        needs_records,
+        needs_checksums,
+    ) = probed
     if reference is None:
         if (
             required
@@ -807,6 +814,18 @@ def _reference_diagnostics(
                 field,
                 f"{unconfirmed_message(needs_records)}, so the job may use "
                 f"another FASTA than {reference.name}, which is checked here.",
+                path=reference,
+            )
+        )
+    if needs_checksums is not None:
+        rows.append(
+            diagnostic(
+                "reference_unconfirmed",
+                field,
+                f"{reference.name} has no local {needs_checksums.name}, so "
+                f"whether it encodes {path.name} needs the sequence checksums "
+                "the job computes by reading it; if they differ, the job "
+                "decodes with a reference library FASTA instead.",
                 path=reference,
             )
         )

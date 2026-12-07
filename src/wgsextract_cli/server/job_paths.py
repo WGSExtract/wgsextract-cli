@@ -32,7 +32,10 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_input_reference_fasta,
     resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.bounded import resolve_bounded_realign_source
+from wgsextract_cli.core.ref_library.bounded import (
+    realign_library_reference,
+    resolve_bounded_realign_source,
+)
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceSelection,
@@ -208,7 +211,12 @@ def _worker_references(
         probed = resolve_bounded_realign_source(
             None, getattr(params, "ref", None), header, probe=_DISCLOSURE_PROBE
         )
-        return [ReferenceSelection(probed.fasta, probed.unconfirmed)]
+        selections = [ReferenceSelection(probed.fasta, probed.unconfirmed)]
+        if probed.needs_checksums is not None:
+            # The worker computes --ref's M5s and may fall back to the library.
+            fallback = realign_library_reference(header, probe=_DISCLOSURE_PROBE)
+            selections.append(ReferenceSelection(fallback.fasta, fallback.unconfirmed))
+        return selections
     # The worker's ReferenceLibrary, with and without the input (base_args()
     # passes none); a VCF's worker may pass its signature or none.
     signatures: set[str | None] = {calculate_bam_md5("", header=header)}

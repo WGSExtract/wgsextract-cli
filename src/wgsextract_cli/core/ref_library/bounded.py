@@ -32,13 +32,16 @@ class ProbedReference(NamedTuple):
     ``.fai`` lengths and ``.dict`` rows; else ``unconfirmed``, the index or
     folder beyond the probe's bounds, if one stopped it. ``needs_records``
     is an input VCF whose records may swap ``fasta``, a guess (see
-    ``ReferenceSelection``)."""
+    ``ReferenceSelection``). ``needs_checksums`` is the missing local ``.dict``
+    of a ``reads realign`` --ref whose names and lengths fit its CRAM: the
+    worker computes its M5s and may reject it for the library's FASTA."""
 
     fasta: Path | None
     lengths: dict[str, int]
     dictionary: list[dict[str, str]]
     unconfirmed: Path | None = None
     needs_records: Path | None = None
+    needs_checksums: Path | None = None
 
 
 def _read_bounded_text(
@@ -164,45 +167,36 @@ def _explicit_reference(fasta: Path) -> ProbedReference:
     return ProbedReference(fasta, lengths, dictionary)
 
 
-def _decodes(reference: ProbedReference, header: str) -> bool:
-    """Whether ``reference``'s bounded .fai/.dict show it decodes a CRAM of
-    ``header``: every contig's length, and its M5 where both record one."""
-    sequences = header_sequences(header)
-    if not reference.lengths or not sequences:
+def _decodes(reference: ProbedReference, header: str) -> bool | None:
+    """``cram_encoded_with`` on ``reference``'s bounded .fai/.dict: the CRAM's
+    @SQ names and lengths equal the .fai's, in order, and its M5s, where it
+    records any, the .dict's. None when that needs the M5s ``samtools dict``
+    computes by reading the whole FASTA, which has no local .dict."""
+    reads = header_sequences(header)
+    if not reads:
         return False
-    try:
-        return not alignment_reference_problems(
-            sequences,
-            reference.lengths,
-            reference.dictionary,
-            allow_reference_subset=False,
-        )
-    except (KeyError, ValueError):
+    names = [(read.get("SN"), read.get("LN")) for read in reads]
+    lengths = [(name, str(length)) for name, length in reference.lengths.items()]
+    if lengths and names != lengths:
         return False
+    if lengths and not any(read.get("M5") for read in reads):
+        return True
+    if not reference.dictionary:
+        return None
+    if names != [(row.get("SN"), row.get("LN")) for row in reference.dictionary]:
+        return False
+    return all(
+        not read.get("M5") or read["M5"].lower() == row.get("M5", "").lower()
+        for read, row in zip(reads, reference.dictionary, strict=True)
+    )
 
 
-def resolve_bounded_realign_source(
-    input_ref: PathInput | None,
-    target: PathInput | None,
-    header: str,
-    *,
-    probe: ReferenceProbe = _PROBE,
+def realign_library_reference(
+    header: str, *, probe: ReferenceProbe = _PROBE
 ) -> ProbedReference:
-    """The FASTA ``reads realign`` decodes an input CRAM with
-    (``_input_cram_reference``): --input-ref, else --ref when its bounded
-    .fai/.dict show it encodes the CRAM, else ``library_fasta_by_signature``,
-    which searches the built-in default library when none is configured."""
-    if input_ref is not None:
-        explicit = Path(expand_path(input_ref))
-        if not read_scope.may_follow(explicit) or not explicit.is_file():
-            return ProbedReference(None, {}, [])
-        return _explicit_reference(explicit)
-    if target is not None:
-        candidate = Path(expand_path(target))
-        if read_scope.may_follow(candidate) and candidate.is_file():
-            encoder = _explicit_reference(candidate)
-            if encoder.unconfirmed is not None or _decodes(encoder, header):
-                return encoder
+    """The FASTA ``reads realign`` falls back to for decoding a CRAM of
+    ``header``: ``library_fasta_by_signature``, which searches the built-in
+    default library when none is configured."""
     with execution_context.bound(allow_online_only=False):
         try:
             fasta = library_fasta_by_signature(
@@ -214,6 +208,38 @@ def resolve_bounded_realign_source(
             unlisted = error.filename or resolve_reference_library()
             return ProbedReference(None, {}, [], Path(unlisted))
     return _explicit_reference(Path(fasta)) if fasta else ProbedReference(None, {}, [])
+
+
+def resolve_bounded_realign_source(
+    input_ref: PathInput | None,
+    target: PathInput | None,
+    header: str,
+    *,
+    probe: ReferenceProbe = _PROBE,
+) -> ProbedReference:
+    """The FASTA ``reads realign`` decodes an input CRAM with
+    (``_input_cram_reference``): --input-ref, else --ref when its bounded
+    .fai/.dict show it encodes the CRAM (``needs_checksums`` when only its
+    M5s can tell), else ``realign_library_reference``."""
+    if input_ref is not None:
+        explicit = Path(expand_path(input_ref))
+        if not read_scope.may_follow(explicit) or not explicit.is_file():
+            return ProbedReference(None, {}, [])
+        return _explicit_reference(explicit)
+    if target is not None:
+        candidate = Path(expand_path(target))
+        if read_scope.may_follow(candidate) and candidate.is_file():
+            encoder = _explicit_reference(candidate)
+            if encoder.unconfirmed is not None:
+                return encoder
+            decodes = _decodes(encoder, header)
+            if decodes is None:
+                return encoder._replace(
+                    needs_checksums=Path(reference_dict_path(candidate))
+                )
+            if decodes:
+                return encoder
+    return realign_library_reference(header, probe=probe)
 
 
 def resolve_bounded_cram_source(

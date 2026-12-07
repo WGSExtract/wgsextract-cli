@@ -370,11 +370,11 @@ def _admission_library(
 
 
 def _submission(
-    tmp_path: Path, sample: Path, operation: str = "bam/to-cram"
+    tmp_path: Path, sample: Path, operation: str = "bam/to-cram", **values: str
 ) -> Submission:
     return prepare_submission(
         operations()[operation],
-        {"input": str(sample), "outdir": str(tmp_path / "out")},
+        {"input": str(sample), "outdir": str(tmp_path / "out"), **values},
         PathGuard([tmp_path]),
         allowed=[str(tmp_path)],
         network=None,
@@ -523,14 +523,7 @@ def _default_library_fasta(
 def test_2291_realign_discloses_the_default_library_fasta_decoding_its_cram(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    encoder = tmp_path / "encoder"
-    encoder.mkdir()
-    source = encoder / "source.fa"
-    source.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(source)])
-    bam = sam_to_bam(["@HD\tVN:1.6", "@SQ\tSN:chr1\tLN:100"], tmp_path / "reads.bam")
-    cram = tmp_path / "reads.cram"
-    run_command(["samtools", "view", "-C", "-T", str(source), "-o", str(cram), bam])
+    cram, _ = _realign_cram(tmp_path)
     fasta = _default_library_fasta(tmp_path, monkeypatch, {"chr1": 100})
 
     # Unconfigured, realign still decodes the CRAM with the default library's
@@ -550,6 +543,92 @@ def test_2291_realign_discloses_the_default_library_fasta_decoding_its_cram(
     with pytest.raises(RequestError) as refused:
         submission.require_admissible()
     assert (refused.value.status, refused.value.code) == (409, "file_online_only")
+
+
+def _realign_cram(tmp_path: Path) -> tuple[Path, Path]:
+    """A CRAM of one 100 bp chr1, which samtools encodes with its M5, and the
+    FASTA (indexed, no .dict) it was encoded with."""
+    encoder = tmp_path / "encoder"
+    encoder.mkdir()
+    source = encoder / "source.fa"
+    source.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(source)])
+    bam = sam_to_bam(["@HD\tVN:1.6", "@SQ\tSN:chr1\tLN:100"], tmp_path / "reads.bam")
+    cram = tmp_path / "reads.cram"
+    run_command(["samtools", "view", "-C", "-T", str(source), "-o", str(cram), bam])
+    return cram, source
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize(
+    ("chr1", "extra", "with_dict"),
+    [
+        # hs38DH beside a no-alt CRAM: the CRAM's contigs, then decoys.
+        pytest.param("ACGT", ">chrUn_decoy\nACGT\n", False, id="superset"),
+        pytest.param("ACGT", ">chrUn_decoy\nACGT\n", True, id="superset-dict"),
+        # The same name and length, another sequence: only the M5 differs.
+        pytest.param("TTTT", "", True, id="m5"),
+    ],
+)
+def test_2291_realign_discloses_the_library_fasta_when_its_ref_does_not_encode_the_cram(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chr1: str,
+    extra: str,
+    with_dict: bool,
+) -> None:
+    cram, _ = _realign_cram(tmp_path)
+    fasta = _default_library_fasta(tmp_path, monkeypatch, {"chr1": 100})
+    target = tmp_path / "target.fa"
+    target.write_text(f">chr1\n{chr1 * 25}\n{extra}", encoding="utf-8")
+    run_command(["samtools", "faidx", str(target)])
+    if with_dict:
+        run_command(
+            ["samtools", "dict", "-o", reference_dict_path(target), str(target)]
+        )
+
+    # The worker rejects --ref and decodes with the library's FASTA, so
+    # readiness checks that FASTA and admission names it.
+    job = SimpleNamespace(input=str(cram), input_ref=None, ref=str(target))
+    assert _input_cram_reference(job) == ["-T", str(fasta)]  # type: ignore[arg-type]
+    header = read_cram_header(cram)
+    assert header
+    readiness = realign_source_reference(None, target, header, PathGuard([tmp_path]))
+    assert readiness.fasta == fasta
+    submission = _submission(tmp_path, cram, "reads/realign", ref=str(target))
+    assert ("input_ref", fasta) in submission.online_only_fields
+
+
+@needs_tools("samtools")
+def test_2291_realign_warns_and_discloses_both_fastas_when_its_ref_has_no_dict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cram, source = _realign_cram(tmp_path)
+    header = read_cram_header(cram)
+    assert header
+    assert "\tM5:" in header
+    fasta = _default_library_fasta(tmp_path, monkeypatch, {"chr1": 100})
+    offline = {(path.stat().st_dev, path.stat().st_ino) for path in (fasta, source)}
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: (
+            stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) in offline
+        ),
+    )
+
+    # Only the M5s the worker computes from --ref tell whether it encodes the
+    # CRAM: readiness warns, and admission names --ref and the library FASTA.
+    readiness = realign_source_reference(None, source, header, PathGuard([tmp_path]))
+    assert readiness.fasta == source
+    assert readiness.needs_checksums == Path(reference_dict_path(source))
+    submission = _submission(tmp_path, cram, "reads/realign", ref=str(source))
+    assert {("ref", source), ("input_ref", fasta)} <= set(submission.online_only_fields)
+    diagnostics, _, _ = inspect_submission(
+        "reads/realign", submission, PathGuard([tmp_path])
+    )
+    unconfirmed = [row for row in diagnostics if row["code"] == "reference_unconfirmed"]
+    assert [row["severity"] for row in unconfirmed] == ["warning"]
 
 
 @needs_tools("bcftools")

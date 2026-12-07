@@ -29,3 +29,10 @@
   VCF's records for its build and may use another FASTA. A guessed FASTA
   that doesn't fit the VCF's contigs is still an error, as before
   ([#2291](https://github.com/WGSExtract/wgsextract-cli/issues/2291)).
+- For a `reads realign` CRAM input, preflight takes `--ref` as the FASTA that
+  decodes it only as the run does: its contigs match the CRAM's in name,
+  length and order, and its `.dict` checksums match the CRAM's. When `--ref`
+  has no `.dict`, preflight warns (`reference_unconfirmed`) that the run
+  computes its checksums and may decode with a reference library FASTA
+  instead, and job admission names both FASTAs' online-only files
+  ([#2291](https://github.com/WGSExtract/wgsextract-cli/issues/2291)).
