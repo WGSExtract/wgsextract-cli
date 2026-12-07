@@ -13,7 +13,7 @@ from uuid import uuid4
 import tomli_w
 
 from wgsextract_cli.core.config import mygenomes_library, read_toml
-from wgsextract_cli.core.file_lock import shared_file_lock
+from wgsextract_cli.core.file_lock import shared_file_lock, shared_file_lock_at
 from wgsextract_cli.core.paths import retry_windows_file_in_use
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -246,20 +246,31 @@ class GenomeConfigChanged(WGSExtractError):
 
 
 @contextlib.contextmanager
-def genome_config_lock(config_path: Path) -> Iterator[None]:
+def genome_config_lock(
+    config_path: Path, *, verified_parent: int | Path | None = None
+) -> Iterator[None]:
     """Hold the interprocess lock every ``genome-config.toml`` writer, CLI and
     server, takes across its stamp check and rename, so two saves of one
     catalog can't both pass the check before either replaces the file.
 
     The lock is ``.genome-config.toml.lock`` in the catalog's real folder.
+    A writer that has opened and checked that folder passes it as
+    ``verified_parent`` (a descriptor, or a path it keeps from being renamed),
+    so the lock is made in that folder and never anywhere else.
     """
-    with shared_file_lock(
-        config_path,
-        timeout=GENOME_CONFIG_LOCK_TIMEOUT_SECONDS,
-        follow_symlinks=False,
-        busy_with=f"saving {config_path.name}",
-    ):
-        yield
+    options: dict[str, Any] = {
+        "timeout": GENOME_CONFIG_LOCK_TIMEOUT_SECONDS,
+        "busy_with": f"saving {config_path.name}",
+    }
+    if verified_parent is None:
+        with shared_file_lock(config_path, follow_symlinks=False, **options):
+            yield
+    elif isinstance(verified_parent, int):
+        with shared_file_lock_at(config_path, dir_fd=verified_parent, **options):
+            yield
+    else:
+        with shared_file_lock_at(verified_parent / config_path.name, **options):
+            yield
 
 
 def genome_config_stamp(config_path: Path) -> GenomeConfigStamp | None:

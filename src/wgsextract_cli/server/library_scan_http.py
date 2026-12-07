@@ -291,16 +291,20 @@ def _walk_allowed_path(
 def _registry_origin_marks(http: Handler) -> dict[str, Origin]:
     """The New UI's own origin marks (``library.json``), which a proposal
     keeps as the library's effective origin does; unreadable fails closed."""
-    library_registry = http.server.library_registry
-    with library_registry.lock:
-        try:
-            return dict(library_registry._read().origins)
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            raise RequestError(
-                409,
-                "conflict",
-                f"The library's origin marks couldn't be read: {error}",
-            ) from None
+    with http.server.library_registry.lock:
+        return _registry_origin_marks_locked(http)
+
+
+def _registry_origin_marks_locked(http: Handler) -> dict[str, Origin]:
+    """``_registry_origin_marks`` for a caller holding the registry lock."""
+    try:
+        return dict(http.server.library_registry._read().origins)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RequestError(
+            409,
+            "conflict",
+            f"The library's origin marks couldn't be read: {error}",
+        ) from None
 
 
 def _registry_origin(marks: dict[str, Origin]) -> Callable[[Path], Origin | None]:
@@ -473,8 +477,15 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                     copy["merge_into"] = mapped
                 normalized[section].append(copy)
         _check_plan_catalogs_writable(normalized, known)
+        # A file sent with no origin keeps its library.json mark, as the
+        # scan that proposed it did.
+        marks = _registry_origin_marks_locked(http)
         try:
-            imported = apply_plan(normalized, mygenomes_root)
+            imported = apply_plan(
+                normalized,
+                mygenomes_root,
+                marked=_registry_origin(marks) if marks else None,
+            )
         except (UsageError, WGSExtractError) as exc:
             raise RequestError(400, "usage", str(exc)) from None
         return {"version": _current_version_locked(http), "imported": imported}

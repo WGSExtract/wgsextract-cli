@@ -604,12 +604,14 @@ def _apply_person_unlist(
         # Unlisted, with what a restore needs, before the catalog record goes:
         # a hidden file is never deletable, even where another catalog calls it
         # generated, and a later failed registry write loses nothing. A failed
-        # catalog save puts library.json back exactly as it was.
+        # catalog save puts library.json back exactly as it was. save_catalog
+        # raises an error only when the catalog wasn't replaced; an interrupt
+        # leaves the file unlisted, the safe side.
         undo_registry = registry_checkpoint()
         write_registry()
         try:
             save_catalog(prepared)
-        except BaseException:
+        except Exception:
             with contextlib.suppress(OSError):
                 undo_registry()
             raise

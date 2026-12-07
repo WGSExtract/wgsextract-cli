@@ -364,8 +364,10 @@ def save_catalog(prepared: PreparedCatalogSave) -> None:
 
             def publish() -> None:
                 # The lock the CLI takes too: no other save of this catalog
-                # can pass its stamp check before this one replaces it.
-                with genome_config_lock(config_path):
+                # can pass its stamp check before this one replaces it. It is
+                # made in the folder opened above, never at a path that may
+                # since lead elsewhere.
+                with genome_config_lock(config_path, verified_parent=parent):
                     current = _verify_writable_config(
                         parent, allow_missing=prepared.allow_missing
                     )

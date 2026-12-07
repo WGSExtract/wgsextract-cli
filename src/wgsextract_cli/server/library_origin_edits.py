@@ -118,8 +118,8 @@ def apply_origin_batch(
             prepared, affected_folders = prepare_origin_updates(
                 group_fids, origin, scanned, guard
             )
-            done, save_error = _save_origin_catalogs(prepared, group_fids, scanned)
-            if save_error is not None and not done:
+            saved, save_error = _save_origin_catalogs(prepared, group_fids, scanned)
+            if save_error is not None and not saved:
                 raise save_error
             refresh_mygenomes_overlays(
                 scanned,
@@ -128,15 +128,26 @@ def apply_origin_batch(
                 folders=affected_folders,
             )
             all_overlays = scanned.all_overlays()
-            for fid in done:
-                if (
-                    explicit_catalog_origin(scanned.locations[fid], all_overlays)
-                    == origin
-                ):
+            # A file its catalogs now record with this origin has changed; any
+            # other needs library.json, so counts only once that is written.
+            done = [
+                fid
+                for fid in saved
+                if explicit_catalog_origin(scanned.locations[fid], all_overlays)
+                == origin
+            ]
+            before = {fid: registry.origins.get(fid) for fid in saved}
+            for fid in saved:
+                if fid in done:
                     registry.origins.pop(fid, None)
                 else:
                     registry.origins[fid] = origin
-            write_registry()
+            try:
+                write_registry()
+            except BaseException:
+                _restore_origin_marks(registry, before)
+                raise
+            done = saved
             if save_error is not None:
                 raise save_error
         except (OSError, RequestError) as error:
@@ -151,6 +162,15 @@ def apply_origin_batch(
                 error, applied, unapplied, multi_person=multi_person or partial
             ) from error
         applied.append(label)
+
+
+def _restore_origin_marks(registry: Registry, before: dict[str, Origin | None]) -> None:
+    """Put back the in-memory marks a failed ``library.json`` write didn't save."""
+    for fid, mark in before.items():
+        if mark is None:
+            registry.origins.pop(fid, None)
+        else:
+            registry.origins[fid] = mark
 
 
 def _file_names(file_ids: Iterable[str], scanned: ResolvedScan) -> str:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -179,13 +180,21 @@ def _plan_files(
     return files
 
 
-def apply_plan(plan: dict[str, Any], library: Path) -> list[dict[str, Any]]:
+def apply_plan(
+    plan: dict[str, Any],
+    library: Path,
+    *,
+    marked: Callable[[Path], Origin | None] | None = None,
+) -> list[dict[str, Any]]:
     """Add what a (possibly edited) scan plan proposes. Each entry or singlet
     with ``include`` not false is added to ``existing`` (or ``merge_into``)
-    when given, else made as a new entry named ``name``."""
+    when given, else made as a new entry named ``name``. ``marked`` is as for
+    ``LibraryOrigins``: a file the plan gives no origin keeps such a mark."""
     if plan.get("schema") != PLAN_SCHEMA:
         raise UsageError(f"Not a My Genomes plan ({PLAN_SCHEMA}).")
-    origins = LibraryOrigins.of(library_entries(library, include_removed=True))
+    origins = LibraryOrigins.of(
+        library_entries(library, include_removed=True), marked=marked
+    )
     done = []
     for section, kind in (("entries", "genome"), ("singlets", "microarray")):
         for item in plan.get(section, []):

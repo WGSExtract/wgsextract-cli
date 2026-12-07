@@ -1,5 +1,7 @@
 """Cooperating builders serialize publication with an exclusive lock file."""
 
+from __future__ import annotations
+
 import contextlib
 import errno
 import json
@@ -276,7 +278,56 @@ def _windows_busy(error: OSError) -> bool:
     return sys.platform == "win32" and isinstance(error, PermissionError)
 
 
-def _create_shared_lock(lock: Path, record: bytes) -> bool:
+# Windows has none; there a lock is only ever named by a verified path.
+_NOFOLLOW: int = getattr(os, "O_NOFOLLOW", 0)
+
+
+class _LockFile:
+    """A shared lock file named by its path, or, with ``dir_fd``, by its name
+    inside that open folder without following links, so a renamed or relinked
+    ancestor can't move it. ``path`` names it in messages either way."""
+
+    def __init__(self, path: Path, dir_fd: int | None = None) -> None:
+        if dir_fd is not None and not _NOFOLLOW:
+            raise OSError(errno.ENOTSUP, "Can't open a lock without following links")
+        self.path = path
+        self.dir_fd = dir_fd
+
+    def __str__(self) -> str:
+        return str(self.path)
+
+    def sibling(self, name: str) -> _LockFile:
+        return _LockFile(self.path.with_name(name), self.dir_fd)
+
+    def create(self) -> int:
+        """Open a new lock for writing; FileExistsError if there is one."""
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if self.dir_fd is None:
+            return os.open(self.path, flags, 0o666)
+        return os.open(self.path.name, flags | _NOFOLLOW, 0o666, dir_fd=self.dir_fd)
+
+    def read(self) -> bytes:
+        if self.dir_fd is None:
+            return self.path.read_bytes()
+        fd = os.open(self.path.name, os.O_RDONLY | _NOFOLLOW, dir_fd=self.dir_fd)
+        with os.fdopen(fd, "rb") as stream:
+            return stream.read()
+
+    def mtime(self) -> float:
+        if self.dir_fd is None:
+            return self.path.stat().st_mtime
+        return os.stat(
+            self.path.name, dir_fd=self.dir_fd, follow_symlinks=False
+        ).st_mtime
+
+    def unlink(self) -> None:
+        if self.dir_fd is None:
+            self.path.unlink()
+        else:
+            os.unlink(self.path.name, dir_fd=self.dir_fd)
+
+
+def _create_shared_lock(lock: _LockFile, record: bytes) -> bool:
     """Create ``lock`` holding ``record``; False if another holds it. One this
     leaves behind on failing, this process reclaims."""
     _HELD.add(record)
@@ -289,21 +340,22 @@ def _create_shared_lock(lock: Path, record: bytes) -> bool:
     return created
 
 
-def _publish_shared_lock(lock: Path, record: bytes) -> bool:
+def _publish_shared_lock(lock: _LockFile, record: bytes) -> bool:
     try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+        fd = lock.create()
     except FileExistsError:
         return False
     try:
         os.write(fd, record)
     except BaseException:
         os.close(fd)
-        lock.unlink(missing_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            lock.unlink()
         raise
     os.close(fd)
     # A maker that stalled before writing may have lost its empty lock.
     try:
-        return lock.read_bytes() == record
+        return lock.read() == record
     except FileNotFoundError:
         return False
     except OSError as error:
@@ -312,10 +364,10 @@ def _publish_shared_lock(lock: Path, record: bytes) -> bool:
         return False
 
 
-def _remove_shared_lock(lock: Path, record: bytes) -> bool:
+def _remove_shared_lock(lock: _LockFile, record: bytes) -> bool:
     """Delete ``lock`` if it still holds ``record``; False if it is busy."""
     try:
-        if lock.read_bytes() == record:
+        if lock.read() == record:
             lock.unlink()
     except FileNotFoundError:
         pass
@@ -326,7 +378,7 @@ def _remove_shared_lock(lock: Path, record: bytes) -> bool:
     return True
 
 
-def _release_shared_lock(lock: Path, record: bytes) -> None:
+def _release_shared_lock(lock: _LockFile, record: bytes) -> None:
     try:
         for _ in range(100):
             if _remove_shared_lock(lock, record):
@@ -337,10 +389,10 @@ def _release_shared_lock(lock: Path, record: bytes) -> None:
         _HELD.discard(record)
 
 
-def _remove_if_abandoned(lock: Path) -> None:
+def _remove_if_abandoned(lock: _LockFile) -> None:
     try:
-        record = lock.read_bytes()
-        age = time.time() - lock.stat().st_mtime
+        record = lock.read()
+        age = time.time() - lock.mtime()
     except FileNotFoundError:
         return
     except OSError as error:
@@ -355,10 +407,10 @@ def _remove_if_abandoned(lock: Path) -> None:
         logging.info(f"Removed abandoned lock {lock}")
 
 
-def _reclaim_abandoned_shared_lock(lock: Path) -> None:
+def _reclaim_abandoned_shared_lock(lock: _LockFile) -> None:
     # One reclaimer at a time, so none deletes the lock a saver has just made
     # in place of the abandoned one another reclaimer removed.
-    guard = lock.with_name(f"{lock.name}.reclaim")
+    guard = lock.sibling(f"{lock.path.name}.reclaim")
     record = _shared_lock_record()
     try:
         if not _create_shared_lock(guard, record):
@@ -388,7 +440,35 @@ def shared_file_lock(
     Use ``follow_symlinks=False`` to lock an entry that may itself be removed."""
     target = path.resolve() if follow_symlinks else path.parent.resolve() / path.name
     target.parent.mkdir(parents=True, exist_ok=True)
-    lock = target.with_name(f".{target.name}.lock")
+    lock = _LockFile(target.with_name(f".{target.name}.lock"))
+    with _hold_shared_lock(lock, timeout, busy_with):
+        yield target
+
+
+@contextlib.contextmanager
+def shared_file_lock_at(
+    path: Path,
+    timeout: float = 60,
+    *,
+    dir_fd: int | None = None,
+    busy_with: str | None = None,
+) -> Iterator[None]:
+    """Hold ``.<name>.lock`` beside ``path`` in a folder the caller has
+    verified, as ``shared_file_lock`` does, without resolving the path or
+    creating any folder. With ``dir_fd``, an open descriptor of that folder,
+    the lock is made inside it by name without following links; ``path`` then
+    only names it in messages."""
+    lock = _LockFile(path.with_name(f".{path.name}.lock"), dir_fd)
+    with _hold_shared_lock(lock, timeout, busy_with):
+        yield
+
+
+@contextlib.contextmanager
+def _hold_shared_lock(
+    lock: _LockFile,
+    timeout: float,
+    busy_with: str | None,
+) -> Iterator[None]:
     deadline = time.monotonic() + timeout
     busy_since: float | None = None
     while True:
@@ -418,6 +498,6 @@ def shared_file_lock(
             )
         time.sleep(0.02)
     try:
-        yield target
+        yield
     finally:
         _release_shared_lock(lock, record)
