@@ -224,7 +224,9 @@
   const blocked = $derived(eligibility.blocked);
   const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
   const pendingProblems = $derived(
-    pending ? savedToolProblems(op, validation, pendingParams, microarray.aadr2mInstalled) : {}
+    pending
+      ? savedToolProblems(op, validation, pendingParams, microarray.aadr2mInstalled, microarray.refreshFailed)
+      : {}
   );
   const incomplete = $derived(Object.values(pending ? pendingProblems : (validation?.problems ?? {}))[0]);
   const replayBlocked = $derived(Boolean(blocked || incomplete || preflightError || (plan && !plan.ready)));
@@ -416,6 +418,7 @@
       regionValue,
       requirePair: Boolean(requirePair),
       aadr2mInstalled: microarray.aadr2mInstalled,
+      aadrCheckFailed: microarray.refreshFailed,
       trioCount: trio.length,
       repair,
       sourcePerson: source?.person,
@@ -513,9 +516,10 @@
   async function validatePendingReadiness(manual: boolean, refreshResources = true): Promise<boolean> {
     if (!pending || !pendingParams || !canReplay || blocked) return false;
     cancelCheck();
-    if (refreshResources && op === "microarray") await microarray.refresh();
+    const refreshed = refreshResources && op === "microarray" ? await microarray.refresh() : true;
     if (controller.signal.aborted || !pending || !pendingParams || !canReplay) return false;
-    const problems = savedToolProblems(op, validation, pendingParams, microarray.aadr2mInstalled);
+    const checkFailed = microarray.refreshFailed || (refreshResources && op === "microarray" && !refreshed);
+    const problems = savedToolProblems(op, validation, pendingParams, microarray.aadr2mInstalled, checkFailed);
     const ready = await checkRequestState(pendingParams, problems, manual, true, formText.theServerHasNotRecordedThis);
     return ready && !controller.signal.aborted && Boolean(pending) && Boolean(pendingParams) && canReplay;
   }

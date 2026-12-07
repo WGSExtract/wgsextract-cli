@@ -351,6 +351,11 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
     savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, false).formats ?? "",
     /AADR 2M/
   );
+  assert.match(
+    savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true, true).formats ?? "",
+    /Couldn’t check installed data/
+  );
+  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, true, true), {});
   assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true), {});
   assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, false), {});
   assert.deepEqual(savedToolProblems("vcf/call", undefined, { formats: "aadr_2m" }, false), {});

@@ -139,7 +139,24 @@
         </div>
         {#if category.id === "reich"}
           <div class="aadr-panel-bar">
-            {#if aadr2mInstalled}
+            {#if activeResources.refreshFailed}
+              <div class="aadr-panel-copy">
+                <p id={`${id}-aadr-2m-check-failed`} class="aadr-error" role="alert">
+                  {message("next.data.dna-test.aadr-2m-check-failed")}
+                </p>
+                <div class="aadr-panel-actions">
+                  <button
+                    type="button"
+                    class="ui-button"
+                    data-size="small"
+                    disabled={activeResources.refreshing}
+                    onclick={() => void activeResources.refresh()}
+                  >
+                    {message("next.ui.guided.dnaTest.try-again")}
+                  </button>
+                </div>
+              </div>
+            {:else if aadr2mInstalled}
               <small>{message("next.ui.guided.dnaTest.aadr-2m-installed")}</small>
             {:else}
               <div class="aadr-panel-copy">

@@ -292,6 +292,11 @@ test("DNA-test export accepts the backend's BGZF VCF extension", () => {
 test("#2238: microarrayResourceError validates saved format strings and arrays against AADR 2M availability", () => {
   assert.match(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: false }) ?? "", /AADR 2M/);
   assert.match(microarrayResourceError(["23andme_v5", "AADR-2M"], { aadr2mInstalled: false }) ?? "", /AADR 2M/);
+  assert.match(
+    microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true, checkFailed: true }) ?? "",
+    /Couldn’t check installed data/
+  );
+  assert.equal(microarrayResourceError("23andme_v5", { aadr2mInstalled: true, checkFailed: true }), undefined);
   assert.equal(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true }), undefined);
   assert.equal(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: false }), undefined);
   assert.equal(microarrayResourceError(undefined, { aadr2mInstalled: false }), undefined);

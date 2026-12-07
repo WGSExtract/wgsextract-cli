@@ -174,7 +174,7 @@ function checklistFieldError(
   slug: string,
   field: PresentedField,
   drafts: Record<string, Draft>,
-  options?: { aadr2mInstalled?: boolean }
+  options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
 ): string | undefined {
   const control = field.presentation?.control;
   if (control !== "checklist" && control !== "ordered") return;
@@ -183,7 +183,10 @@ function checklistFieldError(
     return "Choose at least one.";
   }
   if (op === "microarray" && field.name === "formats") {
-    return microarrayResourceError(list.values, { aadr2mInstalled: options?.aadr2mInstalled === true });
+    return microarrayResourceError(list.values, {
+      aadr2mInstalled: options?.aadr2mInstalled === true,
+      checkFailed: options?.checkFailed === true,
+    });
   }
   return undefined;
 }
@@ -193,7 +196,7 @@ export function recipeErrors(
   slug: string,
   schema: InputSchema,
   drafts: Record<string, Draft>,
-  options?: { aadr2mInstalled?: boolean }
+  options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
 ) {
   const errors = fileRecipeErrors(op, drafts);
   const recipe = recipeFor(op, slug);

@@ -72,9 +72,15 @@
   const locked = $derived(submission !== undefined && submission.state !== "rejected");
   const formatsError = $derived(
     submission?.state === "resend"
-      ? microarrayResourceError(submission.params.formats, { aadr2mInstalled: resources.aadr2mInstalled })
+      ? microarrayResourceError(submission.params.formats, {
+          aadr2mInstalled: resources.aadr2mInstalled,
+          checkFailed: resources.refreshFailed,
+        })
       : !locked
-        ? microarrayResourceError(options.selected, { aadr2mInstalled: resources.aadr2mInstalled })
+        ? microarrayResourceError(options.selected, {
+            aadr2mInstalled: resources.aadr2mInstalled,
+            checkFailed: resources.refreshFailed,
+          })
         : undefined
   );
   const params = $derived(
@@ -235,9 +241,16 @@
     if (resending || attempt?.state !== "resend" || available !== "ready" || formatsError || !preflight.ready) return;
     resending = true;
     try {
-      await resources.refresh();
+      const refreshed = await resources.refresh();
       if (input.trim() !== source || submissions.get(source) !== attempt || available !== "ready") return;
-      if (microarrayResourceError(attempt.params.formats, { aadr2mInstalled: resources.aadr2mInstalled })) return;
+      if (
+        microarrayResourceError(attempt.params.formats, {
+          aadr2mInstalled: resources.aadr2mInstalled,
+          checkFailed: resources.refreshFailed || !refreshed,
+        })
+      ) {
+        return;
+      }
       if (!(await preflight.verify())) return;
       if (input.trim() !== source || submissions.get(source) !== attempt || available !== "ready") return;
     } finally {

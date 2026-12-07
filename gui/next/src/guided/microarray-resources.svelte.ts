@@ -42,21 +42,25 @@ export interface MicroarrayResources {
   readonly status: string;
   readonly error: string;
   readonly jobHref: string | undefined;
+  readonly refreshFailed: boolean;
+  readonly refreshing: boolean;
   reviewAadr(approval?: string): Promise<void>;
   dismiss(): void;
-  refresh(): Promise<void>;
+  refresh(): Promise<boolean>;
 }
 
 export function useMicroarrayResources(options: MicroarrayResourcesOptions = {}): MicroarrayResources {
   const { enabled = true, store = sharedJobsStore(), onResourceUpdate } = options;
   let inventory = $state<Inventory>();
+  let refreshFailed = $state(false);
+  let refreshing = $state(false);
   let reviewing = $state(false);
   let disclosure = $state<DownloadConsent>();
   let status = $state("");
   let error = $state("");
   let jobId = $state<string>();
   let stopWatch: (() => void) | undefined;
-  let activeRefresh: Promise<void> | undefined;
+  let activeRefresh: Promise<boolean> | undefined;
   let reloadQueued = false;
   let notifyQueued = false;
   let initialized = false;
@@ -75,18 +79,20 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
   const downloadsAvailable = $derived(inventory?.downloadsAvailable === true);
   const resourceRevision = $derived(store ? referenceResourceRevision(store.snapshot) : "");
 
-  function refresh(notify = false): Promise<void> {
-    if (controller.signal.aborted) return Promise.resolve();
+  function refresh(notify = false): Promise<boolean> {
+    if (controller.signal.aborted) return Promise.resolve(false);
     if (activeRefresh) {
       reloadQueued = true;
       notifyQueued = notifyQueued || notify;
       return activeRefresh;
     }
     let active = true;
+    refreshing = true;
     const run = (async () => {
       let currentNotify = notify;
       let pendingNotify = false;
-      let anyUpdated = false;
+      let anyChanged = false;
+      let lastOk = false;
       try {
         while (!controller.signal.aborted) {
           let stateChanged = false;
@@ -94,10 +100,13 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
           try {
             const result = await readReferences(controller.signal);
             if (!controller.signal.aborted) {
+              const wasFailed = refreshFailed;
               inventory = result;
-              anyUpdated = true;
+              refreshFailed = false;
+              anyChanged = true;
+              lastOk = true;
               const nextSignature = resourceStateSignature(result);
-              stateChanged = previousSignature !== undefined && nextSignature !== previousSignature;
+              stateChanged = wasFailed || (previousSignature !== undefined && nextSignature !== previousSignature);
               if (result.status.managedResources?.shared?.aadr === "installed") {
                 stopWatch?.();
                 stopWatch = undefined;
@@ -108,6 +117,12 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
             }
           } catch {
             // Standalone previews without /api/next/references keep safe offline defaults.
+            lastOk = false;
+            if (!controller.signal.aborted && inventory !== undefined) {
+              stateChanged = !refreshFailed;
+              if (stateChanged) anyChanged = true;
+              refreshFailed = true;
+            }
           }
           pendingNotify = pendingNotify || currentNotify || stateChanged;
           if (!reloadQueued || controller.signal.aborted) break;
@@ -118,12 +133,14 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
       } finally {
         active = false;
         activeRefresh = undefined;
+        refreshing = false;
         reloadQueued = false;
         notifyQueued = false;
       }
-      if (pendingNotify && anyUpdated && !controller.signal.aborted) {
+      if (pendingNotify && anyChanged && !controller.signal.aborted) {
         onResourceUpdate?.();
       }
+      return lastOk && !controller.signal.aborted;
     })();
     if (active) activeRefresh = run;
     return run;
@@ -253,6 +270,12 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
     },
     get jobHref() {
       return jobId ? jobHref(jobId) : undefined;
+    },
+    get refreshFailed() {
+      return refreshFailed;
+    },
+    get refreshing() {
+      return refreshing;
     },
     reviewAadr,
     dismiss,

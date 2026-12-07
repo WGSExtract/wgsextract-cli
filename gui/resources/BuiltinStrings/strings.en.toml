@@ -974,6 +974,7 @@
 "next.data.convert.sorted-bam" = "Sorted BAM"
 "next.data.convert.subset-reads" = "Subset reads"
 "next.data.convert.unaligned-bam" = "Unaligned BAM"
+"next.data.dna-test.aadr-2m-check-failed" = "Couldn’t check installed data. Try again."
 "next.data.dna-test.aadr-2m-needs-panel" = "Needs the AADR 2M SNP panel. Install it explicitly or manage it in Reference data first."
 "next.data.dna-test.category.consumer" = "Consumer Tests"
 "next.data.dna-test.category.consumer.help" = "Generate RAW chip microarray (genotyping) data files."

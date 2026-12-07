@@ -104,6 +104,7 @@ export interface ToolValidationContext {
   regionValue?: Draft;
   requirePair: boolean;
   aadr2mInstalled: boolean;
+  aadrCheckFailed?: boolean;
   trioCount: number;
   repair: string | null;
   sourcePerson?: string;
@@ -168,7 +169,10 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   const problems = {
     ...validated.errors,
     ...nonLocalFields(ctx.details.params, validated.params),
-    ...recipeErrors(ctx.op, ctx.slug, ctx.details.params, values, { aadr2mInstalled: ctx.aadr2mInstalled }),
+    ...recipeErrors(ctx.op, ctx.slug, ctx.details.params, values, {
+      aadr2mInstalled: ctx.aadr2mInstalled,
+      checkFailed: ctx.aadrCheckFailed,
+    }),
     ...(ctx.regionChooser ? regionErrors(ctx.regionMode, values) : {}),
     ...(ctx.trioCount === 3 ? trioErrors(values) : {}),
   };
@@ -211,11 +215,12 @@ export function savedToolProblems(
   op: string,
   validation: ToolValidation | undefined,
   pendingParams: Params | undefined,
-  aadr2mInstalled: boolean
+  aadr2mInstalled: boolean,
+  checkFailed = false
 ): Record<string, string> {
   const problems: Record<string, string> = { ...(validation?.problems ?? {}) };
   if (op === "microarray" && pendingParams) {
-    const formatProblem = microarrayResourceError(pendingParams.formats, { aadr2mInstalled });
+    const formatProblem = microarrayResourceError(pendingParams.formats, { aadr2mInstalled, checkFailed });
     if (formatProblem) problems.formats = formatProblem;
   }
   return problems;
