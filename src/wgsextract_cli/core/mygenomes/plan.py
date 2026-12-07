@@ -4,11 +4,16 @@ here writes beside them, moves or deletes them."""
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.genome_library import fastq_mate, fastq_pairs
+from wgsextract_cli.core.genome_library import (
+    GENOME_CONFIG_NAME,
+    fastq_mate,
+    fastq_pairs,
+)
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
@@ -26,8 +31,10 @@ from wgsextract_cli.core.mygenomes.files import (
     generated_origin,
     is_index,
 )
+from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 # VCFs that hold only part of the calls: not the entry's main VCF.
@@ -283,16 +290,50 @@ def entry_generated_outputs(target: Entry) -> list[Path]:
     ]
 
 
+def _refuse_unlisted_contents(target: Entry) -> None:
+    """Refuse to delete an entry folder holding what ``entry_files`` doesn't
+    list: another entry in a subfolder, or a file removed from this entry
+    (kept on disk under ``excluded``)."""
+    for dirpath, dirnames, _ in os.walk(target.folder):
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not d.startswith(".") and d.lower() not in RECORD_FOLDERS
+        ]
+        folder = Path(dirpath)
+        if folder != target.folder and any(
+            os.path.lexists(folder / name)
+            for name in (GENOME_CONFIG_NAME, WORKSPACE_FILE)
+        ):
+            raise UsageError(
+                f"{target.folder} holds another entry "
+                f"({folder.relative_to(target.folder).as_posix()}); move it out "
+                "of this entry's folder before removing this entry."
+            )
+    kept = sorted(
+        rel for rel in set(target.excluded) if os.path.lexists(target.folder / rel)
+    )
+    if kept:
+        raise UsageError(
+            f"{target.folder} holds files removed from this entry "
+            f"({', '.join(kept[:3])}); move them out of the library before "
+            "removing this entry."
+        )
+
+
 def remove_entry(target: Entry, *, delete_outputs: bool) -> list[str]:
     """Remove an entry from the library. Its catalog goes; what WGS Extract
     made in its folder is deleted only with ``delete_outputs``, and an entry
-    whose folder still holds outputs is kept otherwise."""
+    whose folder still holds outputs is kept otherwise. An entry whose folder
+    holds lab files, unlisted lab records, files removed from the entry or
+    another entry is never deleted."""
     from wgsextract_cli.core.mygenomes.library import entry_files
 
     target.require_readable_catalog(
         "deleting outputs" if delete_outputs else "removing this entry"
     )
-    inside = [v.file for v in entry_files(target) if v.in_folder]
+    _refuse_unlisted_contents(target)
+    inside = [v.file for v in entry_files(target, include_hidden=True) if v.in_folder]
     lab = [f.path.name for f in inside if f.origin == "lab"]
     if lab:
         raise UsageError(

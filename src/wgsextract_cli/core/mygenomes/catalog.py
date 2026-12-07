@@ -210,28 +210,38 @@ class Entry:
             )
         if not self.config_path.exists() and not self.config_path.is_symlink():
             return
-        raw = read_genome_config(self.config_path)
-        raw_entry = raw.get("entry")
-        raw_files = raw.get("files")
-        if (
-            (raw_entry is not None and not isinstance(raw_entry, dict))
-            or (
-                raw_files is not None
-                and (
-                    not isinstance(raw_files, list)
-                    or any(not isinstance(item, dict) for item in raw_files)
-                )
-            )
-            or (
-                isinstance(raw_entry, dict)
-                and raw_entry.get("excluded") is not None
-                and not isinstance(raw_entry.get("excluded"), list)
-            )
-        ):
+        if is_malformed_catalog(read_genome_config(self.config_path), self.folder):
             raise WGSExtractError(
                 f"This person's {GENOME_CONFIG_NAME} is unreadable; "
                 f"fix it before {action}."
             )
+
+
+def is_malformed_catalog(raw: dict[str, Any], folder: Path) -> bool:
+    """Whether a parsed ``genome-config.toml`` holds anything ``entry_from_raw``
+    would silently drop: a non-table ``[entry]``, a non-list ``excluded``, or
+    ``files`` that isn't a list of ``[[files]]`` records each with a path and
+    a known role. Listing tolerates such a catalog; destructive and
+    output-eligibility decisions treat it as unreadable."""
+    raw_entry = raw.get("entry")
+    if raw_entry is not None and not isinstance(raw_entry, dict):
+        return True
+    if isinstance(raw_entry, dict) and not isinstance(
+        raw_entry.get("excluded", []), list
+    ):
+        return True
+    raw_files = raw.get("files")
+    if raw_files is None:
+        return False
+    if not isinstance(raw_files, list):
+        return True
+    try:
+        return any(
+            not isinstance(item, dict) or CatalogFile.from_toml(item, folder) is None
+            for item in raw_files
+        )
+    except (RuntimeError, ValueError):
+        return True
 
 
 def entry_from_raw(

@@ -16,7 +16,12 @@ from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     format_genome_config,
 )
-from wgsextract_cli.core.mygenomes.catalog import Entry, entry_from_raw, path_key
+from wgsextract_cli.core.mygenomes.catalog import (
+    Entry,
+    entry_from_raw,
+    is_malformed_catalog,
+    path_key,
+)
 from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 
@@ -154,21 +159,8 @@ def _load_catalog(
         parsed = tomllib.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         return LoadedCatalog(unreadable=True)
-    if not isinstance(parsed, dict):
+    if not isinstance(parsed, dict) or is_malformed_catalog(parsed, folder):
         return LoadedCatalog(unreadable=True)
-    raw_entry = parsed.get("entry")
-    if raw_entry is not None and not isinstance(raw_entry, dict):
-        return LoadedCatalog(unreadable=True)
-    raw_files = parsed.get("files")
-    if raw_files is not None and (
-        not isinstance(raw_files, list)
-        or any(not isinstance(item, dict) for item in raw_files)
-    ):
-        return LoadedCatalog(unreadable=True)
-    if isinstance(raw_entry, dict):
-        raw_excluded = raw_entry.get("excluded")
-        if raw_excluded is not None and not isinstance(raw_excluded, list):
-            return LoadedCatalog(unreadable=True)
     try:
         mg_entry = entry_from_raw(folder, entry_id, parsed)
         _ = [path_key(path) for path in mg_entry.primary.values()]

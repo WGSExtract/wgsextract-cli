@@ -594,3 +594,38 @@ def test_2269_online_only_catalog_blocks_deletion_without_opening_config(
         assert bob_gen_vcf.exists()
 
     assert attempts == []
+
+
+def test_2304_malformed_files_record_blocks_destructive_removal_but_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    dan_vcf = _make_file(mg_root / "Dan" / "wgse" / "dan_out.vcf.gz", b"dan-vcf")
+    # A record without a role would be dropped silently when read.
+    (mg_root / "Dan" / GENOME_CONFIG_NAME).write_text(
+        '[[files]]\npath = "wgse/dan_out.vcf.gz"\norigin = "lab"\n', encoding="utf-8"
+    )
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    with _serve(
+        tmp_path, [mg_root], browse_roots=[mg_root], allow_destructive=True
+    ) as client:
+        dan = _people_by_name(_inventory(client))["Dan"]
+        vcf = _by_name(dan)["dan_out.vcf.gz"]
+        status, preview = client.request(
+            "GET", f"/library/people/{dan['id']}/removable-outputs"
+        )
+        assert status == 200
+        assert preview["destructive_allowed"] is False
+        status, denied = client.request(
+            "POST",
+            f"/library/people/{dan['id']}/remove",
+            {
+                "version": preview["version"],
+                "confirmed": True,
+                "delete_outputs": True,
+                "delete_file_ids": [vcf["id"]],
+            },
+        )
+
+    assert (status, denied["error"]["code"]) == (409, "provenance_incomplete")
+    assert dan_vcf.exists()
