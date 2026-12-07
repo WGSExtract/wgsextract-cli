@@ -1,7 +1,8 @@
 """The shared save lock (#2275): a lock whose owner may still be alive is
 never taken, the timeout says when it is safe to clear one, a writer that
 lost its lock never publishes, and a lock taken inside an opened folder is
-never made anywhere else."""
+never made anywhere else. A lock from another PID namespace on a computer of
+the same name is another computer's (#2335)."""
 
 from __future__ import annotations
 
@@ -14,8 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core.file_lock import shared_file_lock_at
+from wgsextract_cli.core import file_lock
+from wgsextract_cli.core.file_lock import build_lock, shared_file_lock_at
 from wgsextract_cli.core.utils import WGSExtractError
+
+_NO_SUCH_PID = 2147483647
+_OTHER_PID_NAMESPACE = "00000000-0000-0000-0000-000000000000/pid:[1]"
 
 
 def _leave_lock(target: Path, *, host: str, pid: int, age: float) -> Path:
@@ -118,3 +123,92 @@ def test_2275_a_lock_in_an_opened_folder_never_follows_a_linked_lock(
         os.close(descriptor)
     assert elsewhere.read_text(encoding="utf-8") == "not a lock"
     assert (folder / ".catalog.toml.lock").is_symlink()
+
+
+def test_2335_a_shared_lock_from_another_pid_namespace_is_kept(
+    tmp_path: Path,
+) -> None:
+    # A container with the host's network has its name but its own process
+    # IDs, so a process ID missing here may be running there.
+    target = tmp_path / "catalog.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    lock.write_text(
+        json.dumps(
+            {
+                "pid": _NO_SUCH_PID,
+                "host": socket.gethostname(),
+                "token": "left",
+                "pid_namespace": _OTHER_PID_NAMESPACE,
+            }
+        ),
+        encoding="utf-8",
+    )
+    then = time.time() - 7200
+    os.utime(lock, (then, then))
+
+    with pytest.raises(WGSExtractError, match="Timed out"):
+        with shared_file_lock_at(target, timeout=0.2):
+            pytest.fail("took a lock a save in a container may still hold")
+    assert json.loads(lock.read_text(encoding="utf-8"))["token"] == "left"
+
+
+def test_2335_a_builder_lock_from_another_pid_namespace_expires_as_remote(
+    tmp_path: Path,
+) -> None:
+    lock = tmp_path / "index.lock"
+    lock.write_text(
+        json.dumps(
+            {
+                "pid": _NO_SUCH_PID,
+                "created": 0,
+                "host": socket.gethostname(),
+                "pid_namespace": _OTHER_PID_NAMESPACE,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(WGSExtractError, match="Timed out"):
+        with build_lock(str(lock), timeout=0):
+            pytest.fail("a builder in a container was evicted")
+
+    old = time.time() - 14 * 24 * 60 * 60
+    os.utime(lock, (old, old))
+    with build_lock(str(lock), timeout=0):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock.exists()
+
+
+@pytest.mark.parametrize("recorded", ["this-namespace", "older-record"])
+def test_2335_a_dead_owner_in_this_pid_namespace_or_an_older_record_is_reclaimed(
+    tmp_path: Path, recorded: str
+) -> None:
+    target = tmp_path / "catalog.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    owner: dict[str, object] = {
+        "pid": _NO_SUCH_PID,
+        "host": socket.gethostname(),
+        "token": "left",
+    }
+    namespace = file_lock._pid_namespace()
+    if recorded == "this-namespace" and namespace is not None:
+        owner["pid_namespace"] = namespace
+    lock.write_text(json.dumps(owner), encoding="utf-8")
+
+    with shared_file_lock_at(target, timeout=5):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock.exists()
+
+
+def test_2335_a_lock_records_its_boot_and_pid_namespace_on_linux(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "catalog.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    expected = None
+    if sys.platform == "linux":
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8")
+        expected = f"{boot_id.strip()}/{os.readlink('/proc/self/ns/pid')}"
+
+    with shared_file_lock_at(target, timeout=5):
+        record = json.loads(lock.read_text(encoding="utf-8"))
+    assert record.get("pid_namespace") == expected

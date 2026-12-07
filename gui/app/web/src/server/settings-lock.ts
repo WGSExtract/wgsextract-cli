@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync, readlinkSync } from "node:fs";
 import { mkdir, open, readFile, readlink, realpath, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
@@ -11,6 +12,8 @@ const pollMs = 20;
 const unwrittenMs = 10_000;
 /** The records of the locks this process holds, or is making. */
 const held = new Set<string>();
+/** This process's `pidNamespace()`, read once. */
+let ownPidNamespace: string | null | undefined;
 
 /**
  * Runs one read-modify-write of `filePath` while holding `.<name>.lock` beside the real file behind it, and
@@ -77,7 +80,34 @@ export async function realPathAllowingMissing(filePath: string, links = 0): Prom
 }
 
 function lockRecord() {
-    return JSON.stringify({ pid: process.pid, host: hostname(), token: randomUUID() });
+    const namespace = pidNamespace();
+    return JSON.stringify({ pid: process.pid, host: hostname(), token: randomUUID(), ...(namespace == null ? {} : { pid_namespace: namespace }) });
+}
+
+/**
+ * Which process table this process's ID is in: on Linux, this boot and PID namespace; null where it can't be told.
+ * A container that shares this computer's name numbers its processes apart, so a lock record carries this and a
+ * process ID from another table is never checked here. The CLI's `_pid_namespace` reads the same value.
+ */
+function pidNamespace(): string | null {
+    if (ownPidNamespace === undefined) {
+        ownPidNamespace = readPidNamespace();
+    }
+    return ownPidNamespace;
+}
+
+function readPidNamespace(): string | null {
+    if (process.platform !== "linux") {
+        return null;
+    }
+    try {
+        const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+        const namespace = readlinkSync("/proc/self/ns/pid");
+        return bootId ? `${bootId}/${namespace}` : null;
+    }
+    catch {
+        return null;
+    }
 }
 
 /** Windows refuses to create or delete a file another process is deleting or reading. */
@@ -178,13 +208,13 @@ async function removeIfAbandoned(lock: string) {
 
 /**
  * Whether the process that wrote `record` has provably exited, or is this one and no longer holds the lock (its
- * removal failed). An owner on another computer, or whose process ID is in use, keeps its lock until it is released,
- * so a slow save is never overtaken. Undefined for a record that is not one.
+ * removal failed). An owner on another computer or in another PID namespace, or whose process ID is in use, keeps
+ * its lock until it is released, so a slow save is never overtaken. Undefined for a record that is not one.
  */
 function ownerExited(record: string): boolean | undefined {
-    let owner: { pid?: unknown; host?: unknown };
+    let owner: { pid?: unknown; host?: unknown; pid_namespace?: unknown };
     try {
-        owner = JSON.parse(record) as { pid?: unknown; host?: unknown };
+        owner = JSON.parse(record) as { pid?: unknown; host?: unknown; pid_namespace?: unknown };
     }
     catch {
         return undefined;
@@ -193,6 +223,10 @@ function ownerExited(record: string): boolean | undefined {
         return undefined;
     }
     if (owner.host.toLowerCase() !== hostname().toLowerCase()) {
+        return false;
+    }
+    // A record without a namespace, from an older release, is taken to be from this one.
+    if (owner.pid_namespace != null && owner.pid_namespace !== pidNamespace()) {
         return false;
     }
     if (owner.pid === process.pid) {

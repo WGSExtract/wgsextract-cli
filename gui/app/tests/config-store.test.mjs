@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, readlinkSync } from "node:fs";
 import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
@@ -329,6 +330,54 @@ for (const [left, write] of [
     await assert.rejects(stat(lock), { code: "ENOENT" });
   });
 }
+
+function exitedPid() {
+  return Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+}
+
+/** The boot and PID namespace a lock record names on Linux, as the CLI's `_pid_namespace` reads it. */
+function thisPidNamespace() {
+  if (process.platform !== "linux") {
+    return undefined;
+  }
+  return `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}/${readlinkSync("/proc/self/ns/pid")}`;
+}
+
+test("#2335 a lock from another PID namespace on this computer is kept", async (t) => {
+  // A container with the host's network has its name but its own process IDs, so a process ID missing here may be
+  // running there.
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const record = JSON.stringify({ pid: exitedPid(), host: hostname(), token: "test", pid_namespace: "00000000-0000-0000-0000-000000000000/pid:[1]" });
+  await writeFile(lock, record);
+
+  await assert.rejects(withSettingsFileLock(file, () => writeFile(file, "overtaken\n"), 200), /Timed out waiting/);
+  assert.equal(await readFile(lock, "utf8"), record);
+  await assert.rejects(stat(file), { code: "ENOENT" });
+});
+
+test("#2335 a lock left by a save that crashed in this PID namespace does not block saving", async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  await writeFile(lock, JSON.stringify({ pid: exitedPid(), host: hostname(), token: "test", pid_namespace: thisPidNamespace() }));
+
+  await withSettingsFileLock(path.join(bundleRoot, "config.toml"), (target) => writeFile(target, "saved\n"), 2_000);
+
+  assert.equal(await readFile(path.join(bundleRoot, "config.toml"), "utf8"), "saved\n");
+  await assert.rejects(stat(lock), { code: "ENOENT" });
+});
+
+test("#2335 a lock records its boot and PID namespace on Linux", async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  let recorded;
+  await withSettingsFileLock(path.join(bundleRoot, "config.toml"), async () => {
+    recorded = JSON.parse(await readFile(lock, "utf8"));
+  });
+
+  assert.equal(recorded.pid_namespace, thisPidNamespace());
+});
 
 test("#1230 a lock still being written is not taken from the save making it", async (t) => {
   const bundleRoot = await tempDirectory(t);
