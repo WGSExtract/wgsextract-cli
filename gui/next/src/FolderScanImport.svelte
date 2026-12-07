@@ -100,7 +100,10 @@
     } catch (cause) {
       if (signal.aborted) return;
       plan = undefined;
-      error = cause instanceof LibraryError ? cause.message : message("next.scan.failed");
+      error =
+        cause instanceof LibraryError && cause.code === "path_not_allowed"
+          ? text.addOutsideScope
+          : message("next.scan.failed");
     } finally {
       scanning = false;
     }

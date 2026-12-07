@@ -170,7 +170,17 @@ def _resolve_in_allowed_roots(
         raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
     lexical_roots, real_roots = root_sets
     lexical = os.path.normpath(os.path.abspath(expanded))
-    if not any(_within_root(lexical, lex_root) for lex_root in lexical_roots):
+    lexical_ok = False
+    for lex_root in lexical_roots:
+        lex_prefix = lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
+        if (
+            lexical == lex_root
+            or lexical.startswith(lex_prefix)
+            or (os.name == "nt" and _within_root(lexical, lex_root))
+        ):
+            lexical_ok = True
+            break
+    if not lexical_ok:
         raise RequestError(
             403,
             "path_not_allowed",
@@ -179,23 +189,21 @@ def _resolve_in_allowed_roots(
     real = os.path.normpath(os.path.realpath(lexical))
     for root_real in real_roots:
         prefix = root_real if root_real.endswith(os.sep) else root_real + os.sep
-        matched = (
-            _within_root(real, root_real)
-            if os.name == "nt"
-            else (real == root_real or real.startswith(prefix))
-        )
-        if matched:
+        if (
+            real == root_real
+            or real.startswith(prefix)
+            or (os.name == "nt" and _within_root(real, root_real))
+        ):
             if preserve_leaf:
                 for lex_root in lexical_roots:
                     lex_prefix = (
                         lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
                     )
-                    lex_matched = (
-                        _within_root(lexical, lex_root)
-                        if os.name == "nt"
-                        else (lexical == lex_root or lexical.startswith(lex_prefix))
-                    )
-                    if lex_matched:
+                    if (
+                        lexical == lex_root
+                        or lexical.startswith(lex_prefix)
+                        or (os.name == "nt" and _within_root(lexical, lex_root))
+                    ):
                         return Path(lexical)
             return Path(real)
     raise RequestError(
