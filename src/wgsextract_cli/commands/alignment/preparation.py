@@ -109,7 +109,7 @@ def _require_unambiguous_library(ref: str | None, task: str) -> None:
     known name, e.g. hg19 for hg38 reads)."""
     if ref and Path(ref).is_file():
         return
-    root = ReferenceLibrary(ref, skip_full_search=True).root
+    root = ReferenceLibrary(ref, skip_full_search=True, verify_download=False).root
     if not root or not Path(root).is_dir():
         return
     fastas = sorted(

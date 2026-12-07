@@ -398,10 +398,12 @@ def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
 ) -> None:
     """reads align/realign with a library folder as --ref: admission can't
     name the FASTA the worker picks, so a server job stops before aligning
-    to an online-only one instead of downloading it."""
+    to an online-only one instead of downloading it, and doesn't download it
+    to check a managed FASTA's SHA-256 either."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
     fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    _write_download_manifest(fasta)
     reads = tmp_path / "reads.fastq"
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
