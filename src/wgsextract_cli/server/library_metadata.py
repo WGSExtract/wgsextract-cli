@@ -457,7 +457,10 @@ def _catalog_folders_for_path(
     ):
         by_key[path_key(folder)] = folder
     for overlay in scanned.all_overlays():
-        if key in overlay.origin_by_path or path.is_relative_to(overlay.folder):
+        if key in overlay.origin_by_path or (
+            # A file its folder's entry excludes now belongs to another catalog.
+            path.is_relative_to(overlay.folder) and key not in overlay.excluded_keys
+        ):
             by_key[path_key(overlay.folder)] = overlay.folder
     return list(by_key.values())
 

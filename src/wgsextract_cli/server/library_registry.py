@@ -339,6 +339,24 @@ class LibraryRegistry:
     def _combine(self, scanned: ResolvedScan, registry: Registry) -> Library:
         return combine_library(self.path, scanned, registry)
 
+    def _revision(
+        self,
+        scanned: ResolvedScan,
+        registry: Registry,
+        guard: PathGuard,
+        browse_guard: PathGuard,
+    ) -> str:
+        """The library version after an edit, matching the next inventory.
+
+        With shared My Genomes catalogs an edit rewrites catalogs whose main
+        files, folder labels and people the checked scan only partly reflects,
+        so the version comes from reading the library again under the lock.
+        """
+        if self.mygenomes_root is None:
+            return self._combine(scanned, registry)["version"]
+        fresh = self._inventory(registry, guard, browse_guard)
+        return self._combine(fresh, registry)["version"]
+
     def _checked(
         self, version: str, scanned: ResolvedScan, registry: Registry
     ) -> Library:
@@ -385,7 +403,7 @@ class LibraryRegistry:
                 scanned = self._inventory(registry, guard, browse_guard)
                 return LibraryPersonCreated(
                     person_id=person_id,
-                    version=self._combine(scanned, registry)["version"],
+                    version=self._revision(scanned, registry, guard, browse_guard),
                 )
             if len(registry.people) >= MAX_RECORDS:
                 raise _limit()
@@ -399,7 +417,7 @@ class LibraryRegistry:
             self._write(registry)
             return LibraryPersonCreated(
                 person_id=person_id,
-                version=self._combine(scanned, registry)["version"],
+                version=self._revision(scanned, registry, guard, browse_guard),
             )
 
     def edit_person(
@@ -419,7 +437,9 @@ class LibraryRegistry:
             if self._catalog_edit(person_id, changes, registry, scanned, guard):
                 self._write(registry)
                 refresh_mygenomes_overlays(scanned, [person_id], guard)
-                return {"version": self._combine(scanned, registry)["version"]}
+                return {
+                    "version": self._revision(scanned, registry, guard, browse_guard)
+                }
             if person_id not in registry.people and len(registry.people) >= MAX_RECORDS:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
@@ -433,7 +453,7 @@ class LibraryRegistry:
             )
             if changes.get("removed"):
                 self._folder_index.evict(person_id)
-            return {"version": self._combine(scanned, registry)["version"]}
+            return {"version": self._revision(scanned, registry, guard, browse_guard)}
 
     def _catalog_edit(
         self,
@@ -570,7 +590,7 @@ class LibraryRegistry:
             self._write(registry)
             self._folder_index.evict(person_id)
             receipt: LibraryPersonRemoved = {
-                "version": self._combine(scanned, registry)["version"]
+                "version": self._revision(scanned, registry, guard, browse_guard)
             }
             if delete_outputs:
                 receipt["deleted"] = deleted
@@ -607,7 +627,7 @@ class LibraryRegistry:
                 guard,
                 lambda: self._write(registry),
             )
-            return {"version": self._combine(scanned, registry)["version"]}
+            return {"version": self._revision(scanned, registry, guard, browse_guard)}
 
     def set_file_origins(
         self,
@@ -631,7 +651,7 @@ class LibraryRegistry:
                 guard,
                 lambda: self._write(registry),
             )
-            return {"version": self._combine(scanned, registry)["version"]}
+            return {"version": self._revision(scanned, registry, guard, browse_guard)}
 
     def set_visibility(
         self,
@@ -668,7 +688,7 @@ class LibraryRegistry:
                 lambda: self._write(registry),
                 mygenomes_root=self.mygenomes_root,
             )
-            return {"version": self._combine(scanned, registry)["version"]}
+            return {"version": self._revision(scanned, registry, guard, browse_guard)}
 
     def register(
         self, parameters: object, guard: PathGuard, browse_guard: PathGuard
@@ -793,7 +813,7 @@ class LibraryRegistry:
             receipt = LibraryRegistration(
                 person_id=person_id,
                 file_id=file_id,
-                version=self._combine(scanned, registry)["version"],
+                version=self._revision(scanned, registry, guard, browse_guard),
             )
             self._write(
                 registry,

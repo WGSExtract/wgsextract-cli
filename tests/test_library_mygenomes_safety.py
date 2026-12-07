@@ -496,3 +496,31 @@ def test_shared_catalog_routes_refuse_a_remote_server(tmp_path: Path) -> None:
         server.shutdown()
         server.server_close()
         manager.shutdown()
+
+
+def test_each_shared_catalog_edit_returns_the_version_the_next_edit_needs(
+    tmp_path: Path, shared: tuple[Path, Path]
+) -> None:
+    mygenomes, browse = shared
+    with _serve(
+        tmp_path, [mygenomes, browse], browse_roots=[browse], mygenomes_root=mygenomes
+    ) as client:
+        root = client.request("GET", "/browse")[1]["entries"][0]["root"]
+        receipt = _register(client, root, "wgse/sample.bam", "Jane")
+        version = receipt["version"]
+        # Each edit changes display fields (a generated external file's folder
+        # label, a person's main files) that the next edit's version check sees.
+        for path, body in (
+            ("/library/files/origin", {"origin": "generated"}),
+            ("/library/files/origin", {"origin": "lab"}),
+            ("/library/files/visibility", {"listed": False, "confirmed": True}),
+            ("/library/files/visibility", {"listed": True, "confirmed": True}),
+        ):
+            status, reply = client.request(
+                "POST",
+                path,
+                {**body, "version": version, "file_ids": [receipt["file_id"]]},
+            )
+            assert status == 200, (path, body, reply)
+            version = reply["version"]
+            assert version == _inventory(client)["version"]
