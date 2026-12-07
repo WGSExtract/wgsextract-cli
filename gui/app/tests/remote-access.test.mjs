@@ -14,7 +14,7 @@ const { createRequestHandler } = await import("../dist/web/src/server/routes.js"
 const { RemoteAccessStore } = await import("../dist/web/src/server/remote-access.js");
 const { buildRemoteAddresses } = await import("../dist/web/src/server/remote-addresses.js");
 const { createRemoteListener } = await import("../dist/web/src/server/remote-listener.js");
-const { syncRemoteListenerFromConfig } = await import("../dist/web/src/server/routes/remote-access.js");
+const { isRemoteAccessSuppressed, syncRemoteListenerFromConfig } = await import("../dist/web/src/server/routes/remote-access.js");
 const { hashRemotePassword, passwordFingerprint, verifyRemotePassword } = await import("../dist/web/src/server/remote-access-config.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { recordWorkspaceMove, registerUsersWorkspace, usersWorkspaceFor } = await import("../dist/web/src/server/users-workspace.js");
@@ -2204,6 +2204,100 @@ test("#2273: when the rollback write fails too, enable and change_password turn 
     assert.equal(reenabled.status, 200);
     assert.equal(reenabled.json().remoteListening, true);
     assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, true);
+});
+
+test("#2273: after a double rollback failure, a wildcard-bound primary refuses remote login and sessions until Settings enables or disables", async (t) => {
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    env = await setupServer(t, { remoteListener });
+    env.context.wildcardHost = true;
+    // A primary server launched with --host 0.0.0.0, reached by a LAN client that sends a loopback Host header.
+    const wildcard = createServer((req, res) => {
+        Object.defineProperty(req.socket, "remoteAddress", { value: "192.168.1.77", configurable: true });
+        Object.defineProperty(req.socket, "localAddress", { value: "192.168.1.42", configurable: true });
+        env.handler(req, res);
+    }).listen(0, "0.0.0.0");
+    await once(wildcard, "listening");
+    t.after(() => {
+        wildcard.closeAllConnections();
+        return new Promise((resolve) => wildcard.close(resolve));
+    });
+    const wildcardPort = wildcard.address().port;
+    const lanClient = (target, { method = "GET", body, cookie } = {}) => {
+        const host = `127.0.0.1:${wildcardPort}`;
+        return rawRequest(`http://127.0.0.1:${wildcardPort}`, target, {
+            method,
+            body,
+            headers: {
+                host,
+                ...(method === "POST" ? { "content-type": "application/json", origin: `http://${host}` } : {}),
+                ...(cookie ? { cookie } : {}),
+            },
+        });
+    };
+    const lanLogin = (password) => lanClient("/api/remote-access/login", { method: "POST", body: { password } });
+
+    const configWrites = failRenamesOnto(t, "config.toml");
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let failRevokeThenConfigWrites;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (failRevokeThenConfigWrites !== undefined) {
+            configWrites.failNext = failRevokeThenConfigWrites;
+            failRevokeThenConfigWrites = undefined;
+            throw new Error("simulated revokeAll failure");
+        }
+        return origRevokeAll();
+    };
+    const failEnableTwice = async (password) => {
+        failRevokeThenConfigWrites = 2;
+        const failed = await env.desktop("/api/remote-access/config", { body: { action: "enable", password } });
+        assert.equal(failed.status, 500);
+        assert.equal(failed.json().code, "remote_access_rollback_failed");
+        assert.equal(isRemoteAccessSuppressed(env.context), true);
+        // config.toml still has remote access on with the password that enable reported as failed.
+        return parseToml(await readFile(env.configFile, "utf8")).remote_access.password_hash;
+    };
+
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "working-password-1" } })).status, 200);
+    const signedIn = await lanLogin("working-password-1");
+    assert.equal(signedIn.status, 200, "Before suppression the wildcard primary accepts remote sign-in");
+    assert.equal((await lanClient("/api/remote-access/status", { cookie: cookiePair(signedIn.headers["set-cookie"]) })).json().authenticated, true);
+
+    const failedHash = await failEnableTwice("double-failure-pw");
+    assert.equal(await verifyRemotePassword("double-failure-pw", failedHash), true);
+    // Login with the saved password is refused before and regardless of the password check.
+    const refusedLogin = await lanLogin("double-failure-pw");
+    assert.equal(refusedLogin.status, 403);
+    assert.equal(refusedLogin.json().code, "remote_access_suppressed");
+    assert.equal(refusedLogin.headers["set-cookie"], undefined);
+    // A session that matches the saved password is refused on the primary as well.
+    const { cookieValue } = await env.remoteAccessStore.createSession(passwordFingerprint(failedHash), "Android");
+    const sessionCookie = `wgse_session=${cookieValue}`;
+    for (const target of ["/api/remote-access/status", "/api/next/library"]) {
+        const refused = await lanClient(target, { cookie: sessionCookie });
+        assert.equal(refused.status, 403, target);
+        assert.equal(refused.json().code, "remote_access_suppressed", target);
+    }
+    // Desktop requests are unaffected.
+    const desktopStatus = await env.desktop("/api/remote-access/status", { method: "GET" });
+    assert.equal(desktopStatus.status, 200);
+    assert.equal(desktopStatus.json().enabled, true);
+    assert.equal(desktopStatus.json().remoteListening, false);
+    assert.equal((await env.desktop("/api/next/library", { method: "GET" })).status, 200);
+
+    // A successful disable clears suppression.
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "disable" } })).status, 200);
+    assert.equal(isRemoteAccessSuppressed(env.context), false);
+    assert.equal((await lanLogin("double-failure-pw")).json().code, "remote_access_disabled");
+
+    // A successful enable clears it too, and the wildcard primary accepts sign-in again.
+    await failEnableTwice("second-double-failure");
+    assert.equal((await lanLogin("second-double-failure")).json().code, "remote_access_suppressed");
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "after-suppression" } })).status, 200);
+    assert.equal(isRemoteAccessSuppressed(env.context), false);
+    const resumed = await lanLogin("after-suppression");
+    assert.equal(resumed.status, 200);
+    assert.equal((await lanClient("/api/remote-access/status", { cookie: cookiePair(resumed.headers["set-cookie"]) })).json().authenticated, true);
 });
 
 test("#2273: a failed rollback leaves a retargeted config.toml symlink alone and only stops the listener", { skip: process.platform === "win32" }, async (t) => {

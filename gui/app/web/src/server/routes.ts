@@ -34,7 +34,13 @@ import { nextProblemReportRoutes } from "./routes/next-problem-report.js";
 import { nextSettingsRoutes } from "./routes/next-settings.js";
 import { nextSetupRoutes } from "./routes/next-setup.js";
 import { nextStorageRoutes } from "./routes/next-storage.js";
-import { loadRemoteAccessState, remoteAccessPostRoutes, serveRemoteAccessStatus, type RemoteAccessAuthInfo } from "./routes/remote-access.js";
+import {
+    isRemoteAccessSuppressed,
+    loadRemoteAccessState,
+    remoteAccessPostRoutes,
+    serveRemoteAccessStatus,
+    type RemoteAccessAuthInfo,
+} from "./routes/remote-access.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -98,10 +104,11 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 && suppliedToken !== undefined && tokenMatches(suppliedToken, context.apiToken);
             const needsRemoteConfig = !isTrustedDesktopRequest(request) || url.pathname.startsWith("/api/remote-access/");
             const remoteConfig = needsRemoteConfig ? await loadRemoteAccessState(context) : { enabled: false };
-            if (needsRemoteConfig && (!remoteConfig.enabled || !remoteConfig.passwordHash)) {
+            const remoteAccessSuppressed = isRemoteAccessSuppressed(context);
+            if (needsRemoteConfig && (!remoteConfig.enabled || !remoteConfig.passwordHash || remoteAccessSuppressed)) {
                 remoteAccessStore.destroyActiveResponses();
             }
-            const remoteSession = !desktopAuthenticated && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
+            const remoteSession = !desktopAuthenticated && !remoteAccessSuppressed && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
                 ? await remoteAccessStore.authenticate(request.headers.cookie, passwordFingerprint(remoteConfig.passwordHash))
                 : undefined;
             const authInfo: RemoteAccessAuthInfo = { desktopAuthenticated, remoteSession, config: remoteConfig };
@@ -121,6 +128,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 hostnames,
                 allowPublicAuth,
                 remoteSession,
+                remoteAccessSuppressed,
                 allowNavigation: () => hasFileNavigationGrant(request, url.pathname, context),
             });
             const trackRemoteResponse = Boolean(remoteSession) && url.pathname !== "/api/remote-access/logout";

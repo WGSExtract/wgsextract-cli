@@ -22,7 +22,12 @@ import {
     type RemoteSessionSummary,
 } from "../remote-access.js";
 import type { RemoteListenerStatus } from "../remote-listener.js";
-import { isHttpsRequest, isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
+import {
+    isHttpsRequest,
+    isLocalDesktopRequest,
+    remoteAccessSuppressedError,
+    requireLocalDesktopRequest,
+} from "../request-guard.js";
 import { realPathAllowingMissing } from "../settings-lock.js";
 import { usersWorkspaceFor } from "../users-workspace.js";
 import { captureBundleSnapshot } from "./bundle.js";
@@ -121,6 +126,18 @@ async function syncListener(
     });
 }
 
+/**
+ * Contexts whose remote access stays suppressed after enable or change_password failed and couldn't turn
+ * it off, so config.toml may still be on with the password that change reported as failed. The listener
+ * stays stopped, and login and remote sessions are refused on every listener, including a primary server
+ * bound to a wildcard address. Only a successful enable, change_password or disable in Settings clears it.
+ */
+const remoteListenSuppressed = new WeakSet<RequestHandlerContext>();
+
+export function isRemoteAccessSuppressed(context: RequestHandlerContext): boolean {
+    return remoteListenSuppressed.has(context);
+}
+
 export async function serveRemoteAccessStatus(
     request: IncomingMessage,
     response: ServerResponse,
@@ -146,6 +163,9 @@ export async function serveRemoteAccessStatus(
     }
     if (!auth.config.enabled) {
         throw new HttpError(403, "Remote access is turned off.", "remote_access_disabled");
+    }
+    if (isRemoteAccessSuppressed(context)) {
+        throw remoteAccessSuppressedError();
     }
     json(response, {
         enabled: true,
@@ -177,13 +197,6 @@ function remoteAccessTransitionFor(context: RequestHandlerContext): RemoteAccess
     }
     return transition;
 }
-
-/**
- * Contexts whose listener must stay stopped after enable or change_password failed and couldn't turn
- * remote access off, so config.toml may still be on with the password that change reported as failed.
- * Only a successful enable, change_password or disable in Settings clears it.
- */
-const remoteListenSuppressed = new WeakSet<RequestHandlerContext>();
 
 /**
  * Starts or stops the remote listener to match config.toml. The config read and the listener change
@@ -221,6 +234,7 @@ export function remoteAccessPostRoutes(
         previous: RemoteAccessConfig,
     ): Promise<HttpError> => {
         remoteListenSuppressed.add(context);
+        store.destroyActiveResponses();
         await syncListener(context, false, previous).catch(() => undefined);
         const targetCurrent = await realPathAllowingMissing(filePath).then(check).then(() => true, () => false);
         if (!targetCurrent) {
@@ -253,6 +267,9 @@ export function remoteAccessPostRoutes(
             if (auth && (!auth.config.enabled || !auth.config.passwordHash)) {
                 throw new HttpError(403, "Remote access is turned off.", "remote_access_disabled");
             }
+            if (isRemoteAccessSuppressed(context)) {
+                throw remoteAccessSuppressedError();
+            }
             const clientKey = clientRateLimitKey(request);
             const reservation = store.reserveLoginAttempt(clientKey);
             if (!reservation.allowed) {
@@ -283,6 +300,10 @@ export function remoteAccessPostRoutes(
                     if (!currentConfig.enabled || !currentConfig.passwordHash) {
                         reservation.finalize("aborted");
                         throw new HttpError(403, "Remote access is turned off.", "remote_access_disabled");
+                    }
+                    if (isRemoteAccessSuppressed(context)) {
+                        reservation.finalize("aborted");
+                        throw remoteAccessSuppressedError();
                     }
                     const currentFingerprint = passwordFingerprint(currentConfig.passwordHash);
                     if (currentFingerprint !== verifiedFingerprint) {

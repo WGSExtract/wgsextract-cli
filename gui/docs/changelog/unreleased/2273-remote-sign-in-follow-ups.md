@@ -8,7 +8,9 @@
   settings can't be restored, remote access is turned off instead of staying
   on with the remote listener stopped. If even that can't be saved, or the
   settings file changed in the meantime, the remote listener stays stopped
-  until you change remote access in Settings, and Settings says that
+  and remote devices can't sign in or use a session on any address the app
+  listens on, including the main address of a `--host 0.0.0.0` launch,
+  until you change remote access in Settings. Settings says that
   config.toml may still have remote access on with the password you just
   entered
   ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
