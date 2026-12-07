@@ -110,6 +110,27 @@ function readPidNamespace(): string | null {
     }
 }
 
+/**
+ * Whether an owner whose record names `namespace` has a process ID that can be checked here. Only a record from this
+ * boot in another PID namespace (a container sharing this computer's name) can't be: a record from before a reboot
+ * names a process that has since exited, or one whose ID was reused, which the process ID check tells apart as it did
+ * before records named a namespace. A record without one, from an older release, is taken to be from this table. The
+ * CLI's `_same_process_table` decides the same way.
+ */
+function sameProcessTable(namespace: unknown): boolean {
+    const ours = pidNamespace();
+    if (namespace == null || ours == null) {
+        return true;
+    }
+    const recorded = String(namespace);
+    return bootId(recorded) !== bootId(ours) || recorded === ours;
+}
+
+function bootId(namespace: string) {
+    const slash = namespace.indexOf("/");
+    return slash < 0 ? namespace : namespace.slice(0, slash);
+}
+
 /** Windows refuses to create or delete a file another process is deleting or reading. */
 function windowsBusy(error: unknown) {
     return process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(errnoCode(error) ?? "");
@@ -225,8 +246,7 @@ function ownerExited(record: string): boolean | undefined {
     if (owner.host.toLowerCase() !== hostname().toLowerCase()) {
         return false;
     }
-    // A record without a namespace, from an older release, is taken to be from this one.
-    if (owner.pid_namespace != null && owner.pid_namespace !== pidNamespace()) {
+    if (!sameProcessTable(owner.pid_namespace)) {
         return false;
     }
     if (owner.pid === process.pid) {

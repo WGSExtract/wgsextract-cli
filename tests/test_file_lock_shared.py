@@ -2,7 +2,8 @@
 never taken, the timeout says when it is safe to clear one, a writer that
 lost its lock never publishes, and a lock taken inside an opened folder is
 never made anywhere else. A lock from another PID namespace on a computer of
-the same name is another computer's (#2335)."""
+the same name is another computer's, but one left before a reboot is
+reclaimed as before (#2335)."""
 
 from __future__ import annotations
 
@@ -20,7 +21,14 @@ from wgsextract_cli.core.file_lock import build_lock, shared_file_lock_at
 from wgsextract_cli.core.utils import WGSExtractError
 
 _NO_SUCH_PID = 2147483647
-_OTHER_PID_NAMESPACE = "00000000-0000-0000-0000-000000000000/pid:[1]"
+_THIS_PID_NAMESPACE = file_lock._pid_namespace()
+# This boot, but another process table: a container sharing this computer's name.
+_OTHER_PID_NAMESPACE = f"{(_THIS_PID_NAMESPACE or '').partition('/')[0]}/pid:[1]"
+# A boot before the last reboot.
+_EARLIER_BOOT_PID_NAMESPACE = "00000000-0000-0000-0000-000000000000/pid:[1]"
+_needs_pid_namespace = pytest.mark.skipif(
+    _THIS_PID_NAMESPACE is None, reason="no boot and PID namespace to compare"
+)
 
 
 def _leave_lock(target: Path, *, host: str, pid: int, age: float) -> Path:
@@ -125,6 +133,7 @@ def test_2275_a_lock_in_an_opened_folder_never_follows_a_linked_lock(
     assert (folder / ".catalog.toml.lock").is_symlink()
 
 
+@_needs_pid_namespace
 def test_2335_a_shared_lock_from_another_pid_namespace_is_kept(
     tmp_path: Path,
 ) -> None:
@@ -152,6 +161,7 @@ def test_2335_a_shared_lock_from_another_pid_namespace_is_kept(
     assert json.loads(lock.read_text(encoding="utf-8"))["token"] == "left"
 
 
+@_needs_pid_namespace
 def test_2335_a_builder_lock_from_another_pid_namespace_expires_as_remote(
     tmp_path: Path,
 ) -> None:
@@ -173,6 +183,53 @@ def test_2335_a_builder_lock_from_another_pid_namespace_expires_as_remote(
 
     old = time.time() - 14 * 24 * 60 * 60
     os.utime(lock, (old, old))
+    with build_lock(str(lock), timeout=0):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock.exists()
+
+
+def test_2335_a_shared_lock_from_before_a_reboot_is_reclaimed(tmp_path: Path) -> None:
+    # Its owner exited with the reboot, and a container shares this boot.
+    target = tmp_path / "catalog.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    lock.write_text(
+        json.dumps(
+            {
+                "pid": _NO_SUCH_PID,
+                "host": socket.gethostname(),
+                "token": "left",
+                "pid_namespace": _EARLIER_BOOT_PID_NAMESPACE,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with shared_file_lock_at(target, timeout=5):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock.exists()
+
+
+@pytest.mark.parametrize(
+    "pid", [_NO_SUCH_PID, os.getppid()], ids=["exited", "reused-pid"]
+)
+def test_2335_a_builder_lock_from_before_a_reboot_is_reclaimed(
+    tmp_path: Path, pid: int
+) -> None:
+    # A process ID in use since the reboot started later than the builder.
+    lock = tmp_path / "index.lock"
+    lock.write_text(
+        json.dumps(
+            {
+                "pid": pid,
+                "created": 0,
+                "host": socket.gethostname(),
+                "pid_namespace": _EARLIER_BOOT_PID_NAMESPACE,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert not file_lock.held(str(lock))
     with build_lock(str(lock), timeout=0):
         assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
     assert not lock.exists()

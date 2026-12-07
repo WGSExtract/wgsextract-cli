@@ -144,10 +144,18 @@ def _pid_namespace() -> str | None:
 
 
 def _same_process_table(owner: dict[str, object]) -> bool:
-    """Whether ``owner``'s process ID can be checked here. A record without
-    a namespace, from an older release, is taken to be from this one."""
+    """Whether ``owner``'s process ID can be checked here. Only a record
+    from this boot in another PID namespace (a container sharing this
+    computer's name) can't be: a record from before a reboot names a process
+    that has since exited, or one whose ID was reused, which the process ID
+    check tells apart as it did before records named a namespace. A record
+    without one, from an older release, is taken to be from this table."""
     namespace = owner.get("pid_namespace")
-    return namespace is None or namespace == _pid_namespace()
+    ours = _pid_namespace()
+    if namespace is None or ours is None:
+        return True
+    boot_id = str(namespace).partition("/")[0]
+    return boot_id != ours.partition("/")[0] or namespace == ours
 
 
 def _with_pid_namespace(record: dict[str, object]) -> dict[str, object]:
