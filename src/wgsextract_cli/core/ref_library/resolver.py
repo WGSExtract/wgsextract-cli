@@ -6,10 +6,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core import read_scope, sample_workspace
+from wgsextract_cli.core import execution_context, read_scope, sample_workspace
 from wgsextract_cli.core.alignment.metadata import (
     get_bam_header,
     get_vcf_build,
+    vcf_metadata_build_hint,
 )
 from wgsextract_cli.core.builds import (
     HG37_BUILD_ALIASES,
@@ -23,6 +24,8 @@ from wgsextract_cli.core.builds import (
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.paths import PathInput, expand_path
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     build_hint,
     fasta_build,
     fasta_index_build,
@@ -43,6 +46,7 @@ from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
 
 _UNKNOWN_SIGNATURE = "0" * 32
+_PREFLIGHT_PROBE = ReferenceProbe()
 
 
 @functools.cache
@@ -117,6 +121,8 @@ def default_reference_fasta(
     root: PathInput,
     root_path: PathInput | None = None,
     input_path: PathInput | None = None,
+    *,
+    probe: ReferenceProbe | None = None,
 ) -> str | None:
     """Default reference FASTA using worker precedence: known library names, then library scan, then beside the input."""
     for search_dir in reference_search_dirs(root):
@@ -127,8 +133,8 @@ def default_reference_fasta(
             if read_scope.may_follow(potential) and Path(potential).exists():
                 return potential
     return (
-        find_reference_fasta(root, input_path, root_path)
-        or resolve_input_reference_fasta(input_path)
+        find_reference_fasta(root, input_path, root_path, probe=probe)
+        or resolve_input_reference_fasta(input_path, probe=probe)
         or None
     )
 
@@ -154,6 +160,7 @@ def reresolve_reference_for_build(
     *,
     explicit: bool = False,
     warn: bool = True,
+    probe: ReferenceProbe | None = None,
 ) -> str | None:
     """Swap a guessed FASTA for one of the detected build when they disagree.
 
@@ -164,7 +171,9 @@ def reresolve_reference_for_build(
     if not guessed or not target:
         return guessed
     # The FASTA's own chr1 length, else its name (human_g1k_v37 names no build).
-    path_build = fasta_index_build(guessed) or build_from_path(Path(guessed).name)
+    path_build = fasta_index_build(guessed, probe=probe) or build_from_path(
+        Path(guessed).name
+    )
     if not path_build or path_build == target:
         return guessed
 
@@ -195,38 +204,46 @@ def reresolve_reference_for_build(
     return None
 
 
+class ReferenceSelection(NamedTuple):
+    """Preflight's view of ``ReferenceLibrary``'s FASTA: the same FASTA, or
+    ``unconfirmed``, the index, manifest or folder beyond the probe's bounds."""
+
+    fasta: Path | None
+    unconfirmed: Path | None = None
+
+
 def resolve_metadata_reference(
     root_path: PathInput | None,
     *,
-    md5_sig: str | None = None,
-    build: str | None = None,
+    md5_sig: str | None,
+    header: str = "",
     input_path: PathInput | None = None,
-    max_index_bytes: int | None = None,
-) -> Path | None:
-    """Resolve a reference FASTA with ``ReferenceLibrary``'s precedence using
-    metadata and local indexes only (never invoking tools, opening online-only
-    files or indexes larger than ``max_index_bytes``)."""
-    root_expanded = expand_path(root_path) if root_path is not None else None
-    input_expanded = expand_path(input_path) if input_path is not None else None
-    library = library_roots(root_expanded)
-    if not library.root:
-        return None
-    if library.fasta:
-        return Path(library.fasta) if read_scope.may_follow(library.fasta) else None
-    if md5_sig and md5_sig != _UNKNOWN_SIGNATURE:
-        matched = find_fasta_by_signature(
-            reference_search_dirs(library.root, input_expanded),
-            md5_sig,
-            max_index_bytes=max_index_bytes,
-        )
-        if matched:
-            return Path(matched)
-    guessed = default_reference_fasta(library.root, root_expanded, input_expanded)
-    resolved_build = canonical_build(build) or build_from_signature(md5_sig)
-    resolved = reresolve_reference_for_build(
-        library.root, guessed, resolved_build, explicit=False, warn=False
-    )
-    return Path(resolved) if resolved else None
+    probe: ReferenceProbe = _PREFLIGHT_PROBE,
+) -> ReferenceSelection:
+    """``ReferenceLibrary``'s FASTA, selected by the same code in probe mode:
+    from the input's ``header`` instead of samtools, recording no sample facts
+    and never opening online-only files or anything beyond ``probe``'s
+    bounds."""
+    with (
+        execution_context.bound(allow_online_only=False),
+        sample_workspace.recording_paused(),
+    ):
+        try:
+            fasta = ReferenceLibrary(
+                root_path,
+                md5_sig,
+                skip_full_search=True,
+                input_path=input_path,
+                verify_download=False,
+                header=header,
+                probe=probe,
+            ).fasta
+        except ReferenceProbeLimit as limit:
+            return ReferenceSelection(None, limit.path)
+        except OSError as error:  # an unlistable folder stops execution too
+            filename = error.filename
+            return ReferenceSelection(None, Path(filename) if filename else None)
+    return ReferenceSelection(Path(fasta) if fasta else None)
 
 
 class ReferenceLibrary:
@@ -244,7 +261,11 @@ class ReferenceLibrary:
         input_path: PathInput | None = None,
         *,
         verify_download: bool = True,
+        header: str | None = None,
+        probe: ReferenceProbe | None = None,
     ) -> None:
+        """``header`` is the input's, when the caller has read it; ``probe``
+        bounds every read, for preflight."""
         from wgsextract_cli.core.config import settings
 
         root_path = expand_path(root_path) if root_path is not None else None
@@ -282,6 +303,7 @@ class ReferenceLibrary:
         self._confirmed_input_build: str | None = None
         self._validated_fasta_build: str | None = None
         self._assembly_build: str | None = None
+        self._probe = probe
 
         if not self.root:
             return
@@ -302,10 +324,15 @@ class ReferenceLibrary:
         header_target = input_path or (
             root_path if root_path and Path(root_path).is_file() else None
         )
-        self.build = self._detect_build(header_target, root_path)
+        if header_target != input_path or (header is None and probe is not None):
+            # ``header`` is the input's; a probe never runs samtools.
+            header = None if probe is None else ""
+        self.build = self._detect_build(header_target, root_path, header)
         if not signature_match:
             self._reresolve_fasta_for_build(explicit_fasta)
 
+        if probe is not None:
+            return
         self._resolve_vep_cache(settings.get("vep_cache_directory"))
 
         if not self.fasta:
@@ -368,14 +395,16 @@ class ReferenceLibrary:
             return None
         assert self.root is not None
         search_dirs = reference_search_dirs(self.root, self.input_path)
-        fasta = find_fasta_by_signature(search_dirs, self.md5)
+        fasta = find_fasta_by_signature(search_dirs, self.md5, probe=self._probe)
         if fasta:
             logging.debug(f"ReferenceLibrary: {fasta} matches signature {self.md5}")
         return fasta
 
     def _default_fasta(self, root_path: str | None) -> str | None:
         assert self.root is not None
-        return default_reference_fasta(self.root, root_path, self.input_path)
+        return default_reference_fasta(
+            self.root, root_path, self.input_path, probe=self._probe
+        )
 
     def _reresolve_fasta_for_build(self, explicit: bool) -> None:
         """Swap a guessed FASTA for one of the detected build when they disagree.
@@ -385,13 +414,18 @@ class ReferenceLibrary:
         variants against the wrong build."""
         assert self.root is not None
         self.fasta = reresolve_reference_for_build(
-            self.root, self.fasta, self.build, explicit=explicit
+            self.root,
+            self.fasta,
+            self.build,
+            explicit=explicit,
+            warn=self._probe is None,
+            probe=self._probe,
         )
 
     # --- Build detection --------------------------------------------------
 
     def _detect_build(
-        self, header_target: str | None, root_path: str | None
+        self, header_target: str | None, root_path: str | None, header: str | None
     ) -> str | None:
         from wgsextract_cli.core.variant_files import is_vcf_path
 
@@ -404,7 +438,9 @@ class ReferenceLibrary:
             if fact.confidence == "high":
                 self._confirmed_input_build = build
         elif header_target:
-            build, method, confidence = self._build_from_header(header_target, is_vcf)
+            build, method, confidence = self._build_from_header(
+                header_target, is_vcf, header, probe=self._probe is not None
+            )
             if confidence == "high":
                 self._confirmed_input_build = build
             if sample and build:
@@ -419,7 +455,7 @@ class ReferenceLibrary:
             self.confirmed_build
             or self._build_from_signature()
             or build
-            or (fasta_build(self.fasta) if self.fasta else None)
+            or (fasta_build(self.fasta, probe=self._probe) if self.fasta else None)
             or build_hint(self.resource_roots[0], self.input_path, root_path)
             or None
         )
@@ -429,10 +465,10 @@ class ReferenceLibrary:
 
     @staticmethod
     def _build_from_header(
-        header_target: str, is_vcf: bool
+        header_target: str, is_vcf: bool, header: str | None, *, probe: bool
     ) -> tuple[str | None, str, sample_workspace.Confidence]:
         try:
-            header = get_bam_header(header_target)
+            header = get_bam_header(header_target) if header is None else header
         except (
             OSError,
             subprocess.SubprocessError,
@@ -447,7 +483,10 @@ class ReferenceLibrary:
             if build := build_from_chr1_length(lengths):
                 return build, "VCF header contig lengths", "high"
             return (
-                get_vcf_build(header_target, header=header),
+                # A probe never reads the VCF's records or other FASTAs.
+                vcf_metadata_build_hint(header)
+                if probe
+                else get_vcf_build(header_target, header=header),
                 "VCF reference hint",
                 "low",
             )
@@ -484,7 +523,9 @@ class ReferenceLibrary:
             self._assembly_build
             or self._confirmed_input_build
             or self._validated_fasta_build
-            or (fasta_index_build(self.fasta) if self.fasta else None)
+            or (
+                fasta_index_build(self.fasta, probe=self._probe) if self.fasta else None
+            )
         )
 
     @property

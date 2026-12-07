@@ -303,6 +303,11 @@ and reads the alignment header without decoding reads. It also checks
 VCF/BCF headers and BGZF end markers. These checks cannot verify every
 record or detect corruption in intervening blocks.
 
+Preflight selects the local FASTA by the job's own rules, so it checks the
+FASTA the job will use. It opens no online-only file and no index over 8 MiB,
+and lists at most 256 entries of a folder; reaching either limit first leaves
+the reference unconfirmed.
+
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
 older index is not necessarily stale: preflight checks what the index

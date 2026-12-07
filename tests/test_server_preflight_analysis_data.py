@@ -155,7 +155,14 @@ def test_2110_a_y_vcf_rejects_a_disjoint_fasta_and_accepts_a_contig_alias(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nY\t2\t.\tA\tG\t.\tPASS\t.\n",
         encoding="utf-8",
     )
-    write_fasta(tmp_path / "mito.fa", {"MT": "A" * 300})
+    # #2291: the worker uses the only FASTA beside the input, once a library is set.
+    (tmp_path / "refs").mkdir()
+    with get_config_path().open("a", encoding="utf-8") as settings_file:
+        settings_file.write(
+            f"\nreference_library = {json.dumps(str(tmp_path / 'refs'))}\n"
+        )
+    reload_settings()
+    mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 300})
     with _serve(tmp_path, [tmp_path]) as client:
 
         def diagnostics() -> set[str]:
@@ -167,6 +174,7 @@ def test_2110_a_y_vcf_rejects_a_disjoint_fasta_and_accepts_a_contig_alias(
             assert status == 200
             return {row["code"] for row in body["diagnostics"]}
 
-        assert "reference_unconfirmed" in diagnostics()
+        assert "reference_mismatch" in diagnostics()
+        mito.unlink()
         write_fasta(tmp_path / "paternal.fa", {"chrY": "A" * 300})
         assert not {"reference_unconfirmed", "reference_mismatch"} & diagnostics()

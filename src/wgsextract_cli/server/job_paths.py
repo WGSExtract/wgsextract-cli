@@ -14,10 +14,7 @@ from wgsextract_cli.api._params import Params, param_fields, with_config_default
 from wgsextract_cli.api._ref_genomes import RefIndexParams
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
-from wgsextract_cli.core.alignment.metadata import vcf_metadata_build_hint
 from wgsextract_cli.core.artifact_facts import (
-    assembly_of,
-    header_lengths,
     index_paths,
     read_header,
 )
@@ -25,17 +22,14 @@ from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
-    header_sequences,
     is_fasta_path,
     reference_dict_path,
     reference_genomes_dir,
-    sequence_signature,
 )
-from wgsextract_cli.core.ref_library.bounded import MAX_INDEX_BYTES
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.core.variant_files import is_vcf_path
+from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from .download_jobs import bind_destination, is_download
@@ -49,7 +43,6 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
-from .reference_probe import local_reference
 from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic, JobInputs
 
@@ -214,36 +207,26 @@ def online_only_input_entries(
                     header = _genomic_header(input_path, kind)
                     if not header:
                         continue
-                    lengths = header_lengths(header)
-                    sequences = header_sequences(header) if alignment else []
-                    md5_sig = sequence_signature(lengths) if lengths else None
-                    build = assembly_of(lengths) or (
-                        None if alignment else vcf_metadata_build_hint(header)
-                    )
-                    resolved_refs: list[Path] = []
-                    reference, _, _ = local_reference(
-                        specified,
-                        input_path,
-                        lengths,
-                        sequences,
-                        guard,
-                        allow_subset=not alignment,
-                    )
-                    if reference is not None:
-                        resolved_refs.append(reference)
-                    for candidate_input in (None, input_path):
-                        worker_ref = resolve_metadata_reference(
-                            specified,
-                            md5_sig=md5_sig,
-                            build=build,
-                            input_path=candidate_input,
-                            max_index_bytes=MAX_INDEX_BYTES,
-                        )
-                        if worker_ref is not None:
-                            resolved_refs.append(worker_ref)
-                    for ref_path in resolved_refs:
-                        for candidate in _online_only_fasta_candidates(ref_path):
-                            record(ref_field, candidate)
+                    # The worker's ReferenceLibrary, with and without the
+                    # input (base_args() passes none); VCF commands pass no
+                    # signature.
+                    signatures: set[str | None] = {calculate_bam_md5("", header=header)}
+                    if not alignment:
+                        signatures.add(None)
+                    for md5_sig in signatures:
+                        for candidate_input in (None, input_path):
+                            worker_ref = resolve_metadata_reference(
+                                specified,
+                                md5_sig=md5_sig,
+                                header=header,
+                                input_path=candidate_input,
+                            ).fasta
+                            for candidate in (
+                                _online_only_fasta_candidates(worker_ref)
+                                if worker_ref
+                                else ()
+                            ):
+                                record(ref_field, candidate)
     return tuple(found)
 
 
