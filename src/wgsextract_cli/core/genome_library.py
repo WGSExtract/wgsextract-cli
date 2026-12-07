@@ -5,6 +5,7 @@ import re
 import stat
 import sys
 from argparse import Namespace
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import uuid4
@@ -12,6 +13,7 @@ from uuid import uuid4
 import tomli_w
 
 from wgsextract_cli.core.config import mygenomes_library, read_toml
+from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.paths import retry_windows_file_in_use
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -234,10 +236,30 @@ def format_genome_config(config: dict[str, Any]) -> str:
 
 
 GenomeConfigStamp = tuple[int, int, int, int]
+# A catalog save holds its lock for one stamp check and rename, so a wait
+# longer than this means another writer stopped while holding it.
+GENOME_CONFIG_LOCK_TIMEOUT_SECONDS = 15
 
 
 class GenomeConfigChanged(WGSExtractError):
     """``genome-config.toml`` changed on disk since it was read."""
+
+
+@contextlib.contextmanager
+def genome_config_lock(config_path: Path) -> Iterator[None]:
+    """Hold the interprocess lock every ``genome-config.toml`` writer, CLI and
+    server, takes across its stamp check and rename, so two saves of one
+    catalog can't both pass the check before either replaces the file.
+
+    The lock is ``.genome-config.toml.lock`` in the catalog's real folder.
+    """
+    with shared_file_lock(
+        config_path,
+        timeout=GENOME_CONFIG_LOCK_TIMEOUT_SECONDS,
+        follow_symlinks=False,
+        busy_with=f"saving {config_path.name}",
+    ):
+        yield
 
 
 def genome_config_stamp(config_path: Path) -> GenomeConfigStamp | None:
@@ -259,9 +281,11 @@ def write_genome_config(
     """Write the known path keys (or commented placeholders), keeping any other keys.
 
     The file is replaced atomically, so a crash or a concurrent reader never
-    sees it half written. With ``check_stamp`` the write is refused with
+    sees it half written, and the staged copy is never readable more widely
+    than the file it replaces. With ``check_stamp`` the write is refused with
     ``GenomeConfigChanged`` when the file's ``genome_config_stamp`` is no
-    longer ``expected_stamp``.
+    longer ``expected_stamp``; ``genome_config_lock`` makes that check and the
+    rename one step for every writer.
     """
     target = config_path.resolve() if config_path.is_symlink() else config_path
     payload = format_genome_config(config).encode("utf-8")
@@ -272,7 +296,8 @@ def write_genome_config(
     temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
     # O_BINARY keeps Windows from writing the LF line endings as CRLF.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    descriptor = os.open(temp, flags, 0o666)
+    # Created with the existing file's mode (the umask can only narrow it).
+    descriptor = os.open(temp, flags, 0o666 if mode is None else mode & 0o777)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(payload)
@@ -282,13 +307,15 @@ def write_genome_config(
             os.chmod(temp, mode)
 
         def publish() -> None:
-            if check_stamp and genome_config_stamp(target) != expected_stamp:
-                raise GenomeConfigChanged(
-                    f"{config_path} changed on disk while saving; reload and try again."
-                )
-            os.replace(temp, target)
+            with genome_config_lock(target):
+                if check_stamp and genome_config_stamp(target) != expected_stamp:
+                    raise GenomeConfigChanged(
+                        f"{config_path} changed on disk while saving; reload and try again."
+                    )
+                os.replace(temp, target)
 
-        # The staged file is closed above: Windows refuses to rename an open file.
+        # The staged file is closed above: Windows refuses to rename an open
+        # file. Each try takes the lock afresh, so none is held while waiting.
         retry_windows_file_in_use(publish)
     except BaseException:
         with contextlib.suppress(OSError):

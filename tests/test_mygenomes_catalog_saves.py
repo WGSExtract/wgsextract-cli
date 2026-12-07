@@ -1,0 +1,171 @@
+"""Saving a My Genomes catalog (#2275): a malformed record is never dropped,
+two simultaneous saves never lose an edit, and the staged copy is never
+readable more widely than the catalog it replaces."""
+
+from __future__ import annotations
+
+import logging
+import os
+import stat
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests.test_mygenomes import _cli, _data
+from wgsextract_cli.core import genome_library
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
+from wgsextract_cli.core.mygenomes.outputs import record_result
+from wgsextract_cli.core.utils import WGSExtractError
+
+
+@pytest.fixture
+def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "library"
+    monkeypatch.setitem(settings, "mygenomes_library", str(root))
+    return root
+
+
+def _with_malformed_lab_record(library: Path) -> tuple[Entry, Path]:
+    """Jane, whose catalog holds a lab record with no role: one the parser
+    drops, which a save would then silently lose."""
+    jane = create_entry("Jane", "genome", library)
+    lab_bam = _data(jane.folder / "jane_VarQC.bam", 200)
+    config = jane.config_path.read_text(encoding="utf-8")
+    jane.config_path.write_text(
+        config + f'\n[[files]]\npath = "{lab_bam.name}"\norigin = "lab"\n',
+        encoding="utf-8",
+    )
+    return load_entry(jane.folder, "Jane"), lab_bam
+
+
+def _code_and_text(*argv: str) -> tuple[int, str]:
+    code, result = _cli(*argv)
+    return code, str(result)
+
+
+def test_2275_saving_a_malformed_catalog_is_refused(library: Path) -> None:
+    jane, lab_bam = _with_malformed_lab_record(library)
+    before = jane.config_path.read_bytes()
+
+    jane.note = "would drop the lab record"
+    with pytest.raises(WGSExtractError, match="unreadable"):
+        jane.save()
+    extra = _data(library / "elsewhere" / "jane_extra.vcf", 50)
+    for argv in (
+        ("add", str(extra), "--entry", "Jane"),
+        ("set", "Jane", "--lab", str(lab_bam)),
+        ("remove", "Jane", "--file", str(lab_bam)),
+    ):
+        code, text = _code_and_text(
+            "--json", "mygenomes", *argv, "--mygenomes-library", str(library)
+        )
+        assert code != 0, (argv, text)
+        assert "unreadable" in text, (argv, text)
+
+    assert jane.config_path.read_bytes() == before
+
+
+def test_2275_a_job_keeps_a_malformed_lab_record_and_removal_still_refuses(
+    library: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    jane, lab_bam = _with_malformed_lab_record(library)
+    before = jane.config_path.read_bytes()
+    output = _data(library.parent / "outputs" / "jane_VarQC_subset.bam", 100)
+    finished = SimpleNamespace(
+        command="extract",
+        status="ok",
+        inputs=[SimpleNamespace(path=str(lab_bam))],
+        outputs=[SimpleNamespace(path=str(output))],
+        metrics={},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        record_result(finished)
+
+    assert "Could not update the My Genomes library" in caplog.text
+    assert jane.config_path.read_bytes() == before
+    code, text = _code_and_text(
+        "--json", "mygenomes", "remove", "Jane", "--delete-outputs",
+        "--mygenomes-library", str(library),
+    )  # fmt: skip
+    assert code != 0
+    assert "unreadable" in text
+    assert lab_bam.exists()
+
+
+def test_2275_two_simultaneous_cli_saves_never_lose_an_edit(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = create_entry("Jane", "genome", library)
+    first = load_entry(created.folder, created.id)
+    second = load_entry(created.folder, created.id)
+    first.note = "first"
+    second.note = "second"
+
+    renaming = threading.Event()
+    release = threading.Event()
+    real_replace = os.replace
+    calls = 0
+
+    def first_held_replace(source: Any, target: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # The first save has passed its stamp check.
+            renaming.set()
+            assert release.wait(30)
+        real_replace(source, target)
+
+    monkeypatch.setattr(genome_library.os, "replace", first_held_replace)
+    errors: dict[str, BaseException] = {}
+
+    def run(name: str, entry: Entry) -> None:
+        try:
+            entry.save()
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors[name] = error
+
+    one = threading.Thread(target=run, args=("first", first))
+    one.start()
+    assert renaming.wait(30)
+    two = threading.Thread(target=run, args=("second", second))
+    two.start()
+    two.join(0.5)
+    still_waiting = two.is_alive()
+    release.set()
+    one.join(30)
+    two.join(30)
+
+    assert still_waiting
+    assert "first" not in errors
+    assert isinstance(errors.get("second"), genome_library.GenomeConfigChanged)
+    assert load_entry(created.folder, created.id).note == "first"
+    assert [p.name for p in created.folder.iterdir()] == [GENOME_CONFIG_NAME]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_2275_a_private_catalog_is_never_staged_readable_by_others(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = create_entry("Jane", "genome", library)
+    created.config_path.chmod(0o600)
+    staged_modes: list[int] = []
+    real_fsync = os.fsync
+
+    def recording_fsync(descriptor: int) -> None:
+        staged_modes.append(stat.S_IMODE(os.fstat(descriptor).st_mode))
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(genome_library.os, "fsync", recording_fsync)
+    created.note = "private"
+    created.save()
+
+    assert staged_modes and all(mode & 0o077 == 0 for mode in staged_modes)
+    assert stat.S_IMODE(created.config_path.stat().st_mode) == 0o600
+    assert load_entry(created.folder, created.id).note == "private"

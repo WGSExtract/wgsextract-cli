@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
@@ -11,7 +12,6 @@ from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.plan import primary_slot
 
-from .library_browse import canonical_library_scope
 from .library_catalog_io import PreparedCatalogSave, save_catalog
 from .library_catalog_sync import (
     _FASTQ_PRIMARY_SLOTS,
@@ -50,7 +50,6 @@ from .library_mygenomes_writes import sync_catalog_visibility
 from .library_outputs import (
     SidecarStamp,
     VerifiedFile,
-    _dir_inside_scope,
     delete_verified_outputs,
     destructive_removal_blocker,
     removable_outputs_list,
@@ -465,46 +464,6 @@ def _catalog_folders_for_path(
     return list(by_key.values())
 
 
-def prepare_origin_updates(
-    file_ids: list[str],
-    origin: Origin,
-    scanned: ResolvedScan,
-    guard: PathGuard,
-) -> tuple[list[PreparedCatalogSave], list[Path]]:
-    """Prepare MyGenomes origin updates across owner and source catalogs."""
-    owner_by_fid: dict[str, str | None] = {
-        fid: scanned.files[fid][1] for fid in file_ids if fid in scanned.files
-    }
-    overlay_keys = {path_key(ov.folder) for ov in scanned.all_overlays()}
-    by_folder: dict[str, tuple[Path, dict[str, tuple[Path, Origin]]]] = {}
-    for fid in file_ids:
-        path = scanned.locations[fid]
-        for folder in _catalog_folders_for_path(path, owner_by_fid.get(fid), scanned):
-            bucket = by_folder.setdefault(path_key(folder), (folder, {}))[1]
-            bucket[path_key(path)] = (path, origin)
-    scope = canonical_library_scope(guard)
-    prepared: list[PreparedCatalogSave] = []
-    affected_folders: list[Path] = []
-    for folder_key, (folder, updates_map) in by_folder.items():
-        affected_folders.append(folder)
-        if item := prepare_mygenomes_origins(folder, guard, list(updates_map.values())):
-            prepared.append(item)
-        elif folder_key in overlay_keys:
-            if not _dir_inside_scope(folder, scope):
-                raise RequestError(
-                    403,
-                    "path_not_allowed",
-                    f"Cannot change file origin because source catalog {folder} "
-                    "is outside allowed writable folders.",
-                )
-            raise RequestError(
-                409,
-                "conflict",
-                f"Cannot update authoritative genome-config.toml in {folder}.",
-            )
-    return prepared, affected_folders
-
-
 def commit_person_edit(
     person_id: str,
     changes: PersonEdit,
@@ -570,82 +529,6 @@ def commit_primary_update(
     write_registry()
 
 
-def apply_origin_batch(
-    file_ids: list[str],
-    origin: Origin,
-    library: Library,
-    scanned: ResolvedScan,
-    registry: Registry,
-    max_records: int,
-    guard: PathGuard,
-    write_registry: Callable[[], None],
-) -> None:
-    """Validate and apply lab/generated origin toggles one person at a time."""
-    owners: dict[str, str | None] = {
-        file["id"]: scanned.files[file["id"]][1] for file in library["unassigned"]
-    }
-    person_names: dict[str, str] = {}
-    for person in library["people"]:
-        person_names[person["id"]] = person["name"]
-        for file in person["files"]:
-            owners[file["id"]] = person["id"]
-    if any(fid not in owners for fid in file_ids):
-        raise RequestError(404, "not_found", "This file is no longer available.")
-    new_keys = sum(fid not in registry.origins for fid in file_ids)
-    if len(registry.origins) + new_keys > max_records:
-        raise RequestError(409, "conflict", "This library has reached its edit limit.")
-
-    scope = canonical_library_scope(guard)
-    overlay_keys = {path_key(ov.folder) for ov in scanned.all_overlays()}
-    for fid in file_ids:
-        path = scanned.locations[fid]
-        for folder in _catalog_folders_for_path(path, owners[fid], scanned):
-            if path_key(folder) in overlay_keys and not _dir_inside_scope(
-                folder, scope
-            ):
-                raise RequestError(
-                    403,
-                    "path_not_allowed",
-                    f"Cannot change file origin because source catalog {folder} "
-                    "is outside allowed writable folders.",
-                )
-
-    groups = _group_file_ids_by_person(
-        file_ids, owners, person_names, scanned, registry
-    )
-    multi_person = len(groups) > 1
-    applied: list[str] = []
-    for index, (pid, label, group_fids) in enumerate(groups):
-        try:
-            prepared, affected_folders = prepare_origin_updates(
-                group_fids, origin, scanned, guard
-            )
-            for item in prepared:
-                save_catalog(item)
-            refresh_mygenomes_overlays(
-                scanned,
-                [pid] if pid is not None else (),
-                guard,
-                folders=affected_folders,
-            )
-            all_overlays = scanned.all_overlays()
-            for fid in group_fids:
-                if (
-                    explicit_catalog_origin(scanned.locations[fid], all_overlays)
-                    == origin
-                ):
-                    registry.origins.pop(fid, None)
-                else:
-                    registry.origins[fid] = origin
-            write_registry()
-        except (OSError, RequestError) as error:
-            unapplied = [item_label for _, item_label, _ in groups[index:]]
-            raise _batch_failure_error(
-                error, applied, unapplied, multi_person=multi_person
-            ) from error
-        applied.append(label)
-
-
 def _apply_person_unlist(
     pid: str | None,
     group_fids: list[str],
@@ -654,6 +537,7 @@ def _apply_person_unlist(
     guard: PathGuard,
     write_registry: Callable[[], None],
     *,
+    registry_checkpoint: Callable[[], Callable[[], None]],
     catalog_fids: Collection[str] = (),
 ) -> None:
     if not group_fids:
@@ -686,12 +570,6 @@ def _apply_person_unlist(
             ):
                 registry.origins[fid] = "lab"
                 temp_lab_guards.append(fid)
-        if temp_lab_guards:
-            write_registry()
-    if prepared is not None:
-        save_catalog(prepared)
-        if pid is not None:
-            refresh_mygenomes_overlays(scanned, [pid], guard)
     pre_primary: dict[str, str] = {}
     if pid is not None:
         edit: Any = registry.people.get(pid)
@@ -722,6 +600,21 @@ def _apply_person_unlist(
                 primary_record["mate"] = held_mate
             vis_entry["primary"] = primary_record
         registry.visibility[fid] = vis_entry
+    if prepared is not None:
+        # Unlisted, with what a restore needs, before the catalog record goes:
+        # a hidden file is never deletable, even where another catalog calls it
+        # generated, and a later failed registry write loses nothing. A failed
+        # catalog save puts library.json back exactly as it was.
+        undo_registry = registry_checkpoint()
+        write_registry()
+        try:
+            save_catalog(prepared)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                undo_registry()
+            raise
+        if pid is not None:
+            refresh_mygenomes_overlays(scanned, [pid], guard)
     _drop_registry_primary(pid, {*group_fids, *catalog_fids}, registry)
     for fid in temp_lab_guards:
         registry.origins.pop(fid, None)
@@ -798,12 +691,15 @@ def apply_visibility_batch(
     guard: PathGuard,
     write_registry: Callable[[], None],
     *,
+    registry_checkpoint: Callable[[], Callable[[], None]],
     mygenomes_root: Path | None = None,
 ) -> None:
     """Validate and apply batch unlist/restore one person at a time.
 
     Files of a shared My Genomes entry are hidden in its ``genome-config.toml``
     (keeping their catalog provenance); others use ``library.json``.
+    ``registry_checkpoint`` captures ``library.json`` and returns what puts
+    it back, for an unlist whose catalog save fails after its registry write.
     """
     catalog_people = (
         scanned.catalog.entries_by_person.keys() if scanned.catalog else frozenset()
@@ -846,6 +742,7 @@ def apply_visibility_batch(
                     registry,
                     guard,
                     write_registry,
+                    registry_checkpoint=registry_checkpoint,
                     catalog_fids=in_catalog,
                 )
             except (OSError, RequestError) as error:
@@ -934,7 +831,6 @@ __all__ = [
     "_load_mygenomes_entry",
     "_save_mygenomes_entry",
     "apply_job_origins",
-    "apply_origin_batch",
     "apply_primary_marks",
     "apply_visibility_batch",
     "capture_mygenomes_removal",
@@ -955,7 +851,6 @@ __all__ = [
     "prepare_mygenomes_remove_files",
     "prepare_mygenomes_restore_files",
     "prepare_mygenomes_unlist",
-    "prepare_origin_updates",
     "read_existing_mygenomes_overlay",
     "read_existing_mygenomes_overlay_status",
     "read_mygenomes_overlay",

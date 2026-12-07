@@ -15,6 +15,7 @@ from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     format_genome_config,
+    genome_config_lock,
 )
 from wgsextract_cli.core.mygenomes.catalog import (
     Entry,
@@ -24,6 +25,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
 )
 from wgsextract_cli.core.paths import is_cloud_offline, retry_windows_file_in_use
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
+from wgsextract_cli.core.utils import WGSExtractError
 
 from .library import _linked, file_stamp
 from .library_browse import (
@@ -33,7 +35,6 @@ from .library_browse import (
     canonical_library_scope,
 )
 from .library_outputs import (
-    _dir_inside_scope,
     _find_dir_parts_in_scope,
     _locate_dir_in_scope,
 )
@@ -57,20 +58,44 @@ class LoadedCatalog:
     online_only: bool = False
 
 
-def _mygenomes_root(scope: PathGuard) -> Path | None:
+@dataclass(frozen=True)
+class MyGenomesRootStatus:
+    """The configured My Genomes root as seen through ``scope``: ``root`` when
+    it can be opened, else ``inaccessible`` when it is in scope and exists (or
+    can't be told apart from existing) but can't be opened. An unset, absent
+    or out-of-scope root is neither."""
+
+    root: Path | None = None
+    inaccessible: bool = False
+
+
+def mygenomes_root_status(scope: PathGuard) -> MyGenomesRootStatus:
     try:
         raw = mygenomes_library()
     except (OSError, ValueError):
-        return None
+        return MyGenomesRootStatus()
     if not raw:
-        return None
+        return MyGenomesRootStatus()
     try:
         candidate = Path(raw).expanduser().absolute()
     except (OSError, RuntimeError, ValueError):
-        return None
-    if not candidate.is_dir() or not _dir_inside_scope(candidate, scope):
-        return None
-    return candidate
+        return MyGenomesRootStatus()
+    located = _find_dir_parts_in_scope(candidate, scope)
+    if located is None:
+        return MyGenomesRootStatus()
+    root, parts = located
+    try:
+        with _directory(root, parts):
+            pass
+    except RequestError as error:
+        # Only a root that isn't there holds no catalogs; one that can't be
+        # opened may hide them.
+        return MyGenomesRootStatus(inaccessible=error.code != "not_found")
+    return MyGenomesRootStatus(root=candidate)
+
+
+def _mygenomes_root(scope: PathGuard) -> Path | None:
+    return mygenomes_root_status(scope).root
 
 
 def _has_marked_mygenomes_ancestor(
@@ -333,12 +358,19 @@ def save_catalog(prepared: PreparedCatalogSave) -> None:
             )
             _write_temp_file(parent, tmp_name, prepared.payload, mode)
 
+            config_path = prepared.root.joinpath(
+                *prepared.folder_parts, GENOME_CONFIG_NAME
+            )
+
             def publish() -> None:
-                current = _verify_writable_config(
-                    parent, allow_missing=prepared.allow_missing
-                )
-                _check_expected_stamp(current, expected)
-                _replace_into_config(parent, tmp_name)
+                # The lock the CLI takes too: no other save of this catalog
+                # can pass its stamp check before this one replaces it.
+                with genome_config_lock(config_path):
+                    current = _verify_writable_config(
+                        parent, allow_missing=prepared.allow_missing
+                    )
+                    _check_expected_stamp(current, expected)
+                    _replace_into_config(parent, tmp_name)
 
             try:
                 retry_windows_file_in_use(publish)
@@ -352,4 +384,6 @@ def save_catalog(prepared: PreparedCatalogSave) -> None:
                 "catalog_save_failed",
                 f"Could not save {GENOME_CONFIG_NAME}: {error}",
             ) from error
+        except WGSExtractError as error:
+            raise RequestError(409, "conflict", str(error)) from error
     prepared.mg_entry.raw = prepared.document

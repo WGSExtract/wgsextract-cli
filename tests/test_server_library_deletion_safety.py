@@ -19,6 +19,7 @@ from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.server import library as server_library
 from wgsextract_cli.server import library_metadata as server_metadata
+from wgsextract_cli.server import library_origin_edits
 from wgsextract_cli.server import library_registry as server_registry
 from wgsextract_cli.server.library import _id, file_stamp
 from wgsextract_cli.server.library_catalog_io import save_catalog
@@ -891,7 +892,7 @@ def test_2255_catalog_stamp_captured_at_load_detects_concurrent_edit_before_save
         inv = _inventory(client, including_unlisted=True)
         alice_fid = _by_name(_people_by_name(inv)["Alice"])["alice_lab.bam"]["id"]
         with monkeypatch.context() as mp:
-            mp.setattr(server_metadata, "save_catalog", _edit_before_save)
+            mp.setattr(library_origin_edits, "save_catalog", _edit_before_save)
             status, err = client.request(
                 "POST",
                 "/library/files/origin",
