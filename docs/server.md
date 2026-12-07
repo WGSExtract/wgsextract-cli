@@ -316,12 +316,20 @@ folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
 file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
 files are allowed.
 
-Allowing online-only files (`allow_online_only=1`) approves exactly the files
-admission named: the job may read those and no other online-only file. Its
-reference discovery skips other online-only files, and `reads align` or
-`reads realign` stops with an error rather than align to an online-only FASTA
-from a library folder, which admission can't name; choose that FASTA as `ref`
-instead.
+Allowing online-only files (`allow_online_only=1`) approves the files
+admission named. For reference FASTAs and their indexes, the job reads no
+other online-only file: its reference discovery skips them and doesn't check
+their download checksums. For an online-only BAM, CRAM or VCF, whose header
+admission doesn't read, admission names every online-only FASTA the job may
+use. `reads align` and `reads realign` stop with an error rather than align to
+an online-only FASTA from a library folder, which admission can't name; choose
+that FASTA as `ref` instead.
+
+The approval doesn't yet cover other files a job reads from the reference
+library, such as annotation files or a VEP cache: an online-only one is
+downloaded when the job reads it. Admission also lists the files again when
+the approving request arrives, so a file that went online-only after the
+first list is approved without having been shown.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
