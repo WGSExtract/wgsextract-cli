@@ -62,7 +62,7 @@ test(
         },
       });
     });
-    await page.goto(`${url}/next/#jobs`);
+    await page.goto(`${url}/next/jobs`);
     const history = page.getByRole("region", { name: "History" });
     await history.getByRole("listitem").last().waitFor();
     assert.equal(await history.getByText("Recovery options").count(), 1);

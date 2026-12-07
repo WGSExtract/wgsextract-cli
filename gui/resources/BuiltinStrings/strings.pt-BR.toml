@@ -2087,6 +2087,7 @@
 "next.jobs.rerunWaiting" = "À espera de uma lista de novos trabalhos antes de permitir a repetição."  # i18n-source-hash:badf944b
 "next.jobs.resolved" = "Resolvido"  # i18n-source-hash:d999aeb0
 "next.jobs.result" = "Resultado"  # i18n-source-hash:5faa59d4
+"next.jobs.resultAmbiguous" = "Este link corresponde a mais de uma tarefa. Abra a tarefa em Tarefas."  # i18n-source-hash:af1aa71e
 "next.jobs.resultError" = "Não podia carregar este trabalho."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Este trabalho não foi encontrado."  # i18n-source-hash:216d52ba
 "next.jobs.resume" = "Continuar offline"  # i18n-source-hash:478f006d
@@ -3655,6 +3656,8 @@
 "next.settings.toolsUnchecked" = "As ferramentas ainda não foram verificadas."  # i18n-source-hash:4b5ddf46
 "next.settings.updateDestination" = "Contate o GitHub Releases para verificar se há uma nova versão do aplicativo."  # i18n-source-hash:523ba19c
 "next.settings.updateInSetup" = "Atualizar na Configuração"  # i18n-source-hash:16821735
+"next.settings.useNamesInLinks" = "Usar nomes nos links"  # i18n-source-hash:9cda37e0
+"next.settings.useNamesInLinksHelp" = "Incluir nomes de pessoas e arquivos nos endereços locais das páginas a partir de agora. Desative ao compartilhar telas ou links para que novos endereços e títulos de página usem apenas IDs curtos."  # i18n-source-hash:38bea5f9
 "next.settings.workspace" = "Espaço de trabalho dos usuários"  # i18n-source-hash:ebc347b6
 "next.settings.workspaceHelp" = "Configurações, Meus Genomas, bibliotecas de referência e trabalho temporário. Movendo a área de trabalho move as pastas dentro dela."  # i18n-source-hash:22f8fb22
 "next.shell.aboutAppVersion" = "Versão do aplicativo"  # i18n-source-hash:0e25be38
@@ -3803,6 +3806,7 @@
 "next.shell.librarySource" = "Fonte da biblioteca"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marcador: %{marker}"  # i18n-source-hash:f5c3dacd
 "next.shell.lineageQuality" = "Qualidade reportada: %{quality}"  # i18n-source-hash:319a7ccf
+"next.shell.linkAmbiguous" = "Este link corresponde a mais de um item na biblioteca. Abra-o novamente a partir da biblioteca."  # i18n-source-hash:59f02d9b
 "next.shell.loading" = "A carregar a biblioteca..."  # i18n-source-hash:78df555a
 "next.shell.local" = "Este computador"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Feito a partir destes arquivos"  # i18n-source-hash:16c51db8

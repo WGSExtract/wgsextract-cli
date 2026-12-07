@@ -52,7 +52,7 @@
 </button>{#if failure}
   <small class="learn-link-error" role="status">
     {#if failure === "blocked"}
-      {text.linkBlocked} <a class="v2-link" href="#settings" onclick={onOpenSettings}>{text.openSettings}</a>
+      {text.linkBlocked} <a class="v2-link" href="/next/settings" onclick={onOpenSettings}>{text.openSettings}</a>
     {:else if failure === "preview"}
       {text.previewDocs}
     {:else}
