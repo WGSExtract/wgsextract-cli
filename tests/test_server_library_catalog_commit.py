@@ -18,6 +18,7 @@ from tests.test_server_library import _choice, _inventory
 from tests.test_server_library_deletion_safety_edges import (
     _by_name,
     _lab_entry,
+    _make_file,
     _people_by_name,
     _refused_deletion,
     _vcf,
@@ -205,3 +206,47 @@ def test_2275_origin_change_reports_no_registry_only_file_whose_write_failed(
             "listed_only.vcf": "lab",
         }
     assert source.config_path.read_bytes() == source_before
+
+
+def test_2275_import_keeps_a_registry_lab_mark_for_a_file_sent_without_origin(
+    tmp_path: Path,
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    intake = tmp_path / "intake"
+    varqc = _make_file(intake / "Jane" / "sample_VarQC.vcf", b"lab-vcf")
+
+    with _serve(
+        tmp_path / "state",
+        [intake],
+        browse_roots=[intake],
+        mygenomes_root=mg_root,
+    ) as client:
+        inv = _inventory(client, including_unlisted=True)
+        [listed] = _by_name(_people_by_name(inv)["Jane"]).values()
+        assert listed["origin"] == "generated"
+        status, marked = client.request(
+            "POST",
+            "/library/files/origin",
+            {"version": inv["version"], "file_ids": [listed["id"]], "origin": "lab"},
+        )
+        assert status == 200, marked
+
+        status, scanned = client.request(
+            "POST", "/library/scan", {"path": str(intake / "Jane")}
+        )
+        assert status == 200, scanned
+        # An older client sends no origin for the file.
+        for item in scanned["entries"]:
+            for proposed in item["files"]:
+                proposed["origin"] = ""
+        status, imported = client.request(
+            "POST",
+            "/library/import",
+            {"version": _inventory(client)["version"], "plan": scanned},
+        )
+        assert status == 200, imported
+
+    [entry_id] = [item["id"] for item in imported["imported"]]
+    record = load_entry(mg_root / entry_id, entry_id).find(varqc)
+    assert record is not None and record.origin == "lab"
