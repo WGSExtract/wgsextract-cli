@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.folder_scope import is_network_path
@@ -124,99 +124,164 @@ def _enrich_proposal(
     return result
 
 
-def _allowed_root_sets(http: Handler) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _allowed_root_pairs(http: Handler) -> tuple[tuple[str, Path], ...]:
+    """Pairs of ``(prefix_root_str, trusted_real_root_path)`` from server guards."""
     guards = (http.server.guard, http.server.browse_guard)
-    lexical = tuple(
-        dict.fromkeys(
-            os.path.normpath(os.path.abspath(raw))
-            for guard in guards
-            for raw in (*guard._lexical_roots, *(os.fspath(r) for r in guard.roots))
-            if not is_network_path(raw)
-        )
-    )
-    real = tuple(
-        dict.fromkeys(
-            os.path.normpath(os.path.realpath(os.fspath(root)))
-            for guard in guards
-            for root in guard.roots
-            if not is_network_path(os.fspath(root))
-        )
-    )
-    return lexical, real
+    pairs: dict[str, Path] = {}
+    for guard in guards:
+        for root in guard.roots:
+            raw = os.fspath(root)
+            if is_network_path(raw):
+                continue
+            real_root = Path(os.path.normpath(os.path.realpath(raw)))
+            pairs.setdefault(str(real_root), real_root)
+            abs_root = os.path.normpath(os.path.abspath(raw))
+            pairs.setdefault(abs_root, real_root)
+        for lex in guard._lexical_roots:
+            if is_network_path(lex):
+                continue
+            lex_norm = os.path.normpath(os.path.abspath(lex))
+            real_target = Path(os.path.normpath(os.path.realpath(lex_norm)))
+            if any(
+                real_target == Path(os.path.normpath(os.path.realpath(os.fspath(r))))
+                for g in guards
+                for r in g.roots
+            ):
+                pairs.setdefault(lex_norm, real_target)
+    # Match longest prefix first so nested roots pick the most specific base.
+    return tuple(sorted(pairs.items(), key=lambda item: len(item[0]), reverse=True))
 
 
-def _within_root(candidate: str, root: str) -> bool:
-    if os.name == "nt":
-        c_cmp = os.path.normcase(candidate)
-        r_cmp = os.path.normcase(root)
-        prefix = r_cmp if r_cmp.endswith(os.sep) else r_cmp + os.sep
-        return c_cmp == r_cmp or c_cmp.startswith(prefix)
-    prefix = root if root.endswith(os.sep) else root + os.sep
-    return candidate == root or candidate.startswith(prefix)
-
-
-def _resolve_in_allowed_roots(
-    raw_path: str,
-    root_sets: tuple[tuple[str, ...], tuple[str, ...]],
-    *,
-    preserve_leaf: bool = False,
-) -> Path:
-    """Resolve a client-supplied path only when contained in an allowed server root."""
+def _relative_parts_under_root(
+    raw_path: str, root_pairs: tuple[tuple[str, Path], ...]
+) -> tuple[Path, tuple[str, ...]]:
+    """Parse ``raw_path`` lexically and return ``(trusted_root, relative_parts)``."""
     cleaned = raw_path.strip()
     if not cleaned or "\0" in cleaned or is_network_path(cleaned):
         raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
     expanded = os.path.expanduser(cleaned)
     if not os.path.isabs(expanded):
         raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
-    lexical_roots, real_roots = root_sets
     lexical = os.path.normpath(os.path.abspath(expanded))
-    matched_lex: tuple[str, str] | None = None
-    for lex_root in lexical_roots:
+    for lex_root, real_root in root_pairs:
         lex_prefix = lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
-        if lexical == lex_root or (
-            os.name == "nt" and os.path.normcase(lexical) == os.path.normcase(lex_root)
-        ):
-            matched_lex = (lex_root, "")
-            break
-        if _within_root(lexical, lex_root):
-            matched_lex = (lex_root, lexical[len(lex_prefix) :])
-            break
-    if matched_lex is None:
-        raise RequestError(
-            403,
-            "path_not_allowed",
-            "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
-        )
-    lex_base, lex_rel = matched_lex
-    if lex_rel:
-        safe_lex = os.path.normpath(os.path.join(lex_base, lex_rel))
-        lex_prefix = lex_base if lex_base.endswith(os.sep) else lex_base + os.sep
-        if not safe_lex.startswith(lex_prefix):
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
-            )
-    else:
-        safe_lex = lex_base
-
-    real = os.path.normpath(os.path.realpath(safe_lex))
-    for root_real in real_roots:
-        prefix = root_real if root_real.endswith(os.sep) else root_real + os.sep
-        if real == root_real or (
-            os.name == "nt" and os.path.normcase(real) == os.path.normcase(root_real)
-        ):
-            return Path(safe_lex) if preserve_leaf else Path(root_real)
-        if _within_root(real, root_real):
-            safe_real = os.path.normpath(os.path.join(root_real, real[len(prefix) :]))
-            if not safe_real.startswith(prefix):
-                continue
-            return Path(safe_lex) if preserve_leaf else Path(safe_real)
+        if os.name == "nt":
+            lex_cmp = os.path.normcase(lexical)
+            root_cmp = os.path.normcase(lex_root)
+            prefix_cmp = os.path.normcase(lex_prefix)
+            if lex_cmp == root_cmp:
+                return real_root, ()
+            if lex_cmp.startswith(prefix_cmp):
+                rel = lexical[len(lex_prefix) :]
+                parts = PurePath(rel).parts
+                if any(part in ("", ".", "..") for part in parts):
+                    break
+                return real_root, parts
+        else:
+            if lexical == lex_root:
+                return real_root, ()
+            if lexical.startswith(lex_prefix):
+                rel = lexical[len(lex_prefix) :]
+                parts = PurePath(rel).parts
+                if any(part in ("", ".", "..") for part in parts):
+                    break
+                return real_root, parts
     raise RequestError(
         403,
         "path_not_allowed",
         "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
     )
+
+
+def _walk_allowed_path(
+    raw_path: str,
+    root_pairs: tuple[tuple[str, Path], ...],
+    *,
+    want_dir: bool,
+) -> Path:
+    """Resolve ``raw_path`` by walking actual ``os.scandir`` entries beneath a trusted root.
+
+    Every returned ``Path`` is built solely from trusted guard roots and OS
+    ``DirEntry.path`` values (never from untrusted path strings), rejecting any
+    symlink along the way and preserving exact on-disk casing on Windows.
+    """
+    trusted_root, parts = _relative_parts_under_root(raw_path, root_pairs)
+    current = trusted_root
+    if not parts:
+        if not current.exists():
+            raise RequestError(
+                404 if want_dir else 403,
+                "not_found" if want_dir else "path_not_allowed",
+                "Folder not found." if want_dir else "File not allowed.",
+            )
+        if want_dir and not current.is_dir():
+            raise RequestError(400, "usage", "Choose an existing local folder to scan.")
+        if not want_dir:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Only regular local non-symlink files can be imported.",
+            )
+        return current
+    for idx, part in enumerate(parts):
+        is_last = idx == len(parts) - 1
+        try:
+            with os.scandir(current) as listing:
+                matched: Path | None = None
+                for entry in listing:
+                    same = (
+                        entry.name.lower() == part.lower()
+                        if os.name == "nt"
+                        else entry.name == part
+                    )
+                    if not same:
+                        continue
+                    if entry.is_symlink():
+                        raise RequestError(
+                            403,
+                            "path_not_allowed",
+                            "Symlinks cannot be scanned or imported.",
+                        )
+                    if is_last and not want_dir:
+                        if not entry.is_file(follow_symlinks=False):
+                            raise RequestError(
+                                403,
+                                "path_not_allowed",
+                                "Only regular local non-symlink files can be imported.",
+                            )
+                    else:
+                        if not entry.is_dir(follow_symlinks=False):
+                            if is_last and want_dir:
+                                raise RequestError(
+                                    400,
+                                    "usage",
+                                    "Choose an existing local folder to scan.",
+                                )
+                            raise RequestError(
+                                404 if want_dir else 403,
+                                "not_found" if want_dir else "path_not_allowed",
+                                "Folder not found." if want_dir else "File not found.",
+                            )
+                    matched = Path(entry.path)
+                    break
+        except RequestError:
+            raise
+        except OSError:
+            raise RequestError(
+                404 if want_dir else 403,
+                "not_found" if want_dir else "path_not_allowed",
+                "Folder not found." if want_dir else "File not accessible.",
+            ) from None
+        if matched is None:
+            raise RequestError(
+                404 if want_dir else 403,
+                "not_found" if want_dir else "path_not_allowed",
+                "Folder not found."
+                if want_dir
+                else "Only regular local non-symlink files can be imported.",
+            )
+        current = matched
+    return current
 
 
 def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
@@ -235,11 +300,7 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise RequestError(400, "usage", f"Unsupported origin mode: {origin_raw!r}.")
     layout: LayoutMode = layout_raw
     origin_mode: OriginMode = origin_raw
-    target = _resolve_in_allowed_roots(raw_path, _allowed_root_sets(http))
-    if not target.exists():
-        raise RequestError(404, "not_found", f"Folder not found: {target}")
-    if not target.is_dir():
-        raise RequestError(400, "usage", "Choose an existing local folder to scan.")
+    target = _walk_allowed_path(raw_path, _allowed_root_pairs(http), want_dir=True)
     known = mygenomes_entries(mygenomes_root, include_removed=False)
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
     try:
@@ -269,7 +330,7 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
 
 
 def _validated_plan_files(
-    raw_files: object, root_sets: tuple[tuple[str, ...], tuple[str, ...]]
+    raw_files: object, root_pairs: tuple[tuple[str, Path], ...]
 ) -> list[dict[str, Any]]:
     if not isinstance(raw_files, list):
         raise RequestError(400, "usage", "Expected a list of files in each proposal.")
@@ -280,7 +341,7 @@ def _validated_plan_files(
         raw_path = listed.get("path")
         if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
             raise RequestError(400, "usage", "Invalid file path in scan plan.")
-        candidate = _resolve_in_allowed_roots(raw_path, root_sets, preserve_leaf=True)
+        candidate = _walk_allowed_path(raw_path, root_pairs, want_dir=False)
         resolved = canonical_file(candidate)
         if resolved is None:
             raise RequestError(
@@ -330,7 +391,7 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 if not isinstance(item, dict) or item.get("include") is False:
                     continue
                 files = _validated_plan_files(
-                    item.get("files", []), _allowed_root_sets(http)
+                    item.get("files", []), _allowed_root_pairs(http)
                 )
                 if not files:
                     continue
