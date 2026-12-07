@@ -61,6 +61,8 @@ from wgsextract_cli.core.microarray.raw_parse import (
     parse_raw_file,
 )
 from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_admixture_dosages
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
 )
@@ -135,6 +137,8 @@ def _input_kind(path: str) -> str:
         return "alignment"
     if is_vcf_path(path):
         return "vcf"
+    if is_dfasta_path(path):
+        return "dfasta"
     return "microarray"
 
 
@@ -595,6 +599,39 @@ def _microarray_genotypes(
     return genotypes, path, None
 
 
+def dfasta_genotypes(
+    path: str,
+    reference: ancestry_reference.AncestryReference,
+    *,
+    build: str | None = None,
+) -> Genotypes:
+    """A diploid consensus FASTA's genotypes at the ancestry reference sites."""
+    order, dosages, resolved_build, available = extract_dfasta_admixture_dosages(
+        path, reference, build_override=build
+    )
+    sites = reference.sites(resolved_build)
+    return Genotypes(
+        rows=sites.index[order],
+        likelihoods=ancestry.hard_call_likelihoods(np.array(dosages, dtype=np.int64)),
+        build=resolved_build,
+        method=(
+            f"diploid consensus FASTA calls "
+            f"(positions on {ancestry_reference.BUILDS[resolved_build]})"
+        ),
+        sites_available=available,
+    )
+
+
+def _dfasta_genotypes(
+    params: AncestryAdmixtureParams,
+    reference: ancestry_reference.AncestryReference,
+) -> tuple[Genotypes, str, str | None]:
+    path = expand_path(params.input)
+    if params.sample is not None:
+        raise WGSExtractError("--sample requires VCF input.")
+    return dfasta_genotypes(path, reference, build=_given_build(params)), path, None
+
+
 # --- Projection and output --------------------------------------------------------------
 
 
@@ -640,6 +677,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             genotypes, source, fasta = _alignment_genotypes(params, reference, work)
         elif kind == "vcf":
             genotypes, source, fasta = _vcf_genotypes(params, reference, work)
+        elif kind == "dfasta":
+            genotypes, source, fasta = _dfasta_genotypes(params, reference)
         else:
             genotypes, source, fasta = _microarray_genotypes(params, reference)
     result.add_input(source, "input")

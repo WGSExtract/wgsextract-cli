@@ -24,6 +24,7 @@ from wgsextract_cli.core.haplogrep_trees import (
     write_config,
 )
 from wgsextract_cli.core.paths import absolute_path, java_local_path
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
@@ -67,6 +68,7 @@ from ._lineage.chm13 import (
     map_to_rcrs,
     site_depths,
 )
+from ._lineage.dfasta_mt import dfasta_mt_vcf
 from ._lineage.ydna import (
     extract_vcf_chromosome,
     resolve_lineage_tool,
@@ -173,10 +175,16 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     verify_paths_exist({"--input": input_file})
     input_lower = input_file.lower()
     is_alignment = input_lower.endswith((".bam", ".cram"))
-    if not is_alignment and not is_vcf_path(input_file, bcf=False):
-        raise WGSExtractError("--input must be a BAM, CRAM or VCF file.")
-    if is_alignment and params.sample is not None:
+    is_dfasta = is_dfasta_path(input_file)
+    if not is_alignment and not is_dfasta and not is_vcf_path(input_file, bcf=False):
+        raise WGSExtractError("--input must be a BAM, CRAM, VCF, or dFASTA file.")
+    if (is_alignment or is_dfasta) and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
+    if is_dfasta and params.contamination:
+        raise WGSExtractError(
+            "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
+            "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
+        )
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -191,7 +199,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             _haplocheck_path(params.haplocheck_path), "haplocheck.jar"
         )
         tools.append("haplocheck")
-    if is_alignment:
+    if is_alignment or is_dfasta:
         tools.append("samtools")
     verify_dependencies(["bcftools"] + (["samtools"] if "samtools" in tools else []))
     log_dependency_info(tools)
@@ -297,6 +305,10 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                         )
                     ).name
             input_file = temp_vcf
+        elif is_dfasta:
+            input_file, mapped = dfasta_mt_vcf(
+                input_file, params.ref, Path(tmp), temp_vcf
+            )
         else:
             # Filter VCF to chrM to avoid Haplogrep errors on large VCFs
             from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index

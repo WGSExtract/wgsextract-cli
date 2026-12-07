@@ -27,7 +27,7 @@ class AncestryRelateParams(Params):
     COMMAND = "ancestry relate"
 
     inputs: tuple[Path, ...] = param(
-        help="BAMs, CRAMs, VCFs or saved .somalier sketches.",
+        help="BAMs, CRAMs, VCFs, dFASTAs, or saved .somalier sketches.",
         metavar="FILE",
         path="file",
         positional=True,
@@ -108,8 +108,8 @@ class AncestryAdmixtureParams(DownloadParams):
     COMMAND = "ancestry admixture"
 
     input: Path = input_param(
-        "Indexed BAM or CRAM, VCF, or microarray raw-data file.",
-        "--input (a BAM, CRAM, VCF or microarray file) is required.",
+        "Indexed BAM or CRAM, VCF, dFASTA, or microarray raw-data file.",
+        "--input (a BAM, CRAM, VCF, dFASTA, or microarray file) is required.",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
@@ -162,8 +162,8 @@ class AncestryRohParams(Params):
     COMMAND = "ancestry roh"
 
     input: Path = input_param(
-        "VCF/BCF of the sample's genotypes (GRCh37, GRCh38 or T2T).",
-        "--input (a VCF or BCF file) is required.",
+        "VCF/BCF or dFASTA of the sample's genotypes (GRCh37, GRCh38 or T2T).",
+        "--input (a VCF, BCF, or dFASTA file) is required.",
     )
     af_file: Path = param(
         help="Local population allele frequencies on the sample's build: a "
