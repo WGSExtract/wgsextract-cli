@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -727,3 +728,47 @@ def test_1046_nightly_detects_replaced_release_assets(source, monkeypatch, chang
             checks.check_url(url, pin)
     finally:
         checks.github_assets.cache_clear()
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_2247_download_refuses_a_linked_assembled_mirror_file(
+    source, mirror_catalog, tmp_path, scoped
+):
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    entry = mirror_catalog(source, b"first part and the rest", split=10)
+    library = tmp_path / "library"
+    target = library / "download"
+    work = Path(f"{target}.mirror")
+    work.mkdir(parents=True)
+    external = tmp_path / "external.tsv"
+    external.write_bytes(b"external data")
+    try:
+        (work / "assembled").symlink_to(external)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    scope = read_scope.limited_to_folders([library]) if scoped else nullcontext()
+    with scope, pytest.raises(WGSExtractError, match="symbolic link"):
+        download_file(entry["upstream_url"], str(target), use_cache=False)
+    assert external.read_bytes() == b"external data"
+    assert not target.exists()
+    assert not source.requests
+
+
+def test_2247_mirror_chunks_never_truncates_through_a_linked_assembled_file(
+    source, mirror_catalog, tmp_path
+):
+    entry = mirror_catalog(source, b"first part and the rest", split=10)
+    work = tmp_path / "download.mirror"
+    work.mkdir()
+    external = tmp_path / "external.tsv"
+    external.write_bytes(b"external data")
+    try:
+        (work / "assembled").symlink_to(external)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    with pytest.raises(resource_mirrors.MirrorError, match="symbolic link"):
+        list(resource_mirrors.mirror_chunks(entry, work, assembled=work / "assembled"))
+    assert external.read_bytes() == b"external data"
+    assert not source.requests
