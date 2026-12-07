@@ -389,7 +389,7 @@ def _release_shared_lock(lock: _LockFile, record: bytes) -> None:
         _HELD.discard(record)
 
 
-def _remove_if_abandoned(lock: _LockFile) -> None:
+def _remove_if_abandoned(lock: _LockFile, stale_after: float | None) -> None:
     try:
         record = lock.read()
         age = time.time() - lock.mtime()
@@ -403,25 +403,28 @@ def _remove_if_abandoned(lock: _LockFile) -> None:
         abandoned = _owner_exited(record)
     except (ValueError, KeyError, TypeError):
         abandoned = age > _UNWRITTEN_SECONDS
-    if abandoned and _remove_shared_lock(lock, record):
+    # An owner on another computer, or whose process ID was reused, can't be
+    # checked; a lock never held this long by a live save is reclaimed.
+    stale = stale_after is not None and age > stale_after and record not in _HELD
+    if (abandoned or stale) and _remove_shared_lock(lock, record):
         logging.info(f"Removed abandoned lock {lock}")
 
 
-def _reclaim_abandoned_shared_lock(lock: _LockFile) -> None:
+def _reclaim_abandoned_shared_lock(lock: _LockFile, stale_after: float | None) -> None:
     # One reclaimer at a time, so none deletes the lock a saver has just made
     # in place of the abandoned one another reclaimer removed.
     guard = lock.sibling(f"{lock.path.name}.reclaim")
     record = _shared_lock_record()
     try:
         if not _create_shared_lock(guard, record):
-            _remove_if_abandoned(guard)
+            _remove_if_abandoned(guard, stale_after)
             return
     except OSError as error:
         if _windows_busy(error):
             return
         raise
     try:
-        _remove_if_abandoned(lock)
+        _remove_if_abandoned(lock, stale_after)
     finally:
         _release_shared_lock(guard, record)
 
@@ -432,16 +435,19 @@ def shared_file_lock(
     timeout: float = 60,
     *,
     follow_symlinks: bool = True,
+    stale_after: float | None = None,
     busy_with: str | None = None,
 ) -> Iterator[Path]:
     """Hold ``.<name>.lock`` beside the real file behind ``path`` while one
     read-modify-write of it runs, and yield that real path. Every alias of the
     file takes the same lock, and the desktop app's own saves take it too.
-    Use ``follow_symlinks=False`` to lock an entry that may itself be removed."""
+    Use ``follow_symlinks=False`` to lock an entry that may itself be removed.
+    ``stale_after`` reclaims a lock older than that many seconds whatever its
+    owner, for a lock only ever held for moments."""
     target = path.resolve() if follow_symlinks else path.parent.resolve() / path.name
     target.parent.mkdir(parents=True, exist_ok=True)
     lock = _LockFile(target.with_name(f".{target.name}.lock"))
-    with _hold_shared_lock(lock, timeout, busy_with):
+    with _hold_shared_lock(lock, timeout, stale_after, busy_with):
         yield target
 
 
@@ -451,6 +457,7 @@ def shared_file_lock_at(
     timeout: float = 60,
     *,
     dir_fd: int | None = None,
+    stale_after: float | None = None,
     busy_with: str | None = None,
 ) -> Iterator[None]:
     """Hold ``.<name>.lock`` beside ``path`` in a folder the caller has
@@ -459,7 +466,7 @@ def shared_file_lock_at(
     the lock is made inside it by name without following links; ``path`` then
     only names it in messages."""
     lock = _LockFile(path.with_name(f".{path.name}.lock"), dir_fd)
-    with _hold_shared_lock(lock, timeout, busy_with):
+    with _hold_shared_lock(lock, timeout, stale_after, busy_with):
         yield
 
 
@@ -467,6 +474,7 @@ def shared_file_lock_at(
 def _hold_shared_lock(
     lock: _LockFile,
     timeout: float,
+    stale_after: float | None,
     busy_with: str | None,
 ) -> Iterator[None]:
     deadline = time.monotonic() + timeout
@@ -478,7 +486,7 @@ def _hold_shared_lock(
             if _create_shared_lock(lock, record):
                 break
             busy_since = None
-            _reclaim_abandoned_shared_lock(lock)
+            _reclaim_abandoned_shared_lock(lock, stale_after)
         except OSError as error:
             # A lock being deleted is busy for moments; a denial that lasts is
             # the folder refusing writes.
@@ -489,7 +497,8 @@ def _hold_shared_lock(
             if busy_with is not None:
                 raise WGSExtractError(
                     f"Timed out waiting for {lock}: another run is {busy_with}. "
-                    "Try again after it finishes."
+                    "Try again after it finishes. If no WGS Extract command or "
+                    f"the app is running, delete {lock} and try again."
                 )
             raise WGSExtractError(
                 f"Timed out waiting for {lock}: another WGS Extract command or "

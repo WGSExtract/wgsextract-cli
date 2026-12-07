@@ -4,11 +4,13 @@ readable more widely than the catalog it replaces."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import stat
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -169,3 +171,26 @@ def test_2275_a_private_catalog_is_never_staged_readable_by_others(
     assert staged_modes and all(mode & 0o077 == 0 for mode in staged_modes)
     assert stat.S_IMODE(created.config_path.stat().st_mode) == 0o600
     assert load_entry(created.folder, created.id).note == "private"
+
+
+def _leave_catalog_lock(entry: Entry, *, age: float) -> Path:
+    """A catalog lock left ``age`` seconds ago by a save on another computer."""
+    lock = entry.folder / f".{GENOME_CONFIG_NAME}.lock"
+    lock.write_text(
+        json.dumps({"pid": 4242, "host": "another-computer", "token": "left"}),
+        encoding="utf-8",
+    )
+    then = time.time() - age
+    os.utime(lock, (then, then))
+    return lock
+
+
+def test_2275_a_catalog_lock_another_computer_left_is_reclaimed(library: Path) -> None:
+    jane = create_entry("Jane", "genome", library)
+    lock = _leave_catalog_lock(jane, age=120)
+
+    jane.note = "saved"
+    jane.save()
+
+    assert load_entry(jane.folder, jane.id).note == "saved"
+    assert not lock.exists()

@@ -239,6 +239,9 @@ GenomeConfigStamp = tuple[int, int, int, int]
 # A catalog save holds its lock for one stamp check and rename, so a wait
 # longer than this means another writer stopped while holding it.
 GENOME_CONFIG_LOCK_TIMEOUT_SECONDS = 15
+# A lock this old is reclaimed even when its owner can't be checked (another
+# computer, or a reused process ID).
+GENOME_CONFIG_LOCK_STALE_SECONDS = 60
 
 
 class GenomeConfigChanged(WGSExtractError):
@@ -260,6 +263,7 @@ def genome_config_lock(
     """
     options: dict[str, Any] = {
         "timeout": GENOME_CONFIG_LOCK_TIMEOUT_SECONDS,
+        "stale_after": GENOME_CONFIG_LOCK_STALE_SECONDS,
         "busy_with": f"saving {config_path.name}",
     }
     if verified_parent is None:
