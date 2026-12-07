@@ -23,9 +23,22 @@ from wgsextract_cli.core.paths import is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
 Origin = Literal["lab", "generated"]
+LayoutMode = Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
+OriginMode = Literal["auto", "top-lab-subfolders-generated", "mixed"]
 # The order files are listed in: reads, alignments, variants and raw data first.
 ROLES: tuple[Role, ...] = ("fastq", "alignment", "vcf", "microarray", "fasta", "other")
 MAIN_ROLES = frozenset(ROLES[:-1])
+LAYOUT_MODES: tuple[LayoutMode, ...] = (
+    "auto",
+    "single-tester",
+    "multi-tester",
+    "subfolders-per-tester",
+)
+ORIGIN_MODES: tuple[OriginMode, ...] = (
+    "auto",
+    "top-lab-subfolders-generated",
+    "mixed",
+)
 
 _FASTQ = (*FASTQ_SUFFIXES, ".fastq.bz2", ".fq.bz2", ".fastq.ora")
 _VCF = (*VCF_SUFFIXES, ".bcf", ".gvcf", ".gvcf.gz")
@@ -35,13 +48,15 @@ INDEX_SUFFIXES = (".bai", ".crai", ".csi", ".tbi", ".fai", ".gzi")
 # Files this program keeps in a folder: never catalogued as results.
 BOOKKEEPING = frozenset({GENOME_CONFIG_NAME, "wgsextract.sample.toml"})
 
-# Folders WGS Extract writes its outputs to: wgse/, WGSEv6/, WGSEv4p3/, WGSEvexp/.
-_GENERATED_DIR = re.compile(r"^wgse(v[\w.]*)?$", re.IGNORECASE)
+# Folders WGS Extract writes its outputs to: wgse/, WGSEv6/, WGSEv4_MacOS/, WGSE_Ubuntu/, Stats/.
+_GENERATED_DIR = re.compile(r"^(?:wgse(?:[_v][\w.-]*)?|stats)$", re.IGNORECASE)
 # Name endings of files WGS Extract (any version) writes beside its outputs.
 _GENERATED_NAME = re.compile(
-    r"_(CombinedKit|23andMe_V\d+|Ancestry_V\d+|FTDNA_V\d+|MyHeritage_V\d+|"
-    r"LDNA_V\d+|idxstats|header|wescvg|bincvg|coverage|binstats|wesstats|"
-    r"stats|VarQC|mtdna)(\.|$)|\.wgse_info\.json$|\.result\.json$|"
+    r"_(CombinedKit|AllSNPs|All_SNPs|23andMe_V\d+|Ancestry(?:DNA)?_V\d+|FTDNA_V\d+|"
+    r"MyHeritage_V\d+|LDNA_V\d+|LivingDNA_V\d+|idxstats|header|wescvg|bincvg|"
+    r"coverage|binstats|wesstats|stats|VarQC|markdup|fastqc|flagstat|mtdna|"
+    r"chrM|chrMT|chrY|chrX|Yonly|Monly|Xonly|unmapped|subset|sorted|bgzf|\d+%)"
+    r"(\.|_|$)|\.wgse_info\.json$|\.result\.json$|"
     # Older WGS Extract versions named their outputs after themselves: x_WGSEv4_Comb.txt.
     r"_WGSEv\d+\w*?_",
     re.IGNORECASE,
@@ -207,11 +222,29 @@ def generated_folder(folder: Path) -> bool:
     return bool(_GENERATED_DIR.match(folder.name))
 
 
-def generated_origin(path: Path, library: Path | None = None) -> bool:
-    """Whether WGS Extract made the file: it lies in the My Genomes library or
-    an output folder (wgse/, WGSEv6/, ...), or has an output's name ending."""
+def generated_origin(
+    path: Path,
+    library: Path | None = None,
+    *,
+    origin_mode: OriginMode = "auto",
+    tester_root: Path | None = None,
+) -> bool:
+    """Whether WGS Extract (or another tool) made the file rather than the lab.
+
+    - ``top-lab-subfolders-generated``: files directly in ``tester_root`` are
+      lab originals; files inside any subfolder beneath it are generated.
+    - ``auto`` / ``mixed``: files in the My Genomes library, in a known WGSE
+      output folder (``wgse/``, ``WGSEv6/``, ``Stats/``, ...), or carrying a
+      known WGSE output name pattern are generated; otherwise FASTQ, BAM/CRAM,
+      VCF and microarray files default to lab originals.
+    """
     if library is not None and path.is_relative_to(library):
         return True
+    if origin_mode == "top-lab-subfolders-generated" and tester_root is not None:
+        if path.parent == tester_root:
+            return False
+        if path.is_relative_to(tester_root):
+            return True
     if any(_GENERATED_DIR.match(part) for part in path.parent.parts[-3:]):
         return True
     return bool(_GENERATED_NAME.search(path.name))

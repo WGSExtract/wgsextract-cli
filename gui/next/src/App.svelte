@@ -480,15 +480,10 @@
   function openEditor(action: LibraryAction) {
     if (canEdit && version) editor = { action, version };
   }
-
-  function unlist(file: GenomeFile) {
-    openEditor({ kind: "file", file, listed: false });
-  }
-
-  function dismissEditor() {
+  const unlist = (file: GenomeFile) => openEditor({ kind: "file", file, listed: false });
+  const dismissEditor = () => {
     editor = undefined;
-  }
-
+  };
   function refreshLibrary() {
     dismissEditor();
     if (adding) navigate("");
@@ -887,8 +882,7 @@
               work={work && { ...work, progress: jobs.progress(work) }}
               api={installed ? jobsApi : undefined}
               {review}
-              unlist={canEdit ? unlist : undefined}
-              edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined}
+              libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
               refreshLibrary={canEdit ? () => void load(false) : undefined}
               {installed}
               {historyRevision}
@@ -927,7 +921,13 @@
             />
           {/if}
           {#if editor}
-            <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
+            <LibraryDialog
+              {...editor}
+              people={orderedPeople}
+              cancel={dismissEditor}
+              reload={refreshLibrary}
+              saved={edited}
+            />
           {/if}
         {/if}
       {/if}

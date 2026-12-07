@@ -97,8 +97,13 @@ def _serve(
     max_connections: int = 32,
     browse_roots: list[Path] | None = None,
     comparison_slot: ComparisonSlot | None = None,
+    mygenomes_root: Path | None = None,
 ) -> Iterator[Client]:
-    guard = PathGuard(roots, allow_destructive=allow_destructive)
+    guard = PathGuard(
+        roots,
+        allow_destructive=allow_destructive,
+        catalog_root=mygenomes_root,
+    )
     manager = JobManager(
         tmp_path / "state" / "jobs",
         config_path=get_config_path(),
@@ -110,6 +115,7 @@ def _serve(
         network=network,
         allow_large_download=allow_large_download,
         allowed=roots,
+        catalog_root=mygenomes_root,
         card=card,
     )
     server = Server(
@@ -118,6 +124,7 @@ def _serve(
         manager,
         guard,
         browse_guard=PathGuard(browse_roots or ()),
+        mygenomes_root=mygenomes_root,
         max_connections=max_connections,
         comparison_slot=comparison_slot,
     )

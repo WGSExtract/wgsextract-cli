@@ -1,4 +1,5 @@
 {
+  "src/AddGenome.svelte": 815,
   "src/App.svelte": 961,
   "src/tools/ToolForm.svelte": 984,
   "src/tools/recipe-data.ts": 942

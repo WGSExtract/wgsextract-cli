@@ -22,7 +22,7 @@ const alternateOutput = /^\/v1\/jobs\/[A-Za-z0-9-]+\/alternate-output$/;
 const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:\/(?:remove|primary))?$/;
 const libraryPersonPhoto = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
 const libraryRemovableOutputs = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/removable-outputs$/;
-const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/visibility$/;
+const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/(?:visibility|origin|person)$/;
 const libraryFilesVisibility = "/v1/library/files/visibility";
 const libraryFilesOrigin = "/v1/library/files/origin";
 const librarySuggest = "/v1/library/suggest";
@@ -33,8 +33,8 @@ const reads = new Set([
 ]);
 const posts = new Set([
     "/v1/estimate", "/v1/jobs/analysis-batch", jobHistoryRemove,
-    "/v1/library/register", "/v1/library/scan", "/v1/library/people", librarySuggest,
-    libraryFilesVisibility, libraryFilesOrigin,
+    "/v1/library/register", "/v1/library/scan", "/v1/library/import", "/v1/library/folder-scan",
+    "/v1/library/people", librarySuggest, libraryFilesVisibility, libraryFilesOrigin,
 ]);
 const verifyConversion = "/v1/ops/bam/verify-conversion";
 const removeSource = "/v1/ops/bam/remove-source";

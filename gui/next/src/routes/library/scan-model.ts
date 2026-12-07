@@ -118,7 +118,7 @@ export function proposalFileSummary(files: readonly ScanProposalFile[]): string 
     ...kindOrder.filter((kind) => counts.has(kind)),
     ...[...counts.keys()].filter((kind) => !(kindOrder as readonly string[]).includes(kind)).sort(),
   ];
-  const parts = ordered.map((kind) => `${formatNumber(counts.get(kind) ?? 0)} ${kind === "RAW" ? "KIT" : kind}`);
+  const parts = ordered.map((kind) => `${formatNumber(counts.get(kind) ?? 0)} ${kind === "RAW" ? "MICROARRAY" : kind}`);
   if (totalBytes > 0) parts.push(bytes(totalBytes));
   return parts.join(" · ");
 }

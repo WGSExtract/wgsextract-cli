@@ -23,8 +23,8 @@ from wgsextract_cli.server import library_metadata as server_metadata
 from wgsextract_cli.server import library_registry as server_registry
 from wgsextract_cli.server.library import _id, file_stamp
 from wgsextract_cli.server.library_catalog_io import save_catalog
+from wgsextract_cli.server.library_catalog_sync import prepare_mygenomes_origins
 from wgsextract_cli.server.library_lineage import LibraryIdentity, LibraryResult
-from wgsextract_cli.server.library_mygenomes import prepare_mygenomes_origins
 from wgsextract_cli.server.library_outputs import (
     delete_verified_outputs,
     verified_indexes,

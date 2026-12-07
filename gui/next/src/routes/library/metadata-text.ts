@@ -101,16 +101,16 @@ export const metaText = {
     return message("next.libraryMeta.primarySaved");
   },
   get originLab() {
-    return message("next.libraryMeta.originLab");
+    return message("next.files.labOriginal");
   },
   get originGenerated() {
-    return message("next.libraryMeta.originGenerated");
+    return message("next.files.generated");
   },
   get markLab() {
-    return message("next.libraryMeta.markLab");
+    return message("next.files.markLabOriginal");
   },
   get markGenerated() {
-    return message("next.libraryMeta.markGenerated");
+    return message("next.files.markGenerated");
   },
   get originLabSaved() {
     return message("next.libraryMeta.originLabSaved");

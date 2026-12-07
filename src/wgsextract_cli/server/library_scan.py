@@ -47,9 +47,9 @@ from .library_registry import LibraryRegistry
 from .operations import PathGuard, RequestError
 from .transport import (
     GenomeKind,
-    LibraryScanFile,
-    LibraryScanProposal,
-    LibraryScanResult,
+    LibraryFolderScanFile,
+    LibraryFolderScanProposal,
+    LibraryFolderScanResult,
 )
 
 MAX_SCAN_DEPTH = 8
@@ -138,19 +138,19 @@ def _proposal_to_wire(
     assigned_by_file: dict[str, str],
     unlisted_ids: set[str],
     people_by_name: dict[str, list[str]],
-) -> LibraryScanProposal:
+) -> LibraryFolderScanProposal:
     ordered = sorted(
         proposal.files,
         key=lambda f: (f.origin != "lab", ROLES.index(f.role), f.path.name.lower()),
     )
-    wire_files: list[LibraryScanFile] = []
+    wire_files: list[LibraryFolderScanFile] = []
     assigned_counts: Counter[str] = Counter()
     for found in ordered:
         meta = meta_by_id[id(found)]
         existing_person = assigned_by_file.get(meta.file_id)
         if existing_person:
             assigned_counts[existing_person] += 1
-        item = LibraryScanFile(
+        item = LibraryFolderScanFile(
             root=meta.root_id,
             path=meta.rel_path,
             name=found.path.name,
@@ -176,7 +176,7 @@ def _proposal_to_wire(
     kind: Literal["genome", "microarray"] = (
         "microarray" if proposal.kind == "microarray" else "genome"
     )
-    wire = LibraryScanProposal(
+    wire = LibraryFolderScanProposal(
         key=proposal.key,
         kind=kind,
         name=proposal.name,
@@ -206,7 +206,7 @@ def scan_folder(
     max_depth: int | None = None,
     max_entries: int | None = None,
     max_files: int | None = None,
-) -> LibraryScanResult:
+) -> LibraryFolderScanResult:
     """Recursively scan one allowed folder and group files via mygenomes.scan."""
     depth_limit = MAX_SCAN_DEPTH if max_depth is None else max_depth
     entry_limit = MAX_SCAN_ENTRIES if max_entries is None else max_entries
@@ -420,7 +420,7 @@ def scan_folder(
         )
         for proposal in proposals
     ]
-    return LibraryScanResult(
+    return LibraryFolderScanResult(
         root=root_id,
         path=relative,
         folder_name=folder_name,

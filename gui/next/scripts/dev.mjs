@@ -176,7 +176,7 @@ try {
                   request.headers.origin === `http://127.0.0.1:${port}` &&
                   request.headers["content-type"] === "application/json"));
             const mutation =
-              /^\/v1\/library\/(?:register|scan|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/(?:remove|primary))?)?|files\/(?:[a-f0-9]{64}\/visibility|visibility|origin))$/.test(
+              /^\/v1\/library\/(?:register|scan|import|folder-scan|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/(?:remove|primary))?)?|files\/(?:[a-f0-9]{64}\/(?:visibility|origin|person)|visibility|origin))$/.test(
                 request.url
               );
             const removableOutputs = /^\/v1\/library\/people\/[a-f0-9]{32}(?:[a-f0-9]{32})?\/removable-outputs$/.test(

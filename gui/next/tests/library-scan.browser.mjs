@@ -164,7 +164,7 @@ async function startFixtureServer(
     for await (const chunk of request) raw += chunk;
     const data = raw ? JSON.parse(raw) : {};
 
-    if (request.method === "POST" && url.pathname === "/v1/library/scan") {
+    if (request.method === "POST" && url.pathname === "/v1/library/folder-scan") {
       if (data.root !== rootId) return send(403, { error: { code: "path_not_allowed" } });
       const startDir = data.path ? join(fixtureRoot, data.path) : fixtureRoot;
       const found = await walkFiles(fixtureRoot, startDir);
@@ -313,7 +313,7 @@ test("#2198: create empty person in Library and Add, then recursively scan folde
   await page.getByText("Elena added to the library.").waitFor();
 
   // 3. Scan the fixture family subfolder recursively into proposals
-  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
   await page.getByRole("button", { name: "family", exact: true }).click();
   await page.getByRole("button", { name: "Scan this folder" }).click();
@@ -371,6 +371,7 @@ test("#2198: read-only sessions hide empty-person creation and Add folder scanni
   assert.equal(await page.getByRole("button", { name: "New person" }).count(), 0);
   await page.goto(`${previewUrl}/next/add`);
   assert.equal(await page.getByRole("button", { name: "Scan a folder" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Find genome files in a folder" }).count(), 0);
 });
 
 test("#2198: Add all disables competing intake controls and aborts panel-owned requests on teardown", async (t) => {
@@ -400,7 +401,7 @@ test("#2198: Add all disables competing intake controls and aborts panel-owned r
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
   await page.goto(`${previewUrl}/next/add`);
-  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
   await page.getByRole("button", { name: "family", exact: true }).click();
   await page.getByRole("button", { name: "Scan this folder" }).click();
@@ -411,7 +412,13 @@ test("#2198: Add all disables competing intake controls and aborts panel-owned r
   await firstHit;
 
   // All competing intake controls in AddGenome must be disabled while the scan panel is busy
-  for (const label of ["Choose files", "Choose a folder", "Scan a folder", "Add person without files"]) {
+  for (const label of [
+    "Choose files",
+    "Choose a folder",
+    "Scan a folder",
+    "Find genome files in a folder",
+    "Add person without files",
+  ]) {
     assert.equal(
       await page.getByRole("button", { name: label }).isDisabled(),
       true,
@@ -435,7 +442,7 @@ test("#2198: library_changed refresh reconciles proposals before retrying Add al
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
   await page.goto(`${previewUrl}/next/add`);
-  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
   await page.getByRole("button", { name: "family", exact: true }).click();
   await page.getByRole("button", { name: "Scan this folder" }).click();
@@ -488,7 +495,7 @@ test("#2198: post-import refresh reconciles external registrations and requires 
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
   await page.goto(`${previewUrl}/next/add`);
-  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
   await page.getByRole("button", { name: "family", exact: true }).click();
   await page.getByRole("button", { name: "Scan this folder" }).click();

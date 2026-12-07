@@ -305,9 +305,9 @@ test(
     await bamRow.getByLabel("Select alice_realigned.bam").check();
     await vcfRow.getByLabel("Select alice_calls.vcf.gz").check();
     await page.getByText("2 selected").waitFor();
-    await page.getByRole("button", { name: "Mark as lab" }).click();
+    await page.getByRole("button", { name: "Mark as lab original" }).click();
     await page.getByText("Marked 2 files as lab.").waitFor();
-    await vcfRow.getByText("Lab", { exact: true }).waitFor();
+    await vcfRow.getByText("Lab original", { exact: true }).waitFor();
 
     // Select two files and batch-unlist with confirmation.
     await bamRow.getByLabel("Select alice_realigned.bam").check();

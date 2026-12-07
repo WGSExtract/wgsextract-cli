@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import sys
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,7 +81,8 @@ def _kind(
     for kind, suffixes in _SUFFIXES:
         if name.endswith(suffixes):
             return kind
-    if path.suffix.lower() not in {".txt", ".csv", ".tsv", ".zip"}:
+    gz_raw = name.endswith((".txt.gz", ".csv.gz", ".tsv.gz"))
+    if not gz_raw and path.suffix.lower() not in {".txt", ".csv", ".tsv", ".zip"}:
         return None
     if not allow_read:
         return "unknown"
@@ -88,12 +90,30 @@ def _kind(
         return (
             "RAW"
             if name.startswith(
-                ("genome_", "23andme", "ancestrydna", "myheritage", "ftdna")
+                (
+                    "genome_",
+                    "23andme",
+                    "ancestrydna",
+                    "myheritage",
+                    "ftdna",
+                    "livingdna",
+                )
             )
             else None
         )
-    head = read_head(path).lower()
-    if any(vendor in head for vendor in (b"23andme", b"ancestrydna", b"myheritage")):
+    raw_head = read_head(path)
+    if gz_raw and raw_head[:2] == b"\x1f\x8b":
+        try:
+            raw_head = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(
+                raw_head, 4096
+            )
+        except zlib.error:
+            return None
+    head = raw_head.lower()
+    if any(
+        vendor in head
+        for vendor in (b"23andme", b"ancestrydna", b"myheritage", b"living dna")
+    ):
         return "RAW"
     for line in head.splitlines():
         columns = line.replace(b'"', b"").lstrip(b"# ").replace(b",", b"\t").split()

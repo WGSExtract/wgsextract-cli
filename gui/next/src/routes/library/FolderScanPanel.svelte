@@ -6,7 +6,7 @@
     browse,
     LibraryError,
     register,
-    scanFolder,
+    scanFolderTree,
     type BrowseEntry,
     type FolderListing,
   } from "../../library-edit.ts";
@@ -147,7 +147,7 @@
     importedCount = 0;
     importedPeople = [];
     try {
-      const result = await scanFolder({ root: target.root, path: target.path }, requestSignal);
+      const result = await scanFolderTree({ root: target.root, path: target.path }, requestSignal);
       if (requestSignal.aborted) return;
       selectionVersion = version;
       scanResult = result;
@@ -204,7 +204,7 @@
     refreshFailed = false;
     try {
       const freshScan = scanTarget
-        ? await scanFolder({ root: scanTarget.root, path: scanTarget.path }, requestSignal)
+        ? await scanFolderTree({ root: scanTarget.root, path: scanTarget.path }, requestSignal)
         : undefined;
       if (requestSignal.aborted) return;
       const updated = await refresh();

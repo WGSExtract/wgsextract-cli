@@ -27,7 +27,6 @@
     guidedFileHref,
     isAlignment,
     onlineOnlyReason,
-    referenceHref,
     referenceIssue,
     sourceFolder,
   } from "./model.ts";
@@ -49,6 +48,8 @@
     unlist,
     manage,
     onManageError,
+    toggleOrigin,
+    moveFile,
   }: {
     group: { name: string; files: GenomeFile[] };
     copy?: GenomeFile;
@@ -65,6 +66,8 @@
     unlist?: (file: GenomeFile) => void;
     manage?: LibraryManage;
     onManageError?: (message: string) => void;
+    toggleOrigin?: (file: GenomeFile) => void;
+    moveFile?: (file: GenomeFile) => void;
   } = $props();
 
   const file = $derived(group.files[0]);
@@ -82,7 +85,12 @@
   const pending = $derived(related.some(({ status }) => status === "being_made"));
   const building = $derived(pending && job && active(job));
   const issue = $derived(related.map(fileIssue).find(Boolean));
-  const reference = $derived(related.find((candidate) => candidate.ref && referenceIssue(candidate))?.ref);
+  const referenceWarning = $derived.by(() => {
+    const missing = related.find((candidate) => referenceIssue(candidate));
+    if (!missing) return undefined;
+    const status = referenceIssue(missing);
+    return missing.ref ? `${missing.ref}: ${status}` : status;
+  });
   const assigned = $derived(assign && group.files.find((candidate) => candidate.selection));
   const folder = $derived(sourceFolder(file));
   const unverified = $derived(related.some(fileUnverified));
@@ -119,7 +127,7 @@
             : percent(fraction)
       : issue !== undefined && issue !== text.needsFix
         ? issue
-        : onlineOnlyMessage
+        : (onlineOnlyMessage ?? referenceWarning)
   );
   const coverage = $derived.by(() => {
     if (!isAlignment(file) || file.status === "being_made" || file.status === "online_only") return "";
@@ -152,7 +160,7 @@
       {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
       <span class="tag">
         {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
-            ? "KIT"
+            ? "MICROARRAY"
             : file.tag === "unknown"
               ? text.unknown
               : file.tag}{/if}
@@ -207,9 +215,6 @@
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
       {/if}
-      {#if reference}
-        <a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>
-      {/if}
       {#if showCoverage && !coverage && isAlignment(file) && file.status !== "being_made" && !onlineOnly}
         <button
           type="button"
@@ -238,7 +243,17 @@
         </a>
       {/if}
       {#if unlist}
-        <FileActions files={related} label={group.name} {person} {manage} {onManageError} {review} {unlist} />
+        <FileActions
+          files={related}
+          label={group.name}
+          {person}
+          {manage}
+          {onManageError}
+          {review}
+          {unlist}
+          {toggleOrigin}
+          {moveFile}
+        />
       {/if}
     </div>
   </div>

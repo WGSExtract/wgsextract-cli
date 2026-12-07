@@ -14,6 +14,14 @@ from .library_photo import (
     serve_person_photo,
     upload_person_photo,
 )
+from .library_scan_http import (
+    IMPORT_PATH,
+    SCAN_PATH,
+    import_folder_route,
+    move_file_person_route,
+    scan_folder_route,
+    set_file_origin_route,
+)
 from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
 from .operations import PathGuard, RequestError
 from .transport import LIBRARY_VERSION_PATTERN
@@ -26,7 +34,7 @@ BROWSE_PATH = "/v1/browse"
 LIBRARY_PATH = "/v1/library"
 MUTATION_PREFIX = f"{LIBRARY_PATH}/"
 REGISTER_PATH = f"{MUTATION_PREFIX}register"
-SCAN_PATH = f"{MUTATION_PREFIX}scan"
+FOLDER_SCAN_PATH = f"{MUTATION_PREFIX}folder-scan"
 _PERSON = f"{MUTATION_PREFIX}people"
 _FILE = f"{MUTATION_PREFIX}files"
 _PERSON_ID = "[a-f0-9]{32}(?:[a-f0-9]{32})?"
@@ -126,7 +134,9 @@ def _register(http: Handler, match: re.Match[str], query: dict[str, list[str]]) 
     )
 
 
-def _scan(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
+def _folder_scan(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
     from .library_scan import scan_folder
 
     server = http.server
@@ -406,12 +416,38 @@ def _set_file_origin(
     http._send_json(200, result)
 
 
+def _scan(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
+    data = _read_mutation(http, query)
+    http._send_json(200, scan_folder_route(http, data))
+
+
+def _import(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
+    data = _read_mutation(http, query)
+    http._send_json(200, import_folder_route(http, data))
+
+
+def _set_origin(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    data = _read_mutation(http, query)
+    http._send_json(200, set_file_origin_route(http, match["id"], data))
+
+
+def _move_file(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    data = _read_mutation(http, query)
+    http._send_json(200, move_file_person_route(http, match["id"], data))
+
+
 LIBRARY_ROUTES = (
     ("GET", LIBRARY_PATH, _library),
     ("GET", "/v1/disks", _disks),
     ("GET", BROWSE_PATH, _browse),
     ("POST", REGISTER_PATH, _register),
     ("POST", SCAN_PATH, _scan),
+    ("POST", IMPORT_PATH, _import),
+    ("POST", FOLDER_SCAN_PATH, _folder_scan),
     ("POST", SUGGEST_PATH, _suggest),
     ("DELETE", SUGGEST_PATH, _cancel_suggest),
     ("POST", _PERSON, _create_person),
@@ -430,6 +466,8 @@ LIBRARY_ROUTES = (
     ("POST", rf"{_FILE}/(?P<id>{_FILE_ID})/visibility", _visibility),
     ("POST", f"{_FILE}/visibility", _batch_visibility),
     ("POST", f"{_FILE}/origin", _set_file_origin),
+    ("POST", rf"{_FILE}/(?P<id>{_FILE_ID})/origin", _set_origin),
+    ("POST", rf"{_FILE}/(?P<id>{_FILE_ID})/person", _move_file),
 )
 
 
@@ -589,23 +627,23 @@ def library_paths(
                 },
             },
         },
-        SCAN_PATH: {
+        FOLDER_SCAN_PATH: {
             "post": {
-                "operationId": "scan_library_folder",
+                "operationId": "scan_library_folder_tree",
                 "summary": "Recursively scan an allowed folder into grouped person and file proposals",
                 "requestBody": {
                     "required": True,
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/LibraryScanRequest"
+                                "$ref": "#/components/schemas/LibraryFolderScanRequest"
                             }
                         }
                     },
                 },
                 "responses": {
                     "200": response(
-                        "Proposed people and genome files", "LibraryScanResult"
+                        "Proposed people and genome files", "LibraryFolderScanResult"
                     ),
                     **errors(400, 401, 403, 404, 411, 413, 415, 503),
                 },
@@ -688,4 +726,83 @@ def library_paths(
             "Mark library files as lab originals or generated outputs",
             "LibraryFileOriginUpdate",
         ),
+        f"{_FILE}/{{id}}/origin": edit(
+            "set_library_file_origin",
+            "Mark a file as lab original or generated",
+            "LibraryOriginUpdate",
+            _FILE_ID,
+        ),
+        f"{_FILE}/{{id}}/person": {
+            "post": {
+                "operationId": "move_library_file_person",
+                "summary": "Move a file to another person in the library",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": True,
+                        "schema": {"type": "string", "pattern": f"^{_FILE_ID}$"},
+                    }
+                ],
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/LibraryFileMove"}
+                        }
+                    },
+                },
+                "responses": {
+                    "200": response(
+                        "The resulting library version and person", "LibraryFileMoved"
+                    ),
+                    **errors(400, 401, 403, 404, 409, 411, 413, 415),
+                },
+            }
+        },
+        SCAN_PATH: {
+            "post": {
+                "operationId": "scan_library_folder",
+                "summary": "Scan a local folder into proposed people and file origins",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LibraryScanRequest"
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": response(
+                        "Proposed entries and file origins", "LibraryScanResult"
+                    ),
+                    **json_errors,
+                },
+            }
+        },
+        IMPORT_PATH: {
+            "post": {
+                "operationId": "import_library_plan",
+                "summary": "Apply a reviewed folder scan plan to the library",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LibraryImportRequest"
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": response(
+                        "Imported entries and updated library version",
+                        "LibraryImportResult",
+                    ),
+                    **json_errors,
+                },
+            }
+        },
     }

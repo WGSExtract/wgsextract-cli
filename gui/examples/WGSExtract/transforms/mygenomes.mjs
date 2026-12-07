@@ -211,8 +211,16 @@ export function proposals(document) {
     const plan = details(document, "scan");
     const proposed = [...(plan.entries ?? []), ...(plan.singlets ?? [])];
     const rows = proposed.map((item) => {
-        const kinds = [...new Set((item.files ?? []).map((f) => ROLE_LABELS[f.role]).filter(Boolean))];
-        const size = (item.files ?? []).reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+        const filesList = item.files ?? [];
+        const kinds = [...new Set(filesList.map((f) => ROLE_LABELS[f.role]).filter(Boolean))];
+        const size = filesList.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+        const labCount = filesList.filter((f) => f.origin !== "generated").length;
+        const genCount = filesList.length - labCount;
+        const filesSummary = labCount && genCount
+            ? `${filesList.length} (${labCount} lab, ${genCount} gen)`
+            : genCount
+                ? `${filesList.length} (gen)`
+                : String(filesList.length);
         return {
             id: item.key,
             title: item.name,
@@ -225,7 +233,7 @@ export function proposals(document) {
                 key: item.key,
                 adds_to: item.existing ?? "",
                 sample_id: item.sample_id ?? "",
-                files: String((item.files ?? []).length),
+                files: filesSummary,
                 kinds: kinds.join(", "),
                 size: formatSize(size),
                 folder: item.folder ?? "",

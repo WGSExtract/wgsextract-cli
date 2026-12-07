@@ -1,0 +1,515 @@
+"""HTTP routes for folder scanning, plan import, file origin edits and file moves."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path, PurePath
+from typing import TYPE_CHECKING, Any
+
+from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.mygenomes.catalog import Entry
+from wgsextract_cli.core.mygenomes.files import (
+    LAYOUT_MODES,
+    ORIGIN_MODES,
+    LayoutMode,
+    OriginMode,
+    classify,
+)
+from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
+from wgsextract_cli.core.mygenomes.plan import apply_plan
+from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
+from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+from .library import _id
+from .library_mygenomes import (
+    _GENOME_ROLES,
+    canonical_dir,
+    canonical_file,
+    catalog_error,
+    check_entry_writable,
+    move_mygenomes_file_person,
+    set_mygenomes_file_origin,
+)
+from .operations import RequestError
+from .transport import LIBRARY_VERSION_PATTERN
+
+if TYPE_CHECKING:
+    from .http_api import Handler
+
+SCAN_PATH = "/v1/library/scan"
+IMPORT_PATH = "/v1/library/import"
+
+_SCAN_KEYS = frozenset({"path", "layout", "origin_mode"})
+_IMPORT_KEYS = frozenset({"version", "plan"})
+_ORIGIN_KEYS = frozenset({"version", "origin"})
+_MOVE_KEYS = frozenset({"version", "person_id", "name"})
+
+
+def _require_mygenomes(http: Handler) -> Path:
+    root = http.server.library_registry.mygenomes_root
+    if root is None:
+        raise RequestError(
+            400, "usage", "My Genomes library is not configured on this server."
+        )
+    return canonical_dir(root)
+
+
+def _current_version_locked(http: Handler) -> str:
+    """Compute the current library version while ``library_registry.lock`` is held."""
+    server = http.server
+    reg = server.library_registry
+    registry = reg._read()
+    scanned = reg._inventory(registry, server.guard, server.browse_guard)
+    return reg._combine(scanned, registry)["version"]
+
+
+def _check_version_locked(http: Handler, version: object) -> None:
+    if not isinstance(version, str) or not re.fullmatch(
+        LIBRARY_VERSION_PATTERN, version
+    ):
+        raise RequestError(400, "usage", "Expected a library version.")
+    if version != _current_version_locked(http):
+        raise RequestError(
+            409, "library_changed", "The library changed; refresh and try again."
+        )
+
+
+def _relative_folder(file_path: str, base_folder: str) -> str:
+    try:
+        rel = Path(file_path).parent.relative_to(Path(base_folder)).as_posix()
+        return "" if rel == "." else rel
+    except ValueError:
+        return ""
+
+
+def _enrich_proposal(
+    item: dict[str, Any], person_by_entry_id: dict[str, str]
+) -> dict[str, Any]:
+    files = list(item.get("files", []))
+    base = str(item.get("folder") or "")
+    enriched_files = []
+    lab_count = 0
+    generated_count = 0
+    for f in files:
+        origin = "generated" if f.get("origin") == "generated" else "lab"
+        if origin == "lab":
+            lab_count += 1
+        else:
+            generated_count += 1
+        enriched_files.append(
+            {
+                "path": str(f.get("path", "")),
+                "name": str(f.get("name", "")),
+                "role": str(f.get("role", "other")),
+                "origin": origin,
+                "size": int(f.get("size", 0) or 0),
+                "folder": _relative_folder(str(f.get("path", "")), base),
+                "include": f.get("include", True) is not False,
+            }
+        )
+    existing = str(item.get("existing") or "")
+    result: dict[str, Any] = {
+        "key": str(item.get("key") or ""),
+        "kind": str(item.get("kind") or "genome"),
+        "name": str(item.get("name") or ""),
+        "sample_id": str(item.get("sample_id") or ""),
+        "folder": base,
+        "include": item.get("include", True) is not False,
+        "lab_count": lab_count,
+        "generated_count": generated_count,
+        "files": enriched_files,
+    }
+    if existing:
+        result["existing"] = existing
+        if existing_pid := person_by_entry_id.get(existing):
+            result["existing_person_id"] = existing_pid
+    return result
+
+
+def _allowed_root_pairs(http: Handler) -> tuple[tuple[str, Path], ...]:
+    """Pairs of ``(prefix_root_str, trusted_real_root_path)`` from server guards."""
+    guards = (http.server.guard, http.server.browse_guard)
+    pairs: dict[str, Path] = {}
+    for guard in guards:
+        for root in guard.roots:
+            raw = os.fspath(root)
+            if is_network_path(raw):
+                continue
+            real_root = Path(os.path.normpath(os.path.realpath(raw)))
+            pairs.setdefault(str(real_root), real_root)
+            abs_root = os.path.normpath(os.path.abspath(raw))
+            pairs.setdefault(abs_root, real_root)
+        for lex in guard._lexical_roots:
+            if is_network_path(lex):
+                continue
+            lex_norm = os.path.normpath(os.path.abspath(lex))
+            real_target = Path(os.path.normpath(os.path.realpath(lex_norm)))
+            if any(
+                real_target == Path(os.path.normpath(os.path.realpath(os.fspath(r))))
+                for g in guards
+                for r in g.roots
+            ):
+                pairs.setdefault(lex_norm, real_target)
+    # Match longest prefix first so nested roots pick the most specific base.
+    return tuple(sorted(pairs.items(), key=lambda item: len(item[0]), reverse=True))
+
+
+def _relative_parts_under_root(
+    raw_path: str, root_pairs: tuple[tuple[str, Path], ...]
+) -> tuple[Path, tuple[str, ...]]:
+    """Parse ``raw_path`` lexically and return ``(trusted_root, relative_parts)``."""
+    cleaned = raw_path.strip()
+    if not cleaned or "\0" in cleaned or is_network_path(cleaned):
+        raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
+    expanded = os.path.expanduser(cleaned)
+    if not os.path.isabs(expanded):
+        raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
+    lexical = os.path.normpath(os.path.abspath(expanded))
+    for lex_root, real_root in root_pairs:
+        lex_prefix = lex_root if lex_root.endswith(os.sep) else lex_root + os.sep
+        if os.name == "nt":
+            lex_cmp = os.path.normcase(lexical)
+            root_cmp = os.path.normcase(lex_root)
+            prefix_cmp = os.path.normcase(lex_prefix)
+            if lex_cmp == root_cmp:
+                return real_root, ()
+            if lex_cmp.startswith(prefix_cmp):
+                rel = lexical[len(lex_prefix) :]
+                parts = PurePath(rel).parts
+                if any(part in ("", ".", "..") for part in parts):
+                    break
+                return real_root, parts
+        else:
+            if lexical == lex_root:
+                return real_root, ()
+            if lexical.startswith(lex_prefix):
+                rel = lexical[len(lex_prefix) :]
+                parts = PurePath(rel).parts
+                if any(part in ("", ".", "..") for part in parts):
+                    break
+                return real_root, parts
+    raise RequestError(
+        403,
+        "path_not_allowed",
+        "That folder is outside the allowed folders. Allow it in Settings or Add files first.",
+    )
+
+
+def _walk_allowed_path(
+    raw_path: str,
+    root_pairs: tuple[tuple[str, Path], ...],
+    *,
+    want_dir: bool,
+) -> Path:
+    """Resolve ``raw_path`` by walking actual ``os.scandir`` entries beneath a trusted root.
+
+    Every returned ``Path`` is built solely from trusted guard roots and OS
+    ``DirEntry.path`` values (never from untrusted path strings), rejecting any
+    symlink along the way and preserving exact on-disk casing on Windows.
+    """
+    trusted_root, parts = _relative_parts_under_root(raw_path, root_pairs)
+    current = trusted_root
+    if not parts:
+        if not current.exists():
+            raise RequestError(
+                404 if want_dir else 403,
+                "not_found" if want_dir else "path_not_allowed",
+                "Folder not found." if want_dir else "File not allowed.",
+            )
+        if want_dir and not current.is_dir():
+            raise RequestError(400, "usage", "Choose an existing local folder to scan.")
+        if not want_dir:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Only regular local non-symlink files can be imported.",
+            )
+        return current
+    for idx, part in enumerate(parts):
+        is_last = idx == len(parts) - 1
+        try:
+            with os.scandir(current) as listing:
+                matched: Path | None = None
+                for entry in listing:
+                    same = (
+                        entry.name.lower() == part.lower()
+                        if os.name == "nt"
+                        else entry.name == part
+                    )
+                    if not same:
+                        continue
+                    if entry.is_symlink():
+                        raise RequestError(
+                            403,
+                            "path_not_allowed",
+                            "Symlinks cannot be scanned or imported.",
+                        )
+                    if is_last and not want_dir:
+                        if not entry.is_file(follow_symlinks=False):
+                            raise RequestError(
+                                403,
+                                "path_not_allowed",
+                                "Only regular local non-symlink files can be imported.",
+                            )
+                    else:
+                        if not entry.is_dir(follow_symlinks=False):
+                            if is_last and want_dir:
+                                raise RequestError(
+                                    400,
+                                    "usage",
+                                    "Choose an existing local folder to scan.",
+                                )
+                            raise RequestError(
+                                404 if want_dir else 403,
+                                "not_found" if want_dir else "path_not_allowed",
+                                "Folder not found." if want_dir else "File not found.",
+                            )
+                    matched = Path(entry.path)
+                    break
+        except RequestError:
+            raise
+        except OSError:
+            raise RequestError(
+                404 if want_dir else 403,
+                "not_found" if want_dir else "path_not_allowed",
+                "Folder not found." if want_dir else "File not accessible.",
+            ) from None
+        if matched is None:
+            raise RequestError(
+                404 if want_dir else 403,
+                "not_found" if want_dir else "path_not_allowed",
+                "Folder not found."
+                if want_dir
+                else "Only regular local non-symlink files can be imported.",
+            )
+        current = matched
+    return current
+
+
+def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
+    """Scan a local folder with My Genomes layout and origin qualifiers."""
+    mygenomes_root = _require_mygenomes(http)
+    if not isinstance(data, dict) or not data.keys() <= _SCAN_KEYS:
+        raise RequestError(400, "usage", "Expected a JSON object with a folder path.")
+    raw_path = data.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
+        raise RequestError(400, "usage", "Choose a local folder to scan.")
+    layout_raw = data.get("layout", "auto")
+    origin_raw = data.get("origin_mode", "auto")
+    if layout_raw not in LAYOUT_MODES:
+        raise RequestError(400, "usage", f"Unsupported layout: {layout_raw!r}.")
+    if origin_raw not in ORIGIN_MODES:
+        raise RequestError(400, "usage", f"Unsupported origin mode: {origin_raw!r}.")
+    layout: LayoutMode = layout_raw
+    origin_mode: OriginMode = origin_raw
+    target = _walk_allowed_path(raw_path, _allowed_root_pairs(http), want_dir=True)
+    try:
+        known = mygenomes_entries(mygenomes_root, include_removed=False)
+    except WGSExtractError as error:
+        raise catalog_error(error) from None
+    person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
+    try:
+        plan = scan(
+            [target],
+            known,
+            mygenomes_root,
+            layout=layout,
+            origin_mode=origin_mode,
+        )
+    except (UsageError, WGSExtractError) as exc:
+        raise RequestError(400, "usage", str(exc)) from None
+    return {
+        "schema": PLAN_SCHEMA,
+        "scanned": list(plan.get("scanned", [])),
+        "layout": layout,
+        "origin_mode": origin_mode,
+        "entries": [
+            _enrich_proposal(item, person_by_entry_id)
+            for item in plan.get("entries", [])
+        ],
+        "singlets": [
+            _enrich_proposal(item, person_by_entry_id)
+            for item in plan.get("singlets", [])
+        ],
+    }
+
+
+def _validated_plan_files(
+    raw_files: object, root_pairs: tuple[tuple[str, Path], ...]
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_files, list):
+        raise RequestError(400, "usage", "Expected a list of files in each proposal.")
+    validated: list[dict[str, Any]] = []
+    for listed in raw_files:
+        if not isinstance(listed, dict) or listed.get("include") is False:
+            continue
+        raw_path = listed.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
+            raise RequestError(400, "usage", "Invalid file path in scan plan.")
+        candidate = _walk_allowed_path(raw_path, root_pairs, want_dir=False)
+        resolved = canonical_file(candidate)
+        if resolved is None:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Only regular local non-symlink files can be imported.",
+            )
+        canon_path, info = resolved
+        if is_cloud_offline(info):
+            raise RequestError(409, "online_only", online_only_message(canon_path))
+        # Never trust client-supplied role; classify server-side.
+        role, _archive = classify(canon_path)
+        if role not in _GENOME_ROLES:
+            continue
+        origin = listed.get("origin")
+        validated.append(
+            {
+                "path": str(canon_path),
+                "role": role,
+                "origin": origin if origin in ("lab", "generated") else "",
+                "include": True,
+            }
+        )
+    return validated
+
+
+def _check_plan_catalogs_writable(plan: dict[str, Any], known: list[Entry]) -> None:
+    """Refuse an import that would write a linked or online-only catalog."""
+    by_id = {entry.id: entry for entry in known}
+    for section in ("entries", "singlets"):
+        for item in plan[section]:
+            if (target := by_id.get(item.get("merge_into", ""))) is not None:
+                check_entry_writable(target)
+
+
+def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
+    """Apply a user-reviewed scan plan to the shared My Genomes library."""
+    mygenomes_root = _require_mygenomes(http)
+    if not isinstance(data, dict) or not data.keys() <= _IMPORT_KEYS:
+        raise RequestError(400, "usage", "Expected a version and scan plan.")
+    plan = data.get("plan")
+    if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
+        raise RequestError(400, "usage", f"Expected a valid scan plan ({PLAN_SCHEMA}).")
+    with http.server.library_registry.lock:
+        _check_version_locked(http, data.get("version"))
+        try:
+            known = mygenomes_entries(mygenomes_root, include_removed=False)
+        except WGSExtractError as error:
+            raise catalog_error(error) from None
+        entry_id_by_person = {_id(canonical_dir(e.folder)): e.id for e in known}
+        normalized: dict[str, Any] = {
+            "schema": PLAN_SCHEMA,
+            "entries": [],
+            "singlets": [],
+        }
+        for section in ("entries", "singlets"):
+            raw_items = plan.get(section, [])
+            if not isinstance(raw_items, list):
+                raise RequestError(400, "usage", f"Expected list for {section}.")
+            for item in raw_items:
+                if not isinstance(item, dict) or item.get("include") is False:
+                    continue
+                files = _validated_plan_files(
+                    item.get("files", []), _allowed_root_pairs(http)
+                )
+                if not files:
+                    continue
+                target_pid = item.get("merge_into_person_id")
+                entry_name = str(
+                    item.get("name") or item.get("sample_id") or ""
+                ).strip()
+                if len(entry_name) > 120 or (
+                    entry_name and not entry_name.isprintable()
+                ):
+                    raise RequestError(
+                        400, "usage", "Invalid person name in scan plan."
+                    )
+                copy: dict[str, Any] = {
+                    "name": entry_name,
+                    "sample_id": str(item.get("sample_id") or ""),
+                    "include": True,
+                    "files": files,
+                }
+                # Strip client-supplied existing/merge_into; only merge when
+                # merge_into_person_id is explicitly selected (or matches existing
+                # via the UI's default selection).
+                if isinstance(target_pid, str) and target_pid:
+                    mapped = entry_id_by_person.get(target_pid)
+                    if mapped is None:
+                        raise RequestError(
+                            404,
+                            "not_found",
+                            "The chosen person is no longer in the library.",
+                        )
+                    copy["merge_into"] = mapped
+                normalized[section].append(copy)
+        _check_plan_catalogs_writable(normalized, known)
+        try:
+            imported = apply_plan(normalized, mygenomes_root)
+        except (UsageError, WGSExtractError) as exc:
+            raise RequestError(400, "usage", str(exc)) from None
+        return {"version": _current_version_locked(http), "imported": imported}
+
+
+def set_file_origin_route(http: Handler, file_id: str, data: object) -> dict[str, Any]:
+    """Toggle a catalogued file between ``lab`` original and ``generated``."""
+    mygenomes_root = _require_mygenomes(http)
+    if not isinstance(data, dict) or not data.keys() <= _ORIGIN_KEYS:
+        raise RequestError(400, "usage", "Expected a library version and origin.")
+    origin = data.get("origin")
+    if origin not in ("lab", "generated"):
+        raise RequestError(400, "usage", "Choose lab or generated origin.")
+    with http.server.library_registry.lock:
+        _check_version_locked(http, data.get("version"))
+        try:
+            found = set_mygenomes_file_origin(mygenomes_root, file_id, origin)
+        except WGSExtractError as error:
+            raise catalog_error(error) from None
+        if not found:
+            raise RequestError(
+                404, "not_found", "That file is no longer in the library."
+            )
+        return {"version": _current_version_locked(http)}
+
+
+def move_file_person_route(http: Handler, file_id: str, data: object) -> dict[str, Any]:
+    """Reassign a catalogued file to another existing or newly named person."""
+    mygenomes_root = _require_mygenomes(http)
+    if not isinstance(data, dict) or not data.keys() <= _MOVE_KEYS:
+        raise RequestError(400, "usage", "Expected a library version and destination.")
+    person_id = data.get("person_id")
+    name = data.get("name")
+    target_pid = (
+        person_id.strip() if isinstance(person_id, str) and person_id.strip() else None
+    )
+    new_name = (
+        name.strip()
+        if isinstance(name, str)
+        and name.strip()
+        and len(name) <= 120
+        and name.isprintable()
+        else None
+    )
+    if (target_pid is None) == (new_name is None):
+        raise RequestError(
+            400, "usage", "Provide either an existing person_id or a new person name."
+        )
+    with http.server.library_registry.lock:
+        _check_version_locked(http, data.get("version"))
+        try:
+            moved = move_mygenomes_file_person(
+                mygenomes_root,
+                file_id,
+                target_person_id=target_pid,
+                new_name=new_name,
+            )
+        except WGSExtractError as error:
+            raise catalog_error(error) from None
+        if moved is None:
+            raise RequestError(
+                404, "not_found", "That file or destination person was not found."
+            )
+        new_person_id, _ = moved
+        return {"version": _current_version_locked(http), "person_id": new_person_id}

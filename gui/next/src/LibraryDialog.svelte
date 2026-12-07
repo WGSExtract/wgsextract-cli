@@ -4,10 +4,12 @@
     changeVisibility,
     createPerson,
     LibraryError,
+    moveFilePerson,
     removePerson,
     savePerson,
     type LibraryAction,
   } from "./library-edit.ts";
+  import type { Person } from "./library.ts";
   import { message } from "./locale.ts";
   import PersonRemoveConfirm from "./routes/library/PersonRemoveConfirm.svelte";
   import { metaText, removeOutputsErrorMessage, type RemoveOutputsState } from "./routes/library/metadata-text.ts";
@@ -16,12 +18,14 @@
   let {
     action,
     version,
+    people = [],
     cancel,
     reload,
     saved,
   }: {
     action: LibraryAction;
     version: string;
+    people?: Person[];
     cancel: () => void;
     reload: () => void;
     saved: (
@@ -36,6 +40,8 @@
   let note = $state("");
   let relationship = $state("");
   let firstTested = $state("");
+  let targetPersonId = $state("");
+  let newPersonName = $state("");
   let removing = $state(false);
   let removeOutputs = $state<RemoveOutputsState>({
     deleteOutputs: false,
@@ -50,6 +56,8 @@
   const removeBlocked = $derived(
     removing && removeOutputs.deleteOutputs && (!removeOutputs.confirmedDelete || !removeOutputs.fileIds.length)
   );
+  const moveBlocked = $derived(action.kind === "move" && !targetPersonId && !newPersonName.trim());
+  const moveTargets = $derived(action.kind === "move" ? people.filter(({ id }) => id !== action.currentPersonId) : []);
   const title = $derived(
     action.kind === "new_person"
       ? message("next.library.personCreate.title")
@@ -57,9 +65,11 @@
         ? removing
           ? text.removePersonTitle
           : action.person.name
-        : action.listed
-          ? text.restoreFileTitle
-          : text.unlistFileTitle
+        : action.kind === "move"
+          ? message("next.files.movePersonTitle")
+          : action.listed
+            ? text.restoreFileTitle
+            : text.unlistFileTitle
   );
 
   onMount(() => {
@@ -68,6 +78,8 @@
       note = action.person.note ?? "";
       relationship = action.person.relationship ?? "";
       firstTested = action.person.first_tested ?? "";
+    } else if (action.kind === "move") {
+      targetPersonId = people.find(({ id }) => id !== action.currentPersonId)?.id ?? "";
     }
     dialog.showModal();
     return () => scope.abort();
@@ -87,7 +99,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || stale || removeBlocked || (isPersonForm && !removing && !name.trim())) return;
+    if (saving || stale || removeBlocked || moveBlocked || (isPersonForm && !removing && !name.trim())) return;
     saving = true;
     error = "";
     try {
@@ -97,6 +109,11 @@
         saved(action.listed ? text.fileRestored : text.fileUnlisted, {
           undo: action.listed ? undefined : { fileId: action.file.id, version: result.version },
         });
+      } else if (action.kind === "move") {
+        const destination = targetPersonId ? { person_id: targetPersonId } : { name: newPersonName.trim() };
+        await moveFilePerson(action.file.id, destination, version, scope.signal);
+        dialog.close();
+        saved(message("next.files.moved"));
       } else if (action.kind === "new_person") {
         const trimmed = name.trim();
         const result = await createPerson(trimmed, note.trim(), relationship.trim(), version, scope.signal);
@@ -166,7 +183,26 @@
       <h2 tabindex="-1" bind:this={confirmTitle} id="library-dialog-title">{title}</h2>
     </header>
     <div class="library-dialog-body">
-      {#if action.kind === "file"}
+      {#if action.kind === "move"}
+        <p><strong>{action.file.name}</strong></p>
+        {#if action.file.location}<p class="library-path">{action.file.location}</p>{/if}
+        <label>
+          {message("next.scan.addToExisting")}
+          <select bind:value={targetPersonId} disabled={saving || stale}>
+            <option value="">{message("next.scan.createNew")}</option>
+            {#each moveTargets as person (person.id)}
+              <option value={person.id}>{person.name}</option>
+            {/each}
+          </select>
+        </label>
+        {#if !targetPersonId}
+          <label>
+            {message("next.scan.personName")}
+            <input bind:value={newPersonName} maxlength="120" required disabled={saving || stale} />
+          </label>
+        {/if}
+        <p>{message("next.files.movePersonHelp")}</p>
+      {:else if action.kind === "file"}
         <p><strong>{action.file.name}</strong></p>
         {#if action.file.location}<p class="library-path">{action.file.location}</p>{/if}
         <p>{action.listed ? text.restoreFileHelp : text.unlistFileHelp}</p>
@@ -221,7 +257,7 @@
           class="primary"
           class:danger-action={removing || (action.kind === "file" && !action.listed)}
           type="submit"
-          disabled={saving || removeBlocked || (isPersonForm && !removing && !name.trim())}
+          disabled={saving || removeBlocked || moveBlocked || (isPersonForm && !removing && !name.trim())}
         >
           {saving
             ? text.saving
@@ -229,13 +265,15 @@
               ? action.listed
                 ? text.restoreFile
                 : text.unlistFile
-              : action.kind === "new_person"
-                ? message("next.library.personCreate.submit")
-                : removing
-                  ? removeOutputs.deleteOutputs
-                    ? metaText.removeAndDeleteOutputs
-                    : text.removePerson
-                  : text.done}
+              : action.kind === "move"
+                ? message("next.files.movePersonAction")
+                : action.kind === "new_person"
+                  ? message("next.library.personCreate.submit")
+                  : removing
+                    ? removeOutputs.deleteOutputs
+                      ? metaText.removeAndDeleteOutputs
+                      : text.removePerson
+                    : text.done}
         </button>
       {/if}
     </footer>

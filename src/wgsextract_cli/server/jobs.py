@@ -61,6 +61,7 @@ from .job_record import (
 )
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
+from .job_waits import job_events, wait_for_job
 from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .operations import REFERENCE_REMOVAL, Operation, PathGuard, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
@@ -116,6 +117,8 @@ class JobManager:
     _pump = pump
     publish_batch = publish_batch
     remove_history = remove_job_history
+    wait = wait_for_job
+    events = job_events
 
     def __init__(
         self,
@@ -128,6 +131,7 @@ class JobManager:
         debug: bool = False,
         default_outdir: str | None = None,
         allowed: Iterable[str | os.PathLike[str]] | None = None,
+        catalog_root: Path | None = None,
         worker_command: list[str] | None = None,
         card: bool | None = None,
         network: str | None = None,
@@ -139,6 +143,7 @@ class JobManager:
 
         self.directory = directory
         self.allowed = None if allowed is None else [os.fspath(a) for a in allowed]
+        self.catalog_root = catalog_root
         self.default_outdir = default_outdir
         self.config_path = config_path
         self.working_copy_overrides = working_copy_overrides()
@@ -195,7 +200,9 @@ class JobManager:
         cleaner = None
         try:
             self.history = JobHistory(
-                directory, self.allowed or (), history_policy or JobHistoryPolicy()
+                directory,
+                self._effective_allowed if self.catalog_root else (self.allowed or ()),
+                history_policy or JobHistoryPolicy(),
             )
             self._prune_requested = not ephemeral and self.history.prune(
                 self._release_history
@@ -284,35 +291,6 @@ class JobManager:
         saved = history(status) if status is None or status in FINISHED else []
         return merge_listings(jobs, saved, status)
 
-    def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
-        """The job once finished, or as it is after ``timeout`` seconds."""
-        deadline = time.monotonic() + timeout
-        job = self._get(job_id)
-        with self._lock:
-            while job is not None and (not job.done or job.id in self._finishing):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                self._lock.wait(remaining)
-            return self._snapshot(job) if job is not None else None
-
-    def events(
-        self, job_id: str, after: int, timeout: float
-    ) -> tuple[list[JobEvent], bool]:
-        """Events with ``seq`` above ``after``, waiting up to ``timeout`` for
-        one; and whether the job has finished."""
-        deadline = time.monotonic() + timeout
-        job = self._get(job_id)
-        with self._lock:
-            if job is None:
-                return [], True
-            while True:
-                new = job.events_after(after)
-                remaining = deadline - time.monotonic()
-                if new or job.done or remaining <= 0:
-                    return new, job.done
-                self._lock.wait(remaining)
-
     # Changes ---------------------------------------------------------------
 
     def check_job_id(self, job_id: str) -> None:
@@ -395,6 +373,16 @@ class JobManager:
                 allow_online_only=allow_online_only,
             )
 
+    def _effective_allowed(self) -> list[str] | None:
+        if self.allowed is None:
+            return None
+        if self.catalog_root is None:
+            return self.allowed
+        from .library_mygenomes import catalogued_allowed_paths
+
+        extra = catalogued_allowed_paths(self.catalog_root)
+        return [*self.allowed, *sorted(extra)] if extra else self.allowed
+
     def prepare_submission(
         self,
         op: Operation,
@@ -408,7 +396,7 @@ class JobManager:
             op,
             raw,
             guard,
-            allowed=self.allowed,
+            allowed=self._effective_allowed(),
             network=self.network,
             allow_large_download=self.allow_large_download,
             rerun=rerun,
@@ -470,7 +458,7 @@ class JobManager:
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
             self.history.save_admitted(job)
-            source = realign_source(job, self.allowed)
+            source = realign_source(job, self._effective_allowed())
             with self._lock:
                 self._jobs[job.id] = job
                 if source is not None:
@@ -671,7 +659,7 @@ class JobManager:
             workspace,
             self.config_path,
             self.debug,
-            self.allowed,
+            self._effective_allowed(),
             self.card,
             working_copy_overrides=self.working_copy_overrides,
         )

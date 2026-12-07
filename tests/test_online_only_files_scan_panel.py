@@ -88,7 +88,7 @@ def _validate_scan_response(payload: dict[str, Any]) -> None:
         {
             "$schema": schema_doc["$schema"],
             "$defs": schema_doc["$defs"],
-            "$ref": "#/$defs/LibraryScanResult",
+            "$ref": "#/$defs/LibraryFolderScanResult",
         }
     )
     validator.validate(payload)
@@ -314,7 +314,7 @@ def test_2253_library_scan_lists_online_only_text_and_zip_as_unknown_not_importa
         )
 
         status, result = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         _validate_scan_response(result)

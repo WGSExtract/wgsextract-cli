@@ -25,6 +25,7 @@ from .library_metadata import (
     is_protected_catalog_file,
     read_mygenomes_overlay_status,
 )
+from .library_mygenomes import CatalogSnapshot, overlay_mygenomes
 from .library_readiness import add_readiness
 from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
 from .library_variant_facts import VariantVerdicts
@@ -40,7 +41,7 @@ from .transport import (
 )
 
 if TYPE_CHECKING:
-    from .library_registry import Assignment, Registry
+    from .library_registry import Assignment, PersonEdit, Registry
 
 
 class Location(TypedDict):
@@ -62,6 +63,7 @@ class ResolvedScan:
     source_overlays: dict[str, MyGenomesOverlay] = field(default_factory=dict)
     provenance_incomplete: bool = False
     provenance_online_only: bool = False
+    catalog: CatalogSnapshot | None = None
 
     def all_overlays(self) -> tuple[MyGenomesOverlay, ...]:
         return (*self.overlays.values(), *self.source_overlays.values())
@@ -159,6 +161,7 @@ def resolve_scan(
     browse_guard: PathGuard,
     *,
     set_assignment: Callable[[Registry, ResolvedScan, str, Assignment], None],
+    mygenomes_root: Path | None = None,
 ) -> ResolvedScan:
     names = {person["id"]: person["name"] for person in scanned.people}
     files: dict[str, tuple[LibraryFile, str | None]] = {
@@ -169,6 +172,20 @@ def resolve_scan(
     files.update((file["id"], (file, None)) for file in scanned.unassigned)
     stamps = scanned.stamps.copy()
     locations = scanned.locations.copy()
+    catalog = (
+        overlay_mygenomes(
+            mygenomes_root,
+            scanned,
+            registry,
+            guard,
+            names,
+            files,
+            stamps,
+            locations,
+        )
+        if mygenomes_root is not None
+        else None
+    )
     aliases: dict[str, set[str]] = {}
     assigned: set[str] = set()
     migrated: dict[str, Assignment] = {}
@@ -275,6 +292,7 @@ def resolve_scan(
         provenance_online_only=(
             person_catalog_online_only or source_discovery.online_only
         ),
+        catalog=catalog,
     )
     for file_id, assignment in migrated.items():
         set_assignment(registry, resolved, file_id, assignment)
@@ -289,32 +307,25 @@ def combine_library(
     unassigned: list[LibraryFile] = []
     unlisted: list[LibraryFile] = []
     all_overlays = scanned.all_overlays()
-    for file, person_id in scanned.files.values():
-        overlay = scanned.overlays.get(person_id) if person_id is not None else None
-        file["origin"] = effective_origin(
-            file["id"],
-            scanned.locations[file["id"]],
-            registry.origins,
-            all_overlays,
-        )
-        file.pop("primary", None)
-        hidden = registry.is_hidden(file["id"])
-        if hidden:
-            unlisted.append(file)
-        edit = registry.people.get(person_id, {}) if person_id is not None else {}
-        if person_id is None or edit.get("removed"):
-            if not hidden:
-                unassigned.append(file)
-            continue
+    catalog = scanned.catalog
+    catalog_notes = catalog.notes if catalog else {}
+    catalog_relationships = catalog.relationships if catalog else {}
+    catalog_removed = catalog.removed if catalog else set()
+    catalog_hidden = catalog.hidden if catalog else set()
+
+    def ensure_person(person_id: str, edit: PersonEdit) -> LibraryPerson:
         if person_id not in people:
+            overlay = scanned.overlays.get(person_id)
             person = LibraryPerson(
                 id=person_id,
                 name=edit.get("name", scanned.names[person_id]),
                 files=[],
             )
-            if note := edit.get("note"):
+            if note := edit.get("note", catalog_notes.get(person_id, "")):
                 person["note"] = note
-            if relationship := edit.get("relationship"):
+            if relationship := edit.get(
+                "relationship", catalog_relationships.get(person_id, "")
+            ):
                 person["relationship"] = relationship
             first_tested = (
                 edit["first_tested"]
@@ -324,8 +335,35 @@ def combine_library(
             if first_tested:
                 person["first_tested"] = first_tested
             people[person_id] = person
+        return people[person_id]
+
+    for file, person_id in scanned.files.values():
+        file["origin"] = effective_origin(
+            file["id"],
+            scanned.locations[file["id"]],
+            registry.origins,
+            all_overlays,
+        )
+        file.pop("primary", None)
+        hidden = registry.is_hidden(file["id"]) or file["id"] in catalog_hidden
+        if hidden:
+            unlisted.append(file)
+        edit = registry.people.get(person_id, {}) if person_id is not None else {}
+        removed = bool(edit.get("removed")) or (
+            person_id is not None and person_id in catalog_removed
+        )
+        if person_id is None or removed:
+            if not hidden:
+                unassigned.append(file)
+            continue
+        person = ensure_person(person_id, edit)
         if not hidden:
-            people[person_id]["files"].append(file)
+            person["files"].append(file)
+    for person_id in catalog.active_people if catalog else ():
+        if person_id in people or person_id in catalog_removed:
+            continue
+        if not registry.people.get(person_id, {}).get("removed"):
+            ensure_person(person_id, registry.people.get(person_id, {}))
     for person_id, edit in registry.people.items():
         if (
             person_id in people

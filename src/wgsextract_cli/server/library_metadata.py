@@ -13,8 +13,7 @@ from wgsextract_cli.core.mygenomes.plan import primary_slot
 
 from .library_browse import canonical_library_scope
 from .library_catalog_io import PreparedCatalogSave, save_catalog
-from .library_lineage import LibraryIdentity, LibraryResult
-from .library_mygenomes import (
+from .library_catalog_sync import (
     _FASTQ_PRIMARY_SLOTS,
     MyGenomesOverlay,
     OverlayReadResult,
@@ -46,6 +45,8 @@ from .library_mygenomes import (
     sync_mygenomes_remove_files,
     sync_mygenomes_restore_files,
 )
+from .library_lineage import LibraryIdentity, LibraryResult
+from .library_mygenomes import sync_catalog_visibility
 from .library_outputs import (
     SidecarStamp,
     VerifiedFile,
@@ -649,7 +650,14 @@ def _apply_person_unlist(
     registry: Registry,
     guard: PathGuard,
     write_registry: Callable[[], None],
+    *,
+    catalog_fids: Collection[str] = (),
 ) -> None:
+    if not group_fids:
+        if catalog_fids:
+            _drop_registry_primary(pid, set(catalog_fids), registry)
+            write_registry()
+        return
     folder = scanned.person_folders.get(pid) if pid is not None else None
     paths = [scanned.locations[fid] for fid in group_fids]
     captured, prepared = (
@@ -711,21 +719,27 @@ def _apply_person_unlist(
                 primary_record["mate"] = held_mate
             vis_entry["primary"] = primary_record
         registry.visibility[fid] = vis_entry
-    if pid is not None:
-        edit = registry.people.get(pid)
-        if edit and "primary" in edit:
-            unlisted_set = set(group_fids)
-            updated = dict(edit["primary"])
-            r1_unlisted = updated.get("fastq_r1") in unlisted_set
-            for slot, target in list(updated.items()):
-                if target in unlisted_set:
-                    updated.pop(slot, None)
-            if r1_unlisted:
-                updated.pop("fastq_r2", None)
-            edit["primary"] = updated
+    _drop_registry_primary(pid, {*group_fids, *catalog_fids}, registry)
     for fid in temp_lab_guards:
         registry.origins.pop(fid, None)
     write_registry()
+
+
+def _drop_registry_primary(
+    pid: str | None, unlisted: set[str], registry: Registry
+) -> None:
+    if pid is None:
+        return
+    edit = registry.people.get(pid)
+    if edit and "primary" in edit:
+        updated = dict(edit["primary"])
+        r1_unlisted = updated.get("fastq_r1") in unlisted
+        for slot, target in list(updated.items()):
+            if target in unlisted:
+                updated.pop(slot, None)
+        if r1_unlisted:
+            updated.pop("fastq_r2", None)
+        edit["primary"] = updated
 
 
 def _apply_person_restore(
@@ -737,6 +751,9 @@ def _apply_person_restore(
     guard: PathGuard,
     write_registry: Callable[[], None],
 ) -> None:
+    if not group_fids:
+        write_registry()
+        return
     folder = scanned.person_folders.get(pid) if pid is not None else None
     restores = [
         (scanned.locations[fid], registry.visibility[fid].get("mygenomes"))
@@ -777,8 +794,17 @@ def apply_visibility_batch(
     max_records: int,
     guard: PathGuard,
     write_registry: Callable[[], None],
+    *,
+    mygenomes_root: Path | None = None,
 ) -> None:
-    """Validate and apply batch unlist/restore one person at a time."""
+    """Validate and apply batch unlist/restore one person at a time.
+
+    Files of a shared My Genomes entry are hidden in its ``genome-config.toml``
+    (keeping their catalog provenance); others use ``library.json``.
+    """
+    catalog_people = (
+        scanned.catalog.entries_by_person.keys() if scanned.catalog else frozenset()
+    )
     person_names: dict[str, str] = {
         person["id"]: person["name"] for person in library["people"]
     }
@@ -803,8 +829,21 @@ def apply_visibility_batch(
         applied: list[str] = []
         for index, (pid, label, group_fids) in enumerate(groups):
             try:
+                in_catalog = (
+                    sync_catalog_visibility(mygenomes_root, group_fids, False, scanned)
+                    if pid in catalog_people
+                    else set()
+                )
+                for fid in in_catalog:
+                    registry.visibility.pop(fid, None)
                 _apply_person_unlist(
-                    pid, group_fids, scanned, registry, guard, write_registry
+                    pid,
+                    [fid for fid in group_fids if fid not in in_catalog],
+                    scanned,
+                    registry,
+                    guard,
+                    write_registry,
+                    catalog_fids=in_catalog,
                 )
             except (OSError, RequestError) as error:
                 unapplied = [item_label for _, item_label, _ in groups[index:]]
@@ -819,8 +858,10 @@ def apply_visibility_batch(
         raise RequestError(404, "not_found", "This file is no longer available.")
     restore_owners: dict[str, str | None] = {}
     for fid in file_ids:
-        saved_entry = registry.visibility[fid]
-        saved_record: RemovedCatalogRecord | None = saved_entry.get("mygenomes")
+        saved_entry = registry.visibility.get(fid)
+        saved_record: RemovedCatalogRecord | None = (
+            saved_entry.get("mygenomes") if saved_entry is not None else None
+        )
         pid = saved_record.get("person_id") if saved_record else None
         if pid is None and fid in scanned.files:
             pid = scanned.files[fid][1]
@@ -830,11 +871,18 @@ def apply_visibility_batch(
     )
     multi_person = len(groups) > 1
     applied = []
+    catalog_hidden = scanned.catalog.hidden if scanned.catalog else set()
     for index, (pid, label, group_fids) in enumerate(groups):
         try:
+            sync_catalog_visibility(
+                mygenomes_root,
+                [fid for fid in group_fids if fid in catalog_hidden],
+                True,
+                scanned,
+            )
             _apply_person_restore(
                 pid,
-                group_fids,
+                [fid for fid in group_fids if fid in registry.visibility],
                 scanned,
                 registry,
                 max_records,

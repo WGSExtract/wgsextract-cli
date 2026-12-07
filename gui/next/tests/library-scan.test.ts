@@ -149,13 +149,13 @@ test("#2198: dismiss, selective import and shared new-person receipt propagation
   assert.equal(drafts[1].personId, "p-dana-new");
   assert.equal(pendingProposalFiles(drafts[0]).length, 23);
 
-  // Summary groups kinds cleanly and renders RAW as KIT
+  // Summary groups kinds cleanly and renders RAW as MICROARRAY
   const summary = proposalFileSummary([
     makeFile({ path: "a.bam", name: "a.bam", kind: "BAM", size_bytes: 1_000_000 }),
     makeFile({ path: "a.txt", name: "a.txt", kind: "RAW", size_bytes: 500_000 }),
   ]);
   assert.match(summary, /1 BAM/);
-  assert.match(summary, /1 KIT/);
+  assert.match(summary, /1 MICROARRAY/);
 });
 
 test("#2198: reconcileScanResult and mergeProposalDrafts update ownership, in_library and unlisted after library_changed", () => {

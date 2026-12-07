@@ -109,7 +109,7 @@ def test_recursive_scan_groups_subfolders_and_registers_proposals(
     with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
         root = _root_id(client, "intake")
         status, result = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         assert result["truncated"] is False
@@ -163,7 +163,7 @@ def test_recursive_scan_groups_subfolders_and_registers_proposals(
         assert status == 200
 
         status, rescanned = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         bob_proposal = next(p for p in rescanned["proposals"] if p["name"] == "Bob")
@@ -212,7 +212,7 @@ def test_create_empty_person_lifecycle_and_scan_match(tmp_path: Path) -> None:
         # Scanning a folder with Dana/ matches the existing empty person by name
         root = _root_id(client, "intake")
         status, scanned = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         assert len(scanned["proposals"]) == 1
@@ -320,26 +320,26 @@ def test_scan_scoping_symlinks_and_caps(
         root = _root_id(client, "intake")
         # Unauthorized without token
         status, _ = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}, token=None
+            "POST", "/library/folder-scan", {"root": root, "path": ""}, token=None
         )
         assert status == 401
         # Unknown root or traversal rejected
         status, problem = client.request(
-            "POST", "/library/scan", {"root": "0" * 64, "path": ""}
+            "POST", "/library/folder-scan", {"root": "0" * 64, "path": ""}
         )
         assert status == 403 and problem["error"]["code"] == "path_not_allowed"
         status, problem = client.request(
-            "POST", "/library/scan", {"root": root, "path": "../outside"}
+            "POST", "/library/folder-scan", {"root": root, "path": "../outside"}
         )
         assert status == 403 and problem["error"]["code"] == "path_not_allowed"
         status, problem = client.request(
-            "POST", "/library/scan", {"root": root, "path": "missing_dir"}
+            "POST", "/library/folder-scan", {"root": root, "path": "missing_dir"}
         )
         assert status == 404 and problem["error"]["code"] == "not_found"
 
         # Symlinks outside the allowed root are never followed
         status, result = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         names = [f["name"] for p in result["proposals"] for f in p["files"]]
@@ -350,7 +350,7 @@ def test_scan_scoping_symlinks_and_caps(
         # Depth cap sets truncated=True
         monkeypatch.setattr(library_scan, "MAX_SCAN_DEPTH", 1)
         status, shallow = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         assert shallow["truncated"] is True
@@ -362,7 +362,7 @@ def test_scan_scoping_symlinks_and_caps(
         monkeypatch.setattr(library_scan, "MAX_SCAN_DEPTH", 8)
         monkeypatch.setattr(library_scan, "MAX_SCAN_FILES", 1)
         status, capped = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         assert capped["truncated"] is True
@@ -397,7 +397,7 @@ def test_scan_and_create_person_blocked_on_remote_server(tmp_path: Path) -> None
     try:
         client = Client(server.url)
         status, scan_err = client.request(
-            "POST", "/library/scan", {"root": "0" * 64, "path": ""}
+            "POST", "/library/folder-scan", {"root": "0" * 64, "path": ""}
         )
         assert status == 403
         assert scan_err["error"]["code"] == "library_read_only"
@@ -427,7 +427,7 @@ def test_scan_is_byte_light_and_documented_in_openapi(tmp_path: Path) -> None:
     with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
         root = _root_id(client, "intake")
         status, result = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         assert result["file_count"] == 1
@@ -435,7 +435,7 @@ def test_scan_is_byte_light_and_documented_in_openapi(tmp_path: Path) -> None:
 
         status, openapi = client.request("GET", "/openapi.json")
         assert status == 200
-        assert "post" in openapi["paths"]["/v1/library/scan"]
+        assert "post" in openapi["paths"]["/v1/library/folder-scan"]
         assert "post" in openapi["paths"]["/v1/library/people"]
 
 
@@ -464,7 +464,7 @@ def test_scan_skips_header_only_templates_under_head_and_header(tmp_path: Path) 
     with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
         root = _root_id(client, "intake")
         status, result = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         offered = sorted(f["name"] for p in result["proposals"] for f in p["files"])
@@ -504,7 +504,7 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
     with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
         root = _root_id(client, "intake")
         status, result = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         by_name = {f["name"]: f for p in result["proposals"] for f in p["files"]}
@@ -539,7 +539,7 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
                 library_scan, "file_facts_from_stream", _swap_before_facts
             )
             status, swapped_result = client.request(
-                "POST", "/library/scan", {"root": root, "path": ""}
+                "POST", "/library/folder-scan", {"root": root, "path": ""}
             )
             assert status == 200
             assert swapped is True
@@ -602,7 +602,7 @@ def test_raw_gzip_unterminated_fname_is_byte_bounded(
     assert not counting.closed
     assert counting.bytes_read <= max_expected
 
-    # 2. End-to-end /library/scan check with both damaged and valid .raw.gz files
+    # 2. End-to-end /library/folder-scan check with both damaged and valid .raw.gz files
     managed = tmp_path / "managed"
     managed.mkdir()
     intake = tmp_path / "intake"
@@ -642,7 +642,7 @@ def test_raw_gzip_unterminated_fname_is_byte_bounded(
     with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
         root = _root_id(client, "intake")
         status, result = client.request(
-            "POST", "/library/scan", {"root": root, "path": ""}
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
         )
         assert status == 200
         assert damaged_reads, "damaged.raw.gz should be opened during scan"
@@ -682,7 +682,7 @@ def test_scan_excludes_reference_roots_and_templates_as_starting_directory(
 
         # Parent scan still returns Alice and skips all reference/template folders
         status, parent = client.request(
-            "POST", "/library/scan", {"root": intake_root, "path": ""}
+            "POST", "/library/folder-scan", {"root": intake_root, "path": ""}
         )
         assert status == 200
         assert [f["name"] for p in parent["proposals"] for f in p["files"]] == [
@@ -701,7 +701,7 @@ def test_scan_excludes_reference_roots_and_templates_as_starting_directory(
             (intake_root, "reflib/genomes"),
         ):
             status, empty = client.request(
-                "POST", "/library/scan", {"root": scan_root, "path": scan_path}
+                "POST", "/library/folder-scan", {"root": scan_root, "path": scan_path}
             )
             assert status == 200, f"failed for {scan_path!r}: {empty}"
             assert empty["proposals"] == [], f"unexpected proposals for {scan_path!r}"
@@ -710,7 +710,7 @@ def test_scan_excludes_reference_roots_and_templates_as_starting_directory(
         # Non-existent path inside an excluded directory still returns 404 not_found
         status, missing = client.request(
             "POST",
-            "/library/scan",
+            "/library/folder-scan",
             {"root": intake_root, "path": "raw_file_templates/missing"},
         )
         assert status == 404

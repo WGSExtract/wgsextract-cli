@@ -86,7 +86,7 @@
       {#each draft.proposal.files as file (scanFileKey(file))}
         {@const wasImported = draft.importedKeys.includes(scanFileKey(file))}
         <li>
-          <span class="tag">{file.kind === "RAW" ? "KIT" : file.kind}</span>
+          <span class="tag">{file.kind === "RAW" ? "MICROARRAY" : file.kind}</span>
           <span class="filename">{file.name}</span>
           <span class="proposal-file-meta">
             {[file.build, file.vendor, bytes(file.size_bytes)].filter(Boolean).join(" · ")}

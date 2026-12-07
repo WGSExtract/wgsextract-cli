@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.mygenomes.files import Origin
+from wgsextract_cli.core.utils import WGSExtractError
 
 from .library import LibraryScan, _id, file_stamp, scan_library
 from .library_active import SourceStamp
@@ -30,9 +31,18 @@ from .library_metadata import (
     destructive_removal_blocker,
     discover_source_overlays,
     mutate_primary,
+    refresh_mygenomes_overlays,
     removable_outputs_plan,
     removable_outputs_version,
     sync_deleted_output_catalogs,
+)
+from .library_mygenomes import (
+    add_catalog_person_folders,
+    apply_mygenomes_edit,
+    apply_mygenomes_registration,
+    catalog_error,
+    create_person_in_mygenomes,
+    migrate_registry_to_mygenomes,
 )
 from .library_sex import LibrarySexScreen
 from .library_snapshot import (
@@ -154,14 +164,27 @@ def _registration_values(value: object) -> dict[str, str]:
 
 
 class LibraryRegistry:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, mygenomes_root: Path | None = None) -> None:
         self.path = path
+        self.mygenomes_root = mygenomes_root
         self.lock = threading.Lock()
         self._folder_index = PersonFolderIndex()
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
         self._sex = LibrarySexScreen(path.parent / "library-sex-facts")
+
+    def migrate_mygenomes(self) -> None:
+        """One-time startup migration of legacy ``library.json`` entries into ``mygenomes_root``."""
+        if self.mygenomes_root is None or not self.path.is_file():
+            return
+        with self.lock:
+            try:
+                registry = self._read()
+                if migrate_registry_to_mygenomes(self.mygenomes_root, registry):
+                    self._write(registry, registration=registry.registration)
+            except (OSError, ValueError, RequestError):
+                pass
 
     def close(self) -> None:
         self._sex.close()
@@ -171,7 +194,16 @@ class LibraryRegistry:
     ) -> tuple[Path, str] | None:
         """Resolve a person's scanned folder from the scope-bound snapshot index,
         rechecking filesystem safety and rescanning on miss, expiry, or change."""
-        return self._folder_index.resolve(person_id, guard, scan=scan_library)
+        return self._folder_index.resolve(person_id, guard, scan=self._people_scan)
+
+    def _people_scan(self, guard: PathGuard) -> LibraryScan:
+        scanned = scan_library(guard)
+        if self.mygenomes_root is not None:
+            try:
+                add_catalog_person_folders(self.mygenomes_root, scanned, guard)
+            except WGSExtractError:
+                pass
+        return scanned
 
     def _read(self) -> Registry:
         try:
@@ -259,10 +291,10 @@ class LibraryRegistry:
     ) -> Library:
         guard = canonical_library_scope(guard)
         scanned = scan_library(guard)
-        self._folder_index.record(guard, scanned)
         with self.lock:
             registry = self._read()
         resolved = self._resolve(scanned, registry, guard, browse_guard)
+        self._folder_index.record(guard, scanned)
         library = self._combine(resolved, registry)
         return enrich_snapshot(
             library,
@@ -292,6 +324,7 @@ class LibraryRegistry:
             guard,
             browse_guard,
             set_assignment=self._set_assignment,
+            mygenomes_root=self.mygenomes_root,
         )
 
     def _inventory(
@@ -299,8 +332,9 @@ class LibraryRegistry:
     ) -> ResolvedScan:
         guard = canonical_library_scope(guard)
         scanned = scan_library(guard)
+        resolved = self._resolve(scanned, registry, guard, browse_guard)
         self._folder_index.record(guard, scanned)
-        return self._resolve(scanned, registry, guard, browse_guard)
+        return resolved
 
     def _combine(self, scanned: ResolvedScan, registry: Registry) -> Library:
         return combine_library(self.path, scanned, registry)
@@ -342,6 +376,17 @@ class LibraryRegistry:
             registry = self._read()
             scanned = self._inventory(registry, guard, browse_guard)
             self._checked(version, scanned, registry)
+            if self.mygenomes_root is not None:
+                try:
+                    person_id = create_person_in_mygenomes(self.mygenomes_root, changes)
+                except WGSExtractError as error:
+                    raise catalog_error(error) from error
+                self._write(registry)
+                scanned = self._inventory(registry, guard, browse_guard)
+                return LibraryPersonCreated(
+                    person_id=person_id,
+                    version=self._combine(scanned, registry)["version"],
+                )
             if len(registry.people) >= MAX_RECORDS:
                 raise _limit()
             person_id = uuid4().hex
@@ -371,6 +416,10 @@ class LibraryRegistry:
             library = self._checked(version, scanned, registry)
             if not any(person["id"] == person_id for person in library["people"]):
                 raise _not_found("person")
+            if self._catalog_edit(person_id, changes, registry, scanned, guard):
+                self._write(registry)
+                refresh_mygenomes_overlays(scanned, [person_id], guard)
+                return {"version": self._combine(scanned, registry)["version"]}
             if person_id not in registry.people and len(registry.people) >= MAX_RECORDS:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
@@ -385,6 +434,24 @@ class LibraryRegistry:
             if changes.get("removed"):
                 self._folder_index.evict(person_id)
             return {"version": self._combine(scanned, registry)["version"]}
+
+    def _catalog_edit(
+        self,
+        person_id: str,
+        changes: PersonEdit,
+        registry: Registry,
+        scanned: ResolvedScan,
+        guard: PathGuard,
+    ) -> bool:
+        """Apply a person edit to the shared My Genomes entry, if there is one."""
+        if self.mygenomes_root is None:
+            return False
+        try:
+            return apply_mygenomes_edit(
+                self.mygenomes_root, person_id, changes, registry, scanned, guard
+            )
+        except WGSExtractError as error:
+            raise catalog_error(error) from error
 
     def _destructive_blocker(self, scanned: ResolvedScan) -> RequestError | None:
         return destructive_removal_blocker(
@@ -496,7 +563,10 @@ class LibraryRegistry:
                     registry.assignments.pop(fid, None)
                     registry.visibility.pop(fid, None)
                     registry.origins.pop(fid, None)
-            registry.people.setdefault(person_id, {})["removed"] = True
+            if not self._catalog_edit(
+                person_id, {"removed": True}, registry, scanned, guard
+            ):
+                registry.people.setdefault(person_id, {})["removed"] = True
             self._write(registry)
             self._folder_index.evict(person_id)
             receipt: LibraryPersonRemoved = {
@@ -596,6 +666,7 @@ class LibraryRegistry:
                 MAX_RECORDS,
                 guard,
                 lambda: self._write(registry),
+                mygenomes_root=self.mygenomes_root,
             )
             return {"version": self._combine(scanned, registry)["version"]}
 
@@ -634,16 +705,19 @@ class LibraryRegistry:
                 return replay
             scanned = self._inventory(registry, guard, browse_guard)
             library = self._checked(data["version"], scanned, registry)
-            if registry.is_hidden(file_id):
+            if registry.is_hidden(file_id) or (
+                scanned.catalog is not None and file_id in scanned.catalog.hidden
+            ):
                 raise RequestError(
                     409, "file_unlisted", "Restore this file before adding it."
                 )
+            existing_person: LibraryPerson | None = None
             if person_id:
-                person = _find_person(library, person_id)
-                if not person:
+                existing_person = _find_person(library, person_id)
+                if not existing_person:
                     raise _not_found("person")
-                name = person["name"]
-            else:
+                name = existing_person["name"]
+            elif self.mygenomes_root is None:
                 person_id = uuid4().hex
             current_selection = genome_selection(
                 browse_guard, data["root"], data["path"]
@@ -656,17 +730,34 @@ class LibraryRegistry:
                 raise RequestError(
                     409, "file_changed", "The genome file changed; choose it again."
                 )
-            self._set_assignment(
-                registry,
-                scanned,
-                file_id,
-                {
-                    "person": person_id,
-                    "name": name,
-                    "fingerprint": selection.fingerprint,
-                    "location": str(selection.path),
-                },
-            )
+            if self.mygenomes_root is not None:
+                try:
+                    person_id, name = apply_mygenomes_registration(
+                        self.mygenomes_root,
+                        selection.path,
+                        file_id,
+                        person_id,
+                        name,
+                        existing_person,
+                        registry,
+                        scanned,
+                    )
+                except WGSExtractError as error:
+                    raise catalog_error(error) from error
+                refresh_mygenomes_overlays(scanned, [person_id], guard)
+            else:
+                assert person_id is not None
+                self._set_assignment(
+                    registry,
+                    scanned,
+                    file_id,
+                    {
+                        "person": person_id,
+                        "name": name,
+                        "fingerprint": selection.fingerprint,
+                        "location": str(selection.path),
+                    },
+                )
             # Derive the new version from the checked scan, not from a fresh scan
             # that could silently accept an unrelated filesystem change.
             stamp = file_stamp(selection.info)

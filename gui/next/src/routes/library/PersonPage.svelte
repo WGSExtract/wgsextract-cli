@@ -11,7 +11,7 @@
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
-  import { LibraryError } from "../../library-edit.ts";
+  import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { isHeicMediaType, PHOTO_ACCEPT, removePersonPhoto, uploadPersonPhoto } from "../../person-photo.ts";
   import { text } from "../../strings.ts";
@@ -25,9 +25,8 @@
     derivedFiles,
     fileIssue,
     isAlignment,
+    isGeneratedFile,
     isVariant,
-    referenceHref,
-    referenceIssue,
     toolFileHref,
   } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
@@ -46,9 +45,8 @@
     jobs: store,
     work,
     api,
-    unlist,
+    libraryEdit,
     review,
-    edit,
     refreshLibrary,
     installed,
     historyRevision,
@@ -61,9 +59,8 @@
     jobs: JobsStore;
     work?: Job;
     api?: JobsApi;
-    unlist?: (file: GenomeFile) => void;
+    libraryEdit?: { version?: string; open: (action: LibraryAction) => void; changed: (feedback: string) => void };
     review: (files: GenomeFile[]) => void;
-    edit?: () => void;
     refreshLibrary?: () => void;
     openViewer?: OpenViewer;
     installed: boolean;
@@ -72,6 +69,13 @@
     libraryManage?: LibraryManage;
   } = $props();
   const { remote } = desktopLocation();
+  const edit = $derived(libraryEdit ? () => libraryEdit.open({ kind: "person", person }) : undefined);
+  const unlist = $derived(
+    libraryEdit ? (file: GenomeFile) => libraryEdit.open({ kind: "file", file, listed: false }) : undefined
+  );
+  const moveFile = $derived(
+    libraryEdit ? (file: GenomeFile) => libraryEdit.open({ kind: "move", file, currentPersonId: person.id }) : undefined
+  );
   const jobs = $derived(store.jobs);
   const copies = $derived(copyIds(person.files));
   const outputs = $derived(
@@ -87,9 +91,42 @@
       .filter((file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file))
       .sort(
         (left, right) =>
+          Number(isGeneratedFile(left)) - Number(isGeneratedFile(right)) ||
           Number(right.tag === "RAW" && !fileIssue(right)) - Number(left.tag === "RAW" && !fileIssue(left))
       )
   );
+  let hideGenerated = $state(false);
+  let originBusy = $state(false);
+  let originError = $state("");
+  const generatedCount = $derived(files.filter(isGeneratedFile).length);
+  const visibleFiles = $derived(hideGenerated ? files.filter((file) => !isGeneratedFile(file)) : files);
+  $effect(() => {
+    void person.id;
+    originError = "";
+  });
+  async function handleToggleOrigin(file: GenomeFile) {
+    if (!libraryEdit?.version || originBusy) return;
+    originBusy = true;
+    originError = "";
+    try {
+      await setFileOrigin(
+        file.id,
+        isGeneratedFile(file) ? "lab" : "generated",
+        libraryEdit.version,
+        AbortSignal.timeout(10_000)
+      );
+      libraryEdit.changed(message("next.files.originUpdated"));
+    } catch (reason) {
+      if (reason instanceof LibraryError && reason.code === "library_changed") {
+        originError = text.libraryChanged;
+        libraryEdit.changed(text.libraryChanged);
+      } else {
+        originError = text.libraryEditFailed;
+      }
+    } finally {
+      originBusy = false;
+    }
+  }
   const savedSources = $derived(
     person.files.filter(
       (file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)
@@ -119,7 +156,6 @@
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);
   const fixes = $derived(files.filter(fileIssue));
-  const reference = $derived(fixes.find((file) => file.ref && referenceIssue(file))?.ref);
   const realign = $derived(work?.op === "realign" && active(work) ? work : undefined);
   const realignSource = $derived(realign && files.find((file) => file.active_job === realign.id));
   const verifiedOutputs = $derived(new Set(derivedFiles(person, person.files).map(({ id }) => id)));
@@ -316,7 +352,6 @@
       </button>
     {/if}
     <button class="ui-button" type="button" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
-    {#if reference}<a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>{/if}
   </aside>
 {/if}
 
@@ -344,16 +379,25 @@
     <section class="person-section">
       <div class="person-section-head">
         <h2>{text.filesHeading}</h2>
+        {#if generatedCount > 0}
+          <label class="hide-generated-toggle">
+            <input type="checkbox" bind:checked={hideGenerated} />
+            <span>{message("next.files.hideGenerated", { count: String(generatedCount) })}</span>
+          </label>
+        {/if}
         {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person)}>
             <Plus size={15} aria-hidden="true" />{text.addFor(person.name)}
           </a>{/if}
       </div>
-      {#if files.length}
+      {#if originError}<p class="library-edit-error" role="alert">{originError}</p>{/if}
+      {#if visibleFiles.length}
         <PersonSources
           {person}
-          {files}
+          files={visibleFiles}
           {review}
           {unlist}
+          toggleOrigin={libraryEdit?.version ? handleToggleOrigin : undefined}
+          {moveFile}
           {openViewer}
           {jobs}
           {work}
@@ -509,5 +553,14 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 14px;
+  }
+  .hide-generated-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: var(--fs-sm, 13px);
+    color: var(--c-text-2);
+    margin-inline-start: auto;
+    cursor: pointer;
   }
 </style>
