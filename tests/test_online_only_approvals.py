@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,9 @@ from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
 from wgsextract_cli import api
 from wgsextract_cli.api import VcfGraniteQcParams
-from wgsextract_cli.core import vcf_reference
+from wgsextract_cli.core import execution_context, vcf_reference
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.microarray.ref_bases import find_local_fasta_for_build
 from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
@@ -327,3 +329,61 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
         row for row in rows if row["path"] == str(t2t) and row["severity"] == "error"
     ]
     assert attempts == []
+
+
+def test_2351_chip_reference_lookup_skips_unapproved_online_only_fastas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """info chip's FASTA lookup in the default library skips a FASTA whose
+    bytes or .fai are online-only unless the job was approved to read them."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    online_body = _fasta(genomes, "a_hg38.fa", _HG38_CHR1)
+    online_index = _fasta(genomes, "b_hg38.fa", _HG38_CHR1)
+    local = _fasta(genomes, "z_hg38.fa", _HG38_CHR1)
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, online_body, Path(f"{online_index}.fai"))
+    attempts = _forbid_reads(monkeypatch, {online_body, Path(f"{online_index}.fai")})
+
+    assert find_local_fasta_for_build("hg38") == local
+    assert find_local_fasta_for_build("hg38", online_body) is None
+    assert attempts == []
+    approved = frozenset(
+        execution_context.online_only_key(path)
+        for path in (online_body, Path(f"{online_body}.fai"))
+    )
+    with execution_context.bound(approved_online_only=approved):
+        assert find_local_fasta_for_build("hg38") == online_body
+
+
+def test_2351_chip_reference_lookup_lists_a_bounded_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A genomes folder with more files than a reference probe lists (256)
+    is skipped after 257 entries, not enumerated in full."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    for number in range(300):
+        (genomes / f"note{number:03}.txt").write_bytes(b"")
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    listed: list[str] = []
+    real_scandir = os.scandir
+
+    def counting_scandir(path: Any = ".") -> Any:
+        listing = real_scandir(path)
+
+        class _Counted:
+            def __enter__(self) -> Iterator[os.DirEntry[str]]:
+                listing.__enter__()
+                return (listed.append(entry.name) or entry for entry in listing)
+
+            def __exit__(self, *exc: object) -> None:
+                listing.__exit__(*exc)
+
+        return _Counted()
+
+    monkeypatch.setattr(os, "scandir", counting_scandir)
+
+    assert find_local_fasta_for_build("hg38") is None
+    assert len(listed) == 257
