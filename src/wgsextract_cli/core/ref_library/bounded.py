@@ -119,13 +119,16 @@ def read_bounded_dict(
     return "ok", header_sequences(text)
 
 
-def read_bounded_metadata(
+def _local_allowed(path: Path) -> bool:
+    return read_scope.may_follow(path) and not is_cloud_offline_path(path)
+
+
+def _read_indexes(
     reference: Path,
     *,
     allowed: Callable[[Path], bool],
     max_bytes: int = MAX_INDEX_BYTES,
 ) -> tuple[dict[str, int], list[dict[str, str]], Path | None]:
-    """Read bounded ``.fai`` lengths and ``.dict`` rows for ``reference``."""
     dict_status, dictionary = read_bounded_dict(
         reference, allowed=allowed, max_bytes=max_bytes
     )
@@ -137,12 +140,29 @@ def read_bounded_metadata(
         uninspectable = Path(f"{reference}.fai")
     elif dict_status == "uninspectable":
         uninspectable = Path(reference_dict_path(reference))
+    return lengths, dictionary, uninspectable
+
+
+def _dict_lengths(dictionary: list[dict[str, str]]) -> dict[str, int]:
+    return {
+        row["SN"]: int(row["LN"])
+        for row in dictionary
+        if "SN" in row and row.get("LN", "").isdigit()
+    }
+
+
+def read_bounded_metadata(
+    reference: Path,
+    *,
+    allowed: Callable[[Path], bool],
+    max_bytes: int = MAX_INDEX_BYTES,
+) -> tuple[dict[str, int], list[dict[str, str]], Path | None]:
+    """Read bounded ``.fai`` lengths and ``.dict`` rows for ``reference``."""
+    lengths, dictionary, uninspectable = _read_indexes(
+        reference, allowed=allowed, max_bytes=max_bytes
+    )
     if not lengths and dictionary:
-        lengths = {
-            row["SN"]: int(row["LN"])
-            for row in dictionary
-            if "SN" in row and row.get("LN", "").isdigit()
-        }
+        lengths = _dict_lengths(dictionary)
     return lengths, dictionary, uninspectable
 
 
@@ -153,9 +173,7 @@ def local_metadata(
     index as absent rather than downloading it."""
     return read_bounded_metadata(
         reference,
-        allowed=lambda path: (
-            read_scope.may_follow(path) and not is_cloud_offline_path(path)
-        ),
+        allowed=_local_allowed,
         max_bytes=max_bytes,
     )
 
@@ -167,27 +185,31 @@ def _explicit_reference(fasta: Path) -> ProbedReference:
     return ProbedReference(fasta, lengths, dictionary)
 
 
-def _decodes(reference: ProbedReference, header: str) -> bool | None:
-    """``cram_encoded_with`` on ``reference``'s bounded .fai/.dict: the CRAM's
-    @SQ names and lengths equal the .fai's, in order, and its M5s, where it
-    records any, the .dict's. None when that needs the M5s ``samtools dict``
-    computes by reading the whole FASTA, which has no local .dict."""
+def _decodes(
+    fai_lengths: dict[str, int],
+    dictionary: list[dict[str, str]],
+    header: str,
+) -> bool | None:
+    """``cram_encoded_with`` on bounded .fai/.dict: the CRAM's @SQ names and
+    lengths equal the .fai's, in order, and its M5s, where it records any,
+    the .dict's. None when that needs the M5s ``samtools dict`` computes by
+    reading the whole FASTA, which has no local .dict."""
     reads = header_sequences(header)
     if not reads:
         return False
     names = [(read.get("SN"), read.get("LN")) for read in reads]
-    lengths = [(name, str(length)) for name, length in reference.lengths.items()]
+    lengths = [(name, str(length)) for name, length in fai_lengths.items()]
     if lengths and names != lengths:
         return False
     if lengths and not any(read.get("M5") for read in reads):
         return True
-    if not reference.dictionary:
+    if not dictionary:
         return None
-    if names != [(row.get("SN"), row.get("LN")) for row in reference.dictionary]:
+    if names != [(row.get("SN"), row.get("LN")) for row in dictionary]:
         return False
     return all(
         not read.get("M5") or read["M5"].lower() == row.get("M5", "").lower()
-        for read, row in zip(reads, reference.dictionary, strict=True)
+        for read, row in zip(reads, dictionary, strict=True)
     )
 
 
@@ -229,10 +251,15 @@ def resolve_bounded_realign_source(
     if target is not None:
         candidate = Path(expand_path(target))
         if read_scope.may_follow(candidate) and candidate.is_file():
-            encoder = _explicit_reference(candidate)
-            if encoder.unconfirmed is not None:
-                return encoder
-            decodes = _decodes(encoder, header)
+            fai_lengths, dictionary, uninspectable = _read_indexes(
+                candidate, allowed=_local_allowed
+            )
+            if uninspectable is not None:
+                return ProbedReference(None, {}, [], uninspectable)
+            encoder = ProbedReference(
+                candidate, fai_lengths or _dict_lengths(dictionary), dictionary
+            )
+            decodes = _decodes(fai_lengths, dictionary, header)
             if decodes is None:
                 return encoder._replace(
                     needs_checksums=Path(reference_dict_path(candidate))

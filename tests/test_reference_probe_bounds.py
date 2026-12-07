@@ -21,6 +21,7 @@ from wgsextract_cli.commands.realignment.preparation import _input_cram_referenc
 from wgsextract_cli.core import config, runtime
 from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.alignment.metadata import cram_encoded_with
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.ref_library import resolver
 from wgsextract_cli.core.ref_library.assets import (
@@ -600,14 +601,28 @@ def test_2291_realign_discloses_the_library_fasta_when_its_ref_does_not_encode_t
 
 
 @needs_tools("samtools")
+@pytest.mark.parametrize(
+    "with_fai",
+    [
+        pytest.param(True, id="with-fai"),
+        pytest.param(False, id="without-fai"),
+    ],
+)
 def test_2291_realign_warns_and_discloses_both_fastas_when_its_ref_has_no_dict(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_fai: bool
 ) -> None:
     cram, source = _realign_cram(tmp_path)
+    if not with_fai:
+        Path(f"{source}.fai").unlink()
     header = read_cram_header(cram)
     assert header
     assert "\tM5:" in header
     fasta = _default_library_fasta(tmp_path, monkeypatch, {"chr1": 100})
+
+    # The worker decodes with --ref via samtools dict, even without a .fai.
+    job = SimpleNamespace(input=str(cram), input_ref=None, ref=str(source))
+    assert _input_cram_reference(job) == ["-T", str(source)]  # type: ignore[arg-type]
+
     offline = {(path.stat().st_dev, path.stat().st_ino) for path in (fasta, source)}
     monkeypatch.setattr(
         core_paths,
@@ -629,6 +644,28 @@ def test_2291_realign_warns_and_discloses_both_fastas_when_its_ref_has_no_dict(
     )
     unconfirmed = [row for row in diagnostics if row["code"] == "reference_unconfirmed"]
     assert [row["severity"] for row in unconfirmed] == ["warning"]
+
+
+@needs_tools("samtools")
+def test_2291_realign_rejects_ref_with_malformed_dict_row_when_fai_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = _default_library_fasta(tmp_path, monkeypatch, {"chr1": 100})
+    target = tmp_path / "target.fa"
+    target.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")
+    Path(reference_dict_path(target)).write_text(
+        "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:100\n@SQ\tSN:chr2\n", encoding="utf-8"
+    )
+    header = "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:100\n"
+    bam = sam_to_bam(header.splitlines(), tmp_path / "no_m5.bam")
+
+    # Without a .fai, the worker compares against every .dict row (including
+    # malformed ones) and rejects --ref even without M5s; preflight must not
+    # take the .fai early True and falls back to the library FASTA.
+    assert not cram_encoded_with(target, bam)
+    readiness = realign_source_reference(None, target, header, PathGuard([tmp_path]))
+    assert readiness.fasta == fasta
+    assert readiness.needs_checksums is None
 
 
 @needs_tools("bcftools")
