@@ -472,7 +472,11 @@ def _check_one(
             required=analysis_reference,
         )
         rows.extend(reference_rows)
-        if any(row["code"] == "reference_unconfirmed" for row in reference_rows):
+        # A row naming a FASTA (its build needs the VCF's records) has one.
+        if any(
+            row["code"] == "reference_unconfirmed" and row.get("path") == str(path)
+            for row in reference_rows
+        ):
             match = (
                 match_catalog(sequence_signature(lengths), header)
                 if alignment
@@ -740,7 +744,7 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
-    reference, reference_lengths, dictionary, unconfirmed = (
+    reference, reference_lengths, dictionary, unconfirmed, needs_records = (
         cram_source_reference(specified, header, guard)
         if name == "extract/y-mt-extract" and kind == "cram"
         else local_reference(
@@ -790,6 +794,17 @@ def _reference_diagnostics(
                 )
             )
         return rows
+    if needs_records is not None:
+        # Still checked below: a FASTA that can't fit the VCF is an error.
+        rows.append(
+            diagnostic(
+                "reference_unconfirmed",
+                field,
+                f"{unconfirmed_message(needs_records)}, so the job may use "
+                f"another FASTA than {reference.name}, which is checked here.",
+                path=reference,
+            )
+        )
     ref_field = "input_ref" if name == "reads/realign" else "ref"
     if guard.allows(reference) and is_cloud_offline_path(reference):
         rows.append(

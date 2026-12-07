@@ -29,8 +29,10 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_fasta_candidates,
     reference_genomes_dir,
 )
+from wgsextract_cli.core.ref_library.bounded import ProbedReference
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
+    ReferenceSelection,
     resolve_metadata_reference,
 )
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
@@ -195,14 +197,11 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
             PathGuard([tmp_path]),
             operation="vcf/call",
         )
-        assert reference == (None, {}, [], dict_path)
+        assert reference == ProbedReference(None, {}, [], dict_path)
     # Nor for an explicit CRAM --ref: preflight_yfull checks only a null FASTA.
-    assert cram_source_reference(fasta, header, PathGuard([tmp_path])) == (
-        None,
-        {},
-        [],
-        dict_path,
-    )
+    assert cram_source_reference(
+        fasta, header, PathGuard([tmp_path])
+    ) == ProbedReference(None, {}, [], dict_path)
 
 
 @needs_tools("bcftools")
@@ -251,7 +250,7 @@ def test_2291_microarray_preflight_selects_a_chry_vcf_fasta_by_its_signature(
 
 
 @needs_tools("bcftools")
-def test_2291_a_vcf_whose_build_needs_its_records_leaves_a_guessed_fasta_unconfirmed(
+def test_2291_a_vcf_whose_build_needs_its_records_flags_the_guessed_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     library = tmp_path / "reference"
@@ -286,8 +285,14 @@ def test_2291_a_vcf_whose_build_needs_its_records_leaves_a_guessed_fasta_unconfi
         alignment=False,
     )
 
+    # Preflight checks its guess, flagged: the records swap it for hg19.
     assert worker == str(genomes / REF_GENOME_FILENAMES["hg19"])
-    assert preflight == (None, {}, [], vcf)
+    assert preflight == ProbedReference(
+        library / REF_GENOME_FILENAMES["hs38"],
+        {"chr1": 248956422},
+        [],
+        needs_records=vcf,
+    )
     assert "needs the VCF's records" in unconfirmed_message(vcf)
 
 
@@ -316,7 +321,7 @@ def test_2291_base_args_preflight_ignores_a_fasta_only_beside_the_input(
     to_cram = local_reference(None, bam, header, guard, operation="bam/to-cram")
 
     assert caller.fasta == beside
-    assert to_cram == (None, {}, [], None)
+    assert to_cram == ProbedReference(None, {}, [])
 
 
 def _admission_library(
@@ -417,4 +422,6 @@ def test_2291_an_os_error_without_a_filename_leaves_the_reference_unconfirmed(
     monkeypatch.setattr(resolver, "default_reference_fasta", unlistable)
 
     # Never "confirmed, no FASTA": the library root stands in for the file.
-    assert resolve_metadata_reference(None, md5_sig=None) == (None, library)
+    assert resolve_metadata_reference(None, md5_sig=None) == ReferenceSelection(
+        None, library
+    )

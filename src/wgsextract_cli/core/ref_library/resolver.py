@@ -210,10 +210,13 @@ def reresolve_reference_for_build(
 
 class ReferenceSelection(NamedTuple):
     """Preflight's view of ``ReferenceLibrary``'s FASTA: the same FASTA, or
-    ``unconfirmed``, the index, manifest or folder beyond the probe's bounds."""
+    ``unconfirmed``, the index, manifest or folder beyond the probe's bounds.
+    ``needs_records`` is an input VCF whose header names no build: execution
+    reads its records for one, which may swap or drop ``fasta``, a guess."""
 
     fasta: Path | None
     unconfirmed: Path | None = None
+    needs_records: Path | None = None
 
 
 def resolve_metadata_reference(
@@ -233,7 +236,7 @@ def resolve_metadata_reference(
         sample_workspace.recording_paused(),
     ):
         try:
-            fasta = ReferenceLibrary(
+            library = ReferenceLibrary(
                 root_path,
                 md5_sig,
                 skip_full_search=True,
@@ -241,14 +244,18 @@ def resolve_metadata_reference(
                 verify_download=False,
                 header=header,
                 probe=probe,
-            ).fasta
+            )
         except ReferenceProbeLimit as limit:
             return ReferenceSelection(None, limit.path)
         except OSError as error:  # an unlistable folder stops execution too
             # Without a filename, the library root stands in: still unconfirmed.
             filename = error.filename or library_roots(root_path).root or root_path
             return ReferenceSelection(None, Path(filename or "."))
-    return ReferenceSelection(Path(fasta) if fasta else None)
+    fasta, needs_records = library.fasta, library.needs_records
+    return ReferenceSelection(
+        Path(fasta) if fasta else None,
+        needs_records=Path(needs_records) if needs_records else None,
+    )
 
 
 class ReferenceLibrary:
@@ -312,6 +319,7 @@ class ReferenceLibrary:
         # A probe's input VCF whose header names no build: execution reads
         # its records for one, which may swap a guessed FASTA of a known build.
         self._vcf_needing_records: str | None = None
+        self.needs_records: str | None = None
 
         if not self.root:
             return
@@ -343,7 +351,7 @@ class ReferenceLibrary:
                 and not explicit_fasta
                 and _own_build(self.fasta, probe)
             ):
-                raise ReferenceProbeLimit(Path(self._vcf_needing_records))
+                self.needs_records = self._vcf_needing_records
             self._reresolve_fasta_for_build(explicit_fasta)
 
         if probe is not None:

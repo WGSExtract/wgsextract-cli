@@ -277,9 +277,9 @@ def yfull_diagnostics(
     source_ref: Path | None = None
     unconfirmed: Path | None = None
     if kind == "cram" and lengths:
-        source_ref, ref_lengths, _, unconfirmed = cram_source_reference(
-            specified, header, guard
-        )
+        source = cram_source_reference(specified, header, guard)
+        source_ref, ref_lengths = source.fasta, source.lengths
+        unconfirmed = source.unconfirmed
         # Execution's y_selection.check_reference() raises when a CRAM's
         # associated Y contig cannot be confirmed in the local FASTA's .fai/.dict.
         if (

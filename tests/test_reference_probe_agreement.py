@@ -317,7 +317,10 @@ def _shared_problems(
     problems = []
     if layout.ref_mode == "unconfigured" and worker:
         problems.append(f"the worker used the default library: {worker}")
-    if str(generic.fasta or "") != (worker or "") and not generic.unconfirmed:
+    # A buildless VCF's records may swap the FASTA preflight guessed and flagged.
+    if str(generic.fasta or "") != (worker or "") and not (
+        generic.unconfirmed or generic.needs_records
+    ):
         problems.append(f"preflight {generic.fasta}, worker {worker}")
     if (selected := layout.spec(generic.fasta)) and "oversized" in (
         selected.fai,
@@ -390,6 +393,8 @@ def _vcf_problems(
         needs_records = generic.unconfirmed == vcf and layout.buildless_vcf
         if generic.unconfirmed and not (layout.bounded or needs_records):
             problems.append(f"unconfirmed without a bound: {generic}")
+        if generic.needs_records and not layout.buildless_vcf:
+            problems.append(f"needs records with a build in the header: {generic}")
     return problems
 
 

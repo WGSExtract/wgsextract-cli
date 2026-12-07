@@ -107,11 +107,12 @@ def local_reference(
     ``input_path`` (or ``specified`` itself, as ``resolve_reference()`` falls
     back to), with its bounded local ``.fai`` lengths and ``.dict`` rows,
     whether or not they match the input. Unconfirmed when selecting it or
-    reading those indexes reaches a probe bound."""
+    reading those indexes reaches a probe bound; ``needs_records`` when it is
+    a guess that a buildless VCF's records may swap."""
     signature = alignment or operation in _VCF_SIGNATURE_OPERATIONS
     md5_sig = calculate_bam_md5("", header=header) if signature else None
     with _guarded(guard):
-        fasta, unconfirmed = resolve_metadata_reference(
+        fasta, unconfirmed, needs_records = resolve_metadata_reference(
             specified,
             md5_sig=md5_sig,
             header=header,
@@ -119,6 +120,9 @@ def local_reference(
         )
         if unconfirmed is not None:
             return ProbedReference(None, {}, [], unconfirmed)
+        if fasta is None and needs_records is not None:
+            # The records may name a build whose FASTA the library has.
+            return ProbedReference(None, {}, [], needs_records)
         if (
             fasta is None
             and specified is not None
@@ -131,7 +135,7 @@ def local_reference(
         lengths, dictionary, beyond = local_metadata(fasta)
     if beyond is not None:
         return ProbedReference(None, {}, [], beyond)
-    return ProbedReference(fasta, lengths, dictionary)
+    return ProbedReference(fasta, lengths, dictionary, needs_records=needs_records)
 
 
 def read_bounded_fai_lengths(

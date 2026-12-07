@@ -26,12 +26,15 @@ IndexStatus = Literal["missing", "ok", "uninspectable"]
 class ProbedReference(NamedTuple):
     """The worker's FASTA as preflight confirmed it, with its bounded local
     ``.fai`` lengths and ``.dict`` rows; else ``unconfirmed``, the index or
-    folder beyond the probe's bounds, if one stopped it."""
+    folder beyond the probe's bounds, if one stopped it. ``needs_records``
+    is an input VCF whose records may swap ``fasta``, a guess (see
+    ``ReferenceSelection``)."""
 
     fasta: Path | None
     lengths: dict[str, int]
     dictionary: list[dict[str, str]]
     unconfirmed: Path | None = None
+    needs_records: Path | None = None
 
 
 def _read_bounded_text(

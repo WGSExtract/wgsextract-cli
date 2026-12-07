@@ -288,8 +288,10 @@ def online_only_input_entries(
                         signatures.add(None)
                     for md5_sig in signatures:
                         for candidate_input in (None, input_path):
-                            worker_ref, unconfirmed = _disclosed_reference(
-                                specified, md5_sig, header, candidate_input
+                            worker_ref, unconfirmed, needs_records = (
+                                _disclosed_reference(
+                                    specified, md5_sig, header, candidate_input
+                                )
                             )
                             for candidate in (
                                 _online_only_fasta_candidates(worker_ref)
@@ -297,8 +299,9 @@ def online_only_input_entries(
                                 else ()
                             ):
                                 record(ref_field, candidate)
-                            if unconfirmed is not None:
-                                unconfirmed_inputs.setdefault(input_path, unconfirmed)
+                            # A VCF's records may swap the guessed FASTA.
+                            if (beyond := unconfirmed or needs_records) is not None:
+                                unconfirmed_inputs.setdefault(input_path, beyond)
                 reference_unconfirmed = next(
                     (
                         bound
