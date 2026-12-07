@@ -37,7 +37,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.operations import PathGuard, find
+from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
 from wgsextract_cli.server.reference_probe import read_bounded_fai_lengths
 
@@ -187,8 +187,9 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
 def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Confirming a buildless online-only VCF approves only the VCF: REF-base
-    sampling skips an online-only hg19 FASTA and uses the local hg38 one."""
+    """Confirming a buildless online-only VCF for vep run, which selects no
+    FASTA for it, approves only the VCF: REF-base sampling skips an
+    online-only hg19 FASTA and uses the local hg38 one."""
     reflib = tmp_path / "reflib"
     genomes = reflib / "genomes"
     genomes.mkdir(parents=True)
@@ -220,7 +221,7 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     disclosed, detection = run_approved_job(
         tmp_path,
         monkeypatch,
-        "microarray",
+        "vep/run",
         {"input": str(vcf), "outdir": str(tmp_path / "out")},
         lambda: vcf_reference.identify_vcf_reference(vcf, ref_lib_dir=str(reflib)),
     )
@@ -490,3 +491,41 @@ def test_2351_long_read_realign_refuses_an_undisclosed_online_only_library_fasta
     assert "hg38.fa is online-only" in result.error.message
     assert attempts == []
     assert pipelines == []
+
+
+def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An online-only BAM's header can't be read at admission, so the FASTA
+    bam to-cram's worker selects for it is unknown: the 409 names every
+    online-only FASTA it may use, and an approval covers them."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    local = _fasta(genomes, "hg19.fa", _HG19_CHR1)
+    (tmp_path / "sample").mkdir()
+    bam = _write_bam_with_m5(
+        tmp_path / "sample" / "sample.bam",
+        "chr1",
+        _HG38_CHR1,
+        hashlib.md5(b"A" * 50).hexdigest(),
+    )
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, bam, fasta)
+    attempts = _forbid_reads(monkeypatch, {bam, fasta})
+    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        submission = manager.prepare_submission(
+            find("bam/to-cram"), params, PathGuard([tmp_path])
+        )
+    finally:
+        manager.shutdown()
+
+    assert submission.online_only == (bam, fasta)
+    with pytest.raises(RequestError) as refused:
+        submission.require_admissible()
+    assert (refused.value.status, refused.value.code) == (409, "file_online_only")
+    assert "sample.bam, hg38.fa" in str(refused.value)
+    assert local not in submission.online_only
+    assert attempts == []

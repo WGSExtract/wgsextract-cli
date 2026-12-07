@@ -318,6 +318,8 @@ def online_only_input_entries(
     fields = param_fields(type(params))
     field_names = {field.name for field in fields}
     genomic_inputs: list[tuple[Path, str]] = []
+    # Online-only inputs, whose headers admission doesn't read.
+    online_only_genomic: list[tuple[Path, str]] = []
     scope = (
         read_scope.limited_to(guard.allows)
         if guard is not None
@@ -345,12 +347,12 @@ def online_only_input_entries(
                 if kind is not None:
                     for idx in index_paths(path, kind):
                         record(field.name, Path(idx))
-                    if (
-                        (guard is None or guard.allows(path))
-                        and path.is_file()
-                        and not is_cloud_offline_path(path)
-                    ):
-                        genomic_inputs.append((path, kind))
+                    if (guard is None or guard.allows(path)) and path.is_file():
+                        (
+                            online_only_genomic
+                            if is_cloud_offline_path(path)
+                            else genomic_inputs
+                        ).append((path, kind))
                 elif is_fasta_path(path):
                     sidecars = _online_only_fasta_candidates(path)[1:]
                     if field.name == "ref" and op_name in _ALIGNMENT_OPERATIONS:
@@ -364,7 +366,11 @@ def online_only_input_entries(
                         record(field.name, Path(f"{path}{ext}"))
 
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"
-        if ref_field in field_names and ref_field not in skipped and genomic_inputs:
+        if (
+            ref_field in field_names
+            and ref_field not in skipped
+            and (genomic_inputs or online_only_genomic)
+        ):
             specified = getattr(params, ref_field, None)
             if specified is None or (
                 isinstance(specified, Path)
@@ -373,13 +379,18 @@ def online_only_input_entries(
             ):
                 if specified is None and op_name in _DEFAULT_LIBRARY_OPERATIONS:
                     specified = Path(resolve_reference_library())
-                for input_path, kind in genomic_inputs:
+                for input_path, kind in (*genomic_inputs, *online_only_genomic):
                     alignment = kind in {"bam", "cram"}
                     if (
                         (kind == "bam" and op_name == "bam/to-bam")
                         or (op_name == "reads/realign" and kind != "cram")
                         or (not alignment and op_name in _NO_VCF_REFERENCE_OPERATIONS)
                     ):
+                        continue
+                    if (input_path, kind) in online_only_genomic:
+                        # Reading its header would download it, so the
+                        # worker's FASTA is unknown.
+                        unconfirmed_inputs.setdefault(input_path, input_path)
                         continue
                     header = _genomic_header(input_path, kind)
                     if not header:
