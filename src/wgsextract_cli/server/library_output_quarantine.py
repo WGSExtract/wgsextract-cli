@@ -6,6 +6,12 @@ checked there. Only the reviewed file is deleted. Anything else goes back to
 its original name without replacing what may have appeared there since. If a
 crash leaves files in the quarantine folder, the next deletion in that folder
 puts them back, or logs where they are when their name is taken again.
+
+The quarantine folder and each slot must be owned by the current user and
+closed to everyone else: 0700 on POSIX, a protected owner-only DACL on
+Windows. One that another user owns or can change is never used or restored
+from. Where no such folder can be made, as on a filesystem without
+permissions, the output is checked once more and deleted by name instead.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from wgsextract_cli.core.paths import retry_windows_file_in_use
@@ -27,7 +34,17 @@ from .library import _linked, file_stamp
 from .library_browse import _directory, _entry_info
 from .operations import RequestError
 
+if sys.platform == "win32":
+    from ._private_folder_windows import (
+        create_owner_only_folder,
+        windows_folder_access,
+    )
+
 QUARANTINE_FOLDER = ".wgse-delete-quarantine"
+
+
+class _QuarantineUnavailable(Exception):
+    """A quarantine folder this deletion made can't be made owner-only."""
 
 
 @dataclass(frozen=True)
@@ -78,24 +95,48 @@ def _refused(path: Path, reason: str) -> RequestError:
     )
 
 
+def _folder_access(
+    folder: int | Path, path: Path, *, created: bool
+) -> Literal["private", "foreign", "shared", "unrestricted"]:
+    if sys.platform == "win32":
+        return windows_folder_access(path)
+    else:
+        assert isinstance(folder, int)
+        info = os.fstat(folder)
+        if info.st_uid != os.geteuid():
+            return "foreign"
+        mode = stat.S_IMODE(info.st_mode)
+        if mode & 0o022 and not created:
+            return "shared"
+        if mode & 0o077:
+            os.fchmod(folder, 0o700)
+            if stat.S_IMODE(os.fstat(folder).st_mode) & 0o077:
+                return "unrestricted"
+        return "private"
+
+
 def _require_private(folder: int | Path, path: Path, *, created: bool) -> None:
     """Refuse a quarantine folder another user owns or can change, else tighten it.
 
-    A folder that already existed and that other users could write to may
-    hold their files, so it is neither used nor restored from; tightening it
-    would only hide that. ``created`` marks a folder this deletion just made.
+    POSIX folders become 0700; Windows ones must keep the owner-only DACL
+    they were created with. A folder that already existed and that other
+    users could write to may hold their files, so it is neither used nor
+    restored from; tightening it would only hide that. ``created`` marks a
+    folder this deletion just made: if that one can't be made owner-only, as
+    on a filesystem without permissions, ``_QuarantineUnavailable`` tells
+    the deletion to fall back to deleting in place.
     """
-    if sys.platform == "win32":
+    try:
+        access = _folder_access(folder, path, created=created)
+    except OSError as error:
+        raise _QuarantineUnavailable(f"{path} can't be made private: {error}") from None
+    if access == "private":
         return
-    assert isinstance(folder, int)
-    info = os.fstat(folder)
-    if info.st_uid != os.geteuid():
+    if not created and access == "foreign":
         raise _refused(path, "another user owns it")
-    mode = stat.S_IMODE(info.st_mode)
-    if mode & 0o022 and not created:
+    if not created and access == "shared":
         raise _refused(path, "other users can change it")
-    if mode & 0o077:
-        os.fchmod(folder, 0o700)
+    raise _QuarantineUnavailable(f"{path} can't be made private")
 
 
 def _created(make: Callable[[], None]) -> bool:
@@ -137,24 +178,27 @@ def _quarantine_slot(
             os.close(quarantine)
             with contextlib.suppress(OSError):
                 os.rmdir(QUARANTINE_FOLDER, dir_fd=parent)
-        return
-    assert isinstance(parent, Path)
-    with contextlib.suppress(FileExistsError):
-        (parent / QUARANTINE_FOLDER).mkdir()
-    # Unpinned: Windows refuses to rename into a folder held without write
-    # sharing. The held chain still refuses reparse points and replacement.
-    with _directory(root, (*folder, QUARANTINE_FOLDER), pin=False):
-        (parent / QUARANTINE_FOLDER / token).mkdir()
+    else:
+        created = _created(lambda: create_owner_only_folder(quarantine_path))
         try:
-            with _directory(
-                root, (*folder, QUARANTINE_FOLDER, token), pin=False
-            ) as slot_handle:
-                yield _Slot(slot_handle, slot_path)
+            # Unpinned: Windows refuses to rename into a folder held without
+            # write sharing. The held chain still refuses reparse points and
+            # replacement, so the security checks by path see held folders.
+            with _directory(root, (*folder, QUARANTINE_FOLDER), pin=False):
+                _require_private(quarantine_path, quarantine_path, created=created)
+                create_owner_only_folder(slot_path)
+                try:
+                    with _directory(
+                        root, (*folder, QUARANTINE_FOLDER, token), pin=False
+                    ) as slot_handle:
+                        _require_private(slot_handle, slot_path, created=True)
+                        yield _Slot(slot_handle, slot_path)
+                finally:
+                    with contextlib.suppress(OSError):
+                        slot_path.rmdir()
         finally:
             with contextlib.suppress(OSError):
-                (parent / QUARANTINE_FOLDER / token).rmdir()
-    with contextlib.suppress(OSError):
-        (parent / QUARANTINE_FOLDER).rmdir()
+                quarantine_path.rmdir()
 
 
 def _move_into_slot(parent: int | Path, slot: int | Path, name: str) -> None:
@@ -168,13 +212,13 @@ def _move_into_slot(parent: int | Path, slot: int | Path, name: str) -> None:
     retry_windows_file_in_use(lambda: os.rename(source, target))
 
 
-def _delete_from_slot(slot: int | Path, name: str) -> None:
+def _unlink_entry(folder: int | Path, name: str) -> None:
     if sys.platform != "win32":
-        assert isinstance(slot, int)
-        os.unlink(name, dir_fd=slot)
+        assert isinstance(folder, int)
+        os.unlink(name, dir_fd=folder)
         return
-    assert isinstance(slot, Path)
-    target = slot / name
+    assert isinstance(folder, Path)
+    target = folder / name
     retry_windows_file_in_use(target.unlink)
 
 
@@ -226,11 +270,46 @@ def delete_through_quarantine(
     restored and reported as ``library_changed``; a file whose original name
     has been taken meanwhile stays in quarantine and the error names it.
     """
-    with _quarantine_slot(parent, root, folder) as slot:
-        # Mapped here: on Windows the slot's held folders report any OSError
-        # crossing them as a denial.
+    try:
+        with _quarantine_slot(parent, root, folder) as slot:
+            # Mapped here: on Windows the slot's held folders report any
+            # OSError crossing them as a denial.
+            try:
+                _delete_through_slot(slot, parent, root, folder, name, identity)
+            except OSError as error:
+                raise deletion_error(error, name) from None
+    except _QuarantineUnavailable as unavailable:
+        logging.warning(f"Deleting {name} in place instead: {unavailable}.")
+        _delete_in_place(parent, root, folder, name, identity)
+
+
+def _delete_in_place(
+    parent: int | Path,
+    root: Path,
+    folder: tuple[str, ...],
+    name: str,
+    identity: tuple[int, ...],
+) -> None:
+    """Check ``name`` once more, then unlink it by name: the pre-#2252 deletion.
+
+    Used only where no owner-only quarantine is possible. A file swapped in
+    between this check and the unlink is still deleted unreviewed. On Windows
+    the folder is pinned meanwhile, which refuses renames into it but not a
+    file deleted and created again under the same name.
+    """
+    with contextlib.ExitStack() as pinned:
+        if sys.platform == "win32":
+            pinned.enter_context(_directory(root, folder, pin=True))
+        # Mapped here: the pinned folder reports any OSError as a denial.
         try:
-            _delete_through_slot(slot, parent, root, folder, name, identity)
+            info = _entry_info(parent, name)
+            if (
+                _linked(info)
+                or not stat.S_ISREG(info.st_mode)
+                or moved_file_identity(info) != identity
+            ):
+                raise _changed()
+            _unlink_entry(parent, name)
         except OSError as error:
             raise deletion_error(error, name) from None
 
@@ -252,7 +331,7 @@ def _delete_through_slot(
             and stat.S_ISREG(moved.st_mode)
             and moved_file_identity(moved) == identity
         ):
-            _delete_from_slot(slot.handle, name)
+            _unlink_entry(slot.handle, name)
             return
         failure = _changed()
     except BaseException as error:
@@ -268,7 +347,7 @@ def _restore_slot(slot: _Slot, parent: int | Path, original: Path) -> bool:
     """Put back what ``slot`` holds; False, restoring nothing, unless it is private."""
     try:
         _require_private(slot.handle, slot.path, created=False)
-    except (OSError, RequestError) as refused:
+    except (RequestError, _QuarantineUnavailable) as refused:
         logging.warning(f"Didn't restore anything from {slot.path}: {refused}")
         return False
     for name in os.listdir(slot.handle):
@@ -351,5 +430,5 @@ def restore_quarantined_outputs(
                         (quarantine_path / token).rmdir()
         with contextlib.suppress(OSError):
             quarantine_path.rmdir()
-    except (OSError, RequestError) as error:
+    except (OSError, RequestError, _QuarantineUnavailable) as error:
         logging.warning(f"Couldn't check {quarantine_path} for leftovers: {error}")

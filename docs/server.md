@@ -755,10 +755,15 @@ without making another edit.
   (500 `delete_restore_failed`) says where it is. If the server stops
   mid-deletion, the next deletion in that folder puts leftovers back, or
   logs a warning naming any it can't. You can also move them back yourself
-  from `.wgse-delete-quarantine/<id>/`. Nothing is put back from a
-  quarantine folder that another user owns or can change, and deletions in
-  that folder fail (500 `delete_failed`, naming it) until you check and
-  remove it.
+  from `.wgse-delete-quarantine/<id>/`. The quarantine folders are open
+  only to the user running the server (mode 0700, or on Windows an
+  owner-only access list that inherits nothing from the output folder).
+  Nothing is put back from a quarantine folder that another user owns or
+  can change, and deletions in that folder fail (500 `delete_failed`,
+  naming it) until you check and remove it. On a drive that can't restrict
+  folder access, such as a FAT or exFAT drive on Windows, each output is
+  checked once more and deleted by name instead, with a warning in the
+  server log; there, a file swapped in at that moment can still be deleted.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on
