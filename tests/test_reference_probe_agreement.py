@@ -18,6 +18,7 @@ import os
 import random
 import shutil
 import stat
+import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -54,8 +55,11 @@ from wgsextract_cli.server.reference_probe import (
     local_reference,
 )
 
-# Keeps this test under 10 s in CI; out/2291 records a 10,000-seed run.
-EXAMPLES = 120
+# A seed takes about 26 ms on a Linux workstation and 1.7x that on CI Linux.
+# CI's Windows and macOS runners take 2-5x CI Linux's time for samtools tests
+# (measured for #2291), so they run fewer seeds to stay under 10 s. A local
+# run of 10,000 seeds is recorded on #2291.
+EXAMPLES = {"win32": 40, "darwin": 50}.get(sys.platform, 120)
 _BOUNDS = ReferenceProbe()
 
 _GRCH38 = {"chr1": 248956422, "chrY": 57227415, "chrM": 16569}
