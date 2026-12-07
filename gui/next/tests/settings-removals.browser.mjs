@@ -89,7 +89,7 @@ test("#2195: Allow confirmed removals defaults off, explains scope, saves locall
     "reference data",
     "VEP caches",
     "test genome",
-    "explicit confirmation",
+    "asks for confirmation",
     "restarting WGS Extract",
   ]) {
     assert.ok(description.includes(phrase), `Expected scope description to include "${phrase}", got: ${description}`);

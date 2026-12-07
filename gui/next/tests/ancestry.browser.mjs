@@ -164,7 +164,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("cell", { name: "70%–90%" }).waitFor();
   await page.getByRole("cell", { name: "Not reported" }).first().waitFor();
   await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
-  await page.getByText("Synthetic preview result").waitFor();
+  await page.getByText("Synthetic sample result").waitFor();
   await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
   assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
   await page

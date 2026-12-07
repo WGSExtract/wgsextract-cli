@@ -87,7 +87,7 @@
         store.alternateAttempts.set(parent, {
           ...current,
           status: "pending",
-          error: "The server returned a different job. No new request was sent.",
+          error: "Found a different job instead. Nothing new was started.",
         });
     } catch (reason) {
       const missing = reason instanceof JobRequestError && reason.code === "unknown_job";
@@ -100,7 +100,7 @@
         ...current,
         status: missing ? "resend" : "pending",
         error: missing
-          ? "The server hasn’t recorded this job. You can resend it using the same job ID."
+          ? "This job wasn’t recorded. You can try starting it again."
           : "Couldn’t confirm the request. Find the submitted job before trying again.",
       });
     }
@@ -173,7 +173,7 @@
   {#if plan && attempt?.status !== "accepted"}
     <p role="status">
       {checked
-        ? "Preflight passed. The job still validates paths when it runs."
+        ? "Input checks passed. Paths are checked again when the job runs."
         : "Check the problems below before starting."}
     </p>
     {#if plan.diagnostics.length}

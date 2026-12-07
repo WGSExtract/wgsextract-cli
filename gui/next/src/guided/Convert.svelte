@@ -74,10 +74,10 @@
   const reference = $derived(referenceOverride?.input === input ? referenceOverride.path : "");
   let outdir = $state("");
   let version = $state("");
-  const cramVersions = [
-    { value: "", label: "Server default" },
+  const cramVersions = $derived([
+    { value: "", label: message("next.ui.guided.convert.server-default") },
     ...["2.1", "3.0", "3.1"].map((value) => ({ value, label: value })),
-  ];
+  ]);
   let percent = $state<number | undefined>(10);
   let threadsText = $state("");
   const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);

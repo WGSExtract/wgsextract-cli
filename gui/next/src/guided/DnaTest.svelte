@@ -283,7 +283,7 @@
             label={message("next.ui.guided.dnaTest.a-t-and-c-g-markers")}
             value={options.strand}
             options={[
-              { value: "", label: "Server default" },
+              { value: "", label: message("next.ui.guided.dnaTest.default") },
               { value: "keep", label: "Keep" },
               { value: "no-call", label: "Leave blank" },
             ] as const}

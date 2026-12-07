@@ -61,7 +61,7 @@
     {
       context: "When the connection to the computer is delayed",
       kind: "delayed",
-      title: "Lost the connection to the server",
+      title: "Lost the connection to WGS Extract",
       description: "Job status is unknown while reconnecting.",
     },
     {

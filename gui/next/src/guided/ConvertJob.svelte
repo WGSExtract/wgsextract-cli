@@ -36,9 +36,7 @@
         if (value === "succeeded") onSuccess(jobId);
       },
       (missing) => {
-        error = missing
-          ? "This job isn’t available in this preview or on this server."
-          : "Couldn’t read this job’s status.";
+        error = missing ? "This job isn’t available here." : "Couldn’t read this job’s status.";
       }
     );
     return () => {
