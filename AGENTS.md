@@ -8,6 +8,9 @@ lint, type and test-smell checks. Qualify changed scientific pipelines with
 small inputs first, then realistic full data. See [developer setup](docs/developer_setup.md)
 and [desktop guidance](gui/AGENTS.md).
 
+User-facing wording follows [terminology rules](docs/terminology.md) and the
+[AI-isms ban list](docs/ai-isms.md); add new bans there when you see them.
+
 Keep CLI defaults offline and preserve compatibility for shipped data.
 Disclose the data and destination before separately opting in to sending
 sample-derived data. Keep desktop startup offline until first-launch consent.

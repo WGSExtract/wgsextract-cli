@@ -100,6 +100,8 @@ are generated from their sources.
 | [CI failures](ci_failures.md) | Observe failures and apply audited retries |
 | [Compiler caches](compiler_caches.md) | Understand build-cache boundaries |
 | [Site generation](site_generation.md) | Edit and build website sources |
+| [Terminology rules](terminology.md) | Choose user-facing terms and reference-genome names |
+| [AI-isms ban list](ai-isms.md) | Avoid AI phrasing in app, CLI and docs text; add new entries |
 | [Releasing](releasing.md) | Release the CLI and desktop app together |
 | [Bootstrap compression results](bootstrap_compression_results.md) | Read historical compression measurements |
 
