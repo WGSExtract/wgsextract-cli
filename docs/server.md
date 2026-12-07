@@ -744,6 +744,18 @@ without making another edit.
 - To remove a person, send `{version, confirmed: true}` to their removal
   route. Their files become unassigned, and the same folder group doesn't
   recreate the person automatically. No genome files or results are deleted.
+- To also delete a person's generated outputs, the server must allow
+  destructive requests. Preview them with `removable-outputs`, then send
+  `{version, confirmed: true, delete_outputs: true, delete_file_ids}` to the
+  removal route. Lab files are never deleted. Each output is first moved
+  into a `.wgse-delete-quarantine` folder beside it and checked there. Only
+  the file you reviewed is deleted; a file swapped in meanwhile is put back
+  under its name (409 `library_changed`). If that name has been taken again,
+  the file stays in the quarantine folder and the error
+  (500 `delete_restore_failed`) says where it is. If the server stops
+  mid-deletion, the next deletion in that folder puts leftovers back, or
+  logs a warning naming any it can't. You can also move them back yourself
+  from `.wgse-delete-quarantine/<id>/`.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on

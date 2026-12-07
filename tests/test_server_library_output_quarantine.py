@@ -1,0 +1,216 @@
+"""Regressions for #2252: confirmed output deletion quarantines before it deletes."""
+
+from __future__ import annotations
+
+import errno
+import logging
+import os
+import stat
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from wgsextract_cli.server.library import _id, file_stamp
+from wgsextract_cli.server.library_output_quarantine import QUARANTINE_FOLDER
+from wgsextract_cli.server.library_outputs import (
+    delete_verified_outputs,
+    unlink_verified_file,
+    verify_regular_file_in_root,
+)
+from wgsextract_cli.server.operations import PathGuard, RequestError
+from wgsextract_cli.server.transport import LibraryFile
+
+
+def _make_file(path: Path, data: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _swap(path: Path, data: bytes) -> None:
+    """Replace ``path`` with a different file (a new inode) in one rename."""
+    staged = path.with_name(path.name + ".swap")
+    staged.write_bytes(data)
+    os.replace(staged, path)
+
+
+def _before_first_rename(
+    monkeypatch: pytest.MonkeyPatch,
+    before: Callable[[], None],
+    after: Callable[[], None] = lambda: None,
+) -> None:
+    """Run ``before`` and ``after`` around the move of the file into quarantine."""
+    real_rename = os.rename
+    calls = 0
+
+    def rename(*args: Any, **kwargs: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            before()
+        real_rename(*args, **kwargs)
+        if calls == 1:
+            after()
+
+    monkeypatch.setattr(os, "rename", rename)
+
+
+def _delete(path: Path, guard: PathGuard) -> None:
+    verified = verify_regular_file_in_root(path, guard)
+    unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+
+def test_2252_normal_deletion_removes_file_and_leaves_no_quarantine(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+
+    _delete(output, guard)
+
+    assert not output.exists()
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def test_2252_file_swapped_before_unlink_is_restored_not_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    _before_first_rename(monkeypatch, lambda: _swap(output, b"generated"))
+
+    with pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (409, "library_changed")
+    assert output.read_bytes() == b"generated"
+    assert output.stat().st_ino != verified.info.st_ino
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def test_2252_restore_never_overwrites_a_new_file_at_the_original_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    _before_first_rename(
+        monkeypatch,
+        lambda: _swap(output, b"swapped-in"),
+        lambda: output.write_bytes(b"newcomer"),
+    )
+
+    with pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (500, "delete_restore_failed")
+    assert output.read_bytes() == b"newcomer"
+    [kept] = (output.parent / QUARANTINE_FOLDER).glob("*/calls.vcf.gz")
+    assert kept.read_bytes() == b"swapped-in"
+    assert str(kept) in str(error.value)
+
+
+def test_2252_failed_delete_after_match_restores_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    real_unlink = os.unlink
+    calls = 0
+
+    def unlink(*args: Any, **kwargs: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise PermissionError(errno.EACCES, "denied")
+        real_unlink(*args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    with pytest.raises(RequestError) as error:
+        _delete(output, guard)
+
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert output.read_bytes() == b"generated"
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def test_2252_swapped_output_keeps_its_unreviewed_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    index = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz.tbi", b"index")
+    guard = PathGuard([root], allow_destructive=True)
+    file_id = _id(output)
+    file = LibraryFile(
+        id=file_id,
+        name=output.name,
+        kind="VCF",
+        size_bytes=output.stat().st_size,
+        status="ready",
+        origin="generated",
+    )
+    stamps = {file_id: file_stamp(output.lstat())}
+    _before_first_rename(monkeypatch, lambda: _swap(output, b"replacement"))
+
+    with pytest.raises(RequestError) as error:
+        delete_verified_outputs(
+            [file_id], {file_id: file}, {file_id: output}, stamps, guard
+        )
+
+    assert error.value.code == "library_changed"
+    assert output.read_bytes() == b"replacement"
+    assert index.read_bytes() == b"index"
+
+
+def test_2252_next_deletion_restores_files_left_by_an_interrupted_one(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / QUARANTINE_FOLDER
+    left = _make_file(quarantine / "a" / "left.bam", b"left-behind")
+    taken = _make_file(quarantine / "b" / "taken.bam", b"left-behind-too")
+    newer = _make_file(folder / "taken.bam", b"newer")
+    guard = PathGuard([root], allow_destructive=True)
+
+    with caplog.at_level(logging.WARNING):
+        _delete(output, guard)
+
+    assert not output.exists()
+    assert (folder / "left.bam").read_bytes() == b"left-behind"
+    assert not left.exists()
+    assert newer.read_bytes() == b"newer"
+    assert taken.read_bytes() == b"left-behind-too"
+    assert str(taken) in caplog.text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_2252_quarantine_folder_is_private_while_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    quarantine = output.parent / QUARANTINE_FOLDER
+    quarantine.mkdir()
+    quarantine.chmod(0o777)
+    guard = PathGuard([root], allow_destructive=True)
+    modes: list[int] = []
+    _before_first_rename(
+        monkeypatch, lambda: modes.append(stat.S_IMODE(quarantine.stat().st_mode))
+    )
+
+    _delete(output, guard)
+
+    assert modes == [0o700]
+    assert not output.exists()
