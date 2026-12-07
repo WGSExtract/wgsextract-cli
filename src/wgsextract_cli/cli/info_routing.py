@@ -28,6 +28,11 @@ _ROUTES = {
         command_handler("wgsextract_cli.commands.info.chip", "run"),
         ("detailed",),
     ),
+    "dfasta": (
+        "raw info",
+        command_handler("wgsextract_cli.commands.raw_info", "cmd_info"),
+        ("detailed",),
+    ),
 }
 # info's own options for a BAM/CRAM, by destination.
 _ALIGNMENT_OPTIONS = {
@@ -40,6 +45,7 @@ _NAMES = {
     "fastq": "a FASTQ",
     "vcf": "a VCF",
     "microarray": "a microarray raw-data file",
+    "dfasta": "a diploid consensus FASTA (.dfna)",
 }
 
 
@@ -60,13 +66,6 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
     shown = Path(source).name
     if kind == "alignment":
         return
-    if kind == "dfasta":
-        _usage_error(
-            parser,
-            f"{shown} is a diploid consensus FASTA (.dfna): info currently "
-            "describes BAM/CRAM, FASTQ, VCF and microarray raw-data files. "
-            "Use 'raw from-fasta' to convert it to a gVCF.",
-        )
     if kind == "fasta":
         _usage_error(
             parser,

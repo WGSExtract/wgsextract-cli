@@ -3,10 +3,14 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
-from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
+from wgsextract_cli.api._specs.raw import (
+    RawFromFastaParams,
+    RawInfoParams,
+    RawToFastaParams,
+)
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import tested
-from wgsextract_cli.commands._command_needs import MINUTES, _n
+from wgsextract_cli.commands._command_needs import MINUTES, SECONDS, _n
 from wgsextract_cli.core.command_messages.raw import CLI_HELP
 
 CERTIFICATION = {
@@ -20,6 +24,11 @@ CERTIFICATION = {
         "test_raw_diploid_fasta.py",
         "Diploid .dfna-to-gVCF reconstruction, M5/LN verification, haploid contig support, and full round-trip fidelity checked on synthetic and multi-contig fake genomes.",
     ),
+    "raw info": tested(
+        "2026-12-07",
+        "test_raw_dfasta_info.py",
+        "Fast header/index summary and detailed per-contig composition, sex inference, integrity checks, and M5 verification checked on synthetic .dfna and .dfna.gz files.",
+    ),
 }
 
 NEEDS = {
@@ -32,12 +41,14 @@ NEEDS = {
         scale=" from a gVCF (hours from a BAM/CRAM)",
     ),
     "raw from-fasta": _n(MINUTES, "bgzip", "samtools", "tabix"),
+    "raw info": _n(SECONDS, scale=" (minutes with --detailed on whole genomes)"),
 }
 
 cmd_to_fasta = command_handler("wgsextract_cli.commands.raw_consensus", "cmd_to_fasta")
 cmd_from_fasta = command_handler(
     "wgsextract_cli.commands.raw_consensus", "cmd_from_fasta"
 )
+cmd_info = command_handler("wgsextract_cli.commands.raw_info", "cmd_info")
 
 
 def register(
@@ -66,3 +77,11 @@ def register(
     )
     add_arguments(from_fasta, RawFromFastaParams)
     from_fasta.set_defaults(func=cmd_from_fasta)
+
+    info_parser = subs.add_parser(
+        "info",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_raw-info"],
+    )
+    add_arguments(info_parser, RawInfoParams)
+    info_parser.set_defaults(func=cmd_info)

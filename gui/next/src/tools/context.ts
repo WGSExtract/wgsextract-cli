@@ -117,7 +117,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF"];
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (op === "raw/from-fasta") return dfasta;
+  if (["raw/from-fasta", "raw/info"].includes(op)) return dfasta;
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
