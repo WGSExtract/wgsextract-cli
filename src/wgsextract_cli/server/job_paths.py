@@ -99,6 +99,10 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
 
 
 _OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
+# Operations whose worker selects no reference FASTA for a VCF input.
+_NO_VCF_REFERENCE_OPERATIONS = frozenset(
+    {"lineage/mt", "lineage/y-private", "vcf/annotate", "vcf/impute", "vep/run"}
+)
 
 
 def _online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
@@ -136,13 +140,17 @@ def _disclosed_reference(
     )
 
 
-def _reaches_online_only_reference(specified: Path | None, input_path: Path) -> bool:
-    """Whether any FASTA the worker may select for ``input_path``, or its
-    index, is online-only: every FASTA in the library's folders and beside
-    the input, and the one the input's manifest names."""
+def _online_only_reference_files(
+    specified: Path | None, input_path: Path
+) -> tuple[tuple[Path, ...], Path | None]:
+    """The online-only files of every FASTA the worker may select for
+    ``input_path`` (in the library's folders, beside the input, and the one
+    the input's manifest names) and of their indexes. Else, with no files,
+    the folder that can't be listed or the manifest beyond the probe's
+    bounds: the worker's FASTA may then be any file."""
     root = library_roots(specified).root
     if root is None:
-        return False
+        return (), None
     try:
         fastas = [
             *(
@@ -152,13 +160,26 @@ def _reaches_online_only_reference(specified: Path | None, input_path: Path) -> 
             ),
             resolve_input_reference_fasta(input_path, probe=_DISCLOSURE_PROBE),
         ]
-    except (OSError, ReferenceProbeLimit):
-        return True  # an unlistable folder or unread manifest may name one
-    return any(
-        is_cloud_offline_path(path)
+    except ReferenceProbeLimit as limit:
+        return (), limit.path
+    except OSError as error:
+        return (), Path(error.filename or root)
+    files = (
+        path
         for fasta in fastas
         if fasta
         for path in _online_only_fasta_candidates(Path(fasta))
+    )
+    return tuple(path for path in files if is_cloud_offline_path(path)), None
+
+
+def reference_unconfirmed_message(path: Path) -> str:
+    """Why admission can't name the online-only reference files a job may
+    use: ``path``, a folder it can't list or a manifest it can't read."""
+    return (
+        f"{unconfirmed_message(path)}, so the reference FASTA this job uses, "
+        "and whether it is online-only, can't be confirmed. Choose the "
+        "reference FASTA, or allow online-only files."
     )
 
 
@@ -172,10 +193,10 @@ def _genomic_header(path: Path, kind: str) -> str:
 
 
 class OnlineOnlyInputs(NamedTuple):
-    """A submission's Windows online-only inputs, sidecars and the worker's
-    reference files, as ``(field, path)`` pairs. ``reference_unconfirmed`` is
-    the probe bound that left the worker's FASTA unknown while a FASTA it may
-    select, or an index of one, is online-only."""
+    """A submission's Windows online-only inputs, sidecars and the reference
+    files its worker may use, as ``(field, path)`` pairs.
+    ``reference_unconfirmed`` is the folder or manifest that left the worker's
+    FASTA unknown and its online-only files unnamed."""
 
     entries: tuple[tuple[str, Path], ...]
     reference_unconfirmed: Path | None = None
@@ -271,10 +292,7 @@ def online_only_input_entries(
                     if (
                         (kind == "bam" and op_name == "bam/to-bam")
                         or (op_name == "reads/realign" and kind != "cram")
-                        or (
-                            not alignment
-                            and op_name in {"vcf/annotate", "vep/run", "vcf/impute"}
-                        )
+                        or (not alignment and op_name in _NO_VCF_REFERENCE_OPERATIONS)
                     ):
                         continue
                     header = _genomic_header(input_path, kind)
@@ -302,14 +320,14 @@ def online_only_input_entries(
                             # A VCF's records may swap the guessed FASTA.
                             if (beyond := unconfirmed or needs_records) is not None:
                                 unconfirmed_inputs.setdefault(input_path, beyond)
-                reference_unconfirmed = next(
-                    (
-                        bound
-                        for input_path, bound in unconfirmed_inputs.items()
-                        if _reaches_online_only_reference(specified, input_path)
-                    ),
-                    None,
-                )
+                # The worker's FASTA is unknown: name every one it may use.
+                for input_path in unconfirmed_inputs:
+                    files, unlisted = _online_only_reference_files(
+                        specified, input_path
+                    )
+                    for candidate in files:
+                        record(ref_field, candidate)
+                    reference_unconfirmed = reference_unconfirmed or unlisted
     return OnlineOnlyInputs(tuple(found), reference_unconfirmed)
 
 
@@ -352,11 +370,7 @@ class Submission:
             raise RequestError(
                 409,
                 "reference_unconfirmed",
-                f"{unconfirmed_message(self.reference_unconfirmed)}, so the "
-                "reference FASTA this job uses can't be confirmed, and some "
-                "reference files it may use are online-only. Make them "
-                "available on this device, choose the reference FASTA, or "
-                "allow online-only files.",
+                reference_unconfirmed_message(self.reference_unconfirmed),
             )
 
 

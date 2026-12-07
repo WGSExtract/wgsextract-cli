@@ -38,8 +38,9 @@ from wgsextract_cli.core.ref_library.resolver import (
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
-from wgsextract_cli.server.job_paths import prepare_submission
+from wgsextract_cli.server.job_paths import Submission, prepare_submission
 from wgsextract_cli.server.operations import PathGuard, RequestError, operations
+from wgsextract_cli.server.preflight import inspect_submission
 from wgsextract_cli.server.reference_probe import (
     cram_source_reference,
     local_reference,
@@ -363,18 +364,23 @@ def _admission_library(
     return Path(sam_to_bam(header, tmp_path / "sample.bam")), genomes
 
 
-def _admit(tmp_path: Path, bam: Path, *, allow_online_only: bool = False) -> None:
-    op = operations()["bam/to-cram"]
-    prepare_submission(
-        op,
-        {"input": str(bam), "outdir": str(tmp_path / "out")},
+def _submission(
+    tmp_path: Path, sample: Path, operation: str = "bam/to-cram"
+) -> Submission:
+    return prepare_submission(
+        operations()[operation],
+        {"input": str(sample), "outdir": str(tmp_path / "out")},
         PathGuard([tmp_path]),
         allowed=[str(tmp_path)],
         network=None,
         allow_large_download=False,
         rerun=False,
         default_outdir=None,
-    ).require_admissible(allow_online_only=allow_online_only)
+    )
+
+
+def _admit(tmp_path: Path, bam: Path, *, allow_online_only: bool = False) -> None:
+    _submission(tmp_path, bam).require_admissible(allow_online_only=allow_online_only)
 
 
 @needs_tools("samtools")
@@ -391,22 +397,76 @@ def test_2291_admission_names_an_online_only_fasta_in_a_crowded_genomes_folder(
 
 
 @needs_tools("samtools")
-def test_2291_admission_refuses_an_unconfirmed_reference_that_may_be_online_only(
+def test_2291_an_unconfirmed_reference_names_every_online_only_fasta_it_may_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bam, genomes = _admission_library(
         tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "online"}
     )
 
+    # The estimate warns before submission, and the GUI's consent dialog
+    # handles the 409 that names the file.
+    submission = _submission(tmp_path, bam)
+    diagnostics, _, _ = inspect_submission(
+        "bam/to-cram", submission, PathGuard([tmp_path])
+    )
+    assert {(row["code"], row["field"], row.get("path")) for row in diagnostics} >= {
+        ("input_online_only", "ref", str(genomes / "b.fa"))
+    }
     with pytest.raises(RequestError) as refused:
-        _admit(tmp_path, bam)
-
-    assert (refused.value.status, refused.value.code) == (409, "reference_unconfirmed")
-    assert "a.fa.fai" in str(refused.value)
-    _admit(tmp_path, bam, allow_online_only=True)
+        submission.require_admissible()
+    assert (refused.value.status, refused.value.code) == (409, "file_online_only")
+    assert "b.fa" in str(refused.value)
+    submission.require_admissible(allow_online_only=True)
     # Nothing it may select is online-only: nothing to disclose.
     (genomes / "b.fa").unlink()
     _admit(tmp_path, bam)
+
+
+@needs_tools("samtools")
+def test_2291_admission_refuses_when_an_input_manifest_hides_the_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bam, _ = _admission_library(
+        tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "local"}
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    os.truncate(manifest, ReferenceProbe().max_index_bytes + 1)
+
+    # It may name any file, so its online-only files can't be named either.
+    submission = _submission(tmp_path, bam)
+    diagnostics, _, _ = inspect_submission(
+        "bam/to-cram", submission, PathGuard([tmp_path])
+    )
+    assert ("reference_unconfirmed", "warning", str(manifest)) in {
+        (row["code"], row["severity"], row.get("path")) for row in diagnostics
+    }
+    with pytest.raises(RequestError) as refused:
+        submission.require_admissible()
+    assert (refused.value.status, refused.value.code) == (409, "reference_unconfirmed")
+    assert "manifest.json" in str(refused.value)
+    submission.require_admissible(allow_online_only=True)
+
+
+@needs_tools("bcftools")
+def test_2291_y_private_discloses_no_fasta_for_a_vcf_it_reads_without_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, genomes = _admission_library(tmp_path, monkeypatch, {"hs38.fa": "online"})
+    vcf = tmp_path / "y.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=57227415>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrY\t2781480\t.\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+
+    # lineage/y selects the library's FASTA for it; y-private never does.
+    assert ("ref", genomes / "hs38.fa") in _submission(
+        tmp_path, vcf, "lineage/y"
+    ).online_only_fields
+    _submission(tmp_path, vcf, "lineage/y-private").require_admissible()
 
 
 def test_2291_an_os_error_without_a_filename_leaves_the_reference_unconfirmed(

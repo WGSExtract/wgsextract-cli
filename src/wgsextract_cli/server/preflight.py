@@ -28,7 +28,7 @@ from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
 from .download_jobs import is_download
-from .job_paths import Submission
+from .job_paths import Submission, reference_unconfirmed_message
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard, RequestError, find
@@ -260,6 +260,17 @@ def inspect_submission(
                 online_only_message(path),
                 severity="warning",
                 path=path,
+            )
+        )
+    if (unlisted := submission.reference_unconfirmed) is not None:
+        # Admission refuses this job until online-only files are allowed.
+        diagnostics.append(
+            diagnostic(
+                "reference_unconfirmed",
+                "input_ref" if name == "reads/realign" else "ref",
+                reference_unconfirmed_message(unlisted),
+                severity="warning",
+                path=unlisted,
             )
         )
     has_online_only_inputs = any(
