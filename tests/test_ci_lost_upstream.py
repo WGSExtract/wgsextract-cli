@@ -39,7 +39,7 @@ class InstallLabReplay(ReplayGitHub):
         return super().evidence(job)
 
 
-def test_770_missing_artifact_from_lost_upstream_reruns_the_whole_run_once() -> None:
+def test_770_missing_artifact_from_lost_upstream_reruns_the_whole_run_twice() -> None:
     api = InstallLabReplay()
     assert Observer(api).process(api.run) == 0
     assert api.rerun_scopes == ["rerun"]
@@ -52,7 +52,16 @@ def test_770_missing_artifact_from_lost_upstream_reruns_the_whole_run_once() -> 
     api.run["run_attempt"] = 2
     api.jobs[2] = recorded("lost_upstream_jobs_attempt_2")["jobs"]
     Observer(api).process(api.run)
-    assert api.rerun_scopes == ["rerun"]
+    # The producer never got a runner, so it has two retries (#2371).
+    assert api.rerun_scopes == ["rerun", "rerun"]
+
+    api.run["run_attempt"] = 3
+    api.jobs[3] = [
+        dict(job, id=job["id"] + 1, run_attempt=3) for job in copy.deepcopy(api.jobs[2])
+    ]
+    api.evidence_by_job[132035104537] = api.evidence_by_job[132035104536]
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun", "rerun"]
 
 
 def test_unrelated_test_failure_is_not_hidden_by_a_lost_artifact_producer() -> None:

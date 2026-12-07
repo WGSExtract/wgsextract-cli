@@ -13,7 +13,10 @@ Failed-job logs supply test IDs and first error lines. Unknown errors stay test
 failures and are not automatically retried.
 
 - A cancelled job with zero steps, or an explicit runner-loss annotation, gets
-  **one** retry.
+  **one** retry. When the job record also names no runner (`runner_id` 0,
+  empty `runner_name`), GitHub never assigned one, typically because a hosted
+  queue wait outlasted the job timeout; that job gets **two** retries (#2371).
+  A consumer promoted by a lost producer inherits the producer's budget.
 - Explicit package-mirror, DNS or connection failures get **two** retries.
   A named failing test is not reclassified as infrastructure merely because
   its traceback mentions a network error.
@@ -27,7 +30,8 @@ failures and are not automatically retried.
   retry) require a whole-run retry: GitHub rejects old job IDs and the
   failed-jobs endpoint does not guarantee retrying cancellations. This rare
   fallback can repeat successful siblings, and the ledger explicitly records
-  its scope. Lost jobs still receive only one automatic retry.
+  its scope. Lost jobs still receive only one automatic retry, or two when no
+  runner was ever assigned.
 - All outstanding failures must be eligible. A mixed test/infra failure needs a
   code fix, and a deliberately cancelled started job prevents restarting its
   queued zero-step siblings. No automatic request is made at attempt ten.
@@ -36,7 +40,7 @@ failures and are not automatically retried.
   zero-step lost build job in the same run, and the consumer has no failed tests
   or additional failed steps, it is classified as lost-runner infrastructure
   too. The whole run is retried, including producer and consumers, with the
-  producer's one-retry budget. Repeated consumer-only failures do not spend
+  producer's retry budget. Repeated consumer-only failures do not spend
   that root budget. Unrelated failures still block automatic retries. This
   classification also prevents false red-main bugs/quarantine.
 - Windows evidence judging omits a missing app evidence set only when the app

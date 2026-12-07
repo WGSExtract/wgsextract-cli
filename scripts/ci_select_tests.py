@@ -58,6 +58,7 @@ CI_TESTS = (
     "tests/test_ci_release_latest.py",
     "tests/test_ci_release_gate.py",
     "tests/test_ci_capacity.py",
+    "tests/test_ci_runner_unavailable.py",
     "tests/test_ci_cache_prune.py",
     "tests/test_ci_efficiency_report.py",
     "tests/test_ci_test_usefulness.py",
