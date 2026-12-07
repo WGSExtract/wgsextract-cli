@@ -11,12 +11,17 @@ from typing import Any
 
 import pytest
 
+from tests.fake_tool_launchers import python_tool
+from tests.htslib_helpers import needs_tools
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _forbid_reads,
     _patch_cloud_stats,
 )
 from tests.test_online_only_files_jobs import _write_bam_with_m5
+from tests.test_online_only_files_remaining import _write_download_manifest
+from wgsextract_cli import api
+from wgsextract_cli.api import VcfGraniteQcParams
 from wgsextract_cli.core import vcf_reference
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.paths import (
@@ -232,4 +237,47 @@ def test_2274_yfull_preflight_does_not_open_an_online_only_ref_fai(
     attempts = _forbid_reads(monkeypatch, {fai})
 
     assert read_bounded_fai_lengths(fasta, PathGuard([tmp_path])) == ("missing", {})
+    assert attempts == []
+
+
+@needs_tools("bcftools")
+def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """vcf granite-qc names the library's FASTA for provenance only, so it
+    doesn't read a managed online-only FASTA to verify its SHA-256."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    _write_download_manifest(fasta)
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    granite = python_tool(
+        tmp_path / "bin",
+        "granite",
+        "import sys, json, pathlib\n"
+        "out = sys.argv[sys.argv.index('-o') + 1]\n"
+        "pathlib.Path(out).write_text(json.dumps({'HG002': {'TiTv': 2.0}}))\n",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.vcf.qc_tools.get_tool_path",
+        lambda tool: str(granite) if tool == "granite" else tool,
+    )
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+
+    result = api.vcf.granite_qc(
+        VcfGraniteQcParams(vcf_input=vcf, outdir=tmp_path / "out")
+    )
+
+    reference = result.provenance.reference
+    assert reference is not None
+    assert (reference.path, reference.build) == (str(fasta), "hg38")
     assert attempts == []
