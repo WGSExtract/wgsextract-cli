@@ -20,6 +20,7 @@ from tests.htslib_helpers import needs_tools, sam_to_bam
 from wgsextract_cli.core import config
 from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+from wgsextract_cli.core.ref_library import resolver
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
@@ -401,3 +402,19 @@ def test_2291_admission_refuses_an_unconfirmed_reference_that_may_be_online_only
     # Nothing it may select is online-only: nothing to disclose.
     (genomes / "b.fa").unlink()
     _admit(tmp_path, bam)
+
+
+def test_2291_an_os_error_without_a_filename_leaves_the_reference_unconfirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+
+    def unlistable(*args: Any, **kwargs: Any) -> str:
+        raise OSError("no filename")
+
+    monkeypatch.setattr(resolver, "default_reference_fasta", unlistable)
+
+    # Never "confirmed, no FASTA": the library root stands in for the file.
+    assert resolve_metadata_reference(None, md5_sig=None) == (None, library)

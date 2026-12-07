@@ -245,8 +245,9 @@ def resolve_metadata_reference(
         except ReferenceProbeLimit as limit:
             return ReferenceSelection(None, limit.path)
         except OSError as error:  # an unlistable folder stops execution too
-            filename = error.filename
-            return ReferenceSelection(None, Path(filename) if filename else None)
+            # Without a filename, the library root stands in: still unconfirmed.
+            filename = error.filename or library_roots(root_path).root or root_path
+            return ReferenceSelection(None, Path(filename or "."))
     return ReferenceSelection(Path(fasta) if fasta else None)
 
 
