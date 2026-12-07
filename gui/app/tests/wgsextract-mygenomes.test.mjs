@@ -209,14 +209,18 @@ test("Proposed Entries continue Add Library Entry: checked proposals are added o
     assert.deepEqual(add.actions.map((action) => action.id), ["mygenomes-new-entry"]);
     assert.deepEqual(control("mygenomes_proposals").selectable,
         { field: "mygenomes_proposals_selected", value: "key", removedField: "mygenomes_proposals_removed" });
+    assert.deepEqual(
+        ["mygenomes_scan_path", "mygenomes_proposals_selected", "mygenomes_proposals_removed"].map((id) => control(id).persist),
+        [false, false, false],
+    );
     assert.deepEqual(section.actions.map((action) => action.id),
-        ["mygenomes-add-selected", "mygenomes-remove-proposed"]);
+        ["mygenomes-add-selected", "mygenomes-remove-proposed", "mygenomes-close-proposals"]);
 
     const context = (checked, removed = "") => ({
         fieldValues: { mygenomes_scan_path: "/lab", mygenomes_proposals_selected: checked.join("\n"), mygenomes_proposals_removed: removed },
         checkedOptions: {}, configValues: {}, rowValues: {},
     });
-    const [addSelected, remove] = section.actions;
+    const [addSelected, remove, close] = section.actions;
     const { arguments: args } = renderedCommand(addSelected.command, context(["ab12345", "ann smith"]));
     assert.deepEqual(args, ["mygenomes", "add", "/lab", "--only", "ab12345", "ann smith"]);
     // Remove from Proposed adds the checked keys to the removed list and unchecks them; files aren't touched.
@@ -226,6 +230,14 @@ test("Proposed Entries continue Add Library Entry: checked proposals are added o
         mygenomes_proposals_selected: "",
     });
     assert.equal(interpolate(remove.setFields.mygenomes_proposals_removed, context(["cd67890"], "ab12345")).trim(), "ab12345\ncd67890");
+    // Close clears the scan folder and proposal state so the Proposed Entries pane hides immediately.
+    assert.equal(close.command, undefined);
+    assert.deepEqual(close.setFields, {
+        mygenomes_scan_path: "",
+        mygenomes_proposals_selected: "",
+        mygenomes_proposals_removed: "",
+    });
+    assert.equal(disabledReason(close, context([])), undefined);
     for (const action of [addSelected, remove]) {
         assert.ok(disabledReason(action, context([])), action.id);
         assert.equal(disabledReason(action, context(["ab12345"])), undefined, action.id);
