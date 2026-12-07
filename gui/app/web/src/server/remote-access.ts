@@ -170,7 +170,11 @@ export class RemoteAccessStore {
     private pendingRevocations = new Map<string, Set<string>>();
     private activeResponses = new Map<string, Set<TrackedRemoteResponse>>();
     private expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    private writeChain = Promise.resolve();
+    /**
+     * One queue per store file for writes and load reads. A read can't overlap a write to the same file, so a
+     * load never applies an old read after that write has already cleared the pending revocations it removed.
+     */
+    private storeFileQueues = new Map<string, Promise<void>>();
     private failedByClient = new Map<string, number[]>();
     private failedGlobal: number[] = [];
     private inFlightByClient = new Map<string, Set<symbol>>();
@@ -185,6 +189,38 @@ export class RemoteAccessStore {
         this.expiryCheckIntervalMs = options.expiryCheckIntervalMs ?? DEFAULT_EXPIRY_CHECK_INTERVAL_MS;
     }
 
+    private enqueueStoreFileWork<T>(target: string, work: () => Promise<T>): Promise<T> {
+        const result = (this.storeFileQueues.get(target) ?? Promise.resolve()).then(work);
+        const settled = result.then(() => undefined, () => undefined);
+        this.storeFileQueues.set(target, settled);
+        void settled.then(() => {
+            if (this.storeFileQueues.get(target) === settled) this.storeFileQueues.delete(target);
+        });
+        return result;
+    }
+
+    private async readStoreFile(target: string): Promise<Map<string, StoredSession>> {
+        const loadedSessions = new Map<string, StoredSession>();
+        try {
+            const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
+            if (Array.isArray(parsed)) {
+                for (const item of parsed) {
+                    if (isStoredSession(item)) {
+                        loadedSessions.set(item.id, item);
+                    }
+                }
+            }
+        } catch (error) {
+            if (errnoCode(error) !== "ENOENT") {
+                loadedSessions.clear();
+            }
+        }
+        for (const id of this.pendingRevocations.get(target) ?? []) {
+            loadedSessions.delete(id);
+        }
+        return loadedSessions;
+    }
+
     private async ensureLoaded(): Promise<void> {
         const target = this.storePath?.();
         if (!target || this.loadedPath === target) return;
@@ -196,24 +232,7 @@ export class RemoteAccessStore {
         const load = (async () => {
             if (previousLoad) await previousLoad.catch(() => undefined);
             if (this.loadedPath === target) return;
-            const loadedSessions = new Map<string, StoredSession>();
-            try {
-                const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
-                if (Array.isArray(parsed)) {
-                    for (const item of parsed) {
-                        if (isStoredSession(item)) {
-                            loadedSessions.set(item.id, item);
-                        }
-                    }
-                }
-            } catch (error) {
-                if (errnoCode(error) !== "ENOENT") {
-                    loadedSessions.clear();
-                }
-            }
-            for (const id of this.pendingRevocations.get(target) ?? []) {
-                loadedSessions.delete(id);
-            }
+            const loadedSessions = await this.enqueueStoreFileWork(target, () => this.readStoreFile(target));
             if (this.loadingPath === target) {
                 this.sessions = loadedSessions;
                 this.loadedPath = target;
@@ -238,7 +257,7 @@ export class RemoteAccessStore {
                 id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint,
             })),
         );
-        const write = this.writeChain.then(async () => {
+        return this.enqueueStoreFileWork(target, async () => {
             await mkdir(path.dirname(target), { recursive: true });
             const temp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
             try {
@@ -255,8 +274,6 @@ export class RemoteAccessStore {
                 if (pending.size === 0) this.pendingRevocations.delete(target);
             }
         });
-        this.writeChain = write.catch(() => undefined);
-        return write;
     }
 
     /** Removes a session from memory and records it as pending until a store write succeeds. */
