@@ -4,8 +4,10 @@ import { readLibrary, type PersonAvatar } from "../src/library.ts";
 import {
   acquirePersonPhoto,
   cachedPersonPhoto,
+  downscalePhotoBlob,
   invalidatePersonPhoto,
   loadPersonPhoto,
+  photoEndpoint,
   retainPersonPhoto,
   syncPersonPhotoCache,
 } from "../src/person-photo.ts";
@@ -380,4 +382,130 @@ test("#2191: readLibrary snapshot automatically revokes cached photos of removed
   scope.abort();
   assert.deepEqual(env.revokedUrls, [graceUrl, adaUrl]);
   assert.equal(cachedPersonPhoto(adaId, sampleAvatar), undefined);
+});
+
+test("#2218: thumbnail endpoints, per-size cache slots, invalidation, and browser canvas downscale", async (t) => {
+  const personId = "thumb-person";
+  t.after(() => invalidatePersonPhoto(personId));
+
+  assert.equal(
+    photoEndpoint(personId, sampleAvatar, false, 64),
+    `/v1/library/people/${personId}/photo?size=64&v=${encodeURIComponent(`${sampleAvatar.mtime}-${sampleAvatar.etag}`)}`
+  );
+  assert.equal(
+    photoEndpoint(personId, sampleAvatar, true, 256),
+    `/api/next/people/${personId}/photo?size=256&v=${encodeURIComponent(`${sampleAvatar.mtime}-${sampleAvatar.etag}`)}`
+  );
+
+  const requestedUrls: string[] = [];
+  const createdBlobs: Blob[] = [];
+  const env = stubPhotoEnv(t, (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    requestedUrls.push(url);
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "image/jpeg" } })
+    );
+  });
+  let seq = 0;
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: (blob: Blob) => {
+      seq += 1;
+      createdBlobs.push(blob);
+      const url = `blob:thumb-photo-${seq}`;
+      env.createdUrls.push(url);
+      return url;
+    },
+  });
+
+  // Stub createImageBitmap + OffscreenCanvas to verify browser-side downscale once.
+  const prevBitmap = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap");
+  const prevOffscreen = Object.getOwnPropertyDescriptor(globalThis, "OffscreenCanvas");
+  let bitmapCalls = 0;
+  let closedBitmaps = 0;
+  let bitmapDimensions = { width: 1200, height: 800 };
+  const drawnSizes: [number, number][] = [];
+
+  Object.defineProperty(globalThis, "createImageBitmap", {
+    configurable: true,
+    writable: true,
+    value: (blob: Blob) => {
+      bitmapCalls += 1;
+      if (blob.type === "image/heic") return Promise.reject(new Error("Unsupported codec"));
+      return Promise.resolve({
+        width: bitmapDimensions.width,
+        height: bitmapDimensions.height,
+        close: () => {
+          closedBitmaps += 1;
+        },
+      });
+    },
+  });
+  Object.defineProperty(globalThis, "OffscreenCanvas", {
+    configurable: true,
+    writable: true,
+    value: class FakeOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext() {
+        return {
+          imageSmoothingEnabled: false,
+          imageSmoothingQuality: "low",
+          drawImage: (_img: unknown, _x: number, _y: number, w: number, h: number) => {
+            drawnSizes.push([w, h]);
+          },
+        };
+      }
+      convertToBlob(options?: { type?: string }) {
+        return Promise.resolve(new Blob([new Uint8Array([9, 8])], { type: options?.type ?? "image/jpeg" }));
+      }
+    },
+  });
+  t.after(() => {
+    if (prevBitmap) Object.defineProperty(globalThis, "createImageBitmap", prevBitmap);
+    else Reflect.deleteProperty(globalThis, "createImageBitmap");
+    if (prevOffscreen) Object.defineProperty(globalThis, "OffscreenCanvas", prevOffscreen);
+    else Reflect.deleteProperty(globalThis, "OffscreenCanvas");
+  });
+
+  const controller = new AbortController();
+  const smallUrl = await loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 64);
+  const largeUrl = await loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 256);
+  assert.equal(smallUrl, "blob:thumb-photo-1");
+  assert.equal(largeUrl, "blob:thumb-photo-2");
+  assert.deepEqual(drawnSizes, [
+    [64, 43],
+    [256, 171],
+  ]);
+  assert.equal(createdBlobs[0]?.size, 2);
+  assert.equal(createdBlobs[1]?.size, 2);
+  assert.equal(closedBitmaps, 2);
+  assert.ok(requestedUrls[0]?.includes("size=64"));
+  assert.ok(requestedUrls[1]?.includes("size=256"));
+
+  // Cache hits do not re-fetch or re-downscale.
+  assert.equal(await loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 64), smallUrl);
+  assert.equal(await loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 256), largeUrl);
+  assert.equal(requestedUrls.length, 2);
+  assert.equal(bitmapCalls, 2);
+
+  // Already-bounded image skips canvas re-encoding; undecodable HEIC keeps original blob.
+  bitmapDimensions = { width: 48, height: 32 };
+  const smallOriginal = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+  assert.equal(await downscalePhotoBlob(smallOriginal, 64), smallOriginal);
+  assert.equal(drawnSizes.length, 2);
+  const heicBlob = new Blob([new Uint8Array([1, 2, 3])], { type: "image/heic" });
+  assert.equal(await downscalePhotoBlob(heicBlob, 64), heicBlob);
+
+  // Changing avatar invalidates both 64 px and 256 px cached slots.
+  const updatedAvatar: PersonAvatar = { ...sampleAvatar, etag: "etag-2", mtime: sampleAvatar.mtime + 1000 };
+  syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
+  assert.deepEqual(env.revokedUrls, [smallUrl, largeUrl]);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
 });

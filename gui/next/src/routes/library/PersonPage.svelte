@@ -261,6 +261,7 @@
 <header class="person-heading">
   <Avatar
     {person}
+    size={256}
     class="person-avatar"
     onDecodeError={(failed: boolean) => {
       photoDecodeFailed = failed;

@@ -2605,6 +2605,31 @@ test("#2273: the remote person photo route forwards only the v query parameter",
     ]);
 });
 
+test("#2218: the remote person photo route forwards allowlisted thumbnail sizes and enforces read-only access", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "photo-thumb-password" } });
+    const login = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "photo-thumb-password" } });
+    const cookie = cookiePair(login.headers["set-cookie"]);
+    const photo = `/api/next/people/${env.personId}/photo`;
+
+    // Unauthenticated thumbnail requests are rejected just like full photo requests.
+    assert.equal((await env.remote(`${photo}?size=64`)).status, 401);
+
+    // Remote POST/DELETE with thumbnail size remain refused with 403 just like the full photo route.
+    assert.equal((await env.remote(`${photo}?size=64`, { method: "POST", cookie, body: env.photoPng, headers: { "content-type": "image/png" } })).status, 403);
+    assert.equal((await env.remote(`${photo}?size=64`, { method: "DELETE", cookie })).status, 403);
+
+    env.upstreamRequests.length = 0;
+    assert.equal((await env.remote(`${photo}?size=64&v=3&include_unlisted=1`, { cookie })).status, 200);
+    assert.equal((await env.remote(`${photo}?size=256`, { method: "HEAD", cookie })).status, 200);
+    assert.equal((await env.remote(`${photo}?size=128&v=5`, { cookie })).status, 200);
+    assert.deepEqual(env.upstreamRequests, [
+        `GET /v1/library/people/${env.personId}/photo?v=3&size=64`,
+        `HEAD /v1/library/people/${env.personId}/photo?size=256`,
+        `GET /v1/library/people/${env.personId}/photo?v=5`,
+    ]);
+});
+
 test("#2273: remote requests paused in authenticate() or login verifyPassword() are refused when suppression starts mid-wait", async (t) => {
     let env;
     const configWrites = failRenamesOnto(t, "config.toml");

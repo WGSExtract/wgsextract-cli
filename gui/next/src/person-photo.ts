@@ -16,7 +16,12 @@ const ALLOWED_UPLOAD_TYPES = new Set([
   "image/heif",
 ]);
 
+export type PhotoThumbSize = 64 | 256;
+export const DEFAULT_PHOTO_THUMB_SIZE: PhotoThumbSize = 64;
+
 interface CachedPhoto {
+  personId: string;
+  baseKey: string;
   key: string;
   url: string;
   refs: number;
@@ -31,6 +36,7 @@ export interface PhotoLease {
 
 interface InflightPhoto {
   personId: string;
+  baseKey: string;
   key: string;
   controller: AbortController;
   subscribers: number;
@@ -40,6 +46,14 @@ interface InflightPhoto {
 const photoCache = new Map<string, CachedPhoto>();
 const inflight = new Map<string, InflightPhoto>();
 
+function slotKey(personId: string, size?: PhotoThumbSize): string {
+  return `${personId}:${size ?? "full"}`;
+}
+
+function basePhotoKey(personId: string, avatar: PersonAvatar): string {
+  return `${personId}:${avatar.path}:${avatar.mtime}:${avatar.etag ?? ""}`;
+}
+
 function revokeIfUnused(entry: CachedPhoto): void {
   if (entry.evicted && entry.refs <= 0 && !entry.revoked) {
     entry.revoked = true;
@@ -47,9 +61,9 @@ function revokeIfUnused(entry: CachedPhoto): void {
   }
 }
 
-function evictEntry(personId: string, entry: CachedPhoto): void {
-  if (photoCache.get(personId) === entry) {
-    photoCache.delete(personId);
+function evictEntry(slot: string, entry: CachedPhoto): void {
+  if (photoCache.get(slot) === entry) {
+    photoCache.delete(slot);
   }
   entry.evicted = true;
   revokeIfUnused(entry);
@@ -73,26 +87,91 @@ export function isHeicMediaType(mediaType: string | undefined): boolean {
   return mediaType === "image/heic" || mediaType === "image/heif";
 }
 
-export function photoCacheKey(personId: string, avatar: PersonAvatar): string {
-  return `${personId}:${avatar.path}:${avatar.mtime}:${avatar.etag ?? ""}`;
+export function photoCacheKey(personId: string, avatar: PersonAvatar, size?: PhotoThumbSize): string {
+  const base = basePhotoKey(personId, avatar);
+  return size === undefined ? base : `${base}:${size}`;
 }
 
 export function photoEndpoint(
   personId: string,
   avatar: PersonAvatar,
-  remote: boolean
+  remote: boolean,
+  size?: PhotoThumbSize
 ): `/v1/${string}` | `/api/${string}` {
   const version = encodeURIComponent(`${avatar.mtime}-${avatar.etag ?? ""}`);
   const id = encodeURIComponent(personId);
-  return remote ? `/api/next/people/${id}/photo?v=${version}` : `/v1/library/people/${id}/photo?v=${version}`;
+  const query = size === undefined ? `v=${version}` : `size=${size}&v=${version}`;
+  return remote ? `/api/next/people/${id}/photo?${query}` : `/v1/library/people/${id}/photo?${query}`;
+}
+
+async function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((out) => resolve(out), type, quality);
+  });
+}
+
+export async function downscalePhotoBlob(blob: Blob, maxSize: PhotoThumbSize): Promise<Blob> {
+  if (typeof createImageBitmap !== "function") return blob;
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    // Keep undecodable blobs (e.g. HEIC on non-Safari browsers or minimal test stubs)
+    // so <img onerror> still reports decode failures as expected.
+    return blob;
+  }
+  try {
+    const largest = Math.max(bitmap.width, bitmap.height);
+    if (largest <= maxSize || bitmap.width <= 0 || bitmap.height <= 0) {
+      return blob;
+    }
+    const scale = maxSize / largest;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const preserveAlpha = blob.type === "image/png" || blob.type === "image/webp" || blob.type === "image/gif";
+    const outType = preserveAlpha ? "image/png" : "image/jpeg";
+    const quality = preserveAlpha ? undefined : 0.85;
+
+    if (typeof OffscreenCanvas !== "undefined") {
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        const options = quality === undefined ? { type: outType } : { type: outType, quality };
+        const scaled = await canvas.convertToBlob(options);
+        if (scaled.size > 0) return scaled;
+      }
+    }
+    if (typeof document !== "undefined" && typeof document.createElement === "function") {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        const scaled = await canvasToBlob(canvas, outType, quality);
+        if (scaled && scaled.size > 0) return scaled;
+      }
+    }
+    return blob;
+  } catch {
+    return blob;
+  } finally {
+    bitmap.close();
+  }
 }
 
 export function invalidatePersonPhoto(personId: string): void {
-  const existing = photoCache.get(personId);
-  if (existing) {
-    evictEntry(personId, existing);
+  for (const [slot, entry] of [...photoCache.entries()]) {
+    if (entry.personId === personId) {
+      evictEntry(slot, entry);
+    }
   }
-  for (const [requestKey, entry] of inflight) {
+  for (const [requestKey, entry] of [...inflight.entries()]) {
     if (entry.personId === personId) {
       inflight.delete(requestKey);
       entry.controller.abort();
@@ -103,30 +182,34 @@ export function invalidatePersonPhoto(personId: string): void {
 export function syncPersonPhotoCache(people: readonly Pick<Person, "id" | "avatar">[]): void {
   const activeKeys = new Map<string, string | null>();
   for (const person of people) {
-    activeKeys.set(person.id, person.avatar ? photoCacheKey(person.id, person.avatar) : null);
+    activeKeys.set(person.id, person.avatar ? basePhotoKey(person.id, person.avatar) : null);
   }
-  for (const [personId, entry] of [...photoCache.entries()]) {
-    if (!activeKeys.has(personId) || activeKeys.get(personId) !== entry.key) {
-      evictEntry(personId, entry);
+  for (const [slot, entry] of [...photoCache.entries()]) {
+    if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
+      evictEntry(slot, entry);
     }
   }
   for (const [requestKey, entry] of [...inflight.entries()]) {
-    if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.key) {
+    if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
       inflight.delete(requestKey);
       entry.controller.abort();
     }
   }
 }
 
-export function cachedPersonPhoto(personId: string, avatar: PersonAvatar): string | undefined {
-  const existing = photoCache.get(personId);
-  const key = photoCacheKey(personId, avatar);
+export function cachedPersonPhoto(personId: string, avatar: PersonAvatar, size?: PhotoThumbSize): string | undefined {
+  const existing = photoCache.get(slotKey(personId, size));
+  const key = photoCacheKey(personId, avatar, size);
   return existing && !existing.evicted && !existing.revoked && existing.key === key ? existing.url : undefined;
 }
 
-export function retainPersonPhoto(personId: string, avatar: PersonAvatar): PhotoLease | undefined {
-  const existing = photoCache.get(personId);
-  const key = photoCacheKey(personId, avatar);
+export function retainPersonPhoto(
+  personId: string,
+  avatar: PersonAvatar,
+  size?: PhotoThumbSize
+): PhotoLease | undefined {
+  const existing = photoCache.get(slotKey(personId, size));
+  const key = photoCacheKey(personId, avatar, size);
   if (!existing || existing.evicted || existing.revoked || existing.key !== key) return undefined;
   return makeLease(existing);
 }
@@ -173,11 +256,14 @@ async function loadPersonPhotoEntry(
   personId: string,
   avatar: PersonAvatar,
   remote: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  size?: PhotoThumbSize
 ): Promise<CachedPhoto | null> {
   if (signal.aborted) return null;
-  const key = photoCacheKey(personId, avatar);
-  const cached = photoCache.get(personId);
+  const baseKey = basePhotoKey(personId, avatar);
+  const key = photoCacheKey(personId, avatar, size);
+  const slot = slotKey(personId, size);
+  const cached = photoCache.get(slot);
   if (cached && !cached.evicted && !cached.revoked && cached.key === key) return cached;
 
   const requestKey = `${remote ? "remote" : "local"}:${key}`;
@@ -189,6 +275,7 @@ async function loadPersonPhotoEntry(
   const controller = new AbortController();
   const entry: InflightPhoto = {
     personId,
+    baseKey,
     key,
     controller,
     subscribers: 0,
@@ -196,20 +283,22 @@ async function loadPersonPhotoEntry(
   };
   entry.promise = (async () => {
     try {
-      const response = await desktopFetch(photoEndpoint(personId, avatar, remote), {
+      const response = await desktopFetch(photoEndpoint(personId, avatar, remote, size), {
         signal: controller.signal,
       });
       if (!response.ok) {
         await response.body?.cancel();
         return null;
       }
-      const blob = await response.blob();
+      const fetched = await response.blob();
+      if (fetched.size === 0 || controller.signal.aborted) return null;
+      const blob = size === undefined ? fetched : await downscalePhotoBlob(fetched, size);
       if (blob.size === 0 || controller.signal.aborted) return null;
       const url = URL.createObjectURL(blob);
-      const next: CachedPhoto = { key, url, refs: 0, evicted: false, revoked: false };
-      const previous = photoCache.get(personId);
-      if (previous && previous.url !== url) evictEntry(personId, previous);
-      photoCache.set(personId, next);
+      const next: CachedPhoto = { personId, baseKey, key, url, refs: 0, evicted: false, revoked: false };
+      const previous = photoCache.get(slot);
+      if (previous && previous.url !== url) evictEntry(slot, previous);
+      photoCache.set(slot, next);
       return next;
     } catch (error) {
       if (controller.signal.aborted) return null;
@@ -227,9 +316,10 @@ export async function acquirePersonPhoto(
   personId: string,
   avatar: PersonAvatar,
   remote: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  size?: PhotoThumbSize
 ): Promise<PhotoLease | null> {
-  const entry = await loadPersonPhotoEntry(personId, avatar, remote, signal);
+  const entry = await loadPersonPhotoEntry(personId, avatar, remote, signal, size);
   if (!entry || entry.evicted || entry.revoked || signal.aborted) return null;
   return makeLease(entry);
 }
@@ -238,9 +328,10 @@ export async function loadPersonPhoto(
   personId: string,
   avatar: PersonAvatar,
   remote: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  size?: PhotoThumbSize
 ): Promise<string | null> {
-  const entry = await loadPersonPhotoEntry(personId, avatar, remote, signal);
+  const entry = await loadPersonPhotoEntry(personId, avatar, remote, signal, size);
   if (!entry || entry.evicted || entry.revoked || signal.aborted) return null;
   return entry.url;
 }
