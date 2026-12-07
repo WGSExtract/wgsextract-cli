@@ -84,7 +84,8 @@ class ReferenceProbe(NamedTuple):
 
 
 class ReferenceProbeLimit(Exception):
-    """A reference index or folder ``path`` beyond the probe's bounds."""
+    """A reference index or folder ``path`` beyond the probe's bounds, or an
+    input VCF whose build only its records tell."""
 
     def __init__(self, path: Path) -> None:
         super().__init__(f"{path} is beyond the reference probe's bounds")

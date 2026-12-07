@@ -23,6 +23,7 @@ from wgsextract_cli.core.ref_library.assets import (
     fasta_index_build,
     reference_dict_path,
     reference_fasta_candidates,
+    reference_genomes_dir,
 )
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
@@ -231,3 +232,44 @@ def test_2291_microarray_preflight_selects_a_chry_vcf_fasta_by_its_signature(
 
     assert worker == str(custom)
     assert preflight.fasta == custom
+
+
+@needs_tools("bcftools")
+def test_2291_a_vcf_whose_build_needs_its_records_leaves_a_guessed_fasta_unconfirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    genomes = Path(reference_genomes_dir(library))
+    genomes.mkdir(parents=True)
+    library.mkdir(exist_ok=True)
+    for fasta, chr1 in (
+        (library / REF_GENOME_FILENAMES["hs38"], 248956422),
+        (genomes / REF_GENOME_FILENAMES["hg19"], 249250621),
+    ):
+        fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+        Path(f"{fasta}.fai").write_text(f"chr1\t{chr1}\t6\t60\t61\n", encoding="utf-8")
+    # No ##contig or ##reference line: only a record past GRCh38's chr1 says hg19.
+    vcf = tmp_path / "calls.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t249000000\t.\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    probe = probe_vcf_header(vcf)
+    assert probe is not None and probe.text
+
+    worker = ReferenceLibrary(None, None, input_path=vcf).fasta
+    preflight = local_reference(
+        None,
+        vcf,
+        probe.text,
+        PathGuard([tmp_path]),
+        operation="lineage/y",
+        alignment=False,
+    )
+
+    assert worker == str(genomes / REF_GENOME_FILENAMES["hg19"])
+    assert preflight == (None, {}, [], vcf)
+    assert "needs the VCF's records" in unconfirmed_message(vcf)

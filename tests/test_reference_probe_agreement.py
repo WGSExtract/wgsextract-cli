@@ -2,9 +2,10 @@
 
 One seeded differential test over generated reference libraries: duplicate
 SN/LN dictionaries with different M5s, MD5 overrides in the input header,
-oversized indexes, folders of more than 256 entries and online-only
-placeholders. Preflight may name only the worker's FASTA, or report a probe
-bound it reached; never another FASTA, or none when the worker has one.
+VCFs whose header may name no build, oversized indexes, folders of more than
+256 entries and online-only placeholders. Preflight may name only the
+worker's FASTA, or report a probe bound it reached; never another FASTA, or
+none when the worker has one.
 A failure prints its seed and layout; ``_disagreements([seed], ...)``
 replays it.
 """
@@ -38,8 +39,11 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     sequence_signature,
 )
+from wgsextract_cli.core.ref_library.bounded import ProbedReference
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
-from wgsextract_cli.core.variant_files import calculate_bam_md5
+from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
+from wgsextract_cli.core.vcf_repair import probe_vcf_header
+from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
 from wgsextract_cli.server.operations import PathGuard
 from wgsextract_cli.server.reference_probe import (
     cram_source_reference,
@@ -71,6 +75,13 @@ _INPUTS = {
     ),
     "grch37": ("grch37", ""),
 }
+# Each VCF's genome, its ##contig lines and its records. Without chr1's length
+# its header names no build, so the worker reads the records for one.
+_VCFS = {
+    "vcf-grch38": ("grch38", _GRCH38, [("chr1", 1000)]),
+    "vcf-y-mt": ("y-mt", _Y_MT, [("chrY", 2781480)]),
+    "vcf-records-grch37": ("grch37", {}, [("chr1", 249000000)]),
+}
 _NAMES = ("hs38.fa.gz", "hg19.fa.gz", "a_grch38.fa", "b.fa.gz", "c_hg19.fna", "d.fasta")
 _DESCRIPTIONS = {"grch38": "GRCh38", "grch38-other-m5": "", "grch37": "GRCh37"}
 
@@ -99,6 +110,10 @@ class _Layout:
         return self.crowded is not None or any(
             "oversized" in (fasta.fai, fasta.dictionary) for fasta in self.fastas
         )
+
+    @property
+    def buildless_vcf(self) -> bool:
+        return self.input in _VCFS and "chr1" not in _VCFS[self.input][1]
 
     def spec(self, path: Path | str | None) -> _Fasta | None:
         return next((f for f in self.fastas if str(f.path) == str(path)), None)
@@ -141,7 +156,7 @@ def _write_index(path: Path, text: str, state: str, layout: _Layout) -> None:
 
 
 def _make_layout(
-    seed: int, root: Path, bams: dict[str, tuple[Path, str]]
+    seed: int, root: Path, samples: dict[str, tuple[Path, str]]
 ) -> tuple[_Layout, Path]:
     rng = random.Random(seed)
     library = root / "share" / "reference"
@@ -150,9 +165,10 @@ def _make_layout(
     genomes.mkdir(parents=True, exist_ok=True)
     inputs = root / "in"
     inputs.mkdir()
-    input_name = rng.choice(list(_INPUTS))
-    bam = inputs / "sample.bam"
-    shutil.copyfile(bams[input_name][0], bam)
+    input_name = rng.choice(list(_VCFS if rng.random() < 0.25 else _INPUTS))
+    template = samples[input_name][0]
+    sample = inputs / f"sample{template.suffix}"
+    shutil.copyfile(template, sample)
     folders = [library, genomes, inputs]
     modes = ["library", "fasta", "configured", "unconfigured"]
     layout = _Layout(
@@ -208,7 +224,7 @@ def _make_layout(
             fasta.dictionary,
             layout,
         )
-    return layout, bam
+    return layout, sample
 
 
 @contextmanager
@@ -242,7 +258,7 @@ def _preflight_bounds(forbidden: set[Path]) -> Iterator[None]:
 
 
 def _disagreements(
-    seeds: Iterable[int], tmp_path: Path, bams: dict[str, tuple[Path, str]]
+    seeds: Iterable[int], tmp_path: Path, samples: dict[str, tuple[Path, str]]
 ) -> list[str]:
     found: list[str] = []
     for seed in seeds:
@@ -252,7 +268,7 @@ def _disagreements(
             patch.setattr(
                 runtime, "shared_data_root", lambda share=root / "share": share
             )
-            layout, bam = _make_layout(seed, root, bams)
+            layout, sample = _make_layout(seed, root, samples)
             patch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
             patch.setattr(
                 core_paths,
@@ -270,12 +286,64 @@ def _disagreements(
                 "library": library,
                 "fasta": layout.fastas[0].path if layout.fastas else None,
             }.get(layout.ref_mode)
-            header = bams[layout.input][1]
-            problems = _seed_problems(layout, root, bam, header, ref)
+            header = samples[layout.input][1]
+            problems = (
+                _vcf_problems(layout, root, sample, header, ref)
+                if is_vcf_path(sample)
+                else _seed_problems(layout, root, sample, header, ref)
+            )
         if problems:
             found.append(layout.describe() + "\n  " + "\n  ".join(problems))
         shutil.rmtree(root)
     return found
+
+
+def _shared_problems(
+    layout: _Layout, generic: ProbedReference, worker: str | None
+) -> list[str]:
+    """Preflight's generic probe against a worker's ``ReferenceLibrary``."""
+    problems = []
+    if layout.ref_mode == "unconfigured" and worker:
+        problems.append(f"the worker used the default library: {worker}")
+    if str(generic.fasta or "") != (worker or "") and not generic.unconfirmed:
+        problems.append(f"preflight {generic.fasta}, worker {worker}")
+    if (selected := layout.spec(generic.fasta)) and "oversized" in (
+        selected.fai,
+        selected.dictionary,
+    ):
+        problems.append(f"preflight confirmed {generic.fasta} past a bound")
+    return problems
+
+
+def _vcf_problems(
+    layout: _Layout, root: Path, vcf: Path, header: str, ref: Path | None
+) -> list[str]:
+    """lineage/y's worker passes no signature for a VCF; microarray's does."""
+    guard = PathGuard([root])
+    with _preflight_bounds(layout.forbidden):
+        lineage = local_reference(
+            ref, vcf, header, guard, operation="lineage/y", alignment=False
+        )
+        microarray = local_reference(
+            ref, vcf, header, guard, operation="microarray", alignment=False
+        )
+    problems = [
+        *_shared_problems(layout, lineage, resolve_y_lineage_reference(vcf, ref).fasta),
+        *_shared_problems(
+            layout,
+            microarray,
+            ReferenceLibrary(
+                str(ref) if ref else None,
+                calculate_bam_md5(vcf, None),
+                input_path=vcf,
+            ).fasta,
+        ),
+    ]
+    for generic in (lineage, microarray):
+        needs_records = generic.unconfirmed == vcf and layout.buildless_vcf
+        if generic.unconfirmed and not (layout.bounded or needs_records):
+            problems.append(f"unconfirmed without a bound: {generic}")
+    return problems
 
 
 def _seed_problems(
@@ -301,16 +369,9 @@ def _seed_problems(
         ).ref
     except WGSExtractError:
         source = str(ref)
-    problems = []
-    if layout.ref_mode == "unconfigured" and (worker or source):
-        problems.append(f"the worker used the default library: {worker or source}")
-    if str(generic.fasta or "") != (worker or "") and not generic.unconfirmed:
-        problems.append(f"preflight {generic.fasta}, worker {worker}")
-    if (selected := layout.spec(generic.fasta)) and "oversized" in (
-        selected.fai,
-        selected.dictionary,
-    ):
-        problems.append(f"preflight confirmed {generic.fasta} past a bound")
+    problems = _shared_problems(layout, generic, worker)
+    if layout.ref_mode == "unconfigured" and source:
+        problems.append(f"base_args() used the default library: {source}")
     if (generic.unconfirmed or cram.unconfirmed) and not layout.bounded:
         problems.append(f"unconfirmed without a bound: {generic} {cram}")
     if cram.fasta is not None:
@@ -325,11 +386,9 @@ def _seed_problems(
     return problems
 
 
-@needs_tools("samtools")
-def test_2291_preflight_and_execution_select_the_same_reference(
-    tmp_path: Path,
-) -> None:
-    bams = {}
+def _samples(tmp_path: Path) -> dict[str, tuple[Path, str]]:
+    """Each input's template file and the header preflight reads from it."""
+    samples = {}
     for name, (genome, override) in _INPUTS.items():
         contigs, m5 = _GENOMES[genome]
         lines = [
@@ -338,6 +397,25 @@ def test_2291_preflight_and_execution_select_the_same_reference(
             *([override] if override else []),
         ]
         bam = Path(sam_to_bam(lines, tmp_path / f"{name}.bam"))
-        bams[name] = (bam, get_bam_header(bam))
-    disagreements = _disagreements(range(EXAMPLES), tmp_path, bams)
+        samples[name] = (bam, get_bam_header(bam))
+    for name, (_, contigs, records) in _VCFS.items():
+        vcf = tmp_path / f"{name}.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            + "".join(f"##contig=<ID={n},length={ln}>\n" for n, ln in contigs.items())
+            + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            + "".join(f"{c}\t{pos}\t.\tG\tA\t.\tPASS\t.\n" for c, pos in records),
+            encoding="utf-8",
+        )
+        probe = probe_vcf_header(vcf)
+        assert probe is not None and probe.text
+        samples[name] = (vcf, probe.text)
+    return samples
+
+
+@needs_tools("samtools", "bcftools")
+def test_2291_preflight_and_execution_select_the_same_reference(
+    tmp_path: Path,
+) -> None:
+    disagreements = _disagreements(range(EXAMPLES), tmp_path, _samples(tmp_path))
     assert not disagreements, "\n".join(disagreements)

@@ -154,6 +154,12 @@ def build_from_signature(md5_sig: str | None) -> str | None:
     return build
 
 
+def _own_build(fasta: str, probe: ReferenceProbe | None) -> str | None:
+    """The build a FASTA is re-resolved by: its own chr1 length, else its
+    name (human_g1k_v37 names no build)."""
+    return fasta_index_build(fasta, probe=probe) or build_from_path(Path(fasta).name)
+
+
 def reresolve_reference_for_build(
     root: PathInput,
     guessed: str | None,
@@ -171,10 +177,7 @@ def reresolve_reference_for_build(
     target = canonical_build(build)
     if not guessed or not target:
         return guessed
-    # The FASTA's own chr1 length, else its name (human_g1k_v37 names no build).
-    path_build = fasta_index_build(guessed, probe=probe) or build_from_path(
-        Path(guessed).name
-    )
+    path_build = _own_build(guessed, probe)
     if not path_build or path_build == target:
         return guessed
 
@@ -305,6 +308,9 @@ class ReferenceLibrary:
         self._validated_fasta_build: str | None = None
         self._assembly_build: str | None = None
         self._probe = probe
+        # A probe's input VCF whose header names no build: execution reads
+        # its records for one, which may swap a guessed FASTA of a known build.
+        self._vcf_needing_records: str | None = None
 
         if not self.root:
             return
@@ -330,6 +336,13 @@ class ReferenceLibrary:
             header = None if probe is None else ""
         self.build = self._detect_build(header_target, root_path, header)
         if not signature_match:
+            if (
+                self._vcf_needing_records
+                and self.fasta
+                and not explicit_fasta
+                and _own_build(self.fasta, probe)
+            ):
+                raise ReferenceProbeLimit(Path(self._vcf_needing_records))
             self._reresolve_fasta_for_build(explicit_fasta)
 
         if probe is not None:
@@ -444,6 +457,8 @@ class ReferenceLibrary:
             )
             if confidence == "high":
                 self._confirmed_input_build = build
+            if self._probe is not None and is_vcf and not build:
+                self._vcf_needing_records = header_target
             if sample and build:
                 sample_workspace.record(
                     "build", sample, build, method=method, confidence=confidence
