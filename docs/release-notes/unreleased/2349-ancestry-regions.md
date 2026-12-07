@@ -1,4 +1,4 @@
-## Added
+## New
 - `ancestry admixture` (Ancestral Roots) has a third view, **Regions**: shares of
   37 named regions, such as Nigerian, British and Irish, Finnish, Sardinian,
   Levantine, South Indian, Japanese or Indigenous Amazonian, beside K=7 and K=12.
