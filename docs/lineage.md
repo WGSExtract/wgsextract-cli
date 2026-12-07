@@ -158,12 +158,15 @@ uploaded.
 wgsextract lineage y-str --input sample.cram --compare kit_ystr.csv
 ```
 
-The parser reads standard horizontal FTDNA exports (with or without leading
-metadata columns or a panel banner row) as well as two-column `Marker,Value`
-tables, handles common header spellings (`DYS389i`/`DYS389-1`, `YGATAH4`,
-`Y-GATA-H4`, separate or repeated multi-copy columns), ignores blank cells,
-and splits multi-copy cells such as `DYS385` = `11-14` (`-`, `/`, `,`, `;`, or
-whitespace separators) in ascending order.
+The parser reads standard horizontal UTF-8 FTDNA exports (with or without
+leading metadata columns or a panel banner row) as well as two-column
+`Marker,Value` tables, handles common header spellings (`DYS389i`/`DYS389-1`,
+`YGATAH4`, `Y-GATA-H4`, separate or repeated multi-copy columns), normalizes
+decimal commas in semicolon-delimited exports (such as `17,2` to `17.2`),
+ignores blank cells, splits multi-copy cells such as `DYS385` = `11-14` (`-`,
+`/`, `,`, `;`, or whitespace separators) in ascending order, and rejects
+non-UTF-8 files or spreadsheet-mangled non-numeric multi-copy cells (such as
+Excel dates like `14-Nov` or `11-Apr`).
 
 Beside `<sample>.ystr.tsv` and `<sample>.ftdna.csv`, `--compare` writes:
 

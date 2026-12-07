@@ -1,8 +1,23 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { onMount, tick } from "svelte";
-  import { MediaQuery, SvelteURLSearchParams } from "svelte/reactivity";
-  import { ChevronDown, Search } from "@lucide/svelte";
+  import { MediaQuery } from "svelte/reactivity";
+  import {
+    ArrowRightLeft,
+    ArrowUpDown,
+    ChevronDown,
+    File,
+    Folder,
+    HeartPulse,
+    ListChecks,
+    Pill,
+    Search,
+    ShieldCheck,
+    Table2,
+    Wrench,
+  } from "@lucide/svelte";
+  import WgseIcon from "../icons/WgseIcon.svelte";
+  import { toolGroupIcon, toolIcon } from "../icons/wgse-icons.ts";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
@@ -10,7 +25,7 @@
   import { recipeFor, scoresOp } from "./recipes.ts";
   import { libraryChoices, sourceFormats } from "./context.ts";
   import type { Library } from "../library.ts";
-  import type { JobsApi } from "../jobs/api.ts";
+  import type { Job, JobsApi } from "../jobs/api.ts";
   import { referenceText } from "../references/strings.ts";
   import type { BatchPlan } from "../batch/plan.ts";
   import type { createBatchRun } from "../batch/run.svelte.ts";
@@ -20,6 +35,10 @@
   import { compactRecipes } from "./compatibility.ts";
   import GenePage from "./gene/GenePage.svelte";
   import type { OpenViewer } from "../routes/access/viewer.ts";
+  import { toolHrefFor } from "../routes/library/model.ts";
+  import { navigate, parseRoute } from "../router.ts";
+  import { isShortJobSlug, resolveBySlug, resolveJob } from "../slugs.ts";
+  import { text } from "../strings.ts";
   import "./tools.css";
   // Stack the catalog above the form when the page is narrow, or when the
   // drawer navigation leaves a wide but touch-sized screen.
@@ -31,6 +50,8 @@
     route,
     library,
     jobsApi,
+    jobs,
+    jobsReady = true,
     onSubmitted,
     openViewer,
     batch,
@@ -39,6 +60,8 @@
     route: string;
     library?: Library;
     jobsApi: JobsApi;
+    jobs?: ReadonlyMap<string, Job>;
+    jobsReady?: boolean;
     onSubmitted?: (id: string) => void;
     openViewer?: OpenViewer;
     batch: ReturnType<typeof createBatchRun>;
@@ -51,16 +74,64 @@
   let expanded = $state(false);
   let list: HTMLDivElement;
   const scope = new AbortController();
-  const slug = $derived(route.split("?")[0].split("/")[1]);
+  const parsed = $derived(parseRoute(route));
+  const slug = $derived(parsed.toolSlug);
   const tool = $derived(slug ? catalog.find((item) => item.slug === slug) : initial);
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
   const toolOps = $derived(tool?.slug === "scores" ? [scoresOp, ...tool.ops] : (tool?.ops ?? []));
   const offered = $derived(toolOps.filter((op) => available.has(op)));
-  const query = $derived(new URLSearchParams(route.split("?")[1]));
+  const query = $derived(parsed.query);
   const preferred = $derived(query.get("op"));
-  const person = $derived(query.get("person"));
-  const file = $derived(query.get("file"));
-  const receipt = $derived(query.get("receipt"));
+  const personSlug = $derived(parsed.toolPersonSlug);
+  const fileSlug = $derived(parsed.toolFileSlug);
+  const personLookup = $derived(
+    personSlug && personSlug !== "unassigned"
+      ? resolveBySlug(library?.people ?? [], personSlug)
+      : ({ status: "empty" } as const)
+  );
+  const personObj = $derived(personLookup.status === "matched" ? personLookup.item : undefined);
+  const person = $derived(personObj?.id ?? (personSlug && personSlug !== "unassigned" ? personSlug : null));
+  const fileLookup = $derived(
+    fileSlug
+      ? personSlug === "unassigned"
+        ? resolveBySlug(library?.unassigned ?? [], fileSlug)
+        : personObj
+          ? resolveBySlug(personObj.files, fileSlug)
+          : ({ status: "empty" } as const)
+      : ({ status: "empty" } as const)
+  );
+  const fileObj = $derived(fileLookup.status === "matched" ? fileLookup.item : undefined);
+  const file = $derived(fileObj?.id ?? fileSlug ?? null);
+  const sourceLookups = $derived.by(() => {
+    if (!query.has("source")) return undefined;
+    const allFiles = library ? [...library.people.flatMap((entry) => entry.files), ...library.unassigned] : [];
+    return query
+      .getAll("source")
+      .filter(Boolean)
+      .map((item) => ({ item, lookup: resolveBySlug(allFiles, item) }));
+  });
+  const linkedFiles = $derived(
+    sourceLookups?.map(({ item, lookup }) => (lookup.status === "matched" ? lookup.item.id : item))
+  );
+  const linkAmbiguous = $derived(
+    library !== undefined &&
+      (personLookup.status === "ambiguous" ||
+        fileLookup.status === "ambiguous" ||
+        Boolean(sourceLookups?.some(({ lookup }) => lookup.status === "ambiguous")))
+  );
+  const receiptSlug = $derived(query.get("receipt"));
+  const receiptLookup = $derived(receiptSlug && jobs ? resolveJob(receiptSlug, jobs.values()) : undefined);
+  const receiptAmbiguous = $derived(receiptLookup?.status === "ambiguous");
+  const receipt = $derived(
+    receiptSlug && !receiptAmbiguous
+      ? receiptLookup?.status === "matched"
+        ? receiptLookup.id
+        : jobsReady || !isShortJobSlug(receiptSlug)
+          ? receiptSlug
+          : null
+      : null
+  );
+  const receiptResolving = $derived(Boolean(receiptSlug) && !receiptAmbiguous && receipt === null);
   const matrixEntry = $derived(tool && entrySlugs.has(tool.slug));
   const matrixMode = $derived(matrixEntry && query.get("callers") === "several");
   const librarySource = $derived(libraryChoices(library, person).find((item) => item.file.id === file));
@@ -94,13 +165,38 @@
     return () => scope.abort();
   });
 
-  function toolRoute(slug: string, op?: string, matrix = false) {
-    const params = new SvelteURLSearchParams();
-    if (op) params.set("op", op);
-    if (person) params.set("person", person);
-    if (file) params.set("file", file);
-    if (matrix) params.set("callers", "several");
-    return `#tools/${slug}${params.size ? `?${params}` : ""}`;
+  function toolRoute(targetSlug: string, op?: string, matrix = false) {
+    return toolHrefFor(targetSlug, {
+      person: personObj,
+      personSegment: personObj || personSlug === "unassigned" ? undefined : personSlug,
+      file: fileObj,
+      fileSegment: fileObj ? undefined : fileSlug,
+      op,
+      callers: matrix ? "several" : undefined,
+    });
+  }
+
+  const lucideGroupIcons: Record<string, typeof File> = {
+    Files: Folder,
+    Reports: ListChecks,
+  };
+  const lucideToolIcons: Record<string, typeof File> = {
+    "convert-format": ArrowRightLeft,
+    "sort-index": ArrowUpDown,
+    "repair-ftdna": Wrench,
+    "sign-verify": ShieldCheck,
+    contamination: ShieldCheck,
+    clinvar: HeartPulse,
+    pharmacogenomics: Pill,
+    pharmgkb: Pill,
+    "variant-table": Table2,
+    multiqc: ListChecks,
+    "batch-file": ListChecks,
+    "panel-audit": ListChecks,
+  };
+
+  function lucideIconForTool(slug: string) {
+    return lucideToolIcons[slug] ?? File;
   }
 
   $effect(() => {
@@ -119,6 +215,14 @@
     });
   });
 </script>
+
+{#snippet catalogIcon(wgse: ReturnType<typeof toolIcon>, Fallback: typeof File, size = 16)}
+  {#if wgse}
+    <WgseIcon name={wgse} {size} aria-hidden="true" />
+  {:else}
+    <Fallback {size} aria-hidden="true" />
+  {/if}
+{/snippet}
 
 <header class="heading">
   <div>
@@ -160,7 +264,10 @@
         {#each groupOrder as group (group)}
           {@const links = linksInGroup(group, filtered)}
           {#if links.length}
-            <h2 class:current={tool?.group === group}>{toolGroup(group)}</h2>
+            <h2 class:current={tool?.group === group}>
+              {@render catalogIcon(toolGroupIcon(group), lucideGroupIcons[group] ?? Folder)}
+              <span>{toolGroup(group)}</span>
+            </h2>
             <ul>
               {#each links as item (item.slug)}
                 <li>
@@ -172,27 +279,47 @@
                       search = "";
                     }}
                   >
-                    {item.label}
+                    {@render catalogIcon(toolIcon(item.slug), lucideIconForTool(item.slug))}
+                    <span>{item.label}</span>
                   </a>
                 </li>
               {/each}
             </ul>
           {/if}
         {/each}
-        <a class="ui-button example-link" data-size="small" href="#references/examples">{referenceText.examplesLink}</a>
+        <a class="ui-button example-link" data-size="small" href="/next/references/examples">
+          {referenceText.examplesLink}
+        </a>
       </div>
     </div>
   </nav>
   <article>
     {#if tool}
-      <h2>{tool.label}</h2>
-      {#if tool.slug === "gene" && openViewer && receipt === null && (!preferred || preferred === "info/gene")}
-        {#key route}<GenePage {library} {person} {file} {openViewer} />{/key}
+      <h2 class="tool-heading">
+        {@render catalogIcon(toolIcon(tool.slug), lucideIconForTool(tool.slug), 20)}
+        <span>{tool.label}</span>
+      </h2>
+      {#if linkAmbiguous}
+        <p role="alert">{text.linkAmbiguous}</p>
+        <a class="back" href={`/next/tools/${tool.slug}`}>
+          {message("next.ui.tools.toolsPage.back-to-tool-options")}
+        </a>
+      {:else if tool.slug === "gene" && openViewer && receiptSlug === null && (!preferred || preferred === "info/gene")}
+        {#if (!personSlug && !fileSlug) || library !== undefined}
+          {#key `${route}:${person ?? ""}:${file ?? ""}`}<GenePage {library} {person} {file} {openViewer} />{/key}
+        {:else}
+          <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
+        {/if}
       {:else if failure}
         <p role="alert">{message("next.ui.tools.toolsPage.could-not-reach-the-operation-catalog")}</p>
         <button type="button" class="ui-button" onclick={load}>{message("next.ui.tools.toolsPage.try-again")}</button>
-      {:else if !operations}
+      {:else if !operations || receiptResolving}
         <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
+      {:else if receiptAmbiguous}
+        <a class="back" href={toolRoute(tool.slug, selected)}>
+          {message("next.ui.tools.toolsPage.back-to-tool-options")}
+        </a>
+        <p role="alert">{text.jobAmbiguous}</p>
       {:else if matrixMode && receipt === null}
         <a class="back" href={toolRoute(tool.slug, selected)}>{message("next.callers.back")}</a>
         {#key route}
@@ -240,7 +367,7 @@
                 disabled: !available.has(op),
               }))}
               change={(op: string) => {
-                if (tool) location.hash = toolRoute(tool.slug, op);
+                if (tool) navigate(toolRoute(tool.slug, op));
               }}
             />
           </div>
@@ -253,7 +380,7 @@
             {jobsApi}
             {person}
             {file}
-            linkedFiles={query.has("source") ? query.getAll("source").filter(Boolean) : undefined}
+            {linkedFiles}
             repair={query.get("repair")}
             {onSubmitted}
           />
@@ -310,9 +437,15 @@
     background: transparent;
   }
   nav h2 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     font-size: var(--fs-xs);
     color: var(--c-text-3);
     margin: var(--sp-3) 0 var(--sp-1);
+  }
+  nav h2 :global(svg) {
+    flex: none;
   }
   nav h2.current {
     color: var(--c-primary);
@@ -327,11 +460,19 @@
     align-self: start;
   }
   li a {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 5px 10px;
     border-radius: var(--v2-r);
     text-decoration: none;
     color: var(--c-text-2);
+  }
+  li a :global(svg) {
+    flex: none;
+  }
+  li a span {
+    min-width: 0;
   }
   li a:focus-visible {
     outline-offset: -2px;
@@ -351,6 +492,14 @@
     margin: 0 0 var(--section-heading-gap);
     font-size: var(--subheading-size);
     line-height: var(--heading-leading);
+  }
+  article h2.tool-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  article h2.tool-heading :global(svg) {
+    flex: none;
   }
   .operation {
     display: flex;

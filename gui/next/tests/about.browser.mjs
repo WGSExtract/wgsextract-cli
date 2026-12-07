@@ -79,7 +79,7 @@ async function aboutPage(t, { settings = {}, docsStatus = 200, locale = "en-US" 
 
 test("#2204: About dialog shows local app, bundle and CLI versions, copies them and consent-gates the project link", async (t) => {
   const { page, url, outbound, openedLinks, setDocsStatus } = await aboutPage(t, { docsStatus: 403 });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const aboutSection = page.getByRole("region", { name: "About" });
   await aboutSection.getByRole("button", { name: "Open About" }).click();
 
@@ -147,7 +147,7 @@ test("#2204: About dialog shows localized labels and fallbacks when CLI version 
       cliVersion: undefined,
     },
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   await page.locator('html[lang="de"]').waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
 

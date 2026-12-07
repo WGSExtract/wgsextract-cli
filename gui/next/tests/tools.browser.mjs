@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
@@ -15,7 +15,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   };
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
-  await page.goto(`${url}/next/#tools/merge-fastq`);
+  await page.goto(`${url}/next/tools/merge-fastq`);
   await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
   await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
@@ -110,14 +110,14 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   });
 
   for (const slug of ["deepvariant", "gatk", "clair3"]) {
-    await page.goto(`${url}/next/#tools/${slug}`);
+    await page.goto(`${url}/next/tools/${slug}`);
     await page.getByRole("link", { name: "Run several callers" }).click();
-    await page.waitForURL(new RegExp(`#tools/${slug}\\?.*callers=several$`));
+    await page.waitForURL(new RegExp(`/next/tools/${slug}\\?.*callers=several$`));
     await page.getByRole("table", { name: "Run several callers" }).waitFor();
     await page.getByRole("link", { name: "Back to single-recipe options" }).click();
     await page.getByRole("link", { name: "Run several callers" }).waitFor();
   }
-  await page.goto(`${url}/next/#tools/call-variants?person=fixture&file=alignment`);
+  await page.goto(`${url}/next/tools/call-variants/${slugFor("fixture")}/${slugFor("alignment")}`);
   await page.getByRole("link", { name: "Run several callers" }).click();
   const matrix = page.getByRole("region", { name: "Run several callers" });
   assert.equal(await matrix.getByRole("textbox", { name: "Alignment (BAM or CRAM)" }).inputValue(), reads);
@@ -129,7 +129,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await matrix.getByRole("button", { name: "Check callers" }).click();
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
-  assert.match(await setup.getAttribute("href"), /^#tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
+  assert.match(await setup.getAttribute("href"), /^\/next\/tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor();
   await matrix.getByText("This alignment is not from Nanopore.").waitFor();
   const review = matrix.getByRole("button", { name: "Review batch" });
@@ -152,7 +152,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     const outcome = page.getByRole("listitem").filter({ hasText: label });
     assert.equal(
       await outcome.getByRole("link", { name: "View result" }).getAttribute("href"),
-      `#jobs/${receipts[index].id}`
+      `/next/jobs/${receipts[index].id.slice(0, 8)}`
     );
   }
   assert.equal(submissions, 1);
@@ -234,13 +234,13 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
     })
   );
-  await page.goto(`${url}/next/#tools`);
+  await page.goto(`${url}/next/tools`);
   const nav = page.getByRole("navigation", { name: "Tool catalog" });
   const actions = page.getByRole("region", { name: "Tool actions" });
   for (const [slug, , name, option] of cases) {
     const tool = nav.getByRole("link", { name, exact: true });
     await tool.click();
-    await page.waitForURL(`**/#tools/${slug}`);
+    await page.waitForURL(`**/next/tools/${slug}`);
     await page.getByText(option).first().waitFor();
     await actions.getByRole("button", { name: "Check inputs" }).waitFor();
     if (slug === "liftover-raw") {
@@ -363,7 +363,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: ["Compare relatedness"], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/#tools/relatedness?person=child&file=cram`);
+    await page.goto(`${url}/next/tools/relatedness/${slugFor("child")}/${slugFor("cram")}`);
     const checkbox = (name) => page.getByRole("checkbox", { name, exact: true });
     await page.getByText("1 file selected", { exact: true }).waitFor();
     assert.ok(await checkbox("Child").isChecked());
@@ -435,7 +435,7 @@ test(
 );
 
 const coverage = "info/coverage-sample";
-const coverageUrl = "#tools/coverage-sample?person=example&file=reads";
+const coverageUrl = `/next/tools/coverage-sample/${slugFor("example")}/${slugFor("reads")}`;
 const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
 async function coverageFixture(page) {
   await page.route("**/v1/library", (route) =>
@@ -523,7 +523,7 @@ test(
         json: { ...ready, memory_bytes: params.input.endsWith("/reads.bam") ? 524288 : 1048576 },
       });
     });
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const input = page.getByRole("textbox", { name: "Input file" });
     try {
@@ -557,7 +557,7 @@ test(
     assert.equal(estimateCalls.length, 3);
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
-    await page.goto(`${url}/next/#tools/y-str?person=example&file=reads`);
+    await page.goto(`${url}/next/tools/y-str/${slugFor("example")}/${slugFor("reads")}`);
     await strip.getByText(/No Y chromosome detected/).waitFor();
     await page.clock.runFor(450);
     assert.equal(estimateCalls.length, 3);
@@ -621,13 +621,13 @@ test(
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/v1/ops/")) submissions.push(request.url());
     });
-    await page.goto(`${url}/next/#tools/coverage-sample`);
+    await page.goto(`${url}/next/tools/coverage-sample`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const field = page.getByRole("textbox", { name: /input/i });
     await field.fill(input);
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByRole("link", { name: "Open index repair" }).click();
-    await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex&repair=/);
+    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex&repair=/);
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
     assert.doesNotMatch(page.url(), /reads\.bam/);
@@ -708,7 +708,7 @@ test(
       return route.fulfill({ json: job });
     });
 
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     const button = (name) => strip.getByRole("button", { name, exact: true });
@@ -813,6 +813,91 @@ test(
   }
 );
 
+test(
+  "#2192: All tools categories and items render finalized WGS Extract and Lucide icons",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
+    await page.goto(`${url}/next/tools/diploid-consensus`);
+
+    const catalogNav = page.getByRole("navigation", { name: "Tool catalog", exact: true });
+    await catalogNav.waitFor();
+
+    const expectedGroups = [
+      ["Align", "reference-genome"],
+      ["Call variants", "vcf"],
+      ["Quality", "coverage"],
+      ["Extract", "chromosome"],
+      ["Lineage", "haplogroup"],
+    ];
+    for (const [heading, icon] of expectedGroups) {
+      assert.equal(
+        await catalogNav
+          .getByRole("heading", { name: heading, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Category ${heading} should render ${icon}`
+      );
+    }
+
+    const expectedTools = [
+      ["Realign", "reference-genome"],
+      ["Variant calling", "vcf"],
+      ["Detailed Coverage", "coverage"],
+      ["DNA-test files", "microarray"],
+      ["Diploid consensus FASTA (.dfna)", "dfasta"],
+      ["Y chromosome", "y-chromosome"],
+      ["Mitochondrial DNA", "mtdna"],
+      ["Y haplogroup", "haplogroup"],
+      ["Ancestral Roots (Admixture)", "ancestry"],
+      ["Relatedness", "relatives"],
+      ["Personal report", "person-genome"],
+    ];
+    for (const [label, icon] of expectedTools) {
+      assert.equal(
+        await catalogNav
+          .getByRole("link", { name: label, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Tool ${label} should render ${icon}`
+      );
+    }
+
+    const fastqLink = catalogNav.getByRole("link", { name: "Merge FASTQ files", exact: true });
+    assert.equal(await fastqLink.locator("svg[data-wgse-icon]").count(), 0);
+    assert.equal(await fastqLink.locator('svg.lucide-file[aria-hidden="true"]').count(), 1);
+
+    const activeHeading = page.locator("article h2.tool-heading");
+    const activeIcon = activeHeading.locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
+    await activeIcon.waitFor();
+    const iconState = await activeIcon.evaluate((svg) => {
+      const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];
+      const box = svg.getBoundingClientRect();
+      return {
+        ns: svg.namespaceURI,
+        stroke: svg.getAttribute("stroke"),
+        width: svg.getAttribute("width"),
+        childCount: children.length,
+        allSvgNs: children.every((node) => node.namespaceURI === "http://www.w3.org/2000/svg"),
+        boxWidth: box.width,
+        boxHeight: box.height,
+      };
+    });
+    assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
+    assert.equal(iconState.stroke, "currentColor");
+    assert.equal(iconState.width, "20");
+    assert.ok(iconState.childCount > 0);
+    assert.equal(iconState.allSvgNs, true);
+    assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);
+
+    await assertMainFits(page);
+  }
+);
+
 test("#2195: destructive ToolForm operations require explicit confirmation before submitting", async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
@@ -899,7 +984,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
       : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
   });
 
-  await page.goto(`${url}/next/#tools/sort-index?op=reads%2Funindex&person=fixture&file=alignment`);
+  await page.goto(`${url}/next/tools/sort-index/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
   await page.getByText(/Preflight checks passed/).waitFor();
   const strip = page.getByRole("region", { name: "Tool actions" });
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });

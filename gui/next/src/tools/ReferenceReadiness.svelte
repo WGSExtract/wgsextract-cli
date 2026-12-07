@@ -94,7 +94,7 @@
         </small>
       </div>
     {/if}
-    <a class="ui-button" data-size="small" href="#references/data">
+    <a class="ui-button" data-size="small" href="/next/references/data">
       {message("next.ui.tools.referenceReadiness.reference-data")}
     </a>
   </section>

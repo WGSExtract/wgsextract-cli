@@ -1,5 +1,6 @@
 import { localPath } from "../guided/operations.ts";
 import { orderPeople, type GenomeFile, type Library, type Person } from "../library.ts";
+import { fileLinkSlug, replaceUrl } from "../router.ts";
 import { fieldType, type InputSchema } from "./schema.ts";
 
 export interface SourceRule {
@@ -236,11 +237,8 @@ export function linkedSources(
 
 export function syncSourcesUrl(selected: PickedSource[]) {
   const url = new URL(location.href);
-  const [route, query] = url.hash.split("?", 2);
-  const params = new URLSearchParams(query);
-  params.delete("source");
-  const ids = selected.flatMap(({ file }) => (file ? [file.id] : []));
-  for (const id of ids.length ? ids : [""]) params.append("source", id);
-  url.hash = `${route}?${params}`;
-  history.replaceState(history.state, "", url);
+  url.searchParams.delete("source");
+  const slugs = selected.flatMap(({ file }) => (file ? [fileLinkSlug(file)] : []));
+  for (const slug of slugs.length ? slugs : [""]) url.searchParams.append("source", slug);
+  replaceUrl(`${url.pathname}${url.search}`);
 }

@@ -10,7 +10,9 @@ export function needsPublicData(job: Job) {
 }
 
 export function publicDataHref(job: Pick<Job, "op" | "reference_download">) {
-  return job.op === "ref/library" || Boolean(job.reference_download) ? "#references/genomes" : "#references/data";
+  return job.op === "ref/library" || Boolean(job.reference_download)
+    ? "/next/references/genomes"
+    : "/next/references/data";
 }
 
 export function canReviewDownload(job: Job) {

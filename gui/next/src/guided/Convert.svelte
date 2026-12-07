@@ -29,6 +29,8 @@
   import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
   import { verificationText } from "./verification-copy.ts";
   import { jobLink } from "./operations.ts";
+  import { guidedFileHref, toolHrefFor } from "../routes/library/model.ts";
+  import { navigate } from "../router.ts";
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import { estimatedBytes, estimatedTime, usePreflight } from "./preflight.svelte.ts";
   import SourceField from "./SourceField.svelte";
@@ -148,17 +150,15 @@
     selected = undefined;
     referenceOverride = undefined;
     const file = sourceFiles.find((item) => item.path === path);
-    if (person && file) location.hash = `convert/${encodeURIComponent(person.id)}/${encodeURIComponent(file.id)}`;
+    if (person && file) navigate(guidedFileHref("convert", person, file));
   }
 
   function toolLink(slug: string) {
-    return person && assignedFile
-      ? `#tools/${slug}?${new URLSearchParams({ person: person.id, file: assignedFile.id })}`
-      : `#tools/${slug}`;
+    return person && assignedFile ? toolHrefFor(slug, { person, file: assignedFile }) : `/next/tools/${slug}`;
   }
 
   $effect(() => {
-    const first = (fileId ? sourceFiles.find((file) => encodeURIComponent(file.id) === fileId) : sourceFiles[0])?.path;
+    const first = (fileId ? sourceFiles.find((file) => file.id === fileId) : sourceFiles[0])?.path;
     if (first && !untrack(() => source)) source = first;
   });
   $effect(() => {
@@ -194,7 +194,7 @@
       accepts={acceptsAlignment}
       label={message("next.ui.guided.convert.from")}
       hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
-      manualHref="#convert"
+      manualHref="/next/convert"
     />
   </section>
 

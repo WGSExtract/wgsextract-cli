@@ -5,7 +5,15 @@
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
   import { yDnaEligibility } from "../sample-sex.ts";
-  import { fileIssue, personHref, referenceHref, referenceIssue } from "../routes/library/model.ts";
+  import {
+    fileIssue,
+    guidedFileHref,
+    personHref,
+    referenceHref,
+    referenceIssue,
+    toolHrefFor,
+  } from "../routes/library/model.ts";
+  import { navigate } from "../router.ts";
   import { ancestrySource, isVcf, lineageOptions } from "./ancestry.ts";
   import { runResult, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { acceptsAlignment } from "./convert.ts";
@@ -86,9 +94,9 @@
             ? "reads/index"
             : "vcf/index"
           : undefined;
-    if (op) return `#tools/sort-index?${new URLSearchParams({ op, person: person.id, file: genome.id })}`;
+    if (op) return toolHrefFor("sort-index", { op, person, file: genome });
     if (genome.ref && referenceIssue(genome)) return referenceHref(genome.ref);
-    return personHref(person.id);
+    return personHref(person);
   });
 
   function setInput(path: string) {
@@ -101,21 +109,21 @@
   function chooseInput(path: string) {
     setInput(path);
     const file = selectableFiles.find((item) => item.path === path);
-    if (person && file) location.hash = `ancestry/${encodeURIComponent(person.id)}/${encodeURIComponent(file.id)}`;
+    if (person && file) navigate(guidedFileHref("ancestry", person, file));
   }
 
   $effect(() => {
     const files = selectableFiles;
     untrack(() => {
       if (person && !files.some((file) => file.path === input)) {
-        setInput((fileId ? files.find((file) => encodeURIComponent(file.id) === fileId) : files[0])?.path ?? "");
+        setInput((fileId ? files.find((file) => file.id === fileId) : files[0])?.path ?? "");
       }
     });
   });
 
   function toolLink(slug: string) {
-    if (!person || !assignment) return `#tools/${slug}`;
-    return `#tools/${slug}?${new URLSearchParams({ person: person.id, file: assignment.id })}`;
+    if (!person || !assignment) return `/next/tools/${slug}`;
+    return toolHrefFor(slug, { person, file: assignment });
   }
 </script>
 
@@ -144,7 +152,7 @@
       bind:input={() => input, chooseInput}
       {accepts}
       hint={message("next.ui.guided.ancestry.absolute-path-to-a-bam-cram")}
-      manualHref="#ancestry"
+      manualHref="/next/ancestry"
     />
     {#if bcf || isVcf(input)}<p class="guided-note">
         {message("next.ui.guided.ancestry.use-a-single-sample-variant-file")}
@@ -266,7 +274,7 @@
           </span><ChevronRight size={16} aria-hidden="true" />
         </a>
       {/if}
-      <a href="#learn/ancestry">
+      <a href="/next/learn/ancestry">
         <span>
           <strong>{message("next.ui.guided.ancestry.lineage-ancestry-and-relatives")}</strong><small>
             {message("next.ui.guided.ancestry.learn-what-each-result-can-tell")}
