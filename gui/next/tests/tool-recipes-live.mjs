@@ -49,7 +49,7 @@ const requiredCopy = {
   "vcf/alphamissense.min_score": extraScoreFile,
   "vcf/cadd.min_score": extraScoreFile,
   "vcf/call.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
-  "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
+  "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the built-in exon model/i] },
   "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
   "vcf/clair3.reference_evidence": extraGvcf,
   "vcf/deepvariant.model_type": {
