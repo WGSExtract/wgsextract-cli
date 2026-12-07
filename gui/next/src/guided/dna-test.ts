@@ -98,7 +98,8 @@ export type DnaSubmission = { options: DnaExportOptions } & (
 );
 
 export const isVcf = (path: string) => /\.(?:vcf(?:\.(?:gz|bgz))?|bcf)$/i.test(path.trim());
-export const acceptsDna = (path: string) => isVcf(path) || /\.(?:bam|cram)$/i.test(path.trim());
+export const isDfasta = (path: string) => /\.dfna(?:\.(?:gz|bgz))?$/i.test(path.trim());
+export const acceptsDna = (path: string) => isVcf(path) || isDfasta(path) || /\.(?:bam|cram)$/i.test(path.trim());
 export const dnaSourcePath = (file: GenomeFile) => file.location ?? file.path;
 
 export function dnaRequest(options: DnaOptions): Parameters | undefined {
