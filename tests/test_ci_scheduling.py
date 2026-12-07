@@ -518,3 +518,170 @@ real_dataset = smoke.real_dataset
         *flags, "--basetemp", str(pytester.path / "out" / "pytest")
     )
     result.assert_outcomes(errors=int(required), skipped=int(not required))
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_ret", "expected_entry"),
+    [
+        ("clean", pytest.ExitCode.OK, None),
+        ("new_file", pytest.ExitCode.TESTS_FAILED, "leaked.json"),
+        ("modified_file", pytest.ExitCode.TESTS_FAILED, "existing.json"),
+        ("created_from_missing", pytest.ExitCode.TESTS_FAILED, "fresh.json"),
+    ],
+)
+def test_2308_checkout_state_guard_catches_leaks_even_when_state_exists(
+    pytester: pytest.Pytester,
+    scenario: str,
+    expected_ret: pytest.ExitCode,
+    expected_entry: str | None,
+) -> None:
+    state_dir = pytester.path / "state"
+    existing = state_dir / "existing.json"
+    if scenario != "created_from_missing":
+        state_dir.mkdir()
+        existing.write_text('{"ok": true}\n', encoding="utf-8")
+        # Backdate so even a same-length overwrite changes mtime on coarse FSes.
+        os.utime(existing, (1_700_000_000, 1_700_000_000))
+
+    pytester.makeconftest(
+        f"""
+from pathlib import Path
+import tests.conftest as root_conftest
+from tests.conftest import pytest_sessionfinish, pytest_sessionstart
+
+root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
+"""
+    )
+    bodies = {
+        "clean": "def test_clean(): pass",
+        "new_file": (
+            f"from pathlib import Path\n"
+            f"def test_leak():\n"
+            f"    (Path({str(state_dir)!r}) / 'leaked.json').write_text('x', encoding='utf-8')\n"
+        ),
+        "modified_file": (
+            f"from pathlib import Path\n"
+            f"def test_modify():\n"
+            f"    (Path({str(existing)!r})).write_text('{{\"ok\":false}}\\n', encoding='utf-8')\n"
+        ),
+        "created_from_missing": (
+            f"from pathlib import Path\n"
+            f"def test_create():\n"
+            f"    d = Path({str(state_dir)!r})\n"
+            f"    d.mkdir(parents=True, exist_ok=True)\n"
+            f"    (d / 'fresh.json').write_text('x', encoding='utf-8')\n"
+        ),
+    }
+    pytester.makepyfile(test_guard=bodies[scenario])
+    (pytester.path / "out").mkdir()
+    result = pytester.runpytest_subprocess(
+        "--basetemp", str(pytester.path / "out" / "pytest")
+    )
+    assert result.ret == expected_ret
+    stdout = result.stdout.str()
+    if expected_entry is None:
+        assert "point state_directory at tmp_path" not in stdout
+    else:
+        assert "point state_directory at tmp_path" in stdout
+        assert expected_entry in stdout
+    if scenario != "created_from_missing":
+        assert existing.is_file()
+
+
+@pytest.mark.parametrize("leaks", [False, True])
+def test_2308_checkout_state_guard_works_under_xdist(
+    pytester: pytest.Pytester, leaks: bool
+) -> None:
+    state_dir = pytester.path / "state"
+    state_dir.mkdir()
+    existing = state_dir / "existing.json"
+    existing.write_text('{"ok": true}\n', encoding="utf-8")
+    os.utime(existing, (1_700_000_000, 1_700_000_000))
+
+    suite_dir = pytester.path / "test_suite"
+    suite_dir.mkdir()
+    (suite_dir / "conftest.py").write_text(
+        f"""
+from pathlib import Path
+import tests.conftest as root_conftest
+from tests.conftest import pytest_sessionfinish, pytest_sessionstart
+
+root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
+""",
+        encoding="utf-8",
+    )
+    (suite_dir / "test_clean.py").write_text(
+        "def test_clean(request):\n    assert hasattr(request.config, 'workerinput')\n",
+        encoding="utf-8",
+    )
+    if leaks:
+        (suite_dir / "test_leak.py").write_text(
+            f"""
+from pathlib import Path
+
+def test_leak(request):
+    assert hasattr(request.config, "workerinput")
+    target = Path({str(state_dir)!r}) / "nested" / "leaked.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("leak", encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
+    else:
+        (suite_dir / "test_other.py").write_text(
+            "def test_other(request):\n    assert hasattr(request.config, 'workerinput')\n",
+            encoding="utf-8",
+        )
+
+    (pytester.path / "out").mkdir()
+    result = pytester.runpytest_subprocess(
+        "-q",
+        "-p",
+        "xdist.plugin",
+        "-n",
+        "2",
+        "--basetemp",
+        str(pytester.path / "out" / "pytest"),
+    )
+    stdout = result.stdout.str()
+    if leaks:
+        assert result.ret == pytest.ExitCode.TESTS_FAILED
+        assert stdout.count("point state_directory at tmp_path") == 1
+        assert "nested/leaked.json" in stdout
+    else:
+        assert result.ret == pytest.ExitCode.OK
+        assert "point state_directory at tmp_path" not in stdout
+    assert existing.is_file()
+
+
+def test_2308_state_snapshot_detects_size_mtime_and_directory_changes(
+    tmp_path: Path,
+) -> None:
+    from tests.conftest import _snapshot_state, _state_changes
+
+    state_dir = tmp_path / "state"
+    missing_before = _snapshot_state(state_dir)
+    assert missing_before == {}
+
+    # Creating an empty state/ directory from missing is caught.
+    state_dir.mkdir()
+    assert _state_changes(missing_before, _snapshot_state(state_dir)) == ["."]
+
+    # Unchanged pre-existing directory with files and broken symlink stays quiet.
+    existing = state_dir / "existing.json"
+    existing.write_text("abc", encoding="utf-8")
+    os.utime(existing, (1_700_000_000, 1_700_000_000))
+    if os.name == "posix":
+        (state_dir / "dangling").symlink_to(tmp_path / "does-not-exist")
+    before = _snapshot_state(state_dir)
+    assert _state_changes(before, _snapshot_state(state_dir)) == []
+
+    # Same mtime but different size is caught.
+    existing.write_text("abcdef", encoding="utf-8")
+    os.utime(existing, (1_700_000_000, 1_700_000_000))
+    assert _state_changes(before, _snapshot_state(state_dir)) == ["existing.json"]
+
+    # Adding an empty subdirectory is caught.
+    before = _snapshot_state(state_dir)
+    (state_dir / "card-locks").mkdir()
+    assert _state_changes(before, _snapshot_state(state_dir)) == ["card-locks"]
