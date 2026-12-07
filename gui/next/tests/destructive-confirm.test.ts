@@ -131,22 +131,24 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
   assert.deepEqual(genericPlan.items, ["Assembly: GRCh38", "Delete files"]);
 });
 
-test("#2195: destructive confirmation and allow-removals API help copy are localized in all four locales", () => {
+test("#2195: destructive confirmation and allow-removals help copy are localized in all four locales", () => {
   const bamOp = op("reads/unindex", { input: { type: "string", format: "path" } });
   const expected = [
-    ["en", "Selected file", "Cancel", /API/],
-    ["de", "Ausgewählte Datei", "Abbrechen", /API/],
-    ["fr", "Fichier sélectionné", "Annuler", /API/],
-    ["pt-BR", "Arquivo selecionado", "Cancelar", /API/],
+    ["en", "Selected file", "Cancel", /confirmation/i],
+    ["de", "Ausgewählte Datei", "Abbrechen", /Bestätigung/i],
+    ["fr", "Fichier sélectionné", "Annuler", /confirmation/i],
+    ["pt-BR", "Arquivo selecionado", "Cancelar", /confirmação/i],
   ] as const;
   try {
-    for (const [locale, fileLabel, cancelLabel, apiPattern] of expected) {
+    for (const [locale, fileLabel, cancelLabel, confirmPattern] of expected) {
       setLocale(locale);
       const plan = buildDestructivePlan(bamOp, { input: "/fixture/sample.bam" }, "Remove");
       assert.equal(plan.targets[0]?.label, fileLabel);
       assert.equal(plan.cancelLabel, cancelLabel);
       assert.doesNotMatch(plan.title, /%\{/);
-      assert.match(message("next.settings.allowRemovalsHelp"), apiPattern);
+      const help = message("next.settings.allowRemovalsHelp");
+      assert.match(help, confirmPattern);
+      assert.doesNotMatch(help, /\b(API|CLI|server)\b/i);
     }
   } finally {
     setLocale("en");

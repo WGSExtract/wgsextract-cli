@@ -28,7 +28,7 @@ const requiredCopy = {
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
   "extract/ydna-bam.poz": {
-    label: [/restrict.*bundled y marker/i],
+    label: [/restrict.*built-in y marker/i],
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
@@ -49,7 +49,7 @@ const requiredCopy = {
   "vcf/alphamissense.min_score": extraScoreFile,
   "vcf/cadd.min_score": extraScoreFile,
   "vcf/call.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
-  "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
+  "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the built-in exon model/i] },
   "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
   "vcf/clair3.reference_evidence": extraGvcf,
   "vcf/deepvariant.model_type": {

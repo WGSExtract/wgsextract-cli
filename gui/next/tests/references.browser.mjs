@@ -326,7 +326,7 @@ test(
     assert.equal(attempts, 0);
     await remove.click();
     await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
-    await page.getByText(/The server refused removal/).waitFor();
+    await page.getByText(/Couldn’t remove this reference/).waitFor();
     await remove.click();
     await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
     await page.getByText("GRCh37 primary assembly removed.").waitFor();
@@ -409,7 +409,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
   const review = page.getByRole("button", { name: "Download… for GRCh38 primary assembly" });
   const dialog = page.getByRole("dialog", { name: "Download GRCh38 primary assembly?" });
   const allow = dialog.getByRole("button", { name: "Allow and download" });
-  await page.getByText("This download source isn’t supported in Next.").waitFor();
+  await page.getByText("This download source isn’t supported here.").waitFor();
   assert.equal(await page.getByRole("button", { name: /Download.*for ftp-ref/ }).count(), 0);
   await review.click();
   await dialog.getByText("https://public.example", { exact: true }).waitFor();

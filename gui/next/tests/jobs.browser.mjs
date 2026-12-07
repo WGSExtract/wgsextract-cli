@@ -174,7 +174,7 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   await work.getByRole("link", { name: "Review reference data" }).waitFor();
   assert.equal(await work.getByRole("link", { name: "View result" }).count(), 0);
   await work.getByRole("link", { name: "View job", exact: true }).press("Enter");
-  await page.getByText("No result manifest was recorded for this job.").waitFor();
+  await page.getByText("No result details were recorded for this job.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
   await page.getByRole("main").getByRole("link", { name: "Review reference data" }).press("Enter");
   await page.waitForURL(/\/next\/references\/genomes$/);
@@ -1525,6 +1525,10 @@ test(
     assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
     await field.fill("/fixtures/alternate");
     await recovery.getByRole("button", { name: "Check folder" }).click();
+    await recovery
+      .getByRole("status")
+      .getByText("Input checks passed. Paths are checked again when the job runs.")
+      .waitFor();
     await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
     await recovery.getByText("Starting job…").waitFor();
     await page.getByRole("link", { name: "View job", exact: true }).click();
@@ -1533,9 +1537,9 @@ test(
     await recovery.waitFor({ state: "hidden" });
     release.resolve();
     await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
-    await recovery.getByRole("button", { name: "Resend with the same job ID" }).waitFor();
+    await recovery.getByRole("button", { name: "Try again" }).waitFor();
     assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
-    await recovery.getByRole("button", { name: "Resend with the same job ID" }).click();
+    await recovery.getByRole("button", { name: "Try again" }).click();
     await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
     await recovery.getByRole("button", { name: "Find submitted job" }).click();
     await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
@@ -1609,10 +1613,10 @@ test(
     await rerun.click();
     await page
       .getByRole("alert")
-      .getByText(/didn’t receive the request/)
+      .getByText(/can’t run jobs right now/)
       .waitFor();
     await rerun.click();
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
   }
 );
 
@@ -1664,7 +1668,7 @@ test(
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
     await dialog.getByText(/cloud\.bam/).waitFor();
     await dialog.getByRole("button", { name: "Download and continue" }).click();
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true }]);
   }
 );
@@ -1815,7 +1819,7 @@ test(
       "approval-1",
       "approval-2"
     );
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(bodiesByJob.get("pgs-cloud-jobs"), expectedJobs);
 
     // 2. JobResult
@@ -2012,7 +2016,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   assert.equal(await alternate.isEnabled(), true);
   assert.equal(attempts, 1, "Unlocking retry must not send another job");
   await resume.click();
-  await page.getByText("The server accepted the new job.").waitFor();
+  await page.getByText("Queued the new job.").waitFor();
   assert.equal(attempts, 2);
 });
 
@@ -2328,9 +2332,9 @@ async function verifyJobsWorkflow(page, url, mutations) {
   await page.screenshot({ path: `${output}/jobs-light.png`, animations: "disabled" });
 
   await page.route("**/v1/jobs?detail=1", (route) => route.abort(), { times: 1 });
-  await page.getByText("Lost the connection to the server").waitFor();
+  await page.getByText("Lost the connection to WGS Extract").waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
-  await page.getByText("Lost the connection to the server").waitFor({ state: "hidden" });
+  await page.getByText("Lost the connection to WGS Extract").waitFor({ state: "hidden" });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${output}/jobs-dark.png`, animations: "disabled" });

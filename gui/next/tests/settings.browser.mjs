@@ -188,11 +188,11 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
     );
   });
   await page.goto(`${url}/next/`);
-  await page.getByText("The local WGS Extract job server is unavailable").waitFor();
+  await page.getByText("WGS Extract isn’t ready").waitFor();
   await page.getByText("View startup log").click();
   await page
     .getByRole("region", { name: "View startup log" })
-    .getByText("The local CLI process exited.", { exact: false })
+    .getByText("WGS Extract stopped unexpectedly.", { exact: false })
     .waitFor();
   await page.getByRole("link", { name: "Open setup" }).click();
   await page.getByText("Setup may download Pixi", { exact: false }).waitFor();
@@ -216,7 +216,7 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
     assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, "Setup exit is visible without scrolling");
   }
   assert.equal(await page.getByRole("table", { name: "Mandatory and optional tools" }).isVisible(), false);
-  await page.getByText("Desktop runtime and core tools", { exact: true }).click();
+  await page.getByText("Core WGS Extract tools", { exact: true }).click();
   await page.getByText("Installation log", { exact: true }).click();
   await page.getByRole("region", { name: "Installation log" }).getByText("Verified runtime release").waitFor();
   await page.getByRole("button", { name: "Rerun Setup" }).waitFor();
@@ -224,7 +224,7 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
   await page.screenshot({ path: `${parityOutput}/setup-complete.png`, fullPage: true });
   await continueLink.click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
-  await page.getByText("The local WGS Extract job server is unavailable").waitFor({ state: "hidden" });
+  await page.getByText("WGS Extract isn’t ready").waitFor({ state: "hidden" });
 });
 
 test(
@@ -312,7 +312,7 @@ test(
     assert.equal(actions[0].allowDownload, true);
     assert.equal(actions[0].licenseURL, license.url);
     await page.getByRole("link", { name: "Back to your task" }).click();
-    await page.getByText("Preflight checks passed.").waitFor();
+    await page.getByText("Input checks passed.").waitFor();
     assert.equal(await input.inputValue(), "/fixture/sample.pod5");
     await page.goto(`${url}/next/tools/programs`);
     await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).click();
@@ -1040,7 +1040,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.getByText("Example Public License", { exact: true }).waitFor();
   await page.getByText("https://example.org/license", { exact: true }).waitFor();
   await page.getByText("Review license for other-tool", { exact: true }).click();
-  await page.getByText(/did not report the license details/).waitFor();
+  await page.getByText(/License details couldn’t be loaded/).waitFor();
   assert.equal(await page.getByRole("button", { name: "Accept license and install" }).last().isDisabled(), true);
   await page.getByText("Found, but failed to run", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/install-dark.png` });
