@@ -229,7 +229,8 @@ def test_vcf_sort_never_overwrites_input_or_existing_new_copy(tmp_path: Path) ->
     [
         ("plain", "unsorted.vcf"),
         ("gzip", "unsorted.vcf.gz"),
-        ("bgzf", "unsorted_bgzf.vcf.gz"),
+        # Not "_bgzf": that name ending marks a WGS Extract output (see below).
+        ("bgzf", "unsorted_bgzip.vcf.gz"),
     ],
 )
 def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
@@ -319,6 +320,26 @@ def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
         assert sorted_entry["sources_complete"] is True
         # Original no longer offers quick_sort now that the sorted copy exists.
         assert "quick_sort" not in files[filename]["readiness"]
+
+
+@needs_tools("bgzip")
+def test_server_library_generated_name_vcf_gets_no_sort_fix(tmp_path: Path) -> None:
+    # A name matching a WGS Extract output pattern ("_bgzf") makes the file
+    # generated, and generated files are not flagged for fixes.
+    folder = tmp_path / "Ada"
+    folder.mkdir()
+    _write_vcf(folder / "unsorted_bgzf.vcf.gz", _HEADER + _UNSORTED_RECORDS, "bgzf")
+
+    with _serve(tmp_path, [folder]) as client:
+        status, library = client.request("GET", "/library?include_unlisted=1")
+
+    assert status == 200
+    [entry] = library["people"][0]["files"]
+    assert entry["origin"] == "generated"
+    readiness = entry.get("readiness", {})
+    assert "coordinate_sorted" not in readiness
+    assert "quick_sort" not in readiness
+    assert "repairs" not in readiness
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
