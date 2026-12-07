@@ -588,3 +588,43 @@ def test_2351_alignment_ignores_an_online_only_partial_download(
     assert submission.online_only == ()
     with execution_context.bound(server_job=True):
         refuse_unapproved_online_only_reference(fasta)
+
+
+def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """vcf annotate's ReferenceLibrary (annotation_context) names the
+    library's managed FASTA without reading it; a server job doesn't hash an
+    online-only one it wasn't approved to read, which would download it."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
+    _write_download_manifest(fasta)
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+    hashed: list[Path] = []
+    monkeypatch.setattr(
+        "wgsextract_cli.core.ref_library.download_manifest.file_digest",
+        lambda path, _cancel=None: hashed.append(path) or ("0" * 64, 0),
+    )
+
+    disclosed, selected = run_approved_job(
+        tmp_path,
+        monkeypatch,
+        "vcf/annotate",
+        {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
+        lambda: ReferenceLibrary(None, None, input_path=str(vcf)).fasta,
+    )
+
+    assert disclosed == ()
+    assert selected == str(fasta)
+    assert hashed == []
+    assert attempts == []
