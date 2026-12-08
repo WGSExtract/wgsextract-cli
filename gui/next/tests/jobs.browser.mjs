@@ -825,7 +825,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   assert.equal(await running.getByText("ada.cram", { exact: true }).getAttribute("title"), first);
 
   const rail = page.getByRole("navigation").getByRole("link", { name: /Quick coverage estimate for Ada Lovelace/i });
-  await rail.getByText("ada.cram", { exact: true }).waitFor();
+  assert.equal(await rail.count(), 0);
   const queued = page.getByRole("region", { name: "Queued", exact: true });
   const grace = queued.getByRole("article", { name: /Grace Hopper · genomes\/grace\.cram/ });
   await grace
@@ -856,6 +856,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   await assertMainFits(page);
   await previous.getByRole("link", { name: "View result" }).click();
   await page.getByRole("heading", { name: /Quick coverage estimate for Grace Hopper/i }).waitFor();
+  await rail.getByText("ada.cram", { exact: true }).waitFor();
   await page.getByText("Input paths", { exact: true }).click();
   await page.getByText(second, { exact: true }).waitFor();
 });
