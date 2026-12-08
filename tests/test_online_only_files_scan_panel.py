@@ -274,7 +274,31 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
                 assert item["online_only"] is True
                 assert item["include"] is False
 
-        # An online-only file's ID, sent though unticked, is refused
+    assert attempts == []
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="#2443")
+def test_2253_library_import_refuses_online_only_file_by_scan_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    intake = tmp_path / "intake"
+    vcf = _write_vcf(intake / "Alice" / "LAB1234_calls.vcf", sample="LAB1234")
+    _patch_cloud_stats(
+        monkeypatch, {vcf.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+    )
+    attempts = _forbid_reads(monkeypatch, {vcf})
+
+    with _serve(
+        tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
+    ) as client:
+        status, started = client.request(
+            "POST", "/library/scan", {"path": str(intake), "depth": "deep"}
+        )
+        assert status == 202, started
+        deep = _deep_scan_plan(client, started["scan_id"])
+        # An online-only file's ID, sent though unticked, is refused.
         status, library = client.request("GET", "/library")
         assert status == 200, library
         [proposal] = deep["entries"]

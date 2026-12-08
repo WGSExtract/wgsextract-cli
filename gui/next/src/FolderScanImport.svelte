@@ -263,7 +263,12 @@
     try {
       view = await cancelDeepScan(id);
     } catch {
-      if (!own.signal.aborted) error = message("next.scan.cancelFailed");
+      cancelledId = "";
+      if (!own.signal.aborted && deepId === id) {
+        error = message("next.scan.cancelFailed");
+        // A crossed "done" may already have stopped the progress check.
+        if (following !== id) deepStalled = true;
+      }
       return;
     } finally {
       cancelling = false;

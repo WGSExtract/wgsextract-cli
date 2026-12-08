@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from collections.abc import Callable
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
@@ -28,7 +29,11 @@ from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.plan import apply_plan
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
 from wgsextract_cli.core.mygenomes.walk import QUICK_LIMITS, FolderWalk
-from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
+from wgsextract_cli.core.paths import (
+    is_cloud_offline,
+    is_reparse_link,
+    online_only_message,
+)
 from wgsextract_cli.core.pinned_folder import StagedPathError
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -148,27 +153,20 @@ def _enrich_proposal(
 def _allowed_root_pairs(http: Handler) -> tuple[tuple[str, Path], ...]:
     """Pairs of ``(prefix_root_str, trusted_real_root_path)`` from server guards."""
     guards = (http.server.guard, http.server.browse_guard)
-    pairs: dict[str, Path] = {}
+    roots = {
+        root
+        for guard in guards
+        for root in guard.roots
+        if not is_network_path(os.fspath(root))
+    }
+    pairs = {str(root): root for root in roots}
     for guard in guards:
-        for root in guard.roots:
-            raw = os.fspath(root)
-            if is_network_path(raw):
-                continue
-            real_root = Path(os.path.normpath(os.path.realpath(raw)))
-            pairs.setdefault(str(real_root), real_root)
-            abs_root = os.path.normpath(os.path.abspath(raw))
-            pairs.setdefault(abs_root, real_root)
         for lex in guard._lexical_roots:
-            if is_network_path(lex):
+            if lex in pairs or is_network_path(lex):
                 continue
-            lex_norm = os.path.normpath(os.path.abspath(lex))
-            real_target = Path(os.path.normpath(os.path.realpath(lex_norm)))
-            if any(
-                real_target == Path(os.path.normpath(os.path.realpath(os.fspath(r))))
-                for g in guards
-                for r in g.roots
-            ):
-                pairs.setdefault(lex_norm, real_target)
+            real_target = Path(os.path.realpath(lex))
+            if real_target in roots:
+                pairs[lex] = real_target
     # Match longest prefix first so nested roots pick the most specific base.
     return tuple(sorted(pairs.items(), key=lambda item: len(item[0]), reverse=True))
 
@@ -214,20 +212,31 @@ def _relative_parts_under_root(
     )
 
 
-_Listing = dict[str, os.DirEntry[str]]
+_Listing = dict[str, str]
 
 
-def _listing(folder: Path, listings: dict[Path, _Listing]) -> _Listing:
-    """``folder``'s entries by name (case-folded on Windows, the first kept),
-    listed once per ``listings``."""
+def _name_key(name: str) -> str:
+    return name.lower() if os.name == "nt" else name
+
+
+def _matching_name(
+    folder: Path, part: str, listings: dict[Path, _Listing] | None
+) -> str | None:
+    key = _name_key(part)
+    if listings is None:
+        # Scan-path validation stops at the first match, before the bounded walk.
+        with os.scandir(folder) as entries:
+            return next(
+                (entry.name for entry in entries if _name_key(entry.name) == key), None
+            )
     if (listed := listings.get(folder)) is None:
+        # Imports share name lookups, but never cache type or link metadata.
         listed = {}
         with os.scandir(folder) as entries:
             for entry in entries:
-                name = entry.name.lower() if os.name == "nt" else entry.name
-                listed.setdefault(name, entry)
+                listed.setdefault(_name_key(entry.name), entry.name)
         listings[folder] = listed
-    return listed
+    return listed.get(key)
 
 
 def _walk_allowed_path(
@@ -237,84 +246,45 @@ def _walk_allowed_path(
     want_dir: bool,
     listings: dict[Path, _Listing] | None = None,
 ) -> Path:
-    """Resolve ``raw_path`` by walking actual ``os.scandir`` entries beneath a trusted root.
+    """Walk under a trusted root using on-disk names and fresh non-link checks."""
 
-    Every returned ``Path`` is built solely from trusted guard roots and OS
-    ``DirEntry.path`` values (never from untrusted path strings), rejecting any
-    symlink along the way and preserving exact on-disk casing on Windows.
-    ``listings`` keeps each folder's listing for the next path an import
-    checks, so files sharing a folder list it once.
-    """
-    listings = {} if listings is None else listings
-    trusted_root, parts = _relative_parts_under_root(raw_path, root_pairs)
-    current = trusted_root
-    if not parts:
-        if not current.exists():
-            raise RequestError(
-                404 if want_dir else 403,
-                "not_found" if want_dir else "path_not_allowed",
-                "Folder not found." if want_dir else "File not allowed.",
-            )
-        if want_dir and not current.is_dir():
-            raise RequestError(400, "usage", "Choose an existing local folder to scan.")
-        if not want_dir:
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                "Only regular local non-symlink files can be imported.",
-            )
-        return current
-    for idx, part in enumerate(parts):
-        is_last = idx == len(parts) - 1
-        matched: Path | None = None
-        try:
-            entry = _listing(current, listings).get(
-                part.lower() if os.name == "nt" else part
-            )
-            if entry is not None:
-                if entry.is_symlink():
+    def missing() -> RequestError:
+        return RequestError(
+            404 if want_dir else 403,
+            "not_found" if want_dir else "path_not_allowed",
+            "Folder not found." if want_dir else "File not accessible.",
+        )
+
+    current, parts = _relative_parts_under_root(raw_path, root_pairs)
+    try:
+        for idx in range(len(parts) + 1):
+            if idx:
+                if (
+                    matched := _matching_name(current, parts[idx - 1], listings)
+                ) is None:
+                    raise missing()
+                current /= matched
+            info = current.lstat()
+            if is_reparse_link(info):
+                raise RequestError(
+                    403, "path_not_allowed", "Symlinks cannot be scanned or imported."
+                )
+            is_last = idx == len(parts)
+            if is_last and not want_dir:
+                if not parts or not stat.S_ISREG(info.st_mode):
                     raise RequestError(
                         403,
                         "path_not_allowed",
-                        "Symlinks cannot be scanned or imported.",
+                        "Only regular local non-symlink files can be imported.",
                     )
-                if is_last and not want_dir:
-                    if not entry.is_file(follow_symlinks=False):
-                        raise RequestError(
-                            403,
-                            "path_not_allowed",
-                            "Only regular local non-symlink files can be imported.",
-                        )
-                elif not entry.is_dir(follow_symlinks=False):
-                    if is_last and want_dir:
-                        raise RequestError(
-                            400,
-                            "usage",
-                            "Choose an existing local folder to scan.",
-                        )
+            elif not stat.S_ISDIR(info.st_mode):
+                if is_last:
                     raise RequestError(
-                        404 if want_dir else 403,
-                        "not_found" if want_dir else "path_not_allowed",
-                        "Folder not found." if want_dir else "File not found.",
+                        400, "usage", "Choose an existing local folder to scan."
                     )
-                matched = Path(entry.path)
-        except RequestError:
-            raise
-        except OSError:
-            raise RequestError(
-                404 if want_dir else 403,
-                "not_found" if want_dir else "path_not_allowed",
-                "Folder not found." if want_dir else "File not accessible.",
-            ) from None
-        if matched is None:
-            raise RequestError(
-                404 if want_dir else 403,
-                "not_found" if want_dir else "path_not_allowed",
-                "Folder not found."
-                if want_dir
-                else "Only regular local non-symlink files can be imported.",
-            )
-        current = matched
+                raise missing()
+    except OSError:
+        raise missing() from None
     return current
 
 
@@ -468,6 +438,10 @@ def _validated_plan_files(
                 "Only regular local non-symlink files can be imported.",
             )
         canon_path, info = resolved
+        if not any(canon_path.is_relative_to(root) for _, root in root_pairs):
+            raise RequestError(
+                403, "path_not_allowed", "That file is outside the allowed folders."
+            )
         if is_cloud_offline(info):
             raise RequestError(409, "online_only", online_only_message(canon_path))
         # Never trust client-supplied role; classify server-side.

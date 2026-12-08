@@ -317,6 +317,37 @@ def test_quick_scan_scoping_links_and_limits(
         assert len(_files(capped)) == 1
 
 
+def test_quick_scan_path_lookup_stops_after_the_matching_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    intake = tmp_path / "intake"
+    folder = intake / "Alice"
+    _write_fastq(folder / "AL123_R1.fastq")
+    real_scandir = os.scandir
+    looked_up = []
+
+    @contextmanager
+    def stop_at_match(path: Any = ".") -> Iterator[Any]:
+        with real_scandir(path) as entries:
+            if isinstance(path, int) or Path(path) != intake.resolve():
+                yield entries
+                return
+
+            def listing() -> Iterator[os.DirEntry[str]]:
+                looked_up.append(path)
+                yield next(entries)
+                raise AssertionError("scan-path lookup read past the matching folder")
+
+            yield listing()
+
+    with _scan_server(tmp_path, intake) as client:
+        monkeypatch.setattr(os, "scandir", stop_at_match)
+        status, result = _scan(client, folder)
+        assert status == 200, result
+        assert set(_files(result)) == {"AL123_R1.fastq"}
+        assert looked_up == [intake.resolve()]
+
+
 def test_scan_routes_are_blocked_on_a_remote_server(tmp_path: Path) -> None:
     managed = tmp_path / "managed"
     managed.mkdir()
@@ -775,6 +806,60 @@ def test_an_import_by_scan_id_rechecks_each_file_on_disk(
         )
         assert (status, skipped["imported"]) == (200, [])
         assert os.path.realpath(notes.parent) not in listed
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="symbolic links need privileges on Windows"
+)
+def test_import_rechecks_an_ancestor_swapped_between_file_validations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    intake = tmp_path / "intake"
+    alice = intake / "Alice"
+    kit = alice / "genome.txt"
+    vcf = alice / "AL123.vcf"
+    outside = tmp_path / "outside"
+    _write_raw_kit(kit)
+    _write_vcf(vcf)
+    _write_vcf(outside / vcf.name, sample="OUTSIDE")
+    real_open = Path.open
+
+    @contextmanager
+    def swap_after_reading_kit(stream: BinaryIO) -> Iterator[BinaryIO]:
+        with stream:
+            yield stream
+        alice.rename(tmp_path / "Alice-moved")
+        alice.symlink_to(outside, target_is_directory=True)
+
+    def swapping_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        stream = real_open(path, *args, **kwargs)
+        return swap_after_reading_kit(stream) if path == kit.resolve() else stream
+
+    with _scan_server(tmp_path, intake) as client:
+        version = _library(client)["version"]
+        monkeypatch.setattr(Path, "open", swapping_open)
+        status, result = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": version,
+                "plan": {
+                    "schema": scan_module.PLAN_SCHEMA,
+                    "entries": [
+                        {
+                            "name": "Alice",
+                            "files": [{"path": str(p)} for p in (kit, vcf)],
+                        }
+                    ],
+                },
+            },
+        )
+        assert alice.is_symlink()
+        assert (status, result["error"]["code"] if "error" in result else result) == (
+            403,
+            "path_not_allowed",
+        )
+        assert _library(client)["people"] == []
 
 
 def test_a_deep_scan_lets_its_walk_go_once_it_ends(tmp_path: Path) -> None:

@@ -75,6 +75,7 @@ async function startFixtureServer(t) {
     finish: false,
     deepPlan: undefined,
     statusFailures: 0,
+    cancelFailures: 0,
     conflicts: 0,
     importRefusals: [],
     race: undefined,
@@ -115,6 +116,10 @@ async function startFixtureServer(t) {
         done();
         state.raceAnswered = true;
         return;
+      }
+      if (request.method === "DELETE" && state.cancelFailures > 0) {
+        state.cancelFailures -= 1;
+        return send(500, { error: { code: "internal" } });
       }
       if (request.method === "DELETE" && state.race) {
         state.cancelled += 1;
@@ -432,6 +437,24 @@ test("#2309: a failed progress check keeps the deep scan, with Check again and C
   const deadline = Date.now() + 10_000;
   while (state.cancelled < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(state.cancelled, 2);
+});
+
+test("#2309: Check again shows the finished deep plan after a failed cancel", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture);
+  state.statusFailures = 1;
+  state.cancelFailures = 1;
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  const checkAgain = page.getByRole("button", { name: "Check again" });
+  await checkAgain.waitFor();
+
+  await page.getByRole("button", { name: "Cancel scan" }).click();
+  await page.getByRole("alert").getByText("Couldn't cancel the deeper scan. Try again.").waitFor();
+  state.finish = true;
+  await checkAgain.click();
+  await page.getByRole("checkbox", { name: "S202", exact: true }).waitFor();
+  assert.equal(state.cancelled, 0);
 });
 
 test("#2309: a deep plan larger than a request imports by scan ID with only the decisions", async (t) => {
