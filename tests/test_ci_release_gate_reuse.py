@@ -326,6 +326,7 @@ def run_name(
         r"inputs\[([\w-]+)\]", lambda m: f"inputs[{m[1]!r}]", expression
     )
     expression = expression.replace("&&", " and ").replace("||", " or ")
+    expression = re.sub(r"!(?!=)", " not ", expression)
 
     def value(node: ast.AST) -> str | bool:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -337,6 +338,8 @@ def run_name(
             and isinstance(node.slice, ast.Constant)
         ):
             return inputs.get(node.slice.value, "")
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not value(node.operand)
         if isinstance(node, ast.BoolOp):
             result = value(node.values[0])
             for operand in node.values[1:]:
@@ -358,6 +361,14 @@ def run_name(
         ):
             template, *arguments = (value(argument) for argument in node.args)
             return str(template).format(*arguments)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "contains"
+        ):
+            # GitHub compares strings case-insensitively.
+            haystack, needle = (str(value(argument)) for argument in node.args)
+            return needle.lower() in haystack.lower()
         raise AssertionError(f"Unreviewed run-name expression: {ast.dump(node)}")
 
     return str(value(ast.parse(expression, mode="eval").body)) or name[1]
@@ -376,11 +387,6 @@ def test_reuse_titles_match_the_run_names_of_the_preflight_dispatches() -> None:
     assert run_name(gate.CLI_SMOKE, {"skip-macos": True}) == gate.NON_MACOS_SMOKE_TITLE
     # App release names stay what app_release_watch.yml counts.
     assert run_name(gate.LAB, {"app_release": TAG}) == f"Install Lab: app {TAG}"
-    # A non-candidate dispatch can spell the candidate title through its tag,
-    # but it can't pass: it checks out refs/tags/<tag>, which doesn't exist,
-    # and its publish job refuses a draft release.
-    spoof = run_name(gate.GUI, {"tag": f"{TAG} (candidate)"})
-    assert spoof == gate.gui_title(TAG)
 
 
 @pytest.mark.parametrize(
@@ -392,6 +398,19 @@ def test_reuse_titles_match_the_run_names_of_the_preflight_dispatches() -> None:
         (gate.LAB, {"app_run": "1234"}),
         (gate.LAB, {"app_run": "1234", "candidate": True, "no_apt_cache": True}),
         (gate.LAB, {"app_run": "1234", "app_release": TAG, "candidate": True}),
+        # Free text must not spell another dispatch's reusable title.
+        (gate.GUI, {"tag": f"{TAG} (candidate)"}),
+        (gate.LAB, {"app_run": "1234 (candidate)"}),
+        (gate.LAB, {"app_release": "run 1234 (candidate)"}),
+        # app-source tests app_run, not the GUI run app_release names (#2449).
+        (
+            gate.LAB,
+            {
+                "app_release": "run 1234 (candidate)",
+                "app_run": "5678",
+                "candidate": True,
+            },
+        ),
         ("ubuntu_ci.yml", {"optional-tools-only": True}),
         ("ubuntu_ci.yml", {"balanced-full-suite": True}),
         ("windows_ci.yml", {"positioned-io": True}),
@@ -407,6 +426,49 @@ def test_other_dispatch_inputs_never_get_a_reusable_title(
         **gate.FULL_SUITE_TITLES,
     }
     assert run_name(workflow, inputs) != reusable[workflow]
+
+
+# Text inputs that try to spell a reusable title, and the preflight's own.
+SPOOFED_TEXT = (
+    "",
+    TAG,
+    "1234",
+    "5678",
+    f"{TAG} (candidate)",
+    "1234 (candidate)",
+    "run 1234",
+    "run 1234 (candidate)",
+    "full suite",
+)
+
+
+def dispatch_inputs(workflow: str) -> list[dict[str, str | bool]]:
+    """Every combination of a gate's dispatch inputs, text from SPOOFED_TEXT."""
+    source = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+    fields = yaml.safe_load(source)[True]["workflow_dispatch"]["inputs"]
+    combinations: list[dict[str, str | bool]] = [{}]
+    for field, spec in fields.items():
+        values = (False, True) if spec.get("type") == "boolean" else SPOOFED_TEXT
+        combinations = [{**c, field: v} for c in combinations for v in values]
+    return combinations
+
+
+@pytest.mark.parametrize(
+    ("workflow", "reusable", "preflight"),
+    [
+        (gate.GUI, gate.gui_title(TAG), {"tag": TAG, "candidate": True}),
+        (gate.LAB, gate.lab_title(1234), {"app_run": "1234", "candidate": True}),
+        *((name, title, {}) for name, title in gate.FULL_SUITE_TITLES.items()),
+    ],
+)
+def test_only_the_preflight_dispatch_gets_a_reusable_title(
+    workflow: str, reusable: str, preflight: dict[str, str | bool]
+) -> None:
+    for inputs in dispatch_inputs(workflow):
+        dispatched = {field: v for field, v in inputs.items() if v}
+        assert (run_name(workflow, inputs) == reusable) is (dispatched == preflight), (
+            inputs
+        )
 
 
 def test_every_gate_input_that_changes_a_run_is_in_its_title() -> None:
