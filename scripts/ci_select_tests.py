@@ -43,6 +43,7 @@ CI_TESTS = (
     "tests/test_workflow_paths.py",
     SITE_SOURCE_TEST,
     "tests/test_python_size.py",
+    "tests/test_ci_tighten_size_ceilings.py",
     "tests/test_test_smells.py",
     "tests/test_mypy_policy.py",
     "tests/test_ci_certify.py",
