@@ -413,7 +413,12 @@ export class RemoteAccessStore {
                 this.signOutAllMarkerFailures.add(target);
             }
             await this.writeStoreFile(target, serializeSessions([]));
+            // The empty store must be on disk before its marker goes, or a power loss could bring the old sessions
+            // back without their intent. A failed sync keeps the intent for a retry.
+            await syncDirectory(path.dirname(target));
             await rm(marker, { force: true });
+            // Best effort: losing the removal only leaves a marker for an already-empty store, cleared on retry.
+            await syncDirectory(path.dirname(marker)).catch(() => undefined);
             this.signOutAllIntents.delete(target);
             this.signOutAllMarkerFailures.delete(target);
             this.pendingRevocations.delete(target);
