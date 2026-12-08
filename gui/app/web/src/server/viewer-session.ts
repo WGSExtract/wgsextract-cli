@@ -114,6 +114,20 @@ export async function checkLibraryTracks(inputs: string[], context: RequestHandl
     return results;
 }
 
+/**
+ * viewer-reference's arguments. Each approved path is its own argument: on Windows, PowerShell's
+ * `-File` splits `--name=C:\path` at the drive colon before Python sees it. Callers pass only
+ * absolute paths, so no value reads as an option.
+ */
+export function viewerReferenceArgs(input: string, config: string, mitoOrigin: boolean, approvedOnlineOnly: readonly string[]) {
+    return [
+        input,
+        config,
+        ...(mitoOrigin ? ["--mito-origin"] : []),
+        ...approvedOnlineOnly.flatMap((file) => ["--approved-online-only", file]),
+    ];
+}
+
 export async function openLibraryViewer(requested: string, locus: string, context: RequestHandlerContext, files: ViewerFiles, trackPaths: string[] = [], build?: ViewerBuild, scope = localViewerPath, approvedOnlineOnly: readonly string[] = []): Promise<LibraryViewerSession | ViewerProblemResult> {
     const trimmedLocus = locus.trim();
     const initialRsid = /^rs\d+$/i.test(trimmedLocus) ? trimmedLocus : undefined;
@@ -136,11 +150,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     const script = await resolvePlatformScriptPath(path.join(context.bundleRoot, "scripts", "viewer-reference.sh"), context.bundleRoot);
     // rCRS-numbered rows need the reference's mitochondrion identified by sequence, not length.
     const rcrs = position?.toLowerCase().startsWith(`${rcrsContig.toLowerCase()}:`) ?? false;
-    const flags = [
-        ...(rcrs ? ["--mito-origin"] : []),
-        ...approvedOnlineOnly.map((file) => `--approved-online-only=${file}`),
-    ];
-    const result = await context.runProcess(script, [input, library.config, ...flags], {
+    const result = await context.runProcess(script, viewerReferenceArgs(input, library.config, rcrs, approvedOnlineOnly), {
         cwd: context.bundleRoot,
         env: { ...process.env, ...bundleEnvironment(context.bundleRoot) },
         timeoutMs: 30_000,

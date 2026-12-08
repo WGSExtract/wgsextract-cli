@@ -20,12 +20,19 @@ def mitochondrial_origin(fasta: str, lengths: dict[str, int]) -> str:
     return (mito_origin(sequence) or "unrecognised") if sequence else ""
 
 
+# The most approvals one viewer request may carry (maxApprovedOnlineOnly in
+# viewer-context.ts). A problem never names more files than this leaves room for.
+MAX_APPROVED_ONLINE_ONLY = 64
+
+
 class OnlineOnlyApprovals:
     """The online-only files the person was shown and approved. The viewer
     reads no other online-only file: reading one downloads it."""
 
     def __init__(self, paths: Iterable[str] = ()) -> None:
-        self._keys = {_online_only_key(path) for path in paths}
+        approved = set(paths)
+        self.count = len(approved)
+        self._keys = {_online_only_key(path) for path in approved}
 
     def allows(self, path: str | Path) -> bool:
         return _online_only_key(path) in self._keys
@@ -41,11 +48,18 @@ class OnlineOnlyApprovals:
 
 
 def _online_only_key(path: str | Path) -> str:
-    return os.path.normcase(os.path.abspath(os.fspath(path)))
+    # Both sides are paths this script derived, so no case-folding: on a
+    # case-sensitive filesystem a case-different name is another file.
+    return os.path.abspath(os.fspath(path))
 
 
-def _online_only_problem(files: list[Path]) -> dict[str, Any]:
-    """Name every file to approve; the request that approves them proceeds."""
+def _online_only_problem(
+    files: list[Path], approvals: OnlineOnlyApprovals
+) -> dict[str, Any]:
+    """Name every file to approve; the request that approves them proceeds,
+    unless it would carry more approvals than one request may."""
+    if approvals.count + len(files) > MAX_APPROVED_ONLINE_ONLY:
+        return {"problem": "onlineOnlyTooMany"}
     return {
         "problem": "trackOnlineOnly",
         "fileName": ", ".join(file.name for file in files),
@@ -247,7 +261,7 @@ def resolve_reference(
         [Path(input_path), *map(Path, index_paths(input_path, kind))]
     )
     if track_blocked:
-        return _online_only_problem(track_blocked)
+        return _online_only_problem(track_blocked, approvals)
     tool = get_tool_path("samtools" if is_alignment else "bcftools")
     if not tool:
         return {"problem": "headerToolMissing"}
@@ -377,7 +391,7 @@ def resolve_reference(
                 ),
             }
     if pending:
-        return _online_only_problem(pending)
+        return _online_only_problem(pending, approvals)
     return {"problem": "referenceUnverified" if unverified else "referenceMissing"}
 
 

@@ -20,16 +20,20 @@ type LibrarySnapshot = {
     unlisted?: LibraryFile[];
 };
 
-// Bounds on one request's approvals: a path no longer than PATH_MAX.
+// Bounds on one request's approvals: a path no longer than PATH_MAX. viewer_reference.py
+// names no more files than this cap leaves room for (MAX_APPROVED_ONLINE_ONLY).
 const maxApprovedOnlineOnly = 64;
 const maxApprovedPathLength = 4096;
 
-/** The online-only files the person approved after the viewer named them; nothing else online-only is read. */
-function approvedOnlineOnlyPaths(value: unknown): string[] {
+/**
+ * The online-only files the person approved after the viewer named them; nothing else online-only
+ * is read. Each is absolute, so it can't be read as an option. Undefined when there are too many.
+ */
+function approvedOnlineOnlyPaths(value: unknown): string[] | undefined {
     if (value === undefined) return [];
-    if (Array.isArray(value) && value.length <= maxApprovedOnlineOnly &&
-        value.every((file: unknown): file is string => typeof file === "string" && file.length > 0 && file.length <= maxApprovedPathLength)) {
-        return value;
+    if (Array.isArray(value) && value.every((file: unknown): file is string =>
+        typeof file === "string" && file.length <= maxApprovedPathLength && path.isAbsolute(file))) {
+        return value.length <= maxApprovedOnlineOnly ? value : undefined;
     }
     throw new HttpError(400, "Invalid online-only approvals.");
 }
@@ -49,8 +53,10 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
     if (!library && !result && !jobInput) throw new HttpError(400, "Invalid viewer selection.");
     if (locus !== undefined && (typeof locus !== "string" || locus.length > 128)) throw new HttpError(400, "Invalid viewer locus.");
     if (build !== undefined && !isViewerBuild(build)) throw new HttpError(400, "Invalid viewer build.");
-    const approved = new Set(approvedOnlineOnlyPaths(body.approvedOnlineOnly));
+    const approvals = approvedOnlineOnlyPaths(body.approvedOnlineOnly);
     if (context.manifest.id !== "wgs-extract") throw new HttpError(403, "The viewer requires the WGS Extract bundle.");
+    if (!approvals) return { problem: "onlineOnlyTooMany" };
+    const approved = new Set(approvals);
     const jobServer = context.jobServer;
     const address = jobServer?.activeAddress();
     const base = address && localJobServerURL(address.url);

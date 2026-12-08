@@ -343,7 +343,7 @@
           {:else if problem === "indexMissing"}
             {#if repair}<button class="quiet" type="button" onclick={repair}>{t.repair}</button>{/if}
             <a class="ui-button" data-size="small" href={indexHref}>{t.indexTool}</a>
-          {:else if problem.startsWith("reference")}
+          {:else if problem.startsWith("reference") || problem === "onlineOnlyTooMany"}
             <a class="ui-button" data-size="small" href="/next/references/genomes">{t.references}</a>
           {:else if problem === "trackMissing"}
             <a class="ui-button" data-size="small" href="/next/add">{t.add}</a>

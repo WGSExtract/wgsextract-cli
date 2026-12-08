@@ -316,7 +316,11 @@ test("#2223, #2368: contextual viewer names online-only files and reads only the
         assert.deepEqual(await (await next(selection)).json(), { problem: "trackOnlineOnly", fileName: "sample.bam", onlineOnlyPaths: [named] });
     }
     assert.equal(resolverCalls, 0);
-    assert.equal((await next({ source: "library", fileId, approvedOnlineOnly: "all" })).status, 400);
+    for (const approvedOnlineOnly of ["all", ["--mito-origin"], ["relative/hg38.fa.fai"], [""]]) {
+        assert.equal((await next({ source: "library", fileId, approvedOnlineOnly })).status, 400);
+    }
+    const tooMany = Array.from({ length: 65 }, (_, n) => path.join(f.root, `approved-${n}.fa`));
+    assert.deepEqual(await (await next({ source: "library", fileId, approvedOnlineOnly: tooMany })).json(), { problem: "onlineOnlyTooMany" });
 
     // Retrying with the named path opens the viewer and forwards exactly the approved files.
     const seenFlags = [];
@@ -329,8 +333,8 @@ test("#2223, #2368: contextual viewer names online-only files and reads only the
         assert.ok(opened.id && opened.files, opened.problem);
         await fetch(`${f.base}/api/viewer/close`, nextPost({ id: opened.id }));
     }
-    const trackFlags = [...new Set([f.input, requested])].map((file) => `--approved-online-only=${file}`);
-    assert.deepEqual(seenFlags, [trackFlags, [`--approved-online-only=${requested}`], [`--approved-online-only=${requested}`]]);
+    const trackFlags = [...new Set([f.input, requested])].flatMap((file) => ["--approved-online-only", file]);
+    assert.deepEqual(seenFlags, [trackFlags, ["--approved-online-only", requested], ["--approved-online-only", requested]]);
 
     // viewer-reference names a reference file the track's approval doesn't cover; approving it proceeds.
     const outsideNext = await contextViewer(t, f, {
@@ -338,7 +342,7 @@ test("#2223, #2368: contextual viewer names online-only files and reads only the
     });
     const dictionary = path.join(f.root, "reference", "hs38.dict");
     f.context.runProcess = async (script, args, options) => {
-        if (!args.includes(`--approved-online-only=${dictionary}`)) {
+        if (!args.includes(dictionary)) {
             return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict", onlineOnlyPaths: [dictionary] }), stderr: "" };
         }
         return defaultRunProcess(script, args, options);

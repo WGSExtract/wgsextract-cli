@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -181,6 +182,136 @@ def test_2368_approving_a_vcf_does_not_let_body_sampling_read_other_references(
     assert opened["fasta"] == str(online)
 
 
+def test_2368_unapproved_sequence_dictionary_is_named_and_approving_it_proceeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_dict")
+    genomes, config = _library(tmp_path)
+    fasta, _fai = _reference(genomes, "hg38.fa")
+    m5 = "0" * 32
+    dictionary = genomes / "hg38.dict"
+    dictionary.write_text(
+        f"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:{_CHR1}\tM5:{m5}\n", encoding="utf-8"
+    )
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"placeholder-bam")
+    _patch_cloud_stats(monkeypatch, {dictionary.stat().st_ino: _ONLINE_ONLY})
+    _alignment_tools(monkeypatch)
+    # An M5 in the header makes the viewer check the reference's .dict.
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metadata.get_bam_header",
+        lambda _path: f"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:{_CHR1}\tM5:{m5}\n",
+    )
+
+    with monkeypatch.context() as mp:
+        attempts = _forbid_reads(mp, {dictionary})
+        problem = module.resolve_reference(str(bam), str(config))
+        assert problem == {
+            "problem": "trackOnlineOnly",
+            "fileName": dictionary.name,
+            "onlineOnlyPaths": [str(dictionary)],
+        }
+        assert attempts == []
+
+    opened = module.resolve_reference(
+        str(bam), str(config), approved_online_only=problem["onlineOnlyPaths"]
+    )
+    assert opened == {"fasta": str(fasta), "locus": "chr1:1-100"}
+
+
+def test_2368_vcf_detection_reads_no_online_only_file_when_the_folder_is_too_large(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+    from wgsextract_cli.core.ref_library.assets import ReferenceProbe
+
+    module = _load_viewer_reference_module("viewer_reference_2368_folder")
+    genomes, config = _library(tmp_path)
+    online, online_fai = _reference(genomes, "hg38.fa")
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    _patch_cloud_stats(
+        monkeypatch,
+        {online.stat().st_ino: _ONLINE_ONLY, online_fai.stat().st_ino: _ONLINE_ONLY},
+    )
+    header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.utils.run_command",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=header),
+    )
+    detections: list[bool] = []
+
+    def fake_identify(*_args: Any, allow_online_only: bool, **_kw: Any) -> Any:
+        detections.append(allow_online_only)
+        return SimpleNamespace(build=None, naming=None)
+
+    monkeypatch.setattr(vcf_reference, "identify_vcf_reference", fake_identify)
+    approved = [str(vcf), str(online), str(online_fai)]
+
+    # Every online-only file listed is approved, but the folder can't be
+    # listed within bounds, so detection may not read any online-only file.
+    # With the FASTA and its index, one entry past the bound.
+    for number in range(ReferenceProbe().max_entries - 1):
+        (genomes / f"notes-{number}.txt").touch()
+    with monkeypatch.context() as mp:
+        attempts = _forbid_reads(mp, {online, online_fai})
+        result = module.resolve_reference(
+            str(vcf), str(config), approved_online_only=approved
+        )
+        assert attempts == []
+    assert result == {"problem": "referenceMissing"}
+    assert detections == [False]
+
+    (genomes / "notes-0.txt").unlink()
+    module.resolve_reference(str(vcf), str(config), approved_online_only=approved)
+    assert detections == [False, True]
+
+
+def test_2368_a_problem_never_names_more_files_than_one_request_may_approve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_cap")
+    genomes, config = _library(tmp_path)
+    fasta, _fai = _reference(genomes, "hg38.fa")
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"placeholder-bam")
+    _patch_cloud_stats(monkeypatch, {fasta.stat().st_ino: _ONLINE_ONLY})
+    _alignment_tools(monkeypatch)
+    earlier = [str(tmp_path / f"approved-{n}.fa") for n in range(64)]
+
+    # Earlier approvals stay in the retry, so naming one more file would make
+    # the retry carry 65 approvals, past viewer-context.ts's cap of 64.
+    assert module.resolve_reference(
+        str(bam), str(config), approved_online_only=earlier
+    ) == {"problem": "onlineOnlyTooMany"}
+    assert module.resolve_reference(
+        str(bam), str(config), approved_online_only=earlier[1:]
+    ) == {
+        "problem": "trackOnlineOnly",
+        "fileName": fasta.name,
+        "onlineOnlyPaths": [str(fasta)],
+    }
+
+
+def test_2368_approving_a_case_different_path_does_not_approve_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_case")
+    fai = tmp_path / "hg38.fa.fai"
+    fai.write_text("chr1\t100\t6\t50\t51\n", encoding="utf-8")
+    other_case = tmp_path / "HG38.fa.fai"
+    if other_case.exists():
+        pytest.skip("Needs a case-sensitive filesystem, where HG38 is another file.")
+    _patch_cloud_stats(monkeypatch, {fai.stat().st_ino: _ONLINE_ONLY})
+
+    approvals = module.OnlineOnlyApprovals([str(other_case)])
+    assert approvals.unapproved([fai]) == [fai]
+    assert module.OnlineOnlyApprovals([str(fai)]).unapproved([fai]) == []
+
+
 def test_2368_script_takes_each_approved_path_from_its_own_argument(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -196,9 +327,11 @@ def test_2368_script_takes_each_approved_path_from_its_own_argument(
         [
             "/data/sample.bam",
             "/cfg/config.toml",
-            "--approved-online-only=/refs/-odd, name.fa",
+            "--approved-online-only",
+            "C:\\Users\\me\\refs\\-odd, name.fa",
             "--mito-origin",
-            "--approved-online-only=/refs/-odd, name.fa.fai",
+            "--approved-online-only",
+            "/refs/-odd, name.fa.fai",
         ]
     )
     assert calls == [
@@ -208,7 +341,7 @@ def test_2368_script_takes_each_approved_path_from_its_own_argument(
             {
                 "mito": True,
                 "approved_online_only": [
-                    "/refs/-odd, name.fa",
+                    "C:\\Users\\me\\refs\\-odd, name.fa",
                     "/refs/-odd, name.fa.fai",
                 ],
             },
