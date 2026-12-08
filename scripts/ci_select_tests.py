@@ -493,6 +493,7 @@ def select_tests(
             if ci_path(path)
             or test not in CI_TESTS
             or test in EXPLICIT_TEST_INPUTS.get(path, ())
+            or test in TOOL_CONFIG_READERS.get(path, ())
         }
         if path.startswith("gui/") and path.endswith(".py"):
             readers.update(

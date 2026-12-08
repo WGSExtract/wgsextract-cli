@@ -184,7 +184,8 @@ SCHEMA_LOADER = "load_schema"
 # needs only the root tests that read these files.
 TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
     ".git-blame-ignore-revs": (),
-    ".pre-commit-config.yaml": (),
+    # The agent-text hook test reads the pre-commit config via an imported ROOT.
+    ".pre-commit-config.yaml": ("tests/test_check_agent_text.py",),
     # The retired-command scan parses the justfile as a CLI caller.
     "justfile": ("tests/test_command_renames.py",),
 }
