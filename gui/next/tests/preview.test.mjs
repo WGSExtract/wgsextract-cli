@@ -319,3 +319,51 @@ test(
     assert.equal(await describePreviewForUrl("http://127.0.0.1:1"), null);
   }
 );
+
+test("instrumentPage is idempotent and logs diagnostics once per refused navigation (#2344)", async (t) => {
+  const logged = [];
+  t.mock.method(console, "error", (...args) => {
+    logged.push(args.join(" "));
+  });
+  const diagnostics =
+    "Preview server diagnostics for http://127.0.0.1:43210: exited (code=1, signal=null)\nstderr:\nboom";
+  let describeCalls = 0;
+  const describePreview = async () => {
+    describeCalls += 1;
+    return diagnostics;
+  };
+  const page = {
+    url: () => "http://127.0.0.1:43210/next/jobs",
+    async goto(target) {
+      throw new Error(`page.goto: net::ERR_CONNECTION_REFUSED at ${target}`);
+    },
+    async reload() {
+      throw new Error("page.reload: net::ERR_CONNECTION_REFUSED");
+    },
+  };
+
+  assert.equal(instrumentPage(page, describePreview), page);
+  assert.equal(instrumentPage(page, describePreview), page);
+
+  await assert.rejects(
+    () => page.goto("http://127.0.0.1:43210/next/jobs"),
+    (error) => {
+      assert.equal(error.message.split(diagnostics).length - 1, 1);
+      return true;
+    }
+  );
+  assert.equal(describeCalls, 1);
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0], diagnostics);
+
+  await assert.rejects(
+    () => page.reload(),
+    (error) => {
+      assert.equal(error.message.split(diagnostics).length - 1, 1);
+      return true;
+    }
+  );
+  assert.equal(describeCalls, 2);
+  assert.equal(logged.length, 2);
+  assert.equal(logged[1], diagnostics);
+});

@@ -93,8 +93,12 @@ function isConnectionRefused(error) {
   return /ERR_CONNECTION_REFUSED|Connection refused|Could not connect to the server/i.test(message);
 }
 
+const instrumentedPages = new WeakSet();
+
 /** Attach preview exit/stderr diagnostics when a page navigation fails with ERR_CONNECTION_REFUSED (#2344). */
 export function instrumentPage(page, describePreview = describePreviewForUrl) {
+  if (instrumentedPages.has(page)) return page;
+  instrumentedPages.add(page);
   const wrapNavigation = (method, targetFor) => {
     const original = page[method].bind(page);
     page[method] = async (...args) => {
