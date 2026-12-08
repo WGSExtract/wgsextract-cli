@@ -121,7 +121,7 @@ export class ReferenceRequestError extends Error {
   }
 }
 
-async function request(path: string, body: Record<string, unknown>, signal: AbortSignal, origin?: SubmissionOrigin) {
+async function request(path: string, body: Record<string, unknown>, signal?: AbortSignal, origin?: SubmissionOrigin) {
   const headers: Record<string, string> = { "content-type": "application/json", "x-gfc-token": desktopToken() };
   if (origin) headers["X-WGSE-Origin"] = originHeader(origin);
   const response = await fetch(`/api/next/references${path}`, {
@@ -191,7 +191,7 @@ export async function createReferenceFolders(expected: string[], signal: AbortSi
 export async function downloadReference(
   { kind, id, options }: DownloadSelection,
   approval: string | undefined,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
   origin?: SubmissionOrigin
 ) {
   const result = (await (await request("/download", { kind, id, approval, options }, signal, origin)).json()) as {

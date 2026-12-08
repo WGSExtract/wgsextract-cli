@@ -23,6 +23,7 @@ from wgsextract_cli.core.microarray.targets import (
     hg19_to_hg38_chain,
     installed_chain_copy,
 )
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -102,6 +103,7 @@ def find_installed_aadr_chain(
     outdir: str | Path | None = None,
     allow_outdir: bool = False,
     exists: Callable[[Path], bool] = Path.is_file,
+    local_only: bool = False,
 ) -> Path | None:
     """First installed hg19->hg38 chain for GRCh38 AADR projection across ``roots``."""
     if canonical_build(build or "") != "hg38":
@@ -110,10 +112,14 @@ def find_installed_aadr_chain(
         if not folder:
             continue
         candidate = Path(folder, HG19_TO_HG38_CHAIN.name)
-        if exists(candidate):
+        if exists(candidate) and (
+            not local_only or not is_cloud_offline_path(candidate)
+        ):
             return candidate
     if allow_outdir and outdir:
-        found = installed_chain_copy(HG19_TO_HG38_CHAIN, (outdir,))
+        found = installed_chain_copy(
+            HG19_TO_HG38_CHAIN, (outdir,), local_only=local_only
+        )
         if found is not None and exists(found):
             return found
     return None

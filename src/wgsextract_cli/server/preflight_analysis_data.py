@@ -258,7 +258,9 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
     except WGSExtractError:
         return []
     reflib, directories = liftover_library(params)
-    status = raw_liftover_chains.target_status(source, target, directories)
+    status = raw_liftover_chains.target_status(
+        source, target, directories, local_only=True
+    )
     if status.state != "download":
         return []
     return [
@@ -590,6 +592,7 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
                     outdir=outdir if outdir and read_scope.may_follow(outdir) else None,
                     allow_outdir=allow_analysis_chain,
                     exists=_present,
+                    local_only=True,
                 )
                 if chain_installed is None:
                     if allow_analysis_chain:

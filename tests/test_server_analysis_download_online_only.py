@@ -24,7 +24,10 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
 )
 from wgsextract_cli.api._specs.health import HealthPgsParams
-from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams
+from wgsextract_cli.api._specs.microarray import (
+    MicroarrayLiftoverParams,
+    MicroarrayParams,
+)
 from wgsextract_cli.commands import microarray_liftover
 from wgsextract_cli.commands.health.pgs import needs_calibration_reference
 from wgsextract_cli.core import (
@@ -37,6 +40,10 @@ from wgsextract_cli.core.alignment import cram_header
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.microarray import raw_parse
 from wgsextract_cli.core.microarray.raw_liftover_chains import CHAINS
+from wgsextract_cli.core.microarray.targets import (
+    HG19_TO_HG38_CHAIN,
+    genome_wide_target_path,
+)
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.server import job_api, public_downloads
 from wgsextract_cli.server.job_record import JobSnapshot
@@ -188,6 +195,27 @@ def test_2202_analysis_download_review_refuses_an_online_only_input_unread(
     assert attempts == []
 
 
+def test_2202_public_download_refuses_online_only_input_before_planning(
+    setup: _Setup,
+) -> None:
+    options, online_only = setup.options("microarray/liftover")
+    attempts = setup.go_online_only(online_only)
+
+    def refuse_planning(*args: object, **kwargs: object) -> None:
+        pytest.fail("public_download_plan ran before online-only refusal")
+
+    setup.monkeypatch.setattr(public_downloads, "public_download_plan", refuse_planning)
+    with pytest.raises(RequestError) as refused:
+        public_downloads.review_or_launch(
+            setup.manager,
+            setup.guard,
+            {"kind": "analysis", "id": "microarray/liftover", "options": options},
+            None,
+        )
+    assert (refused.value.status, refused.value.code) == (409, "file_online_only")
+    assert attempts == []
+
+
 @pytest.mark.parametrize("op", _INPUT_READING_OPS)
 def test_2202_analysis_download_launch_refuses_an_online_only_input_unread(
     setup: _Setup, op: str
@@ -291,4 +319,67 @@ def test_2202_estimate_never_opens_an_online_only_kit_or_scoring_file(
     )
     # A cached Catalog file counts as its calibrated ID.
     assert needs_calibration_reference(catalog)
+    assert attempts == []
+
+
+def test_2202_liftover_estimate_and_review_do_not_hash_an_online_only_chain(
+    setup: _Setup,
+) -> None:
+    chain = setup.library / HG19_TO_HG38_CHAIN.name
+    chain.write_bytes(b"placeholder")
+    options = {"input": str(setup.kit), "source_build": "37", "target": "38"}
+    attempts = setup.go_online_only(chain)
+
+    params = MicroarrayLiftoverParams(input=setup.kit, source_build="37", target="38")
+    assert [asset.label for asset in missing_analysis_data(params, None)] == [
+        chain.name
+    ]
+    status, plan = public_downloads.review_or_launch(
+        setup.manager,
+        setup.guard,
+        {"kind": "analysis", "id": "microarray/liftover", "options": options},
+        None,
+    )
+    assert status == 200
+    assert plan["files"] == [chain.name]
+    assert attempts == []
+
+
+@pytest.mark.parametrize("placeholder", ["target", "inputs", "chain"])
+def test_2202_legacy_microarray_estimate_does_not_read_online_only_target_files(
+    setup: _Setup, placeholder: str
+) -> None:
+    target = Path(genome_wide_target_path(str(setup.library), "hg38"))
+    target.parent.mkdir()
+    target.write_bytes(b"stale target")
+    target.with_name(target.name + ".tbi").touch()
+    inputs = target.with_name(target.name + ".inputs.json")
+    chain = setup.library / HG19_TO_HG38_CHAIN.name
+    if placeholder == "inputs":
+        inputs.write_text("{}", encoding="utf-8")
+    if placeholder == "chain":
+        chain.write_bytes(b"placeholder")
+    attempts = setup.go_online_only(
+        {"target": target, "inputs": inputs, "chain": chain}[placeholder]
+    )
+
+    params = MicroarrayParams(input=setup.calls, formats="23andme_v3")
+    assert chain.name in {
+        asset.label for asset in missing_analysis_data(params, "hg38")
+    }
+    assert attempts == []
+
+
+def test_2202_aadr_estimate_does_not_hash_an_online_only_chain_in_the_output_folder(
+    setup: _Setup,
+) -> None:
+    chain = setup.outdir / "downloads" / HG19_TO_HG38_CHAIN.name
+    chain.parent.mkdir()
+    chain.write_bytes(b"placeholder")
+    attempts = setup.go_online_only(chain)
+
+    params = MicroarrayParams(input=setup.calls, formats="aadr_ho", outdir=setup.outdir)
+    assert [asset.label for asset in missing_analysis_data(params, "hg38")] == [
+        chain.name
+    ]
     assert attempts == []

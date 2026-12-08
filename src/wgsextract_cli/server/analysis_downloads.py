@@ -244,7 +244,9 @@ def _liftover_chains(
                 return Path(), []
     reflib, directories = liftover_library(params)
     if source is not None:
-        status = raw_liftover_chains.target_status(source, target, directories)
+        status = raw_liftover_chains.target_status(
+            source, target, directories, local_only=True
+        )
         if status.state in ("ready", "download"):
             return Path(reflib), list(status.missing)
         return Path(reflib), []

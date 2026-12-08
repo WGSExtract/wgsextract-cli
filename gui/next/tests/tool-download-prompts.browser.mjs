@@ -488,6 +488,104 @@ test(
 );
 
 test(
+  "#2224: returning during an approved download POST offers recovery for its UUID",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    await routePgsMissing(page, {
+      op: "health/pgs",
+      kind: "job",
+      params: {
+        properties: {
+          input: { type: "string", format: "path" },
+          build: { type: "string", enum: ["GRCh37", "GRCh38"] },
+          trait: { type: "string" },
+        },
+        required: ["input", "build"],
+      },
+    });
+    const id = "7e80215c-ff08-47dd-8bb8-80cb36413d8a";
+    const posted = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    t.after(release.resolve);
+    const approvals = [];
+    await page.route("**/api/next/references/download", async (route) => {
+      const { approval } = route.request().postDataJSON();
+      if (approval) {
+        approvals.push(approval);
+        posted.resolve();
+        await release.promise;
+        await route.fulfill({ json: { job: { id } } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          consent: {
+            mode: "full",
+            approval: id,
+            origins: ["https://www.pgscatalog.org"],
+            folders: ["/allowed/pgs_catalog"],
+            files: ["PGS000297.json"],
+            downloadBytes: null,
+          },
+        },
+      });
+    });
+    let admitted = false;
+    await page.route(`**/api/next/jobs/${id}*`, (route) =>
+      admitted
+        ? route.fulfill({
+            json: { id, op: "health/pgs", status: "succeeded", created: "2026-01-01", result: { status: "ok" } },
+          })
+        : route.fulfill({ status: 404, json: { error: { code: "unknown_job", message: "Not found" } } })
+    );
+
+    const tool = `/next/tools/pgs/${slugFor("fixture")}/${slugFor("calls")}`;
+    await page.goto(`${url}${tool}`);
+    async function selectRun() {
+      await page.getByLabel("Trait", { exact: true }).selectOption("height");
+      await page.getByText("GRCh37", { exact: true }).click();
+    }
+    await selectRun();
+    const actions = page.getByRole("region", { name: "Tool actions" });
+    const review = actions.getByRole("button", { name: "Review download and run…" });
+    await review.click();
+    const dialog = page.getByRole("dialog", { name: "Review download and run" });
+    await dialog.getByRole("button", { name: "Allow download and run" }).click();
+    await posted.promise;
+
+    // Navigate within the app while the POST is still waiting for its reply.
+    async function navigate(path) {
+      await page.evaluate((href) => {
+        globalThis.history.pushState(null, "", href);
+        globalThis.dispatchEvent(new globalThis.PopStateEvent("popstate"));
+      }, path);
+    }
+    await navigate("/next/tools");
+    await actions.waitFor({ state: "detached" });
+    await navigate(tool);
+    await selectRun();
+    const recover = actions.getByRole("button", { name: "Find submitted job" });
+    await recover.click();
+    await actions.getByRole("alert").filter({ hasText: "Could not confirm the job." }).waitFor();
+    assert.equal(await recover.isVisible(), true, "404 cannot rule out the still-running POST");
+    assert.equal(await review.count(), 0);
+
+    admitted = true;
+    await recover.click();
+    await actions.getByRole("link", { name: "View result" }).waitFor();
+    const reply = page.waitForResponse((response) => response.url().endsWith("/references/download"));
+    release.resolve();
+    await reply;
+    assert.deepEqual(approvals, [id]);
+  }
+);
+
+test(
   "#2224: an accepted resource download keeps Recheck disabled until its job finishes",
   { timeout: 60_000 },
   async (t) => {

@@ -46,6 +46,7 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 from wgsextract_cli.core.network_policy import require_download
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -299,6 +300,8 @@ def _target_plan(
     target_build: str,
     template_roots: Sequence[str | None],
     chain_roots: Sequence[str] = (),
+    *,
+    local_only: bool = False,
 ) -> tuple[str, list[str], bool, dict[str, str | None], dict[str, object]]:
     out = genome_wide_target_path(reflib_dir, target_build)
     roots = _resolve_templates_roots(list(template_roots))
@@ -319,11 +322,15 @@ def _target_plan(
     builds = sorted(lifted_builds(template_roots))
     chain38_needed = target_build == "hg38" and bool(template_files)
     lifts: dict[str, str | None] = {
-        build: _installed_chain(reflib_dir, _CHAINS_TO_GRCH37[build], chain_roots)
+        build: _installed_chain(
+            reflib_dir, _CHAINS_TO_GRCH37[build], chain_roots, local_only=local_only
+        )
         for build in builds
     }
     chain38 = (
-        _installed_chain(reflib_dir, HG19_TO_HG38_CHAIN, chain_roots)
+        _installed_chain(
+            reflib_dir, HG19_TO_HG38_CHAIN, chain_roots, local_only=local_only
+        )
         if chain38_needed
         else None
     )
@@ -501,7 +508,8 @@ def missing_target_chains(
     def add_if_missing(source: ChainSource) -> None:
         if (
             source not in needed
-            and _installed_chain(reflib_dir, source, chain_roots) is None
+            and _installed_chain(reflib_dir, source, chain_roots, local_only=True)
+            is None
         ):
             needed.append(source)
 
@@ -511,15 +519,20 @@ def missing_target_chains(
     out = genome_wide_target_path(reflib_dir, target_build)
     out_path = Path(out)
     tbi_path = Path(out + ".tbi")
-    has_target = (
-        read_scope.may_follow(out_path)
-        and read_scope.may_follow(tbi_path)
+    inputs_path = Path(out + ".inputs.json")
+    # Both _target_plan and _is_current can read the sidecar; a missing
+    # sidecar is fine, but an online-only one can't confirm currency.
+    has_local_target = (
+        all(
+            read_scope.may_follow(path) and not is_cloud_offline_path(path)
+            for path in (out_path, tbi_path, inputs_path)
+        )
         and out_path.is_file()
         and tbi_path.is_file()
     )
-    if has_target:
+    if has_local_target:
         _, builds, chain38_needed, _, inputs = _target_plan(
-            reflib_dir, target_build, template_roots, chain_roots
+            reflib_dir, target_build, template_roots, chain_roots, local_only=True
         )
         current = _is_current(out, inputs)
     else:
@@ -602,19 +615,20 @@ def download_chain(source: ChainSource, dest: str) -> bool:
 
 
 def installed_chain_copy(
-    source: ChainSource, directories: Iterable[str | Path]
+    source: ChainSource, directories: Iterable[str | Path], *, local_only: bool = False
 ) -> Path | None:
     """The first copy of source in directories, or their downloads/, ref/ and
     microarray/ subdirectories (as ReferenceLibrary finds them), with its
     pinned SHA-256, else the first copy by that name (warned): a different
     chain places markers elsewhere, so a pinned copy later in the search order
-    wins."""
+    wins. Offline planning excludes online-only copies before hashing."""
     copies = [
         path
         for directory in directories
         for sub in ("", *DOWNLOAD_DIRS, "microarray")
         if read_scope.may_follow(path := Path(directory, sub, source.name))
         and path.is_file()
+        and (not local_only or not is_cloud_offline_path(path))
     ]
     for path in copies:
         stat = path.stat()
@@ -645,9 +659,13 @@ def _warn_unpinned_chain(path: str, name: str) -> None:
 
 
 def _installed_chain(
-    reflib_dir: str, source: ChainSource, search: Sequence[str] = ()
+    reflib_dir: str,
+    source: ChainSource,
+    search: Sequence[str] = (),
+    *,
+    local_only: bool = False,
 ) -> str | None:
-    found = installed_chain_copy(source, (*search, reflib_dir))
+    found = installed_chain_copy(source, (*search, reflib_dir), local_only=local_only)
     return str(found) if found else None
 
 

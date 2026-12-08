@@ -1,3 +1,9 @@
+<script module lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
+
+  const launching = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
   import type { JobsApi } from "../jobs/api.ts";
@@ -139,14 +145,23 @@
     }
     busy = true;
     notice = "";
+    if (approval) {
+      rememberUnresolvedDownload(requestKey, approval);
+      launching.add(approval);
+    }
     try {
-      const selection = selectionFor(target, params);
+      // Unlike a review, an approved POST can start a job after this prompt is gone.
       const outcome = await downloadReference(
-        selection,
+        selectionFor(target, params),
         approval,
-        scope.signal,
+        approval ? undefined : scope.signal,
         isAnalysis && approval ? origin : undefined
-      );
+      ).finally(() => {
+        if (approval) launching.delete(approval);
+      });
+      if (approval && (outcome.kind === "installed" || outcome.kind === "review")) {
+        forgetUnresolvedDownload(requestKey, approval);
+      }
       if (scope.signal.aborted) return;
       if (outcome.kind === "installed") {
         consent = undefined;
@@ -167,10 +182,14 @@
       consent = undefined;
       if (isAnalysis) {
         onStarted?.(outcome.id);
+        if (approval) forgetUnresolvedDownload(requestKey, approval);
         return;
       }
+      if (approval) forgetUnresolvedDownload(requestKey, approval);
       await trackDownload(outcome.id, requestKey);
     } catch (error) {
+      const refused = error instanceof ReferenceRequestError && error.status < 500 && error.code !== "job_id_in_use";
+      if (approval && refused) forgetUnresolvedDownload(requestKey, approval);
       if (scope.signal.aborted) return;
       consent = undefined;
       if (downloadingId) {
@@ -179,7 +198,7 @@
         notice = message("next.tools.downloadUncertain");
         return;
       }
-      if (approval && !(error instanceof ReferenceRequestError && error.status < 500)) {
+      if (approval && !refused) {
         setPending(approval, requestKey);
         noticeKind = "alert";
         notice = message("next.tools.downloadUncertain");
@@ -201,25 +220,28 @@
     if (busy || !pendingId) return;
     const id = pendingId;
     const idKey = pendingKey;
+    // A lookup can return 404 before the launch reaches the job server.
+    const wasLaunching = launching.has(id);
     busy = true;
     notice = "";
     try {
       const result = await checkPendingDownload(id, scope.signal, api);
       if (scope.signal.aborted) return;
-      if (result.kind === "missing") {
+      if (result.kind === "missing" && !wasLaunching) {
         setPending("");
         return;
       }
-      if (result.kind === "uncertain") {
+      if (result.kind !== "found") {
         noticeKind = "alert";
         notice = formText.couldNotConfirmTheJobCheck;
         return;
       }
-      setPending("");
       if (isAnalysis) {
         onStarted?.(id);
+        setPending("");
         return;
       }
+      setPending("");
       if (result.job.status === "succeeded") {
         onDownloaded?.();
         return;

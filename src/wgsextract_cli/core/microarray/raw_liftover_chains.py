@@ -181,6 +181,8 @@ def target_status(
     source: str | None,
     target: str,
     directories: Sequence[str],
+    *,
+    local_only: bool = False,
 ) -> TargetStatus:
     """How target can be reached from source (None: from any other build):
     the first route whose chains are all installed, else the first route."""
@@ -196,7 +198,11 @@ def target_status(
                     b,
                     CHAINS[(a, b)],
                     str(found)
-                    if (found := installed_chain_copy(CHAINS[(a, b)], directories))
+                    if (
+                        found := installed_chain_copy(
+                            CHAINS[(a, b)], directories, local_only=local_only
+                        )
+                    )
                     else None,
                 )
                 for a, b in pairs
