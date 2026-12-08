@@ -38,7 +38,7 @@ function wgsManifest() {
   };
 }
 
-async function startSettingsServer(t, { activeAddress, hostnames = [] } = {}) {
+async function startSettingsServer(t, { activeAddress, hostnames = [], jobServer } = {}) {
   t.mock.method(systemNetworkCost, "detect", async () => "unconstrained");
   const root = await mkdtemp(path.join(tmpdir(), "wgse-allow-removals-"));
   for (const [key, value] of Object.entries(dataEnvironment(root))) {
@@ -64,7 +64,7 @@ async function startSettingsServer(t, { activeAddress, hostnames = [] } = {}) {
     dynamicActions: new Map(),
     enableDevReload: false,
     hostnames,
-    jobServer: { activeAddress: () => currentActive, address: async () => currentActive, stop() {} },
+    jobServer: jobServer ?? { activeAddress: () => currentActive, address: async () => currentActive, stop() {} },
     localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
     manifest,
     maxBodyBytes: 65_536,
@@ -364,4 +364,140 @@ test("#2195: remote/phone sessions cannot remove catalog reference genomes even 
   assert.equal(localRemove.status, 200);
   assert.equal(localRemove.json.bytes_freed, 42);
   assert.equal(deleted.length, 1);
+});
+
+test("#2263: allowed-roots responses clear removalsRestartRequired after a restart and keep it after deferred or failed restarts", async (t) => {
+  const cliToken = "removals-restart-sync-token";
+  let listedJobs = [];
+  const upstream = createServer((req, res) => {
+    if (req.headers.authorization !== `Bearer ${cliToken}`) return res.writeHead(401).end();
+    res.setHeader("content-type", "application/json");
+    if (req.method === "GET" && req.url === "/v1/jobs") return res.end(JSON.stringify({ jobs: listedJobs }));
+    return res.writeHead(404).end("{}");
+  }).listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+
+  const makeAddress = (destructiveAllowed) => ({
+    url: `http://127.0.0.1:${upstream.address().port}/v1`,
+    token: cliToken,
+    destructiveAllowed,
+  });
+  let current = makeAddress(false);
+  let stopError;
+  let failStart = false;
+  let config;
+  const jobServer = {
+    activeAddress: () => current,
+    stop: async (onlyAddress) => {
+      if (onlyAddress && current !== onlyAddress) return;
+      if (stopError) throw stopError;
+      current = undefined;
+    },
+    address: async () => {
+      if (failStart) return undefined;
+      current = makeAddress(await readAllowRemovals(config));
+      return current;
+    },
+  };
+
+  const app = await startSettingsServer(t, { jobServer });
+  config = path.join(app.root, "config.toml");
+  const folder = path.join(app.root, "allowed-folder");
+  const secondFolder = path.join(app.root, "second-folder");
+  await mkdir(folder);
+  await mkdir(secondFolder);
+  await writeFile(config, "threads = 4\n");
+
+  const read = () => app.post("/api/next/settings", {});
+  const initial = await read();
+  assert.equal(initial.status, 200);
+  assert.equal(initial.json.removalsRestartRequired, false);
+
+  const save = (values) => app.post("/api/next/settings/save", {
+    path: initial.json.path,
+    target: initial.json.target,
+    values,
+  });
+  const roots = (payload) => app.post("/api/next/settings/allowed-roots", {
+    path: initial.json.path,
+    target: initial.json.target,
+    ...payload,
+  });
+
+  // Enable allow_removals, then add an allowed folder on an idle server: restart succeeds and clears the warning.
+  assert.equal((await save({ allow_removals: true })).json.removalsRestartRequired, true);
+  const liveAdd = await roots({ action: "add", folder, expected: [] });
+  assert.equal(liveAdd.status, 200);
+  assert.equal(liveAdd.json.rootsRestartRequired, false);
+  assert.equal(liveAdd.json.removalsRestartRequired, false);
+  assert.equal(current?.destructiveAllowed, true);
+  assert.equal((await read()).json.removalsRestartRequired, false);
+
+  // Disabling allow_removals sets the warning; a no-op add does not restart and keeps the warning set.
+  assert.equal((await save({ allow_removals: false })).json.removalsRestartRequired, true);
+  const noopAdd = await roots({ action: "add", folder, expected: liveAdd.json.allowedRoots });
+  assert.equal(noopAdd.status, 200);
+  assert.equal(noopAdd.json.removalsRestartRequired, true);
+  assert.equal(current?.destructiveAllowed, true);
+
+  // Active job defers the restart: both rootsRestartRequired and removalsRestartRequired remain true.
+  listedJobs = [{ id: "job-1", status: "running" }];
+  const deferredRemove = await roots({ action: "remove", folder: liveAdd.json.allowedRoots[0], expected: liveAdd.json.allowedRoots });
+  assert.equal(deferredRemove.status, 200);
+  assert.equal(deferredRemove.json.rootsRestartRequired, true);
+  assert.equal(deferredRemove.json.removalsRestartRequired, true);
+
+  // Stop failure during Apply now keeps removalsRestartRequired true.
+  listedJobs = [];
+  stopError = new Error("stop timed out");
+  const failedStop = await roots({ action: "apply" });
+  assert.equal(failedStop.status, 200);
+  assert.equal(failedStop.json.rootsRestartRequired, true);
+  assert.equal(failedStop.json.rootsRestartFailed, true);
+  assert.equal(failedStop.json.removalsRestartRequired, true);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+
+  // Replacement startup failure after stop clears activeAddress() still keeps removalsRestartRequired true.
+  stopError = undefined;
+  failStart = true;
+  const failedStart = await roots({ action: "apply" });
+  assert.equal(failedStart.status, 200);
+  assert.equal(failedStart.json.rootsRestartRequired, true);
+  assert.equal(failedStart.json.rootsRestartFailed, true);
+  assert.equal(failedStart.json.removalsRestartRequired, true);
+  assert.equal(current, undefined);
+  const retryFailed = await roots({ action: "apply" });
+  assert.equal(retryFailed.json.rootsRestartFailed, true);
+  assert.equal(retryFailed.json.removalsRestartRequired, true);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+
+  // Once replacement startup succeeds, Apply now clears both restart flags.
+  failStart = false;
+  const recovered = await roots({ action: "apply" });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.json.rootsRestartRequired, false);
+  assert.equal(recovered.json.rootsRestartFailed, undefined);
+  assert.equal(recovered.json.removalsRestartRequired, false);
+  assert.equal(current?.destructiveAllowed, false);
+  assert.equal((await read()).json.removalsRestartRequired, false);
+
+  // Even when allow_removals was changed on disk without going through /save, a failed replacement
+  // preserves removalsRestartRequired until Apply now succeeds.
+  await writeFile(config, "threads = 4\n\n[server]\nallow_removals = true\n");
+  assert.equal((await read()).json.removalsRestartRequired, true);
+  failStart = true;
+  const externalFailed = await roots({ action: "add", folder: secondFolder, expected: [] });
+  assert.equal(externalFailed.status, 200);
+  assert.equal(externalFailed.json.rootsRestartFailed, true);
+  assert.equal(externalFailed.json.removalsRestartRequired, true);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+  failStart = false;
+  const externalRecovered = await roots({ action: "apply" });
+  assert.equal(externalRecovered.json.rootsRestartRequired, false);
+  assert.equal(externalRecovered.json.removalsRestartRequired, false);
+  assert.equal(current?.destructiveAllowed, true);
 });
