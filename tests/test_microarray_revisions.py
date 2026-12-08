@@ -222,7 +222,7 @@ def test_unseen_layout_scores_exactly_against_installed_templates(tmp_path):
 
 
 def test_template_id_cache_parses_each_body_once_until_it_changes(
-    tmp_path, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog, ram
 ):
     body = tmp_path / "raw_file_templates" / "body" / "LDNA_V1.txt"
     body.parent.mkdir(parents=True)
@@ -261,13 +261,8 @@ def test_template_id_cache_parses_each_body_once_until_it_changes(
         + revisions.TEMPLATE_CACHE_HEADROOM_BYTES
     )
 
-    def set_available(num_bytes: int) -> None:
-        monkeypatch.setattr(
-            psutil, "virtual_memory", lambda: SimpleNamespace(available=num_bytes)
-        )
-
     # Available memory at/above threshold enables caching until the body changes.
-    set_available(required)
+    ram(required)
     with caplog.at_level(logging.DEBUG):
         with revisions.template_id_cache(roots) as enabled:
             assert enabled is True
@@ -281,7 +276,7 @@ def test_template_id_cache_parses_each_body_once_until_it_changes(
 
     # Below threshold falls back to streaming.
     caplog.clear()
-    set_available(required - 1)
+    ram(required - 1)
     with caplog.at_level(logging.DEBUG):
         with revisions.template_id_cache(roots) as enabled:
             assert enabled is False
@@ -292,7 +287,7 @@ def test_template_id_cache_parses_each_body_once_until_it_changes(
 
     # Config memory_limit caps the budget even with abundant host RAM.
     caplog.clear()
-    set_available(64 * 1024**3)
+    ram(64 * 1024**3)
     monkeypatch.setitem(config.settings, "memory_limit", "512M")
     with caplog.at_level(logging.DEBUG):
         with revisions.template_id_cache(roots) as enabled:
@@ -310,6 +305,58 @@ def test_template_id_cache_parses_each_body_once_until_it_changes(
     revisions.template_ids("LDNA_V1", roots)
     revisions.template_ids("LDNA_V1", roots)
     assert len(parsed) == 8
+
+
+def test_template_id_cache_streams_under_tight_cgroup_budget(
+    tmp_path, monkeypatch, caplog
+):
+    from wgsextract_cli.core.alignment import memory as alignment_memory
+
+    body = tmp_path / "raw_file_templates" / "body" / "LDNA_V1.txt"
+    body.parent.mkdir(parents=True)
+    body.write_text(
+        "".join(f"{m}\t{c}\t{p}\n" for m, c, p in REVISED), encoding="utf-8"
+    )
+    roots = [str(body.parent.parent)]
+
+    parsed = []
+    real_rows = revisions.template_rows
+    monkeypatch.setattr(
+        revisions,
+        "template_rows",
+        lambda name, path: parsed.append(path) or real_rows(name, path),
+    )
+    monkeypatch.delitem(config.settings, "memory_limit", raising=False)
+    revisions.load_catalogue.cache_clear()
+
+    # Host has 64 GiB free, but the process cgroup only has 256 MiB left.
+    cgroup_budget = 256 * 1024**2
+    monkeypatch.setattr(
+        psutil, "virtual_memory", lambda: SimpleNamespace(available=64 * 1024**3)
+    )
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: cgroup_budget)
+
+    with caplog.at_level(logging.DEBUG):
+        with revisions.template_id_cache(roots) as enabled:
+            assert enabled is False
+            revisions.template_ids("LDNA_V1", roots)
+            revisions.template_ids("LDNA_V1", roots)
+            assert len(parsed) == 2
+    assert "Microarray template cache: disabled (streaming)" in caplog.text
+    assert "available=256.0 MiB" in caplog.text
+
+    # A generous config memory_limit cannot override the tighter cgroup budget.
+    caplog.clear()
+    monkeypatch.setitem(config.settings, "memory_limit", "4G")
+    with caplog.at_level(logging.DEBUG):
+        with revisions.template_id_cache(roots) as enabled:
+            assert enabled is False
+            revisions.template_ids("LDNA_V1", roots)
+            revisions.template_ids("LDNA_V1", roots)
+            assert len(parsed) == 4
+    assert "Microarray template cache: disabled (streaming)" in caplog.text
+    assert "available=256.0 MiB" in caplog.text
+    assert "config memory_limit=" in caplog.text
 
 
 def test_estimated_runner_up_keeps_an_exact_best_ambiguous(tmp_path):

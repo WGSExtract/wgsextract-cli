@@ -680,12 +680,8 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path):
 
 
 def test_microarray_merge_and_compare_byte_identical_cached_vs_streaming(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, ram
 ):
-    from types import SimpleNamespace
-
-    import psutil
-
     from wgsextract_cli.core import config
     from wgsextract_cli.core.microarray import revisions
     from wgsextract_cli.core.microarray.raw_compare import compare_raw_files
@@ -748,9 +744,7 @@ def test_microarray_merge_and_compare_byte_identical_cached_vs_streaming(
     )
 
     def run_pair(available_bytes: int, label: str) -> dict[str, bytes | dict]:
-        monkeypatch.setattr(
-            psutil, "virtual_memory", lambda: SimpleNamespace(available=available_bytes)
-        )
+        ram(available_bytes)
         out = tmp_path / label
         out.mkdir()
         parsed.clear()

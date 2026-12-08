@@ -500,10 +500,12 @@ def _configured_memory_cap_bytes() -> int | None:
 
 def _should_enable_template_cache(row_count: int) -> bool:
     """Decide whether to cache parsed template IDs or stream them."""
+    from wgsextract_cli.core.alignment import memory as alignment_memory
+
     estimated = max(0, row_count) * TEMPLATE_CACHE_BYTES_PER_ROW
     required = template_cache_required_bytes(row_count)
     try:
-        available = max(0, int(psutil.virtual_memory().available))
+        available = max(0, int(alignment_memory.available_memory()))
     except (OSError, psutil.Error) as error:
         logging.debug(
             "Microarray template cache: disabled (unable to query available memory: %s)",
