@@ -1,12 +1,15 @@
-"""Replay the lost Tauri producer and missing-artifact consumer from main."""
+"""Replay lost-runner, lost-upstream, and unstarted-job failure handling."""
 
 from __future__ import annotations
 
 import copy
 from typing import Any
 
+import pytest
+
 from scripts.ci_failures import Observer
 from scripts.ci_github import Evidence
+from scripts.ci_policy import classify, retryable
 from tests.test_ci_failures import ReplayGitHub, ledger_comments, passed_job, recorded
 
 
@@ -39,7 +42,7 @@ class InstallLabReplay(ReplayGitHub):
         return super().evidence(job)
 
 
-def test_770_missing_artifact_from_lost_upstream_reruns_the_whole_run_once() -> None:
+def test_770_missing_artifact_from_lost_upstream_reruns_the_whole_run_twice() -> None:
     api = InstallLabReplay()
     assert Observer(api).process(api.run) == 0
     assert api.rerun_scopes == ["rerun"]
@@ -52,7 +55,16 @@ def test_770_missing_artifact_from_lost_upstream_reruns_the_whole_run_once() -> 
     api.run["run_attempt"] = 2
     api.jobs[2] = recorded("lost_upstream_jobs_attempt_2")["jobs"]
     Observer(api).process(api.run)
-    assert api.rerun_scopes == ["rerun"]
+    # The producer never got a runner, so it has two retries (#2371).
+    assert api.rerun_scopes == ["rerun", "rerun"]
+
+    api.run["run_attempt"] = 3
+    api.jobs[3] = [
+        dict(job, id=job["id"] + 1, run_attempt=3) for job in copy.deepcopy(api.jobs[2])
+    ]
+    api.evidence_by_job[132035104537] = api.evidence_by_job[132035104536]
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun", "rerun"]
 
 
 def test_unrelated_test_failure_is_not_hidden_by_a_lost_artifact_producer() -> None:
@@ -139,20 +151,28 @@ def test_cancelled_download_consumer_cannot_restart_deliberately_cancelled_run()
     assert api.retried == []
 
 
-def windows_loss() -> InstallLabReplay:
+def windows_loss(
+    *,
+    keep_macos_loss: bool = False,
+    windows_runner_assigned: bool = False,
+) -> InstallLabReplay:
     api = InstallLabReplay()
     jobs = {job["name"]: job for job in api.jobs[1]}
-    mac_producer = jobs["app-build / Tauri (tauri-macos-arm64)"]
-    mac_producer.update(
-        conclusion="success", steps=[{"name": "Build", "conclusion": "success"}]
-    )
-    mac_consumer = jobs["macos-app (tree)"]
-    mac_consumer["conclusion"] = "success"
-    for step in mac_consumer["steps"]:
-        if step["conclusion"] == "failure":
-            step["conclusion"] = "success"
+    if not keep_macos_loss:
+        mac_producer = jobs["app-build / Tauri (tauri-macos-arm64)"]
+        mac_producer.update(
+            conclusion="success", steps=[{"name": "Build", "conclusion": "success"}]
+        )
+        mac_consumer = jobs["macos-app (tree)"]
+        mac_consumer["conclusion"] = "success"
+        for step in mac_consumer["steps"]:
+            if step["conclusion"] == "failure":
+                step["conclusion"] = "success"
     producer = jobs["app-build / Tauri (tauri-windows)"]
-    producer.update(conclusion="cancelled", steps=[], runner_id=0, runner_name="")
+    if windows_runner_assigned:
+        producer.update(conclusion="cancelled", steps=[])
+    else:
+        producer.update(conclusion="cancelled", steps=[], runner_id=0, runner_name="")
     consumer = jobs["windows-app (tree)"]
     consumer["conclusion"] = "failure"
     failed_number = next(
@@ -198,6 +218,56 @@ def test_genuine_windows_judge_failure_is_not_hidden_by_lost_app_artifact() -> N
     assert api.retried == []
 
 
+def test_mixed_producer_consumer_retries_when_each_producer_is_within_budget() -> None:
+    api = InstallLabReplay()
+    win_producer_1 = next(
+        job for job in api.jobs[1] if job["name"] == "app-build / Tauri (tauri-windows)"
+    )
+    win_producer_1.update(conclusion="skipped", steps=[])
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun"]
+
+    attempt2 = windows_loss(keep_macos_loss=True, windows_runner_assigned=True)
+    mac_evidence = attempt2.evidence_by_job[131964780747]
+    win_evidence = attempt2.evidence_by_job[131964780692]
+    mixed_evidence = Evidence(
+        failures=f"{mac_evidence.failures}\n{win_evidence.failures}",
+        log=f"{mac_evidence.log}\n{win_evidence.log}",
+    )
+    api.run["run_attempt"] = 2
+    api.jobs[2] = [
+        dict(job, id=job["id"] + 1, run_attempt=2)
+        for job in copy.deepcopy(attempt2.jobs[1])
+    ]
+    api.evidence_by_job[131964780748] = mac_evidence
+    api.evidence_by_job[131964780693] = mixed_evidence
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun", "rerun"]
+    assert {131947396560, 131947396604, 131964780693} <= set(api.retried)
+
+
+def test_exhausted_assigned_runner_producer_blocks_mixed_consumer_retry() -> None:
+    api = windows_loss(keep_macos_loss=True, windows_runner_assigned=True)
+    mac_evidence = api.evidence_by_job[131964780747]
+    win_evidence = api.evidence_by_job[131964780692]
+    mixed_evidence = Evidence(
+        failures=f"{mac_evidence.failures}\n{win_evidence.failures}",
+        log=f"{mac_evidence.log}\n{win_evidence.log}",
+    )
+    api.evidence_by_job[131964780692] = mixed_evidence
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun"]
+
+    api.run["run_attempt"] = 2
+    api.jobs[2] = [
+        dict(job, id=job["id"] + 1, run_attempt=2) for job in copy.deepcopy(api.jobs[1])
+    ]
+    api.evidence_by_job[131964780748] = mac_evidence
+    api.evidence_by_job[131964780693] = mixed_evidence
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun"]
+
+
 def test_carried_forward_success_is_not_new_recovery_evidence() -> None:
     api = ReplayGitHub()
     api.run.update(run_attempt=2, conclusion="success")
@@ -231,3 +301,139 @@ def test_required_summary_and_lost_artifact_cascade_do_not_block_each_other() ->
     assert api.rerun_scopes == ["rerun"]
     assert {131947396559, 131964780747} <= set(api.retried)
     assert str(gate["id"]) not in ledger_comments(api)[0]
+
+
+def gui_macos_queue_timeout(**fields: Any) -> dict[str, Any]:
+    """Job 146857565024's API identity: cancelled at its 15-minute job timeout
+    while still queued, with no runner and no steps."""
+    job = dict(
+        recorded("lost_runner"),
+        name="GUI test (macos-latest)",
+        runner_id=0,
+        runner_name="",
+    )
+    job.update(fields)
+    return job
+
+
+@pytest.mark.parametrize(
+    ("job", "classification", "unavailable"),
+    [
+        (gui_macos_queue_timeout(), "lost runner", True),
+        (gui_macos_queue_timeout(runner_name=None), "lost runner", True),
+        (
+            gui_macos_queue_timeout(runner_id=1000101210, runner_name="GitHub Actions"),
+            "lost runner",
+            False,
+        ),
+        (
+            gui_macos_queue_timeout(
+                runner_id=0,
+                runner_name="",
+                steps=[{"name": "Run tests", "conclusion": "cancelled"}],
+            ),
+            "test failure",
+            False,
+        ),
+        (
+            gui_macos_queue_timeout(
+                conclusion="failure",
+                runner_id=1000101210,
+                runner_name="GitHub Actions",
+                steps=[{"name": "Run tests", "conclusion": "failure"}],
+            ),
+            "test failure",
+            False,
+        ),
+    ],
+    ids=[
+        "no-runner-zero-steps",
+        "null-runner-zero-steps",
+        "assigned-runner-zero-steps",
+        "cancelled-after-steps",
+        "ordinary-failure",
+    ],
+)
+def test_runner_unavailable_requires_cancelled_zero_steps_and_no_runner(
+    job: dict[str, Any], classification: str, unavailable: bool
+) -> None:
+    failure = classify(job, Evidence())
+    assert failure.classification == classification
+    assert failure.runner_unavailable is unavailable
+
+
+def test_trimmed_record_without_runner_identity_keeps_the_one_retry_budget() -> None:
+    failure = classify(recorded("lost_runner"), Evidence())
+    assert failure.classification == "lost runner"
+    assert failure.runner_unavailable is False
+
+
+@pytest.mark.parametrize(
+    ("job", "budget"),
+    [
+        (gui_macos_queue_timeout(), 2),
+        (
+            gui_macos_queue_timeout(runner_id=1000101210, runner_name="GitHub Actions"),
+            1,
+        ),
+        (
+            gui_macos_queue_timeout(
+                steps=[{"name": "Run tests", "conclusion": "cancelled"}]
+            ),
+            0,
+        ),
+        (
+            gui_macos_queue_timeout(
+                conclusion="failure",
+                runner_id=1000101210,
+                runner_name="GitHub Actions",
+                steps=[{"name": "Run tests", "conclusion": "failure"}],
+            ),
+            0,
+        ),
+    ],
+    ids=["no-runner", "assigned-runner", "cancelled-after-steps", "ordinary-failure"],
+)
+def test_retry_budget_by_runner_assignment(job: dict[str, Any], budget: int) -> None:
+    failure = classify(job, Evidence())
+    for executions in range(1, 4):
+        failure.executions = executions
+        assert retryable(failure, rerun_tests=False) is (executions <= budget)
+
+
+def test_2371_gui_macos_queue_timeout_is_retried_twice_then_left_alone() -> None:
+    api = ReplayGitHub()
+    api.run.update(name="GUI CI", path=".github/workflows/gui-ci.yml")
+    api.run["conclusion"] = "cancelled"
+    job = gui_macos_queue_timeout()
+    retried = []
+    for attempt in (1, 2):
+        api.run["run_attempt"] = attempt
+        api.jobs[attempt] = [dict(job, id=job["id"] + attempt, run_attempt=attempt)]
+        Observer(api).process(api.run)
+        retried.append(job["id"] + attempt)
+        assert api.retried == retried
+    api.run["run_attempt"] = 3
+    api.jobs[3] = [dict(job, id=job["id"] + 3, run_attempt=3)]
+    Observer(api).process(api.run)
+    assert api.retried == retried
+    audits = ledger_comments(api)
+    assert len(audits) == 2
+    assert all("&quot;runner_unavailable&quot;: true" in audit for audit in audits)
+
+
+def test_2371_queue_timeout_beside_a_real_failure_is_not_retried() -> None:
+    api = ReplayGitHub()
+    api.jobs[1] = [gui_macos_queue_timeout(), recorded("test_failure")]
+    api.run["conclusion"] = "failure"
+    Observer(api).process(api.run)
+    assert api.retried == []
+
+
+def test_2371_queue_timeout_on_a_drafted_pr_is_not_retried() -> None:
+    api = ReplayGitHub()
+    api.jobs[1] = [gui_macos_queue_timeout()]
+    api.run["conclusion"] = "cancelled"
+    api.pr_draft = True
+    Observer(api).process(api.run)
+    assert api.retried == []
