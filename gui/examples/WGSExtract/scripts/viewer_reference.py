@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import stat
 from collections.abc import Iterable
 from itertools import islice
 from pathlib import Path
@@ -26,6 +27,11 @@ MAX_APPROVED_ONLINE_ONLY = 64
 
 # The most stdout openLibraryViewer (viewer-session.ts) reads from this script.
 MAX_RESPONSE_BYTES = 65_536
+
+# Bounds for --approved-online-only-file: at most MAX_APPROVED_ONLINE_ONLY
+# paths plus one canonical track alias, each up to 4096 chars (viewer-context.ts).
+MAX_APPROVAL_FILE_ENTRIES = MAX_APPROVED_ONLINE_ONLY + 1
+MAX_APPROVAL_FILE_BYTES = 1_048_576
 
 
 class OnlineOnlyApprovals:
@@ -413,6 +419,38 @@ def resolve_reference(
     return {"problem": "referenceUnverified" if unverified else "referenceMissing"}
 
 
+def _read_approved_online_only_file(path: str) -> list[str]:
+    """Read approved online-only paths from a private JSON array file."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("approval file must be a regular file")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(MAX_APPROVAL_FILE_BYTES + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(raw) > MAX_APPROVAL_FILE_BYTES:
+        raise ValueError("approval file exceeds maximum size")
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, list) or not all(
+        isinstance(item, str) and item and "\x00" not in item for item in data
+    ):
+        raise ValueError("approval file must contain a JSON array of non-empty paths")
+    if len(data) > MAX_APPROVAL_FILE_ENTRIES:
+        raise ValueError(
+            f"approval file exceeds maximum of {MAX_APPROVAL_FILE_ENTRIES} paths"
+        )
+    return data
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input")
@@ -425,14 +463,27 @@ def main(argv: list[str] | None = None) -> None:
         metavar="PATH",
         help="an online-only file the person was shown and approved; repeatable",
     )
+    parser.add_argument(
+        "--approved-online-only-file",
+        metavar="PATH",
+        help="JSON array file of online-only paths the person was shown and approved",
+    )
     args = parser.parse_args(argv)
+    approved = list(args.approved_online_only)
+    if args.approved_online_only_file is not None:
+        try:
+            approved.extend(
+                _read_approved_online_only_file(args.approved_online_only_file)
+            )
+        except (OSError, ValueError) as exc:
+            parser.error(f"invalid --approved-online-only-file: {exc}")
     print(
         _response_text(
             resolve_reference(
                 args.input,
                 args.config,
                 mito=args.mito_origin,
-                approved_online_only=args.approved_online_only,
+                approved_online_only=approved,
             )
         )
     )

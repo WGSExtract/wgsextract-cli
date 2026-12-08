@@ -32,7 +32,7 @@ const maxApprovedPathLength = 4096;
 function approvedOnlineOnlyPaths(value: unknown): string[] | undefined {
     if (value === undefined) return [];
     if (Array.isArray(value) && value.every((file: unknown): file is string =>
-        typeof file === "string" && file.length <= maxApprovedPathLength && path.isAbsolute(file))) {
+        typeof file === "string" && file.length <= maxApprovedPathLength && !file.includes("\0") && path.isAbsolute(file))) {
         return value.length <= maxApprovedOnlineOnly ? value : undefined;
     }
     throw new HttpError(400, "Invalid online-only approvals.");
