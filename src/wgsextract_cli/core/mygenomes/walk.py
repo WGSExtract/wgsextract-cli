@@ -165,7 +165,12 @@ class FolderWalk:
         """The files under each of ``paths`` (a file stands for the files
         beside it), folders first-listed first. Leaves out the folders in
         ``skip`` found beneath them, anything in a reference folder (one of
-        ``references`` or laid out like one), hidden folders and links."""
+        ``references`` or laid out like one), hidden folders and links.
+
+        A folder named through a link is walked as the folder it resolves
+        to: its subfolders are compared to ``skip`` and ``references`` by
+        their resolved paths, so the alias leaves out what the real folder
+        does. Files keep the path the folder was named by."""
         skip_keys = frozenset(
             key
             for p in (*skip, *references)
@@ -244,23 +249,24 @@ class FolderWalk:
             if is_reparse_link(info):
                 self.links += 1
                 continue
-            child = path / name
+            # ``folder.path`` is the resolved folder the walk holds.
+            resolved = folder.path / name
             if stat.S_ISDIR(info.st_mode):
                 if (
                     recurse
                     and not name.startswith(".")
                     and name not in _SKIPPED_FOLDERS
-                    and path_key(child) not in skip_keys
-                    and not reference_folder(child)
+                    and path_key(resolved) not in skip_keys
+                    and not reference_folder(resolved)
                 ):
                     subfolders.append(name)
                 continue
             if not stat.S_ISREG(info.st_mode):
                 continue
-            key = path_key(child)
+            key = path_key(resolved)
             if key not in self._seen:
                 self._seen.add(key)
-                yield WalkedFile(child, info, folder)
+                yield WalkedFile(path / name, info, folder)
         for name in subfolders:
             if self._stopped:
                 return

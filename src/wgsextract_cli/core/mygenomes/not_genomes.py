@@ -69,9 +69,14 @@ def reference_roots() -> tuple[Path, ...]:
 
 
 def in_reference_folder(folder: Path, roots: tuple[Path, ...]) -> bool:
-    """Whether ``folder`` is in one of ``roots`` or in a reference folder."""
+    """Whether ``folder`` is in one of ``roots`` or in a reference folder,
+    by the path it is named by or the one it resolves to, so a link to a
+    folder in one is left out as the folder is."""
     resolved = folder.resolve()
     if any(resolved.is_relative_to(root) for root in roots):
         return True
-    folder = folder.absolute()
-    return any(reference_folder(ancestor) for ancestor in (folder, *folder.parents))
+    return any(
+        reference_folder(ancestor)
+        for named in (folder.absolute(), resolved)
+        for ancestor in (named, *named.parents)
+    )

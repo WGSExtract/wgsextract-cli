@@ -5,6 +5,7 @@
     cancelDeepScan,
     deepScanStatus,
     importFolderPlan,
+    importScannedPlan,
     LibraryError,
     scanFolder,
     startDeepScan,
@@ -15,6 +16,7 @@
     type ScanLimited,
     type ScanOriginMode,
     type ScanPlan,
+    type ScanDecision,
     type ScanProposal,
   } from "./library-edit.ts";
   import type { Library, Person } from "./library.ts";
@@ -39,6 +41,8 @@
     refresh: () => Promise<Library | undefined>;
   } = $props();
 
+  type ScannedFolder = { path: string; layout: ScanLayoutMode; originMode: ScanOriginMode };
+
   let folderPath = $state("");
   let layout = $state<ScanLayoutMode>("auto");
   let originMode = $state<ScanOriginMode>("auto");
@@ -49,10 +53,19 @@
   let imported = $state<ImportItem[]>();
   let currentVersion = $state("");
   let notice = $state("");
-  // The running deep scan's progress, and what it scans.
+  // The running deep scan's progress, and what it scans. A failed progress
+  // check stalls it: the scan may still run, so its ID (and with it Cancel)
+  // stays until the scan is seen to end.
   let deep = $state<DeepScan["progress"]>();
   let deepId = $state("");
-  let scanned: { path: string; layout: ScanLayoutMode; originMode: ScanOriginMode } | undefined;
+  let deepStalled = $state(false);
+  let cancelling = $state(false);
+  let following = false;
+  let deepVersion = "";
+  let quick: ScanPlan | undefined;
+  // A finished deep scan whose plan the server keeps for the import.
+  let planScanId = "";
+  let scanned: ScannedFolder | undefined;
   // Ends this panel's requests when it closes, as well as with the page.
   const own = new AbortController();
   $effect(() => {
@@ -62,7 +75,8 @@
   });
   onDestroy(() => {
     own.abort();
-    if (deepId) void cancelDeepScan(deepId);
+    // Stops a running deep scan and discards a kept plan.
+    for (const id of [deepId, planScanId]) if (id) void cancelDeepScan(id).catch(() => undefined);
   });
   const limitedKeys = {
     depth: "next.scan.limitedDepth",
@@ -109,14 +123,22 @@
   }
 
   // A plan keeps the library version from before its scan, so an import
-  // after the library changed mid-scan is refused as stale.
-  function showPlan(result: ScanPlan, planVersion: string) {
+  // after the library changed mid-scan is refused as stale. A deep plan
+  // stays on the server under its scan ID.
+  function showPlan(result: ScanPlan, planVersion: string, scanId = "") {
     const all = [...result.entries, ...result.singlets];
     for (const item of all) {
       item.merge_into_person_id = item.existing_person_id ?? (all.length === 1 ? (initialPerson ?? "") : "");
     }
     plan = result;
     currentVersion = planVersion;
+    planScanId = scanId;
+  }
+
+  // Lets the server forget a kept deep plan this panel no longer shows.
+  function releasePlan() {
+    if (planScanId) void cancelDeepScan(planScanId).catch(() => undefined);
+    planScanId = "";
   }
 
   function limitedMessage(limited: ScanLimited) {
@@ -127,15 +149,19 @@
     event?.preventDefault();
     const target = folderPath.trim();
     if (!target || scanning || importing) return;
+    await quickScan({ path: target, layout, originMode }, version);
+  }
+
+  async function quickScan(folder: ScannedFolder, planVersion: string) {
     scanning = true;
     error = "";
     notice = "";
     imported = undefined;
-    const planVersion = version;
+    releasePlan();
     try {
-      const result = await scanFolder(target, layout, originMode, own.signal);
+      const result = await scanFolder(folder.path, folder.layout, folder.originMode, own.signal);
       if (own.signal.aborted) return;
-      scanned = { path: target, layout, originMode };
+      scanned = folder;
       showPlan(result, planVersion);
     } catch (cause) {
       if (own.signal.aborted) return;
@@ -149,40 +175,90 @@
     }
   }
 
-  async function scanDeeper() {
+  async function scanDeeper(planVersion: string) {
     if (!scanned || scanning || importing) return;
-    const quick = plan;
+    quick = plan;
+    releasePlan();
     scanning = true;
     error = "";
     notice = "";
     deep = { folders: 0, entries: 0, files: 0 };
-    const planVersion = version;
+    let view: DeepScan;
     try {
-      let view = await startDeepScan(scanned.path, scanned.layout, scanned.originMode, own.signal);
-      deepId = view.scan_id;
-      plan = undefined;
+      view = await startDeepScan(scanned.path, scanned.layout, scanned.originMode, own.signal);
+    } catch {
+      if (!own.signal.aborted) endDeep("failed");
+      return;
+    }
+    deepId = view.scan_id;
+    if (own.signal.aborted) {
+      void cancelDeepScan(view.scan_id).catch(() => undefined);
+      return;
+    }
+    deepVersion = planVersion;
+    plan = undefined;
+    await followDeep(view);
+  }
+
+  // Follows the deep scan until it ends, from `first` or a fresh check.
+  async function followDeep(first?: DeepScan) {
+    following = true;
+    deepStalled = false;
+    error = "";
+    let view: DeepScan;
+    try {
+      view = first ?? (await deepScanStatus(deepId, own.signal));
       while (view.state === "running") {
         deep = view.progress;
         await new Promise((resolve) => setTimeout(resolve, 500));
         if (own.signal.aborted) return;
         view = await deepScanStatus(deepId, own.signal);
       }
-      if (view.state === "done" && view.plan) {
-        showPlan(view.plan, planVersion);
-      } else {
-        plan = quick;
-        if (view.state === "cancelled") notice = message("next.scan.deepCancelled");
-        else error = message("next.scan.failed");
-      }
-    } catch {
+    } catch (cause) {
       if (own.signal.aborted) return;
-      plan = quick;
-      error = message("next.scan.failed");
+      if (cause instanceof LibraryError && cause.status === 404) {
+        endDeep("failed");
+      } else {
+        deepStalled = true;
+        error = message("next.scan.deepStalled");
+      }
+      return;
     } finally {
-      deepId = "";
-      deep = undefined;
-      scanning = false;
+      following = false;
     }
+    endDeep(view.state, view.plan);
+  }
+
+  function endDeep(state: DeepScan["state"], result?: ScanPlan) {
+    const id = deepId;
+    deepId = "";
+    deep = undefined;
+    deepStalled = false;
+    scanning = false;
+    error = "";
+    if (state === "done" && result) {
+      showPlan(result, deepVersion, id);
+      return;
+    }
+    plan = quick;
+    if (state === "cancelled") notice = message("next.scan.deepCancelled");
+    else error = message("next.scan.failed");
+  }
+
+  async function cancelDeep() {
+    const id = deepId;
+    if (!id || cancelling) return;
+    cancelling = true;
+    try {
+      await cancelDeepScan(id);
+    } catch {
+      if (!own.signal.aborted) error = message("next.scan.cancelFailed");
+      return;
+    } finally {
+      cancelling = false;
+    }
+    // A stalled scan has no check running to see it end.
+    if (!following && deepId === id) await followDeep();
   }
 
   function toggleFileOrigin(file: ScanFile) {
@@ -197,29 +273,61 @@
     target.files = [...target.files, file];
   }
 
+  // A deep plan's import sends only what the user decided: each proposal's
+  // person and the IDs of its ticked files by origin.
+  function decisions(selected: ScanProposal[]): ScanDecision[] {
+    return selected.map((item) => {
+      const ticked = item.files.filter((file) => file.include);
+      return {
+        key: item.key,
+        lab: ticked.filter((file) => file.origin !== "generated").map((file) => file.id),
+        generated: ticked.filter((file) => file.origin === "generated").map((file) => file.id),
+        ...(item.merge_into_person_id ? { person_id: item.merge_into_person_id } : { name: item.name.trim() }),
+      };
+    });
+  }
+
   async function submitImport() {
     if (!plan || !canImport) return;
     importing = true;
     error = "";
+    notice = "";
     try {
       const activeVersion = currentVersion || version;
-      const result = await importFolderPlan(plan, activeVersion, own.signal);
+      const result = planScanId
+        ? await importScannedPlan(planScanId, decisions(selectedProposals), activeVersion, own.signal)
+        : await importFolderPlan(plan, activeVersion, own.signal);
       if (own.signal.aborted) return;
+      planScanId = "";
       imported = result.imported;
       currentVersion = result.version;
       await refresh();
     } catch (reason) {
       if (own.signal.aborted) return;
-      if (reason instanceof LibraryError && reason.code === "library_changed") {
-        const next = await refresh();
-        if (next?.version) currentVersion = next.version;
-        error = text.libraryChanged;
-      } else {
-        error = message("next.scan.importFailed");
-      }
+      if (reason instanceof LibraryError && reason.code === "library_changed") await replan();
+      else error = message("next.scan.importFailed");
     } finally {
       importing = false;
     }
+  }
+
+  // The proposals were made against the library before it changed, so they
+  // are scanned again, at the same depth, rather than resent.
+  async function replan() {
+    const depth = plan?.depth;
+    plan = undefined;
+    releasePlan();
+    const next = await refresh();
+    importing = false;
+    if (own.signal.aborted) return;
+    if (!scanned) {
+      error = text.libraryChanged;
+      return;
+    }
+    const planVersion = next?.version ?? version;
+    if (depth === "deep") await scanDeeper(planVersion);
+    else await quickScan(scanned, planVersion);
+    if (plan && !error && !notice) notice = message("next.scan.rescanned");
   }
 </script>
 
@@ -291,12 +399,17 @@
       <span>
         {message("next.scan.deepProgress", { folders: formatNumber(deep.folders), files: formatNumber(deep.files) })}
       </span>
+      {#if deepStalled}
+        <button class="ui-button" data-size="small" type="button" onclick={() => void followDeep()}>
+          {message("next.scan.checkAgain")}
+        </button>
+      {/if}
       <button
         class="ui-button"
         data-size="small"
         type="button"
-        disabled={!deepId}
-        onclick={() => void cancelDeepScan(deepId)}
+        disabled={!deepId || cancelling}
+        onclick={() => void cancelDeep()}
       >
         {message("next.scan.cancelDeep")}
       </button>
@@ -324,7 +437,7 @@
             data-size="small"
             type="button"
             disabled={scanning || importing}
-            onclick={scanDeeper}
+            onclick={() => void scanDeeper(version)}
           >
             {message("next.scan.scanDeeper")}
           </button>

@@ -297,3 +297,55 @@ def test_scans_never_propose_reference_folders_or_header_templates(
         root / "reflib" / "genomes",
     ):
         assert _names(scan([start], [], library)) == set(), start
+
+
+@_symlinks
+def test_a_folder_named_through_a_link_into_an_excluded_folder_proposes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    root = tmp_path / "intake"
+    configured = root / "custom_ref_root"
+    _vcf(configured / "nested" / "dbsnp.vcf", "REF2")
+    _vcf(root / "raw_file_templates" / "sub" / "template.vcf", "TPL")
+    (root / "reflib" / "downloads").mkdir(parents=True)
+    _vcf(root / "reflib" / "genomes" / "grch38_sites.vcf", "REFLIB")
+    monkeypatch.setitem(settings, "reference_library", str(configured.resolve()))
+    links = tmp_path / "links"
+    links.mkdir()
+
+    for target in (
+        configured / "nested",
+        root / "raw_file_templates" / "sub",
+        root / "reflib" / "genomes",
+    ):
+        assert _names(scan([target], [], library)) == set(), target
+        alias = links / f"chosen-{target.parent.name}"
+        os.symlink(target, alias)
+        assert _names(scan([alias], [], library)) == set(), alias
+
+
+@_symlinks
+def test_a_folder_named_through_a_link_leaves_out_what_the_real_folder_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tmp_path / "real"
+    _vcf(real / "Alice" / "AL123.vcf", "AL123")
+    _vcf(real / "custom_ref" / "sites.vcf", "REF1")
+    _vcf(real / "library" / "Bob" / "BO456.vcf", "BO456")
+    _vcf(real / "raw_file_templates" / "sub" / "template.vcf", "TPL")
+    monkeypatch.setitem(
+        settings, "reference_library", str((real / "custom_ref").resolve())
+    )
+    alias = tmp_path / "alias"
+    os.symlink(real, alias)
+    library = real / "library"
+
+    for named in (real, alias):
+        plan = scan([named], [], library)
+        assert _names(plan) == {"AL123.vcf"}, named
+        assert "skipped_links" not in plan, named
+    [entry] = scan([alias], [], library)["entries"]
+    assert [Path(f["path"]) for f in entry["files"]] == [alias / "Alice" / "AL123.vcf"]
+    # Scanning the real folder and its alias together lists each file once.
+    assert len(scan([real, alias], [], library)["entries"][0]["files"]) == 1

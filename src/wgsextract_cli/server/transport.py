@@ -487,6 +487,7 @@ class LibraryScanRequest(LibraryScanRequestRequired, total=False):
 
 
 class LibraryScanFileRequired(TypedDict):
+    id: Annotated[int, Constraints(minimum=0)]
     path: str
     name: str
     role: str
@@ -561,8 +562,24 @@ class LibraryImportItem(TypedDict):
     added: list[str]
 
 
-class LibraryImportRequest(LibraryRevision):
+class LibraryImportDecisionRequired(TypedDict):
+    key: str
+
+
+class LibraryImportDecision(LibraryImportDecisionRequired, total=False):
+    person_id: str
+    name: str
+    lab: list[Annotated[int, Constraints(minimum=0)]]
+    generated: list[Annotated[int, Constraints(minimum=0)]]
+
+
+class LibraryImportRequest(LibraryRevision, total=False):
+    """A quick scan's reviewed ``plan``, or a deep scan's ``scan_id`` with
+    the user's ``decisions`` about the plan the server kept."""
+
     plan: dict[str, object]
+    scan_id: Annotated[str, Constraints(pattern="^[a-f0-9]{32}$")]
+    decisions: list[LibraryImportDecision]
 
 
 class LibraryImportResult(LibraryRevision):

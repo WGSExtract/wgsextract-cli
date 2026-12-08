@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import os
 import struct
 import sys
@@ -28,6 +29,7 @@ from wgsextract_cli.core.mygenomes import scan as scan_module
 from wgsextract_cli.core.mygenomes.walk import FolderWalk, ScanCancelled, ScanLimits
 from wgsextract_cli.server import library_scan_http
 from wgsextract_cli.server.http_api import Server
+from wgsextract_cli.server.http_request import MAX_BODY_BYTES
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError
 
@@ -120,6 +122,25 @@ def _until_done(client: Client, scan_id: str) -> dict[str, Any]:
             return view
         time.sleep(0.02)
     raise AssertionError("the deep scan did not finish")
+
+
+def _decisions(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every proposal as scanned: its ticked files by origin, as a new person."""
+    return [
+        {
+            "key": item["key"],
+            "name": item["name"] or item["sample_id"],
+            **{
+                origin: [
+                    f["id"]
+                    for f in item["files"]
+                    if f["include"] and f["origin"] == origin
+                ]
+                for origin in ("lab", "generated")
+            },
+        }
+        for item in [*plan["entries"], *plan["singlets"]]
+    ]
 
 
 def test_create_empty_person_lifecycle(tmp_path: Path) -> None:
@@ -330,6 +351,11 @@ def test_scan_routes_are_blocked_on_a_remote_server(tmp_path: Path) -> None:
                 ("POST", "/library/scan", {"path": str(intake), "depth": "deep"}),
                 ("GET", f"/library/scan/{scan_id}", None),
                 ("DELETE", f"/library/scan/{scan_id}", None),
+                (
+                    "POST",
+                    "/library/import",
+                    {"version": "0" * 64, "scan_id": scan_id, "decisions": []},
+                ),
             ):
                 status, refused = client.request(method, route, body)
                 assert (status, refused["error"]["code"]) == (
@@ -411,14 +437,22 @@ def test_deep_scan_runs_in_the_background_with_progress_and_cancel(
         assert "deep_R1.fastq" in _files(plan)
         assert done["progress"]["files"] == 4
 
-        # The deep plan imports like a quick one
+        # The deep plan stays on the server and imports by its scan ID with
+        # the user's decisions: ticked file IDs, origins and person
         status, imported = client.request(
             "POST",
             "/library/import",
-            {"version": _library(client)["version"], "plan": plan},
+            {
+                "version": _library(client)["version"],
+                "scan_id": second["scan_id"],
+                "decisions": _decisions(plan),
+            },
         )
         assert status == 200, imported
         assert sum(len(item["added"]) for item in imported["imported"]) == 4
+        # An imported plan is gone
+        status, gone = client.request("GET", f"/library/scan/{second['scan_id']}")
+        assert (status, gone["error"]["code"]) == (404, "not_found")
 
         status, unknown = client.request("DELETE", f"/library/scan/{'f' * 32}")
         assert (status, unknown["error"]["code"]) == (404, "not_found")
@@ -466,6 +500,127 @@ def test_a_new_deep_scan_cancels_a_running_one_and_waits_for_it(
         assert done["state"] == "done", done
         assert set(_files(done["plan"])) == {f"S{i}_R1.fastq" for i in range(3)}
         assert len(held) == 2
+
+
+def test_a_deep_plan_too_large_to_send_imports_by_scan_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    intake = tmp_path / "intake"
+    _write_vcf(intake / "Alice" / "AL123.vcf", sample="AL123")
+    _write_fastq(intake / "Bob" / "BO456_R1.fastq")
+    real_scan = library_scan_http.scan
+
+    def padded_scan(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        """The real plan with thousands of long-named proposals after it."""
+        plan = real_scan(*args, **kwargs)
+        name = "p" * 200
+        plan["singlets"] = [
+            *plan["singlets"],
+            *(
+                {
+                    "key": f"pad{n}",
+                    "kind": "microarray",
+                    "name": f"Pad {n}",
+                    "folder": str(intake),
+                    "files": [
+                        {
+                            "path": str(intake / f"{name}{n}.txt"),
+                            "name": f"{name}{n}.txt",
+                            "role": "microarray",
+                            "size": 1,
+                        }
+                    ],
+                }
+                for n in range(5000)
+            ),
+        ]
+        return plan
+
+    monkeypatch.setattr(library_scan_http, "scan", padded_scan)
+    with _scan_server(tmp_path, intake) as client:
+        status, started = _scan(client, intake, depth="deep")
+        assert status == 202, started
+        scan_id = started["scan_id"]
+        plan = _until_done(client, scan_id)["plan"]
+        version = _library(client)["version"]
+        # Sent whole, the plan is over the request cap
+        whole = {"version": version, "plan": plan}
+        assert len(json.dumps(whole).encode()) > MAX_BODY_BYTES
+
+        [alice] = [e for e in plan["entries"] if e["sample_id"] == "AL123"]
+        [bob] = [e for e in plan["entries"] if e is not alice]
+        [alice_vcf] = [f["id"] for f in alice["files"]]
+        [bob_fastq] = [f["id"] for f in bob["files"]]
+        for refused in (
+            [{"key": alice["key"], "lab": [alice_vcf, alice_vcf]}],
+            [{"key": alice["key"], "lab": [alice_vcf]}, {"key": alice["key"]}],
+            [{"key": alice["key"], "lab": [str(alice_vcf)]}],
+            [{"key": alice["key"], "lab": [10**6]}],
+            [{"key": "missing", "lab": [alice_vcf]}],
+            [{"key": alice["key"], "lab": [alice_vcf], "path": "/etc/passwd"}],
+        ):
+            status, problem = client.request(
+                "POST",
+                "/library/import",
+                {"version": version, "scan_id": scan_id, "decisions": refused},
+            )
+            assert (status, problem["error"]["code"]) == (400, "usage"), refused
+        status, stale = client.request(
+            "POST",
+            "/library/import",
+            {"version": "0" * 64, "scan_id": scan_id, "decisions": []},
+        )
+        assert (status, stale["error"]["code"]) == (409, "library_changed")
+
+        # Ticked IDs only, with Bob's file moved to Alice as generated
+        body = {
+            "version": version,
+            "scan_id": scan_id,
+            "decisions": [
+                {
+                    "key": alice["key"],
+                    "name": "Alice",
+                    "lab": [alice_vcf],
+                    "generated": [bob_fastq],
+                }
+            ],
+        }
+        assert len(json.dumps(body).encode()) < 1024
+        status, imported = client.request("POST", "/library/import", body)
+        assert status == 200, imported
+        [entry] = imported["imported"]
+        assert (entry["name"], entry["created"]) == ("Alice", True)
+        assert {Path(p).name for p in entry["added"]} == {
+            "AL123.vcf",
+            "BO456_R1.fastq",
+        }
+        status, again = client.request(
+            "POST",
+            "/library/import",
+            {**body, "version": imported["version"]},
+        )
+        assert (status, again["error"]["code"]) == (404, "not_found")
+
+        # Cancelling a finished deep scan discards its plan
+        status, second = _scan(client, intake, depth="deep")
+        assert status == 202
+        assert _until_done(client, second["scan_id"])["state"] == "done"
+        status, cancelled = client.request(
+            "DELETE", f"/library/scan/{second['scan_id']}"
+        )
+        assert status == 200
+        assert cancelled["state"] == "cancelled"
+        assert "plan" not in cancelled
+        status, nothing = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": imported["version"],
+                "scan_id": second["scan_id"],
+                "decisions": [],
+            },
+        )
+        assert (status, nothing["error"]["code"]) == (409, "conflict")
 
 
 def test_server_close_cancels_the_deep_scan_and_refuses_new_ones(

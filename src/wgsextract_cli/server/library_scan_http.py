@@ -38,6 +38,7 @@ from .library_mygenomes_writes import (
     move_mygenomes_file_person,
     set_mygenomes_file_origin,
 )
+from .library_scan_jobs import SCAN_ID
 from .operations import RequestError
 from .transport import LIBRARY_VERSION_PATTERN
 
@@ -49,6 +50,8 @@ SCAN_DEPTHS = ("quick", "deep")
 
 _SCAN_KEYS = frozenset({"path", "layout", "origin_mode", "depth"})
 _IMPORT_KEYS = frozenset({"version", "plan"})
+_SCANNED_IMPORT_KEYS = frozenset({"version", "scan_id", "decisions"})
+_DECISION_KEYS = frozenset({"key", "person_id", "name", "lab", "generated"})
 _ORIGIN_KEYS = frozenset({"version", "origin"})
 _MOVE_KEYS = frozenset({"version", "person_id", "name"})
 
@@ -393,6 +396,15 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
                 for item in plan.get("singlets", [])
             ],
         }
+        # An import of a deep plan names its files by these IDs.
+        listed = (
+            f
+            for section in ("entries", "singlets")
+            for proposal in result[section]
+            for f in proposal["files"]
+        )
+        for number, file in enumerate(listed):
+            file["id"] = number
         if "limited" in plan:
             result["limited"] = plan["limited"]
         if "skipped_links" in plan:
@@ -452,16 +464,89 @@ def _check_plan_catalogs_writable(plan: dict[str, Any], known: list[Entry]) -> N
                 check_entry_writable(target)
 
 
+def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]:
+    """The plan a deep scan kept, as the user decided it: each decision names
+    a proposal by ``key``, its person (``person_id``, or ``name`` for a new
+    one) and the IDs of the files it gets, ticked as ``lab`` or ``generated``.
+    A file moved to another proposal is listed under that one."""
+    if not isinstance(decisions, list):
+        raise RequestError(400, "usage", "Expected a list of decisions.")
+    proposals = {
+        item["key"]: (section, item)
+        for section in ("entries", "singlets")
+        for item in retained[section]
+    }
+    files = {f["id"]: f for _section, item in proposals.values() for f in item["files"]}
+    decided: dict[str, Any] = {"schema": PLAN_SCHEMA, "entries": [], "singlets": []}
+    keys: set[str] = set()
+    ids: set[int] = set()
+    for decision in decisions:
+        if not isinstance(decision, dict) or not decision.keys() <= _DECISION_KEYS:
+            raise RequestError(400, "usage", "Expected a decision for a proposal.")
+        key = decision.get("key")
+        if not isinstance(key, str) or key not in proposals or key in keys:
+            raise RequestError(
+                400, "usage", "Unknown or repeated proposal in decisions."
+            )
+        keys.add(key)
+        person_id = decision.get("person_id", "")
+        name = decision.get("name", "")
+        if not isinstance(person_id, str) or not isinstance(name, str):
+            raise RequestError(400, "usage", "Expected a person ID or name.")
+        listed: list[dict[str, Any]] = []
+        for origin in ("lab", "generated"):
+            chosen = decision.get(origin, [])
+            if not isinstance(chosen, list):
+                raise RequestError(
+                    400, "usage", f"Expected a list of {origin} file IDs."
+                )
+            for file_id in chosen:
+                if type(file_id) is not int or file_id not in files or file_id in ids:
+                    raise RequestError(
+                        400, "usage", "Unknown or repeated file ID in decisions."
+                    )
+                ids.add(file_id)
+                listed.append({"path": files[file_id]["path"], "origin": origin})
+        section, item = proposals[key]
+        decided[section].append(
+            {
+                "name": name,
+                "sample_id": item["sample_id"],
+                "merge_into_person_id": person_id,
+                "files": listed,
+            }
+        )
+    return decided
+
+
 def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
-    """Apply a user-reviewed scan plan to the shared My Genomes library."""
+    """Apply a user-reviewed scan plan to the shared My Genomes library: a
+    quick scan's ``plan`` as reviewed, or the plan a deep scan kept
+    (``scan_id``) with the user's ``decisions``."""
     mygenomes_root = _require_mygenomes(http)
-    if not isinstance(data, dict) or not data.keys() <= _IMPORT_KEYS:
+    if not isinstance(data, dict):
         raise RequestError(400, "usage", "Expected a version and scan plan.")
-    plan = data.get("plan")
-    if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
+    scan_id = data.get("scan_id")
+    plan: Any = data.get("plan")
+    if scan_id is not None:
+        if (
+            not data.keys() <= _SCANNED_IMPORT_KEYS
+            or not isinstance(scan_id, str)
+            or not re.fullmatch(SCAN_ID, scan_id)
+        ):
+            raise RequestError(
+                400, "usage", "Expected a version, scan ID and decisions."
+            )
+    elif not data.keys() <= _IMPORT_KEYS:
+        raise RequestError(400, "usage", "Expected a version and scan plan.")
+    elif not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
         raise RequestError(400, "usage", f"Expected a valid scan plan ({PLAN_SCHEMA}).")
     with http.server.library_registry.lock:
         _check_version_locked(http, data.get("version"))
+        if scan_id is not None:
+            plan = _decided_plan(
+                http.server.deep_scans.plan(scan_id), data.get("decisions")
+            )
         try:
             known = mygenomes_entries(mygenomes_root, include_removed=False)
         except WGSExtractError as error:
@@ -525,6 +610,8 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
             )
         except (UsageError, WGSExtractError) as exc:
             raise RequestError(400, "usage", str(exc)) from None
+        if scan_id is not None:
+            http.server.deep_scans.release(scan_id)
         return {"version": _current_version_locked(http), "imported": imported}
 
 

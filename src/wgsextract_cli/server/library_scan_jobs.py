@@ -6,6 +6,10 @@ with its ``scan_id``; ``GET /v1/library/scan/{scan_id}`` reports progress and,
 once it finishes, the plan; ``DELETE`` cancels it. A new deep scan cancels the
 one before it, and waits for it to stop, so only one walks the disk at a
 time. Scans run in this process and are not kept across restarts.
+
+A finished scan's plan stays here until it is imported (by ``scan_id``, with
+only the user's decisions, since a deep plan can outgrow a request),
+cancelled, or replaced by the next deep scan.
 """
 
 from __future__ import annotations
@@ -33,8 +37,8 @@ if TYPE_CHECKING:
     from .http_api import Handler
 
 SCAN_PATH = "/v1/library/scan"
-_SCAN_ID = "[a-f0-9]{32}"
-SCAN_STATUS_PATH = rf"{SCAN_PATH}/(?P<id>{_SCAN_ID})"
+SCAN_ID = "[a-f0-9]{32}"
+SCAN_STATUS_PATH = rf"{SCAN_PATH}/(?P<id>{SCAN_ID})"
 
 DeepScanState = Literal["running", "done", "cancelled", "failed"]
 
@@ -112,9 +116,11 @@ class DeepScanSlot:
             logging.exception("Deep library scan failed")
             outcome = ("failed", {"code": "internal", "message": "The scan failed."})
         else:
-            # A cancel that came as the scan finished still cancels it.
-            outcome = ("cancelled", None) if scan.cancel.is_set() else ("done", plan)
+            outcome = ("done", plan)
         with self._lock:
+            # A cancel that came as the scan finished still cancels it.
+            if outcome[0] == "done" and scan.cancel.is_set():
+                outcome = ("cancelled", None)
             scan.state = outcome[0]
             if scan.state == "done":
                 scan.plan = outcome[1]
@@ -123,7 +129,9 @@ class DeepScanSlot:
 
     def _find(self, scan_id: str) -> _DeepScan:
         if self._scan is None or self._scan.id != scan_id:
-            raise RequestError(404, "not_found", "That folder scan is not running.")
+            raise RequestError(
+                404, "not_found", "That folder scan is no longer available."
+            )
         return self._scan
 
     def status(self, scan_id: str) -> dict[str, Any]:
@@ -131,10 +139,30 @@ class DeepScanSlot:
             return self._find(scan_id).view()
 
     def cancel(self, scan_id: str) -> dict[str, Any]:
+        """Cancel a running scan, or discard a finished one's plan."""
         with self._lock:
             scan = self._find(scan_id)
             scan.cancel.set()
+            if scan.state == "done":
+                scan.state = "cancelled"
+                scan.plan = None
             return scan.view()
+
+    def plan(self, scan_id: str) -> dict[str, Any]:
+        """The plan of a scan that finished, for an import."""
+        with self._lock:
+            scan = self._find(scan_id)
+            if scan.state != "done" or scan.plan is None:
+                raise RequestError(
+                    409, "conflict", "That folder scan has no plan to import."
+                )
+            return scan.plan
+
+    def release(self, scan_id: str) -> None:
+        """Forget a finished scan once its plan is imported."""
+        with self._lock:
+            if self._scan is not None and self._scan.id == scan_id:
+                self._scan = None
 
     def close(self) -> None:
         with self._lock:
@@ -174,7 +202,7 @@ def library_scan_openapi(
         "name": "id",
         "in": "path",
         "required": True,
-        "schema": {"type": "string", "pattern": f"^{_SCAN_ID}$"},
+        "schema": {"type": "string", "pattern": f"^{SCAN_ID}$"},
     }
     return {
         SCAN_PATH: {

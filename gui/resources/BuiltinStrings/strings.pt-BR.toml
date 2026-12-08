@@ -4129,10 +4129,13 @@
 "next.remoteSignIn.wrongPassword" = "Senha incorreta. Tente novamente."  # i18n-source-hash:d8f714b3
 "next.scan.addToExisting" = "Adicionar a pessoa existente"  # i18n-source-hash:ce3ec26d
 "next.scan.cancelDeep" = "Cancelar análise"  # i18n-source-hash:b37844ba
+"next.scan.cancelFailed" = "Não foi possível cancelar a análise aprofundada. Tente novamente."  # i18n-source-hash:cc40fac4
+"next.scan.checkAgain" = "Verificar novamente"  # i18n-source-hash:e185048c
 "next.scan.chooseFolder" = "Escolher pasta…"  # i18n-source-hash:f0b6f756
 "next.scan.createNew" = "Criar nova pessoa"  # i18n-source-hash:aa2b8743
 "next.scan.deepCancelled" = "Análise aprofundada cancelada. Estes são os resultados da análise rápida."  # i18n-source-hash:efff3237
 "next.scan.deepProgress" = "Analisando mais a fundo… %{folders} pastas e %{files} arquivos genômicos até agora."  # i18n-source-hash:0293d11a
+"next.scan.deepStalled" = "Não foi possível acompanhar a análise aprofundada, que talvez ainda esteja em execução. Verifique novamente ou cancele-a."  # i18n-source-hash:564f8825
 "next.scan.empty" = "Nenhum arquivo genômico ou de microarray compatível foi encontrado nesta pasta."  # i18n-source-hash:45be15e6
 "next.scan.failed" = "Não foi possível analisar essa pasta. Verifique se ela existe neste computador."  # i18n-source-hash:73cdedbd
 "next.scan.folderLabel" = "Pasta de resultados"  # i18n-source-hash:efbba480
@@ -4157,6 +4160,7 @@
 "next.scan.originMixed" = "Pasta mista (originais salvo nomes de saída WGSE)"  # i18n-source-hash:2c3f5957
 "next.scan.originTopLab" = "Pasta principal = originais, subpastas = gerados"  # i18n-source-hash:16ea167c
 "next.scan.personName" = "Nome da pessoa"  # i18n-source-hash:d7359462
+"next.scan.rescanned" = "A biblioteca mudou desde esta análise, então a pasta foi analisada novamente. Revise os resultados antes de importar."  # i18n-source-hash:8696f3b8
 "next.scan.reviewFiles" = "Revisar %{count} arquivos (%{lab} originais do lab, %{generated} gerados)"  # i18n-source-hash:737dcaa5
 "next.scan.scanButton" = "Analisar pasta"  # i18n-source-hash:5b8249d1
 "next.scan.scanDeeper" = "Analisar mais a fundo"  # i18n-source-hash:f3a8a801

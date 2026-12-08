@@ -47,6 +47,7 @@ export type ScanLayoutMode = "auto" | "single-tester" | "multi-tester" | "subfol
 export type ScanOriginMode = "auto" | "top-lab-subfolders-generated" | "mixed";
 
 export interface ScanFile {
+  id: number;
   path: string;
   name: string;
   role: string;
@@ -288,15 +289,34 @@ export function deepScanStatus(id: string, signal: AbortSignal) {
   return request<DeepScan>(`/v1/library/scan/${encodeURIComponent(id)}`, signal);
 }
 
+// Cancels a running deep scan or discards a finished one's plan. A scan the
+// server no longer has needs neither; any other failure throws.
 export async function cancelDeepScan(id: string) {
-  await desktopFetch(`/v1/library/scan/${encodeURIComponent(id)}`, {
+  const response = await desktopFetch(`/v1/library/scan/${encodeURIComponent(id)}`, {
     method: "DELETE",
     signal: AbortSignal.timeout(3_000),
   });
+  if (!response.ok && response.status !== 404) {
+    const { code } = await desktopProblem(response);
+    throw new LibraryError(response.status, code);
+  }
 }
 
+// What the user decided for one proposal of a deep plan the server kept: its
+// person, and the IDs of the files it gets by origin.
+export type ScanDecision = { key: string; lab: number[]; generated: number[] } & (
+  { person_id: string } | { name: string }
+);
+
+type ImportResult = { version: string; imported: ImportItem[] };
+
 export function importFolderPlan(plan: ScanPlan, version: string, signal: AbortSignal) {
-  return request<{ version: string; imported: ImportItem[] }>("/v1/library/import", signal, { plan, version });
+  return request<ImportResult>("/v1/library/import", signal, { plan, version });
+}
+
+// A deep plan can be too large to send back, so it is imported by its scan ID.
+export function importScannedPlan(scanId: string, decisions: ScanDecision[], version: string, signal: AbortSignal) {
+  return request<ImportResult>("/v1/library/import", signal, { scan_id: scanId, decisions, version });
 }
 
 export function suggest({ root, path }: Location, id: string, signal: AbortSignal) {

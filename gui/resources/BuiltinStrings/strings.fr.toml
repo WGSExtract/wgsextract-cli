@@ -4129,10 +4129,13 @@
 "next.remoteSignIn.wrongPassword" = "Mot de passe incorrect. Réessayez."  # i18n-source-hash:d8f714b3
 "next.scan.addToExisting" = "Ajouter à une personne existante"  # i18n-source-hash:ce3ec26d
 "next.scan.cancelDeep" = "Annuler l'analyse"  # i18n-source-hash:b37844ba
+"next.scan.cancelFailed" = "Impossible d'annuler l'analyse approfondie. Réessayez."  # i18n-source-hash:cc40fac4
+"next.scan.checkAgain" = "Vérifier à nouveau"  # i18n-source-hash:e185048c
 "next.scan.chooseFolder" = "Choisir un dossier…"  # i18n-source-hash:f0b6f756
 "next.scan.createNew" = "Créer une nouvelle personne"  # i18n-source-hash:aa2b8743
 "next.scan.deepCancelled" = "Analyse approfondie annulée. Voici les résultats de l'analyse rapide."  # i18n-source-hash:efff3237
 "next.scan.deepProgress" = "Analyse approfondie… %{folders} dossiers et %{files} fichiers génomiques jusqu'ici."  # i18n-source-hash:0293d11a
+"next.scan.deepStalled" = "Impossible de suivre l'analyse approfondie, qui est peut-être toujours en cours. Vérifiez à nouveau ou annulez-la."  # i18n-source-hash:564f8825
 "next.scan.empty" = "Aucun fichier génomique ou microarray pris en charge n'a été trouvé dans ce dossier."  # i18n-source-hash:45be15e6
 "next.scan.failed" = "Impossible d'analyser ce dossier. Vérifiez qu'il existe sur cet ordinateur."  # i18n-source-hash:73cdedbd
 "next.scan.folderLabel" = "Dossier de résultats"  # i18n-source-hash:efbba480
@@ -4157,6 +4160,7 @@
 "next.scan.originMixed" = "Dossier mixte (originaux sauf noms de sortie WGSE)"  # i18n-source-hash:2c3f5957
 "next.scan.originTopLab" = "Dossier racine = originaux, sous-dossiers = générés"  # i18n-source-hash:16ea167c
 "next.scan.personName" = "Nom de la personne"  # i18n-source-hash:d7359462
+"next.scan.rescanned" = "La bibliothèque a changé depuis cette analyse : le dossier a donc été analysé à nouveau. Vérifiez les résultats avant d'importer."  # i18n-source-hash:8696f3b8
 "next.scan.reviewFiles" = "Vérifier %{count} fichiers (%{lab} originaux du labo, %{generated} générés)"  # i18n-source-hash:737dcaa5
 "next.scan.scanButton" = "Analyser le dossier"  # i18n-source-hash:5b8249d1
 "next.scan.scanDeeper" = "Analyser plus en profondeur"  # i18n-source-hash:f3a8a801

@@ -884,6 +884,16 @@ templates.
   One deep scan runs at a time; starting another cancels it, and the new one
   waits for the cancelled one to stop. None survives a server restart.
 
+A quick plan goes back to `POST /v1/library/import` whole, as `plan`. A deep
+plan can be larger than a request may be, so the server keeps it until it is
+imported, cancelled with `DELETE` or replaced by the next deep scan, and the
+import sends its `scan_id` with only the user's `decisions`. Each decision
+names a proposal by `key`, the person by `person_id` (or `name` for a new
+one), and the files it gets by the `id` each file has in the plan, listed
+under `lab` or `generated`. A file moved to another proposal is listed under
+that one. Either import is refused with 409 `library_changed` once the
+library changed after the scan began; scan again rather than resend it.
+
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The
 request never registers a file. `DELETE /v1/library/suggest?id=<id>` cancels

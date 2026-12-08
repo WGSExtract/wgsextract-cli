@@ -4129,10 +4129,13 @@
 "next.remoteSignIn.wrongPassword" = "Falsches Passwort. Versuchen Sie es erneut."  # i18n-source-hash:d8f714b3
 "next.scan.addToExisting" = "Zu vorhandener Person hinzufügen"  # i18n-source-hash:ce3ec26d
 "next.scan.cancelDeep" = "Scan abbrechen"  # i18n-source-hash:b37844ba
+"next.scan.cancelFailed" = "Der gründliche Scan konnte nicht abgebrochen werden. Versuchen Sie es erneut."  # i18n-source-hash:cc40fac4
+"next.scan.checkAgain" = "Erneut prüfen"  # i18n-source-hash:e185048c
 "next.scan.chooseFolder" = "Ordner wählen…"  # i18n-source-hash:f0b6f756
 "next.scan.createNew" = "Neue Person anlegen"  # i18n-source-hash:aa2b8743
 "next.scan.deepCancelled" = "Gründlicher Scan abgebrochen. Angezeigt werden die Ergebnisse des schnellen Scans."  # i18n-source-hash:efff3237
 "next.scan.deepProgress" = "Gründlicher Scan läuft… bisher %{folders} Ordner und %{files} Genomdateien."  # i18n-source-hash:0293d11a
+"next.scan.deepStalled" = "Der Stand des gründlichen Scans konnte nicht abgefragt werden; er läuft möglicherweise noch. Prüfen Sie erneut oder brechen Sie ihn ab."  # i18n-source-hash:564f8825
 "next.scan.empty" = "In diesem Ordner wurden keine unterstützten Genom- oder Microarray-Dateien gefunden."  # i18n-source-hash:45be15e6
 "next.scan.failed" = "Ordner konnte nicht gescannt werden. Prüfen Sie, ob er auf diesem Computer existiert."  # i18n-source-hash:73cdedbd
 "next.scan.folderLabel" = "Ergebnisordner"  # i18n-source-hash:efbba480
@@ -4157,6 +4160,7 @@
 "next.scan.originMixed" = "Gemischter Ordner (Originale außer WGSE-Ausgabenamen)"  # i18n-source-hash:2c3f5957
 "next.scan.originTopLab" = "Oberordner = Labororiginale, Unterordner = erzeugt"  # i18n-source-hash:16ea167c
 "next.scan.personName" = "Name der Person"  # i18n-source-hash:d7359462
+"next.scan.rescanned" = "Die Bibliothek hat sich seit diesem Scan geändert, daher wurde der Ordner erneut gescannt. Prüfen Sie die Ergebnisse vor dem Import."  # i18n-source-hash:8696f3b8
 "next.scan.reviewFiles" = "%{count} Dateien prüfen (%{lab} Labororiginal, %{generated} erzeugt)"  # i18n-source-hash:737dcaa5
 "next.scan.scanButton" = "Ordner scannen"  # i18n-source-hash:5b8249d1
 "next.scan.scanDeeper" = "Gründlicher scannen"  # i18n-source-hash:f3a8a801

@@ -41,6 +41,7 @@ def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, 
         "LibraryFileMove",
         "LibraryScanRequest",
         "LibraryImportRequest",
+        "LibraryImportDecision",
     }
     models = {
         model: Shape(name, additional=name not in exact_requests)

@@ -1655,6 +1655,10 @@
     "LibraryScanFile": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
         "path": {
           "type": "string"
         },
@@ -1684,6 +1688,7 @@
         }
       },
       "required": [
+        "id",
         "path",
         "name",
         "role",
@@ -1906,6 +1911,38 @@
         "added"
       ]
     },
+    "LibraryImportDecision": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "lab": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "generated": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
     "LibraryImportRequest": {
       "type": "object",
       "properties": {
@@ -1916,11 +1953,20 @@
         "plan": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "scan_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryImportDecision"
+          }
         }
       },
       "required": [
-        "version",
-        "plan"
+        "version"
       ],
       "additionalProperties": false
     },
