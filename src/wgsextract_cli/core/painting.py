@@ -197,12 +197,16 @@ def paint(
     generations: float | None = None,
     cm_per_mb: float = CM_PER_MB,
     min_share: float = MIN_SHARE,
+    temper: float = 1.0,
 ) -> Painting:
     """Paint the sites whose component frequencies are the rows of ``p``
     (n, K) with the sample's ``likelihoods`` (n, 3), at autosome ``chrom``
     and 1-based ``pos``, sorted in genome order. ``proportions`` are the
     sample's global shares of the K components (core/ancestry.project);
-    ``generations`` fixes T instead of choosing it from GENERATIONS."""
+    ``generations`` fixes T instead of choosing it from GENERATIONS.
+    ``temper`` (0 < temper <= 1) raises each site's emission to that power:
+    sites in linkage disequilibrium aren't independent evidence, and dense
+    chip sites counted in full make the painting overconfident and noisy."""
     p = np.clip(np.asarray(p, dtype=np.float64), _P_FLOOR, 1 - _P_FLOOR)
     likelihoods = np.asarray(likelihoods, dtype=np.float64)
     chrom = np.asarray(chrom)
@@ -218,8 +222,11 @@ def paint(
         states = np.array([int(np.argmax(proportions))])
     q = proportions[states] / proportions[states].sum()
     chromosomes = [(int(c), np.flatnonzero(chrom == c)) for c in np.unique(chrom)]
+    if not 0 < temper <= 1:
+        raise ValueError("temper must be in (0, 1]")
     emissions = {
-        c: _emissions(p[rows][:, states], likelihoods[rows]) for c, rows in chromosomes
+        c: _emissions(p[rows][:, states], likelihoods[rows]) ** temper
+        for c, rows in chromosomes
     }
     if generations is None:
         if states.size == 1:

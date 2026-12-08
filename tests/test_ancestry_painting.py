@@ -4,13 +4,20 @@ phasing, read from a diploid FASTA, a VCF or a microarray file (#2353)."""
 from __future__ import annotations
 
 import csv
+import json
 import subprocess
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from tests.ancestry_helpers import build, raw_23andme, reads_bam, regions_file
+from tests.ancestry_helpers import (
+    build,
+    painting_file,
+    raw_23andme,
+    reads_bam,
+    regions_file,
+)
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry import _dfasta, _painting
@@ -99,6 +106,18 @@ def test_one_component_paints_everything_with_it():
     assert [(s.first, s.second) for s in result.segments] == [(1, 1), (1, 1)]
     assert result.shares.tolist() == [0.0, 1.0, 0.0]
     assert result.mean_posterior == pytest.approx(1.0)
+
+
+def test_tempering_softens_the_posteriors_but_keeps_the_tracts():
+    p, chrom, pos, g, truth = _admixed(seed=5)
+    full = painting.paint(p, np.eye(3)[g], chrom, pos, np.array([0.5, 0.5, 0.0]))
+    tempered = painting.paint(
+        p, np.eye(3)[g], chrom, pos, np.array([0.5, 0.5, 0.0]), temper=0.3
+    )
+    assert tempered.mean_posterior < full.mean_posterior
+    assert (_called(tempered, chrom, pos) == truth).all(axis=1).mean() > 0.9
+    with pytest.raises(ValueError, match="temper"):
+        painting.paint(p, np.eye(3)[g], chrom, pos, np.array([0.5, 0.5, 0.0]), temper=0)
 
 
 def test_sites_out_of_genome_order_are_refused():
@@ -327,3 +346,62 @@ def test_without_paint_a_bam_is_read_directly(tmp_path, sample):
     assert result.exit_code == 0, result.error
     assert not (tmp_path / "out" / "person.dfna.gz").exists()
     assert "ancestry_painting_sites" not in result.metrics
+
+
+def _chip_kit(sample: dict, path: Path) -> Path:
+    """The person's kit: its strand-checkable sites are about 73% of the
+    reference's, chip density once the threshold is raised to 90% (the
+    fixture has too few sites for a real chip's 12-20% to pass the minimum)."""
+    return raw_23andme(sample, path)
+
+
+@needs_htslib
+def test_chip_kit_is_painted_with_the_chip_reference(
+    tmp_path, sample, regions, monkeypatch
+):
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
+    dest = sample["reflib"] / "ancestry" / ancestry_reference.PAINTING_NAME
+    base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
+    monkeypatch.setattr(
+        ancestry_reference, "PAINTING_SHA256", painting_file(regions, dest, base)
+    )
+    try:
+        raw = _chip_kit(sample, tmp_path / "kit.txt")
+        result = _run(sample, raw, tmp_path / "out", paint="continental")
+    finally:
+        dest.unlink()
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_reference"] == "chip"
+    assert result.metrics["ancestry_painting_sites"] == result.metrics["ancestry_sites"]
+    manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
+    roles = {record["role"] for record in manifest["inputs"]}
+    assert "ancestry_painting_reference" in roles
+
+
+@needs_htslib
+def test_chip_kit_without_the_chip_reference_paints_the_base_sites(
+    tmp_path, sample, monkeypatch
+):
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
+    raw = _chip_kit(sample, tmp_path / "kit.txt")
+    result = _run(sample, raw, tmp_path / "out", paint="continental")
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_reference"] == "base"
+
+
+@needs_htslib
+def test_whole_genome_density_paints_the_base_sites(
+    tmp_path, sample, regions, monkeypatch
+):
+    dest = sample["reflib"] / "ancestry" / ancestry_reference.PAINTING_NAME
+    base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
+    monkeypatch.setattr(
+        ancestry_reference, "PAINTING_SHA256", painting_file(regions, dest, base)
+    )
+    try:
+        person = dfasta(sample, tmp_path / "person.dfna.gz")
+        result = _run(sample, person, tmp_path / "out", paint="continental")
+    finally:
+        dest.unlink()
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_reference"] == "base"

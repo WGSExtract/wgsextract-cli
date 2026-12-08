@@ -232,3 +232,27 @@ def regions_file(
             info=np.array(json.dumps(info)),
         )
     return hashlib.sha256(dest.read_bytes()).hexdigest()
+
+
+def painting_file(regions: Path, dest: Path, base: Path, temper: float = 0.25) -> str:
+    """A chip painting reference at ``dest``: the base reference's sites with
+    the regional view ``regions``' frequencies, pinned to it. Returns its
+    SHA-256."""
+    with np.load(base) as data:
+        sites = {
+            k: data[k]
+            for k in data.files
+            if k.startswith(("chrom_", "pos_", "ref", "alt"))
+        }
+    with np.load(regions) as data:
+        p = data["P"]
+        regions_info = json.loads(str(data["info"]))
+    info = {
+        "version": 1,
+        "regions_sha256": hashlib.sha256(regions.read_bytes()).hexdigest(),
+        "region_samples": {r["name"]: 10 for r in regions_info["regions"]},
+        "temper": temper,
+    }
+    with dest.open("wb") as f:
+        np.savez_compressed(f, P=p, info=np.array(json.dumps(info)), **sites)
+    return hashlib.sha256(dest.read_bytes()).hexdigest()

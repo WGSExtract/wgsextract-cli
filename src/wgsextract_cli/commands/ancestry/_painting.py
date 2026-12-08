@@ -1,6 +1,11 @@
 """`ancestry admixture --paint`: chromosome painting (core/painting.py) of
 the sample, its segment table, metrics and karyogram card section.
 
+Whole genomes paint at the base reference's LD-pruned sites. Chip-density
+inputs, which cover only a fraction of those, paint at the chip reference's
+sites (ancestry_reference.PaintingReference) when it is installed, with each
+site's emission tempered for linkage disequilibrium.
+
 The card frame allows inline styles but no scripts, so the karyogram is
 ``div`` elements placed by inline percentages, like the share bars.
 """
@@ -26,6 +31,9 @@ if TYPE_CHECKING:
 CONTINENTAL: Final = "continental"
 REGIONS: Final = "regions"
 CHOICES: Final = (CONTINENTAL, REGIONS)
+# Inputs covering less than this share of the base sites are chip-density:
+# whole genomes cover over 90%, chips 12-20%.
+CHIP_DENSITY: Final = 0.5
 # Segments below this mean posterior are drawn faded.
 CONFIDENT: Final = 0.9
 _SLUG: Final = re.compile(r"[^a-z0-9]+")
@@ -48,14 +56,16 @@ _COLOURS: Final = (
 
 def continental_groups(
     regions: ancestry_reference.RegionalReference,
+    frequencies: np.ndarray | None = None,
 ) -> tuple[np.ndarray, list[ancestry_reference.Component]]:
     """Supervised continental groups: each gnomAD genetic region's frequencies,
     the sample-weighted mean of its regions', with those regions as its
     populations. Painting uses these, not the K=7 components: those are
     unsupervised, so a population can carry several of them along its whole
     genome (reference Europeans carry about a quarter "Middle Eastern"), which
-    a painting would show as noise."""
-    p = regions.frequencies()
+    a painting would show as noise. ``frequencies`` replaces the regions'
+    own (the chip reference's, which has the same columns)."""
+    p = regions.frequencies() if frequencies is None else frequencies
     groups: dict[str, list[tuple[int, ancestry_reference.Component, float]]] = {}
     for j, c in enumerate(regions.components()):
         groups.setdefault(c.region, []).append((j, c, sum(c.top_populations.values())))
@@ -76,9 +86,10 @@ def continental_groups(
 def paint_sample(
     view: str,
     genotypes: Genotypes,
-    reference: ancestry_reference.AncestryReference,
+    reference: ancestry_reference.SiteReference,
     frequencies: np.ndarray,
     proportions: np.ndarray,
+    temper: float = 1.0,
 ) -> painting.Painting:
     """Paint the sample's sites with ``frequencies`` (all reference rows by
     the view's components), with its global ``proportions`` as the prior."""
@@ -95,6 +106,7 @@ def paint_sample(
         chrom[rows],
         pos[rows],
         proportions,
+        temper=temper,
     )
 
 
@@ -119,9 +131,11 @@ def metrics(
     view: str,
     result: painting.Painting,
     components: Sequence[ancestry_reference.Component],
+    sites: str = "base",
 ) -> dict[str, float | int | str]:
     out: dict[str, float | int | str] = {
         "ancestry_painting_view": view,
+        "ancestry_painting_reference": sites,
         "ancestry_painting_sites": result.sites,
         "ancestry_painting_segments": len(result.segments),
         "ancestry_painting_generations": result.generations,
@@ -210,6 +224,11 @@ def card_html(
     )
 
 
+def chip_density(genotypes: Genotypes) -> bool:
+    """Whether the input covers too few of the base sites to paint with."""
+    return len(genotypes.rows) < CHIP_DENSITY * genotypes.sites_available
+
+
 def run(
     view: str,
     genotypes: Genotypes,
@@ -217,10 +236,13 @@ def run(
     regions: ancestry_reference.RegionalReference,
     regional: ancestry.Projection,
     path: Path,
+    chip: tuple[ancestry_reference.PaintingReference, Genotypes] | None = None,
 ) -> str:
     """Paint with the supervised groups of the regional view (``regional``
     is the sample's fit to its regions), write the segment table at
-    ``path``, record its metrics and return the card section."""
+    ``path``, record its metrics and return the card section. ``chip`` is
+    the chip reference and the sample's genotypes at its sites: painting
+    uses them, and the global shares still come from the base sites."""
     if view == REGIONS:
         frequencies, components = regions.frequencies(), regions.components()
         proportions = regional.proportions
@@ -229,10 +251,23 @@ def run(
         proportions = ancestry.project(
             frequencies[genotypes.rows], genotypes.likelihoods, bootstrap=0
         ).proportions
-    result = paint_sample(view, genotypes, reference, frequencies, proportions)
+    if chip is None:
+        result = paint_sample(view, genotypes, reference, frequencies, proportions)
+        sites = "base"
+    else:
+        dense, dense_genotypes = chip
+        dense_frequencies = (
+            dense.frequencies()
+            if view == REGIONS
+            else continental_groups(regions, dense.frequencies())[0]
+        )
+        result = paint_sample(
+            view, dense_genotypes, dense, dense_frequencies, proportions, dense.temper
+        )
+        sites = "chip"
     write_segments(path, result, components)
     current = current_result()
     current.add_output(path, "ancestry_painting", kind="tsv")
-    current.add_metrics(**metrics(view, result, components))
+    current.add_metrics(**metrics(view, result, components, sites))
     report(result, components)
     return card_html(view, result, components)

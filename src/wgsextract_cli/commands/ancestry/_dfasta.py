@@ -49,7 +49,7 @@ def is_dfasta(path: str | Path) -> bool:
 
 def dfasta_genotypes(
     path: str,
-    reference: ancestry_reference.AncestryReference,
+    reference: ancestry_reference.SiteReference,
     work: Path,
     *,
     build: str | None = None,

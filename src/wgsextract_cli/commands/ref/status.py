@@ -249,6 +249,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
 def _ancestry_status(reflib: str) -> dict[str, Any]:
     path = ancestry_reference.path(reflib)
     regions = ancestry_reference.regions_path(reflib)
+    painting = ancestry_reference.painting_path(reflib)
     return {
         "installed": read_scope.may_follow(path)
         and ancestry_reference.installed(reflib),
@@ -258,6 +259,12 @@ def _ancestry_status(reflib: str) -> dict[str, Any]:
             "installed": read_scope.may_follow(regions)
             and ancestry_reference.regions_installed(reflib),
             "file": str(regions),
+        },
+        # The optional chromosome painting chip reference (#2353).
+        "painting": {
+            "installed": read_scope.may_follow(painting)
+            and ancestry_reference.painting_installed(reflib),
+            "file": str(painting),
         },
     }
 

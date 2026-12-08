@@ -101,6 +101,24 @@ Germany, Poland, the Balkans, Turkey, Iran, the Caucasus south of the Adygei,
 the Arabian Peninsula, the Horn of Africa, the Andes and much of Southeast
 Asia. People from there get shares of the nearest regions that are present.
 
+### The chip painting reference
+
+A third file, `wgsextract-ancestry-painting-hgdp1kg-v1.npz` (about 83 MB), in
+release `ancestry-painting-1`, is used only by `--paint` on chip-density
+inputs. The 187,417 sites are LD-pruned, and a consumer chip tests only
+20,000–37,000 of them, which is too few to paint with. This file holds the
+same regions' allele frequencies at 1,478,599 sites that chips test: the
+union of WGSE's chip templates (2.0M autosomal sites), restricted to
+biallelic SNVs with a minor allele frequency of at least 1%. The frequencies
+come from gnomAD's SHAPEIT5-phased HGDP+1KG genotypes (CC0 1.0), over the
+same training samples as the regional view (2,655 of its 2,659; the phased
+release dropped four). The file pins the regional view's SHA-256. It covers
+GRCh38, GRCh37/hg19 (1,475,287 sites) and T2T-CHM13 (1,036,724).
+
+`ref ancestry --install` installs it with the other two files. A painting run
+on a chip downloads it when downloads are allowed, and otherwise paints at
+the base sites. `build.py dense` rebuilds it (see `dense.py`).
+
 Without a verified local reference, the default command errors without a
 connection attempt and asks for `--download`. See [privacy](privacy.md) for
 hosts, request data and the `allow_reference_downloads` config setting.
@@ -263,6 +281,19 @@ Otherwise it is made first, which takes as long as calling the gVCF, often
 an hour or more for a 30x genome, and kept for later runs. With `--paint`,
 the mixture shares of that run come from the dFASTA too. A dFASTA, an
 ordinary VCF or a microarray file is read directly.
+
+**Chips paint at the chip sites.** An input with data at fewer than half of
+the base sites has chip density: whole genomes cover over 90% of them, and
+chips 12–20%. Such an input is painted at the
+[chip painting reference](#the-chip-painting-reference)'s sites when that file
+is installed: 380,000–460,000 sites for a MyHeritage v3 or 23andMe v4 kit,
+instead of about 24,000 (after both drop the A/T and C/G sites whose strand
+can't be checked). The global shares still come from the base sites. Nearby chip sites
+are in linkage disequilibrium, so they aren't independent evidence: each
+site's emission is raised to the power 0.25 (the file's `temper`). Counted in
+full, they make the painting overconfident and switch spuriously. The
+manifest's `ancestry_painting_reference` says which sites were used (`chip`
+or `base`).
 
 | `<stem>.ancestry.painting.tsv` column | Contents |
 | :--- | :--- |

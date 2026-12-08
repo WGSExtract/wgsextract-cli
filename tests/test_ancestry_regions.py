@@ -10,7 +10,13 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from tests.ancestry_helpers import build, raw_23andme, reads_bam, regions_file
+from tests.ancestry_helpers import (
+    build,
+    painting_file,
+    raw_23andme,
+    reads_bam,
+    regions_file,
+)
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, personal_report
@@ -152,9 +158,15 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     monkeypatch.setattr(
         ancestry_reference, "REGIONS_SHA256", regions_file(sample, staged)
     )
+    base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
+    painting = tmp_path / "staged" / ancestry_reference.PAINTING_NAME
+    monkeypatch.setattr(
+        ancestry_reference, "PAINTING_SHA256", painting_file(staged, painting, base)
+    )
     published = {
-        ancestry_reference.URL: sample["reflib"] / "ancestry" / ancestry_reference.NAME,
+        ancestry_reference.URL: base,
         ancestry_reference.REGIONS_URL: staged,
+        ancestry_reference.PAINTING_URL: painting,
     }
     fetched: list[str] = []
     serve_regions = True
@@ -185,14 +197,19 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert not _rows(tmp_path / "out2" / "kit.ancestry.tsv", "regions")
 
-    # ref ancestry --install installs both.
+    # ref ancestry --install installs all three.
     fetched.clear()
     serve_regions = True
     library = tmp_path / "library3"
     installed = api.ref.ancestry(api.RefAncestryParams(ref=library))
     assert installed.exit_code == 0, installed.error
     assert (library / "ancestry" / ancestry_reference.REGIONS_NAME).is_file()
-    assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
+    assert (library / "ancestry" / ancestry_reference.PAINTING_NAME).is_file()
+    assert fetched == [
+        ancestry_reference.URL,
+        ancestry_reference.REGIONS_URL,
+        ancestry_reference.PAINTING_URL,
+    ]
 
 
 @needs_htslib

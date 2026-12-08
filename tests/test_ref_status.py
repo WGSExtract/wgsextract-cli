@@ -87,10 +87,13 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) 
     missing = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     expected_file = library / "ancestry" / "wgsextract-ancestry-hgdp1kg-v1.npz"
     regions_file = library / "ancestry" / "wgsextract-ancestry-regions-hgdp1kg-v1.npz"
+    painting_file = library / "ancestry" / "wgsextract-ancestry-painting-hgdp1kg-v1.npz"
+    painting = {"installed": False, "file": str(painting_file)}
     assert missing["ancestry"] == {
         "installed": False,
         "file": str(expected_file),
         "regions": {"installed": False, "file": str(regions_file)},
+        "painting": painting,
     }
 
     expected_file.parent.mkdir(parents=True)
@@ -100,10 +103,17 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) 
         "installed": True,
         "file": str(expected_file),
         "regions": {"installed": False, "file": str(regions_file)},
+        "painting": painting,
     }
     regions_file.write_bytes(b"npz")
     both = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     assert both["ancestry"]["regions"] == {"installed": True, "file": str(regions_file)}
+    painting_file.write_bytes(b"npz")
+    three = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert three["ancestry"]["painting"] == {
+        "installed": True,
+        "file": str(painting_file),
+    }
 
     # An explicit nonexistent --ref must report that path as unavailable rather
     # than falling back to a configured or bootstrapped default library.
@@ -157,6 +167,10 @@ def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
         "installed": False,
         "file": str(ancestry_file),
         "regions": {"installed": False, "file": str(regions_file)},
+        "painting": {
+            "installed": False,
+            "file": str(library / "ancestry" / ancestry_reference.PAINTING_NAME),
+        },
     }
     assert inventory["ancestry"] == expected
     assert full["ancestry"] == expected

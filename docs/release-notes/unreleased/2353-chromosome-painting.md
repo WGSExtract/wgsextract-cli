@@ -10,3 +10,9 @@
   ([#2353, chromosome painting](https://github.com/WGSExtract/wgsextract-cli/issues/2353)).
 - `ancestry admixture` also reads a diploid FASTA (`.dfna.gz`) as its input
   ([#2353, chromosome painting](https://github.com/WGSExtract/wgsextract-cli/issues/2353)).
+- Chromosome painting on microarray kits uses a new optional chip reference
+  (`wgsextract-ancestry-painting-hgdp1kg-v1.npz`, about 83 MB): regional
+  allele frequencies at 1.48M chip sites from gnomAD's phased HGDP+1KG
+  genotypes, so a kit paints from hundreds of thousands of sites instead of
+  about 24,000. `ref ancestry --install` installs it
+  ([#2353, chromosome painting](https://github.com/WGSExtract/wgsextract-cli/issues/2353)).
