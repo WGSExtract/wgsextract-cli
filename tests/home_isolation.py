@@ -18,7 +18,7 @@ def isolated_home_env(home: Path) -> dict[str, str]:
     platformdirs asks Windows for its known folders and ignores
     LOCALAPPDATA, so its own override variable isolates them there. Without
     it, every pytest worker shared one server-activity folder, and a removal
-    job in one worker refused other workers' jobs as ``in_use`` (#2252).
+    job in one worker refused other workers' jobs as ``in_use`` (#2387).
     """
     paths = {
         "HOME": home,
