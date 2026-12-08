@@ -518,7 +518,10 @@ test("#2301: toolTaskHref preserves unresolved path segments verbatim without do
     }),
     "/next/task/variants/minoo-bassari-abc123/minoo-30x-cram-def456?tool=deepvariant&op=vcf%2Fdeepvariant"
   );
-  assert.equal(toolTaskHref("file-info", { fileSegment: "reads-def456" }), "/next/task/check/unassigned/reads-def456");
+  assert.equal(
+    toolTaskHref("file-info", { fileSegment: "reads-def456" }),
+    "/next/task/check/unassigned/reads-def456?tool=file-info"
+  );
 });
 
 test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths and query params", () => {

@@ -1,9 +1,11 @@
 import type { BatchPlan } from "../batch/plan.ts";
 import type { createBatchRun } from "../batch/run.svelte.ts";
 import type { Job, JobsApi } from "../jobs/api.ts";
-import type { Library } from "../library.ts";
+import type { GenomeFile, Library } from "../library.ts";
 import type { OpenViewer } from "../routes/access/viewer.ts";
+import { describe } from "../tools/api.ts";
 import { catalog } from "../tools/catalog.ts";
+import { compatibleFile, primaryInputs } from "../tools/context.ts";
 import { taskGroupName, taskOnlyTools, type TaskDefinition, type TaskPart } from "./registry.ts";
 
 /** A tool form a task page can show: a catalog tool or a task-only tool. */
@@ -25,6 +27,20 @@ export const taskParts = (task: TaskDefinition) =>
     const tool = wrappedTool(part.tool);
     return tool ? [{ part, tool, ops: partOps(part) }] : [];
   });
+
+/** Use declared main inputs: field names like vcf_input alone do not identify an operation's source. */
+export async function partForFile(parts: ReturnType<typeof taskParts>, file: GenomeFile, signal: AbortSignal) {
+  for (const part of parts) {
+    if (signal.aborted) return;
+    const descriptions = await Promise.allSettled(part.ops.map((op) => describe(op, signal)));
+    const compatible = descriptions.some((result, index) => {
+      if (result.status !== "fulfilled" || result.value.op !== part.ops[index]) return false;
+      const { op, params } = result.value;
+      return Boolean(params && primaryInputs(op, params).some(({ name }) => compatibleFile(file, op, name)));
+    });
+    if (compatible) return part;
+  }
+}
 
 export const toolForOp = (op: string) => [...catalog, ...taskOnlyTools].find(({ ops }) => ops.includes(op));
 

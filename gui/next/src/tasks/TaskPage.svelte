@@ -6,13 +6,12 @@
   import type { GenomeFile, Person } from "../library.ts";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
-  import { compatibleFile } from "../tools/context.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
   import { taskById, type TaskPageKind } from "./registry.ts";
   import { defaultTool, geneHref, taskHref, tasksHref } from "./routes.ts";
-  import { taskParts, type ToolContext } from "./task-tools.ts";
+  import { partForFile, taskParts, type ToolContext } from "./task-tools.ts";
   import { taskText as t } from "./text.ts";
 
   let {
@@ -45,27 +44,49 @@
     /** The guided page that leads a task, rendered with the app's guided state. */
     guided: Snippet<[Exclude<TaskPageKind, "tools">]>;
   } = $props();
+  const headingId = $props.id();
   const task = $derived(taskById(id));
   const parts = $derived(task ? taskParts(task) : []);
   const requested = $derived(forcedTool ?? query.get("tool"));
   const preselected = $derived(person?.files.find((file) => file.id === fileId));
-  // Reads go to reads/align's first mate; every other operation reads its main input.
-  const readsFile = (file: GenomeFile, op: string) =>
-    (op === "reads/align" ? ["r1"] : ["input", "inputs", "vcf_input"]).some((field) => compatibleFile(file, op, field));
-  const active = $derived(
+  const requestedOp = $derived(query.get("op"));
+  const explicit = $derived(
     requested
       ? parts.find(({ tool }) => tool.slug === requested)
-      : ((preselected && parts.find(({ ops }) => ops.some((op) => readsFile(preselected, op)))) ?? parts[0])
+      : parts.find(({ ops }) => requestedOp && ops.includes(requestedOp))
   );
   const guidedKind = $derived(task && task.page !== "tools" ? task.page : undefined);
-  const missingPerson = $derived(
-    Boolean(guidedKind) && ((Boolean(personSlug) && personSlug !== "unassigned" && !person) || ambiguous)
-  );
   const linkedTool = $derived(
     Boolean(query.get("tool") || query.get("op") || query.get("receipt") || query.get("callers"))
   );
   let optionsOpen = $derived(linkedTool);
   let options = $state<HTMLDetailsElement>();
+  const infer = $derived(
+    !requested &&
+      !explicit &&
+      parts.length > 1 &&
+      (!guidedKind || optionsOpen) &&
+      (!task?.health || healthTasks.acknowledged)
+      ? preselected
+      : undefined
+  );
+  let inferred = $state.raw<{ file: GenomeFile; parts: typeof parts; part?: (typeof parts)[number] }>();
+  const inferring = $derived(infer && (inferred?.file !== infer || inferred.parts !== parts));
+  const active = $derived(explicit ?? (requested ? undefined : (infer && inferred?.part) || parts[0]));
+
+  $effect(() => {
+    if (!infer) return;
+    const file = infer;
+    const candidates = parts;
+    const scope = new AbortController();
+    void partForFile(candidates, file, scope.signal).then((part) => {
+      if (!scope.signal.aborted) inferred = { file, parts: candidates, part };
+    });
+    return () => scope.abort();
+  });
+  const missingPerson = $derived(
+    Boolean(guidedKind) && ((Boolean(personSlug) && personSlug !== "unassigned" && !person) || ambiguous)
+  );
 
   function partHref(slug: string, op?: string, matrix = false) {
     const segments = { personSegment: personSlug, fileSegment: fileSlug };
@@ -73,7 +94,7 @@
     if (!task) return tasksHref();
     return taskHref(task.id, {
       ...segments,
-      tool: slug === defaultTool(task) ? undefined : slug,
+      tool: !fileSlug && slug === defaultTool(task) ? undefined : slug,
       op,
       callers: matrix ? "several" : undefined,
     });
@@ -87,7 +108,7 @@
 {#snippet header(heading: string)}
   <header class="heading">
     <div>
-      <h1>{heading}</h1>
+      <h1 id={headingId} tabindex="-1">{heading}</h1>
       {#if task}<p>{task.about}</p>{/if}
     </div>
   </header>
@@ -100,7 +121,10 @@
         {#each parts as { tool } (tool.slug)}
           {@const icon = toolIcon(tool.slug)}
           <li>
-            <a href={partHref(tool.slug)} aria-current={active?.tool.slug === tool.slug ? "page" : undefined}>
+            <a
+              href={partHref(tool.slug)}
+              aria-current={!inferring && active?.tool.slug === tool.slug ? "page" : undefined}
+            >
               {#if icon}<WgseIcon name={icon} size={16} aria-hidden="true" />{/if}{tool.label}
             </a>
           </li>
@@ -108,7 +132,9 @@
       </ul>
     </nav>
   {/if}
-  {#if active}
+  {#if inferring}
+    <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
+  {:else if active}
     <article class="task-tool">
       {#key active.tool.slug}
         <ToolPanel
@@ -135,7 +161,7 @@
   <a class="back" href={tasksHref()}>{text.allTools}</a>
 {:else if task.health && !healthTasks.acknowledged}
   {@render header(task.name)}
-  <HealthGate />
+  <HealthGate heading="h2" focusAfter={headingId} />
 {:else if missingPerson}
   <h1>{task.name}</h1>
   {#if loading}

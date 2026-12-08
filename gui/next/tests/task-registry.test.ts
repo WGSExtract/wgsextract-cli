@@ -5,6 +5,7 @@ import vm from "node:vm";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import { setUseNamesInLinks, syncRouteEntities } from "../src/router.ts";
+import { maternalTool } from "../src/sample-sex.ts";
 import { personTaskHref, topTasks } from "../src/tasks/person.ts";
 import { taskById, taskForTool, taskGroups, taskOnlyTools, tasks } from "../src/tasks/registry.ts";
 import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
@@ -23,7 +24,8 @@ function apiOps(): string[] {
 }
 
 function file(overrides: Partial<GenomeFile> & Pick<GenomeFile, "id" | "tag">): GenomeFile {
-  return { name: `${overrides.id}.${overrides.tag.toLowerCase()}`, size_gb: 1, status: "ready", ...overrides };
+  const name = `${overrides.id}.${overrides.tag.toLowerCase()}`;
+  return { name, path: `/fixture/${name}`, size_gb: 1, status: "ready", ...overrides };
 }
 
 test("#2301: every operation reachable from the old tool catalog maps to a task", () => {
@@ -163,6 +165,10 @@ test("#2301: task routes carry the person, file and wrapped tool", (t) => {
   assert.equal(toolTaskHref("yfull"), "/next/task/yfull");
   assert.equal(toolTaskHref("y-haplogroup"), "/next/task/haplogroups?tool=y-haplogroup");
   assert.equal(toolTaskHref("mt-haplogroup"), "/next/task/haplogroups?tool=mt-haplogroup");
+  assert.match(
+    maternalTool(person, person.files[0]),
+    new RegExp(`^/next/task/haplogroups/${p}/[0-9a-z]{6}\\?tool=mt-haplogroup$`)
+  );
   assert.equal(toolTaskHref("sort-index", { op: "reads/index" }), "/next/task/check?tool=sort-index&op=reads%2Findex");
   assert.equal(toolTaskHref("sort-index", { op: "vcf/bgzf" }), "/next/task/indexes?op=vcf%2Fbgzf");
   assert.equal(
@@ -203,14 +209,28 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   const [microarray, align, annotate] = ["microarray", "align", "annotate"].map(taskById);
   assert.ok(microarray && align && annotate);
   const fileOf = (href: string) => href.split("/")[5];
-  // The only alignment, the only fitting file, or the reads for aligning; a choice of two leaves it open.
+  // Guided pages prefer alignments; the other tasks need a single fitting file.
   assert.equal(fileOf(personTaskHref(microarray, person, [bam, vcf])), fileOf(personTaskHref(align, person, [bam])));
   assert.equal(fileOf(personTaskHref(microarray, person, [bam, cram, vcf])), undefined);
   assert.equal(
     fileOf(personTaskHref(microarray, person, [bam, cram, vcf], cram)),
     fileOf(personTaskHref(align, person, [cram]))
   );
-  assert.equal(fileOf(personTaskHref(align, person, [bam, fastq])), fileOf(personTaskHref(align, person, [fastq])));
+  assert.equal(fileOf(personTaskHref(align, person, [bam, fastq])), undefined);
   assert.equal(fileOf(personTaskHref(annotate, person, [bam, vcf])), fileOf(personTaskHref(annotate, person, [vcf])));
   assert.ok(fileOf(personTaskHref(annotate, person, [bam, vcf])));
+});
+
+test("#2301: dFASTA preselects the only usable file and leaves two usable choices open", () => {
+  const dfasta = taskById("dfasta");
+  assert.ok(dfasta);
+  const bam = file({ id: "bam", tag: "BAM" });
+  const missingReference = { ...bam, readiness: { catalog_reference: "missing" as const } };
+  const gvcf = file({ id: "calls", tag: "gVCF", name: "calls.g.vcf.gz", path: "/fixture/calls.g.vcf.gz" });
+  const person = { id: "p", name: "Pat", files: [missingReference, gvcf] } as Person;
+  assert.equal(
+    personTaskHref(dfasta, person, person.files, missingReference),
+    taskHref(dfasta.id, { person, file: gvcf })
+  );
+  assert.equal(personTaskHref(dfasta, person, [bam, gvcf], bam), taskHref(dfasta.id, { person }));
 });

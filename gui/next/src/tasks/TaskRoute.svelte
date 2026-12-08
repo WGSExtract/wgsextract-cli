@@ -34,9 +34,10 @@
 
 {#snippet guidedPage(kind: Exclude<TaskPageKind, "tools">)}
   {#if kind === "dna-test"}
-    {#key resolved.dnaFormKey}
+    {#key `${resolved.dnaFormKey}/${resolved.taskFile ?? ""}`}
       <DnaTest
         person={resolved.taskPerson}
+        fileId={resolved.taskFile}
         formKey={resolved.dnaFormKey}
         sources={guided.dnaSources}
         submissions={guided.dnaSubmissions}

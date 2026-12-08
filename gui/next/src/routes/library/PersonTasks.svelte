@@ -9,11 +9,11 @@
   import { yDnaEligibility } from "../../sample-sex.ts";
   import { text } from "../../strings.ts";
   import { healthTasks } from "../../tasks/health.svelte.ts";
-  import { personTaskHref, topTasks } from "../../tasks/person.ts";
+  import { canStartTask, personTaskHref, topTasks } from "../../tasks/person.ts";
   import type { TaskDefinition } from "../../tasks/registry.ts";
   import { tasksHref, toolTaskHref } from "../../tasks/routes.ts";
   import { taskText } from "../../tasks/text.ts";
-  import { canMakeDfasta, canMakeDna, canMakeYfull, derivedFiles, fileIssue } from "./model.ts";
+  import { derivedFiles, fileIssue } from "./model.ts";
 
   type Icon = WgseIconName | typeof ListChecks;
 
@@ -59,15 +59,12 @@
   );
   const callsOnly = $derived(calls.length > 0 && !alignments.length);
   const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0]).blocked);
-  // The guided and upload pages check more than the file kind before they can start.
-  const ready = (task: TaskDefinition) =>
-    task.id === "microarray"
-      ? sources.some(canMakeDna)
-      : task.id === "dfasta"
-        ? person.files.some(canMakeDfasta)
-        : task.id === "yfull"
-          ? person.files.some(canMakeYfull)
-          : task.id !== "align" || !transition;
+  const ready = (task: TaskDefinition) => {
+    if (task.id === "microarray" || task.id === "dfasta" || task.id === "yfull") {
+      return sources.some((file) => canStartTask(task, file));
+    }
+    return task.id !== "align" || !transition;
+  };
   const shortList = $derived(
     topTasks([...sources, ...reads], { health: healthTasks.acknowledged, ready }).filter(
       (task) => !(task.id === "haplogroups" && !sources.length)

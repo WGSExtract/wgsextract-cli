@@ -20,6 +20,14 @@ const ops = [
   job("microarray", { formats: { type: "string" } }),
   job("report"),
   job("vcf/clinvar"),
+  job("methylation/pileup"),
+  job("reads/basecall"),
+  {
+    op: "reads/merge",
+    kind: "job",
+    params: { required: ["inputs"], properties: { inputs: { type: "array", items: path } } },
+  },
+  job("vcf/merge", { vcf_input: path }),
 ];
 
 const gordon = {
@@ -57,15 +65,18 @@ const gordonSlug = `gordon-mcdonald-${slugFor(gordon.id)}`;
 const cramSlug = `gordon-cram-${slugFor("file-cram")}`;
 const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 
-/** A desktop session with Gordon (a CRAM) and Helen (a VCF). */
-async function openDesktop(browser, { savedAcknowledgement, viewport = { width: 1440, height: 900 } } = {}) {
+/** A desktop session with Gordon (a CRAM) and Helen (a VCF) by default. */
+async function openDesktop(
+  browser,
+  { people = [gordon, helen], savedAcknowledgement, viewport = { width: 1440, height: 900 } } = {}
+) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(12_000);
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "tasks-test";
   });
   await page.route("**/v1/library?include_unlisted=1", (route) =>
-    route.fulfill({ json: { version: "2301", people: [gordon, helen], unassigned: [] } })
+    route.fulfill({ json: { version: "2301", people, unassigned: [] } })
   );
   await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
   await page.route("**/api/next/settings", (route) =>
@@ -117,7 +128,7 @@ test(
     const navTasks = page.getByRole("navigation", { name: "WGS Extract" }).locator('a[href="/next/tasks"]');
     assert.equal(await navTasks.getAttribute("aria-current"), "page");
     assert.equal(await main.getByRole("link", { name: /^Generate dFASTA/ }).getAttribute("href"), "/next/task/dfasta");
-    await main.getByRole("link", { name: /^Sort, index and compress/ }).waitFor();
+    await main.getByRole("link", { name: /^Unsort, unindex or compress/ }).waitFor();
     await main.getByRole("link", { name: /^Private Y variants/ }).waitFor();
 
     const search = main.getByRole("searchbox", { name: "Find a task" });
@@ -179,6 +190,27 @@ test(
 );
 
 test(
+  "#2301: person Tasks list what matches a file needing an index without selecting it",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const unindexed = {
+      ...gordon,
+      files: [{ ...gordon.files[0], status: "needs_fix", readiness: { coordinate_sorted: true, index: "missing" } }],
+    };
+    const page = await openDesktop(browser, { people: [unindexed] });
+    await page.goto(`${url}/next/people/${gordonSlug}`);
+    const main = page.getByRole("main");
+    await main.getByRole("link", { name: "More tasks for Gordon McDonald", exact: true }).click();
+    await main.getByRole("heading", { level: 1, name: "Tasks for Gordon McDonald" }).waitFor();
+    const check = main.getByRole("link", { name: /^Check a genome file/ });
+    assert.equal(await check.getAttribute("href"), `/next/task/check/${gordonSlug}`);
+    assert.equal(await main.getByText("No tasks match this search.", { exact: true }).count(), 0);
+  }
+);
+
+test(
   "#2301: task pages wrap the guided pages and tool forms, with the full form under a collapsed All options",
   { timeout: 60_000 },
   async (t) => {
@@ -222,6 +254,56 @@ test(
   }
 );
 
+test("#2301: a microarray link uses its file instead of another eligible source", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const twoFiles = { ...gordon, files: [gordon.files[0], helen.files[0]] };
+  const page = await openDesktop(browser, { people: [twoFiles] });
+  const taskUrl = `/next/task/microarray/${gordonSlug}`;
+  const source = page.getByRole("region", { name: "Source file" });
+  await page.goto(`${url}${taskUrl}/${cramSlug}`);
+  await source.getByText("gordon.cram", { exact: true }).waitFor();
+  await page.evaluate(
+    (target) => {
+      const view = document.defaultView;
+      view.history.pushState(null, "", target);
+      view.dispatchEvent(new view.PopStateEvent("popstate"));
+    },
+    `${taskUrl}/${slugFor("file-vcf")}`
+  );
+  await source.getByText("helen.vcf.gz", { exact: true }).waitFor();
+});
+
+test(
+  "#2301: a file chooses a part by declared inputs but does not override explicit parts",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const bam = {
+      ...gordon.files[0],
+      id: "file-bam",
+      kind: "BAM",
+      name: "gordon.bam",
+      location: "/fixture/gordon.bam",
+    };
+    const page = await openDesktop(browser, { people: [{ ...gordon, files: [bam] }, helen] });
+    const parts = page.getByRole("navigation", { name: "Choose what to do" });
+    const current = parts.locator('[aria-current="page"]');
+    const vcfSlug = slugFor("file-vcf");
+    await page.goto(`${url}/next/task/combine-split/${helenSlug}/${vcfSlug}`);
+    await current.and(parts.getByRole("link", { name: "Merge variant calls", exact: true })).waitFor();
+    await page.getByRole("main").getByText("helen.vcf.gz", { exact: true }).waitFor();
+
+    await page.goto(`${url}/next/task/long-reads/${gordonSlug}/${slugFor(bam.id)}`);
+    await current.and(parts.getByRole("link", { name: "Methylation", exact: true })).waitFor();
+    const basecall = parts.getByRole("link", { name: "Basecall Nanopore signal", exact: true });
+    await basecall.click();
+    await page.waitForURL(/\?tool=basecall$/);
+    await current.and(basecall).waitFor();
+  }
+);
+
 test(
   "#2301: health tasks appear after a one-time acknowledgement that the desktop keeps",
   { timeout: 60_000 },
@@ -240,12 +322,24 @@ test(
     await main.getByRole("link", { name: "More tasks for Helen McDonald", exact: true }).waitFor();
     assert.equal(await main.getByRole("link", { name: "Annotate variants", exact: true }).count(), 0);
 
-    // A direct link to a health task asks first; acknowledging once shows it and is saved.
+    // A direct link asks first. An acknowledgement made before settings load is still saved.
+    const settings = Promise.withResolvers();
+    await page.route(
+      "**/api/next/settings",
+      async (route) => {
+        await settings.promise;
+        await route.fallback();
+      },
+      { times: 1 }
+    );
     await page.goto(`${url}/next/task/personal-report`);
-    await main.getByRole("heading", { level: 1, name: "Personal report", exact: true }).waitFor();
+    const heading = main.getByRole("heading", { level: 1, name: "Personal report", exact: true });
+    await main.getByRole("heading", { level: 2, name: "Health tasks are for research, not diagnosis" }).waitFor();
     assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     const saved = page.waitForRequest("**/api/state/save");
     await main.getByRole("button", { name: "I understand, show health tasks", exact: true }).click();
+    await heading.and(page.locator(":focus")).waitFor();
+    settings.resolve();
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
     assert.equal((await saved).postDataJSON()?.state?.healthTasksAcknowledged, true);
 

@@ -23,6 +23,9 @@ export const taskText = {
   get noMatch() {
     return message("next.tasks.noMatch");
   },
+  get noPersonTasks() {
+    return message("next.tasks.noPersonTasks");
+  },
   get allOptions() {
     return message("next.tasks.allOptions");
   },

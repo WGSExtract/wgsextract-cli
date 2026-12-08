@@ -96,7 +96,15 @@ test(
     await page.getByRole("heading", { name: person.name, exact: true }).waitFor();
     const exportLink = page.getByRole("main").getByRole("link", { name: /^(Microarray files|Make another export)$/ });
     assert.equal(await exportLink.count(), 1, await page.locator("main").innerText());
-    await exportLink.click();
+    // A person-only link restores the earlier source; a file-specific link can override it.
+    await page.evaluate(
+      (target) => {
+        const view = document.defaultView;
+        view.history.pushState(null, "", target);
+        view.dispatchEvent(new view.PopStateEvent("popstate"));
+      },
+      `/next/task/microarray/${slugFor(person.id)}`
+    );
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
     await source.getByText("second-source.vcf.bgz", { exact: true }).waitFor();
     await preview.getByText("23andMe · v5 · CombinedKit v5").waitFor();

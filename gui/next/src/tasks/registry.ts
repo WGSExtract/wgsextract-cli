@@ -203,10 +203,10 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "ftdna-repair",
       group: "share",
-      kinds: ["BAM", "VCF"],
+      kinds: ["BAM", "CRAM", "VCF"],
       page: "tools",
       parts: [{ tool: "repair-ftdna" }],
-      aliases: "Repair FTDNA BAM VCF big y",
+      aliases: "Repair FTDNA BAM CRAM VCF big y",
     },
     "next.tasks.ftdnaRepair.name",
     "next.tasks.ftdnaRepair.about"

@@ -63,5 +63,6 @@ export function toolTaskHref(slug: string, options?: Omit<TaskLinkOptions, "tool
   if (slug === "gene" && !options?.op && !options?.receipt) return geneHref(options);
   const match = taskForTool(slug, options?.op);
   if (!match) return tasksHref();
-  return taskHref(match.task.id, { ...options, tool: defaultTool(match.task) === slug ? undefined : slug });
+  const hasFile = options?.file || options?.fileSegment;
+  return taskHref(match.task.id, { ...options, tool: !hasFile && defaultTool(match.task) === slug ? undefined : slug });
 }

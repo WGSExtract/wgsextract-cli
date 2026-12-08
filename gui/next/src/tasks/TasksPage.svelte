@@ -4,7 +4,7 @@
   import { text } from "../strings.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
-  import { personTaskHref, taskFiles } from "./person.ts";
+  import { personTaskHref } from "./person.ts";
   import { taskFits, taskGroupName, taskGroups, tasks, tasksInGroup, type TaskDefinition } from "./registry.ts";
   import { taskHref, tasksHref } from "./routes.ts";
   import { taskSearchText } from "./task-tools.ts";
@@ -12,20 +12,11 @@
 
   let { person }: { person?: Person } = $props();
   let search = $state("");
-  const files = $derived(person ? taskFiles(person) : []);
-  const scoped = $derived(
-    person
-      ? tasks.filter((entry) =>
-          taskFits(
-            entry,
-            files.map(({ tag }) => tag)
-          )
-        )
-      : tasks
-  );
+  const kinds = $derived(person?.files.map(({ tag }) => tag) ?? []);
+  const scoped = $derived(person ? tasks.filter((entry) => taskFits(entry, kinds)) : tasks);
   const term = $derived(search.trim().toLocaleLowerCase());
   const shown = $derived(term ? scoped.filter((entry) => taskSearchText(entry).includes(term)) : scoped);
-  const href = (entry: TaskDefinition) => (person ? personTaskHref(entry, person, files) : taskHref(entry.id));
+  const href = (entry: TaskDefinition) => (person ? personTaskHref(entry, person, person.files) : taskHref(entry.id));
 </script>
 
 <header class="heading">
@@ -40,15 +31,19 @@
   <input type="search" aria-label={t.search} placeholder={t.searchPlaceholder} bind:value={search} />
 </label>
 
-{#if !shown.length}<p role="status">{t.noMatch}</p>{/if}
+{#if !scoped.length}
+  <p role="status">{t.noPersonTasks}</p>
+{:else if term && !shown.length}
+  <p role="status">{t.noMatch}</p>
+{/if}
 
 {#each taskGroups as group (group)}
   {@const list = tasksInGroup(group, shown)}
   {#if list.length}
     <section class="task-group" aria-labelledby={`task-group-${group}`}>
-      <h2 id={`task-group-${group}`}>{taskGroupName(group)}</h2>
+      <h2 id={`task-group-${group}`} tabindex="-1">{taskGroupName(group)}</h2>
       {#if group === "health" && !healthTasks.acknowledged}
-        <HealthGate />
+        <HealthGate focusAfter="task-group-health" />
       {:else}
         <ul class="sheet sheet-rows task-list">
           {#each list as entry (entry.id)}
@@ -76,7 +71,7 @@
 
 {#if person && scoped.length < tasks.length}
   <p class="task-others">
-    {t.otherTasks(tasks.length - scoped.length)}
+    {#if scoped.length}{t.otherTasks(tasks.length - scoped.length)}{/if}
     <a href={tasksHref()}>{t.showAll}</a>
   </p>
 {/if}

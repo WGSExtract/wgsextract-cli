@@ -677,7 +677,10 @@ test(
       assert.equal(deepVariantHref, `/next/task/variants/${personSegment}/${fileSegment}?tool=deepvariant`);
 
       const callersHref = await callersLink.getAttribute("href");
-      assert.equal(callersHref, `/next/task/variants/${personSegment}/${fileSegment}?op=vcf%2Fcall&callers=several`);
+      assert.equal(
+        callersHref,
+        `/next/task/variants/${personSegment}/${fileSegment}?tool=call-variants&op=vcf%2Fcall&callers=several`
+      );
 
       // Click "Run several callers" BEFORE /v1/library resolves.
       await callersLink.click();

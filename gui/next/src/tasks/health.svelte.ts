@@ -32,5 +32,6 @@ export const healthTasks = {
   connect(saved: boolean | undefined, save?: () => void) {
     if (saved) acknowledged = true;
     persist = save;
+    if (acknowledged && !saved) save?.();
   },
 };

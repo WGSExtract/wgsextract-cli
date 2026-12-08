@@ -1359,9 +1359,9 @@ test(
     );
     await page.goto(`${url}/next/tasks`);
     const tasks = page.getByRole("main");
-    await tasks.getByRole("link", { name: /^Sort, index and compress/ }).waitFor();
+    await tasks.getByRole("link", { name: /^Unsort, unindex or compress/ }).waitFor();
     await page.getByLabel("Find a task").fill("bwa");
-    assert.equal(await tasks.getByRole("link", { name: /^Sort, index and compress/ }).count(), 0);
+    assert.equal(await tasks.getByRole("link", { name: /^Unsort, unindex or compress/ }).count(), 0);
     await tasks.getByRole("link", { name: /^Align to a reference/ }).click();
     await page.waitForURL(/\/next\/task\/align$/);
     const toolOutput = fileURLToPath(new URL("../../../out/w3/", import.meta.url));
@@ -2669,18 +2669,13 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(await page.getByText("Needs aligning").count(), 0);
   const coverage = page.getByRole("link", { name: "Check a genome file" });
   const changeSource = page.getByRole("button", { name: "Change", exact: true });
-  assert.match(
-    await coverage.getAttribute("href"),
-    /^\/next\/task\/check\/example-sample-[0-9a-z]{6}\/fixture-cram-[0-9a-z]{6}$/
-  );
+  assert.match(await coverage.getAttribute("href"), /^\/next\/task\/check\/example-sample-[0-9a-z]{6}$/);
   await coverage.click();
   await page
     .getByRole("navigation", { name: "Choose what to do" })
     .getByRole("link", { name: "Quick coverage estimate", exact: true })
     .click();
-  await page.waitForURL(
-    /\/next\/task\/check\/example-sample-[0-9a-z]{6}\/fixture-cram-[0-9a-z]{6}\?tool=coverage-sample$/
-  );
+  await page.waitForURL(/\/next\/task\/check\/example-sample-[0-9a-z]{6}\?tool=coverage-sample$/);
   await changeSource.click();
   const input = page.getByRole("textbox", { name: "Input file", exact: true });
   assert.equal(await input.inputValue(), fixtureLocation);
@@ -2690,8 +2685,16 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   await page.goto(`${url}${personPage}`);
   await page.getByRole("link", { name: "More tasks for Example Sample", exact: true }).click();
   await page.getByRole("link", { name: /^Align to a reference/ }).click();
+  await page.waitForURL(/\/next\/task\/align\/example-sample-[0-9a-z]{6}$/);
+  await page
+    .getByRole("navigation", { name: "Choose what to do" })
+    .getByRole("link", { name: "Align FASTQ", exact: true })
+    .click();
+  const read1 = page.getByRole("textbox", { name: "Read 1", exact: true });
+  assert.equal(await read1.inputValue(), "");
+  await page.goto(`${url}/next/task/align/${slugFor(personId)}/${slugFor(readsId)}?tool=align`);
   await changeSource.click();
-  assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
+  assert.equal(await read1.inputValue(), readsPath);
   await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(fileId)}`);
   await page.getByRole("link", { name: /Y-STR markers/ }).click();
   await changeSource.click();
@@ -3206,7 +3209,7 @@ test(
     await page.getByText(/The original remains in the Library/).waitFor();
     assert.match(
       await page.getByRole("link", { name: "Check a genome file" }).getAttribute("href"),
-      /^\/next\/task\/check\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
+      /^\/next\/task\/check\/alice-[0-9a-z]{6}$/
     );
     assert.match(
       await page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true }).getAttribute("href"),

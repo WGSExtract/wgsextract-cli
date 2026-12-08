@@ -1,31 +1,43 @@
+import { ancestrySource } from "../guided/ancestry.ts";
+import { acceptsAlignment } from "../guided/convert.ts";
+import { localPath } from "../guided/operations.ts";
 import type { GenomeFile, Person } from "../library.ts";
-import { fileIssue, isAlignment } from "../routes/library/model.ts";
+import { canMakeDfasta, canMakeDna, canMakeYfull, fileIssue, isAlignment } from "../routes/library/model.ts";
+import { sourcePath } from "../tools/context.ts";
 import { taskFits, tasks, type TaskDefinition } from "./registry.ts";
 import { taskHref } from "./routes.ts";
 
-/** A person's files that tasks can start from now. */
-export const taskFiles = (person: Person) =>
-  person.files.filter((file) => file.status === "ready" && !file.compressed_copy_id && !fileIssue(file));
+/** File kinds determine what is listed; only ready, compatible files can be preselected. */
+export function canStartTask(task: TaskDefinition, file: GenomeFile) {
+  const path = sourcePath(file);
+  if (
+    !path ||
+    !localPath(path) ||
+    file.status !== "ready" ||
+    file.compressed_copy_id ||
+    fileIssue(file) ||
+    !taskFits(task, [file.tag])
+  )
+    return false;
+  if (task.id === "microarray") return canMakeDna(file);
+  if (task.id === "dfasta") return canMakeDfasta(file);
+  if (task.id === "yfull") return canMakeYfull(file);
+  if (task.page === "ancestry") return Boolean(ancestrySource(path));
+  if (task.page === "convert") return acceptsAlignment(path);
+  return true;
+}
 
-export const fittingFiles = (task: TaskDefinition, files: readonly GenomeFile[]) =>
-  files.filter((file) => taskFits(task, [file.tag]));
-
-/**
- * The task page for this person, with the file chosen when the choice is clear: the preferred
- * alignment, the only alignment, or the only file that fits. Reads still need aligning, so
- * aligning chooses them over an existing alignment.
- */
+/** Prefer alignments on guided pages; other tasks need a single usable choice. */
 export function personTaskHref(
   task: TaskDefinition,
   person: Person,
   files: readonly GenomeFile[],
   preferred?: GenomeFile
 ) {
-  const fitting = fittingFiles(task, files);
-  const reads = fitting.filter(({ tag }) => tag === "FASTQ");
-  const alignments = fitting.filter(isAlignment);
-  const lead = task.id === "align" && reads.length ? reads : alignments.length ? alignments : fitting;
-  const file = preferred && fitting.includes(preferred) ? preferred : lead.length === 1 ? lead[0] : undefined;
+  const fitting = files.filter((file) => canStartTask(task, file));
+  const alignments = task.page === "tools" ? [] : fitting.filter(isAlignment);
+  const choices = alignments.length ? alignments : fitting;
+  const file = preferred && alignments.includes(preferred) ? preferred : choices.length === 1 ? choices[0] : undefined;
   return taskHref(task.id, { person, file });
 }
 

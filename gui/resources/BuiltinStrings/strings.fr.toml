@@ -4779,7 +4779,7 @@
 "next.tasks.extract.name" = "Extract part of a genome"  # i18n-ignore English until #2301 phase 3
 "next.tasks.fewerOptions" = "Show fewer options"  # i18n-ignore English until #2301 phase 3
 "next.tasks.forPerson" = "Tasks for %{name}"  # i18n-ignore English until #2301 phase 3
-"next.tasks.ftdnaRepair.about" = "Repair an older Big Y BAM or VCF so other programs can read it."  # i18n-ignore English until #2301 phase 3
+"next.tasks.ftdnaRepair.about" = "Repair an older Big Y BAM, CRAM or VCF so other programs can read it."  # i18n-ignore English until #2301 phase 3
 "next.tasks.ftdnaRepair.name" = "Fix a FamilyTreeDNA Big Y file"  # i18n-ignore English until #2301 phase 3
 "next.tasks.gene.about" = "See the reads and calls for one gene, rsID or position."  # i18n-ignore English until #2301 phase 3
 "next.tasks.gene.name" = "Look up a gene or variant"  # i18n-ignore English until #2301 phase 3
@@ -4811,13 +4811,14 @@
 "next.tasks.multiqcMetrics.about" = "Export MultiQC’s quality metrics as a table."  # i18n-ignore English until #2301 phase 3
 "next.tasks.multiqcMetrics.name" = "MultiQC metrics"  # i18n-ignore English until #2301 phase 3
 "next.tasks.noMatch" = "No tasks match this search."  # i18n-ignore English until #2301 phase 3
+"next.tasks.noPersonTasks" = "No tasks match this person’s file types."  # i18n-ignore English until #2301 phase 3
 "next.tasks.notFound" = "Task not found"  # i18n-ignore English until #2301 phase 3
 "next.tasks.notFoundHelp" = "This link doesn’t match a task. Choose one from the list of tasks."  # i18n-ignore English until #2301 phase 3
 "next.tasks.otherTasks.one" = "%{count} more task needs other kinds of files."  # i18n-ignore English until #2301 phase 3
 "next.tasks.otherTasks.other" = "%{count} more tasks need other kinds of files."  # i18n-ignore English until #2301 phase 3
 "next.tasks.panelAudit.about" = "Check how well a VCF covers a research gene panel."  # i18n-ignore English until #2301 phase 3
 "next.tasks.panelAudit.name" = "Audit du groupe de recherche"  # i18n-source-hash:a63d3a9b
-"next.tasks.personIntro" = "Tasks that can use this person’s files. Their file is chosen for you when only one fits."  # i18n-ignore English until #2301 phase 3
+"next.tasks.personIntro" = "Tasks for this person’s file types, including files that may need a fix first."  # i18n-ignore English until #2301 phase 3
 "next.tasks.personalReport.about" = "A research report of health-related findings, with the evidence for each."  # i18n-ignore English until #2301 phase 3
 "next.tasks.personalReport.name" = "Rapport personnel"  # i18n-source-hash:8fcc6d4c
 "next.tasks.pet.about" = "Align a dog’s or cat’s FASTQ reads."  # i18n-ignore English until #2301 phase 3
@@ -4849,7 +4850,7 @@
 "next.tasks.signatures.about" = "Sign files and check later that they haven’t changed."  # i18n-ignore English until #2301 phase 3
 "next.tasks.signatures.name" = "Checksums and signatures"  # i18n-ignore English until #2301 phase 3
 "next.tasks.sortIndex.about" = "Make an unsorted copy, remove an index, or BGZF-compress a VCF."  # i18n-ignore English until #2301 phase 3
-"next.tasks.sortIndex.name" = "Sort, index and compress"  # i18n-ignore English until #2301 phase 3
+"next.tasks.sortIndex.name" = "Unsort, unindex or compress"  # i18n-ignore English until #2301 phase 3
 "next.tasks.trio.about" = "Find new and inherited variants from a child and both parents."  # i18n-ignore English until #2301 phase 3
 "next.tasks.trio.name" = "Trio familial"  # i18n-source-hash:d1abead9
 "next.tasks.uses" = "Uses %{kinds}"  # i18n-ignore English until #2301 phase 3
