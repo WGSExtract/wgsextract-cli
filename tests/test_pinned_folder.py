@@ -156,6 +156,8 @@ def test_2364_pinned_folder_keeps_writing_where_it_was_opened(
             written = state / "cache" / "thumb"
         os.close(child.open("thumb", os.O_WRONLY | os.O_CREAT | os.O_EXCL))
         assert child.names() == ["thumb"]
+        os.close(child.open("thumb2", os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+        assert sorted(child.names()) == ["thumb", "thumb2"]
 
     assert written.is_file()
 

@@ -140,9 +140,18 @@ class PinnedFolder:
         return os.stat(name, dir_fd=self.fd, follow_symlinks=False)
 
     def names(self) -> list[str]:
+        """The folder's entries now, read through a fresh descriptor for it.
+
+        Btrfs lists, through a folder descriptor, only the entries that existed
+        when it was opened, so entries written since would be missed.
+        """
         if self.fd is None:
             return os.listdir(self.path)
-        return os.listdir(self.fd)
+        listing = os.open(".", _FOLDER, dir_fd=self.fd)
+        try:
+            return os.listdir(listing)
+        finally:
+            os.close(listing)
 
     def unlink(self, name: str) -> None:
         if self.fd is None:
