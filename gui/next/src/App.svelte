@@ -629,7 +629,8 @@
   {unassigned}
   canAdd={canEdit}
   ready={loadState === "ready" && !jobs.disconnected}
-  computerLabel={remote ? text.remote : demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
+  disconnected={loadState === "error" || loadState === "unavailable" || jobs.disconnected}
+  {remote}
   onClose={viewerEntry ? returnFromViewer : undefined}
   bind:closeButton={viewerBack}
   bind:parentLink

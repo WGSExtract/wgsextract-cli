@@ -3595,7 +3595,11 @@ test(
     );
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    await nav.getByRole("link", { name: /Jobs.*1 active.*Jobs needing attention: 1/ }).waitFor();
+    const jobsLink = nav.getByRole("link", { name: /Jobs.*1 active.*Jobs needing attention: 1/ });
+    await jobsLink.waitFor();
+    assert.equal(await jobsLink.locator(".job-count").count(), 1);
+    assert.equal(await jobsLink.locator('.rail-pip[data-status="needs_fix"]').count(), 1);
+    assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
     await page.getByRole("link", { name: "Review jobs" }).waitFor();
     await nav.getByRole("link", { name: "Example person 2 files" }).press("Enter");
     await page.getByText("Why make a GRCh38 copy?", { exact: true }).press("Enter");
@@ -3631,8 +3635,15 @@ test(
     await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
     await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
     await page.goto(`${url}/next/`);
+    const topStatus = page.getByRole("banner").getByRole("status");
+    await topStatus.getByText("Disconnected", { exact: true }).waitFor();
     await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
     await page.getByRole("region", { name: "Not assigned", exact: true }).waitFor();
+    assert.equal(await topStatus.getByText("Disconnected", { exact: true }).count(), 0);
+    assert.equal(await topStatus.getByText("Demo library", { exact: true }).count(), 0);
+    assert.equal(await topStatus.getByText("This computer", { exact: true }).count(), 0);
+    assert.equal((await topStatus.textContent())?.trim(), "WGS Extract is ready");
+    assert.equal(await page.getByRole("banner").locator(".computer-status.visually-hidden").count(), 1);
     const library = page.getByRole("table", { name: "Library", exact: true });
     assert.match(await library.textContent(), /GRCh38/);
     const { people } = await (await fetch(`${url}/v1/library`)).json();

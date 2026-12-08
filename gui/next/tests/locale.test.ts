@@ -60,6 +60,7 @@ test("#2281 review: alternate-output, convert-job and disconnected messages foll
     "next.ui.jobs.alternateOutput.this-job-wasn-t-recorded",
     "next.ui.guided.convertJob.this-job-isn-t-available-here",
     "next.jobs.disconnected",
+    "next.shell.disconnected",
   ];
   setLocale("en");
   const english = keysToCheck.map((key) => message(key));

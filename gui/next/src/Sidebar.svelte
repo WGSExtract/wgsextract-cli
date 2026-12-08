@@ -175,13 +175,25 @@
   <div class="rail-label">{text.onComputer}</div>
   <a class="nav" href="/next/jobs" aria-current={jobsRoute ? "page" : undefined}>
     <Terminal size={17} aria-hidden="true" />{text.jobs}
-    {#if activeJobs > 0}
-      <span class="job-count" aria-hidden="true">{formatNumber(activeJobs)}</span>
-      <span class="visually-hidden"> {jobsText.countInRail(activeJobs)}</span>
-    {/if}
-    {#if attentionJobs > 0}
-      <span class="job-count attention-count" aria-hidden="true">{formatNumber(attentionJobs)}</span>
-      <span class="visually-hidden"> {message("next.intake.attentionCount", { count: attentionJobs })}</span>
+    {#if activeJobs > 0 || attentionJobs > 0}
+      <span class="job-indicators" aria-hidden="true">
+        {#if activeJobs > 0}
+          <span class="job-count" title={jobsText.countInRail(activeJobs)}>{formatNumber(activeJobs)}</span>
+        {/if}
+        {#if attentionJobs > 0}
+          <span
+            class="pip rail-pip"
+            data-status="needs_fix"
+            title={message("next.intake.attentionCount", { count: attentionJobs })}
+          ></span>
+        {/if}
+      </span>
+      {#if activeJobs > 0}
+        <span class="visually-hidden"> {jobsText.countInRail(activeJobs)}</span>
+      {/if}
+      {#if attentionJobs > 0}
+        <span class="visually-hidden"> {message("next.intake.attentionCount", { count: attentionJobs })}</span>
+      {/if}
     {/if}
   </a>
   {#if compact}{@render liveWork()}{/if}
@@ -293,14 +305,6 @@
     margin: 4px 8px;
     font-size: 13px;
     overflow-wrap: anywhere;
-  }
-  .attention-count {
-    background: var(--v2-side-hover);
-    color: var(--v2-side-strong);
-    margin-inline-start: 0;
-  }
-  .nav > .attention-count:first-of-type {
-    margin-inline-start: auto;
   }
   .batch-live {
     display: grid;

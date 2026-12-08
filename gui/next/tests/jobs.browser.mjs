@@ -110,6 +110,9 @@ test(
     await page.goto(`${url}/next/jobs/saved-qc`);
     await page.reload();
     await nativeFolder.waitFor();
+    assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
+    assert.equal(await page.getByRole("banner").getByText("Connected to the app", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("banner").getByText("This computer", { exact: true }).count(), 0);
     await assertMainFits(page);
     await page.screenshot({ path: `${shots}local-job-result.png`, fullPage: true });
 
@@ -1504,7 +1507,16 @@ test(
         ? route.fulfill({ json: original })
         : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
+    let blockAlternateResend = false;
     await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
+      if (blockAlternateResend) {
+        return route.fulfill({
+          json: {
+            ready: false,
+            diagnostics: [{ code: "reference_missing", message: "Reference FASTA missing." }],
+          },
+        });
+      }
       const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
       return route.fulfill({
         json: {
@@ -1539,6 +1551,12 @@ test(
     await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
     await recovery.getByRole("button", { name: "Try again" }).waitFor();
     assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
+    blockAlternateResend = true;
+    await recovery.getByRole("button", { name: "Try again" }).click();
+    await recovery.getByText("Reference FASTA missing.").waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(await recovery.getByRole("button", { name: "Find submitted job" }).isDisabled(), false);
+    blockAlternateResend = false;
     await recovery.getByRole("button", { name: "Try again" }).click();
     await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
     await recovery.getByRole("button", { name: "Find submitted job" }).click();
@@ -2333,8 +2351,12 @@ async function verifyJobsWorkflow(page, url, mutations) {
 
   await page.route("**/v1/jobs?detail=1", (route) => route.abort(), { times: 1 });
   await page.getByText("Lost the connection to WGS Extract").waitFor();
+  const topStatus = page.getByRole("banner").getByRole("status");
+  await topStatus.getByText("Disconnected", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Lost the connection to WGS Extract").waitFor({ state: "hidden" });
+  assert.equal(await topStatus.getByText("Disconnected", { exact: true }).count(), 0);
+  assert.equal((await topStatus.textContent())?.trim(), "WGS Extract is ready");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${output}/jobs-dark.png`, animations: "disabled" });

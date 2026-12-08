@@ -974,6 +974,7 @@
 "next.data.convert.sorted-bam" = "Sortierte BAM"  # i18n-source-hash:472d8d45
 "next.data.convert.subset-reads" = "Teilmenge liest sich"  # i18n-source-hash:e2a3fe36
 "next.data.convert.unaligned-bam" = "Nicht ausgerichtetes BAM"  # i18n-source-hash:ab636ed3
+"next.data.dna-test.aadr-2m-check-failed" = "Installierte Daten konnten nicht geprüft werden. Bitte erneut versuchen."  # i18n-source-hash:ed8d048e
 "next.data.dna-test.aadr-2m-needs-panel" = "Benötigt das AADR-2M-SNP-Panel. Installieren Sie es zuerst ausdrücklich oder über Referenzdaten."  # i18n-source-hash:43233b94
 "next.data.dna-test.category.consumer" = "Verbrauchertests"  # i18n-source-hash:52d25d2a
 "next.data.dna-test.category.consumer.help" = "Erzeugt RAW-Datendateien von Chip-Microarrays (Genotypisierung)."  # i18n-source-hash:c526755d
@@ -3764,7 +3765,6 @@
 "next.settings.loadError" = "Es konnte keine Desktop-Einstellungen geladen werden."  # i18n-source-hash:4ae95ccd
 "next.settings.loading" = "Desktop-Einstellungen laden..."  # i18n-source-hash:00481c75
 "next.settings.manageOptionalTools" = "Optionale Tools in den Einstellungen verwalten"  # i18n-source-hash:7a14ec3c
-"next.settings.mandatory" = "Erforderlich"  # i18n-source-hash:4c2ea2d1
 "next.settings.mode" = "Netzwerkmodus"  # i18n-source-hash:31348016
 "next.settings.modes.automatic" = "Automatisch"  # i18n-source-hash:ac9041e7
 "next.settings.modes.full" = "Uneingeschränkt"  # i18n-source-hash:10b28a8c
@@ -4005,6 +4005,7 @@
 "next.shell.derivedFrom" = "Abgeleitet von: %{names}"  # i18n-source-hash:137e0ec7
 "next.shell.derivedResults" = "Ergebnisse: %{names}"  # i18n-source-hash:3f7f9de5
 "next.shell.details" = "Einzelheiten"  # i18n-source-hash:dc3decbb
+"next.shell.disconnected" = "Getrennt"  # i18n-source-hash:771e05f2
 "next.shell.diskBudget" = "%{size} für laufende Jobs budgetiert"  # i18n-source-hash:76feda98
 "next.shell.diskBudgetUnknown" = "Job Disk Schätzwert nicht verfügbar"  # i18n-source-hash:f2d21398
 "next.shell.diskEstimateStale" = "Datenträgerinformationen können veraltet sein."  # i18n-source-hash:82a8a08e
@@ -4117,7 +4118,6 @@
 "next.shell.personUnavailable" = "Diese Person ist in der Bibliothek nicht verfügbar."  # i18n-source-hash:f7f1c671
 "next.shell.possibleVariantSources.named" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek von %{person} erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek derselben Person erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:2a348181
-"next.shell.preview" = "Demo-Bibliothek"  # i18n-source-hash:e35c86a7
 "next.shell.programTools" = "Werkzeuge"  # i18n-source-hash:4fa8cc86
 "next.shell.progress" = "Fortschritt für %{name}"  # i18n-source-hash:efb2aa8f
 "next.shell.progressUnknown" = "Fortschritt unbekannt"  # i18n-source-hash:2b9b7fd1
