@@ -224,6 +224,8 @@ function Invoke-External {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
         [string[]]$Arguments = @(),
+        # Passed as written, for NSIS's /D= and _?=, which must come last and unquoted even with spaces.
+        [string]$ArgumentString = "",
         [int]$TimeoutSeconds = 120,
         [string]$WorkingDirectory = (Get-Location).Path,
         [hashtable]$Environment = @{},
@@ -241,6 +243,9 @@ function Invoke-External {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
+    if ($ArgumentString) {
+        $psi.Arguments = $ArgumentString
+    }
     foreach ($argument in $Arguments) {
         [void]$psi.ArgumentList.Add($argument)
     }
@@ -416,15 +421,11 @@ function Install-App {
     )
 
     $resolvedInstaller = Resolve-InstallerPath
-    $arguments = @("/S", "/$Scope")
+    $arguments = "/S /$Scope"
     if ($PassDirectory) {
-        # NSIS takes /D= last and unquoted; a quoted argument would not be read as the folder.
-        if ($Directory -match '\s') {
-            throw "Cannot pass an install folder with spaces to the installer: $Directory"
-        }
-        $arguments += "/D=$Directory"
+        $arguments += " /D=$Directory"
     }
-    Invoke-External -FilePath $resolvedInstaller -Arguments $arguments -TimeoutSeconds $InstallTimeoutSeconds -Name $Name | Out-Null
+    Invoke-External -FilePath $resolvedInstaller -ArgumentString $arguments -TimeoutSeconds $InstallTimeoutSeconds -Name $Name | Out-Null
     Assert-Exists -Paths @(
         $Directory,
         (Join-Path $Directory "wgsextract-gui.exe"),
@@ -457,7 +458,17 @@ function Invoke-Uninstaller {
 
     $uninstaller = Join-Path $Directory "uninstall.exe"
     if (Test-Path -LiteralPath $uninstaller) {
-        Invoke-External -FilePath $uninstaller -Arguments @("/S", "/$Scope") -TimeoutSeconds $InstallTimeoutSeconds -Name "uninstall" | Out-Null
+        # An NSIS uninstaller copies itself out of the folder, starts the copy and exits at once. Make that
+        # copy here and run it with _?=, so this waits for the uninstall and it can still remove the folder.
+        $copyDirectory = New-Item -ItemType Directory -Force -Path (Join-Path ([System.IO.Path]::GetTempPath()) "wgsextract-uninstall-$PID")
+        $copy = Join-Path $copyDirectory.FullName "uninstall.exe"
+        Copy-Item -LiteralPath $uninstaller -Destination $copy -Force
+        try {
+            Invoke-External -FilePath $copy -ArgumentString "/S /$Scope _?=$Directory" -TimeoutSeconds $InstallTimeoutSeconds -Name "uninstall" | Out-Null
+        }
+        finally {
+            Remove-Tree -LiteralPath $copyDirectory.FullName
+        }
     }
     Remove-Tree -LiteralPath $Directory
 }
