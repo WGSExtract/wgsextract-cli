@@ -163,6 +163,19 @@ export async function opForFile(ops: readonly string[], file: GenomeFile, signal
 
 export const sourcePath = (file: GenomeFile) => file.location ?? file.path;
 
+/** Inference depends on the linked source and its compatibility, not Library object identity. */
+export function fileInferenceKey(file: GenomeFile) {
+  return JSON.stringify([
+    file.id,
+    sourcePath(file),
+    file.tag.toUpperCase(),
+    file.build,
+    file.readiness?.coordinate_sorted,
+    file.readiness?.index,
+    file.status === "being_made",
+  ]);
+}
+
 export function libraryChoices(library: Library | undefined, person: string | null) {
   if (!library) return [];
   const people = person ? library.people.filter(({ id }) => id === person) : library.people;

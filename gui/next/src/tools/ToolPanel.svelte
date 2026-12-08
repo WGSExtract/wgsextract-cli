@@ -1,13 +1,13 @@
 <script lang="ts">
   import { message } from "../locale.ts";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
   import { operationLabels } from "./catalog.ts";
   import { recipeFor, scoresOp } from "./recipes.ts";
-  import { opForFile } from "./context.ts";
-  import type { GenomeFile, Library } from "../library.ts";
+  import { fileInferenceKey, opForFile } from "./context.ts";
+  import type { Library } from "../library.ts";
   import type { Job, JobsApi } from "../jobs/api.ts";
   import { operationLabel } from "../jobs/details.ts";
   import type { BatchPlan } from "../batch/plan.ts";
@@ -118,19 +118,21 @@
   const matrixEntry = $derived(entrySlugs.has(tool.slug));
   const matrixMode = $derived(matrixEntry && query.get("callers") === "several");
   const infer = $derived(preferred === null && offered.length > 1 ? fileObj : undefined);
-  let inferred = $state.raw<{ file: GenomeFile; ops: readonly string[]; op?: string }>();
-  const inferring = $derived(infer && (inferred?.file !== infer || inferred.ops !== offered));
+  const inferKey = $derived(infer && fileInferenceKey(infer));
+  let inferred = $state.raw<{ key: string; ops: readonly string[]; op?: string }>();
+  const inferring = $derived(inferKey !== undefined && (inferred?.key !== inferKey || inferred.ops !== offered));
   const selected = $derived(
-    preferred === null ? ((infer && inferred?.op) ?? offered[0]) : offered.find((name) => name === preferred)
+    preferred === null ? ((inferKey && inferred?.op) ?? offered[0]) : offered.find((name) => name === preferred)
   );
 
   $effect(() => {
-    if (!infer) return;
-    const file = infer;
+    const key = inferKey;
+    const file = untrack(() => infer);
+    if (key === undefined || !file) return;
     const ops = offered;
     const inference = new AbortController();
     void opForFile(ops, file, inference.signal).then((op) => {
-      if (!inference.signal.aborted) inferred = { file, ops, op };
+      if (!inference.signal.aborted) inferred = { key, ops, op };
     });
     return () => inference.abort();
   });

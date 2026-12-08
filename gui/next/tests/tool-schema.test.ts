@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
-import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
+import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog } from "../src/tools/catalog.ts";
 import {
@@ -224,6 +224,31 @@ test("#1992: a variant table uses the compatible VCF field, not the inherited al
   assert.ok(compatibleFile(file, "vcf/table", "vcf_input"));
   assert.equal(compatibleFile(file, "info", "input"), false);
   assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/table", "vcf_input"), false);
+});
+
+test("fileInferenceKey ignores display changes and tracks source compatibility", () => {
+  const file: GenomeFile = {
+    id: "sample",
+    name: "sample.bam",
+    path: "/fixture/sample.bam",
+    tag: "BAM",
+    build: "GRCh38",
+    size_gb: 1,
+    status: "ready",
+    readiness: { coordinate_sorted: true, index: "present" },
+  };
+  const key = fileInferenceKey(file);
+  assert.equal(fileInferenceKey({ ...file, name: "Renamed", readiness: { ...file.readiness } }), key);
+  const changes: Partial<GenomeFile>[] = [
+    { id: "other" },
+    { location: "/other/sample.bam" },
+    { tag: "CRAM" },
+    { build: "GRCh37" },
+    { readiness: { coordinate_sorted: false, index: "present" } },
+    { readiness: { coordinate_sorted: true, index: "stale" } },
+    { status: "being_made" },
+  ];
+  for (const change of changes) assert.notEqual(fileInferenceKey({ ...file, ...change }), key, JSON.stringify(change));
 });
 
 test("#2062: prefill distinguishes source alignments, calls and optional FASTQ overrides", () => {

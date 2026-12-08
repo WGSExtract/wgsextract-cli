@@ -9,14 +9,18 @@ const job = (op, properties = {}) => ({
   kind: "job",
   params: { required: ["input"], properties: { input: path, ...properties } },
 });
-const variantJob = (op) => ({ op, kind: "job", params: { properties: { vcf_input: path } } });
+const variantJob = (op, properties = {}) => ({
+  op,
+  kind: "job",
+  params: { properties: { vcf_input: path, ...properties } },
+});
 const ops = [
   job("info"),
   job("reads/repair"),
   job("repair/ftdna-vcf"),
   job("reads/unsort"),
   job("reads/unindex"),
-  variantJob("vcf/bgzf"),
+  variantJob("vcf/bgzf", { output: path }),
   variantJob("vcf/unindex"),
   job("reads/sort"),
   job("reads/index"),
@@ -87,7 +91,7 @@ const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 /** A desktop session with Gordon (a CRAM) and Helen (a VCF) by default. */
 async function openDesktop(
   browser,
-  { people = [gordon, helen], savedAcknowledgement, viewport = { width: 1440, height: 900 } } = {}
+  { people = [gordon, helen], savedAcknowledgement, useNamesInLinks, viewport = { width: 1440, height: 900 } } = {}
 ) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(12_000);
@@ -103,6 +107,7 @@ async function openDesktop(
       json: {
         remote: false,
         bundleGeneration: 1,
+        useNamesInLinks,
         network: { consent: "deferred" },
         values: {},
         ...(savedAcknowledgement === undefined ? {} : { healthTasksAcknowledged: savedAcknowledgement }),
@@ -380,6 +385,40 @@ test("#2301: task operations default to the linked file's primary input", { time
   await selected("reads/unsort").waitFor();
   assert.equal(await source.getByText(vcf.name, { exact: true }).count(), 0);
 });
+
+for (const [choice, query] of [
+  ["inferred", ""],
+  ["explicit", "?tool=sort-index"],
+]) {
+  test(`#2301: Library refresh preserves the form with an ${choice} tool`, { timeout: 60_000 }, async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await openDesktop(browser, { useNamesInLinks: false });
+    const jobs = [];
+    await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs } }));
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: { people: [{ ...helen, name: jobs.length ? "Helen Updated" : helen.name }], unassigned: [] },
+      })
+    );
+    await page.goto(`${url}/next/task/indexes/${slugFor(helen.id)}/${slugFor(helen.files[0].id)}${query}`);
+    const main = page.getByRole("main");
+    await main.locator('input[type=radio][value="vcf/bgzf"]:checked').waitFor();
+    const source = main.getByRole("region", { name: "Source", exact: true });
+    await source.getByText(helen.name, { exact: true }).waitFor();
+    const output = main.getByRole("textbox", { name: "Save as", exact: true });
+    const draft = "/fixture/custom-output.vcf.gz";
+    await output.fill(draft);
+    const original = await output.elementHandle();
+
+    // A completed background job triggers a Library reload. Only the person's display name changes.
+    const finished = new Date().toISOString();
+    jobs.push({ id: "background-job", op: "reads/index", status: "succeeded", created: finished, finished });
+    await source.getByText("Helen Updated", { exact: true }).waitFor();
+    assert.equal(await original.evaluate((element) => element.isConnected), true, "the form stayed mounted");
+    assert.equal(await output.inputValue(), draft);
+  });
+}
 
 test(
   "#2301: health tasks appear after a one-time acknowledgement that the desktop keeps",

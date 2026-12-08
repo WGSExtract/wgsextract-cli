@@ -37,7 +37,8 @@ export function personTaskHref(
   const fitting = files.filter((file) => canStartTask(task, file));
   const alignments = task.page === "tools" ? [] : fitting.filter(isAlignment);
   const choices = alignments.length ? alignments : fitting;
-  const file = preferred && alignments.includes(preferred) ? preferred : choices.length === 1 ? choices[0] : undefined;
+  const preferredAlignment = preferred && alignments.find(({ id }) => id === preferred.id);
+  const file = preferredAlignment ?? (choices.length === 1 ? choices[0] : undefined);
   return taskHref(task.id, { person, file });
 }
 

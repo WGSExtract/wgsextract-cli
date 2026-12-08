@@ -2,11 +2,12 @@
   import { ChevronRight } from "@lucide/svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import { toolIcon } from "../icons/wgse-icons.ts";
-  import type { Snippet } from "svelte";
-  import type { GenomeFile, Person } from "../library.ts";
+  import { untrack, type Snippet } from "svelte";
+  import type { Person } from "../library.ts";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
+  import { fileInferenceKey } from "../tools/context.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
   import { taskById, type TaskPageKind } from "./registry.ts";
@@ -70,17 +71,19 @@
       ? preselected
       : undefined
   );
-  let inferred = $state.raw<{ file: GenomeFile; parts: typeof parts; part?: (typeof parts)[number] }>();
-  const inferring = $derived(infer && (inferred?.file !== infer || inferred.parts !== parts));
-  const active = $derived(explicit ?? (requested ? undefined : (infer && inferred?.part) || parts[0]));
+  const inferKey = $derived(infer && fileInferenceKey(infer));
+  let inferred = $state.raw<{ key: string; parts: typeof parts; part?: (typeof parts)[number] }>();
+  const inferring = $derived(inferKey !== undefined && (inferred?.key !== inferKey || inferred.parts !== parts));
+  const active = $derived(explicit ?? (requested ? undefined : (inferKey && inferred?.part) || parts[0]));
 
   $effect(() => {
-    if (!infer) return;
-    const file = infer;
+    const key = inferKey;
+    const file = untrack(() => infer);
+    if (key === undefined || !file) return;
     const candidates = parts;
     const scope = new AbortController();
     void partForFile(candidates, file, scope.signal).then((part) => {
-      if (!scope.signal.aborted) inferred = { file, parts: candidates, part };
+      if (!scope.signal.aborted) inferred = { key, parts: candidates, part };
     });
     return () => scope.abort();
   });

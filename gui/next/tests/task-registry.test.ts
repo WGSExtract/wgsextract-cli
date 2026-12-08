@@ -213,7 +213,7 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   assert.equal(fileOf(personTaskHref(microarray, person, [bam, vcf])), fileOf(personTaskHref(align, person, [bam])));
   assert.equal(fileOf(personTaskHref(microarray, person, [bam, cram, vcf])), undefined);
   assert.equal(
-    fileOf(personTaskHref(microarray, person, [bam, cram, vcf], cram)),
+    fileOf(personTaskHref(microarray, person, [bam, cram, vcf], { ...cram })),
     fileOf(personTaskHref(align, person, [cram]))
   );
   assert.equal(fileOf(personTaskHref(align, person, [bam, fastq])), undefined);
