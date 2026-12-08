@@ -1363,7 +1363,7 @@
 "next.data.field.status-help" = "Prüft, ob gespeicherte Tiefenstufen-Berichte neuer als die Eingabe sind."  # i18n-source-hash:0e10d5be
 "next.data.field.subset-wes-help" = "Nur Reads in den Exom-Regionen (WES) der Referenzbibliothek behalten. Die Eingabe muss auf GRCh37 oder GRCh38 basieren."  # i18n-source-hash:830ad926
 "next.data.field.sv-caller" = "Strukturvarianten-Caller"  # i18n-source-hash:6ef2b832
-"next.data.field.sv-caller-help" = "pbsv ist nur für PacBio-Reads gedacht. Leer lassen, um Sniffles für lange Reads oder Delly für kurze Reads zu wählen."  # i18n-source-hash:145bf367
+"next.data.field.sv-caller-help" = "Leer lassen für die automatische Wahl: pbsv für PacBio-Reads (Sniffles, wenn pbsv nicht installiert ist), Sniffles für Nanopore-Reads, Delly für kurze Reads. pbsv funktioniert nur mit PacBio-Reads."  # i18n-source-hash:b30be1f4
 "next.data.field.sv-long-read-help" = "Ruft mit Sniffles auf, sofern Sie nicht pbsv für PacBio-Reads wählen."  # i18n-source-hash:8d34d83e
 "next.data.field.sv-region-help" = "Leer lassen für die gesamte Eingabe oder Koordinaten wie chr1:101–200 eingeben. pbsv akzeptiert nur eine Region."  # i18n-source-hash:81594867
 "next.data.field.tag" = "Beispiel-Schlagwörter"  # i18n-source-hash:344c61c9

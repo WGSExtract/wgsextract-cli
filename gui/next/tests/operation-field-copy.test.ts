@@ -136,7 +136,11 @@ test("#2282: vcf/sv caller override keeps pbsv PacBio-only limit without changin
     assert.ok(repeatHelp?.trim() && !repeatHelp.startsWith("next."), `health/repeats.caller [${locale}]`);
     assert.notEqual(svHelp, repeatHelp, locale);
     if (locale === "en") {
-      assert.match(svHelp ?? "", /pbsv is for PacBio reads only/i);
+      // Blank picks pbsv for PacBio (Sniffles only without pbsv), Sniffles for
+      // Nanopore and Delly for short reads (commands/vcf/structural.py).
+      assert.match(svHelp ?? "", /pbsv for PacBio reads \(Sniffles if pbsv isn’t installed\)/);
+      assert.match(svHelp ?? "", /Sniffles for Nanopore reads, Delly for short reads/);
+      assert.match(svHelp ?? "", /pbsv works with PacBio reads only/);
       assert.match(repeatHelp ?? "", /locus catalog/i);
     }
   });

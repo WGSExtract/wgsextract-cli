@@ -1363,7 +1363,7 @@
 "next.data.field.status-help" = "Check whether saved depth-band reports are newer than the input."
 "next.data.field.subset-wes-help" = "Keep only reads in the reference library’s exome (WES) regions. The input must be on GRCh37 or GRCh38."
 "next.data.field.sv-caller" = "Structural-variant caller"
-"next.data.field.sv-caller-help" = "pbsv is for PacBio reads only. Leave blank to pick Sniffles for long reads, or Delly for short reads."
+"next.data.field.sv-caller-help" = "Leave blank to choose automatically: pbsv for PacBio reads (Sniffles if pbsv isn’t installed), Sniffles for Nanopore reads, Delly for short reads. pbsv works with PacBio reads only."
 "next.data.field.sv-long-read-help" = "Calls with Sniffles unless you choose pbsv for PacBio reads."
 "next.data.field.sv-region-help" = "Leave blank for the whole input, or enter coordinates such as chr1:101–200. pbsv accepts only one region."
 "next.data.field.tag" = "Example tags"

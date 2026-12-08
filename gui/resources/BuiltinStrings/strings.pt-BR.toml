@@ -1363,7 +1363,7 @@
 "next.data.field.status-help" = "Verifica se os relatórios salvos por faixas de profundidade são mais recentes que a entrada."  # i18n-source-hash:0e10d5be
 "next.data.field.subset-wes-help" = "Manter apenas as leituras nas regiões de exoma (WES) da biblioteca de referência. A entrada precisa estar em GRCh37 ou GRCh38."  # i18n-source-hash:830ad926
 "next.data.field.sv-caller" = "Chamador de variantes estruturais"  # i18n-source-hash:6ef2b832
-"next.data.field.sv-caller-help" = "O pbsv é apenas para leituras PacBio. Deixe em branco para escolher Sniffles para leituras longas ou Delly para leituras curtas."  # i18n-source-hash:145bf367
+"next.data.field.sv-caller-help" = "Deixe em branco para escolher automaticamente: pbsv para leituras PacBio (Sniffles se o pbsv não estiver instalado), Sniffles para leituras Nanopore, Delly para leituras curtas. O pbsv funciona apenas com leituras PacBio."  # i18n-source-hash:b30be1f4
 "next.data.field.sv-long-read-help" = "Faz a chamada com o Sniffles, a menos que você escolha o pbsv para leituras PacBio."  # i18n-source-hash:8d34d83e
 "next.data.field.sv-region-help" = "Deixe em branco para toda a entrada, ou digite coordenadas como chr1:101–200. O pbsv aceita apenas uma região."  # i18n-source-hash:81594867
 "next.data.field.tag" = "Marcadores de exemplo"  # i18n-source-hash:344c61c9
