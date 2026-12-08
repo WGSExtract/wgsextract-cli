@@ -205,6 +205,41 @@ def test_windows_app_is_expected_in_the_per_user_folder_the_installer_uses(tmp_p
     ]
 
 
+PROGRAMS = "C:/Users/lab user/AppData/Local/Programs"
+
+
+def _windows_leftovers(results: Path, lines: list[str]) -> list[str]:
+    (results / "lab-run.json").write_text(
+        json.dumps({"target": "windows-host"}), encoding="utf-8"
+    )
+    (results / "inventory-after_uninstall.txt").write_text(
+        "".join(f"{line}\n" for line in lines), encoding="utf-8"
+    )
+    return lines
+
+
+def test_the_empty_shared_per_user_programs_folder_is_excused(tmp_path):
+    # The per-user installer creates %LOCALAPPDATA%\Programs; other apps share
+    # it, so no uninstaller removes it.
+    added = _windows_leftovers(tmp_path, [f"dir\t{PROGRAMS}"])
+    oracle = gui_oracle.GuiOracle(tmp_path, "nonce", {}, signed=False)
+    left, excused = oracle.excuse_leftovers(added)
+    assert left == []
+    assert excused == [
+        f"excused, empty (a shared folder other apps install in): {PROGRAMS}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "beneath",
+    [f"dir\t{PROGRAMS}/WGSExtract", f"file\t{PROGRAMS}/WGSExtract/uninstall.exe"],
+)
+def test_the_programs_folder_with_anything_beneath_it_is_left_behind(tmp_path, beneath):
+    added = _windows_leftovers(tmp_path, [f"dir\t{PROGRAMS}", beneath])
+    oracle = gui_oracle.GuiOracle(tmp_path, "nonce", {}, signed=False)
+    assert oracle.excuse_leftovers(added) == (added, [])
+
+
 @pytest.mark.parametrize(
     ("meta", "home"),
     [
