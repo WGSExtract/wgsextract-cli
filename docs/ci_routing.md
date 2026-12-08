@@ -202,6 +202,7 @@ individual PR's overrun.
 | CLI source/tests | Affected test files on four OSes (fast tier for broad fallback), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
 | Installer, packaging, Pixi lock/manifest, CLI entry points | Affected OS suites include setup and bundle checks; Install Lab is release-only | Depends on graph reachability |
+| `pyproject.toml`, package build hooks (`scripts/build_package_artifacts.py`, `scripts/gen_server_openapi.py`, `scripts/package_smoke.py`), or modules reached by the build hooks | `package-smoke` job (`pixi run -e dev --no-install package-smoke`) on `ubuntu-latest`, gated by `required` | ~1 |
 | Native source only | CLI help smoke and affected test files; release-only native builds are deferred | <1 for CLI help smoke plus affected tests |
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |

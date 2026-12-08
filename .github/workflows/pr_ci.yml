@@ -41,6 +41,7 @@ jobs:
       python_files: ${{ steps.diff.outputs.python_files }}
       routed: ${{ steps.diff.outputs.routed }}
       setup_checks: ${{ steps.diff.outputs.setup_checks }}
+      package_smoke: ${{ steps.diff.outputs.package_smoke }}
       move_modules: ${{ steps.diff.outputs.move_modules }}
       tests: ${{ steps.diff.outputs.tests }}
       optional_tests: ${{ steps.diff.outputs.optional_tests }}
@@ -550,6 +551,22 @@ jobs:
           pixi run --no-install -e ci-policy -x wgsextract reads realign --help
           pixi run --no-install -e ci-policy -x wgsextract deps check --help
 
+  package-smoke:
+    name: Package smoke
+    needs: changes
+    if: github.event.pull_request.draft != true && needs.changes.outputs.package_smoke == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pixi
+        with:
+          environments: dev
+      - name: Build and smoke test package distributions
+        run: pixi run -e dev --no-install package-smoke
+
   pages:
     name: Pages source checks
     needs: changes
@@ -573,7 +590,7 @@ jobs:
 
   ready-gate:
     name: Ready PR area checks
-    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, macos, windows, arm64, native-smoke, pages]
+    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, macos, windows, arm64, native-smoke, package-smoke, pages]
     if: >-
       ${{
         !cancelled() &&
@@ -604,7 +621,7 @@ jobs:
   required:
     # A late skipped draft suite must never satisfy the ready run's required check.
     name: ${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}
-    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, queue-smoke, gitleaks, native-smoke, pages, ready-gate]
+    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, queue-smoke, gitleaks, native-smoke, package-smoke, pages, ready-gate]
     # Run after failed dependencies, but let whole-run cancellation stop this
     # gate. A cancelled dependency in an otherwise active run still fails below.
     # Draft events allocate no runner, including this summary.
@@ -628,6 +645,7 @@ jobs:
             "queue-smoke": "${{ needs.queue-smoke.result }}",
             "gitleaks": "${{ needs.gitleaks.result }}",
             "native-smoke": "${{ needs.native-smoke.result }}",
+            "package-smoke": "${{ needs.package-smoke.result }}",
             "pages": "${{ needs.pages.result }}",
             "ready-gate": "${{ needs.ready-gate.result }}"}
           ROUTED: ${{ needs.changes.outputs.routed }}

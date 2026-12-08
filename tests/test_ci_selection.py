@@ -17,6 +17,7 @@ from scripts.ci_select_tests import (
     ci_test_targets,
     import_graph,
     os_selection,
+    package_smoke_required,
     ready_test_selection,
     select_tests,
 )
@@ -963,3 +964,140 @@ def test_2292_bare_helper_import_selects_its_importer(tmp_path: Path) -> None:
         "tests/test_qualified.py",
     ]
     assert select_tests(["tests/removed.py"], repository=root) == "all"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("pyproject.toml", True),
+        ("scripts/build_package_artifacts.py", True),
+        ("scripts/gen_server_openapi.py", True),
+        ("scripts/package_smoke.py", True),
+        ("scripts/json_lines.py", True),
+        ("src/wgsextract_cli/server/reference_probe.py", True),
+        ("src/wgsextract_cli/core/bwa_mem2.py", True),
+        ("src/wgsextract_cli/cli/help_index.py", True),
+        ("docs/ci_routing.md", False),
+        ("AGENTS.md", False),
+        ("gui/app/shared/config.ts", False),
+        ("native/bwa/bwa.c", False),
+        ("tests/test_table_writer.py", False),
+        ("scripts/ci_changes.py", False),
+        ("src/wgsextract_cli/core/clair3_onnx_worker.py", False),
+    ],
+)
+def test_2397_package_smoke_routes_build_config_hooks_and_reached_modules(
+    path: str, expected: bool
+) -> None:
+    assert package_smoke_required([path]) is expected
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            (
+                "pyproject.toml",
+                '[build-system]\nrequires = ["hatchling", "platformdirs"]\n',
+            ),
+            True,
+        ),
+        (
+            (
+                "src/wgsextract_cli/server/reference_probe.py",
+                "import unlisted_build_dep\n\ndef probe() -> None:\n    pass\n",
+            ),
+            True,
+        ),
+        (("docs/guide.md", "updated docs\n"), False),
+        (("src/wgsextract_cli/isolated_worker.py", "VALUE = 2\n"), False),
+    ],
+)
+def test_2397_router_cli_routes_package_smoke_from_git_diff(
+    tmp_path: Path, change: tuple[str, str], expected: bool
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(tmp_path), *args], text=True, encoding="utf-8"
+        ).strip()
+
+    repository(
+        tmp_path,
+        {
+            "pyproject.toml": '[build-system]\nrequires = ["hatchling"]\n',
+            "scripts/gen_server_openapi.py": (
+                "from wgsextract_cli.server.http_api import openapi_document\n"
+            ),
+            "src/wgsextract_cli/__init__.py": "",
+            "src/wgsextract_cli/server/__init__.py": "",
+            "src/wgsextract_cli/server/http_api.py": (
+                "from . import reference_probe\n"
+                "def openapi_document() -> dict[str, object]:\n"
+                "    return {'probe': reference_probe}\n"
+            ),
+            "src/wgsextract_cli/server/reference_probe.py": "def probe() -> None:\n    pass\n",
+            "src/wgsextract_cli/isolated_worker.py": "VALUE = 1\n",
+            "docs/guide.md": "initial docs\n",
+        },
+    )
+    git("init", "--quiet")
+    git("config", "user.name", "CI routing test")
+    git("config", "user.email", "ci@example.invalid")
+    git("add", ".")
+    git("commit", "--quiet", "-m", "base")
+    base = git("rev-parse", "HEAD")
+
+    changed_path, content = change
+    target = tmp_path / changed_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    git("add", changed_path)
+    git("commit", "--quiet", "-m", "change")
+
+    ready_output = dict(
+        line.split("=", 1)
+        for line in run_router(tmp_path, base, "--ready").splitlines()
+    )
+    assert ready_output["package_smoke"] == str(expected).lower()
+
+    draft_output = dict(
+        line.split("=", 1)
+        for line in run_router(tmp_path, base, "--draft").splitlines()
+    )
+    assert draft_output["package_smoke"] == "false"
+
+
+def test_2397_deleted_package_module_fails_open_to_package_smoke(
+    tmp_path: Path,
+) -> None:
+    root = repository(
+        tmp_path,
+        {
+            "scripts/gen_server_openapi.py": "from wgsextract_cli.server import http_api\n",
+            "src/wgsextract_cli/__init__.py": "",
+            "src/wgsextract_cli/server/__init__.py": "",
+            "src/wgsextract_cli/server/http_api.py": "X = 1\n",
+        },
+    )
+    assert (
+        package_smoke_required(
+            ["src/wgsextract_cli/server/deleted_module.py"], repository=root
+        )
+        is True
+    )
+
+
+def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
+    workflow = (ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    assert "package_smoke: ${{ steps.diff.outputs.package_smoke }}" in workflow
+    job = workflow.split("\n  package-smoke:\n", 1)[1].split("\n  pages:\n", 1)[0]
+    assert "github.event.pull_request.draft != true" in job
+    assert "needs.changes.outputs.package_smoke == 'true'" in job
+    assert "pixi run -e dev --no-install package-smoke" in job
+    for gate in ("ready-gate", "required"):
+        block = workflow.split(f"\n  {gate}:\n", 1)[1].split("\n  required:\n", 1)[0]
+        needs_line = next(
+            line for line in block.splitlines() if line.strip().startswith("needs:")
+        )
+        assert "package-smoke" in needs_line
+    assert '"package-smoke": "${{ needs.package-smoke.result }}"' in workflow

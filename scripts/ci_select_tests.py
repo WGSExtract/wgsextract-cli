@@ -93,6 +93,20 @@ CLI_PARSER = APP_PREFIX + "cli.parser"
 LAZY_LOADER = APP_PREFIX + "cli._lazy"
 COMMAND_REGISTRY = APP_PREFIX + "commands.registry"
 REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
+HELP_INDEX = APP_PREFIX + "cli.help_index"
+PACKAGE_SMOKE_FILES = frozenset(
+    {
+        "pyproject.toml",
+        "scripts/build_package_artifacts.py",
+        "scripts/gen_server_openapi.py",
+        "scripts/package_smoke.py",
+    }
+)
+PACKAGE_BUILD_HOOK_MODULES = (
+    "scripts.build_package_artifacts",
+    "scripts.gen_server_openapi",
+    HELP_INDEX,
+)
 
 
 def ci_path(path: str) -> bool:
@@ -570,6 +584,35 @@ def os_selection(
             *([REMOTE_CERTIFICATION_TEST] if remote else []),
         ]
     return result
+
+
+def package_smoke_required(paths: list[str], *, repository: Path = ROOT) -> bool:
+    """True when build config, build hooks, or any module they reach changed."""
+    if any(path in PACKAGE_SMOKE_FILES for path in paths):
+        return True
+    python_paths = [path for path in paths if path.endswith(".py")]
+    if not python_paths:
+        return False
+    root = repository.resolve()
+    graph = import_graph(root)
+    by_path = selection_context(root).by_path
+    reached: set[str] = set()
+    for hook in PACKAGE_BUILD_HOOK_MODULES:
+        if hook in graph.files:
+            reached.update(graph.reaches(hook, imports_only=True))
+    unsafe_hook = bool(reached & graph.unsafe)
+    for path in python_paths:
+        module = by_path.get(path)
+        if module is not None:
+            if module in reached:
+                return True
+            if unsafe_hook and path.startswith(("src/wgsextract_cli/", "scripts/")):
+                return True
+        elif path.startswith("src/wgsextract_cli/"):
+            # Deleted or moved package modules fail open so broken hook imports
+            # are caught before release.
+            return True
+    return False
 
 
 def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
