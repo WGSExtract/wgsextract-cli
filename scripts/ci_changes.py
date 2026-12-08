@@ -35,6 +35,7 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     ROOT,
     SITE_SOURCE_VALIDATORS,
     docs_test_targets,
+    repository_guard_targets,
     structural_test_targets,
     target_exists,
     test_inputs,
@@ -118,8 +119,12 @@ def queue_runners(
 
 
 def queue_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
-    tests = set(QUEUE_SMOKE_TESTS) | structural_test_targets(
-        paths, repository=repository
+    # Queued CLI lanes run no targets, so the merged tree's repository-wide scan
+    # must run here (#2425).
+    tests = (
+        set(QUEUE_SMOKE_TESTS)
+        | structural_test_targets(paths, repository=repository)
+        | set(repository_guard_targets(paths, repository=repository))
     )
     if any(
         (path.startswith("src/wgsextract_cli/") and path.endswith(".py"))
@@ -191,7 +196,9 @@ def routes(
             )
         )
         # Non-Markdown test inputs still take precedence over area exclusions.
-        uncovered = readers - DOCS_TEST_MODULES - policy_tests
+        uncovered = (
+            readers - DOCS_TEST_MODULES - policy_tests - set(REPOSITORY_GUARD_TESTS)
+        )
         if uncovered or (path.endswith(".py") and not docs_python):
             result["cli"] = True
         if (

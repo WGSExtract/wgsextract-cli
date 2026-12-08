@@ -197,7 +197,7 @@ individual PR's overrun.
 | PR changes | Checks selected (in addition to routing and the secret scan) | Estimated runner-minutes/push |
 |---|---|---|
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |
-| Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | [Repository guards](#repository-guards) in the cheap docs lane, plus site-source validation if a site source changes | ~1 (previously ~125) |
+| Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | [Repository guards](#repository-guards) in the cheap docs lane, plus site-source validation if a site source changes | 1–2 (previously ~125) |
 | Generated API/command reference only | Its freshness check in the cheap docs lane | 1–3 |
 | CLI source/tests | Affected test files on four OSes (fast tier for broad fallback), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
@@ -856,16 +856,27 @@ scan every text file in the checkout, Markdown included; today that is
 repository. No import or path literal connects them to the files they read, so
 #2386 (a `gui/next/tests/*.ts`-only change listing retired op names) skipped the
 scan and merged red main (#2425). Every non-empty diff now selects these guards.
-They add no CLI lane: alone they run in the documentation job (and in generic
-certification); with product changes the CLI lanes collect them. The selector
-cannot import a guard's skip rules, so binary or ignored paths select it too.
+They add no CLI lane, and a path read only by a guard doesn't start one. Alone
+they run in the documentation job (and in generic certification). A diff that
+touches CI paths runs them in the `ci-policy` job instead, because
+`ci_test_targets` selects them and `docs_tests` drops anything in `ci_tests`.
+With product changes the CLI lanes collect them, except that the Ubuntu
+symbol-mode impact gate (`scripts/ci_impact_gate.py`) can replace the selection
+with symbol candidates; the other OS lanes keep them unless certified. In the
+merge queue the documentation or `ci-policy` job runs them for non-CLI entries,
+and the queue smoke suite runs them whenever it has runners, so CLI entries
+scan the merged tree too. The selector cannot import a guard's skip rules, so
+binary or ignored paths select it too.
 
-Cost, replaying the router over the last 200 first-parent `main` commits: 56
+Cost, replaying today's router over the last 200 first-parent `main` commits: 56
 commits that previously ran no test job, almost all GUI-only or Markdown-only,
-now run one documentation job (an estimated runner-minute: `ci-policy` setup
-plus a ~20 s scan). Running the guards only in CLI lanes would instead have
-started the four-OS CLI matrix for 76 of the 200. One commit, #2386 itself,
-moved from the CLI matrix to the documentation job.
+now run one documentation job per ready push and again per merge-queue group.
+No docs-job duration has been measured yet; the estimate is 1–2 billed
+runner-minutes each (`ci-policy` setup plus a ~20 s scan). Running the guards
+only in CLI lanes would instead have started the four-OS CLI matrix for 76 of
+the 200. The replay reads today's guard allowlist, which names #2386's file, so
+the old router would replay #2386 into the CLI matrix; when it merged it ran no
+test job at all.
 
 `tests/test_ci_changes.py` statically finds root tests that call `os.walk`,
 `rglob`, a recursive glob or `git ls-files` on the repository root (directly or
@@ -1067,7 +1078,10 @@ before extending it; remove a module if it starts catching regressions.
 cross-section on the merged tree, including path authorization, HTTP guards,
 output contracts and native Windows text behavior. It adds structural checks
 whose declared source trees changed, including the import-layer suite's
-startup import check. It imports the CLI and collects the regular suite,
+startup import check, and the [repository guards](#repository-guards) for any
+non-empty diff: queued CLI lanes run no selected tests, so for CLI entries only
+the queue suite scans the merged tree. It imports the CLI and collects the
+regular suite,
 then executes the selected tests without a pass cache. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 

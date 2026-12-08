@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast as ast
+import fnmatch as fnmatch
 import json as json
 import os as os
 import subprocess as subprocess
@@ -14,6 +15,8 @@ from typing import Any as Any
 import pytest as pytest
 
 from scripts import pr_checks_ready as pr_checks_ready
+from scripts.ci_changes import queue_test_targets as queue_test_targets
+from scripts.ci_changes import queue_windows_required as queue_windows_required
 from scripts.ci_changes import routes as routes
 from scripts.ci_changes import setup_checks as setup_checks
 from scripts.ci_changes import site_validation as site_validation
@@ -214,6 +217,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
     (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_command_renames.py").write_text("", encoding="utf-8")
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
@@ -234,6 +238,9 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     assert selected["test_certified"] == "false"
     tests = json.loads(selected["queue_tests"])
     assert ("tests/test_server_paths.py" in tests) is runtime
+    # The merged tree's repository scan runs in the queue suite or the docs job.
+    guard_suite = "queue_tests" if runtime else "docs_tests"
+    assert "tests/test_command_renames.py" in json.loads(selected[guard_suite])
 
 
 @pytest.mark.skipif(
@@ -806,11 +813,37 @@ def test_codeql_languages_match_extractor_table() -> None:
 
 
 def test_2425_gui_test_only_change_runs_retired_command_scan_in_docs_lane() -> None:
-    # #2386 added only this file, listing retired op names, and merged red main.
-    paths = ["gui/next/tests/humanised-labels.test.ts"]
+    # #2386 added only a gui/next/tests/*.ts file listing retired op names and
+    # merged red main. The guard's allowlist now names that file, so use one it
+    # never reads.
+    paths = ["gui/next/tests/retired-op-labels.test.ts"]
+    assert not any(
+        "tests/test_command_renames.py" in readers
+        for pattern, readers in referenced_inputs(ROOT).items()
+        if paths[0] == pattern or fnmatch.fnmatchcase(paths[0], pattern)
+    )
     assert "tests/test_command_renames.py" in select_tests(paths)
     assert "tests/test_command_renames.py" in docs_test_targets(paths)
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
+
+
+def test_2425_guard_read_does_not_start_cli_lane_for_mixed_docs_diff() -> None:
+    # The allowlist literal links this file to the guard; that read alone
+    # must not start the CLI matrix when paired with a docs-lane input.
+    paths = ["gui/next/tests/humanised-labels.test.ts", "scripts/regen.py"]
+    assert routes(paths)["cli"] is False
+
+
+@pytest.mark.parametrize(
+    ("changed", "cli"),
+    [("src/wgsextract_cli/core/contamination.py", True), (".gitattributes", False)],
+)
+def test_2425_merge_queue_suite_runs_repository_guards(changed: str, cli: bool) -> None:
+    # Queued lanes run no selected targets, so the queue suite checks the merged tree.
+    paths = [changed]
+    assert routes(paths)["cli"] is cli
+    assert queue_windows_required(paths)
+    assert set(REPOSITORY_GUARD_TESTS) <= set(queue_test_targets(paths))
 
 
 def test_2425_markdown_only_change_runs_repository_guards_without_cli_lane() -> None:
@@ -821,7 +854,13 @@ def test_2425_markdown_only_change_runs_repository_guards_without_cli_lane() -> 
 
 
 def _scans_repository(test: Path, source: str) -> bool:
-    """os.walk, rglob, recursive glob or git ls-files over the repository root."""
+    """os.walk, rglob, recursive glob or git ls-files over the repository root.
+
+    Known blind spots, none used in tests/ today: argument-less ``ROOT.walk()``,
+    bare ``walk(ROOT)`` after ``from os import walk``, ``os.walk(str(ROOT))``,
+    scans relative to the working directory, a ``ROOT`` imported from a helper,
+    scans inside ``async def`` and scans delegated to helper modules or scripts.
+    """
     tree = ast.parse(source)
     top_directories = frozenset(c.name for c in ROOT.iterdir() if c.is_dir())
     resolver = RepositoryInputs(ROOT, test, tree, top_directories)
