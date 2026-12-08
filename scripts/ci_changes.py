@@ -126,9 +126,14 @@ def queue_test_targets(paths: list[str]) -> list[str]:
     return sorted(tests)
 
 
-def ready_optional_tests(paths: list[str], affected: list[str] | str) -> list[str]:
+def ready_optional_tests(
+    paths: list[str], affected: list[str] | str, *, repository: Path = ROOT
+) -> list[str]:
     return routed_suites(
-        paths, select_tests(paths, known_only=True) if affected == "all" else affected
+        paths,
+        select_tests(paths, repository=repository, known_only=True)
+        if affected == "all"
+        else affected,
     )
 
 

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from scripts import ci_certify
+from scripts import ci_certify, ci_run_tests
 from scripts.ci_certifications import (
     CertificationTestFailure,
     certifications,
@@ -38,6 +38,7 @@ from scripts.ci_certify_inputs import (
 )
 from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
+from scripts.ci_select_tests import select_tests
 from scripts.pr_checks_ready import checks_ready
 from tests.ci_certify_helpers import ReleaseCheckout
 from tests.ci_routing_helpers import run_router
@@ -940,3 +941,57 @@ def test_2401_run_layer_isolates_pr_scripts_from_certifier_pythonpath(
     )
     # The trusted certifier's own environment stays intact.
     assert os.environ["PYTHONPATH"] == str(main_checkout)
+
+
+def test_2417_selection_names_only_tests_in_the_certified_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = tmp_path / "head"
+    trusted = tmp_path / "trusted"
+    head.mkdir()
+
+    def git(*args: str, cwd: Path = head) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+            cwd=cwd,
+            text=True,
+            encoding="utf-8",
+        ).strip()
+
+    def commit(root: Path, files: dict[str, str], message: str) -> str:
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        git("add", ".", cwd=root)
+        git("commit", "-qm", message, cwd=root)
+        return git("rev-parse", "HEAD", cwd=root)
+
+    reader = "from wgsextract_cli import approvals\n"
+    git("init", "-q")
+    branched = commit(
+        head,
+        {
+            "src/wgsextract_cli/__init__.py": "",
+            "src/wgsextract_cli/approvals.py": "VALUE = 1\n",
+            "tests/test_approvals.py": reader,
+        },
+        "Branch point",
+    )
+    # Main gains a reader of the module after the PR branched; the trusted
+    # certifier runs its scripts from a checkout of that newer main.
+    git("worktree", "add", "-q", "-b", "newer-main", str(trusted), branched)
+    main = commit(trusted, {"tests/test_approval_list.py": reader}, "Main adds test")
+    sha = commit(head, {"src/wgsextract_cli/approvals.py": "VALUE = 2\n"}, "PR")
+    monkeypatch.chdir(head)
+
+    selected = ci_certify.head_selection(main, sha, "linux-x64")
+
+    assert os.path.samefile(selected.repository, head)
+    assert selected.paths == ["src/wgsextract_cli/approvals.py"]
+    assert selected.affected == selected.platform_targets == ["tests/test_approvals.py"]
+    assert ci_run_tests.test_targets(json.dumps(selected.platform_targets)) == [
+        "tests/test_approvals.py"
+    ]
+    assert "tests/test_approval_list.py" in select_tests(
+        selected.paths, repository=trusted
+    )
