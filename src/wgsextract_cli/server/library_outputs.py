@@ -19,7 +19,7 @@ from .library_browse import _directory, _entry_info, canonical_library_scope
 from .library_output_quarantine import (
     delete_through_quarantine,
     deletion_error,
-    moved_file_identity,
+    pinned_output,
     restore_quarantined_outputs,
 )
 from .operations import PathGuard, RequestError
@@ -181,8 +181,9 @@ def unlink_verified_file(
 ) -> None:
     """Delete ``target`` through a same-folder quarantine, never following symlinks.
 
-    The file is moved aside, checked there against the reviewed identity and
-    deleted only on a match; anything else is put back (#2252).
+    The file is held open from its check, moved aside, checked there against
+    the reviewed identity and deleted only on a match; anything else is put
+    back (#2252, #2382).
     """
     scope = canonical_library_scope(guard)
     if not scope.allows(target.path):
@@ -204,16 +205,16 @@ def unlink_verified_file(
                     "path_not_allowed",
                     "Refusing to delete a symbolic link or non-regular file.",
                 )
-            stamp = file_stamp(info)
-            if expected_stamp is not None and stamp != expected_stamp:
-                raise RequestError(
-                    409,
-                    "library_changed",
-                    "The file changed before deletion. Refresh and review it again.",
-                )
-            delete_through_quarantine(
-                parent, target.root, folder, name, moved_file_identity(info)
-            )
+            # Checked through the held file, which stays open until deleted.
+            with pinned_output(parent, name, info) as output:
+                stamp = file_stamp(output.info)
+                if expected_stamp is not None and stamp != expected_stamp:
+                    raise RequestError(
+                        409,
+                        "library_changed",
+                        "The file changed before deletion. Refresh and review it again.",
+                    )
+                delete_through_quarantine(parent, target.root, folder, name, output)
         except OSError as error:
             raise deletion_error(error, name) from None
 
