@@ -202,18 +202,21 @@ def test_ready_fast_fallback_keeps_affected_nightly_tests_and_safety_tests(
 def test_914_single_module_selects_transitive_and_relative_imports(
     tmp_path: Path,
 ) -> None:
-    root = repository(
-        tmp_path,
-        {
-            "src/wgsextract_cli/core/changed.py": "VALUE = 1",
-            "src/wgsextract_cli/core/reader.py": "from . import changed",
-            "tests/test_reader.py": "from wgsextract_cli.core import reader",
-            "tests/test_unrelated.py": "import json",
-        },
-    )
+    files = {
+        "src/wgsextract_cli/core/changed.py": "VALUE = 1",
+        "src/wgsextract_cli/core/reader.py": "from . import changed",
+        "tests/test_reader.py": "from wgsextract_cli.core import reader",
+        "tests/test_unrelated.py": "import json",
+    }
+    root = repository(tmp_path / "checkout", files)
     assert select_tests(["src/wgsextract_cli/core/changed.py"], repository=root) == [
         "tests/test_reader.py"
     ]
+    # #2297: scans shared through the disk cache follow each file's content.
+    edited = repository(
+        tmp_path / "edited", {**files, "src/wgsextract_cli/core/reader.py": ""}
+    )
+    assert select_tests(["src/wgsextract_cli/core/changed.py"], repository=edited) == []
 
 
 def test_1330_harness_keeps_only_real_cli_dependencies(tmp_path: Path) -> None:

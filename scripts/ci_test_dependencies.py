@@ -10,11 +10,14 @@ from __future__ import annotations
 import ast
 import fnmatch
 import os
+import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import TypeAlias
+
+from scripts.ci_scan_cache import digest, validated
 
 ROOT = Path(__file__).resolve().parents[1]
 Value: TypeAlias = Path | str | None
@@ -429,10 +432,67 @@ class TestInputs:
         return None
 
 
+def _probe(root: Path, query: str) -> bool:
+    """Answer a recorded filesystem query: 'd:' is_dir, 'f:' is_file. An
+    absolute path in a query replaces ``root``."""
+    path = root / query[2:]
+    return path.is_dir() if query[0] == "d" else path.is_file()
+
+
 @cache
 def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """Map repository paths/globs to the test modules that reference them."""
     root = root.resolve()
+    # Match path prefixes by name: statting root / prefix would follow
+    # drive-like text such as "E: failed" off the repository on Windows.
+    top_directories = frozenset(
+        child.name for child in root.iterdir() if child.is_dir()
+    )
+    tests = sorted((root / "tests").rglob("*.py"))
+    sources = {test: test.read_bytes() for test in tests}
+    key = digest(
+        Path(__file__).read_bytes(),
+        sys.version.encode(),
+        "\0".join(sorted(top_directories)).encode(),
+        *(
+            part
+            for test, source in sources.items()
+            for part in (test.relative_to(root).as_posix().encode(), source)
+        ),
+    )
+
+    def build() -> tuple[dict[str, list[str]], dict[str, bool]]:
+        probes: dict[str, bool] = {}
+        found = _scan_test_inputs(root, top_directories, sources, probes)
+        return {path: sorted(readers) for path, readers in found.items()}, probes
+
+    found = validated("test-inputs", key, build, lambda query: _probe(root, query))
+    return {path: frozenset(readers) for path, readers in found.items()}
+
+
+def _scan_test_inputs(
+    root: Path,
+    top_directories: frozenset[str],
+    sources: dict[Path, bytes],
+    probes: dict[str, bool],
+) -> dict[str, set[str]]:
+    """Scan test sources, recording each filesystem query in ``probes``."""
+
+    def ask(kind: str, path: Path) -> bool:
+        try:
+            query = f"{kind}:{path.relative_to(root).as_posix()}"
+        except ValueError:  # e.g. root.with_suffix(".py") for `from . import x`
+            query = f"{kind}:{path}"
+        if query not in probes:
+            probes[query] = _probe(root, query)
+        return probes[query]
+
+    def is_dir(path: Path) -> bool:
+        return ask("d", path)
+
+    def is_file(path: Path) -> bool:
+        return ask("f", path)
+
     references: defaultdict[str, set[str]] = defaultdict(set)
     for declarations in (
         EXPLICIT_TEST_INPUTS,
@@ -441,7 +501,7 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     ):
         for relative, readers in declarations.items():
             for reader in readers:
-                if (root / reader).is_file():
+                if is_file(root / reader):
                     references[relative].add(reader)
 
     def record(
@@ -456,19 +516,16 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
             return
         # Directory anchors are not reads; calls/globs capture directories
         # passed to readers, including copytree helpers.
-        if files_only and path.is_dir():
+        if files_only and is_dir(path):
             return
         references[relative].add(reader)
-        if directory and (path.is_dir() or not path.suffix):
+        if directory and (is_dir(path) or not path.suffix):
             references[f"{relative}/**"].add(reader)
 
-    # Match path prefixes by name: statting root / prefix would follow
-    # drive-like text such as "E: failed" off the repository on Windows.
-    top_directories = frozenset(
-        child.name for child in root.iterdir() if child.is_dir()
-    )
-    for test in sorted((root / "tests").rglob("*.py")):
-        tree = ast.parse(test.read_text(encoding="utf-8"), filename=str(test))
+    for test, source in sources.items():
+        # As Path.read_text: UTF-8 with universal newlines.
+        text = source.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        tree = ast.parse(text, filename=str(test))
         reader = test.relative_to(root).as_posix()
         resolver = TestInputs(root, test, tree, top_directories)
         parents = {
@@ -536,6 +593,6 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
                             candidate.with_suffix(".py"),
                             candidate / "__init__.py",
                         ):
-                            if path.is_file():
+                            if is_file(path):
                                 record(path, reader)
-    return {path: frozenset(readers) for path, readers in references.items()}
+    return references

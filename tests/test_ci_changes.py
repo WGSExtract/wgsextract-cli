@@ -6,6 +6,7 @@ import ast as ast
 import fnmatch as fnmatch
 import json as json
 import os as os
+import shutil
 import subprocess as subprocess
 import sys as sys
 from pathlib import Path as Path
@@ -400,6 +401,12 @@ def test_757_new_test_imports_and_reads_are_discovered_without_a_path_allowlist(
     ):
         assert path in inputs
         assert routes([path], repository=tmp_path)["cli"], path
+    # #2297: the same tests in a checkout without the imported module don't
+    # reuse the cached scan, whose filesystem answers no longer hold.
+    copy = tmp_path.parent / f"{tmp_path.name}-copy"
+    shutil.copytree(tmp_path, copy)
+    (copy / "gui/scripts/future.py").unlink()
+    assert "gui/scripts/future.py" not in referenced_inputs(copy)
 
 
 def test_1326_drive_like_literals_never_stat_outside_the_repository(

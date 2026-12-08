@@ -114,6 +114,16 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v",)
 # them in command/code/op/identifier contexts rather than bare prose.
 _ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
 _SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall"})
+# A literal in every alternative of _retired_patterns' phrase pattern.
+_PHRASE_ANCHORS = (
+    *_ENGLISH_PHRASE_COMMANDS,
+    "wgsextract ",
+    "/ops/",
+    "api.align",
+    "AlignParams",
+    "RealignParams",
+    "BasecallParams",
+)
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
 
@@ -785,6 +795,7 @@ def _retired_patterns() -> tuple[
     single_alt = "|".join(
         re.escape(w) for w in sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True)
     )
+    # Keep _PHRASE_ANCHORS listing a literal that each of these parts needs.
     phrase_parts.extend(
         [
             rf"(?<=wgsextract )(?:{single_alt})(?![A-Za-z0-9_/-])",
@@ -1019,9 +1030,15 @@ def _find_retired_command_references(root: Path) -> list[str]:
                 hits.add(m.group(1))
             for m in op_rx.finditer(text):
                 hits.add(m.group(1))
-            for m in phrase_rx.finditer(text):
-                hits.add(m.group(0))
+            # Each pattern needs a literal; skip the regex scan without it.
+            if any(anchor in text for anchor in _PHRASE_ANCHORS):
+                for m in phrase_rx.finditer(text):
+                    hits.add(m.group(0))
             for label, rx in pair_rxs:
+                if not all(
+                    f'"{word}"' in text or f"'{word}'" in text for word in label.split()
+                ):
+                    continue
                 for m in rx.finditer(text):
                     if label.startswith("panel "):
                         before = text[max(0, m.start() - 40) : m.start()]
