@@ -9,6 +9,8 @@ looking above the allowed root it was found under."""
 import re
 from pathlib import Path
 
+from wgsextract_cli.core.mygenomes.not_genomes import folder_key as _folder_key
+
 # Folder names that describe contents, provenance or processing, not a person.
 _CATEGORY = frozenset(
     """
@@ -55,13 +57,6 @@ _PEOPLE_CONTAINERS = {
     "mygenomes",
     "microarray_singlets",
 }
-_HEADER_TEMPLATE = re.compile(
-    r"(?:23andme|ancestry|ftdna|myheritage|livingdna)_[a-z0-9_]+\.(?:txt|csv)$"
-)
-
-
-def _folder_key(name: str) -> str:
-    return _SEPARATORS.sub("_", name.casefold()).strip("_")
 
 
 def is_cache_or_digest(name: str) -> bool:
@@ -103,29 +98,6 @@ def unowned_processing_folder(name: str) -> bool:
 
 def is_people_container(folder: Path) -> bool:
     return _folder_key(folder.name) in _PEOPLE_CONTAINERS
-
-
-def may_be_header_template(path: Path) -> bool:
-    return _folder_key(path.parent.name) in {"head", "header"} and bool(
-        _HEADER_TEMPLATE.fullmatch(path.name.casefold())
-    )
-
-
-def reference_folder(folder: Path) -> bool:
-    key = _folder_key(folder.name)
-    if key == "raw_file_templates":
-        return True
-    if key not in {
-        "reflib",
-        "ref_library",
-        "reference_library",
-        "reference",
-        "references",
-    }:
-        return False
-    return (folder / "genomes").is_dir() and any(
-        (folder / marker).is_dir() for marker in ("downloads", "ref", "microarray")
-    )
 
 
 def display_name(folder: str) -> str:

@@ -1015,6 +1015,9 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
     ["POST", "/v1/library/people/example", {}],
     ["GET", "/v1/library/people"],
     ["GET", "/v1/library/scan"],
+    ["POST", "/v1/library/folder-scan", {}],
+    ["GET", "/v1/library/scan/not-a-scan-id"],
+    ["POST", `/v1/library/scan/${"d".repeat(32)}`, {}],
     ["POST", `/v1/library/files/${"a".repeat(64)}/remove`, {}],
     ["GET", "/v1/library/suggest"],
     ["GET", "/v1/jobs/job-1/rerun"],
@@ -1086,6 +1089,10 @@ test("#1992: authenticated library edits forward confirmation and keep the CLI's
   assert.equal(stale.status, 409);
   assert.equal((await stale.json()).error.code, "library_changed");
   assert.equal((await apiFetch(baseURL, "/v1/library/suggest?id=example", { method: "DELETE" })).status, 200);
+  const deepScan = `/v1/library/scan/${"d".repeat(32)}`;
+  assert.equal((await apiFetch(baseURL, deepScan)).status, 200);
+  assert.equal((await apiFetch(baseURL, deepScan, { method: "DELETE" })).status, 200);
+  assert.equal((await apiFetch(baseURL, `${deepScan}?extra=1`)).status, 400);
 });
 
 test("#2191: person photo routes enforce auth, image types, size limits, cache validators, and remote read-only", async (t) => {

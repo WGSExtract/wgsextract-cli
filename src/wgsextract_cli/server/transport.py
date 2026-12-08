@@ -459,30 +459,6 @@ class LibraryBatchVisibility(LibraryConfirmation):
     file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
 
 
-class LibraryFolderScanRequest(TypedDict):
-    root: Annotated[str, Constraints(minLength=1)]
-    path: str
-
-
-class LibraryFolderScanFileRequired(TypedDict):
-    root: str
-    path: str
-    name: str
-    kind: GenomeKind
-    size_bytes: int
-    in_library: bool
-
-
-class LibraryFolderScanFile(LibraryFolderScanFileRequired, total=False):
-    file_version: LibraryVersion
-    online_only: bool
-    build: str
-    vendor: str
-    origin: Literal["lab", "generated"]
-    unlisted: bool
-    existing_person_id: str
-
-
 class LibraryOriginUpdate(LibraryRevision):
     origin: Literal["lab", "generated"]
 
@@ -507,9 +483,10 @@ class LibraryScanRequestRequired(TypedDict):
 class LibraryScanRequest(LibraryScanRequestRequired, total=False):
     layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
     origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
+    depth: Literal["quick", "deep"]
 
 
-class LibraryScanFile(TypedDict):
+class LibraryScanFileRequired(TypedDict):
     path: str
     name: str
     role: str
@@ -517,6 +494,10 @@ class LibraryScanFile(TypedDict):
     size: int
     folder: str
     include: bool
+
+
+class LibraryScanFile(LibraryScanFileRequired, total=False):
+    online_only: bool
 
 
 class LibraryScanProposalRequired(TypedDict):
@@ -536,13 +517,40 @@ class LibraryScanProposal(LibraryScanProposalRequired, total=False):
     existing_person_id: str
 
 
-class LibraryScanResult(TypedDict):
+class LibraryScanLimited(TypedDict):
+    reason: Literal["depth", "entries", "files"]
+    limit: int
+
+
+class LibraryScanResultRequired(TypedDict):
     schema: str
     scanned: list[str]
     layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
     origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
+    depth: Literal["quick", "deep"]
     entries: list[LibraryScanProposal]
     singlets: list[LibraryScanProposal]
+
+
+class LibraryScanResult(LibraryScanResultRequired, total=False):
+    limited: LibraryScanLimited
+
+
+class LibraryScanProgress(TypedDict):
+    folders: int
+    entries: int
+    files: int
+
+
+class LibraryDeepScanRequired(TypedDict):
+    scan_id: Annotated[str, Constraints(pattern="^[a-f0-9]{32}$")]
+    state: Literal["running", "done", "cancelled", "failed"]
+    progress: LibraryScanProgress
+
+
+class LibraryDeepScan(LibraryDeepScanRequired, total=False):
+    plan: LibraryScanResult
+    error: ErrorDetail
 
 
 class LibraryImportItem(TypedDict):
@@ -558,29 +566,6 @@ class LibraryImportRequest(LibraryRevision):
 
 class LibraryImportResult(LibraryRevision):
     imported: list[LibraryImportItem]
-
-
-class LibraryFolderScanProposalRequired(TypedDict):
-    key: str
-    kind: Literal["genome", "microarray"]
-    name: str
-    folder: str
-    files: list[LibraryFolderScanFile]
-
-
-class LibraryFolderScanProposal(LibraryFolderScanProposalRequired, total=False):
-    sample_id: str
-    existing_person_id: str
-    other_names: list[str]
-
-
-class LibraryFolderScanResult(TypedDict):
-    root: str
-    path: str
-    folder_name: str
-    proposals: list[LibraryFolderScanProposal]
-    file_count: int
-    truncated: bool
 
 
 class Index(TypedDict):

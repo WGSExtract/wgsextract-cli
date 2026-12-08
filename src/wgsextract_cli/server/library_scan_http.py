@@ -1,4 +1,7 @@
-"""HTTP routes for folder scanning, plan import, file origin edits and file moves."""
+"""HTTP routes for folder scanning, plan import, file origin edits and file moves.
+
+A folder scan is ``quick`` (bounded by ``QUICK_LIMITS``, answered at once) or
+``deep`` (run in the background by ``library_scan_jobs``)."""
 
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from wgsextract_cli.core.mygenomes.files import (
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.plan import apply_plan
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
+from wgsextract_cli.core.mygenomes.walk import QUICK_LIMITS, FolderWalk
 from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -38,10 +42,10 @@ from .transport import LIBRARY_VERSION_PATTERN
 if TYPE_CHECKING:
     from .http_api import Handler
 
-SCAN_PATH = "/v1/library/scan"
 IMPORT_PATH = "/v1/library/import"
+SCAN_DEPTHS = ("quick", "deep")
 
-_SCAN_KEYS = frozenset({"path", "layout", "origin_mode"})
+_SCAN_KEYS = frozenset({"path", "layout", "origin_mode", "depth"})
 _IMPORT_KEYS = frozenset({"version", "plan"})
 _ORIGIN_KEYS = frozenset({"version", "origin"})
 _MOVE_KEYS = frozenset({"version", "person_id", "name"})
@@ -94,6 +98,7 @@ def _enrich_proposal(
     generated_count = 0
     for f in files:
         origin = "generated" if f.get("origin") == "generated" else "lab"
+        online_only = f.get("online_only") is True
         if origin == "lab":
             lab_count += 1
         else:
@@ -106,7 +111,9 @@ def _enrich_proposal(
                 "origin": origin,
                 "size": int(f.get("size", 0) or 0),
                 "folder": _relative_folder(str(f.get("path", "")), base),
-                "include": f.get("include", True) is not False,
+                # Importing an online-only file is refused; offer it unticked.
+                "include": f.get("include", True) is not False and not online_only,
+                **({"online_only": True} if online_only else {}),
             }
         )
     existing = str(item.get("existing") or "")
@@ -317,8 +324,9 @@ def _registry_origin(marks: dict[str, Origin]) -> Callable[[Path], Origin | None
     return marked
 
 
-def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
-    """Scan a local folder with My Genomes layout and origin qualifiers."""
+def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]:
+    """Scan a local folder with My Genomes layout and origin qualifiers: a
+    quick scan answers 200 with its plan, a deep one 202 with its scan ID."""
     mygenomes_root = _require_mygenomes(http)
     if not isinstance(data, dict) or not data.keys() <= _SCAN_KEYS:
         raise RequestError(400, "usage", "Expected a JSON object with a folder path.")
@@ -327,10 +335,13 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise RequestError(400, "usage", "Choose a local folder to scan.")
     layout_raw = data.get("layout", "auto")
     origin_raw = data.get("origin_mode", "auto")
+    depth = data.get("depth", "quick")
     if layout_raw not in LAYOUT_MODES:
         raise RequestError(400, "usage", f"Unsupported layout: {layout_raw!r}.")
     if origin_raw not in ORIGIN_MODES:
         raise RequestError(400, "usage", f"Unsupported origin mode: {origin_raw!r}.")
+    if depth not in SCAN_DEPTHS:
+        raise RequestError(400, "usage", f"Unsupported scan depth: {depth!r}.")
     layout: LayoutMode = layout_raw
     origin_mode: OriginMode = origin_raw
     target = _walk_allowed_path(raw_path, _allowed_root_pairs(http), want_dir=True)
@@ -340,31 +351,42 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise catalog_error(error) from None
     marks = _registry_origin_marks(http)
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
-    try:
-        plan = scan(
-            [target],
-            known,
-            mygenomes_root,
-            layout=layout,
-            origin_mode=origin_mode,
-            marked=_registry_origin(marks) if marks else None,
-        )
-    except (UsageError, WGSExtractError) as exc:
-        raise RequestError(400, "usage", str(exc)) from None
-    return {
-        "schema": PLAN_SCHEMA,
-        "scanned": list(plan.get("scanned", [])),
-        "layout": layout,
-        "origin_mode": origin_mode,
-        "entries": [
-            _enrich_proposal(item, person_by_entry_id)
-            for item in plan.get("entries", [])
-        ],
-        "singlets": [
-            _enrich_proposal(item, person_by_entry_id)
-            for item in plan.get("singlets", [])
-        ],
-    }
+
+    def run(walk: FolderWalk) -> dict[str, Any]:
+        try:
+            plan = scan(
+                [target],
+                known,
+                mygenomes_root,
+                layout=layout,
+                origin_mode=origin_mode,
+                marked=_registry_origin(marks) if marks else None,
+                walk=walk,
+            )
+        except (UsageError, WGSExtractError) as exc:
+            raise RequestError(400, "usage", str(exc)) from None
+        result: dict[str, Any] = {
+            "schema": PLAN_SCHEMA,
+            "scanned": list(plan.get("scanned", [])),
+            "layout": layout,
+            "origin_mode": origin_mode,
+            "depth": depth,
+            "entries": [
+                _enrich_proposal(item, person_by_entry_id)
+                for item in plan.get("entries", [])
+            ],
+            "singlets": [
+                _enrich_proposal(item, person_by_entry_id)
+                for item in plan.get("singlets", [])
+            ],
+        }
+        if "limited" in plan:
+            result["limited"] = plan["limited"]
+        return result
+
+    if depth == "deep":
+        return 202, http.server.deep_scans.start(run)
+    return 200, run(FolderWalk(QUICK_LIMITS))
 
 
 def _validated_plan_files(

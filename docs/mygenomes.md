@@ -39,7 +39,11 @@ name, in lower case), and `--only` takes several keys and may be repeated.
 `mygenomes add --name NAME` makes an empty entry.
 
 A scan reads only file names and headers, so even a large tree takes
-seconds. It groups files like this:
+seconds. It never follows a symbolic link, never opens or downloads an
+online-only cloud file (it lists it with `online_only`), skips reference
+libraries and DNA-test header templates, and stops 64 folders deep. A plan
+from a scan that stopped early has `limited`, naming the limit it hit. It
+groups files like this:
 
 - **Lab sample IDs.** Labs name every file of a test after the ID they
   assigned, e.g. `70123456789012.bam` and

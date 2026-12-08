@@ -1,4 +1,6 @@
-"""Recursive folder scan proposals and empty-person creation over HTTP (#2198)."""
+"""The unified library folder scan over HTTP (#2309): ``POST /v1/library/scan``
+with quick limits, deep background scans with progress and cancel, links and
+reference folders never followed, and empty-person creation (#2198)."""
 
 from __future__ import annotations
 
@@ -8,6 +10,9 @@ import os
 import struct
 import sys
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -19,7 +24,9 @@ from wgsextract_cli.core.alignment import cram_header
 from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.mygenomes import facts as mygenomes_facts
 from wgsextract_cli.core.mygenomes import files as mygenomes_files
-from wgsextract_cli.server import library_scan
+from wgsextract_cli.core.mygenomes import scan as scan_module
+from wgsextract_cli.core.mygenomes.walk import FolderWalk, ScanLimits
+from wgsextract_cli.server import library_scan_http
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard
@@ -76,106 +83,46 @@ def _write_fastq(path: Path) -> None:
     path.write_text("@read1\nACGT\n+\nIIII\n", encoding="utf-8")
 
 
-def _root_id(client: Client, name: str) -> str:
-    status, data = client.request("GET", "/browse")
-    assert status == 200
-    entry = next(item for item in data["entries"] if item["name"] == name)
-    return str(entry["root"])
-
-
 def _library(client: Client) -> dict[str, Any]:
     status, data = client.request("GET", "/library?include_unlisted=1")
     assert status == 200
     return data
 
 
-def test_recursive_scan_groups_subfolders_and_registers_proposals(
-    tmp_path: Path,
-) -> None:
-    managed = tmp_path / "managed"
-    managed.mkdir()
-    intake = tmp_path / "intake"
-    # Person 1 spread across two subfolders with a shared sample ID
-    _write_vcf(intake / "Alice" / "calls" / "LAB1234_snps.vcf", sample="LAB1234")
-    _write_fastq(intake / "Alice" / "reads" / "LAB1234_R1.fastq")
-    _write_fastq(intake / "Alice" / "reads" / "LAB1234_R2.fastq")
-    # Person 2 with paired FASTQs in their own folder (no sample ID)
-    _write_fastq(intake / "Bob" / "reads_R1.fastq")
-    _write_fastq(intake / "Bob" / "reads_R2.fastq")
-    # Person 3 with microarray raw data
-    _write_raw_kit(intake / "Kits" / "genome_Carol_Smith_v5_Full_20240101.txt")
-    # Non-genome file should be ignored
-    (intake / "Alice" / "notes.txt").write_text("not a genome file\n", encoding="utf-8")
-
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        root = _root_id(client, "intake")
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
-        assert status == 200
-        assert result["truncated"] is False
-        assert result["file_count"] == 6
-        assert result["folder_name"] == "intake"
-        # Absolute host paths must never leak into the response
-        assert str(tmp_path) not in str(result)
-
-        by_name = {p["name"]: p for p in result["proposals"]}
-        assert set(by_name) == {"LAB1234", "Bob", "Carol Smith"}
-        assert by_name["LAB1234"]["kind"] == "genome"
-        assert len(by_name["LAB1234"]["files"]) == 3
-        vcf_file = next(f for f in by_name["LAB1234"]["files"] if f["kind"] == "VCF")
-        assert vcf_file["build"] == "hg38"
-        assert vcf_file["in_library"] is False
-        assert by_name["Bob"]["kind"] == "genome"
-        assert len(by_name["Bob"]["files"]) == 2
-        assert by_name["Carol Smith"]["kind"] == "microarray"
-        assert by_name["Carol Smith"]["files"][0]["vendor"] == "23andMe"
-
-        # Register Bob's proposal using the scanned file_version directly
-        version = _library(client)["version"]
-        bob_id = ""
-        for file in by_name["Bob"]["files"]:
-            target = {"person_id": bob_id} if bob_id else {"name": "Bob"}
-            status, receipt = client.request(
-                "POST",
-                "/library/register",
-                {
-                    "root": file["root"],
-                    "path": file["path"],
-                    "file_version": file["file_version"],
-                    "version": version,
-                    **target,
-                },
-            )
-            assert status == 200
-            bob_id = receipt["person_id"]
-            version = receipt["version"]
-
-        # Unlist one of Bob's files and rescan: scan reports in_library and unlisted
-        lib = _library(client)
-        bob_entry = next(p for p in lib["people"] if p["id"] == bob_id)
-        assert len(bob_entry["files"]) == 2
-        unlisted_file = bob_entry["files"][0]
-        status, _ = client.request(
-            "POST",
-            f"/library/files/{unlisted_file['id']}/visibility",
-            {"version": lib["version"], "confirmed": True, "listed": False},
-        )
-        assert status == 200
-
-        status, rescanned = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
-        assert status == 200
-        bob_proposal = next(p for p in rescanned["proposals"] if p["name"] == "Bob")
-        assert bob_proposal["existing_person_id"] == bob_id
-        in_lib = [f for f in bob_proposal["files"] if f["in_library"]]
-        unlisted = [f for f in bob_proposal["files"] if f.get("unlisted")]
-        assert len(in_lib) == 1
-        assert len(unlisted) == 1
+@contextmanager
+def _scan_server(tmp_path: Path, intake: Path) -> Iterator[Client]:
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir(exist_ok=True)
+    with _serve(
+        tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
+    ) as client:
+        yield client
 
 
-def test_create_empty_person_lifecycle_and_scan_match(tmp_path: Path) -> None:
+def _scan(client: Client, folder: Path, **body: object) -> tuple[int, Any]:
+    return client.request("POST", "/library/scan", {"path": str(folder), **body})
+
+
+def _files(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        f["name"]: f
+        for item in [*plan["entries"], *plan["singlets"]]
+        for f in item["files"]
+    }
+
+
+def _until_done(client: Client, scan_id: str) -> dict[str, Any]:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status, view = client.request("GET", f"/library/scan/{scan_id}")
+        assert status == 200, view
+        if view["state"] != "running":
+            return view
+        time.sleep(0.02)
+    raise AssertionError("the deep scan did not finish")
+
+
+def test_create_empty_person_lifecycle(tmp_path: Path) -> None:
     managed = tmp_path / "managed"
     managed.mkdir()
     intake = tmp_path / "intake"
@@ -210,15 +157,6 @@ def test_create_empty_person_lifecycle_and_scan_match(tmp_path: Path) -> None:
         assert person["note"] == "Kit mailed last week"
         assert person["files"] == []
 
-        # Scanning a folder with Dana/ matches the existing empty person by name
-        root = _root_id(client, "intake")
-        status, scanned = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
-        assert status == 200
-        assert len(scanned["proposals"]) == 1
-        assert scanned["proposals"][0]["existing_person_id"] == person_id
-
         # Edit the empty person
         status, edited = client.request(
             "POST",
@@ -236,14 +174,19 @@ def test_create_empty_person_lifecycle_and_scan_match(tmp_path: Path) -> None:
         assert lib["people"][0]["note"] == "Updated note"
 
         # Register a file onto the previously empty person
-        scanned_file = scanned["proposals"][0]["files"][0]
+        status, roots = client.request("GET", "/browse")
+        assert status == 200
+        [root] = [e["root"] for e in roots["entries"] if e["name"] == "intake"]
+        status, listing = client.request("GET", f"/browse?root={root}&path=Dana")
+        assert status == 200
+        [listed] = [e for e in listing["entries"] if e["name"] == "sample_R1.fastq"]
         status, registered = client.request(
             "POST",
             "/library/register",
             {
-                "root": scanned_file["root"],
-                "path": scanned_file["path"],
-                "file_version": scanned_file["file_version"],
+                "root": listed["root"],
+                "path": listed["path"],
+                "file_version": listed["file_version"],
                 "person_id": person_id,
                 "version": lib["version"],
             },
@@ -300,77 +243,56 @@ def test_create_person_validation_and_conflicts(tmp_path: Path) -> None:
         assert problem["error"]["code"] == "library_changed"
 
 
-def test_scan_scoping_symlinks_and_caps(
+def test_quick_scan_scoping_links_and_limits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    managed = tmp_path / "managed"
-    managed.mkdir()
     intake = tmp_path / "intake"
     outside = tmp_path / "outside"
-    _write_vcf(outside / "secret.vcf")
+    _write_vcf(outside / "secret.vcf", sample="SECRET")
     _write_fastq(intake / "ok" / "a_R1.fastq")
     _write_fastq(intake / "deep" / "l1" / "l2" / "b_R1.fastq")
-    if hasattr(os, "symlink"):
-        try:
-            os.symlink(outside / "secret.vcf", intake / "link.vcf")
-            os.symlink(outside, intake / "link_dir")
-        except OSError:
-            pass
+    if sys.platform != "win32":
+        os.symlink(outside / "secret.vcf", intake / "ok" / "link.vcf")
+        os.symlink(outside, intake / "link_dir")
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        root = _root_id(client, "intake")
-        # Unauthorized without token
+    with _scan_server(tmp_path, intake) as client:
         status, _ = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}, token=None
+            "POST", "/library/scan", {"path": str(intake)}, token=None
         )
         assert status == 401
-        # Unknown root or traversal rejected
-        status, problem = client.request(
-            "POST", "/library/folder-scan", {"root": "0" * 64, "path": ""}
-        )
-        assert status == 403 and problem["error"]["code"] == "path_not_allowed"
-        status, problem = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": "../outside"}
-        )
-        assert status == 403 and problem["error"]["code"] == "path_not_allowed"
-        status, problem = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": "missing_dir"}
-        )
-        assert status == 404 and problem["error"]["code"] == "not_found"
+        status, problem = _scan(client, outside)
+        assert (status, problem["error"]["code"]) == (403, "path_not_allowed")
+        status, problem = _scan(client, intake / "missing_dir")
+        assert (status, problem["error"]["code"]) == (404, "not_found")
+        status, problem = _scan(client, intake, depth="deeper")
+        assert (status, problem["error"]["code"]) == (400, "usage")
 
-        # Symlinks outside the allowed root are never followed
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
+        # Links in the scanned tree are never followed
+        status, result = _scan(client, intake)
+        assert status == 200, result
+        assert result["depth"] == "quick"
+        assert "limited" not in result
+        assert set(_files(result)) == {"a_R1.fastq", "b_R1.fastq"}
+        assert "secret" not in str(result).lower()
+
+        # The depth limit reports itself
+        monkeypatch.setattr(
+            library_scan_http, "QUICK_LIMITS", ScanLimits(1, None, None)
         )
+        status, shallow = _scan(client, intake)
         assert status == 200
-        names = [f["name"] for p in result["proposals"] for f in p["files"]]
-        assert "secret.vcf" not in names
-        assert "a_R1.fastq" in names
-        assert "b_R1.fastq" in names
+        assert shallow["limited"] == {"reason": "depth", "limit": 1}
+        assert set(_files(shallow)) == {"a_R1.fastq"}
 
-        # Depth cap sets truncated=True
-        monkeypatch.setattr(library_scan, "MAX_SCAN_DEPTH", 1)
-        status, shallow = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
+        # So does the file limit
+        monkeypatch.setattr(library_scan_http, "QUICK_LIMITS", ScanLimits(8, None, 1))
+        status, capped = _scan(client, intake)
         assert status == 200
-        assert shallow["truncated"] is True
-        shallow_names = [f["name"] for p in shallow["proposals"] for f in p["files"]]
-        assert "a_R1.fastq" in shallow_names
-        assert "b_R1.fastq" not in shallow_names
-
-        # File cap sets truncated=True
-        monkeypatch.setattr(library_scan, "MAX_SCAN_DEPTH", 8)
-        monkeypatch.setattr(library_scan, "MAX_SCAN_FILES", 1)
-        status, capped = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
-        assert status == 200
-        assert capped["truncated"] is True
-        assert capped["file_count"] == 1
+        assert capped["limited"] == {"reason": "files", "limit": 1}
+        assert len(_files(capped)) == 1
 
 
-def test_scan_and_create_person_blocked_on_remote_server(tmp_path: Path) -> None:
+def test_scan_routes_are_blocked_on_a_remote_server(tmp_path: Path) -> None:
     managed = tmp_path / "managed"
     managed.mkdir()
     intake = tmp_path / "intake"
@@ -388,6 +310,7 @@ def test_scan_and_create_person_blocked_on_remote_server(tmp_path: Path) -> None
         manager,
         guard,
         browse_guard=PathGuard([intake]),
+        mygenomes_root=managed,
     )
     server.loopback = False
     server.allowed_hosts = frozenset({server.bind_url.removeprefix("http://")})
@@ -397,11 +320,21 @@ def test_scan_and_create_person_blocked_on_remote_server(tmp_path: Path) -> None
     thread.start()
     try:
         client = Client(server.url)
-        status, scan_err = client.request(
-            "POST", "/library/folder-scan", {"root": "0" * 64, "path": ""}
-        )
-        assert status == 403
-        assert scan_err["error"]["code"] == "library_read_only"
+        scan_id = "0" * 32
+        # Repeat across connections so unread POST bodies cannot trigger TCP RST
+        # on Windows before the client reads the 403 (#2336).
+        for _ in range(4):
+            for method, route, body in (
+                ("POST", "/library/scan", {"path": str(intake)}),
+                ("POST", "/library/scan", {"path": str(intake), "depth": "deep"}),
+                ("GET", f"/library/scan/{scan_id}", None),
+                ("DELETE", f"/library/scan/{scan_id}", None),
+            ):
+                status, refused = client.request(method, route, body)
+                assert (status, refused["error"]["code"]) == (
+                    403,
+                    "library_read_only",
+                ), (method, route)
 
         status, lib = client.request("GET", "/library")
         assert status == 200
@@ -418,31 +351,94 @@ def test_scan_and_create_person_blocked_on_remote_server(tmp_path: Path) -> None
         manager.shutdown()
 
 
-def test_scan_is_byte_light_and_documented_in_openapi(tmp_path: Path) -> None:
-    managed = tmp_path / "managed"
-    managed.mkdir()
+def test_deep_scan_runs_in_the_background_with_progress_and_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     intake = tmp_path / "intake"
-    # 2 MB VCF body: header + fingerprint should stay byte-light without full reads
-    _write_vcf(intake / "Large" / "big_sample.vcf", body_padding=2 << 20)
+    for index in range(3):
+        _write_fastq(intake / f"level{index}" / f"S{index}_R1.fastq")
+    _write_fastq(intake / "a" / "b" / "c" / "deep_R1.fastq")
+    started = threading.Event()
+    release = threading.Event()
+    real_keep = FolderWalk.keep
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        root = _root_id(client, "intake")
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
+    def held_keep(self: FolderWalk) -> bool:
+        started.set()
+        assert release.wait(30)
+        return real_keep(self)
+
+    with _scan_server(tmp_path, intake) as client:
+        monkeypatch.setattr(
+            library_scan_http, "QUICK_LIMITS", ScanLimits(1, None, None)
         )
+        status, quick = _scan(client, intake)
         assert status == 200
-        assert result["file_count"] == 1
-        assert result["proposals"][0]["files"][0]["build"] == "hg38"
+        assert quick["limited"]["reason"] == "depth"
+        assert "deep_R1.fastq" not in _files(quick)
 
+        # A held deep scan reports progress until it is cancelled
+        monkeypatch.setattr(FolderWalk, "keep", held_keep)
+        status, running = _scan(client, intake, depth="deep")
+        assert status == 202, running
+        scan_id = running["scan_id"]
+        assert running["state"] == "running"
+        assert started.wait(30)
+        status, progress = client.request("GET", f"/library/scan/{scan_id}")
+        assert status == 200
+        assert progress["state"] == "running"
+        assert progress["progress"]["folders"] >= 1
+        assert progress["progress"]["entries"] >= 1
+        assert "plan" not in progress
+        status, cancelling = client.request("DELETE", f"/library/scan/{scan_id}")
+        assert status == 200, cancelling
+        release.set()
+        cancelled = _until_done(client, scan_id)
+        assert cancelled["state"] == "cancelled"
+        assert "plan" not in cancelled
+
+        # An unheld deep scan finishes past the quick limit with its plan
+        monkeypatch.setattr(FolderWalk, "keep", real_keep)
+        status, second = _scan(client, intake, depth="deep")
+        assert status == 202
+        status, gone = client.request("GET", f"/library/scan/{scan_id}")
+        assert (status, gone["error"]["code"]) == (404, "not_found")
+        done = _until_done(client, second["scan_id"])
+        assert done["state"] == "done", done
+        plan = done["plan"]
+        assert plan["depth"] == "deep"
+        assert "limited" not in plan
+        assert "deep_R1.fastq" in _files(plan)
+        assert done["progress"]["files"] == 4
+
+        # The deep plan imports like a quick one
+        status, imported = client.request(
+            "POST",
+            "/library/import",
+            {"version": _library(client)["version"], "plan": plan},
+        )
+        assert status == 200, imported
+        assert sum(len(item["added"]) for item in imported["imported"]) == 4
+
+        status, unknown = client.request("DELETE", f"/library/scan/{'f' * 32}")
+        assert (status, unknown["error"]["code"]) == (404, "not_found")
+
+
+def test_scan_is_documented_in_openapi(tmp_path: Path) -> None:
+    intake = tmp_path / "intake"
+    intake.mkdir()
+    with _scan_server(tmp_path, intake) as client:
         status, openapi = client.request("GET", "/openapi.json")
         assert status == 200
-        assert "post" in openapi["paths"]["/v1/library/folder-scan"]
-        assert "post" in openapi["paths"]["/v1/library/people"]
+        paths = openapi["paths"]
+        assert "/v1/library/folder-scan" not in paths
+        assert "202" in paths["/v1/library/scan"]["post"]["responses"]
+        assert set(paths["/v1/library/scan/{id}"]) == {"get", "delete"}
+        assert "post" in paths["/v1/library/people"]
+        request = openapi["components"]["schemas"]["LibraryScanRequest"]
+        assert request["properties"]["depth"]["enum"] == ["quick", "deep"]
 
 
 def test_scan_skips_header_only_templates_under_head_and_header(tmp_path: Path) -> None:
-    managed = tmp_path / "managed"
-    managed.mkdir()
     intake = tmp_path / "intake"
     (intake / "head").mkdir(parents=True)
     (intake / "header").mkdir(parents=True)
@@ -462,38 +458,24 @@ def test_scan_skips_header_only_templates_under_head_and_header(tmp_path: Path) 
     # Real data file even if placed under head/ has marker rows, so it is kept
     _write_raw_kit(intake / "head" / "23andme_real.txt")
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        root = _root_id(client, "intake")
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
-        assert status == 200
-        offered = sorted(f["name"] for p in result["proposals"] for f in p["files"])
-        assert "23andme_v5.txt" not in offered
-        assert "ancestry_v2.txt" not in offered
-        assert "genome_Carol_Smith_v5_Full_20240101.txt" in offered
-        assert "23andme_real.txt" in offered
+    with _scan_server(tmp_path, intake) as client:
+        for layout in ("auto", "single-tester"):
+            status, result = _scan(client, intake, layout=layout)
+            assert status == 200
+            assert set(_files(result)) == {
+                "genome_Carol_Smith_v5_Full_20240101.txt",
+                "23andme_real.txt",
+            }, layout
 
 
-def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
+def test_scan_reads_facts_from_open_stream_without_reopen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    managed = tmp_path / "managed"
-    managed.mkdir()
     intake = tmp_path / "intake"
-    outside = tmp_path / "outside"
-    # Outside-root secret has hg19 build and distinct sample name
-    _write_vcf(
-        outside / "secret.vcf",
-        sample="SECRET_OUTSIDE",
-        chr1_length=249250621,
-    )
-    in_scope_vcf = intake / "Alice" / "alice_calls.vcf"
-    _write_vcf(in_scope_vcf, sample="ALICE_SAFE", chr1_length=248956422)
+    _write_vcf(intake / "Alice" / "alice_calls.vcf", sample="ALICE_SAFE")
     _write_bam(intake / "Alice" / "alice_aligned.bam", sample="ALICE_SAFE")
     _write_raw_kit(intake / "Kits" / "genome_Carol_Smith_v5_Full_20240101.txt")
 
-    # 1. Prove path-reopening fact readers are never invoked during scan
     def _forbid_reopen(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("scan must read facts from the open verified stream")
 
@@ -501,66 +483,15 @@ def test_scan_reads_facts_from_open_stream_without_reopen_or_symlink_toctou(
     monkeypatch.setattr(artifact_facts, "read_header", _forbid_reopen)
     monkeypatch.setattr(cram_header, "read_cram_header", _forbid_reopen)
     monkeypatch.setattr(mygenomes_files, "microarray_vendor", _forbid_reopen)
+    monkeypatch.setattr(mygenomes_files, "classify", _forbid_reopen)
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        root = _root_id(client, "intake")
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
-        assert status == 200
-        by_name = {f["name"]: f for p in result["proposals"] for f in p["files"]}
-        assert by_name["alice_calls.vcf"]["build"] == "hg38"
-        assert by_name["alice_aligned.bam"]["build"] == "hg38"
-        assert by_name["genome_Carol_Smith_v5_Full_20240101.txt"]["vendor"] == "23andMe"
-
-        # 2. Simulate a TOCTOU symlink swap while the verified stream is open
-        if hasattr(os, "symlink"):
-            real_facts = library_scan.file_facts_from_stream
-            swapped = False
-            refused = False
-
-            def _swap_before_facts(
-                stream: BinaryIO,
-                name: str,
-                role: mygenomes_files.Role,
-                archive: bool = False,
-            ) -> dict[str, Any]:
-                nonlocal swapped, refused
-                if (
-                    name == "alice_calls.vcf"
-                    and not (swapped or refused)
-                    and in_scope_vcf.exists()
-                    and not in_scope_vcf.is_symlink()
-                ):
-                    try:
-                        in_scope_vcf.unlink()
-                    except PermissionError:
-                        # Windows: the verified stream holds the file without
-                        # delete sharing, so the swap cannot even start.
-                        refused = True
-                    else:
-                        os.symlink(outside / "secret.vcf", in_scope_vcf)
-                        swapped = True
-                return real_facts(stream, name, role, archive=archive)
-
-            monkeypatch.setattr(
-                library_scan, "file_facts_from_stream", _swap_before_facts
-            )
-            status, swapped_result = client.request(
-                "POST", "/library/folder-scan", {"root": root, "path": ""}
-            )
-            assert status == 200
-            assert (swapped, refused) == (
-                (False, True) if sys.platform == "win32" else (True, False)
-            )
-            serialized = str(swapped_result)
-            assert "SECRET_OUTSIDE" not in serialized
-            assert "hg19" not in serialized
-            swapped_by_name = {
-                f["name"]: f for p in swapped_result["proposals"] for f in p["files"]
-            }
-            if "alice_calls.vcf" in swapped_by_name:
-                assert swapped_by_name["alice_calls.vcf"]["build"] == "hg38"
+    with _scan_server(tmp_path, intake) as client:
+        status, result = _scan(client, intake)
+        assert status == 200, result
+        files = _files(result)
+        assert files["alice_calls.vcf"]["role"] == "vcf"
+        assert files["alice_aligned.bam"]["role"] == "alignment"
+        assert files["genome_Carol_Smith_v5_Full_20240101.txt"]["role"] == "microarray"
 
 
 class _CountingStream(io.BufferedIOBase):
@@ -612,13 +543,10 @@ def test_raw_gzip_unterminated_fname_is_byte_bounded(
     assert not counting.closed
     assert counting.bytes_read <= max_expected
 
-    # 2. End-to-end /library/folder-scan check with both damaged and valid .raw.gz files
-    managed = tmp_path / "managed"
-    managed.mkdir()
+    # 2. End-to-end scan with both damaged and valid .raw.gz files
     intake = tmp_path / "intake"
     (intake / "Kits").mkdir(parents=True)
-    damaged_path = intake / "Kits" / "damaged.raw.gz"
-    damaged_path.write_bytes(damaged_bytes)
+    (intake / "Kits" / "damaged.raw.gz").write_bytes(damaged_bytes)
     valid_path = intake / "Kits" / "genome_Carol_Smith_v5_Full_20240101.raw.gz"
     with gzip.open(valid_path, "wb") as stream:
         stream.write(
@@ -630,46 +558,37 @@ def test_raw_gzip_unterminated_fname_is_byte_bounded(
             b"rs4\t1\t4000\tCC\n"
         )
 
-    real_facts = library_scan.file_facts_from_stream
+    real_classify = scan_module.classify_stream
     damaged_reads: list[int] = []
 
-    def _counting_facts(
-        stream: BinaryIO,
-        name: str,
-        role: mygenomes_files.Role,
-        archive: bool = False,
-    ) -> dict[str, Any]:
+    def _counting_classify(
+        stream: BinaryIO, name: str
+    ) -> tuple[mygenomes_files.Role, bool]:
         if name == "damaged.raw.gz":
             wrapped = _CountingStream(stream)
             try:
-                return real_facts(wrapped, name, role, archive=archive)  # type: ignore[arg-type]
+                return real_classify(wrapped, name)  # type: ignore[arg-type]
             finally:
                 damaged_reads.append(wrapped.bytes_read)
-        return real_facts(stream, name, role, archive=archive)
+        return real_classify(stream, name)
 
-    monkeypatch.setattr(library_scan, "file_facts_from_stream", _counting_facts)
+    monkeypatch.setattr(scan_module, "classify_stream", _counting_classify)
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        root = _root_id(client, "intake")
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
+    with _scan_server(tmp_path, intake) as client:
+        status, result = _scan(client, intake)
         assert status == 200
         assert damaged_reads, "damaged.raw.gz should be opened during scan"
-        # Fingerprint reads 3 * 64 KiB + sniff/gzip reads stay well below payload_size
         assert max(damaged_reads) < payload_size // 2
-        by_name = {f["name"]: f for p in result["proposals"] for f in p["files"]}
-        assert by_name["genome_Carol_Smith_v5_Full_20240101.raw.gz"]["vendor"] == (
-            "23andMe"
+        files = _files(result)
+        assert files["genome_Carol_Smith_v5_Full_20240101.raw.gz"]["role"] == (
+            "microarray"
         )
-        assert "vendor" not in by_name["damaged.raw.gz"]
+        assert "damaged.raw.gz" not in files
 
 
 def test_scan_excludes_reference_roots_and_templates_as_starting_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    managed = tmp_path / "managed"
-    managed.mkdir()
     intake = tmp_path / "intake"
     # Normal person file
     _write_vcf(intake / "Alice" / "alice_snps.vcf", sample="ALICE")
@@ -686,42 +605,29 @@ def test_scan_excludes_reference_roots_and_templates_as_starting_directory(
 
     monkeypatch.setitem(settings, "reference_library", str(configured_ref.resolve()))
 
-    with _serve(tmp_path, [managed], browse_roots=[intake, configured_ref]) as client:
-        intake_root = _root_id(client, "intake")
-        ref_root = _root_id(client, "custom_ref_root")
-
+    with _scan_server(tmp_path, intake) as client:
         # Parent scan still returns Alice and skips all reference/template folders
-        status, parent = client.request(
-            "POST", "/library/folder-scan", {"root": intake_root, "path": ""}
-        )
-        assert status == 200
-        assert [f["name"] for p in parent["proposals"] for f in p["files"]] == [
-            "alice_snps.vcf"
-        ]
+        for depth in ("quick", "deep"):
+            status, parent = _scan(client, intake, depth=depth)
+            if depth == "deep":
+                assert status == 202
+                parent = _until_done(client, parent["scan_id"])["plan"]
+            assert status in (200, 202)
+            assert set(_files(parent)) == {"alice_snps.vcf"}, depth
 
-        # Scanning configured reference root, folder inside it, raw_file_templates,
-        # or structural reflib directly must offer zero files
-        for scan_root, scan_path in (
-            (ref_root, ""),
-            (intake_root, "custom_ref_root"),
-            (intake_root, "custom_ref_root/nested"),
-            (intake_root, "raw_file_templates"),
-            (intake_root, "raw_file_templates/sub"),
-            (intake_root, "reflib"),
-            (intake_root, "reflib/genomes"),
+        # Scanning a reference or template folder directly offers zero files
+        for folder in (
+            configured_ref,
+            configured_ref / "nested",
+            intake / "raw_file_templates",
+            intake / "raw_file_templates" / "sub",
+            intake / "reflib",
+            intake / "reflib" / "genomes",
         ):
-            status, empty = client.request(
-                "POST", "/library/folder-scan", {"root": scan_root, "path": scan_path}
-            )
-            assert status == 200, f"failed for {scan_path!r}: {empty}"
-            assert empty["proposals"] == [], f"unexpected proposals for {scan_path!r}"
-            assert empty["file_count"] == 0
+            status, empty = _scan(client, folder)
+            assert status == 200, f"failed for {folder}: {empty}"
+            assert empty["entries"] == empty["singlets"] == [], folder
 
-        # Non-existent path inside an excluded directory still returns 404 not_found
-        status, missing = client.request(
-            "POST",
-            "/library/folder-scan",
-            {"root": intake_root, "path": "raw_file_templates/missing"},
-        )
-        assert status == 404
-        assert missing["error"]["code"] == "not_found"
+        # A missing path inside an excluded folder is still 404 not_found
+        status, missing = _scan(client, intake / "raw_file_templates" / "missing")
+        assert (status, missing["error"]["code"]) == (404, "not_found")

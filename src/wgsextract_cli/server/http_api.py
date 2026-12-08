@@ -48,6 +48,7 @@ from .library_http import (
     library_paths,
 )
 from .library_photo import require_photo_upload_headers, upload_person_photo
+from .library_scan_jobs import DeepScanSlot
 from .library_suggest_http import ComparisonSlot
 from .listener import (
     advertised_listener_url,
@@ -103,6 +104,7 @@ class Server(LimitedHTTPServer):
         self.comparison_slot = (
             comparison_slot if comparison_slot is not None else ComparisonSlot()
         )
+        self.deep_scans = DeepScanSlot()
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
@@ -150,6 +152,7 @@ class Server(LimitedHTTPServer):
             if self._cache_janitor is not None:
                 self._cache_janitor.close()
             self.comparison_slot.close()
+            self.deep_scans.close()
             self.library_registry.close()
         finally:
             super().server_close()

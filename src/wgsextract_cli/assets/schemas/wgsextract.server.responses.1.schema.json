@@ -1563,87 +1563,6 @@
       ],
       "additionalProperties": false
     },
-    "LibraryFolderScanRequest": {
-      "type": "object",
-      "properties": {
-        "root": {
-          "type": "string",
-          "minLength": 1
-        },
-        "path": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "root",
-        "path"
-      ],
-      "additionalProperties": false
-    },
-    "LibraryFolderScanFile": {
-      "type": "object",
-      "properties": {
-        "root": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "BAM",
-            "CRAM",
-            "VCF",
-            "gVCF",
-            "FASTQ",
-            "RAW",
-            "unknown"
-          ]
-        },
-        "size_bytes": {
-          "type": "integer"
-        },
-        "in_library": {
-          "type": "boolean"
-        },
-        "file_version": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "online_only": {
-          "type": "boolean"
-        },
-        "build": {
-          "type": "string"
-        },
-        "vendor": {
-          "type": "string"
-        },
-        "origin": {
-          "enum": [
-            "lab",
-            "generated"
-          ]
-        },
-        "unlisted": {
-          "type": "boolean"
-        },
-        "existing_person_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "root",
-        "path",
-        "name",
-        "kind",
-        "size_bytes",
-        "in_library"
-      ]
-    },
     "LibraryOriginUpdate": {
       "type": "object",
       "properties": {
@@ -1720,6 +1639,12 @@
             "top-lab-subfolders-generated",
             "mixed"
           ]
+        },
+        "depth": {
+          "enum": [
+            "quick",
+            "deep"
+          ]
         }
       },
       "required": [
@@ -1752,6 +1677,9 @@
           "type": "string"
         },
         "include": {
+          "type": "boolean"
+        },
+        "online_only": {
           "type": "boolean"
         }
       },
@@ -1820,6 +1748,25 @@
         "files"
       ]
     },
+    "LibraryScanLimited": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "enum": [
+            "depth",
+            "entries",
+            "files"
+          ]
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reason",
+        "limit"
+      ]
+    },
     "LibraryScanResult": {
       "type": "object",
       "properties": {
@@ -1847,6 +1794,12 @@
             "mixed"
           ]
         },
+        "depth": {
+          "enum": [
+            "quick",
+            "deep"
+          ]
+        },
         "entries": {
           "type": "array",
           "items": {
@@ -1858,6 +1811,9 @@
           "items": {
             "$ref": "#/$defs/LibraryScanProposal"
           }
+        },
+        "limited": {
+          "$ref": "#/$defs/LibraryScanLimited"
         }
       },
       "required": [
@@ -1865,8 +1821,59 @@
         "scanned",
         "layout",
         "origin_mode",
+        "depth",
         "entries",
         "singlets"
+      ]
+    },
+    "LibraryScanProgress": {
+      "type": "object",
+      "properties": {
+        "folders": {
+          "type": "integer"
+        },
+        "entries": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "folders",
+        "entries",
+        "files"
+      ]
+    },
+    "LibraryDeepScan": {
+      "type": "object",
+      "properties": {
+        "scan_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "cancelled",
+            "failed"
+          ]
+        },
+        "progress": {
+          "$ref": "#/$defs/LibraryScanProgress"
+        },
+        "plan": {
+          "$ref": "#/$defs/LibraryScanResult"
+        },
+        "error": {
+          "$ref": "#/$defs/ErrorDetail"
+        }
+      },
+      "required": [
+        "scan_id",
+        "state",
+        "progress"
       ]
     },
     "LibraryImportItem": {
@@ -1930,85 +1937,6 @@
       "required": [
         "version",
         "imported"
-      ]
-    },
-    "LibraryFolderScanProposal": {
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "genome",
-            "microarray"
-          ]
-        },
-        "name": {
-          "type": "string"
-        },
-        "folder": {
-          "type": "string"
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryFolderScanFile"
-          }
-        },
-        "sample_id": {
-          "type": "string"
-        },
-        "existing_person_id": {
-          "type": "string"
-        },
-        "other_names": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "key",
-        "kind",
-        "name",
-        "folder",
-        "files"
-      ]
-    },
-    "LibraryFolderScanResult": {
-      "type": "object",
-      "properties": {
-        "root": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "folder_name": {
-          "type": "string"
-        },
-        "proposals": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryFolderScanProposal"
-          }
-        },
-        "file_count": {
-          "type": "integer"
-        },
-        "truncated": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "root",
-        "path",
-        "folder_name",
-        "proposals",
-        "file_count",
-        "truncated"
       ]
     },
     "Index": {

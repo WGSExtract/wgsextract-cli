@@ -136,6 +136,14 @@ def _show_singlets(params: MyGenomesShowParams) -> None:
         human_output(f"  {row['tester']}: {row['path']}")
 
 
+def _report_limited(plan: dict[str, Any]) -> None:
+    if limited := plan.get("limited"):
+        human_output(
+            f"Stopped at the {limited['reason']} limit ({limited['limit']:,}); "
+            "scan the folders below it separately to find the rest."
+        )
+
+
 def run_scan(params: MyGenomesScanParams) -> None:
     missing = [str(p) for p in params.paths if not p.exists()]
     if missing:
@@ -148,6 +156,7 @@ def run_scan(params: MyGenomesScanParams) -> None:
         origin_mode=params.origin_mode,  # type: ignore[arg-type]
     )
     current_result().set_details(plan)
+    _report_limited(plan)
     human_output(
         f"{len(plan['entries'])} entries and {len(plan['singlets'])} Microarray "
         "Singlets proposed (nothing added yet):"
@@ -232,6 +241,7 @@ def run_add(params: MyGenomesAddParams) -> None:
         proposals = [p for p in proposals if p["include"]]
     if params.name and len(proposals) == 1:
         proposals[0]["name"] = params.name
+    _report_limited(plan)
     _report_changes(apply_plan(plan, params.library))
 
 

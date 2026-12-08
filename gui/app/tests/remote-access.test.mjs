@@ -1935,6 +1935,8 @@ test("#2269: remote session gets 403 on all Library cluster mutating/local route
         ["POST", "/v1/library/files/origin", { version, file_ids: [fileHex], origin: "generated" }, {}],
         // Folder scan, registration, and suggestions
         ["POST", "/v1/library/scan", { root: "root", path: "family" }, {}],
+        ["GET", `/v1/library/scan/${"d".repeat(32)}`, undefined, {}],
+        ["DELETE", `/v1/library/scan/${"d".repeat(32)}`, undefined, {}],
         ["POST", "/v1/library/register", { files: [] }, {}],
         ["POST", "/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }, {}],
         ["DELETE", "/v1/library/suggest?id=example", undefined, {}],
