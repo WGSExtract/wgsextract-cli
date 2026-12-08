@@ -227,13 +227,17 @@ STRUCTURAL_TEST_INPUTS = {
 }
 
 
+def target_exists(target: str, repository: Path) -> bool:
+    return (repository / target.split("::", 1)[0]).is_file()
+
+
 def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set[str]:
     """Find source guards for the bounded merge-group smoke suite."""
     return {
         test
         for pattern, tests in STRUCTURAL_TEST_INPUTS.items()
         for test in tests
-        if (repository / test).is_file()
+        if target_exists(test, repository)
         and (test in paths or any(fnmatch.fnmatchcase(path, pattern) for path in paths))
     }
 
@@ -258,6 +262,11 @@ def docs_test_targets(
     """Select light checks; a full CLI lane already collects all these tests."""
     if cli:
         return []
+    present = [
+        target for target in DOCS_TEST_TARGETS if target_exists(target, repository)
+    ]
+    if not present:
+        return []
     selected = set()
     inputs = test_inputs(repository)
     for path in paths:
@@ -267,7 +276,7 @@ def docs_test_targets(
         # Literal reads complement the declared transitive inputs. Inferred
         # fixture globs (e.g. f"scripts/{generator}") are too broad for this lane.
         readers = inputs.get(path, frozenset())
-        for target in DOCS_TEST_TARGETS:
+        for target in present:
             module = target.split("::")[0]
             # Routing/policy fixtures mention arbitrary paths rather than reading them.
             discovered = (
@@ -294,7 +303,7 @@ def docs_test_targets(
                 )
             ):
                 selected.add(target)
-    return [target for target in DOCS_TEST_TARGETS if target in selected]
+    return [target for target in present if target in selected]
 
 
 class TestInputs:
