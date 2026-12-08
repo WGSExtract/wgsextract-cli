@@ -3,8 +3,12 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { catalog } from "../src/tools/catalog.ts";
 import { aadrSampleIdError, microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
+import { hasOperationLabel, jobTitle } from "../src/jobs/details.ts";
+import { choiceLabel, hasChoiceLabel } from "../src/tools/choice-labels.ts";
+import { recipeCompatibility } from "../src/tools/compatibility.ts";
+import { hasFieldLabel } from "../src/tools/recipe-copy.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
-import { fieldType } from "../src/tools/schema.ts";
+import { fieldType, groupedFields } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
 import { recipeMode } from "../src/tools/recipe-modes.ts";
 
@@ -310,4 +314,37 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     }
   }
   assert.deepEqual([...expectedCopy], [], "Copy contracts must refer to existing recipe fields");
+
+  // #2282: every live API op, schema field and enum value has a humanised label.
+  const lowercaseId = /^[a-z][a-z0-9-]*$/;
+  const allowedSlash = /\b(?:A\/T|C\/G)\b/g;
+  const checkLabel = (label, context, allowSlash = false) => {
+    assert.ok(label.trim(), `${context}: empty label`);
+    assert.ok(!label.includes("_"), `${context}: label contains '_': ${JSON.stringify(label)}`);
+    assert.ok(
+      !(allowSlash ? label.replace(allowedSlash, "") : label).includes("/"),
+      `${context}: label contains '/': ${JSON.stringify(label)}`
+    );
+    if (label !== "vep-rs") {
+      assert.ok(!lowercaseId.test(label), `${context}: all-lowercase identifier label: ${JSON.stringify(label)}`);
+    }
+  };
+  for (const [op, description] of Object.entries(operations)) {
+    assert.ok(hasOperationLabel(op), `Live API op ${op} is missing a humanised label`);
+    checkLabel(jobTitle({ op }), `op ${op}`);
+    for (const field of groupedFields(description.params, op).flatMap(({ fields }) => fields)) {
+      assert.ok(hasFieldLabel(field.name, op), `Live API field ${op}.${field.name} is missing a humanised label`);
+      checkLabel(field.label, `field ${op}.${field.name}`, true);
+      for (const value of [...(field.schema.enum ?? []), ...(field.schema.items?.enum ?? [])]) {
+        if (typeof value !== "string") continue;
+        assert.ok(hasChoiceLabel(value), `Live API enum ${op}.${field.name}=${value} is missing a humanised label`);
+        checkLabel(choiceLabel(value), `enum ${op}.${field.name}=${value}`);
+      }
+    }
+    const compat = recipeCompatibility(op, description.params);
+    if (compat) {
+      for (const build of compat.builds) checkLabel(build, `compat build ${op}`);
+      for (const platform of compat.platforms) checkLabel(platform, `compat platform ${op}`);
+    }
+  }
 });

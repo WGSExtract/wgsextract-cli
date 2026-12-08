@@ -6,6 +6,7 @@
   import OrderValues from "./OrderValues.svelte";
   import type { RecipeField } from "./recipe-types.ts";
   import { listValue, offeredChoices } from "./recipes.ts";
+  import { choiceLabel } from "./recipe-copy.ts";
   import type { Draft, Field } from "./schema.ts";
 
   let {
@@ -31,7 +32,9 @@
   const defaultValue = $derived(typeof field.schema.default === "string" ? field.schema.default : "");
   const selected = $derived(typeof value === "string" ? value || defaultValue : defaultValue);
   const segments = $derived(
-    !field.required && !defaultValue ? [{ value: "", label: "Automatic" }, ...choices] : choices
+    !field.required && !defaultValue
+      ? [{ value: "", label: message("next.data.recipe.automatic") }, ...choices]
+      : choices
   );
   const list = $derived(listValue(field, value));
   const steps = $derived(list.values.filter((value) => value !== presentation.finalExport?.value));
@@ -162,7 +165,7 @@
   {#if presentation.reorder}
     <OrderValues
       values={list.values}
-      label={(value: string) => choices.find((choice) => choice.value === value)?.label ?? value}
+      label={(value: string) => choices.find((choice) => choice.value === value)?.label ?? choiceLabel(value)}
       {disabled}
       change={setList}
     />
@@ -172,10 +175,11 @@
     <ol>
       {#each steps as step, index (step)}
         {@const display = choices.find(({ value }) => value === step)}
+        {@const stepLabel = display?.label ?? choiceLabel(step)}
         <li>
           <div class="step">
             <div class="step-copy">
-              <strong>{display?.label ?? step}</strong>{#if display?.help}<small>{display.help}</small>{/if}
+              <strong>{stepLabel}</strong>{#if display?.help}<small>{display.help}</small>{/if}
             </div>
             <div class="step-actions">
               <button
@@ -184,7 +188,7 @@
                 data-size="small"
                 disabled={disabled || index === 0}
                 aria-label={message("next.ui.tools.recipeChoice.move-value1-earlier", {
-                  value1: display?.label ?? step,
+                  value1: stepLabel,
                 })}
                 onclick={() => move(index, -1)}
               >
@@ -195,7 +199,7 @@
                 class="ui-button"
                 data-size="small"
                 disabled={disabled || index === steps.length - 1}
-                aria-label={message("next.ui.tools.recipeChoice.move-value1-later", { value1: display?.label ?? step })}
+                aria-label={message("next.ui.tools.recipeChoice.move-value1-later", { value1: stepLabel })}
                 onclick={() => move(index, 1)}
               >
                 <ArrowDown size={14} />
@@ -205,7 +209,7 @@
                 class="ui-button"
                 data-size="small"
                 {disabled}
-                aria-label={message("next.ui.tools.recipeChoice.remove-value1", { value1: display?.label ?? step })}
+                aria-label={message("next.ui.tools.recipeChoice.remove-value1", { value1: stepLabel })}
                 onclick={() => setSteps(steps.filter((value) => value !== step))}
               >
                 <X size={14} />

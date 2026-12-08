@@ -1187,3 +1187,54 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   assert.equal(submissions.length, 1);
   await assertMainFits(page);
 });
+
+test(
+  "#2282: compatibility strip and advanced options show humanised labels without raw identifiers",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    const operation = {
+      op: "reads/align",
+      kind: "job",
+      params: {
+        properties: {
+          r1: { type: "string", format: "path" },
+          platform: {
+            type: "string",
+            enum: ["illumina", "dnbseq", "ultima", "pacbio", "hifi", "clr", "ont", "nanopore"],
+            description: "Sequencing platform (default: illumina).",
+          },
+          future_flag: {
+            type: "boolean",
+            "x-ui-label": "Future flag",
+            "x-ui-help": "Raw CLI help with ``future_flag`` and None.",
+          },
+        },
+      },
+    };
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route("**/v1/ops/reads/align", (route) => route.fulfill({ json: operation }));
+    await page.goto(`${url}/next/tools/align`);
+
+    const compat = page.getByRole("region", { name: "Input compatibility" });
+    await compat
+      .getByText("Illumina, DNBSEQ, Ultima, PacBio HiFi, PacBio CLR, and Oxford Nanopore", { exact: true })
+      .waitFor();
+    assert.doesNotMatch(await compat.innerText(), /\b(?:illumina|dnbseq|ultima|pacbio|hifi|clr|ont|nanopore)\b/);
+
+    await page.getByText("Aligner and resources", { exact: true }).click();
+    const platformSelect = page.getByRole("combobox", { name: "Sequencing platform" });
+    await platformSelect.waitFor();
+    const optionLabels = await platformSelect.locator("option").allInnerTexts();
+    assert.ok(optionLabels.includes("Oxford Nanopore"));
+    assert.ok(optionLabels.includes("PacBio HiFi"));
+    assert.ok(optionLabels.includes("PacBio CLR"));
+    assert.ok(!optionLabels.includes("ont"));
+    assert.ok(!optionLabels.includes("nanopore"));
+    assert.equal(await page.getByText("Sequencing platform (default: illumina).").count(), 0);
+    assert.equal(await page.getByText(/Raw CLI help/).count(), 0);
+    await page.getByRole("combobox", { name: "Option", exact: true }).waitFor();
+    await assertMainFits(page);
+  }
+);

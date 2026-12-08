@@ -1646,7 +1646,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
 });
 
 test(
-  "#2089: choosing a coverage mode clears the other and limits schema help to More options",
+  "#2089/#2282: choosing a coverage mode clears the other and uses catalog help instead of raw schema descriptions",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -1680,7 +1680,8 @@ test(
     await page.getByText(/Choose the format of the depth bands or target table/).waitFor();
     assert.equal(await page.getByText("File format for saved coverage summaries.").count(), 0);
     await page.getByText("More options", { exact: true }).click();
-    await page.getByText("Report whether the existing coverage reports are current.").waitFor();
+    await page.getByText("Check whether saved depth-band reports are newer than the input.").waitFor();
+    assert.equal(await page.getByText("Report whether the existing coverage reports are current.").count(), 0);
     await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
     const bands = page.getByRole("checkbox", { name: "Depth bands" });
     const targets = page.getByRole("textbox", { name: "Target regions (BED)" });

@@ -1,5 +1,7 @@
 import type { RecipeField } from "./recipe-types.ts";
-import { localizedCopy } from "../locale.ts";
+import { localizedCopy, message } from "../locale.ts";
+import { extraFieldLabels } from "./field-labels.ts";
+export { choiceLabel, choiceLabels, hasChoiceLabel } from "./choice-labels.ts";
 
 type FieldCopy = readonly [label: string, help?: string];
 const copy: Readonly<Record<string, FieldCopy>> = {
@@ -183,8 +185,14 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   father_sample: ["next.data.recipe.father-s-vcf-sample"],
 };
 
-const lineageBuild: FieldCopy = ["Reference build override", "Leave blank to use the detected build."];
+const lineageBuild: FieldCopy = [
+  "next.data.recipe.reference-build-override",
+  "next.data.recipe.leave-blank-to-use-the-detected-build",
+];
 const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  "health/callability": {
+    ref: ["next.data.field.reference-library"],
+  },
   "reads/align": {
     r1: ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
   },
@@ -205,6 +213,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
     model: ["next.data.recipe.basecalling-model", "next.data.recipe.choose-a-dorado-model-or-local"],
   },
   "info/calculate-coverage": {
+    status: ["next.data.field.status", "next.data.field.status-help"],
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-of-the-depth"],
   },
   "info/coverage-sample": {
@@ -267,43 +276,38 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
   },
 };
 
-export function withRecipeCopy(row: RecipeField, op?: string): RecipeField {
-  const [label, help] = (op && byOperation[op]?.[row.name]) || copy[row.name] || [];
-  return { ...row, label: row.label ?? localizedCopy(label), help: row.help ?? localizedCopy(help) };
+export function hasFieldLabel(name: string, op?: string): boolean {
+  return Boolean(
+    (op && Object.hasOwn(byOperation, op) && Object.hasOwn(byOperation[op], name)) ||
+    Object.hasOwn(copy, name) ||
+    Object.hasOwn(extraFieldLabels, name)
+  );
 }
 
-const choiceLabels: Readonly<Record<string, string>> = {
-  auto: "next.data.recipe.automatic",
-  bam: "next.data.recipe.bam",
-  cram: "next.data.recipe.cram",
-  fasta: "next.data.recipe.fasta",
-  fastq: "next.data.recipe.fastq",
-  vcf: "next.data.recipe.vcf",
-  tsv: "next.data.recipe.tsv",
-  parquet: "next.data.recipe.parquet",
-  json: "next.data.recipe.json",
-  hg19: "next.data.recipe.grch37",
-  hg38: "next.data.recipe.grch38",
-  t2t: "next.data.recipe.t2t-chm13",
-  delly: "next.data.recipe.delly",
-  sniffles: "next.data.recipe.sniffles",
-  whatshap: "next.data.recipe.whatshap",
-  longphase: "next.data.recipe.longphase",
-  expansionhunter: "next.data.recipe.expansionhunter",
-  strkit: "next.data.recipe.strkit",
-  ont: "next.data.recipe.nanopore",
-  pacbio: "next.data.recipe.pacbio",
-  illumina: "next.data.recipe.illumina",
-  ultima: "next.data.recipe.ultima",
-  dnbseq: "next.data.recipe.dnbseq",
-  "no-call": "next.data.recipe.leave-blank",
-  "clinvar-plp": "next.data.recipe.clinvar-pathogenic-or-likely-pathogenic",
-  "acmg-plp": "next.data.recipe.acmg-pathogenic-or-likely-pathogenic",
-  "rare-damaging": "next.data.recipe.rare-predicted-damaging-variants",
-};
+export function fieldLabel(name: string, op?: string): string {
+  const key =
+    (op && Object.hasOwn(byOperation, op) && Object.hasOwn(byOperation[op], name)
+      ? byOperation[op][name][0]
+      : undefined) ??
+    (Object.hasOwn(copy, name) ? copy[name][0] : undefined) ??
+    (Object.hasOwn(extraFieldLabels, name) ? extraFieldLabels[name] : undefined);
+  return key ? localizedCopy(key) : message("next.tools.unknownField");
+}
 
-export function choiceLabel(value: string) {
-  if (Object.hasOwn(choiceLabels, value)) return localizedCopy(choiceLabels[value]);
-  if (/^[a-z][a-z]+$/.test(value)) return value[0].toUpperCase() + value.slice(1);
-  return value;
+export function fieldHelp(name: string, op?: string): string | undefined {
+  const key =
+    (op && Object.hasOwn(byOperation, op) && Object.hasOwn(byOperation[op], name)
+      ? byOperation[op][name][1]
+      : undefined) ?? (Object.hasOwn(copy, name) ? copy[name][1] : undefined);
+  return key ? localizedCopy(key) : undefined;
+}
+
+export function withRecipeCopy(row: RecipeField, op?: string): RecipeField {
+  const [label, help] =
+    (op && Object.hasOwn(byOperation, op) && Object.hasOwn(byOperation[op], row.name)
+      ? byOperation[op][row.name]
+      : undefined) ??
+    (Object.hasOwn(copy, row.name) ? copy[row.name] : undefined) ??
+    [];
+  return { ...row, label: row.label ?? localizedCopy(label), help: row.help ?? localizedCopy(help) };
 }

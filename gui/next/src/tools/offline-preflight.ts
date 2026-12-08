@@ -5,6 +5,7 @@ import { ApiError, type Diagnostic } from "./api.ts";
 import { sourcePath } from "./context.ts";
 import { formText } from "./form-text.ts";
 import type { PickedSource } from "./multi-sources.ts";
+import { fieldLabel } from "./recipe-copy.ts";
 import { fieldType, groupedFields, pathField, type Draft, type InputSchema, type Params } from "./schema.ts";
 
 export interface OnlineOnlyTarget {
@@ -64,8 +65,8 @@ export function onlineOnlyInputs(options: {
       const name = issue.path.split(/[/\\]/).at(-1) || issue.path;
       add(`path:${issue.path}`, name);
     } else {
-      const label = issue.field ?? issue.code;
-      add(`diag:${label}:${issue.message}`, label);
+      const label = issue.field ? fieldLabel(issue.field) : message("next.tools.unknownField");
+      add(`diag:${issue.field ?? issue.code}:${issue.message}`, label);
     }
   }
   return result;

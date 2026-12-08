@@ -82,7 +82,7 @@ export function trioErrors(drafts: Record<string, Draft>): Record<string, string
 }
 
 export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
-  const all = groupedFields(schema)
+  const all = groupedFields(schema, op)
     .flatMap(({ fields }) => fields)
     .filter(({ name }) => !offlineFields.has(name) && !fileRecipeHidden(op).includes(name));
   const rows = new Map(

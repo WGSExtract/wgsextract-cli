@@ -1605,6 +1605,8 @@ test(
     );
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByText("Call SNPs", { exact: true }).waitFor();
+    assert.equal(await card.getByText("vcf/snp", { exact: true }).count(), 0);
     assert.match(
       await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
       /op=reads%2Findex/

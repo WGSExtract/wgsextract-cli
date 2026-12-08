@@ -27,6 +27,7 @@
   import { libraryChoices, sourceFormats } from "./context.ts";
   import type { Library } from "../library.ts";
   import type { Job, JobsApi } from "../jobs/api.ts";
+  import { operationLabel } from "../jobs/details.ts";
   import { referenceText } from "../references/strings.ts";
   import type { BatchPlan } from "../batch/plan.ts";
   import type { createBatchRun } from "../batch/run.svelte.ts";
@@ -363,7 +364,7 @@
                 label:
                   tool?.slug === "scores" && op === scoresOp
                     ? message("next.recipe.combineScores")
-                    : (operationLabels[op] ?? recipeFor(op, tool?.slug ?? "")?.action ?? op),
+                    : (operationLabels[op] ?? recipeFor(op, tool?.slug ?? "")?.action ?? operationLabel(op)),
                 disabled: !available.has(op),
               }))}
               change={(op: string) => {

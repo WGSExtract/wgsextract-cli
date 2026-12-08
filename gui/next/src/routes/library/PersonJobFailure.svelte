@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { jobMayHaveStarted, JobRequestError, onlineOnlyName, type Job, type JobsApi } from "../../jobs/api.ts";
+  import { jobTitle } from "../../jobs/details.ts";
   import type { DownloadConsent as Consent } from "../../jobs/consent.ts";
   import DownloadConsent from "../../jobs/DownloadConsent.svelte";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
@@ -33,7 +34,7 @@
       if (error instanceof JobRequestError && error.consent) {
         consent = { details: error.consent, allowOnlineOnly };
       } else if (error instanceof JobRequestError && error.status === 409 && error.code === "file_online_only") {
-        onlineOnly = { approval, name: onlineOnlyName(error.message, job.op) };
+        onlineOnly = { approval, name: onlineOnlyName(error.message, jobTitle(job)) };
         await tick();
         onlineDialog?.showModal();
       } else {
