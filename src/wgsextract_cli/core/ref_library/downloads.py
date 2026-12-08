@@ -35,7 +35,11 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
-from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
+from wgsextract_cli.core.pinned_folder import (
+    StagedPathError,
+    open_staged,
+    require_unchanged,
+)
 from wgsextract_cli.core.utils import WGSExtractError
 
 from . import segmented
@@ -411,9 +415,11 @@ def _download_file(
         return True
 
     def commit(path: str, revision: segmented.Revision) -> bool:
-        # A linked partial is refused before it is hashed, repaired or published.
+        # A linked partial is refused before it is hashed, repaired or published,
+        # and one swapped in since is refused right before it is published.
         with open_staged(path, os.O_RDONLY, "rb", label=PARTIAL_LABEL) as staged:
-            if os.fstat(staged.fileno()).st_nlink != 1:
+            checked = os.fstat(staged.fileno())
+            if checked.st_nlink != 1:
                 raise StagedPathError(f"{PARTIAL_LABEL} ({path}) has another hard link")
         if expected_sha256 is not None and not verify_sha256(
             path,
@@ -429,6 +435,7 @@ def _download_file(
                 Path(path).unlink(missing_ok=True)
                 raise DownloadChecksumError(str(exc)) from exc
         elif expected_sha256 is None:
+            require_unchanged(path, checked, label=PARTIAL_LABEL)
             try:
                 publish_first_use(
                     manifest_for,
@@ -447,6 +454,7 @@ def _download_file(
                 )
                 return False
             return True
+        require_unchanged(path, checked, label=PARTIAL_LABEL)
         Path(path).replace(dest_path)
         return True
 

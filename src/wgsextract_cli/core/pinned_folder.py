@@ -12,27 +12,37 @@ of being followed. Files are opened relative to that folder descriptor with
 O_NOFOLLOW. Python has no binding for Linux ``openat2``, so Linux uses the same
 walk rather than RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS.
 
-Windows opens files by path here. A file that is a link or reparse point is
-refused before the open. After it, the opened file must still be the one at
-its path, compared by file ID, and the handle's final path must be the
-expected path or one :mod:`read_scope` allows. That is checked before any
-truncation or write. Known residual risk: an ancestor folder swapped for a
-junction or symbolic link after the scope check is followed by the open, and
-O_CREAT may create an empty file outside the allowed folders before the
-final-path check refuses it. Without that check, the swap would let a write
-truncate and overwrite a file outside them. A folder-relative walk with
-NtCreateFile and OBJ_DONT_REPARSE, like the read-only one in
-``server/_viewer_windows.py``, would close it. It needs a concurrent local
-writer in the library or the app's state folder.
+On a local Windows drive, :mod:`windows_no_reparse` walks the folder from the
+volume, each component opened relative to the one above it without following
+a reparse point, and opens files relative to the last folder the same way. A
+folder swapped for a junction or symbolic link after the scope check fails the
+walk. The walked folders are held without delete sharing, so while a
+:class:`PinnedFolder` is open its path names the same folders and its by-path
+listing, ``lstat``, unlinks and renames can't pass through a swapped folder.
+
+Elsewhere on Windows (network drives), files are opened by path. A file that
+is a link or reparse point is refused before the open. After it, the opened
+file must still be the one at its path, compared by file ID, and the handle's
+final path must be the expected path. That is checked before any truncation
+or write. Known residual risk there: an ancestor folder swapped for a junction
+after the scope check is followed by the open, and O_CREAT may create an
+empty file outside the allowed folders before the final-path check refuses it.
 
 On every platform a staged file opened for writing must have no other hard
 link. Staged files are opened non-blocking, so a FIFO at a staged name is
 refused instead of waiting for a reader.
+
+Known residual risk: download and mirror code still removes and renames its
+sidecars (``.source``, ``.segments``, mirror parts) by path, outside a
+:class:`PinnedFolder`. Unlink and rename don't follow a link at the final name,
+but a parent folder swapped for a link would make them remove or rename a file
+with the same fixed name in another folder.
 """
 
 from __future__ import annotations
 
 import errno
+import ntpath
 import os
 import stat
 import sys
@@ -46,6 +56,8 @@ if sys.platform == "win32":
     import ctypes
     import msvcrt
     from ctypes import wintypes
+
+    from wgsextract_cli.core import windows_no_reparse
 else:
     import fcntl
 
@@ -63,14 +75,20 @@ class StagedPathError(OSError):
 
 
 class PinnedFolder:
-    """A folder held open by descriptor (POSIX) or named by path (Windows).
+    """A folder held open against link swaps.
 
-    Names given to its methods are single path components inside it.
+    POSIX holds a descriptor for it (``fd``). A local Windows drive holds
+    handles for it and every folder above it (``handles``, innermost last).
+    Otherwise it is named by path. Names given to its methods are single path
+    components inside it.
     """
 
-    def __init__(self, path: Path, fd: int | None) -> None:
+    def __init__(
+        self, path: Path, fd: int | None, handles: list[int] | None = None
+    ) -> None:
         self.path = path
         self.fd = fd
+        self.handles = handles or []
 
     def __enter__(self) -> PinnedFolder:
         return self
@@ -82,10 +100,14 @@ class PinnedFolder:
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+        if sys.platform == "win32":
+            windows_no_reparse.close_handles(self.handles)
 
     def child(self, name: str, *, create: bool = False) -> PinnedFolder:
         """The folder ``name`` inside this one, refused if it is a link."""
         path = self.path / name
+        if sys.platform == "win32" and self.handles:
+            return _walk_windows(path, create=create)
         if create:
             try:
                 if self.fd is None:
@@ -109,12 +131,14 @@ class PinnedFolder:
     def open(self, name: str, flags: int, mode: int = 0o666) -> int:
         """Open ``name`` without following a link at it; returns the descriptor.
 
-        On Windows the opened file must still be the unlinked file at its path,
-        and its final path must be that path or one :mod:`read_scope` allows.
+        Opened by path on Windows, the file must still be the unlinked file at
+        its path, and its final path must be that path.
         """
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         path = self.path / name
         try:
+            if sys.platform == "win32" and self.handles:
+                return windows_no_reparse.open_file(self.handles[-1], name, flags, mode)
             if self.fd is not None:
                 return os.open(name, flags, mode, dir_fd=self.fd)
             _refuse_link(path)
@@ -181,6 +205,21 @@ def _refuse_link(path: Path) -> None:
         raise StagedPathError(f"{path} must not be a symbolic link")
 
 
+def _dos_path(path: str) -> str:
+    """A Windows path without its ``\\\\?\\`` or ``\\\\?\\UNC\\`` prefix."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[len("\\\\?\\UNC\\") :]
+    return path.removeprefix("\\\\?\\")
+
+
+def _same_windows_path(final: str, expected: str) -> bool:
+    """Whether an opened file's final path is ``expected``, ignoring case and
+    a long-path prefix on either side."""
+    return ntpath.normcase(ntpath.normpath(_dos_path(final))) == ntpath.normcase(
+        ntpath.normpath(_dos_path(expected))
+    )
+
+
 if sys.platform == "win32":
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _final_path_of = _kernel32.GetFinalPathNameByHandleW
@@ -202,21 +241,23 @@ if sys.platform == "win32":
             if length == 0:
                 raise ctypes.WinError(ctypes.get_last_error())
             if length < size:
-                break
+                return buffer.value
             size = length
-        final = buffer.value
-        if final.startswith("\\\\?\\UNC\\"):
-            return "\\\\" + final[len("\\\\?\\UNC\\") :]
-        return final.removeprefix("\\\\?\\")
 
     def _require_final_path(fd: int, path: Path) -> None:
         """Refuse a file opened through a folder swapped after the scope check."""
-        final = _final_path(fd)
-        expected = os.path.normcase(os.path.normpath(path))
-        if os.path.normcase(os.path.normpath(final)) != expected and not (
-            read_scope.may_follow(final)
-        ):
+        if not _same_windows_path(_final_path(fd), str(path)):
             raise StagedPathError(f"{path} changed when opened")
+
+    def _walk_windows(path: Path, *, create: bool = False) -> PinnedFolder:
+        """Hold ``path`` and its folders, opened without following reparse points."""
+        try:
+            handles = windows_no_reparse.open_folders(path, create_last=create)
+        except OSError as exc:
+            if exc.errno in _LINKED:
+                raise StagedPathError(f"{path} is not a folder or is a link") from exc
+            raise
+        return PinnedFolder(path, None, handles)
 
 
 def _by_descriptor() -> bool:
@@ -231,6 +272,8 @@ def _walk(real: str, *, readable: bool) -> PinnedFolder:
     only search permission.
     """
     path = Path(real)
+    if sys.platform == "win32" and windows_no_reparse.on_local_drive(path):
+        return _walk_windows(path)
     if not _by_descriptor():
         if not stat.S_ISDIR(os.stat(path).st_mode):
             raise NotADirectoryError(errno.ENOTDIR, "Not a folder", str(path))
@@ -309,3 +352,17 @@ def open_staged(
     except BaseException:
         os.close(fd)
         raise
+
+
+def require_unchanged(
+    path: str | os.PathLike[str], checked: os.stat_result, *, label: str
+) -> None:
+    """Refuse to publish a staged file swapped since it was opened and checked.
+
+    ``checked`` is the opened file's ``fstat``. Run right before a rename by
+    name, so a link or another file left at the name isn't published. A swap
+    in the moment between this check and the rename isn't caught.
+    """
+    named = os.lstat(path)
+    if is_reparse_link(named) or not os.path.samestat(named, checked):
+        raise StagedPathError(f"{label} ({path}) changed after it was checked")
