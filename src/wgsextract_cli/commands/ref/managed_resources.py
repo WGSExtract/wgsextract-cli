@@ -454,7 +454,11 @@ def verify_resource(
                     "The regional ancestry reference is outside the library's "
                     "allowed folders."
                 )
-            ancestry_reference.load_regions(library)
+            if ancestry_reference.load_regions(library) is None:
+                raise WGSExtractError(
+                    "The regional ancestry reference was built for another "
+                    f"version of {ancestry_reference.NAME}."
+                )
     elif kind == "bootstrap":
         _verify_bootstrap(library)
     elif kind == "ybrowse":

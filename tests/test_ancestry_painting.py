@@ -161,17 +161,23 @@ def regions(sample, monkeypatch):
     dest.unlink(missing_ok=True)
 
 
-def dfasta(sample: dict, path: Path, *, unread: frozenset[int] = frozenset()) -> Path:
+def dfasta(
+    sample: dict,
+    path: Path,
+    *,
+    unread: frozenset[int] = frozenset(),
+    codes: dict[int, str] | None = None,
+) -> Path:
     """A bgzipped, indexed .dfna of the person: the reference sequence with
-    each site's genotype as its diploid code, ``N`` at site indexes ``unread``."""
+    each site's genotype as its diploid code, ``N`` at site indexes ``unread``
+    and the given ``codes`` at others."""
     seqs = {c: list(s) for c, s in sample["seqs"].items()}
     for i, ((c, pos, ref, alt), g) in enumerate(
         zip(sample["sites"], sample["genotypes"], strict=True)
     ):
         alleles = (ref + ref, ref + alt, alt + alt)[g]
-        seqs[sample["contigs"][c - 1]][pos - 1] = (
-            "N" if i in unread else encode_diploid_pair(alleles[0], alleles[1])
-        )
+        code = "N" if i in unread else encode_diploid_pair(alleles[0], alleles[1])
+        seqs[sample["contigs"][c - 1]][pos - 1] = (codes or {}).get(i, code)
     plain = path.with_suffix("")
     with plain.open("w", encoding="utf-8", newline="\n") as f:
         for contig, seq in seqs.items():
@@ -212,6 +218,35 @@ def test_dfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
     assert genotypes.rows.tolist() == sites.index[expected].tolist()
     assert genotypes.likelihoods.argmax(axis=1).tolist() == [
         int(sample["genotypes"][i]) for i in expected
+    ]
+
+
+@needs_htslib
+def test_dfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, sample):
+    """A deletion (``-``) or het deletion (B, D, H, V) is no call; a lowercase
+    base only flags an insertion after the site, whose own call stands."""
+    reference = ancestry_reference.load(str(sample["reflib"]))
+    sites = reference.sites("hg38")
+    deleted = {0: "-", 1: "B", 2: "D", 3: "H", 4: "V"}
+    flagged = {}
+    for i in range(5, 9):
+        ref, alt = sample["sites"][i][2:]
+        alleles = (ref + ref, ref + alt, alt + alt)[int(sample["genotypes"][i])]
+        flagged[i] = encode_diploid_pair(alleles[0], alleles[1]).lower()
+    path = dfasta(sample, tmp_path / "person.dfna.gz", codes={**deleted, **flagged})
+    genotypes = _dfasta.dfasta_genotypes(str(path), reference, tmp_path, build="hg38")
+    read = set(genotypes.rows.tolist())
+    assert not read & set(sites.index[list(deleted)].tolist())
+    assert set(sites.index[list(flagged)].tolist()) <= read
+    calls = dict(
+        zip(
+            genotypes.rows.tolist(),
+            genotypes.likelihoods.argmax(axis=1).tolist(),
+            strict=True,
+        )
+    )
+    assert [calls[int(sites.index[i])] for i in flagged] == [
+        int(sample["genotypes"][i]) for i in flagged
     ]
 
 
@@ -311,6 +346,9 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(tmp_path, sample):
     made = out / "person.dfna.gz"
     assert made.is_file() and Path(f"{made}.fai").is_file()
     assert any(o.role == _dfasta.ROLE for o in first.outputs)
+    # Making the dFASTA doesn't add raw to-fasta's metrics to the run's.
+    assert "sample" not in first.metrics
+    assert all(not k.startswith(("called_", "total_")) for k in first.metrics)
     assert (out / "person.ancestry.painting.tsv").is_file()
     stamp = made.stat().st_mtime_ns
 
@@ -318,6 +356,7 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(tmp_path, sample):
     assert again.exit_code == 0, again.error
     assert made.stat().st_mtime_ns == stamp, "the existing dFASTA is reused"
     assert any(i.role == _dfasta.ROLE for i in again.inputs)
+    assert set(again.metrics) == set(first.metrics)
 
 
 @needs_htslib
