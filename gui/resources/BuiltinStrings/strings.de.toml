@@ -5094,6 +5094,7 @@
 "next.ui.guided.preflight.capacity" = "Datenträger: %{available} verfügbar · %{needed} benötigt"  # i18n-source-hash:a0aa6041
 "next.ui.guided.preflight.capacity-available" = "Datenträger: %{available} verfügbar"  # i18n-source-hash:8083949b
 "next.ui.guided.preflight.capacity-needed" = "Datenträger: %{needed} benötigt"  # i18n-source-hash:d255310e
+"next.ui.guided.preflight.check-again" = "Nochmals prüfen"  # i18n-source-hash:e185048c
 "next.ui.guided.preflight.checking-local-inputs-and-disk-space" = "Lokale Eingänge und Speicherplatz überprüfen..."  # i18n-source-hash:57444d45
 "next.ui.guided.preflight.offline-estimate-unavailable" = "Offline Schätzung nicht verfügbar."  # i18n-source-hash:ba60d4ca
 "next.ui.guided.recoveryReceipt.original-path" = "Ursprünglicher Weg"  # i18n-source-hash:188fcf92

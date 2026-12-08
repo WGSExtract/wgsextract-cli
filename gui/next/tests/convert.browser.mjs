@@ -675,3 +675,129 @@ test("a lost response to a guided move is reconciled, never submitted again", { 
   await flow.page.getByText(flow.recovery, { exact: true }).waitFor();
   assert.equal(flow.moveAttempts(), 1);
 });
+
+test(
+  "#2285: preflight recovers automatically after a transient 503 and shows Check again only on failure",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const page = await openPage(t);
+    let cramAttempts = 0;
+    let rejectBam = true;
+    await page.route(`${url}/v1/estimate`, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.op === "bam/to-cram") {
+        cramAttempts += 1;
+        if (cramAttempts === 1) {
+          return route.fulfill({ status: 503, json: { error: { message: "Temporary outage" } } });
+        }
+      }
+      if (body.op === "reads/sort" && rejectBam) {
+        return route.fulfill({ status: 403, json: { error: { message: "Output is outside allowed folders" } } });
+      }
+      await route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: [],
+          output_bytes: 3500,
+          temp_bytes: null,
+          wall_time_class: null,
+          disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/convert`);
+    await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+    const action = page.getByRole("region", { name: "Conversion action" });
+    const convert = page.getByRole("button", { name: "Convert", exact: true });
+    const checkAgain = action.getByRole("button", { name: "Check again", exact: true });
+
+    await action.getByText("Offline estimate unavailable.").waitFor();
+    await checkAgain.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+
+    // Without touching any inputs, automatic backoff retries and enables Run once 200 returns.
+    await convert.and(page.locator(":enabled")).waitFor();
+    assert.equal(cramAttempts, 2);
+    assert.equal(await checkAgain.count(), 0);
+    assert.equal(await action.getByText("Offline estimate unavailable.").count(), 0);
+
+    // On a 4xx rejection (no auto-retry), Check again stays available and recovers when clicked.
+    await page.getByRole("group", { name: "Convert to" }).getByRole("radio", { name: /^BAM/ }).check();
+    await action.getByText("Output is outside allowed folders").waitFor();
+    await checkAgain.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+    rejectBam = false;
+    await checkAgain.click();
+    await convert.and(page.locator(":enabled")).waitFor();
+    assert.equal(await checkAgain.count(), 0);
+  }
+);
+
+test(
+  "#2285: preflight refreshes on window focus and debounces visibilitychange + focus",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const page = await openPage(t);
+    let ready = false;
+    let cramCalls = 0;
+    await page.route(`${url}/v1/estimate`, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.op === "bam/to-cram") cramCalls += 1;
+      await route.fulfill({
+        json: {
+          ready,
+          diagnostics: ready
+            ? []
+            : [
+                {
+                  code: "index_missing",
+                  message: "No usable index.",
+                  repair_op: "reads/index",
+                  path: body.params.input,
+                },
+              ],
+          output_bytes: 3500,
+          temp_bytes: null,
+          wall_time_class: null,
+          disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/convert`);
+    await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+    const action = page.getByRole("region", { name: "Conversion action" });
+    const convert = page.getByRole("button", { name: "Convert", exact: true });
+
+    const repairLink = page
+      .getByRole("list", { name: "Check results" })
+      .getByRole("link", { name: "Open index repair" });
+    await repairLink.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+    assert.equal(await action.getByRole("button", { name: "Check again", exact: true }).count(), 0);
+
+    // Returning via window focus alone rechecks and enables Run without editing inputs.
+    const callsBeforeFocus = cramCalls;
+    ready = true;
+    await page.evaluate(() => {
+      globalThis.dispatchEvent(new globalThis.Event("focus"));
+    });
+    await convert.and(page.locator(":enabled")).waitFor();
+    assert.equal(cramCalls, callsBeforeFocus + 1);
+
+    // Back-to-back visibilitychange + focus coalesce into a single refresh.
+    const callsBeforeCoalesce = cramCalls;
+    ready = false;
+    await page.evaluate(() => {
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+      globalThis.dispatchEvent(new globalThis.Event("focus"));
+    });
+    await repairLink.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+    await page.waitForTimeout(500);
+    assert.equal(cramCalls, callsBeforeCoalesce + 1);
+  }
+);

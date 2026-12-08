@@ -5094,6 +5094,7 @@
 "next.ui.guided.preflight.capacity" = "Disk %{available} available · %{needed} needed"
 "next.ui.guided.preflight.capacity-available" = "Disk %{available} available"
 "next.ui.guided.preflight.capacity-needed" = "Disk %{needed} needed"
+"next.ui.guided.preflight.check-again" = "Check again"
 "next.ui.guided.preflight.checking-local-inputs-and-disk-space" = "Checking local inputs and disk space…"
 "next.ui.guided.preflight.offline-estimate-unavailable" = "Offline estimate unavailable."
 "next.ui.guided.recoveryReceipt.original-path" = "Original path"

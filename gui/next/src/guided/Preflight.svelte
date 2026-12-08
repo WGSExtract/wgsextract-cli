@@ -21,14 +21,22 @@
   );
 </script>
 
+{#snippet checkAgain()}
+  <button class="ui-button" data-size="small" type="button" onclick={() => check.recheck()}>
+    {message("next.ui.guided.preflight.check-again")}
+  </button>
+{/snippet}
+
 {#if part !== "notices" && hasSummary}
   <div class="preflight" class:compact>
     {#if outcome?.state === "checking"}
       <small role="status">{message("next.ui.guided.preflight.checking-local-inputs-and-disk-space")}</small>
     {:else if outcome?.state === "unavailable"}
       <small role="status">{message("next.ui.guided.preflight.offline-estimate-unavailable")}</small>
+      {@render checkAgain()}
     {:else if outcome?.state === "rejected"}
       <FailureNotice diagnostic={outcome.error} {op} announce="alert" inline />
+      {@render checkAgain()}
     {:else if checked}
       <EstimateSummary estimate={checked} />
     {/if}
