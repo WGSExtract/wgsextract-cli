@@ -15,12 +15,12 @@ only slots whose lock can be taken are restored from, so a deletion running
 in another server process never has its file put back.
 
 The quarantine folder and each slot must be owned by the current user and
-closed to other users: mode 0700 on POSIX, a protected owner-only DACL on
-Windows. POSIX folders are judged from their owner and mode bits alone, so
-an ACL entry a macOS folder inherits from its parent isn't checked. A
-folder that another user owns or can change is never used or restored
-from. Where no such folder can be made, as on a filesystem without
-permissions, the output is checked once more and deleted by name instead.
+closed to other users: mode 0700 on POSIX, with no extended ACL entries on
+macOS (#2374), and a protected owner-only DACL on Windows. A folder that
+another user owns or can change, by its mode or a macOS ACL entry, is never
+used or restored from. Where no such folder can be made, as on a filesystem
+without permissions, the output is checked once more and deleted by name
+instead.
 """
 
 from __future__ import annotations
@@ -50,6 +50,8 @@ if sys.platform == "win32":
         create_owner_only_folder,
         windows_folder_access,
     )
+if sys.platform == "darwin":
+    from ._private_folder_macos import macos_folder_acl
 
 QUARANTINE_FOLDER = ".wgse-delete-quarantine"
 _SLOT_LOCK_SUFFIX = ".lock"
@@ -200,7 +202,7 @@ def _refused(path: Path, reason: str) -> RequestError:
 
 
 def folder_access(folder: int | Path, path: Path, *, created: bool) -> FolderAccess:
-    """Classify a quarantine folder's OS access and tighten POSIX modes."""
+    """Classify a quarantine folder's OS access and tighten POSIX modes and ACLs."""
     if sys.platform == "win32":
         return windows_folder_access(path)
     else:
@@ -211,6 +213,10 @@ def folder_access(folder: int | Path, path: Path, *, created: bool) -> FolderAcc
         mode = stat.S_IMODE(info.st_mode)
         if mode & 0o022 and not created:
             return "shared"
+        if sys.platform == "darwin":
+            acl = macos_folder_acl(folder, created=created)
+            if acl != "private":
+                return acl
         if mode & 0o077:
             os.fchmod(folder, 0o700)
             if stat.S_IMODE(os.fstat(folder).st_mode) & 0o077:
@@ -221,12 +227,13 @@ def folder_access(folder: int | Path, path: Path, *, created: bool) -> FolderAcc
 def _require_private(folder: int | Path, path: Path, *, created: bool) -> None:
     """Refuse a quarantine folder another user owns or can change, else tighten it.
 
-    POSIX folders become 0700; Windows ones must keep the owner-only DACL
-    they were created with. A folder that already existed and that other
-    users could write to, or whose permissions can't be read, may hold their
-    files, so it is neither used nor restored from; tightening it would only
-    hide that. ``created`` marks a folder this deletion just made: if that
-    one can't be made owner-only, as on a filesystem without permissions,
+    POSIX folders become 0700, and macOS ones lose their ACL entries;
+    Windows ones must keep the owner-only DACL they were created with. A
+    folder that already existed and that other users could write to, or
+    whose permissions can't be read, may hold their files, so it is neither
+    used nor restored from; tightening it would only hide that. ``created``
+    marks a folder this deletion just made: if that one can't be made
+    owner-only, as on a filesystem without permissions,
     ``_QuarantineUnavailable`` tells the deletion to fall back to deleting in
     place.
     """
