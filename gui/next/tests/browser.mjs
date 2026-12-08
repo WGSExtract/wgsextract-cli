@@ -90,7 +90,7 @@ export async function settledBoundingBoxes(page, locators) {
 
 function isConnectionRefused(error) {
   const message = error instanceof Error ? error.message : String(error);
-  return /ERR_CONNECTION_REFUSED|Connection refused|Could not connect to the server/i.test(message);
+  return /ERR_CONNECTION_REFUSED|ECONNREFUSED|Connection refused|Could not connect to the server/i.test(message);
 }
 
 const instrumentedPages = new WeakSet();

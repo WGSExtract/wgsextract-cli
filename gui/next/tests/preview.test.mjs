@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -193,52 +193,20 @@ test(
     const seedMeta = JSON.parse(readFileSync(seedMetaPath, "utf8"));
     const seedSvelte = JSON.parse(readFileSync(seedSveltePath, "utf8"));
 
-    const socket = createServer();
-    socket.listen(0, "127.0.0.1");
-    await once(socket, "listening");
-    const { port } = socket.address();
-    await new Promise((resolve, reject) => socket.close((error) => (error ? reject(error) : resolve())));
-
-    const child = spawn(
-      process.execPath,
-      ["scripts/dev.mjs", "--port", String(port), "--cache-dir", clone.dir, "--mock-speed", "10"],
-      { cwd: nextRoot, stdio: ["ignore", "pipe", "pipe"] }
-    );
-    let logs = "";
-    child.stdout.on("data", (chunk) => {
-      logs += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      logs += chunk;
-    });
-    const exited = once(child, "exit");
-    t.after(async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-      await exited;
-    });
-
-    const baseUrl = `http://127.0.0.1:${port}`;
-    let ready = false;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const response = await fetch(`${baseUrl}/v1/library`).catch(() => null);
-      if (response?.ok) {
-        ready = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.equal(ready, true, `Preview did not become ready:\n${logs}`);
+    const baseUrl = await startPreview(t, ["--cache-dir", clone.dir, "--mock-speed", "10"]);
+    const getLogs = async () => (await describePreviewForUrl(baseUrl, { waitMs: 0 })) ?? "";
 
     const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
-    assert.equal(mainRes.status, 200, logs);
+    assert.equal(mainRes.status, 200, await getLogs());
     const mainCode = await mainRes.text();
     const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
     assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
     const depRes = await fetch(`${baseUrl}${match[1]}`);
-    assert.equal(depRes.status, 200, logs);
+    assert.equal(depRes.status, 200, await getLogs());
 
     const runMeta = JSON.parse(readFileSync(runMetaPath, "utf8"));
     const runSvelte = JSON.parse(readFileSync(runSveltePath, "utf8"));
+    const logs = await getLogs();
 
     assert.equal(
       statSync(runMetaPath).ino,
@@ -367,3 +335,104 @@ test("instrumentPage is idempotent and logs diagnostics once per refused navigat
   assert.equal(logged.length, 2);
   assert.equal(logged[1], diagnostics);
 });
+
+test(
+  "startPreview retries on port collision and ignores an imposter answering /v1/library (#2344)",
+  { timeout: 30_000 },
+  async (t) => {
+    let imposterHits = 0;
+    const imposter = createHttpServer((request, response) => {
+      imposterHits += 1;
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ people: [], unassigned: [] }));
+    });
+    imposter.listen(0, "127.0.0.1");
+    await once(imposter, "listening");
+    t.after(
+      () =>
+        new Promise((resolve) => {
+          imposter.closeAllConnections?.();
+          imposter.close(resolve);
+        })
+    );
+    const occupiedPort = imposter.address().port;
+    const chosenAttempts = [];
+
+    const url = await startPreview(
+      t,
+      ["--mock-speed", "10"],
+      {},
+      {
+        pickPort: async (attempt) => {
+          chosenAttempts.push(attempt);
+          return attempt === 0 ? occupiedPort : 0;
+        },
+      }
+    );
+
+    assert.deepEqual(chosenAttempts, [0, 1]);
+    assert.notEqual(url, `http://127.0.0.1:${occupiedPort}`);
+    assert.equal(imposterHits, 0, "startPreview must not poll a collided port before dev.mjs confirms it is listening");
+    const response = await fetch(`${url}/v1/library`);
+    assert.equal(response.status, 200);
+    const mainResponse = await fetch(`${url}/next/`);
+    assert.equal(mainResponse.status, 200);
+  }
+);
+
+test(
+  "startPreview fails fast with server stderr when port retries exhaust or startup fails (#2344)",
+  { timeout: 30_000 },
+  async (t) => {
+    const blocker = createHttpServer((_request, response) => {
+      response.writeHead(200).end("ok");
+    });
+    blocker.listen(0, "127.0.0.1");
+    await once(blocker, "listening");
+    t.after(
+      () =>
+        new Promise((resolve) => {
+          blocker.closeAllConnections?.();
+          blocker.close(resolve);
+        })
+    );
+    const occupiedPort = blocker.address().port;
+    const exhaustedAttempts = [];
+
+    await assert.rejects(
+      startPreview(
+        t,
+        ["--mock-speed", "10"],
+        {},
+        {
+          startRetries: 2,
+          pickPort: async (attempt) => {
+            exhaustedAttempts.push(attempt);
+            return occupiedPort;
+          },
+        }
+      ),
+      new RegExp(`Port ${occupiedPort} is already in use`)
+    );
+    assert.deepEqual(exhaustedAttempts, [0, 1]);
+
+    const nonCollisionAttempts = [];
+    await assert.rejects(
+      startPreview(
+        t,
+        ["--mock-guided", "--api", "real"],
+        {},
+        {
+          startRetries: 5,
+          pickPort: async (attempt) => {
+            nonCollisionAttempts.push(attempt);
+            return 0;
+          },
+        }
+      ),
+      /requires a loopback mock preview/
+    );
+    assert.deepEqual(nonCollisionAttempts, [0]);
+  }
+);
