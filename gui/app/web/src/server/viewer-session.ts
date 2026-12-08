@@ -53,7 +53,8 @@ export async function viewerLibraries(context: RequestHandlerContext) {
     return { config, roots, referenceRoot: reference, referenceRoots, genomeRoots: [genomes], key };
 }
 
-export type ViewerProblemResult = { problem: string; fileName?: string };
+/** `onlineOnlyPaths`: the online-only files a retry may approve, exactly as named. */
+export type ViewerProblemResult = { problem: string; fileName?: string; onlineOnlyPaths?: string[] };
 
 interface LibraryTrack {
     input: string;
@@ -113,7 +114,21 @@ export async function checkLibraryTracks(inputs: string[], context: RequestHandl
     return results;
 }
 
-export async function openLibraryViewer(requested: string, locus: string, context: RequestHandlerContext, files: ViewerFiles, trackPaths: string[] = [], build?: ViewerBuild, scope = localViewerPath, confirmOnlineOnly = false): Promise<LibraryViewerSession | ViewerProblemResult> {
+/**
+ * viewer-reference's arguments. Each approved path is its own argument: on Windows, PowerShell's
+ * `-File` splits `--name=C:\path` at the drive colon before Python sees it. Callers pass only
+ * absolute paths, so no value reads as an option.
+ */
+export function viewerReferenceArgs(input: string, config: string, mitoOrigin: boolean, approvedOnlineOnly: readonly string[]) {
+    return [
+        input,
+        config,
+        ...(mitoOrigin ? ["--mito-origin"] : []),
+        ...approvedOnlineOnly.flatMap((file) => ["--approved-online-only", file]),
+    ];
+}
+
+export async function openLibraryViewer(requested: string, locus: string, context: RequestHandlerContext, files: ViewerFiles, trackPaths: string[] = [], build?: ViewerBuild, scope = localViewerPath, approvedOnlineOnly: readonly string[] = []): Promise<LibraryViewerSession | ViewerProblemResult> {
     const trimmedLocus = locus.trim();
     const initialRsid = /^rs\d+$/i.test(trimmedLocus) ? trimmedLocus : undefined;
     let position: string | undefined;
@@ -135,11 +150,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     const script = await resolvePlatformScriptPath(path.join(context.bundleRoot, "scripts", "viewer-reference.sh"), context.bundleRoot);
     // rCRS-numbered rows need the reference's mitochondrion identified by sequence, not length.
     const rcrs = position?.toLowerCase().startsWith(`${rcrsContig.toLowerCase()}:`) ?? false;
-    const flags = [
-        ...(rcrs ? ["--mito-origin"] : []),
-        ...(confirmOnlineOnly ? ["--allow-online-only"] : []),
-    ];
-    const result = await context.runProcess(script, [input, library.config, ...flags], {
+    const result = await context.runProcess(script, viewerReferenceArgs(input, library.config, rcrs, approvedOnlineOnly), {
         cwd: context.bundleRoot,
         env: { ...process.env, ...bundleEnvironment(context.bundleRoot) },
         timeoutMs: 30_000,
@@ -154,9 +165,12 @@ export async function openLibraryViewer(requested: string, locus: string, contex
         throw new HttpError(500, "Invalid local reference result.");
     }
     if ("problem" in resolved && typeof resolved.problem === "string") {
+        const named: unknown = "onlineOnlyPaths" in resolved ? resolved.onlineOnlyPaths : undefined;
+        const onlineOnlyPaths = Array.isArray(named) ? named.filter((file): file is string => typeof file === "string") : [];
         return {
             problem: resolved.problem,
             ...("fileName" in resolved && typeof resolved.fileName === "string" ? { fileName: resolved.fileName } : {}),
+            ...(onlineOnlyPaths.length ? { onlineOnlyPaths } : {}),
         };
     }
     if (!("fasta" in resolved) || typeof resolved.fasta !== "string" || !("locus" in resolved) || typeof resolved.locus !== "string") {
@@ -176,14 +190,10 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     }
     await guardedViewerPath(fasta, library.referenceRoots);
     await guardedViewerPath(fai, library.referenceRoots);
-    // Confirming the primary file or one named dependency must not implicitly
-    // approve reads of auto-discovered optional tables or annotation tracks.
+    // Approving the track or named reference files never approves reads of
+    // auto-discovered optional tables, annotation tracks or added tracks.
     const optionalOnlineOnlyOptions = {
         allowOnlineOnly: false,
-        checkOnlineOnly: context.isOnlineOnlyPath,
-    };
-    const supplementalOnlineOnlyOptions = {
-        allowOnlineOnly: confirmOnlineOnly,
         checkOnlineOnly: context.isOnlineOnlyPath,
     };
     const genes = await installedViewerGenes(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
@@ -218,7 +228,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     position ??= localViewerLocus(resolved.locus);
     let supplemental;
     try {
-        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot, supplementalOnlineOnlyOptions);
+        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot, optionalOnlineOnlyOptions);
     } catch (error) {
         if (error instanceof ViewerFileError) return { problem: error.code, fileName: error.fileName };
         throw error;

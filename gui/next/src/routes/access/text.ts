@@ -215,6 +215,9 @@ export const accessText = {
       get libraryUnavailable() {
         return message("next.access.viewer.problems.libraryUnavailable");
       },
+      get onlineOnlyTooMany() {
+        return message("next.access.viewer.problems.onlineOnlyTooMany");
+      },
     },
   },
   phone: {

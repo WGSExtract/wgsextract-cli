@@ -2,7 +2,7 @@
   import { ScanLine } from "@lucide/svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { accessText } from "./text.ts";
-  import type { OpenViewer, ViewerEntry } from "./viewer.ts";
+  import { approveOnlineOnlyTrack, type OpenViewer, type ViewerEntry } from "./viewer.ts";
 
   let {
     entry,
@@ -43,6 +43,6 @@
   <OnlineOnlyDialog
     bind:dialog
     name={entry.name}
-    confirm={() => opener && open({ ...entry, confirmOnlineOnly: true }, opener)}
+    confirm={() => opener && open(approveOnlineOnlyTrack(entry), opener)}
   />
 {/if}

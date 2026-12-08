@@ -689,6 +689,7 @@
 "next.access.viewer.problems.headerToolMissing" = "L'outil local ne pouvait pas lire cet en-tête de fichier. Vérifiez le fichier et vos outils installés."  # i18n-source-hash:31e4dda6
 "next.access.viewer.problems.indexMissing" = "Ce fichier n'a pas d'index. Faites un index à côté du fichier afin que le spectateur puisse sauter vers une région."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "Le spectateur ne pouvait pas ouvrir cette piste. Essayez encore, ou vérifiez-la dans la bibliothèque."  # i18n-source-hash:e493ec8a
+"next.access.viewer.problems.onlineOnlyTooMany" = "Trop de fichiers disponibles en ligne uniquement à approuver en une fois. Rendez d’abord les génomes de référence disponibles sur cet appareil, puis réessayez."  # i18n-source-hash:b91a0af5
 "next.access.viewer.problems.referenceCompressedIndexMissing" = "La référence compressée correspondante FASTA a besoin de son indice de compression."  # i18n-source-hash:e617a7ff
 "next.access.viewer.problems.referenceIndexMissing" = "La référence correspondante FASTA a besoin d'un indice."  # i18n-source-hash:a74493ec
 "next.access.viewer.problems.referenceMissing" = "Aucune référence indexée correspondante n'a été trouvée sur cet ordinateur. Un CRAM a besoin de la référence exacte utilisée pour la créer."  # i18n-source-hash:a879772a

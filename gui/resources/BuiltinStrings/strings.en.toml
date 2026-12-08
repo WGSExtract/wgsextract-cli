@@ -689,6 +689,7 @@
 "next.access.viewer.problems.headerToolMissing" = "The local tool could not read this file’s header. Check the file and your installed tools."
 "next.access.viewer.problems.indexMissing" = "This file has no index. Make an index beside the file so the viewer can jump to a region."
 "next.access.viewer.problems.libraryUnavailable" = "The viewer couldn’t open this track. Try again, or check it in the Library."
+"next.access.viewer.problems.onlineOnlyTooMany" = "Too many online-only files to approve at once. Make the reference genomes available on this device first, then try again."
 "next.access.viewer.problems.referenceCompressedIndexMissing" = "The matching compressed reference FASTA needs its compression index."
 "next.access.viewer.problems.referenceIndexMissing" = "The matching reference FASTA needs an index."
 "next.access.viewer.problems.referenceMissing" = "No matching indexed reference was found on this computer. A CRAM needs the exact reference used to create it."

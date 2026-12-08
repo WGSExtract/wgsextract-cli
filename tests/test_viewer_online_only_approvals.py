@@ -1,0 +1,449 @@
+"""The desktop viewer reads only the online-only files the person approved (#2368)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests.test_online_only_files import (
+    _CLOUD_REPARSE_TAG,
+    _forbid_reads,
+    _patch_cloud_stats,
+)
+from tests.test_online_only_files_remaining import _load_viewer_reference_module
+from wgsextract_cli.core.paths import (
+    FILE_ATTRIBUTE_OFFLINE,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+)
+
+_CHR1 = 248_956_422
+_ONLINE_ONLY = (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, _CLOUD_REPARSE_TAG)
+
+
+def _reference(genomes: Path, name: str) -> tuple[Path, Path]:
+    fasta = genomes / name
+    fasta.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")
+    fai = genomes / f"{name}.fai"
+    fai.write_text(f"chr1\t{_CHR1}\t6\t50\t51\n", encoding="utf-8")
+    return fasta, fai
+
+
+def _library(tmp_path: Path) -> tuple[Path, Path]:
+    reflib = tmp_path / "reference"
+    genomes = reflib / "genomes"
+    genomes.mkdir(parents=True)
+    config = tmp_path / "config.toml"
+    config.write_text(f'reference_library = "{reflib.as_posix()}"\n', encoding="utf-8")
+    return genomes, config
+
+
+def _alignment_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    import viewer_region
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metadata.get_bam_header",
+        lambda _path: f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:{_CHR1}\n",
+    )
+    monkeypatch.setattr(
+        viewer_region, "choose_initial_locus", lambda *_args, **_kw: "chr1:1-100"
+    )
+
+
+def test_2368_approving_the_track_does_not_let_discovery_read_another_online_only_fai(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_track")
+    genomes, config = _library(tmp_path)
+    _other, other_fai = _reference(genomes, "a_other.fa")
+    local, _local_fai = _reference(genomes, "z_local.fa")
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"placeholder-bam")
+    _patch_cloud_stats(
+        monkeypatch,
+        {bam.stat().st_ino: _ONLINE_ONLY, other_fai.stat().st_ino: _ONLINE_ONLY},
+    )
+    attempts = _forbid_reads(monkeypatch, {other_fai})
+    _alignment_tools(monkeypatch)
+
+    approved = [str(bam)]
+    result = module.resolve_reference(
+        str(bam), str(config), approved_online_only=approved
+    )
+    assert result["fasta"] == str(local)
+
+    # With no local match, the skipped candidate's index is named, not read.
+    (genomes / "z_local.fa.fai").unlink()
+    result = module.resolve_reference(
+        str(bam), str(config), approved_online_only=approved
+    )
+    assert result == {
+        "problem": "trackOnlineOnly",
+        "fileName": other_fai.name,
+        "onlineOnlyPaths": [str(other_fai)],
+    }
+    assert attempts == []
+
+
+def test_2368_unapproved_selected_reference_is_named_and_approving_it_proceeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_selected")
+    genomes, config = _library(tmp_path)
+    fasta, _fai = _reference(genomes, "hg38.fa")
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"placeholder-bam")
+    _patch_cloud_stats(
+        monkeypatch, {fasta.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+    )
+    _alignment_tools(monkeypatch)
+
+    with monkeypatch.context() as mp:
+        attempts = _forbid_reads(mp, {fasta})
+        problem = module.resolve_reference(str(bam), str(config))
+        assert problem == {
+            "problem": "trackOnlineOnly",
+            "fileName": "hg38.fa",
+            "onlineOnlyPaths": [str(fasta)],
+        }
+        assert attempts == []
+
+    # The request that approves exactly the named files proceeds: no confirm loop.
+    opened = module.resolve_reference(
+        str(bam), str(config), approved_online_only=problem["onlineOnlyPaths"]
+    )
+    assert opened == {"fasta": str(fasta), "locus": "chr1:1-100"}
+
+
+def test_2368_approving_a_vcf_does_not_let_body_sampling_read_other_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+
+    module = _load_viewer_reference_module("viewer_reference_2368_vcf")
+    genomes, config = _library(tmp_path)
+    online, _online_fai = _reference(genomes, "a_online_hg38.fa")
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        + "".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in range(1, 13)),
+        encoding="utf-8",
+    )
+    _patch_cloud_stats(
+        monkeypatch,
+        {vcf.stat().st_ino: _ONLINE_ONLY, online.stat().st_ino: _ONLINE_ONLY},
+    )
+    sampled: list[str] = []
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[1] == "view":
+            header = (
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            )
+            return subprocess.CompletedProcess(cmd, 0, stdout=header, stderr="")
+        if cmd[1] == "faidx":
+            sampled.append(cmd[2])
+            stdout = "".join(f">{region}\nA\n" for region in cmd[3:])
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr("wgsextract_cli.core.utils.run_command", fake_run)
+    monkeypatch.setattr(vcf_reference, "get_tool_path", lambda name: name)
+    monkeypatch.setattr(vcf_reference, "run_command", fake_run)
+
+    with monkeypatch.context() as mp:
+        attempts = _forbid_reads(mp, {online})
+        problem = module.resolve_reference(
+            str(vcf), str(config), approved_online_only=[str(vcf)]
+        )
+        assert problem == {
+            "problem": "trackOnlineOnly",
+            "fileName": online.name,
+            "onlineOnlyPaths": [str(online)],
+        }
+        assert sampled == []
+        assert attempts == []
+
+    approved = [str(vcf), *problem["onlineOnlyPaths"]]
+    opened = module.resolve_reference(
+        str(vcf), str(config), approved_online_only=approved
+    )
+    assert sampled == [str(online)]
+    assert opened["fasta"] == str(online)
+
+
+def test_2368_unapproved_sequence_dictionary_is_named_and_approving_it_proceeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_dict")
+    genomes, config = _library(tmp_path)
+    fasta, _fai = _reference(genomes, "hg38.fa")
+    m5 = "0" * 32
+    dictionary = genomes / "hg38.dict"
+    dictionary.write_text(
+        f"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:{_CHR1}\tM5:{m5}\n", encoding="utf-8"
+    )
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"placeholder-bam")
+    _patch_cloud_stats(monkeypatch, {dictionary.stat().st_ino: _ONLINE_ONLY})
+    _alignment_tools(monkeypatch)
+    # An M5 in the header makes the viewer check the reference's .dict.
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metadata.get_bam_header",
+        lambda _path: f"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:{_CHR1}\tM5:{m5}\n",
+    )
+
+    with monkeypatch.context() as mp:
+        attempts = _forbid_reads(mp, {dictionary})
+        problem = module.resolve_reference(str(bam), str(config))
+        assert problem == {
+            "problem": "trackOnlineOnly",
+            "fileName": dictionary.name,
+            "onlineOnlyPaths": [str(dictionary)],
+        }
+        assert attempts == []
+
+    opened = module.resolve_reference(
+        str(bam), str(config), approved_online_only=problem["onlineOnlyPaths"]
+    )
+    assert opened == {"fasta": str(fasta), "locus": "chr1:1-100"}
+
+
+def _vcf_header_tools(monkeypatch: pytest.MonkeyPatch, header: str) -> None:
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.utils.run_command",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=header),
+    )
+
+
+_VCF_HEADER = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+
+
+def test_2368_vcf_detection_may_read_only_approved_files_when_the_folder_is_too_large(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+    from wgsextract_cli.core.ref_library.assets import ReferenceProbe
+
+    module = _load_viewer_reference_module("viewer_reference_2368_folder")
+    genomes, config = _library(tmp_path)
+    online, online_fai = _reference(genomes, "hg38.fa")
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    _patch_cloud_stats(
+        monkeypatch,
+        {online.stat().st_ino: _ONLINE_ONLY, online_fai.stat().st_ino: _ONLINE_ONLY},
+    )
+    _vcf_header_tools(monkeypatch, _VCF_HEADER)
+    permissions: list[Any] = []
+
+    def fake_identify(*_args: Any, may_read_online_only: Any, **_kw: Any) -> Any:
+        permissions.append(may_read_online_only)
+        return SimpleNamespace(build=None, naming=None)
+
+    monkeypatch.setattr(vcf_reference, "identify_vcf_reference", fake_identify)
+    approved = [str(vcf), str(online), str(online_fai)]
+
+    # The folder can't be listed within bounds, so no file is named to approve,
+    # but detection still asks for each file whether the person approved it.
+    # With the FASTA and its index, one entry past the bound.
+    for number in range(ReferenceProbe().max_entries - 1):
+        (genomes / f"notes-{number}.txt").touch()
+    result = module.resolve_reference(
+        str(vcf), str(config), approved_online_only=approved
+    )
+    assert result == {"problem": "referenceMissing"}
+    [may_read] = permissions
+    assert may_read(online) and may_read(online_fai) and may_read(vcf)
+    assert not may_read(genomes / "other.fa")
+
+
+def test_2368_vcf_detection_rechecks_a_reference_that_turns_online_only_after_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+
+    module = _load_viewer_reference_module("viewer_reference_2368_sync")
+    genomes, config = _library(tmp_path)
+    fasta, fai = _reference(genomes, "hg38.fa")
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        _VCF_HEADER
+        + "".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in range(1, 13)),
+        encoding="utf-8",
+    )
+    online_only: dict[int, tuple[int, int]] = {}
+    _patch_cloud_stats(monkeypatch, online_only)
+    sampled: list[str] = []
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[1] == "view":
+            return subprocess.CompletedProcess(cmd, 0, stdout=_VCF_HEADER, stderr="")
+        if cmd[1] == "faidx":
+            sampled.append(cmd[2])
+            stdout = "".join(f">{region}\nA\n" for region in cmd[3:])
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr("wgsextract_cli.core.utils.run_command", fake_run)
+    monkeypatch.setattr(vcf_reference, "get_tool_path", lambda name: name)
+    monkeypatch.setattr(vcf_reference, "run_command", fake_run)
+    list_folder = module._detection_blockers
+    read_attempts: list[list[str]] = []
+
+    def listing_then_cloud_sync(*args: Any) -> Any:
+        # Cloud sync makes the reference online-only between the listing,
+        # which found nothing to approve, and detection's reads.
+        blockers = list_folder(*args)
+        assert blockers == []
+        online_only.update(
+            {fasta.stat().st_ino: _ONLINE_ONLY, fai.stat().st_ino: _ONLINE_ONLY}
+        )
+        read_attempts.append(_forbid_reads(monkeypatch, {fasta, fai}))
+        # The library lookup sampled the then-local reference; count only after.
+        sampled.clear()
+        return blockers
+
+    monkeypatch.setattr(module, "_detection_blockers", listing_then_cloud_sync)
+
+    result = module.resolve_reference(str(vcf), str(config), approved_online_only=[])
+    assert sampled == []
+    assert read_attempts == [[]]
+    assert "fasta" not in result
+
+
+def test_2368_a_problem_never_names_more_files_than_one_request_may_approve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_cap")
+    genomes, config = _library(tmp_path)
+    fasta, _fai = _reference(genomes, "hg38.fa")
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"placeholder-bam")
+    _patch_cloud_stats(monkeypatch, {fasta.stat().st_ino: _ONLINE_ONLY})
+    _alignment_tools(monkeypatch)
+    earlier = [str(tmp_path / f"approved-{n}.fa") for n in range(64)]
+
+    # Earlier approvals stay in the retry, so naming one more file would make
+    # the retry carry 65 approvals, past viewer-context.ts's cap of 64.
+    assert module.resolve_reference(
+        str(bam), str(config), approved_online_only=earlier
+    ) == {"problem": "onlineOnlyTooMany"}
+    assert module.resolve_reference(
+        str(bam), str(config), approved_online_only=earlier[1:]
+    ) == {
+        "problem": "trackOnlineOnly",
+        "fileName": fasta.name,
+        "onlineOnlyPaths": [str(fasta)],
+    }
+
+
+def test_2368_naming_files_past_the_viewers_output_limit_reports_too_many(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+
+    module = _load_viewer_reference_module("viewer_reference_2368_output")
+    _vcf_header_tools(monkeypatch, _VCF_HEADER)
+    monkeypatch.setattr(
+        vcf_reference,
+        "identify_vcf_reference",
+        lambda *_args, **_kw: SimpleNamespace(build=None, naming=None),
+    )
+    online_only: dict[int, tuple[int, int]] = {}
+    _patch_cloud_stats(monkeypatch, online_only)
+
+    def problem_for(folder: str, prefix: str) -> tuple[dict[str, Any], int]:
+        # 32 online-only FASTAs and their indexes: 64 files, as many as one
+        # request may approve.
+        genomes, config = _library(tmp_path / folder)
+        for number in range(32):
+            for file in _reference(genomes, f"{prefix}-{number:02d}.fa"):
+                online_only[file.stat().st_ino] = _ONLINE_ONLY
+        vcf = genomes.parent / "sample.vcf"
+        vcf.write_text(_VCF_HEADER, encoding="utf-8")
+        module.main([str(vcf), str(config)])
+        printed = capsys.readouterr().out
+        return json.loads(printed), len(printed.encode("utf-8"))
+
+    short, _size = problem_for("short", "hg38")
+    assert short["problem"] == "trackOnlineOnly"
+    assert len(short["onlineOnlyPaths"]) == 64
+
+    # json.dumps escapes each "é" to six bytes, so naming these 64 files would
+    # print more than openLibraryViewer's 65,536 bytes of stdout.
+    long_named, size = problem_for("long", "é" * 100)
+    assert long_named == {"problem": "onlineOnlyTooMany"}
+    assert size <= module.MAX_RESPONSE_BYTES
+
+
+def test_2368_approving_a_case_different_path_does_not_approve_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_case")
+    fai = tmp_path / "hg38.fa.fai"
+    fai.write_text("chr1\t100\t6\t50\t51\n", encoding="utf-8")
+    other_case = tmp_path / "HG38.fa.fai"
+    if other_case.exists():
+        pytest.skip("Needs a case-sensitive filesystem, where HG38 is another file.")
+    _patch_cloud_stats(monkeypatch, {fai.stat().st_ino: _ONLINE_ONLY})
+
+    approvals = module.OnlineOnlyApprovals([str(other_case)])
+    assert approvals.unapproved([fai]) == [fai]
+    assert module.OnlineOnlyApprovals([str(fai)]).unapproved([fai]) == []
+
+
+def test_2368_script_takes_each_approved_path_from_its_own_argument(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2368_argv")
+    calls: list[tuple[Any, ...]] = []
+
+    def fake_resolve(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append((*args, kwargs))
+        return {"problem": "referenceMissing"}
+
+    monkeypatch.setattr(module, "resolve_reference", fake_resolve)
+    module.main(
+        [
+            "/data/sample.bam",
+            "/cfg/config.toml",
+            "--approved-online-only",
+            "C:\\Users\\me\\refs\\-odd, name.fa",
+            "--mito-origin",
+            "--approved-online-only",
+            "/refs/-odd, name.fa.fai",
+        ]
+    )
+    assert calls == [
+        (
+            "/data/sample.bam",
+            "/cfg/config.toml",
+            {
+                "mito": True,
+                "approved_online_only": [
+                    "C:\\Users\\me\\refs\\-odd, name.fa",
+                    "/refs/-odd, name.fa.fai",
+                ],
+            },
+        )
+    ]
+    assert json.loads(capsys.readouterr().out) == {"problem": "referenceMissing"}
