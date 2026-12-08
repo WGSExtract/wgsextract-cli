@@ -3,9 +3,12 @@
 A verified output is renamed into ``.wgse-delete-quarantine/<token>/`` inside
 its own folder, which keeps it on the same filesystem, and its identity is
 checked there. Only the reviewed file is deleted. Anything else goes back to
-its original name without replacing what may have appeared there since. If a
+its original name without replacing what may have appeared there since. On
+POSIX the reviewed file is held open from its check until it is deleted, so
+no file recreated meanwhile can reuse its inode and pass as it (#2382). If a
 crash leaves files in the quarantine folder, the next deletion in that folder
-puts them back, or logs where they are when their name is taken again.
+puts them back, or logs where they are when their name is taken again; a
+restore interrupted after its link is finished, not kept twice.
 Each deletion locks its slot before making it and until it is gone, and
 only slots whose lock can be taken are restored from, so a deletion running
 in another server process never has its file put back.
@@ -22,6 +25,7 @@ permissions, the output is checked once more and deleted by name instead.
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import stat
@@ -64,6 +68,18 @@ class QuarantineSlot:
     path: Path
 
 
+@dataclass(frozen=True)
+class PinnedOutput:
+    """The output a deletion checked, with the descriptor that keeps its inode.
+
+    ``descriptor`` is None on Windows and where the file can't be opened;
+    ``info`` then comes from the file's name instead.
+    """
+
+    descriptor: int | None
+    info: os.stat_result
+
+
 def moved_file_identity(info: os.stat_result) -> tuple[int, ...]:
     """Device, inode, size and mtime from ``file_stamp``.
 
@@ -86,6 +102,65 @@ def deletion_error(error: OSError, name: str) -> RequestError:
     if isinstance(error, FileNotFoundError):
         return _changed()
     return RequestError(500, "delete_failed", f"Could not delete {name}: {error}")
+
+
+@contextmanager
+def pinned_output(
+    parent: int | Path, name: str, listed: os.stat_result
+) -> Iterator[PinnedOutput]:
+    """Hold ``name``, which ``listed`` showed as a regular file, open until exit.
+
+    While the descriptor is open the kernel can't give the file's inode to
+    another file, so a file deleted and recreated with the same size and
+    mtime can't take its device and inode number. Linux opens with
+    ``O_PATH`` and macOS with ``O_EVTONLY``, asking for no file data, so an
+    online-only output isn't fetched; a file that still can't be opened is
+    checked by name, as before #2382. Windows checks by name too: a
+    descriptor opened there would refuse the move into quarantine, and the
+    NTFS and ReFS file IDs that ``st_ino`` reports aren't given to a new file.
+    """
+    if sys.platform == "win32":
+        yield PinnedOutput(None, listed)
+        return
+    assert isinstance(parent, int)
+    access = getattr(os, "O_PATH", getattr(os, "O_EVTONLY", os.O_RDONLY))
+    flags = os.O_NOFOLLOW | os.O_NONBLOCK | access
+    try:
+        descriptor = os.open(name, flags, dir_fd=parent)
+    except PermissionError as error:
+        logging.warning(f"Checking {name} by name: it can't be held open: {error}.")
+        yield PinnedOutput(None, listed)
+        return
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise _changed() from None
+        raise
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != (
+            listed.st_dev,
+            listed.st_ino,
+        ):
+            raise _changed()
+        yield PinnedOutput(descriptor, info)
+    finally:
+        os.close(descriptor)
+
+
+def _is_reviewed(info: os.stat_result, output: PinnedOutput) -> bool:
+    """True when ``info``, read after a move, is the checked output unchanged.
+
+    The held descriptor rules out a recreated file on the reviewed inode, so
+    a matching device and inode number is the reviewed file itself.
+    """
+    if _linked(info) or not stat.S_ISREG(info.st_mode):
+        return False
+    identity = moved_file_identity(info)
+    if identity != moved_file_identity(output.info):
+        return False
+    if output.descriptor is None:
+        return True
+    return moved_file_identity(os.fstat(output.descriptor)) == identity
 
 
 def _open_child_directory(parent: int, name: str) -> int:
@@ -343,12 +418,29 @@ def _unlink_entry(folder: int | Path, name: str) -> None:
     retry_windows_file_in_use(target.unlink)
 
 
+def _already_restored(slot: int, parent: int, name: str) -> bool:
+    """True when ``parent``'s ``name`` is the very file ``slot`` holds.
+
+    A restore stopped between its link and its unlink leaves both names on
+    one inode.
+    """
+    try:
+        kept = _entry_info(slot, name)
+        there = _entry_info(parent, name)
+    except OSError:
+        return False
+    return (kept.st_dev, kept.st_ino) == (there.st_dev, there.st_ino)
+
+
 def _restore_from_slot(
     slot: int | Path, parent: int | Path, name: str
 ) -> Exception | None:
     """Move ``name`` back to ``parent`` without replacing anything there.
 
-    Returns None on success, else the error that kept it in the slot.
+    Returns None on success, else the error that kept it in the slot. Safe to
+    run again after an interrupted restore: on POSIX, a name that already
+    refers to the slot's file only loses its quarantine link; Windows
+    restores with a single rename.
     """
     if sys.platform != "win32":
         assert isinstance(parent, int) and isinstance(slot, int)
@@ -359,6 +451,9 @@ def _restore_from_slot(
             os.link(
                 name, name, src_dir_fd=slot, dst_dir_fd=parent, follow_symlinks=False
             )
+        except FileExistsError as error:
+            if not _already_restored(slot, parent, name):
+                return error
         except (OSError, NotImplementedError) as error:
             return error
         os.unlink(name, dir_fd=slot)
@@ -388,25 +483,26 @@ def delete_through_quarantine(
     root: Path,
     folder: tuple[str, ...],
     name: str,
-    identity: tuple[int, ...],
+    output: PinnedOutput,
 ) -> None:
-    """Delete ``name`` from the held ``parent`` only if it is still ``identity``.
+    """Delete ``name`` from the held ``parent`` only if it is still ``output``.
 
-    ``identity`` is ``moved_file_identity`` of the reviewed file. A mismatch is
-    restored and reported as ``library_changed``; a file whose original name
-    has been taken meanwhile stays in quarantine and the error names it.
+    ``output`` is the reviewed file, held open by ``pinned_output`` until this
+    returns. A mismatch is restored and reported as ``library_changed``; a
+    file whose original name has been taken meanwhile stays in quarantine and
+    the error names it.
     """
     try:
         with quarantine_slot(parent, root, folder) as slot:
             # Mapped here: on Windows the slot's held folders report any
             # OSError crossing them as a denial.
             try:
-                _delete_through_slot(slot, parent, root, folder, name, identity)
+                _delete_through_slot(slot, parent, root, folder, name, output)
             except OSError as error:
                 raise deletion_error(error, name) from None
     except _QuarantineUnavailable as unavailable:
         logging.warning(f"Deleting {name} in place instead: {unavailable}.")
-        _delete_in_place(parent, root, folder, name, identity)
+        _delete_in_place(parent, root, folder, name, output)
 
 
 def _delete_in_place(
@@ -414,7 +510,7 @@ def _delete_in_place(
     root: Path,
     folder: tuple[str, ...],
     name: str,
-    identity: tuple[int, ...],
+    output: PinnedOutput,
 ) -> None:
     """Check ``name`` once more, then unlink it by name: the pre-#2252 deletion.
 
@@ -428,12 +524,7 @@ def _delete_in_place(
             pinned.enter_context(_directory(root, folder, pin=True))
         # Mapped here: the pinned folder reports any OSError as a denial.
         try:
-            info = _entry_info(parent, name)
-            if (
-                _linked(info)
-                or not stat.S_ISREG(info.st_mode)
-                or moved_file_identity(info) != identity
-            ):
+            if not _is_reviewed(_entry_info(parent, name), output):
                 raise _changed()
             _unlink_entry(parent, name)
         except OSError as error:
@@ -446,17 +537,12 @@ def _delete_through_slot(
     root: Path,
     folder: tuple[str, ...],
     name: str,
-    identity: tuple[int, ...],
+    output: PinnedOutput,
 ) -> None:
     _move_into_slot(parent, slot.handle, name)
     failure: BaseException
     try:
-        moved = _entry_info(slot.handle, name)
-        if (
-            not _linked(moved)
-            and stat.S_ISREG(moved.st_mode)
-            and moved_file_identity(moved) == identity
-        ):
+        if _is_reviewed(_entry_info(slot.handle, name), output):
             _unlink_entry(slot.handle, name)
             return
         failure = _changed()
