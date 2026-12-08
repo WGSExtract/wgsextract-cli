@@ -4087,7 +4087,7 @@ test(
     // Gordon keeps both the running progress link and the failed-job attention badge/link.
     await gordonRow.getByText("Job needs attention", { exact: true }).waitFor();
     await gordonRow.getByRole("link", { name: /Realign Gordon McDonald/ }).waitFor();
-    await gordonRow.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await gordonRow.getByRole("link", { name: /Call SNPs for Gordon McDonald/ }).waitFor();
 
     // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
     const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
@@ -4108,12 +4108,12 @@ test(
     // Needs attention in All files keeps Gordon's group and failed-job link, and still applies search.
     await page.getByText("All files", { exact: true }).click();
     await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
-    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await library.getByRole("link", { name: /Call SNPs for Gordon McDonald/ }).waitFor();
     const filterInput = page.getByRole("searchbox", { name: "Filter people or files", exact: true });
     await filterInput.fill("Ada");
     await page.getByText("No people or files match this filter.", { exact: true }).waitFor();
     await filterInput.fill("Gordon");
-    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await library.getByRole("link", { name: /Call SNPs for Gordon McDonald/ }).waitFor();
     await filterInput.fill("");
 
     // Running filter in All files keeps ready inputs (coverage) and unassigned running inputs.
