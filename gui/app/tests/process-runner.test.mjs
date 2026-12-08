@@ -239,6 +239,86 @@ test("#2197: aborted run keeps exited pending when tree termination fails while 
   assert.ok(await waitFor(() => !processExists(childPid)), "exited resolves once the child actually exits");
 });
 
+for (const wrapperClosesBeforeFailure of [false, true]) {
+  const ordering = wrapperClosesBeforeFailure
+    ? "when wrapper exits and closes stdio before terminateTree fails"
+    : "when wrapper exits and closes stdio after terminateTree fails";
+  test(`#2254: failed tree stop keeps exited pending ${ordering} while descendant stays alive, then recovers`, posixOnly, async (t) => {
+    const releaseFailure = Promise.withResolvers();
+    const terminationStarted = Promise.withResolvers();
+    const manager = createProcessManager({
+      maxOutputBytes: 1_048_576,
+      maxErrorBytes: 65_536,
+      treeExitPollMs: 25,
+      terminateTree: async () => {
+        terminationStarted.resolve();
+        if (wrapperClosesBeforeFailure) await releaseFailure.promise;
+        throw new Error("simulated tree kill failure");
+      },
+    });
+    const abortController = new AbortController();
+    const collector = firstLineCollector();
+    let wrapperPid;
+    let descendantPid;
+    t.after(() => {
+      try {
+        // The wrapper leads the process group, which also holds the descendant and the loop's sleep.
+        if (wrapperPid != null) process.kill(-wrapperPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    });
+
+    // Only the wrapper holds the stdout/stderr pipes, so killing it closes them at once while
+    // the descendant stays alive in the process group.
+    const run = manager.runProcess(
+      "/bin/sh",
+      ["-c", "sleep 47 </dev/null >/dev/null 2>&1 & echo \"$! $$\"; while :; do sleep 1 </dev/null >/dev/null 2>&1; done"],
+      {
+        env: process.env,
+        signal: abortController.signal,
+        onStdout: collector.onStdout,
+      },
+    );
+    const [descStr, wrapStr] = (await collector.line).split(" ");
+    descendantPid = Number(descStr);
+    wrapperPid = Number(wrapStr);
+    assert.ok(processExists(wrapperPid));
+    assert.ok(processExists(descendantPid));
+
+    let exitedSettled = false;
+    void run.exited.then(() => {
+      exitedSettled = true;
+    });
+
+    abortController.abort();
+    await terminationStarted.promise;
+
+    if (wrapperClosesBeforeFailure) {
+      // Wrapper exits and closes stdio BEFORE terminateTree rejects.
+      process.kill(wrapperPid, "SIGKILL");
+      assert.ok(await waitFor(() => !processExists(wrapperPid)), "wrapper exited");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      releaseFailure.resolve();
+      await assert.rejects(run, /Process cancelled\./);
+    } else {
+      // terminateTree rejects FIRST, then wrapper exits and closes stdio.
+      await assert.rejects(run, /Process cancelled\./);
+      process.kill(wrapperPid, "SIGKILL");
+      assert.ok(await waitFor(() => !processExists(wrapperPid)), "wrapper exited");
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(processExists(descendantPid), true, "descendant is still alive in the process group");
+    assert.equal(exitedSettled, false, "exited must stay pending while the descendant stays alive");
+
+    // Once the whole tree is gone, the recovery poll resolves exited.
+    process.kill(-wrapperPid, "SIGKILL");
+    await run.exited;
+    assert.equal(processExists(descendantPid), false, "exited resolves only after the descendant is gone");
+  });
+}
+
 test("terminateAllProcesses kills SIGTERM-ignoring trees", posixOnly, async () => {
   const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536, terminationGraceMs: 300 });
   const collector = firstLineCollector();

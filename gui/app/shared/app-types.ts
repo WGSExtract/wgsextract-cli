@@ -61,6 +61,8 @@ export type ProcessResult = {
 export type ProcessRun = Promise<ProcessResult> & {
     /** Resolves only once the spawned child process is confirmed to have exited (or failed before spawning). */
     exited?: Promise<void>;
+    /** Retries tree termination after an earlier stop failure, when safe to do so. */
+    terminate?: () => Promise<void>;
 };
 
 export type RunProcess = (
