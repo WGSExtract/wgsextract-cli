@@ -208,6 +208,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     consumer.write_text(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
+    (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")

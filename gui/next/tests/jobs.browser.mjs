@@ -730,7 +730,7 @@ test(
     await timeline.getByText("Extract reads").waitFor();
     await timeline.getByText("Align reads").waitFor();
     assert.equal(await timeline.getByRole("listitem").count(), 2);
-    assert.equal(await page.getByRole("article", { name: "deps/list" }).count(), 0);
+    assert.equal(await page.getByRole("article", { name: /List analysis tools|deps\/list/ }).count(), 0);
     const attention = page.getByRole("region", { name: "Needs you" });
     await attention.getByText("Output disk is full.").waitFor();
     await attention.getByText("Index couldn’t be written.").waitFor();
@@ -1623,6 +1623,8 @@ test(
     );
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByText("Call SNPs", { exact: true }).waitFor();
+    assert.equal(await card.getByText("vcf/snp", { exact: true }).count(), 0);
     assert.match(
       await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
       /op=reads%2Findex/

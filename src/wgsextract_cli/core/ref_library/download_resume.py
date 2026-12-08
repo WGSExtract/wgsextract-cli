@@ -3,9 +3,12 @@
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path, PurePath
 
-from .segmented import Revision
+from wgsextract_cli.core.pinned_folder import open_staged
+
+from .segmented import PARTIAL_LABEL, Revision
 
 
 def partial_paths(destination: PurePath) -> tuple[Path, ...]:
@@ -35,11 +38,9 @@ def read_source(partial: Path) -> tuple[str, Revision] | None:
 
 def write_source(url: str, partial: Path, revision: Revision) -> None:
     record = {"url_sha256": hashlib.sha256(url.encode()).hexdigest()}
-    Path(f"{partial}.source").write_text(
-        json.dumps({**record, **revision.to_json()}) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    with open_staged(f"{partial}.source", flags, "wb", label=PARTIAL_LABEL) as f:
+        f.write((json.dumps({**record, **revision.to_json()}) + "\n").encode())
 
 
 def bind_single_partial(url: str, partial: Path) -> None:

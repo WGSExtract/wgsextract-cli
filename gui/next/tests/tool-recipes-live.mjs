@@ -3,13 +3,27 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { catalog } from "../src/tools/catalog.ts";
 import { aadrSampleIdError, microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
+import { hasOperationLabel, jobTitle } from "../src/jobs/details.ts";
+import { choiceLabel, hasChoiceLabel } from "../src/tools/choice-labels.ts";
+import { recipeCompatibility } from "../src/tools/compatibility.ts";
+import { perOperationCopy } from "../src/tools/operation-field-copy.ts";
+import { localizedCopy } from "../src/locale.ts";
+import { fieldHelp, hasFieldLabel } from "../src/tools/recipe-copy.ts";
+import { ref, region } from "../src/tools/recipe-shared.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
-import { fieldType } from "../src/tools/schema.ts";
+import { fieldType, groupedFields } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
 import { recipeMode } from "../src/tools/recipe-modes.ts";
+import { caveatHelpDrops, sharedFieldMeanings } from "./field-audit.ts";
 
+// Schema help that warns about an unsafe or overriding choice, and the wording its desktop help must keep.
+const strongCaution = /\b(?:unsafe|bias(?:es|ed)?|bypass\w*|not recommended|non-commercial|despite|even when)\b/i;
+const keptCaution = /\b(?:unsafe|bias|not recommended|non-commercial|even when|bypass|refused|overrid\w*|only)\b/i;
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
+// #2282: CLI help with one of these words states a restriction, precondition or risk that desktop help must keep.
+const caveatWords =
+  /\b(?:only|not|incompatible|bias(?:es|ed)?|overrid(?:e|es|ing)|bypass(?:es|ing)?|requires?|must|unless|whole-genome|exomes?|risks?|unsafe|warnings?|needs?|never|refused|GRCh\d+|hg(?:19|38))\b/i;
 const extraScoreFile = {
   label: [/score cutoff.*extra variant file/i],
   help: [/also write/i, /at or above/i, /separate file/i],
@@ -32,7 +46,9 @@ const requiredCopy = {
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
+  "lineage/mt.tree": { help: [/non-commercial/i] },
   "lineage/y.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
+  "lineage/y.assume_reference": { help: [/bias/i, /unsafe/i] },
   "lineage/y-str.build": buildOverride,
   "methylation/pileup.context": { help: [/cpg sites or all cytosines/i, /overrides the configured setting/i] },
   "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },
@@ -269,7 +285,8 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
         assert.ok(!names.has(name), `${op}.${name} is listed twice`);
         names.add(name);
       }
-      for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
+      for (const field of resolveRows(params, recipe, op)) {
+        const { name, schema, presentation, advanced } = field;
         const key = `${op}.${name}`;
         if (presentation?.reorder)
           assert.ok(
@@ -288,7 +305,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
           expectedCopy.delete(key);
           for (const [part, patterns] of Object.entries(contract)) {
             for (const pattern of patterns)
-              assert.match(presentation?.[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
+              assert.match(presentation?.[part] ?? field[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
           }
         }
         if (advanced) continue;
@@ -310,4 +327,93 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     }
   }
   assert.deepEqual([...expectedCopy], [], "Copy contracts must refer to existing recipe fields");
+
+  // #2282: rendered fields whose CLI help states a caveat keep it in specific desktop help, unless in caveatHelpDrops.
+  const genericHelp = new Set(
+    [
+      fieldHelp("input"),
+      fieldHelp("inputs"),
+      fieldHelp("output"),
+      localizedCopy(region.help),
+      localizedCopy(ref.help),
+    ].filter(Boolean)
+  );
+  const unusedDrops = new Set(Object.keys(caveatHelpDrops));
+  for (const { slug, ops } of catalog) {
+    for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
+      const { params } = await describe(op);
+      for (const { name, schema, presentation, help } of resolveRows(params, recipeFor(op, slug), op)) {
+        const spec = schema["x-ui-help"] ?? schema.description ?? "";
+        if (!caveatWords.test(spec)) continue;
+        const key = `${op}.${name}`;
+        const shown = (presentation?.help ?? help ?? "").trim();
+        const specific = Boolean(shown) && !genericHelp.has(shown);
+        if (Object.hasOwn(caveatHelpDrops, key)) {
+          unusedDrops.delete(key);
+          assert.ok(!specific, `${key} now has specific help: remove it from caveatHelpDrops`);
+          continue;
+        }
+        assert.ok(specific, `${key} must keep this caveat in specific desktop help: ${spec}`);
+      }
+    }
+  }
+  assert.deepEqual([...unusedDrops], [], "caveatHelpDrops must name rendered fields whose CLI help states a caveat");
+
+  // #2282: every live API op, schema field and enum value has a humanised label.
+  const lowercaseId = /^[a-z][a-z0-9-]*$/;
+  const allowedSlash = /\b(?:A\/T|C\/G)\b/g;
+  const checkLabel = (label, context, allowSlash = false) => {
+    assert.ok(label.trim(), `${context}: empty label`);
+    assert.ok(!label.includes("_"), `${context}: label contains '_': ${JSON.stringify(label)}`);
+    assert.ok(
+      !(allowSlash ? label.replace(allowedSlash, "") : label).includes("/"),
+      `${context}: label contains '/': ${JSON.stringify(label)}`
+    );
+    if (label !== "vep-rs") {
+      assert.ok(!lowercaseId.test(label), `${context}: all-lowercase identifier label: ${JSON.stringify(label)}`);
+    }
+  };
+  // #2282: reused field names are audited; per-operation names have copy for exactly the live operations.
+  const fieldUsers = new Map();
+  for (const [op, description] of Object.entries(operations))
+    for (const name of Object.keys(description.params.properties))
+      fieldUsers.set(name, [...(fieldUsers.get(name) ?? []), op]);
+  for (const [name, ops] of fieldUsers) {
+    if (ops.length > 1)
+      assert.ok(
+        Object.hasOwn(sharedFieldMeanings, name) || Object.hasOwn(perOperationCopy, name),
+        `${name} is used by ${ops.join(", ")}: audit whether it means the same in each operation`
+      );
+  }
+  for (const [name, byOp] of Object.entries(perOperationCopy))
+    assert.deepEqual(Object.keys(byOp).sort(), [...(fieldUsers.get(name) ?? [])].sort(), `${name} operations`);
+  for (const [op, description] of Object.entries(operations)) {
+    const slug = catalog.find(({ ops }) => ops.includes(op))?.slug;
+    for (const field of resolveRows(description.params, slug && recipeFor(op, slug), op)) {
+      if (!strongCaution.test(`${field.schema["x-ui-help"] ?? field.schema.description ?? ""}`)) continue;
+      assert.match(
+        field.presentation?.help ?? field.help ?? "",
+        keptCaution,
+        `${op}.${field.name} must keep its caution`
+      );
+    }
+  }
+  for (const [op, description] of Object.entries(operations)) {
+    assert.ok(hasOperationLabel(op), `Live API op ${op} is missing a humanised label`);
+    checkLabel(jobTitle({ op }), `op ${op}`);
+    for (const field of groupedFields(description.params, op).flatMap(({ fields }) => fields)) {
+      assert.ok(hasFieldLabel(field.name, op), `Live API field ${op}.${field.name} is missing a humanised label`);
+      checkLabel(field.label, `field ${op}.${field.name}`, true);
+      for (const value of [...(field.schema.enum ?? []), ...(field.schema.items?.enum ?? [])]) {
+        if (typeof value !== "string") continue;
+        assert.ok(hasChoiceLabel(value), `Live API enum ${op}.${field.name}=${value} is missing a humanised label`);
+        checkLabel(choiceLabel(value), `enum ${op}.${field.name}=${value}`);
+      }
+    }
+    const compat = recipeCompatibility(op, description.params);
+    if (compat) {
+      for (const build of compat.builds) checkLabel(build, `compat build ${op}`);
+      for (const platform of compat.platforms) checkLabel(platform, `compat platform ${op}`);
+    }
+  }
 });

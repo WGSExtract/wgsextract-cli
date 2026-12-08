@@ -168,6 +168,7 @@ export async function serveRemoteAccessStatus(
             hostName: hostname(),
             sessions,
             pendingRevocations: store.hasPendingRevocations(),
+            signOutAllNotDurable: store.hasSignOutAllNotDurable(),
             sessionsUnreadable: store.activeStoreReadError() !== undefined,
             ...listenerFields(listener),
         });
@@ -457,6 +458,7 @@ export function remoteAccessPostRoutes(
                 return {
                     sessions,
                     pendingRevocations: store.hasPendingRevocations(),
+                    signOutAllNotDurable: store.hasSignOutAllNotDurable(),
                     sessionsUnreadable: store.activeStoreReadError() !== undefined,
                 };
             });

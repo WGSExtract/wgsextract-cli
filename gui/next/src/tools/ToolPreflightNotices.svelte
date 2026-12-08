@@ -7,7 +7,7 @@
   import type { Estimate } from "./api.ts";
   import { formText } from "./form-text.ts";
   import {
-    onlineOnlyApproval,
+    coveringOnlineOnlyConfirmation,
     onlineOnlyConfirmation,
     type OnlineOnlyConfirmation,
     type OnlineOnlyTarget,
@@ -36,7 +36,9 @@
   let pending: (() => void) | undefined;
   // Records what the open dialog showed, so a plan that changes behind it asks again.
   let shown: OnlineOnlyConfirmation | undefined;
-  const needsConfirm = $derived(onlineFiles.length > 0 && !onlineOnlyApproval(onlineFiles, plan, confirmed));
+  const needsConfirm = $derived(
+    onlineFiles.length > 0 && !coveringOnlineOnlyConfirmation(onlineFiles, plan, confirmed)
+  );
   const names = $derived(formatList(onlineFiles.map(({ name }) => name)));
   // The plan's digest also approves these unconfirmed references, so the dialog names them.
   const references = $derived(plan?.online_only_references ?? []);

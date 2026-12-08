@@ -4,6 +4,7 @@ import { catalog } from "../tools/catalog.ts";
 import { message } from "../locale.ts";
 import { text } from "../strings.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
+import { opLabels } from "./op-labels.ts";
 
 const taskNames: Record<string, () => string> = {
   "reads/align": () => text.alignJob,
@@ -17,6 +18,16 @@ const taskNames: Record<string, () => string> = {
   "example-genome/download": () => message("next.jobs.task.downloadExample"),
 };
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
+
+export function hasOperationLabel(op: string): boolean {
+  return Object.hasOwn(taskNames, op) || Object.hasOwn(opLabels, op) || toolFor(op) !== undefined;
+}
+
+export function operationLabel(op: string): string {
+  if (Object.hasOwn(taskNames, op)) return taskNames[op]();
+  if (Object.hasOwn(opLabels, op)) return message(opLabels[op]);
+  return toolFor(op)?.label ?? message("next.jobs.task.unknown");
+}
 
 export function jobIcon(op?: string): WgseIconName | undefined {
   if (!op) return undefined;
@@ -36,7 +47,7 @@ export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: s
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
-  const task = (Object.hasOwn(taskNames, job.op) ? taskNames[job.op]() : toolFor(job.op)?.label) ?? job.op;
+  const task = operationLabel(job.op);
   return person ? message("next.jobs.task.forPerson", { task, person }) : task;
 }
 

@@ -10,6 +10,7 @@
     type OnlineOnlyApproval,
   } from "../../jobs/api.ts";
   import type { DownloadConsent as Consent } from "../../jobs/consent.ts";
+  import { jobTitle } from "../../jobs/details.ts";
   import DownloadConsent from "../../jobs/DownloadConsent.svelte";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
   import JobFailure from "../../jobs/JobFailure.svelte";
@@ -48,7 +49,7 @@
       } else if (error instanceof JobRequestError && error.status === 409 && error.code === "file_online_only") {
         onlineOnly = {
           approval,
-          name: onlineOnlyName(error.message, job.op, error.onlineOnly?.files),
+          name: onlineOnlyName(error.message, jobTitle(job), error.onlineOnly?.files),
           references: error.onlineOnly?.references ?? [],
           digest: error.onlineOnly?.digest,
           changed: Boolean(approvedOnlineOnly?.digest),

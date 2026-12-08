@@ -5,6 +5,7 @@ import { ApiError, type Diagnostic, type Estimate } from "./api.ts";
 import { sourcePath } from "./context.ts";
 import { formText } from "./form-text.ts";
 import type { PickedSource } from "./multi-sources.ts";
+import { fieldLabel } from "./recipe-copy.ts";
 import { fieldType, groupedFields, pathField, type Draft, type InputSchema, type Params } from "./schema.ts";
 
 export interface OnlineOnlyTarget {
@@ -13,13 +14,14 @@ export interface OnlineOnlyTarget {
 }
 
 export function onlineOnlyInputs(options: {
+  op?: string;
   schema?: InputSchema;
   values: Record<string, Draft>;
   library?: Library;
   multi: readonly PickedSource[];
   diagnostics?: readonly Diagnostic[];
 }): OnlineOnlyTarget[] {
-  const { schema, values, library, multi, diagnostics } = options;
+  const { op, schema, values, library, multi, diagnostics } = options;
   const byPath = new Map<string, GenomeFile>();
   for (const file of [
     ...(library?.people.flatMap(({ files }) => files) ?? []),
@@ -64,8 +66,8 @@ export function onlineOnlyInputs(options: {
       const name = issue.path.split(/[/\\]/).at(-1) || issue.path;
       add(`path:${issue.path}`, name);
     } else {
-      const label = issue.field ?? issue.code;
-      add(`diag:${label}:${issue.message}`, label);
+      const label = issue.field ? fieldLabel(issue.field, op) : message("next.tools.unknownField");
+      add(`diag:${issue.field ?? issue.code}:${issue.message}`, label);
     }
   }
   return result;
@@ -80,7 +82,7 @@ export interface OnlineOnlyConfirmation {
 }
 
 export function onlineOnlyConfirmation(
-  files: readonly OnlineOnlyTarget[],
+  files: readonly Pick<OnlineOnlyTarget, "id">[],
   plan?: Pick<Estimate, "online_only_digest">
 ): OnlineOnlyConfirmation {
   return { files: files.map(({ id }) => id).join(","), digest: plan?.online_only_digest };
@@ -92,8 +94,8 @@ export function onlineOnlyConfirmation(
  * /one/manifest.json for /two/manifest.json. A confirmation given for other plans carries forward only when the
  * estimate names exactly those files and no unconfirmed references, so its digest binds only what the person saw.
  */
-export function onlineOnlyApproval(
-  files: readonly OnlineOnlyTarget[],
+export function coveringOnlineOnlyConfirmation(
+  files: readonly Pick<OnlineOnlyTarget, "id">[],
   plan: Pick<Estimate, "online_only_digest" | "online_only_references"> | undefined,
   confirmed: OnlineOnlyConfirmation | undefined
 ): OnlineOnlyConfirmation | undefined {

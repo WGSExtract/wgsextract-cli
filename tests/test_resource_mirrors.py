@@ -816,25 +816,44 @@ def test_2247_download_never_appends_to_a_hard_linked_assembled_file(
 @pytest.mark.skipif(
     os.open not in os.supports_dir_fd, reason="needs folder-relative opens"
 )
-def test_2247_open_staged_refuses_a_folder_swapped_after_the_check(
-    tmp_path, monkeypatch
+def test_2364_open_staged_refuses_an_ancestor_swapped_after_the_scope_check(
+    tmp_path,
 ):
-    staged = tmp_path / "library" / "download.mirror" / "assembled"
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.folder_scope import FolderScope
+
+    library = tmp_path / "library"
+    ancestor = library / "references"
+    staged = ancestor / "download.mirror" / "assembled"
     staged.parent.mkdir(parents=True)
     outside = tmp_path / "outside"
-    outside.mkdir()
-    real_open = os.open
+    (outside / "download.mirror").mkdir(parents=True)
+    moved = tmp_path / "moved"
+    folders = FolderScope([library])
+    checks = 0
 
-    def swapped_open(path, flags, *args, **kwargs):
-        # An ancestor replaced by a link resolves the folder elsewhere.
-        if path == staged.parent:
-            path = outside
-        return real_open(path, flags, *args, **kwargs)
+    def allows(path):
+        # A local writer swaps an ancestor for a link to another folder right
+        # after the first scope check and puts it back before any later one.
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            ancestor.unlink()
+            moved.rename(ancestor)
+        allowed = folders.allows(path)
+        if checks == 1:
+            ancestor.rename(moved)
+            try:
+                ancestor.symlink_to(outside, target_is_directory=True)
+            except OSError:
+                moved.rename(ancestor)
+                pytest.skip("symlinks are unavailable")
+        return allowed
 
-    monkeypatch.setattr(os, "open", swapped_open)
-    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {swapped_open})
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    with pytest.raises(resource_mirrors.MirrorError, match="changed when opened"):
+    with (
+        read_scope.limited_to(allows),
+        pytest.raises(resource_mirrors.MirrorError, match="symbolic link"),
+    ):
         resource_mirrors._open_staged(staged, flags, "ab")
-    assert not list(outside.iterdir())
-    assert not staged.exists()
+    assert not list((outside / "download.mirror").iterdir())

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.core.paths import is_reparse_link, retry_windows_file_in_use
+from wgsextract_cli.core.pinned_folder import PinnedFolder, pin_folder
 
 from ._person_photo_common import (
     MAX_PHOTO_BYTES,
@@ -75,38 +76,42 @@ def _valid_key(person_id: str, etag: str, size: int) -> bool:
     )
 
 
-def _is_safe_dir(path: Path) -> bool:
+def _open_cache_dir(cache_root: Path, *, create: bool) -> PinnedFolder | None:
+    """The cache folder, opened relative to the pinned state directory.
+
+    None if it is missing or a link; see :mod:`pinned_folder` for what holds
+    on Windows.
+    """
     try:
-        info = path.lstat()
+        with pin_folder(cache_root.parent) as state:
+            return state.child(cache_root.name, create=create)
     except OSError:
-        return False
-    return not is_reparse_link(info) and stat.S_ISDIR(info.st_mode)
+        return None
 
 
-def _ensure_safe_dir(path: Path) -> bool:
+def _open_person_dir(
+    cache_root: Path, person_id: str, *, create: bool
+) -> PinnedFolder | None:
+    cache = _open_cache_dir(cache_root, create=create)
+    if cache is None:
+        return None
     try:
-        path.mkdir(parents=False, exist_ok=True)
+        with cache:
+            return cache.child(person_id, create=create)
     except OSError:
-        return False
-    return _is_safe_dir(path)
+        return None
 
 
 def _read_regular_thumbnail(
-    path: Path, expected_media_type: AvatarMediaType
+    folder: PinnedFolder, name: str, expected_media_type: AvatarMediaType
 ) -> ThumbnailResult | None:
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
     try:
-        linfo = path.lstat()
+        linfo = folder.lstat(name)
         if is_reparse_link(linfo) or not stat.S_ISREG(linfo.st_mode):
             return None
         if not 0 < linfo.st_size <= MAX_THUMBNAIL_BYTES:
             return None
-        fd = os.open(path, flags)
+        fd = folder.open(name, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         return None
     try:
@@ -143,20 +148,20 @@ def read_cached_thumbnail(
     """Read a validated cached thumbnail for ``(person_id, etag, size)``."""
     if not _valid_key(person_id, etag, size):
         return None
-    if not _is_safe_dir(cache_root):
+    person_dir = _open_person_dir(cache_root, person_id, create=False)
+    if person_dir is None:
         return None
-    person_dir = cache_root / person_id
-    if not _is_safe_dir(person_dir):
-        return None
-    for ext, media_type in _THUMB_FORMATS:
-        result = _read_regular_thumbnail(person_dir / f"{etag}-{size}{ext}", media_type)
-        if result is not None:
-            return result
+    with person_dir:
+        for ext, media_type in _THUMB_FORMATS:
+            name = f"{etag}-{size}{ext}"
+            result = _read_regular_thumbnail(person_dir, name, media_type)
+            if result is not None:
+                return result
     return None
 
 
 def _prune_person_thumbnails(
-    person_dir: Path, keep_etag: str | None, stale_tmp_before: float | None
+    person_dir: PinnedFolder, keep_etag: str | None, stale_tmp_before: float | None
 ) -> None:
     """Delete cached thumbnails not for ``keep_etag`` and temp files from failed writes.
 
@@ -164,8 +169,7 @@ def _prune_person_thumbnails(
     """
     keep_prefix = None if keep_etag is None else f"{keep_etag}-"
     try:
-        with os.scandir(person_dir) as listing:
-            names = [entry.name for entry in listing]
+        names = person_dir.names()
     except OSError:
         return
     for name in names:
@@ -175,9 +179,8 @@ def _prune_person_thumbnails(
             or (keep_prefix is not None and name.startswith(keep_prefix))
         ):
             continue
-        candidate = person_dir / name
         try:
-            info = candidate.lstat()
+            info = person_dir.lstat(name)
             if is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
                 continue
             if (
@@ -186,7 +189,7 @@ def _prune_person_thumbnails(
                 and info.st_mtime >= stale_tmp_before
             ):
                 continue
-            candidate.unlink(missing_ok=True)
+            person_dir.unlink(name)
         except OSError:
             continue
 
@@ -204,52 +207,52 @@ def write_cached_thumbnail(
     ext = _THUMB_EXTENSIONS.get(thumb.media_type)
     if ext is None or not 0 < len(thumb.data) <= MAX_THUMBNAIL_BYTES:
         return
-    if not _ensure_safe_dir(cache_root):
+    person_dir = _open_person_dir(cache_root, person_id, create=True)
+    if person_dir is None:
         return
-    person_dir = cache_root / person_id
-    if not _ensure_safe_dir(person_dir):
-        return
-    target = person_dir / f"{etag}-{size}{ext}"
-    tmp = person_dir / f".thumb.{secrets.token_hex(8)}.tmp"
-    flags = (
-        os.O_WRONLY
-        | os.O_CREAT
-        | os.O_EXCL
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-    )
+    with person_dir:
+        if _write_thumbnail_in(person_dir, f"{etag}-{size}{ext}", thumb.data):
+            _prune_person_thumbnails(
+                person_dir, etag, stale_tmp_before=time.time() - _STALE_TMP_SECONDS
+            )
+
+
+def _write_thumbnail_in(person_dir: PinnedFolder, target: str, data: bytes) -> bool:
+    tmp = f".thumb.{secrets.token_hex(8)}.tmp"
     try:
-        fd = os.open(tmp, flags, 0o600)
+        fd = person_dir.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except OSError:
-        return
+        return False
     try:
-        write_fd_all(fd, thumb.data)
-        retry_windows_file_in_use(lambda: os.replace(tmp, target))
+        write_fd_all(fd, data)
+        retry_windows_file_in_use(lambda: person_dir.replace(tmp, target))
     except OSError:
         try:
-            tmp.unlink(missing_ok=True)
+            person_dir.unlink(tmp)
         except OSError:
             pass
-        return
-    _prune_person_thumbnails(
-        person_dir, etag, stale_tmp_before=time.time() - _STALE_TMP_SECONDS
-    )
+        return False
+    return True
 
 
 def invalidate_person_thumbnails(cache_root: Path, person_id: str) -> None:
     """Remove all cached thumbnails and temp files for ``person_id``."""
     if not _HEX_ID.fullmatch(person_id):
         return
-    if not _is_safe_dir(cache_root):
+    cache = _open_cache_dir(cache_root, create=False)
+    if cache is None:
         return
-    person_dir = cache_root / person_id
-    if not _is_safe_dir(person_dir):
-        return
-    _prune_person_thumbnails(person_dir, None, stale_tmp_before=None)
-    try:
-        person_dir.rmdir()
-    except OSError:
-        pass
+    with cache:
+        try:
+            person_dir = cache.child(person_id)
+        except OSError:
+            return
+        with person_dir:
+            _prune_person_thumbnails(person_dir, None, stale_tmp_before=None)
+        try:
+            cache.rmdir(person_id)
+        except OSError:
+            pass
 
 
 def _has_alpha(image: object) -> bool:

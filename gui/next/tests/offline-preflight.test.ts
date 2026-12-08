@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GenomeFile, Library } from "../src/library.ts";
 import { activeToolDrafts } from "../src/tools/form-validation.ts";
-import { onlineOnlyApproval, onlineOnlyConfirmation, onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
+import {
+  coveringOnlineOnlyConfirmation,
+  onlineOnlyConfirmation,
+  onlineOnlyInputs,
+} from "../src/tools/offline-preflight.ts";
 import type { InputSchema } from "../src/tools/schema.ts";
 
 type LocatedGenomeFile = GenomeFile & { location: string };
@@ -136,23 +140,26 @@ test("#2223: onlineOnlyInputs incorporates preflight input_online_only diagnosti
   );
 });
 
-test("#2411: onlineOnlyApproval binds the confirmation to the estimate digest the person saw", () => {
+test("#2411: coveringOnlineOnlyConfirmation binds the confirmation to the estimate digest the person saw", () => {
   const bam = [{ id: "reads", name: "reads.bam" }];
   const first = { online_only_digest: "a".repeat(64), online_only_references: ["manifest.json"] };
   // A re-estimate swapped /one/manifest.json for /two/manifest.json: same names, new digest.
   const swapped = { online_only_digest: "b".repeat(64), online_only_references: ["manifest.json"] };
   const confirmed = onlineOnlyConfirmation(bam, first);
-  assert.deepEqual(onlineOnlyApproval(bam, first, confirmed), confirmed);
-  assert.equal(onlineOnlyApproval(bam, swapped, confirmed), undefined);
+  assert.deepEqual(coveringOnlineOnlyConfirmation(bam, first, confirmed), confirmed);
+  assert.equal(coveringOnlineOnlyConfirmation(bam, swapped, confirmed), undefined);
 
   // Confirmed before any estimate: the same files with no reference carry forward with the estimate's digest.
   const early = onlineOnlyConfirmation(bam);
   const filesOnly = { online_only_digest: "c".repeat(64), online_only_references: [] };
-  assert.deepEqual(onlineOnlyApproval(bam, undefined, early), { files: "reads", digest: undefined });
-  assert.deepEqual(onlineOnlyApproval(bam, filesOnly, early), { files: "reads", digest: filesOnly.online_only_digest });
+  assert.deepEqual(coveringOnlineOnlyConfirmation(bam, undefined, early), { files: "reads", digest: undefined });
+  assert.deepEqual(coveringOnlineOnlyConfirmation(bam, filesOnly, early), {
+    files: "reads",
+    digest: filesOnly.online_only_digest,
+  });
   // A reference, or a changed file set, asks again.
-  assert.equal(onlineOnlyApproval(bam, first, early), undefined);
+  assert.equal(coveringOnlineOnlyConfirmation(bam, first, early), undefined);
   const withIndex = [...bam, { id: "path:/cloud/reads.bam.bai", name: "reads.bam.bai" }];
-  assert.equal(onlineOnlyApproval(withIndex, filesOnly, early), undefined);
-  assert.equal(onlineOnlyApproval(withIndex, first, confirmed), undefined);
+  assert.equal(coveringOnlineOnlyConfirmation(withIndex, filesOnly, early), undefined);
+  assert.equal(coveringOnlineOnlyConfirmation(withIndex, first, confirmed), undefined);
 });
