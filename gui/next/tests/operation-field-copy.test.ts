@@ -127,3 +127,17 @@ test("#2282: health/pgx absent_to_ref keeps its whole-genome restriction and ali
     }
   });
 });
+
+test("#2282: vcf/sv caller override keeps pbsv PacBio-only limit without changing health/repeats", (t) => {
+  withLocales(t, (locale) => {
+    const svHelp = fieldHelp("caller", "vcf/sv");
+    const repeatHelp = fieldHelp("caller", "health/repeats");
+    assert.ok(svHelp?.trim() && !svHelp.startsWith("next."), `vcf/sv.caller [${locale}]`);
+    assert.ok(repeatHelp?.trim() && !repeatHelp.startsWith("next."), `health/repeats.caller [${locale}]`);
+    assert.notEqual(svHelp, repeatHelp, locale);
+    if (locale === "en") {
+      assert.match(svHelp ?? "", /pbsv is for PacBio reads only/i);
+      assert.match(repeatHelp ?? "", /locus catalog/i);
+    }
+  });
+});

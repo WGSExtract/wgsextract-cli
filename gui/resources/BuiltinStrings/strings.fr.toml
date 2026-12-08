@@ -1102,6 +1102,7 @@
 "next.data.field.aligner-index" = "Index d’aligneur à créer"  # i18n-source-hash:7f9e9342
 "next.data.field.aligner-index-help" = "L’index de bwa-mem2 aligne plus vite mais utilise environ 17 Go de mémoire pour un génome humain. Si les téléchargements sont autorisés, l’index hs38DH est récupéré ; en créer un autre nécessite environ 90 Go de mémoire."  # i18n-source-hash:12cd9f04
 "next.data.field.alignment-preset" = "Préréglage d’alignement"  # i18n-source-hash:5ca5549a
+"next.data.field.alignment-preset-help" = "S’applique uniquement à minimap2 ou pbmm2. Laisser vide pour map-hifi sur des lectures PacBio ou map-ont sur des lectures Nanopore."  # i18n-source-hash:dada6a4b
 "next.data.field.alignment-reference" = "FASTA de référence pour l’alignement"  # i18n-source-hash:f3ecbbc5
 "next.data.field.alignment-reference-help" = "La FASTA GRCh38 indexée de l’alignement correspondant. Laisser vide pour utiliser la FASTA de la bibliothèque dont les noms et longueurs de contigs correspondent."  # i18n-source-hash:444de149
 "next.data.field.all" = "Télécharger tous les exemples"  # i18n-source-hash:e2983730
@@ -1227,6 +1228,7 @@
 "next.data.field.interval" = "Intervalle de table de suffixes"  # i18n-source-hash:f06817d8
 "next.data.field.inventory-only" = "Inventaire local uniquement"  # i18n-source-hash:aaea85e4
 "next.data.field.keep-fastq" = "Conserver les fichiers FASTQ extraits"  # i18n-source-hash:7b70f665
+"next.data.field.keep-fastq-help" = "Conserver les fichiers FASTQ extraits pendant le réalignement au lieu de les supprimer. Les fichiers que vous avez fournis ou réutilisés ne sont jamais supprimés."  # i18n-source-hash:3c0bc5de
 "next.data.field.kind" = "Type d’entrée"  # i18n-source-hash:720140ab
 "next.data.field.lab" = "Marquer comme fichiers originaux du laboratoire"  # i18n-source-hash:5c9790f7
 "next.data.field.layout" = "Structure de dossiers"  # i18n-source-hash:02ed3c57
@@ -1265,8 +1267,10 @@
 "next.data.field.name" = "Nom de l’entrée"  # i18n-source-hash:7a5a6d42
 "next.data.field.naming-build" = "Build pour le nommage des chromosomes"  # i18n-source-hash:abcc7f98
 "next.data.field.native-aligners" = "Aligneurs natifs"  # i18n-source-hash:466ad448
+"next.data.field.native-aligners-help" = "Automatique utilise les versions d’aligneurs WGS Extract installées lorsqu’elles sont disponibles. Désactivé ne les utilise jamais."  # i18n-source-hash:b5fcb58c
 "next.data.field.network" = "Mode réseau"  # i18n-source-hash:31348016
 "next.data.field.new-copy" = "Écrire une nouvelle copie indexée"  # i18n-source-hash:4d433cd7
+"next.data.field.new-copy-help" = "Écrire une nouvelle copie indexée à côté de l’entrée sans l’écraser."  # i18n-source-hash:9f103d2c
 "next.data.field.new-read-group-platform-help" = "La plateforme enregistrée dans un nouveau groupe de lectures. Laisser vide pour la détecter à partir des noms de lectures."  # i18n-source-hash:813bc8d7
 "next.data.field.no-calibration" = "Ignorer l’étalonnage du panneau"  # i18n-source-hash:e2feec03
 "next.data.field.no-gpu-memory-check" = "Ignorer la vérification mémoire GPU"  # i18n-source-hash:78c00e26
@@ -1337,6 +1341,7 @@
 "next.data.field.require-pair" = "Exiger au moins deux échantillons"  # i18n-source-hash:768ec17f
 "next.data.field.rerun-existing-output" = "Relancer même si le résultat existe"  # i18n-source-hash:09c7c16a
 "next.data.field.resolve-rsids" = "Résoudre les identifiants dbSNP"  # i18n-source-hash:2dc4a209
+"next.data.field.resolve-rsids-help" = "Associer les alias dbSNP fournis aux identifiants actuels et laisser vides les identifiants de marqueurs retirés ou ambigus."  # i18n-source-hash:5034d666
 "next.data.field.resource-build" = "Build de la ressource"  # i18n-source-hash:0a22d296
 "next.data.field.resource-release" = "Version de la ressource"  # i18n-source-hash:6560687b
 "next.data.field.restart" = "Relancer toutes les étapes"  # i18n-source-hash:31c0db74
@@ -1358,6 +1363,7 @@
 "next.data.field.status-help" = "Vérifie si les rapports enregistrés par tranches de profondeur sont plus récents que l’entrée."  # i18n-source-hash:0e10d5be
 "next.data.field.subset-wes-help" = "Ne garder que les lectures des régions d’exome (WES) de la bibliothèque de référence. L’entrée doit être en GRCh37 ou GRCh38."  # i18n-source-hash:830ad926
 "next.data.field.sv-caller" = "Appelant de variants structuraux"  # i18n-source-hash:6ef2b832
+"next.data.field.sv-caller-help" = "pbsv est réservé aux lectures PacBio. Laisser vide pour choisir Sniffles pour les lectures longues ou Delly pour les lectures courtes."  # i18n-source-hash:145bf367
 "next.data.field.sv-long-read-help" = "Appelle avec Sniffles, sauf si vous choisissez pbsv pour des lectures PacBio."  # i18n-source-hash:8d34d83e
 "next.data.field.sv-region-help" = "Laisser vide pour l’entrée entière, ou saisir des coordonnées telles que chr1:101–200. pbsv n’accepte qu’une seule région."  # i18n-source-hash:81594867
 "next.data.field.tag" = "Étiquettes d’exemple"  # i18n-source-hash:344c61c9
@@ -1467,7 +1473,7 @@
 "next.data.recipe.annotation-recipe" = "Flux d’annotation"  # i18n-source-hash:f1d914c7
 "next.data.recipe.annotation-source" = "Source d'annotation"  # i18n-source-hash:0630d630
 "next.data.recipe.apply-alleles" = "Appliquer les allèles"  # i18n-source-hash:14f86eb6
-"next.data.recipe.associated-contigs-depend-on-the-verified" = "Les contigs associés dépendent de la référence vérifiée."  # i18n-source-hash:c9cfe1d9
+"next.data.recipe.associated-contigs-depend-on-the-verified" = "Principal ne lit que chrY. Associés lit aussi les contigs associés au Y qualifiés par la référence vérifiée, comme GRCh38 chrY_KI270740v1_random."  # i18n-source-hash:c96a30c9
 "next.data.recipe.auto-chooses-a-local-aligner-for" = "Auto choisit un aligneur local pour le type de lecture et la référence."  # i18n-source-hash:ab600802
 "next.data.recipe.automatic" = "Automatique"  # i18n-source-hash:ac9041e7
 "next.data.recipe.automatic-offline" = "Automatique (hors ligne)"  # i18n-source-hash:6015b304
@@ -1574,7 +1580,7 @@
 "next.data.recipe.choose-the-sources-to-combine-the" = "Choisissez les sources à combiner. La chaîne d'annotation locale transporte les colonnes d'une piste à l'autre."  # i18n-source-hash:3acedde2
 "next.data.recipe.choose-the-species-whose-reference-should" = "Choisissez les espèces dont la référence doit être utilisée pour l'alignement."  # i18n-source-hash:ca529071
 "next.data.recipe.choose-the-tree-used-to-name" = "Choisissez l'arbre utilisé pour nommer la lignée."  # i18n-source-hash:1dd06ecb
-"next.data.recipe.choose-the-whole-genome-cadd-score" = "Choisissez la table de partition CADD pour les variantes à une lettre."  # i18n-source-hash:21aade9f
+"next.data.recipe.choose-the-whole-genome-cadd-score" = "Choisissez la table de scores CADD du génome entier pour les variants ponctuels correspondant au build de votre entrée."  # i18n-source-hash:c4658c21
 "next.data.recipe.choose-two-or-more-coordinate-sorted" = "Choisissez deux ou plusieurs fichiers BAM triés par coordonnées ou CRAM sur la même référence."  # i18n-source-hash:3a64e736
 "next.data.recipe.choose-two-to-ten-files-with" = "Choisissez deux à dix fichiers. Avec Utiliser le premier appel, l'ordre montré décide quel fichier prend la priorité. La majorité a besoin de plus de la moitié des fichiers appelés."  # i18n-source-hash:33d7dfbc
 "next.data.recipe.choose-variants-aligned-reads-or-a" = "Choisissez des variantes, des lectures alignées ou un dossier contenant ces fichiers. Les sorties VEP antérieures sont ignorées."  # i18n-source-hash:9fa8f072
@@ -1731,7 +1737,7 @@
 "next.data.recipe.leave-blank-to-write-the-count" = "Laissez en blanc pour écrire les tables de comptage à côté du FASTA."  # i18n-source-hash:a930d414
 "next.data.recipe.leave-imputed-genotypes-below-this-probability" = "Laisser les génotypes imputés sous cette probabilité vide."  # i18n-source-hash:0814a6db
 "next.data.recipe.leave-low-confidence-genotypes-blank" = "Laissez les génotypes peu fiables en blanc."  # i18n-source-hash:d9a62dba
-"next.data.recipe.limit-the-run-to-selected-catalog" = "Limitez l'exécution aux loci de catalogue sélectionnés."  # i18n-source-hash:1a0f49c9
+"next.data.recipe.limit-the-run-to-selected-catalog" = "Limiter l’exécution aux loci de catalogue sélectionnés. Saisissez les identifiants de locus exactement, comme HTT,FMR1,AR."  # i18n-source-hash:7952b910
 "next.data.recipe.list-possible-chip-revisions" = "Énumérer les révisions possibles des puces"  # i18n-source-hash:0e2396ca
 "next.data.recipe.local-alphamissense-data" = "Données locales AlphaMissense"  # i18n-source-hash:5eb08759
 "next.data.recipe.local-cadd-data" = "Données locales CADD"  # i18n-source-hash:181c26e0
@@ -1863,7 +1869,7 @@
 "next.data.recipe.report-manifest-or-folder" = "Rapport, manifeste ou dossier"  # i18n-source-hash:ec6e99e9
 "next.data.recipe.require-at-least-this-many-supporting" = "Exiger au moins ces nombreuses lectures de support pour un marqueur."  # i18n-source-hash:a2efb818
 "next.data.recipe.require-this-size-similarity-when-matching" = "Nécessite cette similarité de taille lors de la correspondance d'une insertion au catalogue."  # i18n-source-hash:050f8745
-"next.data.recipe.required-before-checking-inputs" = "Requis avant de vérifier les entrées."  # i18n-source-hash:e7ea0024
+"next.data.recipe.required-before-checking-inputs" = "Confirmez que ces classifications automatisées sont réservées à la recherche et ne constituent pas un diagnostic."  # i18n-source-hash:163bd8cc
 "next.data.recipe.requires-a-grch38-vcf-annotated-with" = "Nécessite un GRCh38 VCF annoté avec des vep-rs et des ressources fastVEP locales correspondantes. Une sortie VCF ou Ensembl VEP simple ne contient pas les preuves requises."  # i18n-source-hash:8b279ccc
 "next.data.recipe.requires-a-vep-rs-annotated-vcf" = "Nécessite un VCF annoté vep-rs. N'utilisez pas de classifications automatisées pour le diagnostic, le traitement ou les décisions de reproduction."  # i18n-source-hash:f1ce7e16
 "next.data.recipe.resampling-runs" = "Rééchantillonnage"  # i18n-source-hash:b534b9a9
@@ -1909,7 +1915,7 @@
 "next.data.recipe.skip-calls-near-reference-gaps" = "Sauter les appels près des lacunes de référence"  # i18n-source-hash:68c4ecda
 "next.data.recipe.skip-sample-confidence-outputs" = "Sauter les sorties de confiance de l'échantillon"  # i18n-source-hash:4b493e31
 "next.data.recipe.skip-variant-calling" = "Ignorer l’appel de variants"  # i18n-source-hash:761a2f35
-"next.data.recipe.skip-variants-in-or-near-gaps" = "Sauter les variantes dans ou près des lacunes à l'aide des données d'écart de référence sauvegardées."  # i18n-source-hash:6bc47b8e
+"next.data.recipe.skip-variants-in-or-near-gaps" = "Ignorer les variants dans ou près des lacunes de la référence. Nécessite d’abord la sortie Count Ns de la référence ; sans elle, l’exécution avertit et conserve tous les variants."  # i18n-source-hash:af93e3dd
 "next.data.recipe.small-insertions-and-deletions" = "Petites insertions et suppressions."  # i18n-source-hash:c116c760
 "next.data.recipe.small-variant-calls-vcf" = "Appels de petites variables (VCF)"  # i18n-source-hash:027cbf27
 "next.data.recipe.small-variant-output" = "Sortie de petites variables"  # i18n-source-hash:eb8b258a
@@ -1947,7 +1953,7 @@
 "next.data.recipe.the-matching-local-cache-must-use" = "Le cache local correspondant doit utiliser ce moteur et la construction de référence."  # i18n-source-hash:8f6447af
 "next.data.recipe.the-report-helps-compare-variant-sets" = "Le rapport aide à comparer des ensembles de variantes et à repérer des paramètres inhabituels. Il ne modifie pas les fichiers d'entrée."  # i18n-source-hash:ca3679ed
 "next.data.recipe.the-smaller-panel-is-faster-but" = "Le plus petit panneau est plus rapide mais a des estimations plus bruyantes."  # i18n-source-hash:3a1a9cec
-"next.data.recipe.the-strand-of-these-markers-cannot" = "Le brin de ces marqueurs ne peut être déterminé à partir des allèles seuls."  # i18n-source-hash:ddf2daad
+"next.data.recipe.the-strand-of-these-markers-cannot" = "Le brin de ces marqueurs ne peut pas être déterminé à partir des seuls allèles. Conserver, par défaut, les écrit tels qu’appelés ; Sans appel les laisse vides."  # i18n-source-hash:4fb9c70c
 "next.data.recipe.the-table-has-one-row-per" = "La table a une ligne par allèle alterné. Le lecteur in-app a besoin de l'index SQLite sauvegardé. La table reflète les appels d'entrée, pas un diagnostic."  # i18n-source-hash:fb5cf228
 "next.data.recipe.the-vendor-layout-is-preserved-markers" = "La disposition du fournisseur est préservée. Les marqueurs sans une position correspondante sur le même chromosome sont laissés tomber."  # i18n-source-hash:d8f4f739
 "next.data.recipe.these-files-are-written-locally-wgs" = "Ces fichiers sont écrits localement. WGS Extract ne les télécharge pas sur ces services."  # i18n-source-hash:bdd94837
@@ -1981,7 +1987,7 @@
 "next.data.recipe.use-the-installed-ybrowse-snp-targets" = "Utilisez les cibles YBrowse SNP installées et les annotations allèles au lieu d'appeler sur toute la portée Y."  # i18n-source-hash:fb55d898
 "next.data.recipe.use-the-whole-alignment-or-enter" = "Utilisez l'alignement complet ou entrez une région qui contient toutes vos cibles BED."  # i18n-source-hash:8a35d3c5
 "next.data.recipe.use-this-sample-name-for-every" = "Utilisez ce nom d'exemple pour chaque groupe de lecture de sortie. Définissez-le si les fichiers d'entrée utilisent des noms différents pour la même personne."  # i18n-source-hash:e3706791
-"next.data.recipe.use-zero-to-turn-off-the" = "Utilisez zéro pour désactiver l'avertissement de profondeur."  # i18n-source-hash:c997331c
+"next.data.recipe.use-zero-to-turn-off-the" = "Laisser vide pour utiliser vos réglages : 15 pour les chromosomes diploïdes, 3 pour chrY et mtDNA. Une valeur saisie ici s’applique à chaque contig. Utilisez 0 pour désactiver l’avertissement."  # i18n-source-hash:f8fb795b
 "next.data.recipe.used-to-estimate-intervals-enter-zero" = "Utilisé pour estimer les intervalles de 95 %."  # i18n-source-hash:90f6a4d5
 "next.data.recipe.variant-calls-vcf" = "Variante des appels (VCF)"  # i18n-source-hash:08222661
 "next.data.recipe.variant-file" = "Dossier de la variante"  # i18n-source-hash:e831d97a

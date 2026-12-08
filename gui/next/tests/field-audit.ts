@@ -131,6 +131,7 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
   "sample/set.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
   "sample/show.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
   "sample/unset.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
+  "vcf/merge.output": "The generic output help already asks for a separate file, so the input is never replaced.",
   "vcf/phase.region": "The generic region help says blank means the whole input, which keeps “only these regions”.",
   "vcf/to-fasta.region": "The generic region help says blank means the whole input, which keeps “only this region”.",
 };

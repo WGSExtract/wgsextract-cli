@@ -171,7 +171,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "vep/run": ["next.data.field.ploidy", "next.data.field.vep-ploidy-help"],
   },
   preset: {
-    ...forOps(["reads/align", "reads/realign"], ["next.data.field.alignment-preset"]),
+    ...forOps(
+      ["reads/align", "reads/realign"],
+      ["next.data.field.alignment-preset", "next.data.field.alignment-preset-help"]
+    ),
     "methylation/regions": ["next.data.field.region-set", "next.data.field.region-set-help"],
     "vep/run": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
   },
@@ -390,6 +393,9 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   },
   "vcf/deepvariant": { ont: ["next.data.field.ont", "next.data.field.deepvariant-ont-help"] },
   "vcf/impute": { input: ["next.data.recipe.input-file", "next.data.field.impute-input-help"] },
+  "vcf/sv": {
+    caller: ["next.data.recipe.caller", "next.data.field.sv-caller-help"],
+  },
   "vcf/trio": {
     proband: ["next.data.recipe.child", "next.data.recipe.choose-the-child-s-vcf-or"],
     mother: ["next.data.recipe.mother", "next.data.recipe.choose-the-mother-s-file-use"],

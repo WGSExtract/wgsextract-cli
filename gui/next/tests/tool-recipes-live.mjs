@@ -23,7 +23,7 @@ const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|over
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
 // #2282: CLI help with one of these words states a restriction, precondition or risk that desktop help must keep.
 const caveatWords =
-  /\b(?:only|not|incompatible|bias(?:es|ed)?|overrid(?:e|es|ing)|bypass(?:es|ing)?|requires?|must|unless|whole-genome|exomes?|risks?|unsafe|warnings?)\b/i;
+  /\b(?:only|not|incompatible|bias(?:es|ed)?|overrid(?:e|es|ing)|bypass(?:es|ing)?|requires?|must|unless|whole-genome|exomes?|risks?|unsafe|warnings?|needs?|never|refused|GRCh\d+|hg(?:19|38))\b/i;
 const extraScoreFile = {
   label: [/score cutoff.*extra variant file/i],
   help: [/also write/i, /at or above/i, /separate file/i],
@@ -46,7 +46,9 @@ const requiredCopy = {
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
+  "lineage/mt.tree": { help: [/non-commercial/i] },
   "lineage/y.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
+  "lineage/y.assume_reference": { help: [/bias/i, /unsafe/i] },
   "lineage/y-str.build": buildOverride,
   "methylation/pileup.context": { help: [/cpg sites or all cytosines/i, /overrides the configured setting/i] },
   "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },
@@ -283,7 +285,8 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
         assert.ok(!names.has(name), `${op}.${name} is listed twice`);
         names.add(name);
       }
-      for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
+      for (const field of resolveRows(params, recipe, op)) {
+        const { name, schema, presentation, advanced } = field;
         const key = `${op}.${name}`;
         if (presentation?.reorder)
           assert.ok(
@@ -302,7 +305,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
           expectedCopy.delete(key);
           for (const [part, patterns] of Object.entries(contract)) {
             for (const pattern of patterns)
-              assert.match(presentation?.[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
+              assert.match(presentation?.[part] ?? field[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
           }
         }
         if (advanced) continue;
