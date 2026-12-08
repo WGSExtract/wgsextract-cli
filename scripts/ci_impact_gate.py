@@ -32,6 +32,7 @@ from scripts.ci_select_tests import (
     import_graph,
     ready_test_selection,
     select_tests,
+    selection_context,
 )
 from scripts.ci_test_dependencies import test_inputs
 
@@ -162,14 +163,7 @@ def plan(
     )
     if isinstance(extra, str):
         return fallback(extra)
-    # A failed nightly's map leaves out incomplete observations; keep the routed tests.
-    unobserved = set(manifest.get("excluded_tests", ())) & tests
-    if selection != "all":
-        unobserved &= set(selection)
-    return {
-        "mode": "symbol",
-        "selection": sorted(selected | (extra & tests) | unobserved),
-    }
+    return {"mode": "symbol", "selection": sorted(selected | (extra & tests))}
 
 
 def _prune_unrelated_tasks(data: dict[str, Any]) -> None:
@@ -248,7 +242,7 @@ def _drift_tests(
     evidence: dict[str, Any],
     legacy: set[str],
 ) -> set[str] | str:
-    """Main's changes since the map count only where they can reach this PR."""
+    """Keep routed tests affected by drift, even without a direct import path."""
     changed = {path for c in diff.changes for path in (c.before, c.after) if path}
     modules = {module_name(path) for path in changed if path.endswith(".py")}
     graphs: dict[str, ImportGraph] = {}
@@ -273,7 +267,7 @@ def _drift_tests(
         return frozenset(reached)
 
     def reaches_pr(path: str, rev: str) -> bool:
-        """Count any transitive path to the PR; uncertainty cannot exclude drift."""
+        """An import path or uncertainty can bring in tests outside legacy routing."""
         reached = closure(path, rev)
         return (
             path in changed
@@ -286,7 +280,7 @@ def _drift_tests(
 
     readers = test_inputs(root)
     extra: set[str] = set()
-    unobserved: list[ChangedPath] = []
+    unobserved: dict[bool, list[ChangedPath]] = {True: [], False: []}
     for change in drift.changes:
         # The tested base's version decides; a deletion is judged as it was.
         path, rev = (
@@ -298,34 +292,38 @@ def _drift_tests(
         if path in tests:
             if reaches_pr(path, rev):
                 extra.add(path)
+        elif path in {"conftest.py", "tests/conftest.py"}:
+            return "legacy-test-harness-changed-since-map"
         elif path.endswith(".py") and path.startswith(("tests/", SOURCE)):
-            if not reaches_pr(path, rev):
-                continue
-            if path == "tests/conftest.py":
-                return "legacy-test-harness-changed-since-map"
+            reaches = reaches_pr(path, rev)
+            # Callbacks and fixtures can affect a routed test without importing PR code.
+            eligible = tests if reaches else legacy
             if path.startswith("tests/"):
-                name = module_name(path)
-                extra.update(
-                    test
-                    for test in tests
-                    if (reached := closure(test, drift.head)) is None or name in reached
-                )
+                if path.endswith("/conftest.py"):
+                    directory = path.removesuffix("conftest.py")
+                    extra.update(
+                        test for test in eligible if test.startswith(directory)
+                    )
+                else:
+                    name = module_name(path)
+                    extra.update(
+                        test
+                        for test in eligible
+                        if (reached := closure(test, rev)) is None or name in reached
+                    )
             elif evidence["modules"].get(change.before or path):
-                extra.update(_drifted_callers(root, drift, change, evidence))
+                extra.update(_drifted_callers(root, drift, change, evidence) & eligible)
             elif path not in changed:
                 # The PR's own rules already treat its unobserved files.
-                unobserved.append(change)
-        elif path == "conftest.py":
-            if reaches_pr(path, rev):
-                return "legacy-test-harness-changed-since-map"
+                unobserved[reaches].append(change)
         elif path in LOCKS:
             if path == "pixi.lock" or _settings_changed(
                 root, path, drift.base, drift.head
             ):
                 return "legacy-test-harness-changed-since-map"
-            extra.update(_readers(readers, path) & legacy)
+            extra.update(_readers(root, readers, path) & legacy)
         elif path.startswith(("tests/", SOURCE)):
-            known = _readers(readers, path)
+            known = _readers(root, readers, path)
             if not known:
                 return (
                     "legacy-test-harness-changed-since-map"
@@ -333,20 +331,25 @@ def _drift_tests(
                     else "legacy-unobserved-source-drift"
                 )
             extra.update(known & legacy)
-    if unobserved:
+    for reaches, changes in unobserved.items():
+        if not changes:
+            continue
         if any(
             path.endswith(("/__init__.py", "/__main__.py"))
-            for change in unobserved
+            for change in changes
             for path in (change.before, change.after)
             if path
         ):
             return "legacy-unobserved-source-drift"
-        unknown = ImpactDiff(drift.base, drift.head, tuple(unobserved))
+        unknown = ImpactDiff(drift.base, drift.head, tuple(changes))
         importers = _static_drift_importers(root, unknown, tests)
         if importers is None:
             return "legacy-unobserved-source-drift"
-        static, _, _ = compute(root, unknown, tests, evidence, symbol_only=True)
-        extra.update(importers | set(static["symbol"]))
+        if reaches:
+            static, _, _ = compute(root, unknown, tests, evidence, symbol_only=True)
+            extra.update(importers | set(static["symbol"]))
+        else:
+            extra.update(importers & legacy)
     return extra
 
 
@@ -370,18 +373,29 @@ def _drifted_callers(
         broad = symbol_delta(before, after).broad
     except (SyntaxError, ValueError, subprocess.CalledProcessError):
         return users
-    if scopes.initialization or broad:
-        return users
     functions: dict[str, list[str]] = evidence["functions"].get(old, {})
-    return {test for name in scopes.functions for test in functions.get(name, ())}
+    if (
+        scopes.initialization
+        or broad
+        or any(not functions.get(name) for name in scopes.functions)
+    ):
+        return users
+    return {test for name in scopes.functions for test in functions[name]}
 
 
-def _readers(readers: dict[str, frozenset[str]], path: str) -> set[str]:
-    return {
-        test
-        for pattern, owners in readers.items()
+def _readers(root: Path, readers: dict[str, frozenset[str]], path: str) -> set[str]:
+    owners = {
+        owner
+        for pattern, modules in readers.items()
         if fnmatch.fnmatchcase(path, pattern)
-        for test in owners
+        for owner in modules
+    }
+    if not owners:
+        return set()
+    context = selection_context(root)
+    modules = {context.by_path[owner] for owner in owners if owner in context.by_path}
+    return (owners & context.tests.keys()) | {
+        test for test, reached in context.closures.items() if reached & modules
     }
 
 

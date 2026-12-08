@@ -154,35 +154,23 @@ def test_1464_only_full_ubuntu_main_runs_publish_observations(
     }
     assert matches_workflow_condition(gate[1], inputs) is trusted
 
-    # #2292: a nightly with test failures can export a map; an interrupted run cannot.
-    for name, outcomes, step in [
-        ("Export Linux test observations", {"success", "failure"}, "regular-pytest"),
-        ("Publish main's Linux observation artifact", {"success"}, "impact-map"),
-        ("Attribute failed daily Linux tests", {"failure"}, "regular-pytest"),
-        ("Upload Linux selector miss receipts", {"failure"}, "regular-pytest"),
+    for name, outcome, step in [
+        ("Export Linux test observations", "success", "regular-pytest"),
+        ("Publish main's Linux observation artifact", "success", "impact-map"),
+        ("Attribute failed daily Linux tests", "failure", "regular-pytest"),
+        ("Upload Linux selector miss receipts", "failure", "regular-pytest"),
     ]:
         condition = re.search(r"if: \$\{\{ (.+) \}\}", suite_step(name))
         assert condition is not None
-        for actual, status in (
-            ("success", "0"),
-            ("failure", "1"),
-            ("failure", "2"),
-            ("skipped", ""),
-        ):
-            interrupted_export = (
-                step == "regular-pytest"
-                and status == "2"
-                and name == "Export Linux test observations"
-            )
+        for actual in ("success", "failure", "skipped"):
             assert matches_workflow_condition(
                 condition[1],
                 {
                     "cancelled()": False,
                     "steps.backstop.outputs.trusted": "true" if trusted else "",
-                    "steps.regular-pytest.outputs.pytest-status": status,
                     f"steps.{step}.outcome": actual,
                 },
-            ) is (trusted and actual in outcomes and not interrupted_export), name
+            ) is (trusted and actual == outcome), name
 
 
 @pytest.mark.skipif(

@@ -35,7 +35,7 @@ def trusted_runs(
         query = urlencode(
             {
                 "event": event,
-                "status": "completed",
+                "status": "success",
                 "branch": "main",
                 "per_page": 50,
             }
@@ -46,8 +46,7 @@ def trusted_runs(
             if run.get("event") == event
             and run.get("head_branch") == "main"
             and run.get("path") == f".github/workflows/{WORKFLOW}"
-            # A red nightly still publishes a map without its failing tests.
-            and run.get("conclusion") in {"success", "failure"}
+            and run.get("conclusion") == "success"
             and str(run.get("updated_at", "")) >= recent
             and (run.get("head_repository") or {}).get("full_name") == repository
         )
@@ -105,7 +104,7 @@ def fetch(
     *,
     api: ArtifactApi = gh_api_bytes,
 ) -> int | None:
-    """Write only a map validated against a trusted run and the tested base."""
+    """Write only a map validated against a successful run and the tested base."""
     output.unlink(missing_ok=True)
     candidate = output.with_suffix(".candidate")
     try:

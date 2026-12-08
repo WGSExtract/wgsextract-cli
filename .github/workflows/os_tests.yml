@@ -380,7 +380,6 @@ jobs:
             printf '%s\n' "$status" > out/shard-exit-status
             printf '%s\n' "$SHARD_COUNT" > out/shard-count
           fi
-          printf 'pytest-status=%s\n' "$status" >> "$GITHUB_OUTPUT"
           exit "$status"
       - name: Summarize the ready Ubuntu test budget
         if: ${{ !cancelled() && inputs.os == 'ubuntu' && github.event_name == 'pull_request' && strategy.job-total == 1 && steps.regular-pytest.outcome == 'success' }}
@@ -446,17 +445,14 @@ jobs:
             out/test-scope.json
             out/shard-exit-status
             out/shard-count
-      # Exit 1 means test failures, not an interrupted or misconfigured run (#2292).
       - name: Export Linux test observations
         id: impact-map
-        if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && (steps.regular-pytest.outcome == 'success' || (steps.regular-pytest.outcome == 'failure' && steps.regular-pytest.outputs.pytest-status == '1')) }}
+        if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 3
-        env:
-          OUTCOME: ${{ steps.regular-pytest.outcome }}
         run: >-
           pixi run -e dev --no-install python -m scripts.ci_impact_observations
-          --coverage-file out/.coverage --junit out/pytest.xml --outcome "$OUTCOME"
+          --coverage-file out/.coverage --junit out/pytest.xml
           --output out/test-impact-map/linux.json.gz
           --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Publish main's Linux observation artifact

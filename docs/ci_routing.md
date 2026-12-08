@@ -883,7 +883,8 @@ misses must become selector regressions rather than suppressed failures.
 Add `--lane-maps DIR --jobs N` (with `--reuse-evidence` to reuse PR logs) to
 replay the Linux observation-map decision on each PR's squash commit and
 parent, using the newest trusted Linux map available at merge time. Maps
-expire after seven days, so replay recent PRs.
+expire after seven days, so replay recent PRs. Regenerate older replay
+records without `--reuse-evidence` if they lack squash commit IDs.
 It writes `lanes.json` and `lanes-summary.json`: per-lane modes, routed and
 narrowed misses by the failing job's lane, and estimated runner-minutes from
 post-cutover lane medians scaled by the map's per-file test time. Only the
@@ -1611,36 +1612,39 @@ input and emits a warning. A changed input the map cannot model keeps the
 static selector's tests for that input; the gate keeps the legacy selection
 only when the static selector also fails open for it.
 
-Main's changes between the map and the tested base (drift) count only where
-they can reach the PR's own changes ([#2292](https://github.com/WGSExtract/wgsextract-cli/issues/2292)).
-Each drifted file is judged as it is in the checked-out PR tree, and a
-deleted one as it was when the map was recorded:
+Main's changes between the map and the tested base (drift) can affect tests
+through imports, callbacks, overrides, or fixtures
+([#2292](https://github.com/WGSExtract/wgsextract-cli/issues/2292)). The gate
+keeps affected tests from the legacy routed selection even when the drifted
+file does not import the PR's changes. It also adds affected tests outside
+that selection if the drifted file itself changed in the PR, its imports
+reach the PR transitively (including through package initializers), or its
+import closure cannot be resolved. It checks that reachability in the
+checked-out PR tree, or in the map tree for deleted files.
 
 - A test added or edited since the map is selected when its static import
-  closure reaches a file the PR changes.
-- Other drifted Python files count when they import a PR-changed module
-  through any chain of imports (including package initializers), or are
-  themselves changed by the PR.
-- For a counted, observed module, the gate adds the tests that ran its
-  drifted functions when the map was recorded, or all its observed users when
-  its initialization changed. For a counted module the map never observed and
-  the PR does not change, it follows the static import closure at the map
-  commit and tested base, so tests of newly added and deleted modules can
-  still be selected.
-- A counted test helper adds the tests that import it; a counted nested
-  `conftest.py` adds its directory's tests.
+  closure reaches a file the PR changes or cannot be resolved.
+- An observed module adds the tests that ran its drifted functions when the
+  map was recorded, or all its observed users when its initialization
+  changed or a drifted function has no recorded callers. For a module the
+  map never observed and the PR does not change,
+  the gate follows the static import closure at the map commit and tested
+  base, so tests of newly added and deleted modules can still be selected.
+- A test helper adds the tests that import it. A nested `conftest.py` adds
+  the tests under its directory, including when the file is deleted.
 - Drifted non-Python files under `tests/` or the package add their declared
-  or static readers that the legacy selection also chose.
+  or static readers (including tests using a reader through a helper or
+  fixture) that the legacy selection also chose.
 - Edits to `pixi.toml` or `pyproject.toml` that leave the lockfile, pytest
   settings, the `test-ci` task and its dependencies, and environment
   definitions unchanged are treated as data. Unrelated task, tool-table,
   version and comment edits no longer invalidate the map.
 
-The gate keeps the legacy selection when counted drift has no resolvable test
-importers, includes unresolved dynamic imports or an unobserved package
-initializer, or changes a non-Python input with no known readers, pytest or
-environment settings or `pixi.lock`. It does the same when `tests/conftest.py`
-or a root `conftest.py` changed and imports the PR's changes.
+The gate keeps the legacy selection when unobserved source drift has no
+resolvable test importers, includes unresolved dynamic imports or an
+unobserved package initializer, or when drift changes a non-Python input
+with no known readers, pytest or environment settings, or `pixi.lock`. It
+also falls back for any change to `tests/conftest.py` or root `conftest.py`.
 A universal scope on a ready PR exercises the routed fast
 fallback without cached passes (`universal-fast`); nightly still runs all tests.
 The planner still selects the newline scanner for changed package Python and
@@ -1656,19 +1660,10 @@ Both triggers run the full regular suite without skipping from either result
 cache. A passing run refreshes main's test cache and exports the Linux
 observation map as a seven-day workflow artifact, separate from the
 evictable Actions cache. Dispatches on other refs cannot publish that map.
-A nightly with ordinary test failures can still export a map
-([#2292](https://github.com/WGSExtract/wgsextract-cli/issues/2292)).
-The manifest records failing or incompletely observed test files as
-`excluded_tests` and removes the observations for every source they reached
-(`excluded_sources`). Passing cases without a matching coverage run context
-make their whole test file incomplete. The selector treats excluded sources
-as unobserved and keeps excluded test files in the routed selection.
-Interrupted runs, xdist worker crashes, and missing or unmappable JUnit
-evidence cannot publish a map.
 The Ubuntu jobs and activation canary use a read-only Actions token to find
-the latest compatible artifact from a successful or failed scheduled or full
-manual Ubuntu run on main. The artifact digest, run and attempt, source
-ancestry, Pixi lock, Python version, and 48-hour freshness limit must all match.
+the latest compatible artifact from a successful scheduled or full manual
+Ubuntu run on main. The artifact digest, run and attempt, source ancestry,
+Pixi lock, Python version, and 48-hour freshness limit must all match.
 Absent or incompatible artifacts leave the legacy selection in force.
 The merge queue does not change its test selection based on this map.
 Where the suite provides pytest node IDs, the failure replay reruns only those

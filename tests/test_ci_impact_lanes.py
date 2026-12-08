@@ -1,22 +1,19 @@
-"""#2292: scope drift and incomplete nightly observations on Ubuntu."""
+"""#2292: scope drift for Ubuntu observation-map selection."""
 
 import gzip
 import hashlib
 import json
 import platform
 import subprocess
-import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import coverage
 import pytest
 
 from scripts.ci_impact_gate import plan
 from scripts.ci_impact_observations import SCHEMA
-from scripts.ci_impact_observations import main as export_observations
 from scripts.ci_impact_replay import replay_lanes
 
 Write = Callable[[str, str], None]
@@ -57,8 +54,6 @@ def write_map(
         json.dump(
             {
                 "manifest": {
-                    "excluded_tests": [],
-                    "excluded_sources": [],
                     "source_sha": source_sha,
                     "schema": SCHEMA,
                     "platform": "Linux",
@@ -194,6 +189,192 @@ def test_2292_drift_adds_callers_of_drifted_functions_not_module_users(
     }
 
 
+@pytest.mark.parametrize("new_function", [False, True], ids=["changed", "new"])
+def test_2292_drift_keeps_routed_callers_of_a_changed_callback_dispatch(
+    tmp_path: Path, repo: tuple[Callable[..., str], Write], new_function: bool
+) -> None:
+    git, write = repo
+    shared = "src/wgsextract_cli/core/shared.py"
+    dispatch = "src/wgsextract_cli/core/dispatch.py"
+    run_test = "tests/test_run.py"
+    shared_test = "tests/test_shared.py"
+    other_test = "tests/test_dispatch.py"
+    write(shared, "def helper(): return 'old'\n")
+    initial_dispatch = "def skip(fn): return 'skip'\n"
+    if not new_function:
+        initial_dispatch += "def apply(fn): return skip(fn)\n"
+    write(dispatch, initial_dispatch)
+    write(
+        "src/wgsextract_cli/core/runner.py",
+        "from . import dispatch\nfrom .shared import helper\n"
+        "def run(): return getattr(dispatch, 'apply', dispatch.skip)(helper)\n",
+    )
+    write(run_test, "from wgsextract_cli.core.runner import run\n")
+    write(shared_test, "from wgsextract_cli.core.shared import helper\n")
+    entry = "skip" if new_function else "apply"
+    write(
+        other_test,
+        f"from wgsextract_cli.core.dispatch import {entry}\n"
+        f"def test_dispatch(): assert {entry}(lambda: 'other')\n",
+    )
+    git("add", ".")
+    git("commit", "-qm", "Map")
+    map_sha = git("rev-parse", "HEAD")
+    write(dispatch, "def skip(fn): return 'skip'\ndef apply(fn): return fn()\n")
+    git("commit", "-qam", "Invoke callbacks without importing them")
+    base = git("rev-parse", "HEAD")
+    write(shared, "def helper(): return 'new'\n")
+    git("commit", "-qam", "Change the shared helper")
+    map_path = tmp_path / "map.json.gz"
+    write_map(
+        map_path,
+        map_sha,
+        {
+            "observed_tests": [run_test, shared_test, other_test],
+            "modules": {shared: [shared_test], dispatch: [run_test, other_test]},
+            "functions": {
+                shared: {"helper": [shared_test]},
+                dispatch: {entry: [run_test, other_test]},
+            },
+        },
+    )
+    assert plan(
+        tmp_path,
+        event="pull_request",
+        base=base,
+        observations=map_path,
+        legacy=json.dumps([run_test, shared_test]),
+        disabled=False,
+    ) == {"mode": "symbol", "selection": [run_test, shared_test]}
+
+
+@pytest.mark.parametrize(
+    "scope", ["", "tests/", "tests/reports/"], ids=["root", "tests", "nested"]
+)
+def test_2292_conftest_drift_keeps_routed_tests_after_autouse_env_fixture_removed(
+    tmp_path: Path, repo: tuple[Callable[..., str], Write], scope: str
+) -> None:
+    git, write = repo
+    shared = "src/wgsextract_cli/core/shared.py"
+    report = "src/wgsextract_cli/core/report.py"
+    render_test = "tests/reports/test_render.py"
+    shared_test = "tests/test_shared.py"
+    write(shared, "def helper(): return 'old'\n")
+    write(
+        report,
+        "from os import getenv\nfrom .shared import helper\n"
+        "def render(): return 'skip' if getenv('SKIP_RENDER') else helper()\n",
+    )
+    write(
+        render_test,
+        "from wgsextract_cli.core.report import render\n"
+        "def test_render(): assert render()\n",
+    )
+    write(shared_test, "from wgsextract_cli.core.shared import helper\n")
+    conftest = scope + "conftest.py"
+    write(
+        conftest,
+        "import pytest\n@pytest.fixture(autouse=True)\n"
+        "def skip_render(monkeypatch): monkeypatch.setenv('SKIP_RENDER', '1')\n",
+    )
+    git("add", ".")
+    git("commit", "-qm", "Map")
+    map_sha = git("rev-parse", "HEAD")
+    git("rm", conftest)
+    git("commit", "-qm", "Stop setting SKIP_RENDER")
+    base = git("rev-parse", "HEAD")
+    write(shared, "def helper(): return 'new'\n")
+    git("commit", "-qam", "Change the shared helper")
+    map_path = tmp_path / "map.json.gz"
+    write_map(
+        map_path,
+        map_sha,
+        {
+            "observed_tests": [render_test, shared_test],
+            "modules": {shared: [shared_test], report: [render_test]},
+            "functions": {
+                shared: {"helper": [shared_test]},
+                report: {"render": [render_test]},
+            },
+        },
+    )
+    decision = plan(
+        tmp_path,
+        event="pull_request",
+        base=base,
+        observations=map_path,
+        legacy=json.dumps([render_test, shared_test]),
+        disabled=False,
+    )
+    assert decision["selection"] == [render_test, shared_test]
+
+
+@pytest.mark.parametrize("input_drift", [False, True], ids=["helper", "helper-input"])
+def test_2292_drift_keeps_routed_consumers_of_test_helper(
+    tmp_path: Path, repo: tuple[Callable[..., str], Write], input_drift: bool
+) -> None:
+    git, write = repo
+    shared = "src/wgsextract_cli/core/shared.py"
+    helper = "tests/render_flag.py"
+    flag = "tests/fixtures/render.flag"
+    shared_test = "tests/test_shared.py"
+    render_test = "tests/test_render.py"
+    write(shared, "def helper(): return 'old'\n")
+    write(shared_test, "from wgsextract_cli.core.shared import helper\n")
+    write(
+        render_test,
+        "from wgsextract_cli.core.shared import helper\nfrom render_flag import enabled\n"
+        "def test_render():\n    if enabled():\n        assert helper()\n",
+    )
+    if input_drift:
+        write(
+            helper,
+            "from pathlib import Path\n"
+            f"def enabled(): return Path({flag!r}).read_text() == 'yes'\n",
+        )
+        write(flag, "no")
+    else:
+        write(helper, "def enabled(): return False\n")
+    git("add", ".")
+    git("commit", "-qm", "Map")
+    map_sha = git("rev-parse", "HEAD")
+    if input_drift:
+        write(flag, "yes")
+    else:
+        write(helper, "def enabled(): return True\n")
+    git("commit", "-qam", "Enable the shared render path")
+    base = git("rev-parse", "HEAD")
+    write(shared, "def helper(): return 'new'\n")
+    git("commit", "-qam", "Change the shared helper")
+    map_path = tmp_path / "map.json.gz"
+    write_map(
+        map_path,
+        map_sha,
+        {
+            "observed_tests": [shared_test, render_test],
+            "modules": {shared: [shared_test]},
+            "functions": {shared: {"helper": [shared_test]}},
+        },
+    )
+    assert plan(
+        tmp_path,
+        event="pull_request",
+        base=base,
+        observations=map_path,
+        legacy=json.dumps([render_test, shared_test]),
+        disabled=False,
+    ) == {"mode": "symbol", "selection": [render_test, shared_test]}
+
+
+def test_2292_lane_replay_rejects_cached_records_without_merge_commits(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(
+        ValueError, match=r"regenerate replay\.json without --reuse-evidence"
+    ):
+        replay_lanes(tmp_path, [{"pr": 1}], [], tmp_path, tmp_path)
+
+
 def test_2292_replay_routes_a_pure_move_on_its_historical_tree(
     tmp_path: Path, repo: tuple[Callable[..., str], Write]
 ) -> None:
@@ -231,166 +412,3 @@ def test_2292_replay_routes_a_pure_move_on_its_historical_tree(
     result = json.loads((output / "lanes.json").read_text(encoding="utf-8"))[0]
     assert result["lanes"]["ubuntu"]["routed_files"] == 1
     assert result["lanes"]["ubuntu"]["failed_test_files"] == [caller]
-
-
-@pytest.fixture
-def failed_nightly(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    repo: tuple[Callable[..., str], Write],
-) -> tuple[Path, Path]:
-    git, write = repo
-    writer = "src/wgsextract_cli/core/writer.py"
-    broken = "src/wgsextract_cli/core/broken.py"
-    write(writer, "def write(): return 'before'\n")
-    write(broken, "def broken(): return 'before'\n")
-    write("tests/test_writer.py", "from wgsextract_cli.core.writer import write\n")
-    write("tests/test_broken.py", "from wgsextract_cli.core.broken import broken\n")
-    write("tests/test_partial.py", "from wgsextract_cli.core.broken import broken\n")
-    write("tests/test_static.py", "from wgsextract_cli.core.broken import broken\n")
-    write("tests/test_other.py", "from wgsextract_cli.core.writer import write\n")
-    git("add", ".")
-    git("commit", "-qm", "Map")
-    data = coverage.CoverageData(basename=str(tmp_path / ".coverage"))
-    data.set_context("tests/test_writer.py::TestWriter::test_write[param::id]|run")
-    data.add_lines({writer: {1}})
-    data.set_context("tests/test_other.py::test_other|run")
-    data.add_lines({writer: {1}})
-    data.set_context("tests/test_broken.py::test_broken|run")
-    data.add_lines({broken: {1}})
-    data.set_context("tests/test_partial.py::test_observed|run")
-    data.add_lines({broken: {1}})
-    data.write()
-    map_path = tmp_path / "map.json.gz"
-    junit = tmp_path / "pytest.xml"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "ci_impact_observations",
-            "--coverage-file",
-            str(tmp_path / ".coverage"),
-            "--output",
-            str(map_path),
-            "--junit",
-            str(junit),
-            "--outcome",
-            "failure",
-            "--run-id",
-            "1",
-            "--attempt",
-            "1",
-        ],
-    )
-    return map_path, junit
-
-
-def test_2292_failed_nightly_records_exclusions_and_keeps_their_routed_tests(
-    tmp_path: Path,
-    repo: tuple[Callable[..., str], Write],
-    failed_nightly: tuple[Path, Path],
-) -> None:
-    git, write = repo
-    map_path, junit = failed_nightly
-    junit.write_text(
-        "<testsuite>"
-        '<testcase classname="tests.test_writer.TestWriter" name="test_write[param::id]"/>'
-        '<testcase classname="tests.test_other" name="test_other"/>'
-        '<testcase classname="tests.test_broken" name="test_broken"><failure message="AssertionError"/></testcase>'
-        '<testcase classname="tests.test_partial" name="test_observed"/>'
-        '<testcase classname="tests.test_partial" name="test_unobserved"/>'
-        '<testcase classname="tests.test_static" name="test_unobserved"/>'
-        "</testsuite>",
-        encoding="utf-8",
-    )
-    export_observations()
-    with gzip.open(map_path, "rt", encoding="utf-8") as stream:
-        evidence = json.load(stream)
-    broken = "src/wgsextract_cli/core/broken.py"
-    writer = "src/wgsextract_cli/core/writer.py"
-    assert evidence["manifest"]["excluded_tests"] == [
-        "tests/test_broken.py",
-        "tests/test_partial.py",
-        "tests/test_static.py",
-    ]
-    assert evidence["manifest"]["excluded_sources"] == [broken]
-    assert evidence["observed_tests"] == ["tests/test_other.py", "tests/test_writer.py"]
-    assert evidence["modules"] == {
-        writer: ["tests/test_other.py", "tests/test_writer.py"]
-    }
-    assert evidence["functions"] == {
-        writer: {"write": ["tests/test_other.py", "tests/test_writer.py"]}
-    }
-    assert set(evidence["seconds"]) == {"tests/test_other.py", "tests/test_writer.py"}
-
-    base = git("rev-parse", "HEAD")
-    write(writer, "def write(): return 'after'\n")
-    git("commit", "-qam", "Change the writer")
-    # The failed and partial files aren't known callers of write(), but still run
-    # when routed. The excluded file that did not route is not added.
-    assert plan(
-        tmp_path,
-        event="pull_request",
-        base=base,
-        observations=map_path,
-        legacy=json.dumps(
-            ["tests/test_broken.py", "tests/test_partial.py", "tests/test_writer.py"]
-        ),
-        disabled=False,
-    ) == {
-        "mode": "symbol",
-        "selection": [
-            "tests/test_broken.py",
-            "tests/test_other.py",
-            "tests/test_partial.py",
-            "tests/test_writer.py",
-        ],
-    }
-
-
-@pytest.mark.parametrize(
-    ("cases", "message"),
-    [
-        (
-            '<testcase classname="tests.test_writer" name="test_write"/>',
-            "evidence of a failing test",
-        ),
-        (
-            '<testcase classname="unknown" name="test_error"><failure/></testcase>',
-            "every JUnit case mapped",
-        ),
-        (
-            '<testcase classname="tests.test_broken" name="test_broken"><error message="collection failure"/></testcase>',
-            "failed collection",
-        ),
-        (
-            '<testcase classname="tests.test_broken" name="test_broken"><failure message="worker gw0 crashed while running test"/></testcase>',
-            "an xdist worker crashed",
-        ),
-        (
-            '<testcase classname="tests.test_broken" name="test_broken"><error>worker gw0 crashed while running test</error></testcase>',
-            "an xdist worker crashed",
-        ),
-    ],
-    ids=[
-        "no-failure",
-        "unmapped",
-        "collection-failure",
-        "crash-failure",
-        "crash-error",
-    ],
-)
-def test_2292_failed_nightly_refuses_incomplete_run(
-    failed_nightly: tuple[Path, Path],
-    capsys: pytest.CaptureFixture[str],
-    cases: str,
-    message: str,
-) -> None:
-    map_path, junit = failed_nightly
-    map_path.write_bytes(b"old map")
-    junit.write_text(f"<testsuite>{cases}</testsuite>", encoding="utf-8")
-    with pytest.raises(SystemExit) as error:
-        export_observations()
-    assert error.value.code == 2
-    assert message in capsys.readouterr().err
-    assert not map_path.exists()

@@ -93,8 +93,7 @@ def observation_map(
         meta = data["manifest"]
         sha = meta["source_sha"]
         if (
-            # Schema 2 maps came only from passing runs: nothing was excluded.
-            meta["schema"] not in {2, SCHEMA}
+            meta["schema"] != SCHEMA
             or meta["platform"] != "Linux"
             or meta["machine"] != "x86_64"
             or meta["profile"] != "ubuntu-x64/all/skip-independent=false"
@@ -102,13 +101,6 @@ def observation_map(
             or meta["run_id"] < 1
             or meta["attempt"] < 1
             or not data["observed_tests"]
-            or not all(
-                isinstance(
-                    paths := meta.get(key, [] if meta["schema"] == 2 else None), list
-                )
-                and all(isinstance(path, str) for path in paths)
-                for key in ("excluded_tests", "excluded_sources")
-            )
             or len(sha) != 40
             or any(c not in "0123456789abcdef" for c in sha)
         ):
@@ -127,13 +119,6 @@ def observation_map(
         if not all(
             isinstance(data.get(key), dict)
             for key in ("modules", "functions", "symbol_reads", "seconds")
-        ) or any(
-            set(meta.get(excluded, ())).intersection(data[key])
-            for excluded, keys in (
-                ("excluded_tests", ("observed_tests", "seconds")),
-                ("excluded_sources", ("modules", "functions", "symbol_reads")),
-            )
-            for key in keys
         ):
             raise ValueError
         return data, None

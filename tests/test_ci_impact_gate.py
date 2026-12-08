@@ -192,8 +192,6 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
                     "manifest": {
                         "source_sha": base,
                         "schema": SCHEMA,
-                        "excluded_tests": [],
-                        "excluded_sources": [],
                         "platform": "Linux",
                         "machine": "x86_64",
                         "python": platform.python_version(),
@@ -267,7 +265,7 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
                 disabled=False,
             )
             assert newer_test in checked["selection"]
-            # #2292: main's drift since the map widens only where it reaches the PR.
+            # #2292: an unrelated new test need not be added.
             assert unrelated_test not in checked["selection"]
     else:
         assert run_gate() == {"mode": "universal-full", "selection": "all"}
@@ -316,8 +314,8 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
     # Run 45252205057 tested e69ea2587 (PR #1470) against 64c2c6924,
     # with a 7f81a036c map exported by nightly run 45233258080. Model its PR
     # and the intervening native-aligner, OpenAPI and test helper changes.
-    # #2292: drift that cannot reach the PR's own changes no longer widens or
-    # falls back.
+    # #2292: unrelated importable drift keeps only its routed importers;
+    # unresolved drift still falls back.
     def git(*args: str) -> str:
         return subprocess.check_output(
             ["git", "-c", "core.hooksPath=", *args],
@@ -448,8 +446,6 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
                 "manifest": {
                     "source_sha": map_sha,
                     "schema": SCHEMA,
-                    "excluded_tests": [],
-                    "excluded_sources": [],
                     "platform": "Linux",
                     "machine": "x86_64",
                     "python": platform.python_version(),
@@ -482,18 +478,6 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
             selected.append(dynamic_caller)
         if drift == "harness":
             selected.append(launcher_user)
-    elif drift not in {
-        "asset",
-        "dynamic",
-        "unparsed",
-        "project-config",
-        "pixi-activation",
-        "pixi-test-ci",
-        "pixi-test-ci-dependency",
-        "run-45252205057",
-    }:
-        # Unresolvable imports, unread assets and pytest settings still count.
-        mode = "symbol"
     assert result == {
         "mode": mode,
         "selection": sorted(selected) if mode == "symbol" else ["tests/test_legacy.py"],

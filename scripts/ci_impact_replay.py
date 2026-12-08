@@ -320,8 +320,12 @@ def replay_lanes(
     jobs: int = 1,
 ) -> dict[str, Any]:
     root, directory, output = root.resolve(), directory.resolve(), output.resolve()
-    todo = [record for record in records if record.get("merge_commit")]
-    chunks = [todo[index::jobs] for index in range(jobs)]
+    if any(not record.get("merge_commit") for record in records):
+        raise ValueError(
+            "Lane replay needs a merge commit for every PR; "
+            "regenerate replay.json without --reuse-evidence."
+        )
+    chunks = [records[index::jobs] for index in range(jobs)]
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         done = pool.map(
             _replay_chunk,
@@ -334,7 +338,7 @@ def replay_lanes(
             ),
         )
         by_pr = {result["pr"]: result for chunk in done for result in chunk}
-    results = [by_pr[record["pr"]] for record in todo]
+    results = [by_pr[record["pr"]] for record in records]
     (output / "lanes.json").write_text(
         json.dumps(results, indent=2) + "\n", encoding="utf-8"
     )
