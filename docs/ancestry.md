@@ -326,6 +326,25 @@ from a chip, such as a grandparent from another continent, and finer detail
 only from a whole genome. Regions painted on a chip are a hint at most.
 Painting takes about 35 s for a whole genome and 5 s for a chip.
 
+**Chips with the chip painting reference.** A harder test: admixed genomes
+were built from the real phased haplotypes of 202 held-out 1000 Genomes
+people, in no reference's training set (6 generations after admixture, 3
+genomes per mix). Each was written as a 23andMe v4 or MyHeritage v3 kit on
+GRCh37 and run end to end. The share of kit sites with the right pair:
+
+| Mix | Base sites (about 24,000) | Chip reference (380,000–460,000) |
+| :--- | ---: | ---: |
+| European + Sub-Saharan African | 0.82–0.83 | 0.94 |
+| European + East Asian | 0.81–0.82 | 0.90–0.93 |
+| European + Central and South Asian | 0.65–0.68 | 0.69–0.78 |
+| African + European + East Asian | 0.72–0.74 | 0.91–0.92 |
+
+The confident share of a painting (posterior ≥ 0.9) rose from 0.1–0.25 to
+0.7–0.9, except for European with Central and South Asian, which stays
+uncertain. Painting a chip takes 80–120 s with the chip reference. 1000
+Genomes has no unadmixed held-out Middle Eastern, Indigenous American or
+Oceanian people, so those mixes weren't tested this way.
+
 ## Warnings and errors
 
 | Code | Meaning |
