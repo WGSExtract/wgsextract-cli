@@ -369,9 +369,17 @@ test("Windows installer lifecycle runs installed for every user, for the current
   const workflow = await readFile(new URL("../../../.github/workflows/gui-tauri-installer.yml", import.meta.url), "utf8");
 
   // installMode "both": the installer takes MultiUser.nsh's scope flags, and its folder depends on the scope.
-  // The plain AllUsers run passes none, so an elevated administrator's default must be an install for every user.
+  // The AllUsers runs pass none, so an elevated administrator's default must be an install for every user,
+  // over a 0.14 copy too.
   assert.match(lifecycle, /\$arguments = if \(\$DefaultScope\) \{ "\/S" \} else \{ "\/S \/\$Scope" \}/);
-  assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers" -and -not \$ReplaceCurrentUserInstall/);
+  assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers"\r?\n/);
+  // The upgrade starts from the last published 0.14 installer, and keeps the user's app data and runtime.
+  assert.match(lifecycle, /\$LegacyReleaseLine = "0\.14"/);
+  assert.match(lifecycle, /& gh release download \$tags\[0\]/);
+  // The 0.14 copy's setup runs first, so its uninstall would remove the runtime if the upgrade didn't pass /UPDATE.
+  assert.match(lifecycle, /Invoke-Stage -Name "install-legacy-release"[\s\S]*Invoke-Stage -Name "legacy-setup"[\s\S]*Invoke-Stage -Name "write-user-data-markers"[\s\S]*Invoke-Stage -Name "install"[\s\S]*Invoke-Stage -Name "current-user-copy-replaced"/);
+  assert.match(lifecycle, /function Assert-CurrentUserCopyReplaced \{[\s\S]*Assert-RuntimeInstalled[\s\S]*\n\}/);
+  assert.match(lifecycle, /\(Join-Path \$AppDataDirectory "lifecycle-marker\.txt"\),\s*\(Join-Path \$Runtime "lifecycle-marker\.txt"\)/);
   assert.match(lifecycle, /Install-App -Scope \$InstallScope -Directory \$InstallDirectory -DefaultScope:\$InstallWithDefaultScope/);
   // Run in place of the self-copying uninstaller, so the lifecycle waits for the uninstall to finish.
   assert.match(lifecycle, /-ArgumentString "\/S \/\$Scope _\?=\$Directory"/);

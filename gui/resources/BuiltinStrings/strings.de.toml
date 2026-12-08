@@ -743,7 +743,7 @@
 "next.batch.downloadChanged" = "Der öffentliche Referenz-Download wurde geändert oder die Genehmigung abgelaufen. Überprüfen Sie den Batch erneut."  # i18n-source-hash:94dab845
 "next.batch.downloadFailed" = "Der öffentliche Referenz-Download wurde nicht abgeschlossen."  # i18n-source-hash:7962b004
 "next.batch.downloadPart" = "%{files} von %{origins}"  # i18n-source-hash:a64bfaec
-"next.batch.explanation" = "Jede Person bekommt einen separaten Job und Ergebnis. Ihre Dateien bleiben auf diesem Computer."  # i18n-source-hash:41513bcc
+"next.batch.explanation" = "Jede Person erhält einen eigenen Auftrag und ein eigenes Ergebnis."  # i18n-source-hash:18cf7de6
 "next.batch.fileInfo" = "Datei-Info & Referenz"  # i18n-source-hash:5e3697bf
 "next.batch.kitData" = "Erstellt CombinedKit und MyHeritage v2-Dateien lokal. Alle erforderlichen liftOver-Ketten müssen bereits installiert sein."  # i18n-source-hash:fc927346
 "next.batch.kits" = "Microarray-Dateien"  # i18n-source-hash:6eeac9bf
@@ -804,7 +804,7 @@
 "next.callers.reference" = "Referenz-FASTA oder Bibliothek (optional)"  # i18n-source-hash:a507eb13
 "next.callers.retry" = "Übermittlung wiederholen"  # i18n-source-hash:4b484541
 "next.callers.review" = "Stapel prüfen"  # i18n-source-hash:63ad7084
-"next.callers.reviewExplanation" = "WGS Extract prüft alle ausgewählten Analysen erneut, bevor eine davon gestartet wird. Es wird nichts heruntergeladen."  # i18n-source-hash:7e0c50cd
+"next.callers.reviewExplanation" = "WGS Extract prüft alle ausgewählten Analysen erneut, bevor eine davon gestartet wird."  # i18n-source-hash:6f5206d7
 "next.callers.reviewTitle" = "Variantenaufrufe prüfen"  # i18n-source-hash:9e273d2a
 "next.callers.selectAll" = "Alle auswählen"  # i18n-source-hash:913afff1
 "next.callers.selectNone" = "Auswahl aufheben"  # i18n-source-hash:618cfb0a
@@ -1300,7 +1300,7 @@
 "next.data.field.partition-hp" = "Nach Haplotyp-Tag aufteilen"  # i18n-source-hash:82ddf6f7
 "next.data.field.pedigree-records" = "Familienbeziehungen"  # i18n-source-hash:e778309d
 "next.data.field.pgx-context" = "Medikamentenliste"  # i18n-source-hash:868d03b4
-"next.data.field.pgx-context-help" = "Eine lokale TOML-Datei mit Medikamenten, die anhand der CPIC-Leitlinien geprüft werden. Sie wird nie hochgeladen."  # i18n-source-hash:697733b2
+"next.data.field.pgx-context-help" = "Eine lokale TOML-Datei mit Medikamenten, die anhand der CPIC-Leitlinien geprüft werden."  # i18n-source-hash:f1448068
 "next.data.field.pharmcat-json" = "PharmCAT-Phänotypdatei"  # i18n-source-hash:1032a9ce
 "next.data.field.phase-blocks" = "Phasenblock-Tabelle"  # i18n-source-hash:3d749c9d
 "next.data.field.plink2-check" = "Mit PLINK 2 gegenprüfen"  # i18n-source-hash:f2edc97a
@@ -1475,7 +1475,7 @@
 "next.data.recipe.associated-contigs-depend-on-the-verified" = "Primär liest nur chrY. Assoziiert liest zusätzlich die Y-assoziierten Contigs, die die verifizierte Referenz zulässt, z. B. GRCh38 chrY_KI270740v1_random."  # i18n-source-hash:c96a30c9
 "next.data.recipe.auto-chooses-a-local-aligner-for" = "Auto wählt einen lokalen Aligner für den Lesetyp und die Referenz."  # i18n-source-hash:ab600802
 "next.data.recipe.automatic" = "Automatisch"  # i18n-source-hash:ac9041e7
-"next.data.recipe.automatic-offline" = "Automatisch (offline)"  # i18n-source-hash:6015b304
+"next.data.recipe.automatic-offline" = "Automatisch"  # i18n-source-hash:ac9041e7
 "next.data.recipe.bam" = "BAM"  # i18n-ignore
 "next.data.recipe.basecalling-model" = "Berechnungsmodell"  # i18n-source-hash:c7ee0b42
 "next.data.recipe.baseline-copies" = "Basiskopien"  # i18n-source-hash:928ad968
@@ -1824,7 +1824,7 @@
 "next.data.recipe.parquet-also-saves-the-individual-sites" = "Parquet speichert auch die einzelnen Websites in einer separaten Parquet-Datei."  # i18n-source-hash:25b61fbd
 "next.data.recipe.pedigree-file" = "Stammbaumdatei"  # i18n-source-hash:15d6b240
 "next.data.recipe.pedigree-json" = "Stammbaum JSON"  # i18n-source-hash:51345892
-"next.data.recipe.per-run-lookups-are-unavailable-in" = "Online-Abfragen pro Lauf sind hier nicht verfügbar. Sie würden die Variantenpositionen dieser Probe an Google Cloud Storage und Ensembl senden."  # i18n-source-hash:b1278f3b
+"next.data.recipe.per-run-lookups-are-unavailable-in" = "Automatisch verwendet installierte lokale Daten ohne Netzwerkzugriff. Online-Abfragen pro Lauf sind hier nicht verfügbar; sie würden die Variantenpositionen dieser Probe an Google Cloud Storage und Ensembl senden."  # i18n-source-hash:61bca33b
 "next.data.recipe.per-run-remote-lookups" = "Pro-Run Remote Lookups"  # i18n-source-hash:1515be3d
 "next.data.recipe.personal-report-and-evidence-tables" = "Persönlicher Bericht und Beweistafeln"  # i18n-source-hash:d58e2fdb
 "next.data.recipe.pgs-catalog-id" = "PGS Katalog ID"  # i18n-source-hash:1d804838
@@ -2519,18 +2519,18 @@
 "next.jobs.resultAmbiguous" = "Dieser Link passt zu mehr als einem Job. Öffnen Sie den Job unter Aufträge."  # i18n-source-hash:af1aa71e
 "next.jobs.resultError" = "Konnte diesen Job nicht laden."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Dieser Job wurde nicht gefunden."  # i18n-source-hash:216d52ba
-"next.jobs.resume" = "Fortsetzen offline"  # i18n-source-hash:478f006d
+"next.jobs.resume" = "Fortsetzen"  # i18n-source-hash:b3bd0b5a
 "next.jobs.resumeDownload" = "Download fortsetzen..."  # i18n-source-hash:6ec53551
 "next.jobs.resumeHelp" = "WGS Extract verwendet Schritte wieder, deren Eingaben und Ausgaben noch übereinstimmen."  # i18n-source-hash:68b63464
 "next.jobs.retry" = "Erneut versuchen"  # i18n-source-hash:042c862e
-"next.jobs.retryAfterDownload" = "Nach Installation der Daten offline wiederholen"  # i18n-source-hash:cc2ab148
+"next.jobs.retryAfterDownload" = "Nach Installation der Daten erneut ausführen"  # i18n-source-hash:e4da7f1d
 "next.jobs.reviewDownloadRetry" = "Download prüfen und erneut starten"  # i18n-source-hash:f779ae51
 "next.jobs.running" = "Läuft"  # i18n-source-hash:73989d9c
 "next.jobs.runningTool" = "%{tool} läuft"  # i18n-source-hash:b22a5ceb
 "next.jobs.selectAllHistory" = "Alle auswählen"  # i18n-source-hash:913afff1
 "next.jobs.selectHistoryJob" = "%{job} auswählen"  # i18n-source-hash:8772afcd
 "next.jobs.staleAt" = "Der Auftragsstatus ist bis zur Wiederverbindung unbekannt. Letzte Aktualisierung: %{time}."  # i18n-source-hash:c0b45429
-"next.jobs.startOver" = "Wieder offline laufen"  # i18n-source-hash:2269ffc0
+"next.jobs.startOver" = "Erneut ausführen"  # i18n-source-hash:ee1d36fe
 "next.jobs.started" = "Gestartet %{time}"  # i18n-source-hash:a23fc255
 "next.jobs.status.cancelled" = "Angehalten"  # i18n-source-hash:51e9111b
 "next.jobs.status.failed" = "Fehlgeschlagen"  # i18n-source-hash:09fef5d8
@@ -3571,9 +3571,9 @@
 "next.library.repair.bgzf" = "%{name}.gz und sein Index (.tbi oder.csi) neben dem Original"  # i18n-source-hash:df8a2a81
 "next.library.repair.confirmCopy" = "Eine komprimierte Kopie erstellen?"  # i18n-source-hash:bc5a9217
 "next.library.repair.confirmSort" = "Dieses VCF sortieren und indizieren?"  # i18n-source-hash:8c46449a
-"next.library.repair.copyDisclosure" = "Neue komprimierte Kopien und Indizes werden neben Ihren Dateien gespeichert. Die Originale werden weder verändert noch hochgeladen."  # i18n-source-hash:a4de3355
+"next.library.repair.copyDisclosure" = "Neue komprimierte Kopien und Indizes werden neben Ihren Dateien gespeichert. Die Originale werden nicht verändert."  # i18n-source-hash:d32400e5
 "next.library.repair.copyQueued" = "Kopie und Index wurden in die Warteschlange gestellt."  # i18n-source-hash:1b74a5ee
-"next.library.repair.copyResult" = "Erstellt werden %{result}. Das Original wird weder geändert noch hochgeladen."  # i18n-source-hash:9a0548f4
+"next.library.repair.copyResult" = "Erstellt werden %{result}. Das Original wird nicht verändert."  # i18n-source-hash:afeda7e6
 "next.library.repair.copySpace" = "Geschätzter Speicherbedarf für Kopie und Index: %{size}"  # i18n-source-hash:d25d7577
 "next.library.repair.copySpaceUnknown" = "Der Speicherbedarf ist erst nach dem Entpacken der gzip-Datei bekannt."  # i18n-source-hash:7a6bebe7
 "next.library.repair.copyUncertain" = "Der Auftrag zum Kopieren wurde nicht bestätigt."  # i18n-source-hash:cd2d79e5
@@ -3582,7 +3582,7 @@
 "next.library.repair.fix" = "Fix Library Dateien"  # i18n-source-hash:9eb39fbb
 "next.library.repair.fixing" = "Befestigung"  # i18n-source-hash:61853e31
 "next.library.repair.index" = "Erstellen Sie Bibliotheksindizes"  # i18n-source-hash:6c4d45f8
-"next.library.repair.indexDisclosure" = "Die Indizes werden neben Ihren Dateien gespeichert. Ihre Genomdateien werden weder verändert noch hochgeladen."  # i18n-source-hash:5b2d6e35
+"next.library.repair.indexDisclosure" = "Die Indizes werden neben Ihren Dateien gespeichert. Ihre Genomdateien werden nicht verändert."  # i18n-source-hash:edc20d41
 "next.library.repair.indexing" = "Indexierung"  # i18n-source-hash:9951861c
 "next.library.repair.newIndex" = "%{index} neben dieser Datei"  # i18n-source-hash:7366ec58
 "next.library.repair.queueCopy" = "Kopie und Index einreihen"  # i18n-source-hash:84b6bbaf
@@ -3724,7 +3724,7 @@
 "next.recipe.assumeHomRef" = "Nicht gemeldete Positionen als Referenz behandeln"  # i18n-source-hash:feab229f
 "next.recipe.assumeHomRefHelp" = "Aktivieren Sie dies nur, wenn fehlende Positionen sicher bestimmt wurden. Lassen Sie sie sonst leer. Es wirkt nur, wenn minimale Lesetiefe und Genotypqualität beide 0 sind."  # i18n-source-hash:e2ea9a5b
 "next.recipe.buildChoices" = "Verfügbare Assemblies"  # i18n-source-hash:262a3856
-"next.recipe.checkCompatibility" = "Prüfen Sie die ausgewählten Dateien und lokalen Voraussetzungen, ohne Daten herunterzuladen."  # i18n-source-hash:7c1fb0ad
+"next.recipe.checkCompatibility" = "Prüfen Sie die Eingaben, um die ausgewählten Dateien und lokalen Voraussetzungen zu überprüfen."  # i18n-source-hash:656b897c
 "next.recipe.chooseMate" = "Wählen Sie den passenden Read 2."  # i18n-source-hash:37082478
 "next.recipe.chooseScore" = "Wählen Sie vor der Prüfung die Score-Gewichte."  # i18n-source-hash:324cd9e4
 "next.recipe.combineScores" = "Mehrere Scores kombinieren"  # i18n-source-hash:0720b1f4
@@ -4015,7 +4015,6 @@
 "next.references.noReferenceFiles" = "Keine ausgerichteten oder variantendateien in meinen genomen, um noch zu vergleichen."  # i18n-source-hash:5ec0df2b
 "next.references.nonHttp" = "Diese Downloadquelle wird hier nicht unterstützt."  # i18n-source-hash:bd940a75
 "next.references.notSetUp" = "Referenzordner sind noch nicht eingerichtet."  # i18n-source-hash:aa7cf551
-"next.references.offline" = "Nichts wird durch das Öffnen dieser Seite heruntergeladen."  # i18n-source-hash:4786963d
 "next.references.offlineViewerData" = "Offline Viewer Daten"  # i18n-source-hash:c9684993
 "next.references.onDisk" = "Auf der Scheibe"  # i18n-source-hash:754fddb3
 "next.references.or" = "oder"  # i18n-source-hash:1758356d
@@ -4096,7 +4095,7 @@
 "next.references.usedFile" = "Verwendet von %{person} · %{file}"  # i18n-source-hash:5253b5a5
 "next.references.variations" = "Bekannte Varianten einschließen (etwa 15 GB für menschliches GRCh38)"  # i18n-source-hash:bf99423f
 "next.references.vep" = "VEP-Cache"  # i18n-source-hash:11190138
-"next.references.verified" = "Offline geprüft."  # i18n-source-hash:62964ce5
+"next.references.verified" = "Geprüft"  # i18n-source-hash:aed3b8c6
 "next.references.verify" = "%{name} prüfen"  # i18n-source-hash:444666b0
 "next.references.verifyAction" = "Prüfen"  # i18n-source-hash:dda6ac27
 "next.references.versionPair" = "%{installed} installiert · %{available} verfügbar"  # i18n-source-hash:20176986
@@ -4281,7 +4280,7 @@
 "next.settings.problemReportOnDesktop" = "Erstelle den Problembericht auf dem Computer, auf dem die App läuft."  # i18n-source-hash:fa0ed523
 "next.settings.publicDownloads" = "Öffentliche Referenzdaten und Beispielgenome werden nur heruntergeladen, wenn Sie fragen."  # i18n-source-hash:e5c9dc31
 "next.settings.readToolLicense" = "Lesen Sie die vollständige Lizenz in Ihrem Browser:"  # i18n-source-hash:cb2069c0
-"next.settings.reference" = "Wenn eine Datei ein Referenzgenom benötigt, sehen Sie die Quelle und die bekannte Größe vor dem Herunterladen. Nichts wird durch das Öffnen der Einrichtung heruntergeladen."  # i18n-source-hash:41be3eab
+"next.settings.reference" = "Wenn eine Datei ein Referenzgenom benötigt, sehen Sie vor dem Herunterladen die Quelle und die bekannte Größe."  # i18n-source-hash:abd45c2f
 "next.settings.referenceHelp" = "Jede Datei benötigt die genaue Referenz, mit der sie erstellt wurde, nicht nur den gleichen Build (GRCh37, GRCh38 oder T2T)."  # i18n-source-hash:638ad509
 "next.settings.references" = "Referenzgenome"  # i18n-source-hash:f5baa76e
 "next.settings.refreshReport" = "Refresh-Bericht"  # i18n-source-hash:26c5fdc4
@@ -4385,7 +4384,7 @@
 "next.settings.toolVersionUnknown" = "Nicht gemeldete Version"  # i18n-source-hash:7bb5a7fc
 "next.settings.toolsAll" = "Alle"  # i18n-source-hash:6a720856
 "next.settings.toolsFound" = "%{found} von %{total} erforderlichen Programmen gefunden."  # i18n-source-hash:6bf6e4fe
-"next.settings.toolsHelp" = "Prüfen Sie erforderliche und optionale Programme, die bereits auf diesem Computer vorhanden sind. Beim Prüfen wird nichts installiert."  # i18n-source-hash:178af000
+"next.settings.toolsHelp" = "Prüfen Sie erforderliche und optionale Programme, die bereits auf diesem Computer vorhanden sind."  # i18n-source-hash:6636e208
 "next.settings.toolsNoMatches" = "Keine Programme entsprechen diesem Filter."  # i18n-source-hash:295bf74d
 "next.settings.toolsNotInstalled" = "Nicht installiert"  # i18n-source-hash:1aab9f18
 "next.settings.toolsUnavailable" = " Überprüfen Sie diese fehlenden oder nicht nutzbaren Programme: %{names}."  # i18n-source-hash:f3bf632b
@@ -4417,7 +4416,7 @@
 "next.shell.addFor" = "Hinzufügen einer Datei für %{name}"  # i18n-source-hash:9596d1bd
 "next.shell.addForPeople.one" = "%{count} Datei für %{people} hinzufügen"  # i18n-source-hash:c3a111ec
 "next.shell.addForPeople.other" = "%{count} Dateien für %{people} hinzufügen"  # i18n-source-hash:672a216e
-"next.shell.addHelp" = "Wählen Sie ein Genom, Roh-Reads, eine VCF- oder eine Microarray-Datei. Sie bleibt an ihrem Ort; nichts wird kopiert oder hochgeladen."  # i18n-source-hash:a2ac0572
+"next.shell.addHelp" = "Wählen Sie ein Genom, Roh-Reads, eine VCF- oder eine Microarray-Datei. Sie bleibt an ihrem Ort."  # i18n-source-hash:1e54f51d
 "next.shell.addIndexNeedsSort" = "Index fehlt. Überprüfen Sie die Sortierreihenfolge der Datei, bevor Sie sie indizieren."  # i18n-source-hash:93713e67
 "next.shell.addLater" = "Das Hinzufügen von Dateien ist nur in der installierten App verfügbar."  # i18n-source-hash:de054056
 "next.shell.addOutsideScope" = "Diese Datei befindet sich nicht in einem zulässigen Ordner. Wählen Sie sie erneut aus oder überspringen Sie sie."  # i18n-source-hash:51f6d730
@@ -4464,7 +4463,7 @@
 "next.shell.comparisonCancelled" = "Vergleich abgebrochen. Sie können immer noch eine Person auswählen."  # i18n-source-hash:6b7e8526
 "next.shell.comparisonEvidence" = "Ähnlichkeitswert %{score} · %{sites} geteilte Stellen in %{chromosomes}-Chromosomen · %{opposing} entgegengesetzte Genotypen"  # i18n-source-hash:521d5ee3
 "next.shell.comparisonFailed" = "Ich konnte keine Dateien vergleichen. Versuchen Sie es noch einmal oder wählen Sie eine Person aus."  # i18n-source-hash:56d40b52
-"next.shell.comparisonHelp" = "Vergleichen Sie eine kleine Stichprobe von Genotypen auf diesem Computer. Nichts wird hochgeladen."  # i18n-source-hash:4c920139
+"next.shell.comparisonHelp" = "Vergleichen Sie eine kleine Stichprobe von Genotypen auf diesem Computer."  # i18n-source-hash:d91de2e6
 "next.shell.comparisonIncomplete" = "Einige Bibliotheksdateien konnten nicht verglichen werden."  # i18n-source-hash:4862d96d
 "next.shell.comparisonInsufficient" = "Es gab nicht genug verwendbare Genotypen, um eine Person vorzuschlagen."  # i18n-source-hash:5454d9d1
 "next.shell.comparisonLimitations" = "Diese Bewertung misst die genetische Ähnlichkeit, nicht die Wahrscheinlichkeit, dass zwei Dateien einer Person gehören. Identische Zwillinge können gleich aussehen, enge Verwandte können ähnlich aussehen, und eine geringe Abdeckung kann zu wenige Vergleichsseiten hinterlassen."  # i18n-source-hash:559e7847
@@ -4501,7 +4500,7 @@
 "next.shell.downloadSizeUnknown" = "Download-Größe unbekannt"  # i18n-source-hash:b3e82db2
 "next.shell.downloading" = "Herunterladen von %{name}"  # i18n-source-hash:929dfd0b
 "next.shell.dropFiles" = "Drop-Dateien oder einen Ordner hier"  # i18n-source-hash:d3884dfc
-"next.shell.dropHelp" = "Dateien bleiben dort, wo sie sind. Wählen Sie sie aus einem erlaubten Ordner; nichts wird kopiert oder hochgeladen."  # i18n-source-hash:2c1bcd3f
+"next.shell.dropHelp" = "Dateien bleiben dort, wo sie sind. Wählen Sie sie aus einem erlaubten Ordner."  # i18n-source-hash:3dee096d
 "next.shell.droppedHelp" = "Bestätigen Sie die Dateien in einem zulässigen Ordner unten. Ein Drop kann keinen Zugriff auf neue Ordner gewähren."  # i18n-source-hash:10176e5c
 "next.shell.editPerson" = "Umbenennung, Notizen, Entfernen"  # i18n-source-hash:4baeb336
 "next.shell.estimateDepth" = "Geschätzte Abdeckung"  # i18n-source-hash:3397be56
@@ -4521,7 +4520,7 @@
 "next.shell.inFolder" = "In %{folder}/"  # i18n-ignore
 "next.shell.indexChecking" = "Prüfdatei..."  # i18n-source-hash:6ebdff4e
 "next.shell.indexConfirm" = "Erstellen Sie einen Index für diese Datei?"  # i18n-source-hash:fb8416e8
-"next.shell.indexHelp" = "Dies erzeugt einen Index neben der Datei auf diesem Computer, der die Genomdatei nicht ändert oder hochlädt."  # i18n-source-hash:4cb4ed7f
+"next.shell.indexHelp" = "Dies erstellt einen Index neben der Datei auf diesem Computer. Die Genomdatei wird nicht verändert."  # i18n-source-hash:ebb93a80
 "next.shell.indexJob" = "Dateiindex erstellen"  # i18n-source-hash:ec9af800
 "next.shell.indexMissing" = "fehlender Index"  # i18n-source-hash:09ce297c
 "next.shell.indexPresent" = "Aktueller Index"  # i18n-source-hash:ef4f4caf
@@ -4945,7 +4944,7 @@
 "next.ui.guided.convert.after-saving-verify-the-reads-only" = "Nach dem Speichern überprüfen Sie die Lesewerte. Nur dann können Sie das Original in den Wiederherstellungsordner verschieben."  # i18n-source-hash:d092e351
 "next.ui.guided.convert.afterwards" = "nachher"  # i18n-source-hash:ad61e7ac
 "next.ui.guided.convert.all-conversion-options" = "Alle Umwandlungsoptionen"  # i18n-source-hash:85ec3f38
-"next.ui.guided.convert.an-absolute-path-to-the-exact" = "Vollständiger Pfad zur exakten Referenz-FASTA oder ihrem Bibliotheksordner. Bei dieser Aufgabe wird nichts heruntergeladen."  # i18n-source-hash:9d8d6e7c
+"next.ui.guided.convert.an-absolute-path-to-the-exact" = "Vollständiger Pfad zur exakten Referenz-FASTA oder ihrem Bibliotheksordner."  # i18n-source-hash:745ba069
 "next.ui.guided.convert.bam" = "BAM"  # i18n-ignore
 "next.ui.guided.convert.call-variants" = "Call-Varianten"  # i18n-source-hash:44e7533c
 "next.ui.guided.convert.check-saved-conversions-again" = "Überprüfen Sie gespeicherte Conversions erneut"  # i18n-source-hash:2b87e194
@@ -5117,7 +5116,7 @@
 "next.ui.jobs.alternateOutput.looking-for-the-submitted-job" = "Auf der Suche nach dem eingereichten Job..."  # i18n-source-hash:d5cc9fc4
 "next.ui.jobs.alternateOutput.output-folder" = "Ausgabeordner"  # i18n-source-hash:0fba55f0
 "next.ui.jobs.alternateOutput.resend-with-the-same-job-id" = "Erneut versuchen"  # i18n-source-hash:042c862e
-"next.ui.jobs.alternateOutput.start-offline-in-this-folder" = "Starten Sie offline in diesem Ordner"  # i18n-source-hash:98d71afd
+"next.ui.jobs.alternateOutput.start-offline-in-this-folder" = "In diesem Ordner starten"  # i18n-source-hash:cd2628bf
 "next.ui.jobs.alternateOutput.starting-job" = "Beginn der Arbeit..."  # i18n-source-hash:33422350
 "next.ui.jobs.alternateOutput.this-job-wasn-t-recorded" = "Dieser Auftrag wurde nicht aufgezeichnet. Sie können versuchen, ihn erneut zu starten."  # i18n-source-hash:432cb4a2
 "next.ui.jobs.alternateOutput.view-new-job" = "Neue Arbeit ansehen"  # i18n-source-hash:c9f3da85
