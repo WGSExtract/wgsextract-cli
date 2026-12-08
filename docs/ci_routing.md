@@ -207,6 +207,7 @@ individual PR's overrun.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
+| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` job on `ubuntu-latest` (runs only changed Python test files/functions on head and merge-base with head's `tests/` overlaid), gated by `required` | ~1 warm (0 when skipped/exempt) |
 
 `package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
 only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
@@ -273,6 +274,42 @@ The filter removes only lines recognized by the attribution checker,
 preserving human co-authors. Review the rewritten messages and obtain
 owner approval before a lease-protected push. Never rewrite another
 contributor's branch.
+
+### Bugfix red→green check (#2290)
+
+Ready PRs that close a `bug`-labelled issue in this repository must include at
+least one added or modified test that **fails** on the PR's merge-base (parent)
+and **passes** on the PR head (`scripts/ci_bugfix_red_green.py`).
+
+- **Detection:** in `changes`, `classify` reads the live PR body and labels plus
+  each closing issue reference (`Fixes`/`Closes`/`Resolves #N`, same-repo
+  `owner/repo#N`, or issue URL) via the GitHub API using read-only permissions
+  (`pull-requests: read`, `issues: read`). Non-closing references such as
+  `Part of #N` and `Refs #N`, and references inside fenced/inline code or HTML
+  comments, do not trigger the check. When no referenced issue carries the
+  `bug` label, `bugfix-red-green` is skipped with zero extra runner minutes.
+- **Execution:** when applicable, `bugfix-red-green` runs only the changed
+  pytest files and functions under `tests/` (mapped via AST diff hunks, capped
+  at 50 targets). It checks them on the head commit (must pass), then checks out
+  the merge-base in a detached worktree, overlays the head's `tests/` changes
+  onto that tree, and re-runs only those targets (with `--maxfail=1` when head
+  had no skips and a 120 s budget per side). At least one test that passed on
+  head must fail or error (or fail collection) on the merge-base.
+- **Explicit escape hatches:**
+  - **Draft PRs** skip the check without allocating a runner.
+  - **`no-regression-test` label + reason line:** for docs-only or untestable
+    fixes (for example `.bat` installers), apply the `no-regression-test` label
+    **and** include a non-empty `No-regression-test: <reason>` line in the PR
+    body. Having the label without a valid reason line fails the check; having
+    the line without the label does not exempt the PR.
+- **Routing and `required`:** `bugfix-red-green` is wired into both `ready-gate`
+  and `required` for ready PRs only (skipped on drafts and merge groups). Writer
+  self-certification does not skip it, because local certification validates
+  only the head tree. Locally, check a branch with:
+
+```sh
+pixi run -e dev python -m scripts.ci_bugfix_red_green verify --base origin/main --head HEAD
+```
 
 ## Coverage
 
@@ -1211,7 +1248,7 @@ required check as passing.
 
 | Event | Jobs `required` waits for | Not required |
 |---|---|---|
-| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, package smoke (when routed), Pages checks, and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
+| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, package smoke (when routed), bugfix red→green (when closing a `bug` issue without explicit exemption), Pages checks, and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
 | Merge-queue group | affected lint/type checks and policy checks, CLI import/collection and bounded Ubuntu/Windows smoke where routed, package smoke where routed, secret scan and existing lightweight area gates | full OS suites run nightly and on release candidates |
 
 On PRs, `required` waits for the existing `ready-gate` verdict and requires it
