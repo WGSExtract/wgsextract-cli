@@ -57,6 +57,9 @@ $CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\$ProductNam
 $LegacyCurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA $ProductName
 $InstallDirectory = if ($InstallScope -eq "AllUsers") { $AllUsersInstallDirectory } else { $CurrentUserInstallDirectory }
 $UninstallKeyPath = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$ProductName"
+# Where the installer records the folder (MANUPRODUCTKEY) and installs the next time; a silent uninstall keeps
+# it. Its manufacturer is the second part of the identifier, dev.wgsextract-gui.
+$InstallLocationKeyPath = "Software\wgsextract-gui\$ProductName"
 
 function Resolve-InstallerPath {
     if ($InstallerPath) {
@@ -389,11 +392,17 @@ function Remove-Tree {
     }
 }
 
+function Get-ScopeKey {
+    param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$KeyPath)
+
+    $hive = if ($Scope -eq "AllUsers") { "HKLM:" } else { "HKCU:" }
+    return "$hive\$KeyPath"
+}
+
 function Get-UninstallKey {
     param([Parameter(Mandatory = $true)][string]$Scope)
 
-    $hive = if ($Scope -eq "AllUsers") { "HKLM:" } else { "HKCU:" }
-    return "$hive\$UninstallKeyPath"
+    return Get-ScopeKey -Scope $Scope -KeyPath $UninstallKeyPath
 }
 
 # Apps & features lists an install by its uninstall key, in HKLM for every user and HKCU for one.
@@ -409,6 +418,18 @@ function Assert-UninstallEntry {
     $actual = ([string]$entry.UninstallString).Trim('"')
     if ($actual -ne $expected) {
         throw "Uninstall entry $key runs '$actual', not '$expected'."
+    }
+}
+
+# The next install reads the folder back from this key; checking it keeps $InstallLocationKeyPath right for
+# the uninstall-existing stage, which removes it.
+function Assert-InstallLocation {
+    param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$Directory)
+
+    $key = Get-ScopeKey -Scope $Scope -KeyPath $InstallLocationKeyPath
+    $recorded = Get-ItemPropertyValue -LiteralPath $key -Name "(default)" -ErrorAction SilentlyContinue
+    if ($recorded -ne $Directory) {
+        throw "Install location $key is '$recorded', not '$Directory'."
     }
 }
 
@@ -434,6 +455,7 @@ function Install-App {
         (Join-Path $Directory "examples\EmbeddedBundle")
     )
     Assert-UninstallEntry -Scope $Scope -Directory $Directory
+    Assert-InstallLocation -Scope $Scope -Directory $Directory
     return "$Scope $Directory"
 }
 
@@ -497,7 +519,10 @@ function Uninstall-ExistingApps {
     $installs = @(Get-ExistingInstalls)
     foreach ($install in $installs) {
         Invoke-Uninstaller -Scope $install.scope -Directory $install.directory
-        Remove-Item -LiteralPath (Get-UninstallKey -Scope $install.scope) -Recurse -Force -ErrorAction SilentlyContinue
+        # Left by an uninstall, or by deleting a folder without one; either would send the next install elsewhere.
+        foreach ($keyPath in @($UninstallKeyPath, $InstallLocationKeyPath)) {
+            Remove-Item -LiteralPath (Get-ScopeKey -Scope $install.scope -KeyPath $keyPath) -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
     $directories = @($installs | ForEach-Object { $_.directory })
     Assert-NotExists -Paths $directories
