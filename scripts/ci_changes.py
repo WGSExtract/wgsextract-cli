@@ -23,6 +23,7 @@ from scripts.ci_select_tests import (  # noqa: E402
     ci_path,
     ci_test_targets,
     os_selection,
+    package_smoke_required,
     ready_test_selection,
     select_tests,
 )
@@ -274,6 +275,8 @@ def main() -> None:
     ci_tests = ci_test_targets(paths)
     output = "".join(f"{key}={str(value).lower()}\n" for key, value in selected.items())
     output += f"setup_checks={str(setup_checks(paths)).lower()}\n"
+    package_smoke = False if args.draft else package_smoke_required(paths)
+    output += f"package_smoke={str(package_smoke).lower()}\n"
     output += "move_modules=" + json.dumps(moves.modules if moves else []) + "\n"
     optional = []
     if not args.draft and not args.queue:
