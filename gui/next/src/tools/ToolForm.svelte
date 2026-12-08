@@ -43,7 +43,7 @@
   import { provideMicroarrayResources } from "../guided/microarray-resources.svelte.ts";
   import AlignMate from "./AlignMate.svelte";
   import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
-  import { onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
+  import { onlineOnlyConfirmKey, onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
   import DestructiveConfirmDialog from "./DestructiveConfirmDialog.svelte";
   import { needsDestructiveConfirmation } from "./destructive-confirm.ts";
   import {
@@ -217,7 +217,7 @@
       diagnostics: plan?.diagnostics,
     })
   );
-  const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
+  const onlineOnlyKey = $derived(onlineOnlyConfirmKey(onlineOnlyFiles, plan?.online_only_references));
   const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
   // Approves only the online-only files the checked plan named; the server refuses a changed list.
   const allowOnline = $derived(

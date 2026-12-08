@@ -71,6 +71,16 @@ export function onlineOnlyInputs(options: {
   return result;
 }
 
+/**
+ * Keys the person's online-only confirmation. The plan's digest also approves its unconfirmed
+ * references, so a check that adds references asks again and names them.
+ */
+export function onlineOnlyConfirmKey(files: readonly OnlineOnlyTarget[], references: readonly string[] = []) {
+  if (!files.length) return "";
+  const ids = files.map(({ id }) => id).join(",");
+  return references.length ? `${ids}|${references.join(",")}` : ids;
+}
+
 export function forceOffline(op: string, schema: InputSchema, params: Params) {
   if (Object.hasOwn(schema.properties, "network")) params.network = "off";
   if (Object.hasOwn(schema.properties, "allow_large_download")) params.allow_large_download = false;

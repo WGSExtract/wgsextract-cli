@@ -6,7 +6,7 @@
   import { text } from "../strings.ts";
   import type { Estimate } from "./api.ts";
   import { formText } from "./form-text.ts";
-  import type { OnlineOnlyTarget } from "./offline-preflight.ts";
+  import { onlineOnlyConfirmKey, type OnlineOnlyTarget } from "./offline-preflight.ts";
 
   let {
     blocked,
@@ -29,7 +29,7 @@
   let dialog = $state<HTMLDialogElement>();
   let changed = $state(false);
   let pending: (() => void) | undefined;
-  const key = $derived(onlineFiles.map(({ id }) => id).join(","));
+  const key = $derived(onlineOnlyConfirmKey(onlineFiles, plan?.online_only_references));
   const needsConfirm = $derived(onlineFiles.length > 0 && confirmedKey !== key);
   const names = $derived(formatList(onlineFiles.map(({ name }) => name)));
   // The plan's digest also approves these unconfirmed references, so the dialog names them.

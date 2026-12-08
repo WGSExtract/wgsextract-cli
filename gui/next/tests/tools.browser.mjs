@@ -437,7 +437,7 @@ test(
 const coverage = "info/coverage-sample";
 const coverageUrl = `/next/tools/coverage-sample/${slugFor("example")}/${slugFor("reads")}`;
 const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
-async function coverageFixture(page) {
+async function coverageFixture(page, { status = "ready" } = {}) {
   await page.route("**/v1/library", (route) =>
     route.fulfill({
       json: {
@@ -451,7 +451,7 @@ async function coverageFixture(page) {
                 name: "reads.bam",
                 kind: "BAM",
                 location: "/allowed/reads.bam",
-                status: "ready",
+                status,
                 size_bytes: 4096,
                 y_sex_evidence: { value: "Female", method: "declared", confidence: "high", declared: true },
               },
@@ -1607,5 +1607,49 @@ test(
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
     assert.deepEqual(submissions, [shown, current]);
+  }
+);
+
+test(
+  "#2411: a library file confirmed before the check asks again once the check adds an unconfirmed reference",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page, { status: "online_only" });
+    const digest = "c".repeat(64);
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({ json: { ...ready, online_only_digest: digest, online_only_references: ["manifest.json"] } })
+    );
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
+    // The library already marks the BAM online-only, so the person confirms it before any check names a reference.
+    await strip.getByRole("button", { name: "Check inputs", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/reads\.bam/).waitFor();
+    const reference = dialog.getByText(/couldn't be confirmed because of manifest\.json/);
+    assert.equal(await reference.count(), 0);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    const start = strip.getByRole("button", { name: "Estimate coverage", exact: true });
+    await start.and(page.locator(":enabled")).click();
+    // The check's digest also approves manifest.json, so Run asks again and names it before submitting.
+    await reference.waitFor();
+    assert.deepEqual(submissions, []);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.deepEqual(submissions, [digest]);
   }
 );
