@@ -7,7 +7,7 @@ import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
-import { withJobServerRestart } from "../job-admission-gate.js";
+import { waitForJobResultReaders, withJobServerRestart } from "../job-admission-gate.js";
 import { hasActiveJobs, jobServerVersion } from "../job-server-client.js";
 import type { RemoteSessionSummary } from "../remote-access.js";
 import { isLocalDesktopRequest, remoteAccessSuppressedError, requireLocalDesktopRequest } from "../request-guard.js";
@@ -151,6 +151,11 @@ export function nextSettingsRoutes(
                 return "deferred";
             }
             if (busy) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            // A job that just finished may still have a caller reading its result from this server.
+            if (!await waitForJobResultReaders(server, active)) {
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
