@@ -17,11 +17,11 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
   const staticPages: ReadonlyArray<readonly [name: string, href: string, keywords?: string]> = [
     [text.library, "/next/", "my genomes"],
     [text.jobs, "/next/jobs"],
-    [text.allTools, "/next/tools", "tools"],
+    [text.allTools, "/next/tools", "tools analyses"],
     [accessText.viewer.title, "/next/viewer"],
     [text.referenceGenomes, "/next/references/genomes", "reference genomes"],
     [text.references, "/next/references/data", "reference data"],
-    [text.programTools, "/next/tools/programs", "tools optional dependencies install"],
+    [text.programTools, "/next/tools/programs", "tools programs optional dependencies install"],
     [text.learn, "/next/learn", "workflow guide"],
     [accessText.phone.title, "/next/phone"],
     [text.settings, "/next/settings"],

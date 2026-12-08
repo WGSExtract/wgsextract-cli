@@ -74,3 +74,49 @@ test("#2281 review: alternate-output, convert-job and disconnected messages foll
     }
   }
 });
+
+test("#2287: navigation, workspace, setup and starter-reference names are user-facing in all locales", async (t) => {
+  const { activeLocale, message, setLocale } = await import("../src/locale.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+
+  setLocale("en");
+  assert.equal(message("next.shell.allTools"), "Analyses");
+  assert.equal(message("next.shell.programTools"), "Installed programs");
+  assert.equal(message("next.settings.workspace"), "Your files folder");
+  assert.equal(message("next.settings.bundle"), "App data folder");
+  assert.equal(message("next.settings.next"), "New interface");
+  assert.equal(message("next.references.bootstrap"), "Starter reference files");
+  assert.equal(message("app.nextSetup.coreRuntime"), "Bundled programs");
+  assert.equal(message("next.access.phone.signInTitle"), "Sign in from other devices");
+
+  const noSlugs = [
+    "next.settings.outputHelp",
+    "next.settings.setupStorageHelp",
+    "next.context.conversionDefault",
+    "next.ui.guided.ancestry.each-job-saves-to-a-new",
+    "next.ui.guided.convert.each-run-gets-its-own-folder",
+  ];
+  const localizedKeys = [
+    "next.shell.programTools",
+    "next.settings.workspace",
+    "next.settings.next",
+    "next.references.bootstrap",
+    "app.nextSetup.coreRuntime",
+    "next.access.phone.signInTitle",
+    "next.access.phone.signInBody",
+    "next.access.phone.openSettings",
+  ];
+  for (const locale of ["en", "de", "fr", "pt-BR"] as const) {
+    setLocale(locale);
+    for (const key of noSlugs) {
+      const value = message(key);
+      assert.doesNotMatch(value, /\bwgse\/|\bWGSEv6\b/i, `${locale}:${key} leaks a folder slug: ${value}`);
+    }
+    for (const key of localizedKeys) {
+      const value = message(key);
+      assert.notEqual(value, key);
+      assert.doesNotMatch(value, /Users workspace|Bundle workspace|Bootstrap support|Desktop runtime/i);
+    }
+  }
+});

@@ -840,7 +840,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
     .getByRole("article", { name: /Ada Lovelace · ada\.cram/ });
   await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
   assert.equal(
-    await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
+    await failure.getByRole("link", { name: "Open Installed programs" }).getAttribute("href"),
     "/next/tools/programs"
   );
   const raw = failure.getByText(/\/fixture\/pixi install/);
