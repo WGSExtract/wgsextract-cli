@@ -1807,7 +1807,7 @@ test(
     });
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
-    await card.getByRole("button", { name: "Run again offline" }).click();
+    await card.getByRole("button", { name: "Run again", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
     await dialog.getByText(/cloud\.bam\.bai/).waitFor();
     await dialog
