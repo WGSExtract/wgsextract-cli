@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import ci_select_tests
 from scripts.ci_changes import queue_test_targets, routes
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
@@ -844,7 +845,12 @@ def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
 @pytest.mark.parametrize(
     ("path", "readers"),
     [
-        (".pre-commit-config.yaml", []),
+        (
+            ".pre-commit-config.yaml",
+            ["tests/test_check_agent_text.py"]
+            if (ROOT / "tests/test_check_agent_text.py").is_file()
+            else [],
+        ),
         (".git-blame-ignore-revs", []),
         (
             "justfile",
@@ -861,6 +867,49 @@ def test_2292_root_tool_config_selects_only_its_readers(
 ) -> None:
     assert select_tests([path]) == readers
     assert routes([path])["cli"] == bool(readers)
+
+
+def test_2393_pre_commit_config_selects_agent_text_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    present = repository(
+        tmp_path / "with-test",
+        {
+            ".pre-commit-config.yaml": "repos: []\n",
+            "scripts/agent_root.py": (
+                "from pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n"
+            ),
+            "tests/test_check_agent_text.py": (
+                "from scripts.agent_root import ROOT\n"
+                'CONFIG = ROOT / ".pre-commit-config.yaml"\n'
+            ),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([".pre-commit-config.yaml"], repository=present) == [
+        "tests/test_check_agent_text.py"
+    ]
+    assert routes([".pre-commit-config.yaml"], repository=present)["cli"] is True
+
+    monkeypatch.setattr(
+        ci_select_tests,
+        "CI_TESTS",
+        (*CI_TESTS, "tests/test_check_agent_text.py"),
+    )
+    assert select_tests([".pre-commit-config.yaml"], repository=present) == [
+        "tests/test_check_agent_text.py"
+    ]
+    assert routes([".pre-commit-config.yaml"], repository=present)["cli"] is True
+
+    absent = repository(
+        tmp_path / "without-test",
+        {
+            ".pre-commit-config.yaml": "repos: []\n",
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([".pre-commit-config.yaml"], repository=absent) == []
+    assert routes([".pre-commit-config.yaml"], repository=absent)["cli"] is False
 
 
 @pytest.mark.parametrize(
