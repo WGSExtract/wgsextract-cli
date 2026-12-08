@@ -92,7 +92,9 @@ and HGDP's), Mexican (MXL), Peruvian (PEL) and Puerto Rican (PUR) samples, and
 HGDP's Hazara and Uygur. The regions describe them as mixtures. The populations
 of each region are in `scripts/ancestry_reference/regions.py`, and
 `build.py regions --base <the first file>` rebuilds the file from the same
-training samples.
+training samples. Where a region draws on a present-day population outside the
+base reference, [the regional panel's source rights](ancestry-regions-sources.md)
+records which contributing study it may use and why.
 
 The reference has no samples from many places, for example Scandinavia,
 Germany, Poland, the Balkans, Turkey, Iran, the Caucasus south of the Adygei,
