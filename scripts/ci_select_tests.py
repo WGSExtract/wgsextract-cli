@@ -21,6 +21,7 @@ from scripts.ci_test_dependencies import (
     gui_python_readers,
     is_test_filename,
     schema_path,
+    target_exists,
     test_inputs,
 )
 
@@ -563,16 +564,20 @@ def ready_test_selection(
         return selection
     from scripts.ci_test_tiers import fast_test
 
-    known = select_tests(paths, repository=repository, known_only=True)
+    root = repository.resolve()
+    known = select_tests(paths, repository=root, known_only=True)
     assert isinstance(known, list)
     return sorted(
-        set(known)
-        | {test for test in selection_context(repository).tests if fast_test(test)}
+        set(known) | {test for test in selection_context(root).tests if fast_test(test)}
     )
 
 
 def os_selection(
-    paths: list[str], selection: list[str] | str, *, cli: bool
+    paths: list[str],
+    selection: list[str] | str,
+    *,
+    cli: bool,
+    repository: Path = ROOT,
 ) -> dict[str, list[str] | str]:
     if cli:
         return dict.fromkeys(OS_WORKFLOWS, selection)
@@ -581,10 +586,11 @@ def os_selection(
     for os, workflow in OS_WORKFLOWS.items():
         smoke = workflow in paths or ".github/workflows/os_tests.yml" in paths
         # The supervisor exercises native Windows jobs and POSIX process groups.
-        result[os] = [
+        candidates = [
             *(SMOKE_TESTS if smoke else ()),
             *([REMOTE_CERTIFICATION_TEST] if remote else []),
         ]
+        result[os] = [test for test in candidates if target_exists(test, repository)]
     return result
 
 
@@ -623,18 +629,14 @@ def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
         [path for path in paths if ci_path(path)], repository=repository
     )
     if isinstance(selected, str):
-        return list(CI_TESTS)
-    if (
-        any(
-            path.startswith(("native/", "packaging/")) and not path.endswith(".md")
-            for path in paths
-        )
-        and (repository / NATIVE_UPSTREAM_TEST).is_file()
-    ):
+        return [test for test in CI_TESTS if target_exists(test, repository)]
+    if any(
+        path.startswith(("native/", "packaging/")) and not path.endswith(".md")
+        for path in paths
+    ) and target_exists(NATIVE_UPSTREAM_TEST, repository):
         selected = sorted({*selected, NATIVE_UPSTREAM_TEST})
-    if (
-        SITE_SOURCE_VALIDATORS.intersection(paths)
-        and (repository / SITE_SOURCE_TEST).is_file()
+    if SITE_SOURCE_VALIDATORS.intersection(paths) and target_exists(
+        SITE_SOURCE_TEST, repository
     ):
         return sorted({*selected, SITE_SOURCE_TEST})
     return selected

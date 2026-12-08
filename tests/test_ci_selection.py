@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from scripts import ci_select_tests
-from scripts.ci_changes import queue_test_targets, routes
+from scripts.ci_changes import documentation_targets, queue_test_targets, routes
+from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
     CI_TESTS,
@@ -149,21 +150,23 @@ def repository(tmp_path: Path, files: dict[str, str]) -> Path:
 def test_1709_split_fakes_select_nested_suffix_tests(tmp_path: Path) -> None:
     fake = "tests/fakes/docker.py"
     consumers = ["tests/nested/test_gpu.py", "tests/nested/workflow_test.py"]
+    docs_checks = {
+        "tests/test_ci_changes.py",
+        "tests/test_ci_landing.py",
+        "tests/test_ci_required.py",
+    }
     root = repository(
         tmp_path,
         {
             fake: "",
             **dict.fromkeys(consumers, "from tests.fakes import docker"),
+            **dict.fromkeys(docs_checks, ""),
             "tests/nested/test_unrelated.py": "import json",
         },
     )
-    assert select_tests([fake], repository=root) == consumers
+    assert select_tests([fake], repository=root) == sorted([*consumers, *docs_checks])
     for test in consumers:
-        assert {
-            "tests/test_ci_changes.py",
-            "tests/test_ci_landing.py",
-            "tests/test_ci_required.py",
-        } <= set(docs_test_targets([test], repository=root))
+        assert docs_checks <= set(docs_test_targets([test], repository=root))
 
 
 def test_ready_fast_fallback_keeps_affected_nightly_tests_and_safety_tests(
@@ -1136,3 +1139,50 @@ def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
         )
         assert "package-smoke" in needs_line
     assert '"package-smoke": "${{ needs.package-smoke.result }}"' in workflow
+
+
+def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None:
+    # Build docs-only paths dynamically so test_inputs() does not record this
+    # synthetic fixture as a real repository reader of those files.
+    regen_script = "/".join(("scripts", "regen.py"))
+    regen_test = "/".join(("tests", "test_regen.py"))
+    newlines_test = "/".join(("tests", "test_text_newlines.py"))
+    root = repository(
+        tmp_path,
+        {
+            regen_script: "X = 1\n",
+            "scripts/maintainer_files.py": "X = 1\n",
+            regen_test: "",
+            "tests/test_ci_changes.py": "",
+            "tests/test_table_writer.py": "",
+            "tests/test_contamination.py": "",
+            "tests/test_ystr.py": "",
+            "tests/test_result_manifest.py": "",
+        },
+    )
+    assert docs_test_targets([regen_script], repository=root) == [regen_test]
+    assert documentation_targets(
+        [regen_script],
+        [regen_test, newlines_test],
+        repository=root,
+    ) == [regen_test]
+    # Deleting a CI_TESTS module triggers the "all" fallback in ci_test_targets.
+    assert ci_test_targets(["tests/test_ci_capacity.py"], repository=root) == [
+        "tests/test_ci_changes.py"
+    ]
+    assert os_selection(
+        [".github/workflows/ubuntu_ci.yml", "scripts/ci_certify.py"],
+        [],
+        cli=False,
+        repository=root,
+    )["ubuntu"] == ["tests/test_table_writer.py"]
+    assert routed_suites(["scripts/ci_changes.py"], [], repository=root) == [
+        "tests/test_contamination.py"
+    ]
+    assert queue_test_targets(["src/wgsextract_cli/a.py"], repository=root) == [
+        "tests/test_result_manifest.py",
+        "tests/test_table_writer.py",
+    ]
+    assert select_tests(["scripts/maintainer_files.py"], repository=root) == [
+        "tests/test_ystr.py"
+    ]

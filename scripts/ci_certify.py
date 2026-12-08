@@ -491,7 +491,7 @@ def generic_commands(
     if policy:
         commands.append([*pixi, "pytest", *policy])
     python_files = [
-        path for path in paths if path.endswith(".py") and Path(path).is_file()
+        path for path in paths if path.endswith(".py") and (repository / path).is_file()
     ]
     cli_files = [path for path in python_files if not path.startswith("gui/")]
     gui_files = [path for path in python_files if path.startswith("gui/")]
@@ -567,7 +567,10 @@ def selection(
         "windows-x64": "windows",
     }[host]
     return selected["cli"], os_selection(
-        paths, select_tests(paths, repository=repository), cli=selected["cli"]
+        paths,
+        select_tests(paths, repository=repository),
+        cli=selected["cli"],
+        repository=repository,
     )[os]
 
 

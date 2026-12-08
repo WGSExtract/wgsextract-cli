@@ -152,8 +152,13 @@ def test_ready_certification_requires_generic_and_every_routed_os(
     git("init", "-q")
     policy_test = "tests/test_github_actions_policy.py"
     (tmp_path / "tests").mkdir()
-    (tmp_path / policy_test).write_text("def test_policy(tmp_path): pass\n", encoding="utf-8")  # fmt: skip
-    git("add", policy_test)
+    for test in (
+        policy_test,
+        "tests/test_contamination.py",
+        "tests/test_table_writer.py",
+    ):
+        (tmp_path / test).write_text("def test_case(): pass\n", encoding="utf-8")
+    git("add", "tests")
     git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
     workflows = tmp_path / ".github" / "workflows"
@@ -943,37 +948,61 @@ def test_2401_run_layer_isolates_pr_scripts_from_certifier_pythonpath(
     assert os.environ["PYTHONPATH"] == str(main_checkout)
 
 
-def test_2417_selection_names_only_tests_in_the_certified_head(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _init_certify_git_repo(tmp_path: Path) -> tuple[Path, Path, Any, Any]:
     head = tmp_path / "head"
     trusted = tmp_path / "trusted"
     head.mkdir()
 
     def git(*args: str, cwd: Path = head) -> str:
         return subprocess.check_output(
-            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+            [
+                "git",
+                "-c",
+                "user.name=CI",
+                "-c",
+                "user.email=ci@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
             cwd=cwd,
             text=True,
             encoding="utf-8",
         ).strip()
 
-    def commit(root: Path, files: dict[str, str], message: str) -> str:
+    def commit(
+        root: Path,
+        files: dict[str, str | None],
+        message: str,
+    ) -> str:
         for name, text in files.items():
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(text, encoding="utf-8")
-        git("add", ".", cwd=root)
+            path = root / name
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+        git("add", "-A", ".", cwd=root)
         git("commit", "-qm", message, cwd=root)
         return git("rev-parse", "HEAD", cwd=root)
 
-    reader = "from wgsextract_cli import approvals\n"
     git("init", "-q")
+    return head, trusted, git, commit
+
+
+def test_2417_selection_names_only_tests_in_the_certified_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head, trusted, git, commit = _init_certify_git_repo(tmp_path)
+    reader = "from wgsextract_cli import approvals\n"
     branched = commit(
         head,
         {
             "src/wgsextract_cli/__init__.py": "",
             "src/wgsextract_cli/approvals.py": "VALUE = 1\n",
             "tests/test_approvals.py": reader,
+            "tests/test_edited.py": "def test_before():\n    assert True\n",
+            "tests/test_unrelated.py": "def test_unrelated():\n    assert True\n",
         },
         "Branch point",
     )
@@ -981,17 +1010,97 @@ def test_2417_selection_names_only_tests_in_the_certified_head(
     # certifier runs its scripts from a checkout of that newer main.
     git("worktree", "add", "-q", "-b", "newer-main", str(trusted), branched)
     main = commit(trusted, {"tests/test_approval_list.py": reader}, "Main adds test")
-    sha = commit(head, {"src/wgsextract_cli/approvals.py": "VALUE = 2\n"}, "PR")
+    sha = commit(
+        head,
+        {
+            "src/wgsextract_cli/approvals.py": "VALUE = 2\n",
+            "tests/test_edited.py": "def test_after():\n    assert True\n",
+            "tests/test_added.py": "def test_added():\n    assert True\n",
+        },
+        "PR",
+    )
     monkeypatch.chdir(head)
 
     selected = ci_certify.head_selection(main, sha, "linux-x64")
 
-    assert os.path.samefile(selected.repository, head)
-    assert selected.paths == ["src/wgsextract_cli/approvals.py"]
-    assert selected.affected == selected.platform_targets == ["tests/test_approvals.py"]
-    assert ci_run_tests.test_targets(json.dumps(selected.platform_targets)) == [
-        "tests/test_approvals.py"
+    expected = [
+        "tests/test_added.py",
+        "tests/test_approvals.py",
+        "tests/test_edited.py",
     ]
+    assert os.path.samefile(selected.repository, head)
+    assert selected.paths == [
+        "src/wgsextract_cli/approvals.py",
+        "tests/test_added.py",
+        "tests/test_edited.py",
+    ]
+    assert selected.affected == selected.platform_targets == expected
+    assert ci_run_tests.test_targets(json.dumps(selected.platform_targets)) == expected
     assert "tests/test_approval_list.py" in select_tests(
-        selected.paths, repository=trusted
+        ["src/wgsextract_cli/approvals.py"], repository=trusted
+    )
+    assert select_tests(selected.paths, repository=trusted) == "all"
+
+
+def test_2417_generic_commands_skip_declared_tests_missing_from_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Build docs-only paths dynamically so test_inputs() does not record this
+    # synthetic fixture as a real repository reader of those files.
+    regen_script = "/".join(("scripts", "regen.py"))
+    regen_test = "/".join(("tests", "test_regen.py"))
+    newlines_test = "/".join(("tests", "test_text_newlines.py"))
+    head, trusted, git, commit = _init_certify_git_repo(tmp_path)
+    branched = commit(
+        head,
+        {
+            regen_script: "VALUE = 1\n",
+            regen_test: "def test_regen():\n    assert True\n",
+            "tests/test_ci_changes.py": "def test_changes():\n    assert True\n",
+            "tests/test_ci_capacity.py": "def test_capacity():\n    assert True\n",
+        },
+        "Branch point",
+    )
+    git("worktree", "add", "-q", "-b", "newer-main", str(trusted), branched)
+    main = commit(
+        trusted,
+        {newlines_test: "def test_newlines():\n    assert True\n"},
+        "Main adds declared docs test",
+    )
+    sha = commit(
+        head,
+        {
+            regen_script: "VALUE = 2\n",
+            "tests/test_ci_capacity.py": None,
+        },
+        "PR edits regen and deletes a CI test",
+    )
+    monkeypatch.chdir(head)
+
+    selected = ci_certify.head_selection(main, sha, "linux-x64")
+    commands = ci_certify.generic_commands(
+        selected.paths, selected.affected, repository=selected.repository
+    )
+    pytest_targets = [
+        target
+        for command in commands
+        if "pytest" in command
+        for target in command[command.index("pytest") + 1 :]
+    ]
+    ruff_files = [
+        command[command.index("--") + 1 :]
+        for command in commands
+        if "ruff" in command and "--" in command
+    ]
+
+    assert regen_test in pytest_targets
+    assert "tests/test_ci_changes.py" in pytest_targets
+    assert newlines_test not in pytest_targets
+    assert "tests/test_ci_capacity.py" not in pytest_targets
+    assert "tests/test_ci_certify.py" not in pytest_targets
+    assert all((head / target.split("::", 1)[0]).is_file() for target in pytest_targets)
+    assert ruff_files
+    assert all(
+        regen_script in files and "tests/test_ci_capacity.py" not in files
+        for files in ruff_files
     )
