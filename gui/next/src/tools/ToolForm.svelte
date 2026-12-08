@@ -18,7 +18,6 @@
     system,
     type Capabilities,
     type Description,
-    type Estimate,
   } from "./api.ts";
   import { yDnaEligibility } from "../sample-sex.ts";
   import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
@@ -58,6 +57,7 @@
     type ToolValidation,
     type ToolValidationContext,
   } from "./form-validation.ts";
+  import * as toolSubmission from "./form-submission.ts";
 
   let {
     op,
@@ -82,8 +82,7 @@
   } = $props();
   let operation = $state<Description>();
   let hardware = $state<Capabilities>();
-  let plan = $state<Estimate>();
-  let checked = $state<Params>();
+  let submission = $state(toolSubmission.initialToolSubmissionState());
   let drafts = $state<Record<string, Draft>>({});
   let errors = $state<Record<string, string>>({});
   let message = $state("");
@@ -96,12 +95,7 @@
   let checkToken = 0;
   let checkRequest: AbortController | undefined;
   let lastChecked: ToolValidation | undefined;
-  let pending = $state("");
-  let pendingParams = $state<Params>();
   let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
-  let canReplay = $state(false);
-  let job = $state("");
-  let dryRunJob = $state("");
   let selectedRegion = $state<RegionMode>();
   let chromosomeDraft = $state("");
   let sourceEditing = $state<boolean>();
@@ -150,6 +144,7 @@
         )
       : []
   );
+  const { pending, pendingParams, canReplay, checked, job, dryRunJob } = $derived(submission);
   const busy = $derived(phase !== "idle" || Boolean(pending));
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
@@ -205,6 +200,7 @@
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const checkContext = $derived(operation && toolCheckContext(operation));
   const validation = $derived(checkContext && prepareToolCheck(checkContext));
+  const plan = $derived(toolSubmission.activeToolPlan(submission));
   const onlineOnlyFiles = $derived(
     onlineOnlyInputs({
       schema: operation?.params,
@@ -229,7 +225,7 @@
       : {}
   );
   const incomplete = $derived(Object.values(pending ? pendingProblems : (validation?.problems ?? {}))[0]);
-  const replayBlocked = $derived(Boolean(blocked || incomplete || preflightError || (plan && !plan.ready)));
+  const replayBlocked = $derived(toolSubmission.isReplayBlocked(submission, { blocked, incomplete, preflightError }));
   const estimates = $derived(plan && estimateSummary(plan));
   async function load() {
     loadError = "";
@@ -248,7 +244,8 @@
   }
   onMount(() => {
     onDependencyRecheck(controller.signal, () => {
-      if (pending && canReplay && phase === "idle" && !checking) void validatePendingReadiness(false);
+      if (toolSubmission.canReplayPending(submission) && phase === "idle" && !checking)
+        void validatePendingReadiness(false);
       else if (validation && !job && !busy && !blocked) void checkInputs(validation, false);
     });
     void load();
@@ -334,21 +331,18 @@
   function invalidateCheck() {
     cancelCheck();
     lastChecked = undefined;
-    checked = undefined;
+    submission = toolSubmission.invalidateToolCheck(submission);
     confirmPending = undefined;
-    plan = undefined;
     message = "";
     preflightError = undefined;
-    job = "";
   }
 
   function handleResourceUpdate() {
     if (job || busy || !validation || blocked) {
       if (!job && !busy) cancelCheck();
       lastChecked = undefined;
-      checked = undefined;
-      plan = undefined;
-      if (pending && canReplay && phase === "idle") void validatePendingReadiness(false, false);
+      submission = toolSubmission.clearCheckedState(submission);
+      if (toolSubmission.canReplayPending(submission) && phase === "idle") void validatePendingReadiness(false, false);
       return;
     }
     if (
@@ -434,8 +428,7 @@
           if (job || busy) {
             cancelCheck();
             lastChecked = undefined;
-            checked = undefined;
-            plan = undefined;
+            submission = toolSubmission.clearCheckedState(submission);
           } else {
             void checkInputs(candidate, false);
           }
@@ -461,17 +454,16 @@
   }
 
   async function checkRequestState(
+    target: toolSubmission.CheckTarget,
     params: Params,
     problems: Record<string, string>,
-    manual: boolean,
-    focusOnFailureOnly = false,
-    fallbackMessage = ""
+    manual: boolean
   ): Promise<boolean> {
     cancelCheck();
+    if (target === "replay") lastChecked = undefined;
     errors = problems;
-    plan = undefined;
-    checked = undefined;
-    message = fallbackMessage;
+    submission = toolSubmission.beginCheck(submission, target);
+    message = target === "replay" ? formText.theServerHasNotRecordedThis : "";
     preflightError = undefined;
     if (Object.keys(problems).length) {
       message = formText.checkTheHighlightedFieldsBeforeContinuing;
@@ -488,8 +480,7 @@
     try {
       const result = await estimate(op, params, request.signal);
       if (token !== checkToken) return false;
-      plan = result;
-      if (result.ready) checked = params;
+      submission = toolSubmission.recordCheckResult(submission, target, params, result);
       return result.ready;
     } catch (error) {
       if (token !== checkToken) return false;
@@ -500,7 +491,8 @@
     } finally {
       if (token === checkToken) {
         checking = false;
-        if (manual && (!focusOnFailureOnly || !plan?.ready)) {
+        const checkedPlan = target === "replay" ? submission.replayPlan : submission.plan;
+        if (manual && (target !== "replay" || !checkedPlan?.ready)) {
           await tick();
           if (token === checkToken) preflightPanel?.focus();
         }
@@ -510,30 +502,32 @@
 
   function checkInputs(candidate: ToolValidation, manual: boolean) {
     lastChecked = candidate;
-    return checkRequestState(candidate.params, candidate.problems, manual);
+    return checkRequestState("normal", candidate.params, candidate.problems, manual);
   }
 
   async function validatePendingReadiness(manual: boolean, refreshResources = true): Promise<boolean> {
-    if (!pending || !pendingParams || !canReplay || blocked) return false;
+    if (!toolSubmission.canReplayPending(submission) || blocked) return false;
     cancelCheck();
     const refreshed = refreshResources && op === "microarray" ? await microarray.refresh() : true;
-    if (controller.signal.aborted || !pending || !pendingParams || !canReplay) return false;
+    if (controller.signal.aborted || !toolSubmission.canReplayPending(submission)) return false;
+    const params = submission.pendingParams;
     const checkFailed = microarray.refreshFailed || (refreshResources && op === "microarray" && !refreshed);
-    const problems = savedToolProblems(op, validation, pendingParams, microarray.aadr2mInstalled, checkFailed);
-    const ready = await checkRequestState(pendingParams, problems, manual, true, formText.theServerHasNotRecordedThis);
-    return ready && !controller.signal.aborted && Boolean(pending) && Boolean(pendingParams) && canReplay;
+    const problems = savedToolProblems(op, validation, params, microarray.aadr2mInstalled, checkFailed);
+    const ready = await checkRequestState("replay", params, problems, manual);
+    return ready && !controller.signal.aborted && toolSubmission.canReplayPending(submission);
   }
 
   async function recover() {
     if (!pending) return;
     cancelCheck();
     phase = "recovering";
-    canReplay = false;
+    submission = { ...submission, canReplay: false };
     try {
       submitted((await lookupJob(pending)).id, pendingParams?.dry_run === true);
     } catch (error) {
-      canReplay = error instanceof ApiError && error.code === "unknown_job";
-      if (canReplay) await validatePendingReadiness(false);
+      const unknownJob = error instanceof ApiError && error.code === "unknown_job";
+      submission = toolSubmission.markLookupFailed(submission, unknownJob);
+      if (unknownJob) await validatePendingReadiness(false);
       else message = formText.couldNotConfirmTheJobCheck;
     } finally {
       phase = "idle";
@@ -541,16 +535,18 @@
   }
 
   async function replay() {
-    if (!pending || !pendingParams || !canReplay || phase !== "idle" || checking || blocked) return;
+    if (!toolSubmission.canReplayPending(submission) || phase !== "idle" || checking || blocked) return;
     if (!(await validatePendingReadiness(true))) return;
     if (onlineOnlyNeedsConfirm) {
       onlineNotices?.confirmOrRun(() => void replay());
       return;
     }
+    if (!toolSubmission.canReplayPending(submission)) return;
+    const { pending: pendingId, pendingParams: savedParams } = submission;
     phase = "starting";
-    canReplay = false;
+    submission = { ...submission, canReplay: false };
     try {
-      submitted((await launch(pendingParams, pending, allowOnline)).id, pendingParams.dry_run === true);
+      submitted((await launch(savedParams, pendingId, allowOnline)).id, savedParams.dry_run === true);
     } catch {
       await recover();
     } finally {
@@ -565,12 +561,12 @@
       return;
     }
     if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
-      confirmPending = { params: { ...checked }, removalTargets: plan?.removal_targets };
+      confirmPending = { params: { ...checked }, removalTargets: submission.plan?.removal_targets };
       return;
     }
     confirmPending = undefined;
     const id = newJobId();
-    const params = dryRun ? { ...checked, dry_run: true } : checked;
+    const params = toolSubmission.buildSubmissionParams(checked, dryRun);
     phase = "starting";
     message = "";
     try {
@@ -578,13 +574,10 @@
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         preflightError = error;
-        if (params.dry_run !== true) {
-          checked = undefined;
-          plan = undefined;
-        }
+        submission = toolSubmission.markSubmissionRejected(submission, params.dry_run === true);
       } else {
-        pending = id;
-        pendingParams = params;
+        lastChecked = undefined;
+        submission = toolSubmission.markSubmissionUncertain(submission, id, params);
         await recover();
       }
     } finally {
@@ -593,13 +586,15 @@
   }
 
   function submitted(id: string, dryRun: boolean) {
-    pending = "";
-    pendingParams = undefined;
+    const result = toolSubmission.completeSubmission(submission, id, dryRun);
+    submission = result.state;
+    if (!result.state.checked) lastChecked = undefined;
     message = "";
     preflightError = undefined;
-    if (dryRun) dryRunJob = id;
-    else job = id;
     onSubmitted?.(id);
+    if (result.needsFreshCheck && validation && !blocked && !onlineOnlyNeedsConfirm && !controller.signal.aborted) {
+      void checkInputs(validation, false);
+    }
   }
 
   function editInputs() {
@@ -609,7 +604,7 @@
 
   function runAgain() {
     if (!checked || incomplete) return editInputs();
-    job = "";
+    submission = { ...submission, job: "" };
     void run();
   }
 </script>

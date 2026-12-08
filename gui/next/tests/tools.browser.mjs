@@ -1532,3 +1532,97 @@ test(
     assert.deepEqual(attempts, [attempts[0], attempts[0]]);
   }
 );
+
+test(
+  "#2376: after recovering an uncertain dry run, Start runs a fresh normal check and submits the real job",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = "vcf/chain-annotate";
+    const operation = {
+      op,
+      kind: "job",
+      params: {
+        required: ["vcf_input"],
+        properties: {
+          vcf_input: { type: "string", format: "path" },
+          annotations: { type: "string", default: "clinvar,revel" },
+          dry_run: { type: "boolean", default: false },
+        },
+      },
+    };
+    const jobList = [];
+    const estimates = [];
+    const attempts = [];
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route(`**/v1/ops/${op}`, (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: operation });
+      const id = route.request().headers()["x-wgse-job-id"];
+      const body = route.request().postDataJSON();
+      attempts.push({ id, body });
+      if (attempts.length === 1) return route.abort();
+      jobList.push({
+        id,
+        op,
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ afterAttempts: attempts.length, params: body?.params });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    const dryRun = strip.getByRole("button", { name: "Dry run", exact: true });
+    const start = strip.getByRole("button", { name: "Run chain", exact: true });
+    await dryRun.and(page.locator(":enabled")).click();
+
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.dry_run, true);
+    assert.equal(attempts[0].body.vcf_input, "/fixture/calls.vcf.gz");
+    assert.equal(attempts[0].body.annotations, "clinvar,revel,gtex");
+
+    await resend.click();
+    await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[1], attempts[0]);
+
+    const realSubmission = page.waitForRequest(
+      (request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST"
+    );
+    await start.and(page.locator(":enabled")).click();
+    await realSubmission;
+    assert.equal(attempts.length, 3);
+    assert.notEqual(attempts[2].id, attempts[0].id);
+    assert.notEqual(attempts[2].body.dry_run, true);
+    assert.equal(attempts[2].body.vcf_input, "/fixture/calls.vcf.gz");
+    assert.equal(attempts[2].body.annotations, "clinvar,revel,gtex");
+    assert.ok(
+      estimates.some((entry) => entry.afterAttempts === 2 && entry.params?.dry_run !== true),
+      `expected a fresh non-dry-run estimate after replay, got ${JSON.stringify(estimates)}`
+    );
+    await strip.getByRole("link", { name: "View result", exact: true }).waitFor();
+  }
+);
