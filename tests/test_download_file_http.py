@@ -779,3 +779,40 @@ def test_a_port_probe_by_other_software_is_not_a_download_request_issue_987(
     assert downloads.download_file(server.url, str(dest))
     assert dest.read_bytes() == DATA
     assert server.gets() == [None]
+
+
+@pytest.mark.parametrize("pin", ["pinned", "first use"])
+def test_2416_a_partial_swapped_for_a_link_after_its_check_is_not_published(
+    server, tmp_path, tmp_path_factory, monkeypatch, pin
+):
+    outside = tmp_path_factory.mktemp("outside") / "big.bin"
+    outside.write_bytes(DATA)
+    dest = tmp_path / "big.bin"
+    partial = Path(f"{dest}.partial")
+    open_staged = downloads.open_staged
+
+    @contextlib.contextmanager
+    def open_then_swap(path, flags, *args, **kwargs):
+        with open_staged(path, flags, *args, **kwargs) as stream:
+            yield stream
+        if flags == os.O_RDONLY and Path(path) == partial:
+            # A local writer swaps the checked partial for a link and leaves it.
+            partial.unlink()
+            try:
+                partial.symlink_to(outside)
+            except OSError:
+                pytest.skip("symlinks are unavailable")
+
+    monkeypatch.setattr(downloads, "open_staged", open_then_swap)
+    expected = hashlib.sha256(DATA).hexdigest() if pin == "pinned" else None
+
+    assert not downloads.download_file(
+        server.url,
+        str(dest),
+        expected_sha256=expected,
+        use_cache=False,
+        use_mirrors=False,
+    )
+
+    assert not dest.exists() and not dest.is_symlink()
+    assert outside.read_bytes() == DATA

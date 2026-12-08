@@ -1,4 +1,4 @@
-"""Staged files open without following links or hard links (#2364)."""
+"""Staged files open without following links or hard links (#2364, #2416)."""
 
 from __future__ import annotations
 
@@ -9,20 +9,31 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core import pinned_folder, read_scope
+from wgsextract_cli.core import pinned_folder, read_scope, windows_no_reparse
 from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 
 WRITE = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
 FOLDER_RELATIVE = os.open in os.supports_dir_fd
+WINDOWS = sys.platform == "win32"
 
 
-@pytest.fixture(params=["by folder descriptor", "by path"])
+def _open_by_path(monkeypatch):
+    """Open as on a Windows network drive: by path, then check the opened file."""
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    if WINDOWS:
+        monkeypatch.setattr(windows_no_reparse, "on_local_drive", lambda path: False)
+
+
+@pytest.fixture(params=["by folder descriptor", "no-reparse walk", "by path"])
 def opener(request, monkeypatch):
-    """Both ways of opening: POSIX folder descriptors and the Windows path checks."""
+    """Every way of opening: POSIX folder descriptors, the Windows no-reparse
+    walk and the Windows path checks."""
     if request.param == "by folder descriptor" and not FOLDER_RELATIVE:
         pytest.skip("needs folder-relative opens")
+    if request.param == "no-reparse walk" and not WINDOWS:
+        pytest.skip("needs a local Windows drive")
     if request.param == "by path":
-        monkeypatch.setattr(os, "supports_dir_fd", set())
+        _open_by_path(monkeypatch)
     return request.param
 
 
@@ -31,6 +42,15 @@ def _symlink_or_skip(link: Path, target: Path) -> None:
         link.symlink_to(target, target_is_directory=target.is_dir())
     except OSError:
         pytest.skip("symlinks are unavailable")
+
+
+def _link_folder(link: Path, target: Path, kind: str) -> None:
+    if kind == "junction":
+        from _winapi import CreateJunction
+
+        CreateJunction(str(target), str(link))
+    else:
+        _symlink_or_skip(link, target)
 
 
 def test_2364_writes_and_truncates_a_plain_partial(tmp_path, opener):
@@ -115,9 +135,21 @@ def test_2364_follows_a_linked_folder_where_the_scope_allows_it(tmp_path):
     assert (library / "big.bin.partial").read_bytes() == b"bytes"
 
 
-@pytest.mark.skipif(not FOLDER_RELATIVE, reason="needs folder-relative opens")
+@pytest.mark.skipif(
+    not (FOLDER_RELATIVE or WINDOWS), reason="needs folder-relative opens"
+)
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "symlink",
+        pytest.param(
+            "junction",
+            marks=pytest.mark.skipif(not WINDOWS, reason="needs Windows junctions"),
+        ),
+    ],
+)
 def test_2364_refuses_a_partial_folder_swapped_after_the_scope_check(
-    tmp_path, tmp_path_factory, monkeypatch
+    tmp_path, tmp_path_factory, monkeypatch, kind
 ):
     ancestor = tmp_path / "library" / "references"
     partial = ancestor / "genome" / "big.bin.partial"
@@ -129,7 +161,7 @@ def test_2364_refuses_a_partial_folder_swapped_after_the_scope_check(
     def swap_after_check(path):
         allowed = may_follow(path)
         ancestor.rename(tmp_path / "moved")
-        _symlink_or_skip(ancestor, outside)
+        _link_folder(ancestor, outside, kind)
         return allowed
 
     monkeypatch.setattr(read_scope, "may_follow", swap_after_check)
@@ -175,8 +207,8 @@ def test_2364_pinned_folder_refuses_a_linked_child(tmp_path, tmp_path_factory, o
 def test_2364_by_path_open_refuses_a_file_swapped_after_the_link_check(
     tmp_path, tmp_path_factory, monkeypatch
 ):
-    # As on Windows: no folder descriptors and no O_NOFOLLOW at the open.
-    monkeypatch.setattr(os, "supports_dir_fd", set())
+    # As on a Windows network drive: no folder handles and no O_NOFOLLOW.
+    _open_by_path(monkeypatch)
     monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
     outside = tmp_path_factory.mktemp("outside") / "external.bin"
     outside.write_bytes(b"external data")
@@ -242,3 +274,111 @@ def test_2364_writes_a_partial_in_a_folder_without_read_permission(tmp_path):
         library.chmod(0o700)
 
     assert (library / "big.bin.partial").read_bytes() == b"bytes"
+
+
+@pytest.mark.parametrize(
+    ("final", "expected", "same"),
+    [
+        ("\\\\?\\C:\\Library\\big.bin.partial", "C:\\Library\\big.bin.partial", True),
+        ("\\\\?\\C:\\Library\\big.bin.partial", "c:/library/BIG.bin.partial", True),
+        ("C:\\Library\\big.bin.partial", "C:\\Library\\big.bin.partial", True),
+        ("\\\\?\\UNC\\server\\share\\big.bin", "\\\\server\\share\\big.bin", True),
+        ("\\\\?\\C:\\Outside\\big.bin.partial", "C:\\Library\\big.bin.partial", False),
+        ("\\\\?\\UNC\\server\\share\\big.bin", "C:\\share\\big.bin", False),
+        ("\\\\?\\UNC\\other\\share\\big.bin", "\\\\server\\share\\big.bin", False),
+        ("\\\\?\\Volume{1234}\\big.bin", "C:\\big.bin", False),
+    ],
+    ids=[
+        "drive",
+        "case and separators",
+        "no prefix",
+        "UNC",
+        "other folder",
+        "UNC against drive",
+        "other server",
+        "volume GUID",
+    ],
+)
+def test_2416_final_path_matches_only_the_same_windows_path(final, expected, same):
+    assert pinned_folder._same_windows_path(final, expected) is same
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs Windows junctions")
+@pytest.mark.parametrize("mode", ["no-reparse walk", "by path"])
+def test_2416_refuses_a_folder_swapped_for_a_junction_with_no_scope(
+    tmp_path, tmp_path_factory, monkeypatch, mode
+):
+    # No read scope is set, as in a plain command-line run.
+    if mode == "by path":
+        _open_by_path(monkeypatch)
+    library = tmp_path / "library"
+    library.mkdir()
+    partial = library / "big.bin.partial"
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / partial.name).write_bytes(b"external data")
+    may_follow = read_scope.may_follow
+
+    def swap_after_check(path):
+        allowed = may_follow(path)
+        library.rename(tmp_path / "moved")
+        _link_folder(library, outside, "junction")
+        return allowed
+
+    monkeypatch.setattr(read_scope, "may_follow", swap_after_check)
+    with pytest.raises(StagedPathError):
+        open_staged(partial, WRITE, "wb", label="partial")
+
+    assert (outside / partial.name).read_bytes() == b"external data"
+    if mode == "no-reparse walk":
+        assert sorted(p.name for p in outside.iterdir()) == [partial.name]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs Windows junctions")
+def test_2416_final_path_check_refuses_a_file_opened_through_a_junction(
+    tmp_path, tmp_path_factory
+):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "big.bin.partial").write_bytes(b"external data")
+    junction = tmp_path / "library"
+    _link_folder(junction, outside, "junction")
+    fd = os.open(junction / "big.bin.partial", os.O_RDONLY)
+    try:
+        with pytest.raises(StagedPathError, match="changed when opened"):
+            pinned_folder._require_final_path(fd, junction / "big.bin.partial")
+        real = Path(os.path.realpath(outside), "big.bin.partial")
+        pinned_folder._require_final_path(fd, real)
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs a local Windows drive")
+def test_2416_no_reparse_open_refuses_a_symlinked_name(tmp_path, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside") / "thumb"
+    outside.write_bytes(b"external data")
+    _symlink_or_skip(tmp_path / "thumb", outside)
+
+    with (
+        pinned_folder.pin_folder(tmp_path) as folder,
+        pytest.raises(StagedPathError, match="symbolic link"),
+    ):
+        # Opened directly, past open_staged's check of the name.
+        folder.open("thumb", WRITE)
+
+    assert outside.read_bytes() == b"external data"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs a local Windows drive")
+def test_2416_held_folders_cannot_be_renamed_while_pinned(tmp_path):
+    cache = tmp_path / "state" / "cache"
+    cache.mkdir(parents=True)
+
+    with pinned_folder.pin_folder(cache) as folder:
+        for held in (cache, cache.parent):
+            with pytest.raises(PermissionError):
+                held.rename(tmp_path / "moved")
+        os.close(folder.open("thumb", os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+        folder.replace("thumb", "renamed")
+        assert folder.names() == ["renamed"]
+        folder.unlink("renamed")
+
+    cache.rename(tmp_path / "moved")
