@@ -281,7 +281,9 @@ the standard user Lab User:
    users-workspace deletion question, and clicks Close, so the controls used are
    the wizard's real ones. The machine must then match the baseline,
    including the registry (Apps entries, user `Path`), the Start menu and
-   `%LOCALAPPDATA%`.
+   `%LOCALAPPDATA%`. Only an empty `%LOCALAPPDATA%\Programs` may stay: the
+   installer creates that shared folder for a per-user install, and other apps
+   install there too.
 
 Setup installs the CLI release the app pins, or this tree with
 `--cli-from-tree`. `lab.py mutate` has Windows-specific corruptions too (an

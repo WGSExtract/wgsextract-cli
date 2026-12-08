@@ -24,7 +24,9 @@ param(
     [string]$PixiRoot = "$env:USERPROFILE\.pixi",
     [string]$PixiBaseDir = "$env:LOCALAPPDATA\WGSExtractPixi",
     [string]$WorkspaceDirectory = "$HOME\wgs-extract",
-    [string]$InstallDirectory = "$env:LOCALAPPDATA\WGSExtract",
+    # Passed to validate-windows-tauri-lifecycle.ps1; AllUsers needs this script to run elevated.
+    [ValidateSet("AllUsers", "CurrentUser")]
+    [string]$InstallScope = "AllUsers",
     [string]$AdminTaskName = "WGSExtractGUIWindowsAdminBroker",
     [string]$AdminQueueDirectory = "tmp\windows-admin-broker",
     [switch]$SkipPreCleanup,
@@ -114,14 +116,20 @@ if ($PrepareAdminBroker) {
 # If we aren't elevated and the broker task is installed, route the cleanup
 # work through the broker — no UAC. If the broker isn't installed, fall back
 # to a one-time UAC self-elevation. (Run with -PrepareAdminBroker once to
-# install the broker and remove all UAC prompts thereafter.)
+# install the broker and remove all UAC prompts thereafter.) Installing for
+# every user always needs this script elevated: the lifecycle runs the installer
+# from it.
 if (-not (Test-RunningElevated)) {
-    if (Test-AdminBrokerInstalled) {
+    if ($InstallScope -eq "CurrentUser" -and (Test-AdminBrokerInstalled)) {
         Write-Host "[info] Not elevated; admin broker scheduled task '$AdminTaskName' is installed. Cycles will use it for admin work — no UAC."
         $script:UseAdminBroker = $true
     } else {
-        Write-Host "[info] Not elevated and admin broker not installed. Relaunching once via UAC."
-        Write-Host "[hint] Install the broker once to skip all future UAC prompts: pwsh -File $PSCommandPath -PrepareAdminBroker"
+        if ($InstallScope -eq "AllUsers") {
+            Write-Host "[info] Not elevated, and -InstallScope AllUsers installs from this script. Relaunching once via UAC."
+        } else {
+            Write-Host "[info] Not elevated and admin broker not installed. Relaunching once via UAC."
+            Write-Host "[hint] Install the broker once to skip all future UAC prompts: pwsh -File $PSCommandPath -PrepareAdminBroker"
+        }
         $argList = @('-NoProfile','-ExecutionPolicy','Bypass','-File', $PSCommandPath, '-Elevated')
         foreach ($key in $PSBoundParameters.Keys) {
             if ($key -eq 'Elevated') { continue }
@@ -293,7 +301,13 @@ function Get-CleanupAdminScriptBody {
     $pixiRootGlobLiteral = Format-PowerShellSingleQuotedString -Value "$PixiRoot\*"
     $workspaceDirectoryLiteral = Format-PowerShellSingleQuotedString -Value $WorkspaceDirectory
     $pixiBaseDirLiteral = Format-PowerShellSingleQuotedString -Value $PixiBaseDir
-    $installDirectoryLiteral = Format-PowerShellSingleQuotedString -Value $InstallDirectory
+    # The app installed for every user, for the current user, and for the current user by releases up to 0.14.
+    $installDirectoryLiterals = @(
+        (Join-Path $env:ProgramFiles "WGSExtract"),
+        (Join-Path $script:UserLocalAppData "Programs\WGSExtract"),
+        (Join-Path $script:UserLocalAppData "WGSExtract")
+    ) | ForEach-Object { Format-PowerShellSingleQuotedString -Value $_ }
+    $installDirectoryListLiteral = $installDirectoryLiterals -join ", "
     $webViewDataDirectoryLiteral = Format-PowerShellSingleQuotedString -Value (Join-Path $script:UserLocalAppData "dev.wgsextract-gui")
     $appDataDirectoryLiteral = Format-PowerShellSingleQuotedString -Value (Join-Path $script:UserLocalAppData "WGSExtract-gui")
     @"
@@ -322,7 +336,7 @@ if (Test-Path -LiteralPath $msys2RootLiteral) {
     }
     Remove-TreeRetry -Path $msys2RootLiteral
 }
-foreach (`$p in @($workspaceDirectoryLiteral, $pixiBaseDirLiteral, $webViewDataDirectoryLiteral, $appDataDirectoryLiteral, $installDirectoryLiteral)) {
+foreach (`$p in @($workspaceDirectoryLiteral, $pixiBaseDirLiteral, $webViewDataDirectoryLiteral, $appDataDirectoryLiteral, $installDirectoryListLiteral)) {
     if (Test-Path -LiteralPath `$p) { Remove-TreeRetry -Path `$p }
 }
 exit 0
@@ -381,7 +395,7 @@ function Invoke-Lifecycle {
     $lifecycleArgs = @(
         '-AutomatedAdmin',
         '-LogDirectory', $cycleLogDir,
-        '-InstallDirectory', $InstallDirectory,
+        '-InstallScope', $InstallScope,
         '-WorkspaceDirectory', $WorkspaceDirectory,
         '-SetupTimeoutSeconds', $LifecycleTimeoutSeconds
     )
@@ -428,7 +442,7 @@ function Write-FinalSummary {
         msys2Root = $Msys2Root
         pixiRoot = $PixiRoot
         workspaceDirectory = $WorkspaceDirectory
-        installDirectory = $InstallDirectory
+        installScope = $InstallScope
     }
     $json = $payload | ConvertTo-Json -Depth 6
     [System.IO.File]::WriteAllText($summaryPath, "$json`n", (New-Object System.Text.UTF8Encoding($false)))
