@@ -522,7 +522,8 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   ([#2247, gnomAD state per release](https://github.com/WGSExtract/wgsextract-cli/issues/2247)).
 - Readable job and tool receipt links now resolve short job IDs against the
   union of listed and cached jobs so an 8-character prefix collision fails as
-  ambiguous instead of opening a different job.
+  ambiguous instead of opening a different job
+  ([#2279](https://github.com/WGSExtract/wgsextract-cli/issues/2279)).
 - Learn in the New UI no longer reloads the lesson or moves keyboard focus back
   to its heading when the library or job list refreshes, so a focused term
   keeps its definition open while jobs run
