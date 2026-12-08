@@ -31,6 +31,7 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     DOCS_ONLY_SCRIPTS,
     DOCS_TEST_MODULES,
     GENERATED_DOCS,
+    REPOSITORY_GUARD_TESTS,
     ROOT,
     SITE_SOURCE_VALIDATORS,
     docs_test_targets,
@@ -216,8 +217,10 @@ def routes(
         target.split("::")[0]
         for target in documentation_targets(paths, tests, repository=repository)
     }
+    # Every change selects the repository guards; alone they need no CLI lane.
+    product = set(tests) - set(REPOSITORY_GUARD_TESTS) if tests != "all" else set()
     result["cli"] = (
-        tests == "all" or bool(tests) and (result["cli"] or bool(set(tests) - covered))
+        tests == "all" or bool(product) and (result["cli"] or bool(product - covered))
     )
     if draft:
         result["fast"] = bool(paths) and any(

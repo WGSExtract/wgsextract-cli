@@ -197,7 +197,7 @@ individual PR's overrun.
 | PR changes | Checks selected (in addition to routing and the secret scan) | Estimated runner-minutes/push |
 |---|---|---|
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |
-| Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | Only site-source validation if a site source changes; otherwise no docs job | <1 (previously ~125) |
+| Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | [Repository guards](#repository-guards) in the cheap docs lane, plus site-source validation if a site source changes | ~1 (previously ~125) |
 | Generated API/command reference only | Its freshness check in the cheap docs lane | 1–3 |
 | CLI source/tests | Affected test files on four OSes (fast tier for broad fallback), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
@@ -206,7 +206,7 @@ individual PR's overrun.
 | Native source only | CLI help smoke and affected test files; release-only native builds are deferred | <1 for CLI help smoke plus affected tests |
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
-| App source | Applicable GUI CI and GUI developer setup; installer/distribution checks are release-only | Depends on the app area |
+| App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
 
 `package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
 only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
@@ -814,7 +814,8 @@ latest PR head, not historical imports or every earlier push. Main/nightly
 misses must become selector regressions rather than suppressed failures.
 
 The lightweight documentation job installs the package and documentation test dependencies
-**only when its selected Python tests are nonempty**, never for prose alone.
+**only when its selected Python tests are nonempty**. Prose alone selects only
+the repository guards below.
 `DOCS_TARGET_INPUTS` in `scripts/ci_test_dependencies.py`, complemented by exact
 test-input reads, selects each target independently:
 
@@ -833,9 +834,9 @@ test-input reads, selects each target independently:
 `DOCS_TEST_TARGETS` in `scripts/ci_test_dependencies.py` is the available target
 inventory, not an unconditional test batch. The router outputs `docs_tests`
 and `site_validation`. Prose outside `site_src/` and `gui/site_src/` selects
-neither; ordinary site prose runs both source validators with system Python
-and no package installation. Reference page templates and the configuration
-guide also select the site generation test.
+only the repository guards; ordinary site prose also runs both source
+validators with system Python and no package installation. Reference page
+templates and the configuration guide also select the site generation test.
 Version/changelog prose does not run release-script tests.
 
 When the CLI lane is selected, `docs_tests` is empty: affected freshness checks
@@ -846,6 +847,29 @@ The same routing/output contract applies to PR and merge-queue diffs, and
 `required` still waits for the selected docs or CLI checks. For example,
 `site_src/cli.md` cannot bypass the generated-card freshness assertion, and
 `native/bench/power.py` runs its unit tests through CLI pytest.
+
+#### Repository guards
+
+`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists tests that
+scan every text file in the checkout, Markdown included; today that is
+`tests/test_command_renames.py`, whose retired-command scan walks the whole
+repository. No import or path literal connects them to the files they read, so
+#2386 (a `gui/next/tests/*.ts`-only change listing retired op names) skipped the
+scan and merged red main (#2425). Every non-empty diff now selects these guards.
+They add no CLI lane: alone they run in the documentation job (and in generic
+certification); with product changes the CLI lanes collect them. The selector
+cannot import a guard's skip rules, so binary or ignored paths select it too.
+
+Cost, replaying the router over the last 200 first-parent `main` commits: 56
+commits that previously ran no test job, almost all GUI-only or Markdown-only,
+now run one documentation job (an estimated runner-minute: `ci-policy` setup
+plus a ~20 s scan). Running the guards only in CLI lanes would instead have
+started the four-OS CLI matrix for 76 of the 200. One commit, #2386 itself,
+moved from the CLI matrix to the documentation job.
+
+`tests/test_ci_changes.py` statically finds root tests that call `os.walk`,
+`rglob`, a recursive glob or `git ls-files` on the repository root (directly or
+through a helper parameter) and fails until they are declared here.
 
 ### Test result cache
 
