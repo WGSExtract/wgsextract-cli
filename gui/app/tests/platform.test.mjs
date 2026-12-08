@@ -364,6 +364,21 @@ test("Tauri NSIS installs for every user or for one, and an install for every us
   assert.match(migration, /SetShellVarContext current[\s\S]*Delete "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"[\s\S]*SetShellVarContext all/);
 });
 
+test("Windows installer lifecycle runs installed for every user, for the current user, and over a per-user copy", async () => {
+  const lifecycle = await readFile(new URL("../../scripts/validate-windows-tauri-lifecycle.ps1", import.meta.url), "utf8");
+  const workflow = await readFile(new URL("../../../.github/workflows/gui-tauri-installer.yml", import.meta.url), "utf8");
+
+  // installMode "both": the installer takes MultiUser.nsh's scope flags, and its folder depends on the scope.
+  assert.match(lifecycle, /\$arguments = @\("\/S", "\/\$Scope"\)/);
+  assert.match(lifecycle, /\$AllUsersInstallDirectory = Join-Path \$env:ProgramFiles \$ProductName/);
+  assert.match(lifecycle, /\$CurrentUserInstallDirectory = Join-Path \$env:LOCALAPPDATA "Programs\\\$ProductName"/);
+  const runs = [...workflow.matchAll(/validate-windows-tauri-lifecycle\.ps1 (.*)/g)].map((match) => match[1]);
+  // An administrator's default first, as the release preflight's runner is one.
+  assert.match(runs[0], /-InstallScope AllUsers(?! -ReplaceCurrentUserInstall)/);
+  assert.ok(runs.some((args) => /-InstallScope CurrentUser/.test(args)));
+  assert.ok(runs.some((args) => /-InstallScope AllUsers -ReplaceCurrentUserInstall/.test(args)));
+});
+
 test("Tauri NSIS asks before turning on long paths, only on a new install for every user", async () => {
   const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
   const postInstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTINSTALL"), hooks.indexOf("!macro NSIS_HOOK_PREUNINSTALL"));
