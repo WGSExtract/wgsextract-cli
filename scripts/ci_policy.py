@@ -160,7 +160,10 @@ def classify_lost_dependencies(failures: list[Failure]) -> None:
         failure.classification = "lost runner"
         failure.upstream_job_ids = sorted(upstream)
         failure.root_executions = max(root.executions for root in upstream.values())
-        failure.runner_unavailable = all(
+        # Use any() so a consumer depending on both a never-assigned producer
+        # (budget 2) and an assigned-runner producer (budget 1) keeps the higher
+        # ceiling; Observer.process() checks every producer's own budget too.
+        failure.runner_unavailable = any(
             root.runner_unavailable for root in upstream.values()
         )
 

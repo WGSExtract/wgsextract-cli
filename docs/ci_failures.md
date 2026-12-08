@@ -13,10 +13,11 @@ Failed-job logs supply test IDs and first error lines. Unknown errors stay test
 failures and are not automatically retried.
 
 - A cancelled job with zero steps, or an explicit runner-loss annotation, gets
-  **one** retry. When the job record also names no runner (`runner_id` 0,
-  empty `runner_name`), GitHub never assigned one, typically because a hosted
-  queue wait outlasted the job timeout; that job gets **two** retries (#2371).
-  A consumer promoted by a lost producer inherits the producer's budget.
+  **one** retry. When a cancelled zero-step job's record also names no runner
+  (`runner_id` 0, empty `runner_name`), GitHub never assigned one, typically
+  because a hosted queue wait outlasted the job timeout; that job gets **two**
+  retries (#2371). A consumer promoted by a lost producer inherits the
+  producer's budget.
 - Explicit package-mirror, DNS or connection failures get **two** retries.
   A named failing test is not reclassified as infrastructure merely because
   its traceback mentions a network error.

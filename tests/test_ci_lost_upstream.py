@@ -148,20 +148,28 @@ def test_cancelled_download_consumer_cannot_restart_deliberately_cancelled_run()
     assert api.retried == []
 
 
-def windows_loss() -> InstallLabReplay:
+def windows_loss(
+    *,
+    keep_macos_loss: bool = False,
+    windows_runner_assigned: bool = False,
+) -> InstallLabReplay:
     api = InstallLabReplay()
     jobs = {job["name"]: job for job in api.jobs[1]}
-    mac_producer = jobs["app-build / Tauri (tauri-macos-arm64)"]
-    mac_producer.update(
-        conclusion="success", steps=[{"name": "Build", "conclusion": "success"}]
-    )
-    mac_consumer = jobs["macos-app (tree)"]
-    mac_consumer["conclusion"] = "success"
-    for step in mac_consumer["steps"]:
-        if step["conclusion"] == "failure":
-            step["conclusion"] = "success"
+    if not keep_macos_loss:
+        mac_producer = jobs["app-build / Tauri (tauri-macos-arm64)"]
+        mac_producer.update(
+            conclusion="success", steps=[{"name": "Build", "conclusion": "success"}]
+        )
+        mac_consumer = jobs["macos-app (tree)"]
+        mac_consumer["conclusion"] = "success"
+        for step in mac_consumer["steps"]:
+            if step["conclusion"] == "failure":
+                step["conclusion"] = "success"
     producer = jobs["app-build / Tauri (tauri-windows)"]
-    producer.update(conclusion="cancelled", steps=[], runner_id=0, runner_name="")
+    if windows_runner_assigned:
+        producer.update(conclusion="cancelled", steps=[])
+    else:
+        producer.update(conclusion="cancelled", steps=[], runner_id=0, runner_name="")
     consumer = jobs["windows-app (tree)"]
     consumer["conclusion"] = "failure"
     failed_number = next(
@@ -205,6 +213,56 @@ def test_genuine_windows_judge_failure_is_not_hidden_by_lost_app_artifact() -> N
     )
     Observer(api).process(api.run)
     assert api.retried == []
+
+
+def test_mixed_producer_consumer_retries_when_each_producer_is_within_budget() -> None:
+    api = InstallLabReplay()
+    win_producer_1 = next(
+        job for job in api.jobs[1] if job["name"] == "app-build / Tauri (tauri-windows)"
+    )
+    win_producer_1.update(conclusion="skipped", steps=[])
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun"]
+
+    attempt2 = windows_loss(keep_macos_loss=True, windows_runner_assigned=True)
+    mac_evidence = attempt2.evidence_by_job[131964780747]
+    win_evidence = attempt2.evidence_by_job[131964780692]
+    mixed_evidence = Evidence(
+        failures=f"{mac_evidence.failures}\n{win_evidence.failures}",
+        log=f"{mac_evidence.log}\n{win_evidence.log}",
+    )
+    api.run["run_attempt"] = 2
+    api.jobs[2] = [
+        dict(job, id=job["id"] + 1, run_attempt=2)
+        for job in copy.deepcopy(attempt2.jobs[1])
+    ]
+    api.evidence_by_job[131964780748] = mac_evidence
+    api.evidence_by_job[131964780693] = mixed_evidence
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun", "rerun"]
+    assert {131947396560, 131947396604, 131964780693} <= set(api.retried)
+
+
+def test_exhausted_assigned_runner_producer_blocks_mixed_consumer_retry() -> None:
+    api = windows_loss(keep_macos_loss=True, windows_runner_assigned=True)
+    mac_evidence = api.evidence_by_job[131964780747]
+    win_evidence = api.evidence_by_job[131964780692]
+    mixed_evidence = Evidence(
+        failures=f"{mac_evidence.failures}\n{win_evidence.failures}",
+        log=f"{mac_evidence.log}\n{win_evidence.log}",
+    )
+    api.evidence_by_job[131964780692] = mixed_evidence
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun"]
+
+    api.run["run_attempt"] = 2
+    api.jobs[2] = [
+        dict(job, id=job["id"] + 1, run_attempt=2) for job in copy.deepcopy(api.jobs[1])
+    ]
+    api.evidence_by_job[131964780748] = mac_evidence
+    api.evidence_by_job[131964780693] = mixed_evidence
+    Observer(api).process(api.run)
+    assert api.rerun_scopes == ["rerun"]
 
 
 def test_carried_forward_success_is_not_new_recovery_evidence() -> None:
