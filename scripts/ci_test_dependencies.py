@@ -324,6 +324,19 @@ def docs_test_targets(
     return [target for target in present if target in selected] + guards
 
 
+def _stays_within(root: Path, base: Path, relative: Path) -> bool:
+    """Whether joining ``relative`` onto a path under ``root`` never escapes ``root``."""
+    depth = len(Path(os.path.normpath(base)).relative_to(root).parts)
+    for part in relative.parts:
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                return False
+        elif part not in {"", "."}:
+            depth += 1
+    return True
+
+
 class TestInputs:
     def __init__(
         self,
@@ -331,10 +344,12 @@ class TestInputs:
         test: Path,
         tree: ast.Module,
         top_directories: Container[str],
+        probes: dict[str, bool] | None = None,
     ) -> None:
         self.root = root
         self.test = test
         self.top_directories = top_directories
+        self.probes = probes
         self.bindings = {
             target.id: node.value
             for node in tree.body
@@ -359,29 +374,67 @@ class TestInputs:
             if alias.name in {"Path", "PosixPath", "PurePath"}
         }
 
-    def value(self, node: ast.AST, seen: frozenset[str] = frozenset()) -> Value:
+    def _record_root(self) -> None:
+        if self.probes is not None:
+            self.probes[f"r:{self.root}"] = True
+
+    def _join(
+        self,
+        base: Path,
+        base_anchored: bool,
+        right: str | Path,
+        right_anchored: bool,
+    ) -> tuple[Path, bool]:
+        right_path = Path(right)
+        result = base / right
+        if right_path.is_absolute():
+            return result, right_anchored
+        if right_path.anchor:
+            if base_anchored:
+                self._record_root()
+            return result, False
+        if not base_anchored:
+            return result, False
+        if _stays_within(self.root, base, right_path):
+            return result, True
+        self._record_root()
+        return result, False
+
+    def eval_value(
+        self, node: ast.AST, seen: frozenset[str] = frozenset()
+    ) -> tuple[Value, bool]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
+            return node.value, False
         if isinstance(node, ast.JoinedStr):
-            return "".join(
-                part.value
-                if isinstance(part, ast.Constant) and isinstance(part.value, str)
-                else "*"
-                for part in node.values
+            return (
+                "".join(
+                    part.value
+                    if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                    else "*"
+                    for part in node.values
+                ),
+                False,
             )
         if isinstance(node, ast.Name):
             if node.id == "__file__":
-                return str(self.test)
+                return str(self.test), True
             if node.id in self.bindings and node.id not in seen:
-                return self.value(self.bindings[node.id], seen | {node.id})
+                return self.eval_value(self.bindings[node.id], seen | {node.id})
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            left, right = self.value(node.left, seen), self.value(node.right, seen)
+            left, left_anchored = self.eval_value(node.left, seen)
+            right, right_anchored = self.eval_value(node.right, seen)
             if isinstance(left, Path) and isinstance(right, (str, Path)):
-                return left / right
+                return self._join(left, left_anchored, right, right_anchored)
         if isinstance(node, ast.Attribute) and node.attr == "parent":
-            base = self.value(node.value, seen)
+            base, anchored = self.eval_value(node.value, seen)
             if isinstance(base, Path):
-                return base.parent
+                result = base.parent
+                if anchored and (
+                    base == self.root or not result.is_relative_to(self.root)
+                ):
+                    self._record_root()
+                    return result, False
+                return result, anchored
         if (
             isinstance(node, ast.Subscript)
             and isinstance(node.value, ast.Attribute)
@@ -389,20 +442,31 @@ class TestInputs:
             and isinstance(node.slice, ast.Constant)
             and isinstance(node.slice.value, int)
         ):
-            base = self.value(node.value.value, seen)
-            if isinstance(base, Path) and node.slice.value < len(base.parents):
-                return base.parents[node.slice.value]
+            base, anchored = self.eval_value(node.value.value, seen)
+            if isinstance(base, Path):
+                index = node.slice.value
+                if anchored:
+                    if 0 <= index < len(base.parents) and base.parents[
+                        index
+                    ].is_relative_to(self.root):
+                        return base.parents[index], True
+                    self._record_root()
+                    if -len(base.parents) <= index < len(base.parents):
+                        return base.parents[index], False
+                    return None, False
+                if -len(base.parents) <= index < len(base.parents):
+                    return base.parents[index], False
         if isinstance(node, ast.Call):
             if (
                 isinstance(node.func, ast.Name)
                 and node.func.id in self.path_names
                 and len(node.args) == 1
             ):
-                value = self.value(node.args[0], seen)
+                value, anchored = self.eval_value(node.args[0], seen)
                 if isinstance(value, (str, Path)):
                     path = Path(value)
                     if path.is_absolute():
-                        return path
+                        return path, anchored
                     # Tests change cwd into temporary directories. Do not
                     # reinterpret Path(".")/temporary globs as repository I/O.
                     first = path.parts[0] if path.parts else ""
@@ -411,34 +475,46 @@ class TestInputs:
                         and not any(char in str(path) for char in "*?[")
                         and (path.suffix or first in self.top_directories)
                     ):
-                        return self.root / path
+                        return self._join(self.root, True, path, False)
             if isinstance(node.func, ast.Attribute):
-                base = self.value(node.func.value, seen)
+                base, anchored = self.eval_value(node.func.value, seen)
                 if isinstance(base, Path):
                     if node.func.attr == "resolve":
-                        return base
+                        return base, anchored
                     if node.func.attr in {"glob", "rglob", "joinpath"}:
-                        parts = [self.value(arg, seen) for arg in node.args]
-                        if all(isinstance(part, str) for part in parts):
-                            result = base
+                        evaluated = [self.eval_value(arg, seen) for arg in node.args]
+                        if all(isinstance(part, str) for part, _ in evaluated):
+                            result, result_anchored = base, anchored
                             if node.func.attr == "rglob":
-                                result /= "**"
-                            for part in parts:
+                                result, result_anchored = self._join(
+                                    result, result_anchored, "**", False
+                                )
+                            for part, part_anchored in evaluated:
                                 assert isinstance(part, str)
-                                result /= part
-                            return result
+                                result, result_anchored = self._join(
+                                    result, result_anchored, part, part_anchored
+                                )
+                            return result, result_anchored
                         if node.func.attr in {"glob", "rglob"}:
-                            return base / "**"
-        return None
+                            return self._join(base, anchored, "**", False)
+        return None, False
+
+    def value(self, node: ast.AST, seen: frozenset[str] = frozenset()) -> Value:
+        return self.eval_value(node, seen)[0]
 
 
 def _probe(root: Path, top_directories: frozenset[str], query: str) -> bool:
-    """Answer a recorded filesystem query: 'd:' is_dir, 'f:' is_file of a
-    path under ``root`` (an absolute one replaces it), 't:' whether a name is
-    a top-level folder."""
+    """Answer a recorded filesystem or path query: 'd:' is_dir, 'f:' is_file
+    under ``root``, 't:' whether a name is a top-level folder, 'c:' whether an
+    external path is contained in ``root``, and 'r:' whether ``root`` matches a
+    recorded checkout path."""
     kind, name = query[0], query[2:]
     if kind == "t":
         return name in top_directories
+    if kind == "c":
+        return Path(name).is_relative_to(root)
+    if kind == "r":
+        return str(root) == name
     path = root / name
     return path.is_dir() if kind == "d" else path.is_file()
 
@@ -468,8 +544,9 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     )
     tests = sorted((root / "tests").rglob("*.py"))
     sources = {test: test.read_bytes() for test in tests}
-    # The scan's filesystem questions are recorded and checked again instead
-    # of keyed, so a checkout's clone (without ignored folders) shares it.
+    # The scan's filesystem and containment questions are recorded and checked
+    # again instead of keyed, so a checkout's clone (without ignored folders)
+    # shares it.
     key = digest(
         Path(__file__).read_bytes(),
         sys.version.encode(),
@@ -532,13 +609,22 @@ def _scan_test_inputs(
                     references[relative].add(reader)
 
     def record(
-        path: Path, reader: str, *, directory: bool = True, files_only: bool = False
+        path: Path,
+        reader: str,
+        *,
+        directory: bool = True,
+        files_only: bool = False,
+        anchored: bool = True,
     ) -> None:
         path = Path(os.path.normpath(path))
         try:
             relative = path.relative_to(root).as_posix()
         except ValueError:
+            if not anchored:
+                probes[f"c:{path}"] = False
             return
+        if not anchored:
+            probes[f"r:{root}"] = True
         if relative == "." or relative.split("/")[0] in IGNORED:
             return
         # Directory anchors are not reads; calls/globs capture directories
@@ -554,7 +640,7 @@ def _scan_test_inputs(
         text = source.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         tree = ast.parse(text, filename=str(test))
         reader = test.relative_to(root).as_posix()
-        resolver = TestInputs(root, test, tree, top_directories)
+        resolver = TestInputs(root, test, tree, top_directories, probes)
         parents = {
             child: node
             for node in ast.walk(tree)
@@ -572,9 +658,16 @@ def _scan_test_inputs(
                     for part in node.values
                 )
             if literal and "/" in literal and "\n" not in literal:
-                first = literal.removeprefix("./").split("/")[0]
+                stripped = literal.removeprefix("./")
+                first = stripped.split("/")[0]
                 if first in top_directories:
-                    record(root / literal.removeprefix("./"), reader)
+                    literal_path = Path(stripped)
+                    stays = not literal_path.anchor and _stays_within(
+                        root, root, literal_path
+                    )
+                    if not stays:
+                        probes[f"r:{root}"] = True
+                    record(root / stripped, reader, anchored=stays)
             # Package-relative resource paths and composed file names.
             if literal and (
                 "assets/schemas/" in literal or literal.endswith(".schema.json")
@@ -585,9 +678,9 @@ def _scan_test_inputs(
                 parent = parents.get(node)
                 if isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div):
                     continue
-                value = resolver.value(node)
+                value, anchored = resolver.eval_value(node)
                 if isinstance(value, Path):
-                    record(value, reader, files_only=True)
+                    record(value, reader, files_only=True, anchored=anchored)
             elif isinstance(node, ast.Call):
                 function = node.func
                 if (
@@ -597,13 +690,13 @@ def _scan_test_inputs(
                     and function.attr == SCHEMA_LOADER
                 ):
                     references[SCHEMA_INPUTS].add(reader)
-                value = resolver.value(node)
+                value, anchored = resolver.eval_value(node)
                 if isinstance(value, Path):
-                    record(value, reader, files_only=True)
+                    record(value, reader, files_only=True, anchored=anchored)
                 for arg in [*node.args, *(kw.value for kw in node.keywords)]:
-                    value = resolver.value(arg)
+                    value, anchored = resolver.eval_value(arg)
                     if isinstance(value, Path):
-                        record(value, reader)
+                        record(value, reader, anchored=anchored)
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 modules = (
                     [alias.name for alias in node.names]
@@ -620,6 +713,6 @@ def _scan_test_inputs(
                             candidate.with_suffix(".py"),
                             candidate / "__init__.py",
                         ):
-                            if is_file(path):
+                            if str(path).startswith(prefix) and is_file(path):
                                 record(path, reader)
     return references

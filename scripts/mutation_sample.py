@@ -232,6 +232,48 @@ def replaced(path: Path, text: str) -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Kill and reap ``process`` and every descendant in its process group."""
+    if process.returncode is not None:
+        if process.stderr is not None:
+            with suppress(OSError):
+                process.stderr.close()
+        return
+    try:
+        if sys.platform == "win32":
+            with suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    check=False,
+                )
+            if process.poll() is None:
+                with suppress(OSError):
+                    process.kill()
+            with suppress(OSError):
+                process.wait(timeout=10)
+            return
+        pgid = process.pid
+        with suppress(ProcessLookupError):
+            os.killpg(pgid, signal.SIGKILL)
+        with suppress(OSError):
+            process.wait()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                break
+            time.sleep(0.01)
+    finally:
+        if process.stderr is not None:
+            with suppress(OSError):
+                process.stderr.close()
+
+
 def run_tests(
     tests: list[str], timeout: float, *, allow_collection_errors: bool = False
 ) -> tuple[bool, float]:
@@ -243,27 +285,46 @@ def run_tests(
         # while genuine interruptions (2) and usage/config errors (4) still abort.
         command.append("--continue-on-collection-errors")
     command.extend(tests)
+    stderr_target = subprocess.PIPE if allow_collection_errors else subprocess.DEVNULL
     started = time.monotonic()
+    if sys.platform == "win32":
+        process = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            env=environment,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_target,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    else:
+        process = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            env=environment,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_target,
+            start_new_session=True,
+        )
     try:
-        completed = subprocess.run(
-            command, cwd=ROOT, env=environment, stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE if allow_collection_errors else subprocess.DEVNULL,
-            timeout=timeout, check=False,
-        )  # fmt: skip
+        _, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:  # A hang the tests notice is a kill.
+        _terminate_process_group(process)
         return False, time.monotonic() - started
+    except BaseException:
+        _terminate_process_group(process)
+        raise
     if (
         allow_collection_errors
-        and completed.returncode == 4
-        and b"ImportError while loading conftest" in (completed.stderr or b"")
+        and process.returncode == 4
+        and b"ImportError while loading conftest" in (stderr or b"")
     ):
         return False, time.monotonic() - started
-    if completed.returncode not in {0, 1}:
+    if process.returncode not in {0, 1}:
         raise SystemExit(
-            f"pytest exited {completed.returncode} for {' '.join(tests)}; "
+            f"pytest exited {process.returncode} for {' '.join(tests)}; "
             "fix the test selection before scoring mutants."
         )
-    return completed.returncode == 0, time.monotonic() - started
+    return process.returncode == 0, time.monotonic() - started
 
 
 def score(module: str, tests: list[str], count: int, seed: int) -> ModuleScore:

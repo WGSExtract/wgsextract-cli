@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import os
 import py_compile
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -192,3 +195,111 @@ def test_2454_cli_rejects_non_positive_mutants() -> None:
     with pytest.raises(SystemExit) as exc_info:
         mutation_sample.main(["--mutants", "0"])
     assert exc_info.value.code == 2
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("mode", ["timeout", "interrupt"])
+def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    module = tmp_path / "hang_mod.py"
+    original_source = "HANG = False\n"
+    mutated_source = "HANG = True\n"
+    module.write_text(original_source, encoding="utf-8")
+    pid_file = tmp_path / "child.pid"
+    (tmp_path / "test_hang_mod.py").write_text(
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "import hang_mod\n"
+        "def test_hang():\n"
+        "    if not hang_mod.HANG:\n"
+        "        return\n"
+        "    child = subprocess.Popen(\n"
+        "        [sys.executable, '-c', 'import time; time.sleep(60)']\n"
+        "    )\n"
+        f"    target = Path({str(pid_file)!r})\n"
+        "    tmp = target.with_suffix('.tmp')\n"
+        "    tmp.write_text(str(child.pid), encoding='utf-8')\n"
+        "    tmp.replace(target)\n"
+        "    child.wait()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mutation_sample, "ROOT", tmp_path)
+
+    real_popen = subprocess.Popen
+    observed: dict[str, Any] = {}
+
+    class TriggerOnceChildStarts(real_popen[bytes]):
+        def communicate(
+            self, input: bytes | None = None, timeout: float | None = None
+        ) -> tuple[bytes, bytes]:
+            if observed.get("triggered"):
+                return super().communicate(input=input, timeout=timeout)
+            observed["triggered"] = True
+            deadline = time.monotonic() + 30.0
+            while not pid_file.is_file():
+                if self.poll() is not None:
+                    break
+                if time.monotonic() >= deadline:
+                    raise AssertionError("sleeping child did not record its pid")
+                time.sleep(0.02)
+            assert pid_file.is_file()
+            child_pid = int(pid_file.read_text(encoding="utf-8"))
+            observed["child_pid"] = child_pid
+            observed["alive_before"] = _pid_alive(child_pid)
+            if mode == "interrupt":
+                raise KeyboardInterrupt
+            return super().communicate(input=input, timeout=0.05)
+
+    monkeypatch.setattr(subprocess, "Popen", TriggerOnceChildStarts)
+
+    try:
+        if mode == "timeout":
+            with mutation_sample.replaced(module, mutated_source):
+                passed, _ = mutation_sample.run_tests(
+                    ["test_hang_mod.py"], timeout=30.0, allow_collection_errors=True
+                )
+                assert not passed
+                # The child must already be dead before `replaced()` restores the module.
+                assert module.read_text(encoding="utf-8") == mutated_source
+                assert not _pid_alive(observed["child_pid"])
+        else:
+            with pytest.raises(KeyboardInterrupt):
+                with mutation_sample.replaced(module, mutated_source):
+                    try:
+                        mutation_sample.run_tests(
+                            ["test_hang_mod.py"],
+                            timeout=30.0,
+                            allow_collection_errors=True,
+                        )
+                    except KeyboardInterrupt:
+                        # The child must already be dead before `replaced()` restores.
+                        assert module.read_text(encoding="utf-8") == mutated_source
+                        assert not _pid_alive(observed["child_pid"])
+                        raise
+        assert observed["alive_before"] is True
+        assert module.read_text(encoding="utf-8") == original_source
+    finally:
+        child_pid = observed.get("child_pid")
+        if isinstance(child_pid, int) and _pid_alive(child_pid):
+            if sys.platform == "win32":
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(child_pid)],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass

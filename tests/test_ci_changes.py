@@ -16,6 +16,7 @@ from typing import Any as Any
 
 import pytest as pytest
 
+from scripts import ci_scan_cache as ci_scan_cache
 from scripts import pr_checks_ready as pr_checks_ready
 from scripts.ci_changes import queue_test_targets as queue_test_targets
 from scripts.ci_changes import queue_windows_required as queue_windows_required
@@ -408,6 +409,78 @@ def test_757_new_test_imports_and_reads_are_discovered_without_a_path_allowlist(
     shutil.copytree(tmp_path, copy)
     (copy / "gui/scripts/future.py").unlink()
     assert "gui/scripts/future.py" not in referenced_inputs(copy)
+
+
+def test_2454_test_inputs_cache_revalidates_containment_across_checkouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ci_scan_cache, "DIRECTORY", tmp_path / "scan-cache")
+
+    # Identical test text naming an absolute path inside checkout `a`:
+    # scanning `b` first must not suppress `config.toml` in `a`, and scanning
+    # `a` first (or an ancestor checkout) must not leak its relative path.
+    checkout_a = (tmp_path / "a").resolve()
+    checkout_b = (tmp_path / "b").resolve()
+    target_a = checkout_a / "config.toml"
+    source_a = (
+        "from pathlib import Path\n"
+        f"CONFIG = Path({str(target_a)!r})\n"
+        "def test_reads():\n"
+        "    assert CONFIG.name == 'config.toml'\n"
+    )
+    for root in (checkout_a, checkout_b, tmp_path.resolve()):
+        (root / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "test_abs.py").write_text(source_a, encoding="utf-8")
+    target_a.write_text("", encoding="utf-8")
+
+    assert "config.toml" not in referenced_inputs(checkout_b)
+    assert "config.toml" in referenced_inputs(checkout_a)
+    assert "a/config.toml" in referenced_inputs(tmp_path)
+    assert "config.toml" not in referenced_inputs(tmp_path)
+
+    # Reverse order: scanning the containing checkout first must not leak into
+    # a sibling checkout that does not contain the absolute path.
+    checkout_c = (tmp_path / "c").resolve()
+    checkout_d = (tmp_path / "d").resolve()
+    target_c = checkout_c / "config.toml"
+    source_c = (
+        "from pathlib import Path\n"
+        f"CONFIG = Path({str(target_c)!r})\n"
+        "def test_reads():\n"
+        "    assert CONFIG.name == 'config.toml'\n"
+    )
+    for root in (checkout_c, checkout_d):
+        (root / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "test_abs.py").write_text(source_c, encoding="utf-8")
+    target_c.write_text("", encoding="utf-8")
+
+    assert "config.toml" in referenced_inputs(checkout_c)
+    assert "config.toml" not in referenced_inputs(checkout_d)
+
+    # Escaping the checkout root via `.parents` or `..` also depends on the
+    # checkout path and must not reuse another checkout's containment decision.
+    checkout_e = (tmp_path / "e").resolve()
+    checkout_f = (tmp_path / "f").resolve()
+    escape_source = (
+        "from pathlib import Path\n"
+        "ROOT = Path(__file__).resolve().parents[1]\n"
+        "SIBLING = Path(__file__).resolve().parents[2] / 'e' / 'other.toml'\n"
+        "DOTDOT = ROOT / '..' / 'e' / 'dotdot.toml'\n"
+        "def test_reads():\n"
+        "    assert SIBLING.name and DOTDOT.name\n"
+    )
+    for root in (checkout_e, checkout_f):
+        (root / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "test_escape.py").write_text(escape_source, encoding="utf-8")
+    (checkout_e / "other.toml").write_text("", encoding="utf-8")
+    (checkout_e / "dotdot.toml").write_text("", encoding="utf-8")
+
+    inputs_f = referenced_inputs(checkout_f)
+    assert "other.toml" not in inputs_f
+    assert "dotdot.toml" not in inputs_f
+    inputs_e = referenced_inputs(checkout_e)
+    assert "other.toml" in inputs_e
+    assert "dotdot.toml" in inputs_e
 
 
 def test_1326_drive_like_literals_never_stat_outside_the_repository(
