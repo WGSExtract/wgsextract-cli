@@ -43,7 +43,8 @@
   import { provideMicroarrayResources } from "../guided/microarray-resources.svelte.ts";
   import AlignMate from "./AlignMate.svelte";
   import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
-  import { onlineOnlyConfirmKey, onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
+  import { onlineOnlyApproval, onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
+  import type { OnlineOnlyConfirmation } from "./offline-preflight.ts";
   import DestructiveConfirmDialog from "./DestructiveConfirmDialog.svelte";
   import { needsDestructiveConfirmation } from "./destructive-confirm.ts";
   import {
@@ -119,7 +120,7 @@
     confirmOrRun: (action: () => void) => void;
     confirmAgain: (action: () => void) => void;
   }>();
-  let confirmedOnlineKey = $state("");
+  let confirmedOnline = $state<OnlineOnlyConfirmation>();
   const controller = new AbortController();
   const microarray = provideMicroarrayResources({
     enabled: untrack(() => op === "microarray"),
@@ -217,12 +218,10 @@
       diagnostics: plan?.diagnostics,
     })
   );
-  const onlineOnlyKey = $derived(onlineOnlyConfirmKey(onlineOnlyFiles, plan?.online_only_references));
-  const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
-  // Approves only the online-only files the checked plan named; the server refuses a changed list.
-  const allowOnline = $derived(
-    onlineOnlyKey && !onlineOnlyNeedsConfirm ? { digest: plan?.online_only_digest } : undefined
-  );
+  const onlineApproval = $derived(onlineOnlyApproval(onlineOnlyFiles, plan, confirmedOnline));
+  const onlineOnlyNeedsConfirm = $derived(onlineOnlyFiles.length > 0 && !onlineApproval);
+  // Sends only the digest the person confirmed; the server refuses a changed list.
+  const allowOnline = $derived(onlineApproval && { digest: onlineApproval.digest });
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -840,7 +839,7 @@
         yPerson={ySource?.person}
         yFile={ySource?.file}
         onlineFiles={onlineOnlyFiles}
-        bind:confirmedKey={confirmedOnlineKey}
+        bind:confirmed={confirmedOnline}
       />
       <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
     </div>

@@ -1653,3 +1653,97 @@ test(
     assert.deepEqual(submissions, [digest]);
   }
 );
+
+test(
+  "#2411: a recheck that swaps the unconfirmed reference behind the same name asks again before Run",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page);
+    // The first check found /one/manifest.json, the recheck /two/manifest.json: both show as manifest.json.
+    const digests = ["d".repeat(64), "e".repeat(64)];
+    let checks = 0;
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ...ready,
+          diagnostics: [
+            {
+              code: "input_online_only",
+              field: "input",
+              severity: "warning",
+              message: "Make reads.bam available on this device first.",
+              path: "/allowed/reads.bam",
+            },
+          ],
+          online_only_digest: digests[Math.min(checks++, 1)],
+          online_only_references: ["manifest.json"],
+        },
+      })
+    );
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
+    await strip.getByRole("button", { name: "Recheck", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    const reference = dialog.getByText(/couldn't be confirmed because of manifest\.json/);
+    await reference.waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const start = strip.getByRole("button", { name: "Estimate coverage", exact: true });
+    await start.and(page.locator(":enabled")).click();
+    // The person approved the first manifest.json, not the one the recheck found.
+    await reference.waitFor();
+    assert.deepEqual(submissions, []);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.equal(checks, 2);
+    assert.deepEqual(submissions, [digests[1]]);
+  }
+);
+
+test(
+  "#2411: a file confirmed before the check runs once when the check names no unconfirmed reference",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page, { status: "online_only" });
+    const digest = "f".repeat(64);
+    await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ...ready, online_only_digest: digest } }));
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip.getByRole("button", { name: "Check inputs", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("button", { name: "Estimate coverage", exact: true }).and(page.locator(":enabled")).click();
+    // The digest binds only the file the person already confirmed, so Run doesn't ask again.
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.deepEqual(submissions, [digest]);
+  }
+);
