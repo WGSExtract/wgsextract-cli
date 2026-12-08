@@ -463,11 +463,14 @@ have". The `pinned` jobs test the published app with the CLI release it pins,
 exactly as on a user's machine. Preflight instead takes the candidate's
 distribution run ID and runs only the `tree` app jobs, since the pinned
 release isn't public yet. The pinned jobs check out the same immutable release
-revision used to select the installer and use its Install Lab plan and app
-step/report expectations, not the current tree's action names or workspace
-tokens. The judge and mutation checks use that trusted checkout too, never a
-plan or oracle from collected evidence. All scientific output checks and
-clean-machine/state checks remain those of the current tree. Locally, select
+revision used to select the installer and use its Install Lab plan, its app
+step/report expectations and the files that show the app installed (a release
+up to 0.14 installed for the current user in `%LOCALAPPDATA%\WGSExtract`, later
+ones in `%LOCALAPPDATA%\Programs\WGSExtract`), not the current tree's action
+names or workspace tokens. The judge and mutation checks use that trusted
+checkout too, never a plan or oracle from collected evidence. All scientific
+output checks and the other clean-machine/state checks remain those of the
+current tree. Locally, select
 such a checkout with `lab.py --app-contract <release-checkout> run ...` (or
 `judge ...` / `mutate ...`); the checkout must contain
 `scripts/installlab/gui_oracle.py` and its `gui/wgsextract-plan.json`.

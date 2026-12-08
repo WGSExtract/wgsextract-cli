@@ -79,6 +79,8 @@ MACOS_TAURI = replace(
     emptied_preferences="/Library/Preferences/dev.wgsextract-gui.plist",
 )
 # A standard user's install: for the current user, in FOLDERID_UserProgramFiles (#2154).
+# Releases up to 0.14 installed in AppData/Local/WGSExtract; a pinned run of one
+# takes its folder from that release's contract (app_contract.py).
 _WIN_APP = "C:/Users/lab user/AppData/Local/Programs/WGSExtract"
 WINDOWS = AppPlatform(
     steps=[
@@ -490,6 +492,9 @@ class GuiOracle(Oracle):
 
     def check_state(self, noise_patterns: list[str]) -> None:
         super().check_state(noise_patterns)
+        self.check_app_installed()
+
+    def check_app_installed(self) -> None:
         try:
             installed = set(
                 (self.results / "inventory-after_install.txt")
@@ -501,10 +506,10 @@ class GuiOracle(Oracle):
         missing = [line for line in self.app.installed if line not in installed]
         self.record(
             "state.app_installed",
-            not missing,
+            bool(self.app.installed) and not missing,
             "missing: " + "; ".join(missing)
             if missing
-            else "; ".join(self.app.installed),
+            else "; ".join(self.app.installed) or "no installed files to look for",
         )
 
     def run(self, dataset: Path, noise_patterns: list[str]) -> list[Check]:

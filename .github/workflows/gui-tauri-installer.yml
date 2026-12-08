@@ -66,10 +66,13 @@ jobs:
         timeout-minutes: 15
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope CurrentUser -LogDirectory tmp\tauri-lifecycle\current-user
 
-      # An administrator upgrading from a release up to 0.14, which installed for the current user only.
+      # An administrator upgrading, with no scope flag, from the last 0.14 release, which installed for the
+      # current user only: the user's setup and data stay. The 0.14 installer is downloaded from its release.
       - name: Validate an install for every user replacing one for the current user
         shell: pwsh
         timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope AllUsers -ReplaceCurrentUserInstall -LogDirectory tmp\tauri-lifecycle\replace-current-user
 
       # A step killed at its time limit writes no summary, so keep the lifecycle logs.

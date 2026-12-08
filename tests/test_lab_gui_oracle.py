@@ -691,3 +691,75 @@ def test_801_action_failed_mutation_corrupts_a_required_selected_plan_step(
 def test_801_missing_tag_contract_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="lacks its plan/oracle"):
         load_contract(tmp_path)
+
+
+# Where v0.14 installed for the current user; since #2154 that is under PROGRAMS.
+V0_14_WIN_APP = "C:/Users/lab user/AppData/Local/WGSExtract"
+
+
+def _windows_contract(tag: Path, oracle_source: str) -> type[gui_oracle.GuiOracle]:
+    scripts = tag / "scripts" / "installlab"
+    (scripts / "gui").mkdir(parents=True)
+    shutil.copy2(
+        LAB_SCRIPTS / "gui" / "wgsextract-plan.json",
+        scripts / "gui" / "wgsextract-plan.json",
+    )
+    (scripts / "gui_oracle.py").write_text(oracle_source, encoding="utf-8")
+    _, oracle_type = load_contract(tag)
+    return oracle_type
+
+
+def _windows_installed(results: Path, app: str) -> None:
+    results.mkdir()
+    (results / "lab-run.json").write_text(
+        json.dumps({"target": "windows-host"}), encoding="utf-8"
+    )
+    (results / "inventory-after_install.txt").write_text(
+        f"file\t{app}/wgsextract-gui.exe\n"
+        "regkey\tHKEY_CURRENT_USER/Software/Microsoft/Windows/CurrentVersion/Uninstall/WGSExtract\n"
+        "file\tC:/Users/lab user/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/WGSExtract.lnk\n",
+        encoding="utf-8",
+    )
+
+
+def _app_installed(oracle: gui_oracle.GuiOracle) -> bool:
+    oracle.check_app_installed()
+    return next(c.ok for c in oracle.checks if c.name == "state.app_installed")
+
+
+@pytest.mark.parametrize(
+    ("installed_in", "pinned_ok", "tree_ok"),
+    [(V0_14_WIN_APP, True, False), (f"{PROGRAMS}/WGSExtract", False, True)],
+)
+def test_2409_pinned_windows_app_is_expected_where_its_release_installed_it(
+    tmp_path: Path, installed_in: str, pinned_ok: bool, tree_ok: bool
+) -> None:
+    # The pinned lane installs a v0.14 release, whose contract names its folder.
+    tree_source = (LAB_SCRIPTS / "gui_oracle.py").read_text(encoding="utf-8")
+    tree_folder = f'_WIN_APP = "{PROGRAMS}/WGSExtract"'
+    assert tree_folder in tree_source
+    pinned_type = _windows_contract(
+        tmp_path / "tag",
+        tree_source.replace(tree_folder, f'_WIN_APP = "{V0_14_WIN_APP}"'),
+    )
+    results = tmp_path / "evidence"
+    _windows_installed(results, installed_in)
+    pinned = pinned_type(results, "nonce", {}, signed=True)
+    tree_platform = pinned.app
+    assert _app_installed(pinned) is pinned_ok
+    assert pinned.app is tree_platform
+    tree = gui_oracle.GuiOracle(results, "nonce", {}, signed=True)
+    assert _app_installed(tree) is tree_ok
+
+
+def test_2409_a_contract_naming_no_installed_files_fails_closed(tmp_path: Path) -> None:
+    oracle_type = _windows_contract(
+        tmp_path / "tag",
+        (LAB_SCRIPTS / "gui_oracle.py").read_text(encoding="utf-8")
+        + "\ntree_app_platform = app_platform\n"
+        "def app_platform(meta):\n"
+        "    return replace(tree_app_platform(meta), installed=[])\n",
+    )
+    results = tmp_path / "evidence"
+    _windows_installed(results, f"{PROGRAMS}/WGSExtract")
+    assert _app_installed(oracle_type(results, "nonce", {}, signed=True)) is False
