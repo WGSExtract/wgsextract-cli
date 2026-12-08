@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
@@ -108,10 +108,16 @@ def publish_first_use(
     cancel: CancelEvent | None,
     *,
     digest: tuple[str, int],
+    require_published: Callable[[], None],
     refresh: bool = False,
     warn_on_record: bool = True,
 ) -> None:
-    """Publish ``staged``, whose SHA-256 and size are ``digest``, to ``dest``."""
+    """Publish ``staged``, whose SHA-256 and size are ``digest``, to ``dest``.
+
+    ``require_published`` runs right after the rename, inside the publication
+    lock. If it raises, the previous ``dest`` and manifest are restored and no
+    new manifest is left.
+    """
     sha256, size = digest
     record = {
         "verification": _METHOD,
@@ -138,16 +144,22 @@ def publish_first_use(
                     ) as work:
                         sidecar = Path(work, path.name)
                         atomic_write(sidecar, data, new_mode=0o644)
+
+                        def finalize() -> None:
+                            require_published()
+                            checkpoint()
+
                         publish_output_set(
                             {sidecar: path, staged: dest},
                             checkpoint=checkpoint,
-                            finalize=checkpoint,
+                            finalize=finalize,
                             allow_empty=True,
                             retain_staged_on_error=True,
                         )
                 else:
 
                     def commit_manifest() -> None:
+                        require_published()
                         checkpoint()
                         atomic_write(path, data, new_mode=0o644)
 
@@ -163,8 +175,14 @@ def publish_first_use(
                 f"{dest.name} differs from the first-use SHA-256 in {path}."
             )
         else:
-            checkpoint()
-            staged.replace(dest)
+            publish_output_set(
+                {staged: dest},
+                checkpoint=checkpoint,
+                finalize=require_published,
+                preserve_permissions=False,
+                allow_empty=True,
+                retain_staged_on_error=True,
+            )
     if warn_on_record:
         warn_unpinned(key, sha256)
 

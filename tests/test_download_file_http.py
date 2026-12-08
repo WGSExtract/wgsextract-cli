@@ -788,11 +788,11 @@ def _at_publication(monkeypatch, partial: Path, swap) -> list[BinaryIO]:
     checks its name; returns the partial file commit held open."""
     held: list[BinaryIO] = []
     swapped: list[bool] = []
-    publish_held, lstat = downloads.publish_held, os.lstat
+    require_held, lstat = downloads.require_held, os.lstat
 
     def publishing(staged, path, dest, **kwargs):
         held.append(staged)
-        return publish_held(staged, path, dest, **kwargs)
+        return require_held(staged, path, dest, **kwargs)
 
     def swap_then_lstat(path, *args, **kwargs):
         if held and not swapped and Path(path) == partial:
@@ -800,9 +800,24 @@ def _at_publication(monkeypatch, partial: Path, swap) -> list[BinaryIO]:
             swap()
         return lstat(path, *args, **kwargs)
 
-    monkeypatch.setattr(downloads, "publish_held", publishing)
+    monkeypatch.setattr(downloads, "require_held", publishing)
     monkeypatch.setattr(os, "lstat", swap_then_lstat)
     return held
+
+
+def _between_check_and_rename(monkeypatch, partial: Path, data: bytes) -> None:
+    """Put another file with ``data`` at the partial's name after publication
+    checks the name and before it renames the partial."""
+    require_held = downloads.require_held
+
+    def swap_after_check(staged, path, dest, **kwargs):
+        require_published = require_held(staged, path, dest, **kwargs)
+        other = partial.with_name("other")
+        other.write_bytes(data)
+        other.replace(partial)
+        return require_published
+
+    monkeypatch.setattr(downloads, "require_held", swap_after_check)
 
 
 @pytest.mark.parametrize("pin", ["pinned", "first use"])
@@ -846,6 +861,7 @@ def test_2424_a_partial_replaced_after_hashing_is_refused_even_with_its_inode_nu
     partial = Path(f"{dest}.partial")
     replacement = bytes(len(DATA))
     original: list[os.stat_result] = []
+    replaced: list[os.stat_result] = []
 
     def replace_with_a_regular_file():
         # A local writer removes the hashed partial and writes other bytes at
@@ -858,6 +874,7 @@ def test_2424_a_partial_replaced_after_hashing_is_refused_even_with_its_inode_nu
                 break
             partial.unlink()
         partial.write_bytes(replacement)
+        replaced.append(os.stat(partial))
 
     held = _at_publication(monkeypatch, partial, replace_with_a_regular_file)
     lstat = os.lstat
@@ -865,8 +882,14 @@ def test_2424_a_partial_replaced_after_hashing_is_refused_even_with_its_inode_nu
     def reused_inode_number(path, *args, **kwargs):
         named = lstat(path, *args, **kwargs)
         # Once no descriptor holds the partial, a POSIX file system may give
-        # its inode number to a new file; NTFS and ReFS file IDs change on reuse.
-        if sys.platform != "win32" and original and held[0].closed:
+        # its inode number to the replacement, at the partial's name or at
+        # dest after the rename; NTFS and ReFS file IDs change on reuse.
+        if (
+            sys.platform != "win32"
+            and replaced
+            and held[0].closed
+            and os.path.samestat(named, replaced[0])
+        ):
             fields = tuple(named)
             named = os.stat_result(
                 (fields[0], original[0].st_ino, original[0].st_dev, *fields[3:])
@@ -909,3 +932,28 @@ def test_2424_commit_publishes_the_partial_it_held_open(
     assert not partial.exists()
     # Windows closes it for the rename, which needs delete sharing.
     assert closed_at_check == [sys.platform == "win32"]
+
+
+@pytest.mark.parametrize("pin", ["pinned", "first use"])
+def test_2424_a_file_renamed_in_place_of_the_partial_is_moved_back_and_dest_restored(
+    server, tmp_path, monkeypatch, pin
+):
+    dest = tmp_path / "big.bin"
+    partial = Path(f"{dest}.partial")
+    dest.write_bytes(b"previous download")
+    _between_check_and_rename(monkeypatch, partial, b"another file")
+    expected = hashlib.sha256(DATA).hexdigest() if pin == "pinned" else None
+
+    assert not downloads.download_file(
+        server.url,
+        str(dest),
+        expected_sha256=expected,
+        use_cache=False,
+        use_mirrors=False,
+    )
+
+    assert dest.read_bytes() == b"previous download"
+    assert partial.read_bytes() == b"another file"
+    assert not dest.with_name("big.bin.download.json").exists()
+    # No backup or staged manifest is left; lock guards stay.
+    assert set(tmp_path.glob(".*")) == set(tmp_path.glob(".wgse_publish-*"))

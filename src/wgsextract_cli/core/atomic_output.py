@@ -409,7 +409,7 @@ def _publish_output_set(
         try:
             # Cancellation can arrive just after a rename returns.
             for staged, final in reversed(publishing):
-                if not staged.exists():
+                if not os.path.lexists(staged):
                     if retain_staged_on_error:
                         final.replace(staged)
                     else:

@@ -49,8 +49,7 @@ import ntpath
 import os
 import stat
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO, cast
 
@@ -359,26 +358,34 @@ def open_staged(
         raise
 
 
-@contextmanager
-def publish_held(
+def require_held(
     staged: BinaryIO,
     path: str | os.PathLike[str],
     dest: str | os.PathLike[str],
     *,
     label: str,
-) -> Iterator[None]:
-    """Let the body rename ``path`` to ``dest`` only as the file ``staged`` holds.
+) -> Callable[[], None]:
+    """Refuse a file at ``path`` other than the one ``staged`` holds open, and
+    return the check that ``dest`` is that file once ``path`` is renamed to it.
 
     ``staged`` is the file opened at ``path`` and checked and hashed through
     that descriptor. While it is open its inode can't be freed, so no file
-    swapped in at ``path`` can have its inode number. One there before the body
-    runs is refused, and one that the body's rename by name moves to ``dest``
-    instead is removed from there and refused.
+    swapped in at ``path`` can have its inode number.
+
+    Run the returned check right after the rename, inside the publication lock
+    on ``dest`` and before the previous ``dest`` is discarded: pass it as
+    ``publish_output_set``'s ``finalize`` with ``retain_staged_on_error=True``.
+    A file the rename by name moved to ``dest`` instead is then refused, the
+    rollback moves it back to ``path`` and restores the previous ``dest``. If
+    another file has taken ``path`` since, the moved file is removed from
+    ``dest`` instead, or the refusal says it was left there.
 
     A Windows rename needs delete sharing, which ``staged`` doesn't grant, so it
-    is closed first and compared by its saved file ID. NTFS and ReFS file IDs
-    carry a sequence number that changes when one is reused; FAT and exFAT IDs
-    don't, which is a known residual risk there.
+    is closed first and compared by its saved file ID. NTFS file IDs carry a
+    sequence number that changes when one is reused, and so do ReFS IDs on
+    Python 3.12 and later, where ``st_ino`` holds the whole 128-bit ID. Known
+    residual risk: FAT and exFAT IDs, and ReFS IDs packed into 64 bits on older
+    Pythons, may repeat.
     """
     held = os.fstat(staged.fileno())
     if sys.platform == "win32":
@@ -386,13 +393,25 @@ def publish_held(
     named = os.lstat(path)
     if is_reparse_link(named) or not os.path.samestat(named, held):
         raise StagedPathError(f"{label} ({path}) changed after it was checked")
-    yield
-    published = os.lstat(dest)
-    if (
-        is_reparse_link(published)
-        or not os.path.samestat(published, held)
-        or published.st_size != held.st_size
-    ):
-        if not stat.S_ISDIR(published.st_mode):
+
+    def require_published() -> None:
+        published = os.lstat(dest)
+        if (
+            not is_reparse_link(published)
+            and os.path.samestat(published, held)
+            and published.st_size == held.st_size
+        ):
+            return
+        changed = f"{label} ({path}) changed while it was published"
+        if not os.path.lexists(path):
+            raise StagedPathError(changed)
+        left = f"{changed}; it was left at {dest}"
+        if stat.S_ISDIR(published.st_mode):
+            raise StagedPathError(left)
+        try:
             os.unlink(dest)
-        raise StagedPathError(f"{label} ({path}) changed while it was published")
+        except OSError as exc:
+            raise StagedPathError(left) from exc
+        raise StagedPathError(f"{changed}; it was removed from {dest}")
+
+    return require_published

@@ -18,7 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request
 
-from wgsextract_cli.core.atomic_output import publication_lock
+from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
 from wgsextract_cli.core.cancellable_http import cancellable_http, http_response
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
@@ -38,7 +38,7 @@ from wgsextract_cli.core.network_policy import require_download, require_network
 from wgsextract_cli.core.pinned_folder import (
     StagedPathError,
     open_staged,
-    publish_held,
+    require_held,
 )
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -445,19 +445,22 @@ def _download_file(
                     raise DownloadChecksumError(str(exc)) from exc
             elif expected_sha256 is None:
                 digest = stream_digest(staged, cancel_event, name=dest_path.name)
+                require_published = require_held(
+                    staged, path, dest_path, label=PARTIAL_LABEL
+                )
                 try:
-                    with publish_held(staged, path, dest_path, label=PARTIAL_LABEL):
-                        publish_first_use(
-                            manifest_for,
-                            dest_path,
-                            Path(path),
-                            url,
-                            revision.shown_etag or revision.etag,
-                            cancel_event,
-                            digest=digest,
-                            refresh=refresh,
-                            warn_on_record=warn_on_record,
-                        )
+                    publish_first_use(
+                        manifest_for,
+                        dest_path,
+                        Path(path),
+                        url,
+                        revision.shown_etag or revision.etag,
+                        cancel_event,
+                        digest=digest,
+                        require_published=require_published,
+                        refresh=refresh,
+                        warn_on_record=warn_on_record,
+                    )
                 except ManifestMismatch as exc:
                     logging.error(
                         "Download verification failed: %s",
@@ -465,8 +468,15 @@ def _download_file(
                     )
                     return False
                 return True
-            with publish_held(staged, path, dest_path, label=PARTIAL_LABEL):
-                Path(path).replace(dest_path)
+            # Under the lock on dest_path, a refused file is moved back and the
+            # previous dest_path restored.
+            publish_output_set(
+                {Path(path): dest_path},
+                finalize=require_held(staged, path, dest_path, label=PARTIAL_LABEL),
+                preserve_permissions=False,
+                allow_empty=True,
+                retain_staged_on_error=True,
+            )
             return True
 
     # A large file over several connections (servers that cap each one), unless
