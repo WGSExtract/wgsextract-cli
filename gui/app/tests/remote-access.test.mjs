@@ -345,6 +345,7 @@ test("#2260: remote access is off by default and refuses non-desktop clients wit
         remote: false,
         hostName: status.json().hostName,
         pendingRevocations: false,
+        signOutAllNotDurable: false,
         sessions: [],
         sessionsUnreadable: false,
         remoteListening: false,
@@ -2938,17 +2939,19 @@ test("#2377: a reload queued before Sign out all's replacement reads the store a
 
 /**
  * Fails a fresh store's first load of `file` and Sign out all's replacement of it, then lets reads recover while writes
- * still fail, as in #2398.
+ * still fail, as in #2398. `markerWriteFails` also fails the write of the marker that keeps the intent across a restart.
  */
-async function failSignOutAllReplacement(t) {
+async function failSignOutAllReplacement(t, { markerWriteFails = false } = {}) {
     const unloaded = await writeUnloadedSessions(t);
+    const marker = `${unloaded.file}.sign-out-all`;
     const io = controlStoreFileIo(t, unloaded.file);
     io.failingReadCode = "EACCES";
     io.failRenames = true;
+    controlStoreFileIo(t, marker).failRenames = markerWriteFails;
     const store = new RemoteAccessStore({ storePath: () => unloaded.file });
     await assert.rejects(() => store.revokeAll(), /EIO/);
     io.failingReadCode = undefined;
-    return { ...unloaded, io, store };
+    return { ...unloaded, marker, io, store };
 }
 
 /** Asserts that a Sign out all intent is pending: no session signs in, the file is unreadable and it's still on disk. */
@@ -2993,6 +2996,75 @@ test("#2398: a restart after Sign out all's replacement failed keeps the intent,
     assert.deepEqual(await restartedAgain.listSessions(fp), []);
     assert.equal(restartedAgain.hasPendingRevocations(), false);
     assert.equal(restartedAgain.activeStoreReadError(), undefined);
+});
+
+test("#2398: two concurrent Sign out all retries replace the file once, so a failed second replacement leaves no marker", async (t) => {
+    const { file, fp, marker, io, store } = await failSignOutAllReplacement(t);
+    io.failRenames = false;
+    const firstReplacement = io.holdNextRename();
+    const first = store.revokeAll();
+    const second = store.revokeAll();
+    await firstReplacement.reached;
+    // Only the second retry's replacement would fail, after writing its own marker.
+    io.failRenames = true;
+    firstReplacement.release();
+
+    await first;
+    await second;
+    io.failRenames = false;
+    assert.equal(store.hasPendingRevocations(), false);
+    await assert.rejects(() => stat(marker), { code: "ENOENT" }, "No marker is left to block sign-in after a restart");
+    const restarted = new RemoteAccessStore({ storePath: () => file });
+    assert.equal(restarted.hasPendingRevocations(), false);
+    await restarted.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1");
+});
+
+test("#2398: a Sign out all whose marker can't be written reports that its intent won't survive a restart until it's replaced", async (t) => {
+    const { file, fp, sessions, marker, io, store } = await failSignOutAllReplacement(t, { markerWriteFails: true });
+
+    await assertSignOutAllPending(store, file, fp, sessions);
+    assert.equal(store.hasSignOutAllNotDurable(), true);
+    await assert.rejects(() => stat(marker), { code: "ENOENT" });
+
+    io.failRenames = false;
+    await store.flushPendingRevocations();
+    assert.equal(store.hasSignOutAllNotDurable(), false);
+    assert.equal(store.hasPendingRevocations(), false);
+    await assertSignedOut(store, file, fp, sessions);
+});
+
+test("#2398: a sessions file a crash left empty beside its marker reads as pending until a flush removes the marker", async (t) => {
+    const { file, fp } = await writeUnloadedSessions(t);
+    const marker = `${file}.sign-out-all`;
+    await writeFile(file, "[]");
+    await writeFile(marker, "");
+
+    const restarted = new RemoteAccessStore({ storePath: () => file });
+    assert.deepEqual(await restarted.listSessions(fp), []);
+    assert.equal(restarted.hasPendingRevocations(), true);
+    assert.equal(restarted.hasSignOutAllNotDurable(), false);
+    assert.equal(restarted.activeStoreReadError()?.code, "remote_session_store_unreadable");
+    await assert.rejects(() => restarted.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1"), isUnreadableStoreError());
+
+    await restarted.flushPendingRevocations();
+    assert.equal(restarted.hasPendingRevocations(), false);
+    assert.equal(restarted.activeStoreReadError(), undefined);
+    await assert.rejects(() => stat(marker), { code: "ENOENT" });
+    await restarted.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1");
+});
+
+test("#2398: a Sign out all marker that isn't a regular file makes the sessions file unreadable instead of keeping an intent", async (t) => {
+    const { file, fp, sessions } = await writeUnloadedSessions(t);
+    await mkdir(`${file}.sign-out-all`);
+    const notFile = isUnreadableStoreError("remote_sign_out_all_marker_not_file");
+
+    const store = new RemoteAccessStore({ storePath: () => file });
+    for (const { cookieValue } of sessions) {
+        assert.equal(await store.authenticate(`wgse_session=${cookieValue}`, fp), undefined);
+    }
+    assert.ok(notFile(store.activeStoreReadError()), "The read error names the marker as the cause");
+    assert.equal(store.hasPendingRevocations(), false, "A marker the app can't have written isn't read as an intent");
+    await assert.rejects(() => store.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1"), notFile);
 });
 
 /** Turns remote access on in config.toml with a hash of `password`, as an earlier enable would have. */
@@ -3049,12 +3121,14 @@ test("#2398: Settings shows a Sign out all whose replacement failed as pending u
     assert.equal((await env.remote("/api/next/library", { cookie: `wgse_session=${cookieValue}` })).status, 401);
     const pending = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
     assert.equal(pending.pendingRevocations, true, "Settings must show the sign-out as pending and offer Sign out all again");
+    assert.equal(pending.signOutAllNotDurable, false, "Its marker was written, so it survives a restart");
     assert.deepEqual(pending.sessions, []);
 
     io.failRenames = false;
     const retried = await signOutAll();
     assert.equal(retried.status, 200, retried.text);
     assert.equal(retried.json().pendingRevocations, false);
+    assert.equal(retried.json().signOutAllNotDurable, false);
     assert.equal(retried.json().sessionsUnreadable, false);
     assert.deepEqual(JSON.parse(await readFile(sessionsFile, "utf8")), []);
 });

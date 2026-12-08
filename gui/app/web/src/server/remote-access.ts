@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { errnoCode, HttpError } from "./errors.js";
@@ -207,6 +207,13 @@ export class RemoteAccessStore {
      * and every later write of pending revocations retries the replacement (#2377, #2398).
      */
     private signOutAllIntents = new Set<string>();
+    /**
+     * Store files whose Sign out all marker this process has read. Only this process writes or removes markers after
+     * that, and the intents above hold the same state, so each file's marker is read once rather than on every load.
+     */
+    private signOutAllMarkersRead = new Set<string>();
+    /** Store files with a Sign out all intent whose marker couldn't be written, so a restart would lose the intent. */
+    private signOutAllMarkerFailures = new Set<string>();
     private failedByClient = new Map<string, number[]>();
     private failedGlobal: number[] = [];
     private inFlightByClient = new Map<string, Set<symbol>>();
@@ -262,7 +269,10 @@ export class RemoteAccessStore {
         let loadedSessions: Map<string, StoredSession>;
         try {
             // A marker left by an earlier process whose Sign out all couldn't replace the file (#2398).
-            if (await hasSignOutAllMarker(target)) this.signOutAllIntents.add(target);
+            if (!this.signOutAllMarkersRead.has(target)) {
+                if (await hasSignOutAllMarker(target)) this.signOutAllIntents.add(target);
+                this.signOutAllMarkersRead.add(target);
+            }
             loadedSessions = await this.readStoredSessions(target) ?? new Map<string, StoredSession>();
         } catch (error) {
             const readError = error instanceof RemoteSessionStoreUnreadableError
@@ -388,13 +398,24 @@ export class RemoteAccessStore {
      */
     private replaceUnreadableStoreFile(target: string): Promise<void> {
         return this.enqueueStoreFileWork(target, async () => {
+            // A concurrent retry queued before an earlier replacement succeeded has nothing left to do. Writing the
+            // marker again would leave it behind if this replacement failed, blocking sign-in after a restart.
+            if (!this.signOutAllIntents.has(target)) return;
             const marker = signOutAllMarkerPath(target);
             // Written first, so a restart after a failed replacement or a crash still honours the intent. The
-            // replacement is what signs the sessions out, so a marker that can't be written doesn't stop it.
-            await this.writeStoreFile(marker, "").catch(() => undefined);
+            // replacement is what signs the sessions out, so a marker that can't be written doesn't stop it; the
+            // status reports that the intent won't survive a restart until the replacement succeeds.
+            try {
+                await this.writeStoreFile(marker, "");
+                await syncDirectory(path.dirname(marker));
+                this.signOutAllMarkerFailures.delete(target);
+            } catch {
+                this.signOutAllMarkerFailures.add(target);
+            }
             await this.writeStoreFile(target, serializeSessions([]));
             await rm(marker, { force: true });
             this.signOutAllIntents.delete(target);
+            this.signOutAllMarkerFailures.delete(target);
             this.pendingRevocations.delete(target);
             for (const id of [...this.sessionStoreFiles.keys()]) this.forgetSessionStoreFile(id, target);
             if (this.loadedPath === target) this.loadedStoreReadError = undefined;
@@ -464,6 +485,11 @@ export class RemoteAccessStore {
      */
     hasPendingRevocations(): boolean {
         return this.pendingRevocations.size > 0 || this.signOutAllIntents.size > 0;
+    }
+
+    /** True while a Sign out all hasn't replaced a store file and couldn't write the marker that keeps it after a restart. */
+    hasSignOutAllNotDurable(): boolean {
+        return this.signOutAllMarkerFailures.size > 0;
     }
 
     private isSessionExpired(session: StoredSession, nowMs = this.now()): boolean {
@@ -813,13 +839,35 @@ function signOutAllMarkerPath(target: string): string {
     return `${target}.sign-out-all`;
 }
 
+/**
+ * True when a Sign out all marker is beside the store file. A marker that isn't a regular file isn't one this app wrote,
+ * so the store reads as unreadable with that cause rather than keeping an intent; a directory there also stops Sign out
+ * all from removing it (#2398).
+ */
 async function hasSignOutAllMarker(target: string): Promise<boolean> {
+    const marker = signOutAllMarkerPath(target);
+    let isFile: boolean;
     try {
-        await stat(signOutAllMarkerPath(target));
-        return true;
+        isFile = (await lstat(marker)).isFile();
     } catch (error) {
         if (errnoCode(error) === "ENOENT") return false;
         throw new RemoteSessionStoreUnreadableError(error);
+    }
+    if (isFile) return true;
+    throw new RemoteSessionStoreUnreadableError(Object.assign(
+        new Error(`The Sign out all marker ${marker} isn't a regular file.`),
+        { code: "remote_sign_out_all_marker_not_file" },
+    ));
+}
+
+/** Flushes a folder's entries, so a rename into it survives a power loss; Windows can't open a folder to sync it. */
+async function syncDirectory(directory: string): Promise<void> {
+    if (process.platform === "win32") return;
+    const handle = await open(directory, "r");
+    try {
+        await handle.sync();
+    } finally {
+        await handle.close();
     }
 }
 
