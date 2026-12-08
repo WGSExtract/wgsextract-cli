@@ -60,7 +60,11 @@
   let deepId = $state("");
   let deepStalled = $state(false);
   let cancelling = $state(false);
-  let following = false;
+  // The scan whose progress is being checked, and the one this panel asked
+  // to cancel: a "done" from a check that crossed the cancel is ignored, as
+  // the cancel discards that plan.
+  let following = "";
+  let cancelledId = "";
   let deepVersion = "";
   let quick: ScanPlan | undefined;
   // A finished deep scan whose plan the server keeps for the import.
@@ -191,6 +195,7 @@
       return;
     }
     deepId = view.scan_id;
+    cancelledId = "";
     if (own.signal.aborted) {
       void cancelDeepScan(view.scan_id).catch(() => undefined);
       return;
@@ -202,20 +207,22 @@
 
   // Follows the deep scan until it ends, from `first` or a fresh check.
   async function followDeep(first?: DeepScan) {
-    following = true;
+    const id = deepId;
+    following = id;
     deepStalled = false;
     error = "";
     let view: DeepScan;
     try {
-      view = first ?? (await deepScanStatus(deepId, own.signal));
+      view = first ?? (await deepScanStatus(id, own.signal));
       while (view.state === "running") {
+        if (deepId !== id) return;
         deep = view.progress;
         await new Promise((resolve) => setTimeout(resolve, 500));
-        if (own.signal.aborted) return;
-        view = await deepScanStatus(deepId, own.signal);
+        if (own.signal.aborted || deepId !== id) return;
+        view = await deepScanStatus(id, own.signal);
       }
     } catch (cause) {
-      if (own.signal.aborted) return;
+      if (own.signal.aborted || deepId !== id) return;
       if (cause instanceof LibraryError && cause.status === 404) {
         endDeep("failed");
       } else {
@@ -224,8 +231,10 @@
       }
       return;
     } finally {
-      following = false;
+      if (following === id) following = "";
     }
+    // A scan being cancelled is ended by its cancel.
+    if (deepId !== id || (view.state === "done" && cancelledId === id)) return;
     endDeep(view.state, view.plan);
   }
 
@@ -249,16 +258,21 @@
     const id = deepId;
     if (!id || cancelling) return;
     cancelling = true;
+    cancelledId = id;
+    let view: DeepScan | undefined;
     try {
-      await cancelDeepScan(id);
+      view = await cancelDeepScan(id);
     } catch {
       if (!own.signal.aborted) error = message("next.scan.cancelFailed");
       return;
     } finally {
       cancelling = false;
     }
-    // A stalled scan has no check running to see it end.
-    if (!following && deepId === id) await followDeep();
+    if (deepId !== id) return;
+    // Cancelled (or gone), the quick results come back; one still stopping
+    // is seen to end, by a fresh check if it stalled.
+    if (view?.state !== "running") endDeep(view?.state === "failed" ? "failed" : "cancelled");
+    else if (following !== id) await followDeep();
   }
 
   function toggleFileOrigin(file: ScanFile) {
@@ -287,15 +301,25 @@
     });
   }
 
+  // An import refused because the library changed, or because the server
+  // no longer holds this deep plan (another scan replaced it, or it was
+  // discarded), needs a new scan.
+  function stalePlan(reason: unknown, scanId: string) {
+    if (!(reason instanceof LibraryError)) return false;
+    if (reason.code === "library_changed") return true;
+    return Boolean(scanId) && (reason.code === "not_found" || reason.code === "conflict");
+  }
+
   async function submitImport() {
     if (!plan || !canImport) return;
+    const scanId = planScanId;
     importing = true;
     error = "";
     notice = "";
     try {
       const activeVersion = currentVersion || version;
-      const result = planScanId
-        ? await importScannedPlan(planScanId, decisions(selectedProposals), activeVersion, own.signal)
+      const result = scanId
+        ? await importScannedPlan(scanId, decisions(selectedProposals), activeVersion, own.signal)
         : await importFolderPlan(plan, activeVersion, own.signal);
       if (own.signal.aborted) return;
       planScanId = "";
@@ -304,7 +328,7 @@
       await refresh();
     } catch (reason) {
       if (own.signal.aborted) return;
-      if (reason instanceof LibraryError && reason.code === "library_changed") await replan();
+      if (stalePlan(reason, scanId)) await replan();
       else error = message("next.scan.importFailed");
     } finally {
       importing = false;

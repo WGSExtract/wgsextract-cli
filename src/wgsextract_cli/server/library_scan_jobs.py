@@ -26,6 +26,7 @@ from wgsextract_cli.core.mygenomes.walk import (
     DEEP_LIMITS,
     FolderWalk,
     ScanCancelled,
+    ScanProgress,
 )
 
 from .library_browse import require_local_library_edit
@@ -45,18 +46,23 @@ DeepScanState = Literal["running", "done", "cancelled", "failed"]
 
 @dataclass
 class _DeepScan:
+    """A deep scan. When it ends it lets go of its walk, and with it the
+    paths the walk listed, keeping only the walk's last progress."""
+
     id: str
-    walk: FolderWalk
+    walk: FolderWalk | None
     cancel: threading.Event
     state: DeepScanState = "running"
     plan: dict[str, Any] | None = None
     error: dict[str, str] | None = None
+    progress: ScanProgress | None = None
 
     def view(self) -> dict[str, Any]:
+        progress = self.walk.progress() if self.walk is not None else self.progress
         shown: dict[str, Any] = {
             "scan_id": self.id,
             "state": self.state,
-            "progress": self.walk.progress(),
+            "progress": progress,
         }
         if self.plan is not None:
             shown["plan"] = self.plan
@@ -78,9 +84,8 @@ class DeepScanSlot:
         """Start ``run`` with a deep walk in a background thread, cancelling
         the deep scan before it."""
         cancel = threading.Event()
-        scan = _DeepScan(
-            secrets.token_hex(16), FolderWalk(DEEP_LIMITS, cancel=cancel), cancel
-        )
+        walk = FolderWalk(DEEP_LIMITS, cancel=cancel)
+        scan = _DeepScan(secrets.token_hex(16), walk, cancel)
         with self._lock:
             if self._closing:
                 raise RequestError(503, "stopping", "The server is stopping.")
@@ -89,7 +94,7 @@ class DeepScanSlot:
             self._scan = scan
             worker = context_thread(
                 target=self._run,
-                args=(scan, run, self._worker),
+                args=(scan, walk, run, self._worker),
                 name="library-deep-scan",
                 daemon=True,
             )
@@ -100,14 +105,15 @@ class DeepScanSlot:
     def _run(
         self,
         scan: _DeepScan,
+        walk: FolderWalk,
         run: Callable[[FolderWalk], dict[str, Any]],
         previous: threading.Thread | None,
     ) -> None:
         try:
             if previous is not None:
                 previous.join()  # cancelled, it stops at its next check
-            scan.walk.check_cancel()
-            plan = run(scan.walk)
+            walk.check_cancel()
+            plan = run(walk)
         except ScanCancelled:
             outcome: tuple[DeepScanState, Any] = ("cancelled", None)
         except RequestError as error:
@@ -122,6 +128,8 @@ class DeepScanSlot:
             if outcome[0] == "done" and scan.cancel.is_set():
                 outcome = ("cancelled", None)
             scan.state = outcome[0]
+            scan.progress = walk.progress()
+            scan.walk = None
             if scan.state == "done":
                 scan.plan = outcome[1]
             elif scan.state == "failed":

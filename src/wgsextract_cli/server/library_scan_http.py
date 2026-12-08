@@ -21,6 +21,8 @@ from wgsextract_cli.core.mygenomes.files import (
     Origin,
     OriginMode,
     classify,
+    needs_contents,
+    suffix_role,
 )
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.plan import apply_plan
@@ -54,6 +56,9 @@ _SCANNED_IMPORT_KEYS = frozenset({"version", "scan_id", "decisions"})
 _DECISION_KEYS = frozenset({"key", "person_id", "name", "lab", "generated"})
 _ORIGIN_KEYS = frozenset({"version", "origin"})
 _MOVE_KEYS = frozenset({"version", "person_id", "name"})
+# The most files one import by scan ID may name; each is re-checked under the
+# library lock.
+MAX_IMPORT_FILES = 50_000
 
 
 def _require_mygenomes(http: Handler) -> Path:
@@ -209,18 +214,38 @@ def _relative_parts_under_root(
     )
 
 
+_Listing = dict[str, os.DirEntry[str]]
+
+
+def _listing(folder: Path, listings: dict[Path, _Listing]) -> _Listing:
+    """``folder``'s entries by name (case-folded on Windows, the first kept),
+    listed once per ``listings``."""
+    if (listed := listings.get(folder)) is None:
+        listed = {}
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name.lower() if os.name == "nt" else entry.name
+                listed.setdefault(name, entry)
+        listings[folder] = listed
+    return listed
+
+
 def _walk_allowed_path(
     raw_path: str,
     root_pairs: tuple[tuple[str, Path], ...],
     *,
     want_dir: bool,
+    listings: dict[Path, _Listing] | None = None,
 ) -> Path:
     """Resolve ``raw_path`` by walking actual ``os.scandir`` entries beneath a trusted root.
 
     Every returned ``Path`` is built solely from trusted guard roots and OS
     ``DirEntry.path`` values (never from untrusted path strings), rejecting any
     symlink along the way and preserving exact on-disk casing on Windows.
+    ``listings`` keeps each folder's listing for the next path an import
+    checks, so files sharing a folder list it once.
     """
+    listings = {} if listings is None else listings
     trusted_root, parts = _relative_parts_under_root(raw_path, root_pairs)
     current = trusted_root
     if not parts:
@@ -241,45 +266,38 @@ def _walk_allowed_path(
         return current
     for idx, part in enumerate(parts):
         is_last = idx == len(parts) - 1
+        matched: Path | None = None
         try:
-            with os.scandir(current) as listing:
-                matched: Path | None = None
-                for entry in listing:
-                    same = (
-                        entry.name.lower() == part.lower()
-                        if os.name == "nt"
-                        else entry.name == part
+            entry = _listing(current, listings).get(
+                part.lower() if os.name == "nt" else part
+            )
+            if entry is not None:
+                if entry.is_symlink():
+                    raise RequestError(
+                        403,
+                        "path_not_allowed",
+                        "Symlinks cannot be scanned or imported.",
                     )
-                    if not same:
-                        continue
-                    if entry.is_symlink():
+                if is_last and not want_dir:
+                    if not entry.is_file(follow_symlinks=False):
                         raise RequestError(
                             403,
                             "path_not_allowed",
-                            "Symlinks cannot be scanned or imported.",
+                            "Only regular local non-symlink files can be imported.",
                         )
-                    if is_last and not want_dir:
-                        if not entry.is_file(follow_symlinks=False):
-                            raise RequestError(
-                                403,
-                                "path_not_allowed",
-                                "Only regular local non-symlink files can be imported.",
-                            )
-                    else:
-                        if not entry.is_dir(follow_symlinks=False):
-                            if is_last and want_dir:
-                                raise RequestError(
-                                    400,
-                                    "usage",
-                                    "Choose an existing local folder to scan.",
-                                )
-                            raise RequestError(
-                                404 if want_dir else 403,
-                                "not_found" if want_dir else "path_not_allowed",
-                                "Folder not found." if want_dir else "File not found.",
-                            )
-                    matched = Path(entry.path)
-                    break
+                elif not entry.is_dir(follow_symlinks=False):
+                    if is_last and want_dir:
+                        raise RequestError(
+                            400,
+                            "usage",
+                            "Choose an existing local folder to scan.",
+                        )
+                    raise RequestError(
+                        404 if want_dir else 403,
+                        "not_found" if want_dir else "path_not_allowed",
+                        "Folder not found." if want_dir else "File not found.",
+                    )
+                matched = Path(entry.path)
         except RequestError:
             raise
         except OSError:
@@ -417,8 +435,14 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
 
 
 def _validated_plan_files(
-    raw_files: object, root_pairs: tuple[tuple[str, Path], ...]
+    raw_files: object,
+    root_pairs: tuple[tuple[str, Path], ...],
+    listings: dict[Path, _Listing],
 ) -> list[dict[str, Any]]:
+    """An import's files, each re-checked: in the allowed folders with no
+    link on its path, a regular file, not online-only, and a genome file by
+    the server's own reading. ``listings`` is the import's folder listings
+    (see ``_walk_allowed_path``)."""
     if not isinstance(raw_files, list):
         raise RequestError(400, "usage", "Expected a list of files in each proposal.")
     validated: list[dict[str, Any]] = []
@@ -428,7 +452,14 @@ def _validated_plan_files(
         raw_path = listed.get("path")
         if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
             raise RequestError(400, "usage", "Invalid file path in scan plan.")
-        candidate = _walk_allowed_path(raw_path, root_pairs, want_dir=False)
+        # A file its name alone says is no genome file is left out before
+        # its path is checked; ``classify`` would only open one it can't tell.
+        name = PurePath(raw_path.strip()).name
+        if suffix_role(name) not in _GENOME_ROLES and not needs_contents(name):
+            continue
+        candidate = _walk_allowed_path(
+            raw_path, root_pairs, want_dir=False, listings=listings
+        )
         resolved = canonical_file(candidate)
         if resolved is None:
             raise RequestError(
@@ -505,6 +536,12 @@ def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]
                     raise RequestError(
                         400, "usage", "Unknown or repeated file ID in decisions."
                     )
+                if len(ids) >= MAX_IMPORT_FILES:
+                    raise RequestError(
+                        400,
+                        "usage",
+                        f"An import can name at most {MAX_IMPORT_FILES:,} files.",
+                    )
                 ids.add(file_id)
                 listed.append({"path": files[file_id]["path"], "origin": origin})
         section, item = proposals[key]
@@ -557,6 +594,8 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
             "entries": [],
             "singlets": [],
         }
+        root_pairs = _allowed_root_pairs(http)
+        listings: dict[Path, _Listing] = {}
         for section in ("entries", "singlets"):
             raw_items = plan.get(section, [])
             if not isinstance(raw_items, list):
@@ -565,7 +604,7 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 if not isinstance(item, dict) or item.get("include") is False:
                     continue
                 files = _validated_plan_files(
-                    item.get("files", []), _allowed_root_pairs(http)
+                    item.get("files", []), root_pairs, listings
                 )
                 if not files:
                     continue

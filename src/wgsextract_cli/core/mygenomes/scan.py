@@ -268,6 +268,10 @@ def _is_test(f: Found) -> bool:
     return f.role in MAIN_ROLES and f.role != "microarray"
 
 
+# How many files grouping handles between checks for a cancel.
+_CANCEL_CHECK_EVERY = 1000
+
+
 def _cluster(
     files: list[Found], check_cancel: Callable[[], None]
 ) -> dict[int, list[int]]:
@@ -275,12 +279,26 @@ def _cluster(
     groups = _Groups(files)
     owners: dict[str, list[int]] = defaultdict(list)
     for i, f in enumerate(files):
+        if i % _CANCEL_CHECK_EVERY == 0:
+            check_cancel()
         for key in f.keys:
             owners[key].append(i)
-    check_cancel()
+    # The owners of an ID are joined once, by the first file naming it; each
+    # later file joins their group through one of them, so thousands of files
+    # sharing a sample ID group in linear time.
+    joined: set[str] = set()
     for i, f in enumerate(files):
+        if i % _CANCEL_CHECK_EVERY == 0:
+            check_cancel()
         for link in f.links:
-            for j in owners.get(link, ()):
+            linked = owners.get(link)
+            if not linked:
+                continue
+            if link in joined:
+                groups.join(i, linked[0])
+                continue
+            joined.add(link)
+            for j in linked:
                 groups.join(i, j)
     check_cancel()
     # Only IDs in file names tell tests apart within a folder; files tied
@@ -327,21 +345,20 @@ def _cluster(
 def _attach_by_name(files: list[Found], members: list[int], groups: _Groups) -> None:
     """Join an unnamed file to the test file whose name begins its own
     (sample_WH.bam's sample_WH_idxstats.csv), the longest such name."""
-    stems = sorted(
-        (
-            (stem(files[i].path.name).casefold(), i)
-            for i in members
-            if _is_test(files[i])
-        ),
-        key=lambda pair: -len(pair[0]),
-    )
+    tests: dict[str, int] = {}
+    for i in members:
+        if _is_test(files[i]):
+            tests.setdefault(stem(files[i].path.name).casefold(), i)
     for i in members:
         f = files[i]
         if f.links or _is_test(f):
             continue
         name = stem(f.path.name).casefold()
+        # Its own name's beginnings, longest first, looked up rather than
+        # compared with every test file in the folder.
         match = next(
-            (j for s, j in stems if len(s) >= 4 and name.startswith(s) and i != j), None
+            (tests[name[:n]] for n in range(len(name), 3, -1) if name[:n] in tests),
+            None,
         )
         if match is not None:
             groups.join(i, match)
@@ -604,11 +621,19 @@ def _tester_folder(path: Path, root: Path) -> Path:
 def _keys(proposals: list[Proposal]) -> None:
     """A key per proposal, unique in the plan, that ``mygenomes add --only``
     picks it by: its sample ID, else its name."""
-    seen: Counter[str] = Counter()
+    used: set[str] = set()
+    tried: dict[str, int] = {}
     for p in proposals:
         base = (p.sample_id or p.name).casefold()
-        seen[base] += 1
-        p.key = base if seen[base] == 1 else f"{base}#{seen[base]}"
+        # A suffixed key can be another proposal's own (a, a, a#2), so the
+        # number goes up until the key is unused.
+        key, n = base, tried.get(base, 1)
+        while key in used:
+            n += 1
+            key = f"{base}#{n}"
+        tried[base] = n
+        used.add(key)
+        p.key = key
 
 
 def _distinct_names(proposals: list[Proposal]) -> None:
@@ -646,12 +671,22 @@ def _testers(files: list[Found]) -> dict[str, list[Found]]:
         by_key[key].append(f)
         names.setdefault(key, display)
         folder_of[key].add(f.path.parent)
+    # Testers by each word of their names, so a name is compared only with
+    # those holding all its words, not with every tester found.
+    by_word: dict[str, set[str]] = defaultdict(set)
+    for key in by_key:
+        for word in key.split():
+            by_word[word].add(key)
     for key in sorted(by_key, key=len):
         words = set(key.split())
+        holding = (
+            set.intersection(*(by_word[w] for w in words)) if words else set(by_key)
+        )
         wider = [
             other
-            for other in by_key
+            for other in holding
             if other != key
+            and other in by_key
             and words < set(other.split())
             and folder_of[key] & folder_of[other]
         ]

@@ -274,6 +274,27 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
                 assert item["online_only"] is True
                 assert item["include"] is False
 
+        # An online-only file's ID, sent though unticked, is refused
+        status, library = client.request("GET", "/library")
+        assert status == 200, library
+        [proposal] = deep["entries"]
+        status, refused = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": library["version"],
+                "scan_id": started["scan_id"],
+                "decisions": [
+                    {
+                        "key": proposal["key"],
+                        "name": "Alice",
+                        "lab": [f["id"] for f in proposal["files"]],
+                    }
+                ],
+            },
+        )
+        assert (status, refused["error"]["code"]) == (409, "online_only")
+
     assert attempts == []
 
 

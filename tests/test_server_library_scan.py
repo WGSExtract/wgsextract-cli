@@ -4,6 +4,7 @@ reference folders never followed, and empty-person creation (#2198)."""
 
 from __future__ import annotations
 
+import gc
 import gzip
 import io
 import json
@@ -12,6 +13,7 @@ import struct
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -31,6 +33,7 @@ from wgsextract_cli.server import library_scan_http
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.http_request import MAX_BODY_BYTES
 from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.library_scan_jobs import DeepScanSlot
 from wgsextract_cli.server.operations import PathGuard, RequestError
 
 
@@ -500,6 +503,17 @@ def test_a_new_deep_scan_cancels_a_running_one_and_waits_for_it(
         assert done["state"] == "done", done
         assert set(_files(done["plan"])) == {f"S{i}_R1.fastq" for i in range(3)}
         assert len(held) == 2
+        # The replaced scan's ID imports nothing
+        status, replaced = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": _library(client)["version"],
+                "scan_id": first["scan_id"],
+                "decisions": _decisions(done["plan"]),
+            },
+        )
+        assert (status, replaced["error"]["code"]) == (404, "not_found")
 
 
 def test_a_deep_plan_too_large_to_send_imports_by_scan_id(
@@ -621,6 +635,186 @@ def test_a_deep_plan_too_large_to_send_imports_by_scan_id(
             },
         )
         assert (status, nothing["error"]["code"]) == (409, "conflict")
+
+
+def _import_by_id(
+    client: Client, scan_id: str, decisions: list[dict[str, Any]]
+) -> tuple[int, Any]:
+    body = {
+        "version": _library(client)["version"],
+        "scan_id": scan_id,
+        "decisions": decisions,
+    }
+    return client.request("POST", "/library/import", body)
+
+
+def _deep_plan(client: Client, folder: Path) -> tuple[str, dict[str, Any]]:
+    status, started = _scan(client, folder, depth="deep")
+    assert status == 202, started
+    done = _until_done(client, started["scan_id"])
+    assert done["state"] == "done", done
+    return started["scan_id"], done["plan"]
+
+
+def _proposal(plan: dict[str, Any], sample_id: str) -> dict[str, Any]:
+    [item] = [e for e in plan["entries"] if e["sample_id"] == sample_id]
+    return item
+
+
+def _ids(item: dict[str, Any]) -> list[int]:
+    return [f["id"] for f in item["files"]]
+
+
+def test_an_import_by_scan_id_merges_into_a_chosen_person_or_refuses_an_unknown_one(
+    tmp_path: Path,
+) -> None:
+    intake = tmp_path / "intake"
+    _write_vcf(intake / "Alice" / "AL123.vcf", sample="AL123")
+    _write_fastq(intake / "Bob" / "BO456_R1.fastq")
+    with _scan_server(tmp_path, intake) as client:
+        scan_id, plan = _deep_plan(client, intake)
+        alice = _proposal(plan, "AL123")
+        status, imported = _import_by_id(
+            client,
+            scan_id,
+            [{"key": alice["key"], "name": "Alice", "lab": _ids(alice)}],
+        )
+        assert status == 200, imported
+        [person] = [p for p in _library(client)["people"] if p["name"] == "Alice"]
+
+        scan_id, plan = _deep_plan(client, intake)
+        bob = _proposal(plan, "BO456")
+        status, unknown = _import_by_id(
+            client,
+            scan_id,
+            [{"key": bob["key"], "person_id": "f" * 32, "lab": _ids(bob)}],
+        )
+        assert (status, unknown["error"]["code"]) == (404, "not_found")
+        status, merged = _import_by_id(
+            client,
+            scan_id,
+            [{"key": bob["key"], "person_id": person["id"], "lab": _ids(bob)}],
+        )
+        assert status == 200, merged
+        [entry] = merged["imported"]
+        assert entry["created"] is False
+        [person] = [p for p in _library(client)["people"] if p["id"] == person["id"]]
+        assert {f["name"] for f in person["files"]} == {"AL123.vcf", "BO456_R1.fastq"}
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="symbolic links need privileges on Windows"
+)
+def test_an_import_by_scan_id_rechecks_each_file_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kept plan's paths are checked again at import: a link swapped in
+    or the scanned folder removed since the scan is refused, an import names
+    at most ``MAX_IMPORT_FILES`` files, and each folder on the way is listed
+    once however many files it holds."""
+    intake = tmp_path / "intake"
+    alice = intake / "Alice"
+    for name in ("AL123.vcf", "AL123.g.vcf"):
+        _write_vcf(alice / name, sample="AL123")
+    _write_fastq(alice / "AL123_R1.fastq")
+    elsewhere = tmp_path / "elsewhere"
+    for name in ("AL123.vcf", "AL123.g.vcf"):
+        _write_vcf(elsewhere / name, sample="AL123")
+    _write_fastq(elsewhere / "AL123_R1.fastq")
+    with _scan_server(tmp_path, intake) as client:
+        scan_id, plan = _deep_plan(client, intake)
+        item = _proposal(plan, "AL123")
+        decisions = [{"key": item["key"], "name": "Alice", "lab": _ids(item)}]
+        assert len(_ids(item)) == 3
+
+        alice.rename(tmp_path / "Alice-moved")
+        alice.symlink_to(elsewhere, target_is_directory=True)
+        status, linked = _import_by_id(client, scan_id, decisions)
+        assert (status, linked["error"]["code"]) == (403, "path_not_allowed")
+        alice.unlink()
+        (tmp_path / "Alice-moved").rename(alice)
+
+        intake.rename(tmp_path / "intake-moved")
+        status, removed = _import_by_id(client, scan_id, decisions)
+        assert (status, removed["error"]["code"]) == (403, "path_not_allowed")
+        (tmp_path / "intake-moved").rename(intake)
+
+        monkeypatch.setattr(library_scan_http, "MAX_IMPORT_FILES", 2)
+        status, capped = _import_by_id(client, scan_id, decisions)
+        assert (status, capped["error"]["code"]) == (400, "usage")
+        monkeypatch.undo()
+
+        listed: list[str] = []
+        real_scandir = os.scandir
+
+        def counted(path: Any = ".") -> Any:
+            listed.append(os.fspath(path) if not isinstance(path, int) else "")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", counted)
+        status, imported = _import_by_id(client, scan_id, decisions)
+        assert status == 200, imported
+        assert len(imported["imported"][0]["added"]) == 3
+        assert listed.count(os.path.realpath(alice)) == 1
+
+        # A file its name says is no genome file is left out unlisted
+        notes = intake / "docs" / "readme.pdf"
+        notes.parent.mkdir()
+        notes.write_text("not a genome file", encoding="utf-8")
+        status, skipped = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": imported["version"],
+                "plan": {
+                    "schema": scan_module.PLAN_SCHEMA,
+                    "entries": [{"name": "Notes", "files": [{"path": str(notes)}]}],
+                    "singlets": [],
+                },
+            },
+        )
+        assert (status, skipped["imported"]) == (200, [])
+        assert os.path.realpath(notes.parent) not in listed
+
+
+def test_a_deep_scan_lets_its_walk_go_once_it_ends(tmp_path: Path) -> None:
+    """Done, cancelled or failed, a deep scan drops its walk and the paths
+    the walk listed; only its last progress stays."""
+    folder = tmp_path / "intake"
+    for index in range(3):
+        _write_fastq(folder / f"S{index}_R1.fastq")
+    slot = DeepScanSlot()
+    for outcome in ("done", "cancelled", "failed"):
+        walks: list[weakref.ref[FolderWalk]] = []
+
+        def run(
+            walk: FolderWalk,
+            outcome: str = outcome,
+            walks: list[weakref.ref[FolderWalk]] = walks,
+        ) -> dict[str, Any]:
+            assert len(list(walk.walk([folder]))) == 3
+            walks.append(weakref.ref(walk))
+            if outcome == "cancelled":
+                assert walk.cancel is not None and walk.cancel.wait(30)
+                walk.check_cancel()
+            if outcome == "failed":
+                raise RequestError(409, "conflict", "The folder changed.")
+            return {"entries": [], "singlets": []}
+
+        scan_id = slot.start(run)["scan_id"]
+        deadline = time.monotonic() + 30
+        while not walks and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if outcome == "cancelled":
+            slot.cancel(scan_id)
+        while walks[0]() is not None and time.monotonic() < deadline:
+            gc.collect()
+            time.sleep(0.01)
+        assert walks[0]() is None, outcome
+        view = slot.status(scan_id)
+        assert view["state"] == outcome
+        assert view["progress"] == {"folders": 1, "entries": 3, "files": 0}
+    slot.close()
 
 
 def test_server_close_cancels_the_deep_scan_and_refuses_new_ones(

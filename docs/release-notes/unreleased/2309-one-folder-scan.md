@@ -6,8 +6,8 @@
   runs in the background with progress at `GET /v1/library/scan/{id}` and
   cancel at `DELETE /v1/library/scan/{id}`. The server keeps a finished deep
   scan's plan, and `POST /v1/library/import` imports it by `scan_id` with
-  only the user's `decisions` (file IDs per person), so a large plan never
-  has to be sent back
+  only the user's `decisions` (file IDs per person, at most 50,000 per
+  import), so a large plan never has to be sent back
   ([#2309, one folder scan](https://github.com/WGSExtract/wgsextract-cli/issues/2309)).
 - `mygenomes scan`, `mygenomes add` and a `deep` scan now stop 64 folders
   deep or after 2,000,000 entries, and say so. Every scan skips symbolic

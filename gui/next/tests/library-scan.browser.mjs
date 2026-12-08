@@ -65,7 +65,10 @@ async function startFixtureServer(t) {
   const version = () => generation.toString(16).padStart(64, "0");
   const people = [];
   // `statusFailures` progress checks fail; `conflicts` imports find the
-  // library changed by another session first.
+  // library changed by another session first; `importRefusals` imports are
+  // refused as given. With `race` set, a progress check is held until a
+  // cancel arrives, then answers "done" before ("get-first") or after
+  // ("delete-first") the cancel's reply.
   const state = {
     deepStarts: 0,
     cancelled: 0,
@@ -73,6 +76,10 @@ async function startFixtureServer(t) {
     deepPlan: undefined,
     statusFailures: 0,
     conflicts: 0,
+    importRefusals: [],
+    race: undefined,
+    raceHeld: false,
+    raceAnswered: false,
     imports: [],
     importBytes: [],
     scanBodies: [],
@@ -95,6 +102,33 @@ async function startFixtureServer(t) {
         state.statusFailures -= 1;
         return send(500, { error: { code: "internal" } });
       }
+      const done = () =>
+        send(200, {
+          scan_id: scanId,
+          state: "done",
+          progress: { folders: 20, entries: 60, files: 2 },
+          plan: state.deepPlan ?? plan("deep", [alice, bob]),
+        });
+      if (request.method === "GET" && state.race && !state.raceHeld) {
+        state.raceHeld = true;
+        await new Promise((resolve) => (state.releaseHeld = resolve));
+        done();
+        state.raceAnswered = true;
+        return;
+      }
+      if (request.method === "DELETE" && state.race) {
+        state.cancelled += 1;
+        state.deepState = "cancelled";
+        const reply = () => send(200, { scan_id: scanId, state: "cancelled", progress });
+        if (state.race === "get-first") {
+          state.releaseHeld();
+          setTimeout(reply, 200);
+        } else {
+          reply();
+          setTimeout(state.releaseHeld, 200);
+        }
+        return;
+      }
       if (request.method === "DELETE") {
         state.cancelled += 1;
         state.deepState = "cancelled";
@@ -102,12 +136,7 @@ async function startFixtureServer(t) {
       }
       if (state.deepState === "cancelled") return send(200, { scan_id: scanId, state: "cancelled", progress });
       if (!state.finish) return send(200, { scan_id: scanId, state: "running", progress });
-      return send(200, {
-        scan_id: scanId,
-        state: "done",
-        progress: { folders: 20, entries: 60, files: 2 },
-        plan: state.deepPlan ?? plan("deep", [alice, bob]),
-      });
+      return done();
     }
 
     let raw = "";
@@ -126,6 +155,8 @@ async function startFixtureServer(t) {
     if (request.method === "POST" && url.pathname === "/v1/library/import") {
       state.imports.push(data);
       state.importBytes.push(Buffer.byteLength(raw));
+      const refusal = state.importRefusals.shift();
+      if (refusal) return send(refusal.status, { error: { code: refusal.code } });
       if (state.conflicts > 0) {
         state.conflicts -= 1;
         generation++;
@@ -311,6 +342,58 @@ test("#2309: an import refused as stale scans again instead of resending its dec
   assert.equal(state.imports.length, 4);
   assert.equal(state.imports[3].scan_id, scanId);
   assert.notEqual(state.imports[3].version, state.imports[2].version);
+
+  // A deep plan the server no longer holds (another scan replaced it, or it
+  // was discarded) is scanned again too
+  for (const refusal of [
+    { status: 404, code: "not_found" },
+    { status: 409, code: "conflict" },
+  ]) {
+    const starts = state.deepStarts;
+    await page.getByRole("button", { name: "Scan folder" }).click();
+    await page.getByRole("button", { name: "Scan deeper" }).click();
+    await page.getByRole("checkbox", { name: "S202", exact: true }).waitFor();
+    state.importRefusals.push(refusal);
+    await page.getByRole("button", { name: "Import selected (2)" }).click();
+    await rescanned.waitFor();
+    assert.equal(state.deepStarts, starts + 2, refusal.code);
+    assert.equal(await page.getByText("Could not import the selected files.").count(), 0);
+  }
+});
+
+test("#2309: a progress check that crosses a cancel never shows the discarded deep plan", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture);
+
+  for (const race of ["get-first", "delete-first"]) {
+    Object.assign(state, { deepState: undefined, race, raceHeld: false, raceAnswered: false });
+    await page.getByRole("button", { name: "Scan deeper" }).click();
+    const deadline = Date.now() + 10_000;
+    while (!state.raceHeld && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(state.raceHeld, race);
+    await page.getByRole("button", { name: "Cancel scan" }).click();
+    await page.getByText("Deeper scan cancelled. These are the quick scan's results.").waitFor();
+    while (!state.raceAnswered && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(state.raceAnswered, race);
+    // The "done" that crossed the cancel arrived and changed nothing
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await page.getByRole("checkbox", { name: "S101", exact: true }).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: "S202", exact: true }).count(), 0, race);
+    await page.getByRole("button", { name: "Scan deeper" }).waitFor();
+  }
+  assert.equal(state.cancelled, 2);
+
+  // The quick results import as the quick plan
+  state.race = undefined;
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  const [sent] = state.imports;
+  assert.equal(sent.scan_id, undefined);
+  assert.deepEqual(
+    sent.plan.entries.map(({ key }) => key),
+    ["s101"]
+  );
 });
 
 test("#2309: a failed progress check keeps the deep scan, with Check again and Cancel", async (t) => {

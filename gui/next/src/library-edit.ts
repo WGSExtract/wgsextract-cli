@@ -289,17 +289,20 @@ export function deepScanStatus(id: string, signal: AbortSignal) {
   return request<DeepScan>(`/v1/library/scan/${encodeURIComponent(id)}`, signal);
 }
 
-// Cancels a running deep scan or discards a finished one's plan. A scan the
-// server no longer has needs neither; any other failure throws.
-export async function cancelDeepScan(id: string) {
+// Cancels a running deep scan or discards a finished one's plan, giving the
+// scan as the cancel left it. A scan the server no longer has needs neither
+// (undefined); any other failure throws.
+export async function cancelDeepScan(id: string): Promise<DeepScan | undefined> {
   const response = await desktopFetch(`/v1/library/scan/${encodeURIComponent(id)}`, {
     method: "DELETE",
     signal: AbortSignal.timeout(3_000),
   });
-  if (!response.ok && response.status !== 404) {
+  if (response.status === 404) return undefined;
+  if (!response.ok) {
     const { code } = await desktopProblem(response);
     throw new LibraryError(response.status, code);
   }
+  return (await response.json().catch(() => undefined)) as DeepScan | undefined;
 }
 
 // What the user decided for one proposal of a deep plan the server kept: its

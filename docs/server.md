@@ -891,8 +891,11 @@ import sends its `scan_id` with only the user's `decisions`. Each decision
 names a proposal by `key`, the person by `person_id` (or `name` for a new
 one), and the files it gets by the `id` each file has in the plan, listed
 under `lab` or `generated`. A file moved to another proposal is listed under
-that one. Either import is refused with 409 `library_changed` once the
-library changed after the scan began; scan again rather than resend it.
+that one. One import names at most 50,000 files; more is a 400. Either
+import is refused with 409 `library_changed` once the library changed after
+the scan began, and an import by a `scan_id` whose plan the server no longer
+keeps with 404 `not_found` (imported or replaced) or 409 `conflict`
+(cancelled); scan again rather than resend it.
 
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The

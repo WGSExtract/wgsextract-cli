@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import io
 import os
+import stat
 import sys
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Iterable, Iterator
 from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ from tests.test_online_only_files import (
 )
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.mygenomes import scan as scan_module
 from wgsextract_cli.core.mygenomes.scan import scan
 from wgsextract_cli.core.mygenomes.walk import (
     DEEP_LIMITS,
@@ -32,6 +35,7 @@ from wgsextract_cli.core.mygenomes.walk import (
     FolderWalk,
     ScanCancelled,
     ScanLimits,
+    WalkedFile,
 )
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.pinned_folder import PinnedFolder, StagedPathError
@@ -145,6 +149,83 @@ def test_a_cancel_after_the_walk_stops_the_grouping(tmp_path: Path) -> None:
     with pytest.raises(ScanCancelled):
         scan([root], [], tmp_path / "library", walk=walk)
     assert walk.progress() == {"folders": 1, "entries": 1, "files": 1}
+
+
+class _ListedWalk(FolderWalk):
+    """Lists ``names`` in one folder without touching the disk, as a deep
+    scan of a lab folder holding that many files would; FASTQ files are
+    never opened. Counts the checks for a cancel once the listing is done,
+    and cancels at check ``cancel_at``."""
+
+    def __init__(self, root: Path, names: list[str], cancel_at: int = 0) -> None:
+        super().__init__(DEEP_LIMITS, cancel=threading.Event())
+        self.root = root
+        self.names = names
+        self.cancel_at = cancel_at
+        self.listed = False
+        self.grouping_checks = 0
+
+    def walk(
+        self,
+        paths: Iterable[Path],
+        *,
+        skip: Iterable[Path] = (),
+        references: tuple[Path, ...] = (),
+    ) -> Iterator[WalkedFile]:
+        info = os.stat_result((stat.S_IFREG | 0o644, 0, 0, 1, 0, 0, 100, 0, 0, 0))
+        folder: Any = None
+        for name in self.names:
+            self.entries += 1
+            yield WalkedFile(self.root / name, info, folder)
+        self.listed = True
+
+    def check_cancel(self) -> None:
+        if self.listed:
+            self.grouping_checks += 1
+            if self.grouping_checks == self.cancel_at:
+                assert self.cancel is not None
+                self.cancel.set()
+        super().check_cancel()
+
+
+def _one_sample(count: int) -> list[str]:
+    return [f"LAB1234_{n:05}_R1.fastq.gz" for n in range(count)]
+
+
+def test_files_sharing_one_sample_id_group_in_linear_time(tmp_path: Path) -> None:
+    """Each of 20,000 files sharing a sample ID joins its test once, not
+    once per file sharing it (20,000² joins took minutes)."""
+    root = tmp_path / "results"
+    root.mkdir()
+    walk = _ListedWalk(root, _one_sample(20_000))
+    started = time.monotonic()
+    plan = scan([root], [], tmp_path / "library", walk=walk)
+    assert time.monotonic() - started < 20
+    [entry] = plan["entries"]
+    assert entry["sample_id"] == "LAB1234"
+    assert len(entry["files"]) == 20_000
+    # Grouping checks for a cancel at least every 1,000 files
+    assert walk.grouping_checks >= 40
+
+
+def test_a_cancel_while_files_are_grouped_stops_the_grouping(tmp_path: Path) -> None:
+    """A cancel that comes while 20,000 files are being joined, 25 checks
+    into the grouping, stops it there."""
+    root = tmp_path / "results"
+    root.mkdir()
+    walk = _ListedWalk(root, _one_sample(20_000), cancel_at=25)
+    with pytest.raises(ScanCancelled):
+        scan([root], [], tmp_path / "library", walk=walk)
+    assert walk.grouping_checks == 25
+
+
+def test_proposal_keys_stay_unique_when_a_name_looks_suffixed() -> None:
+    proposals = [
+        scan_module.Proposal("genome", name, [], sample_id=name)
+        for name in ("a", "a", "a#2", "A", "b")
+    ]
+    scan_module._keys(proposals)
+    assert [p.key for p in proposals] == ["a", "a#2", "a#2#2", "a#3", "b"]
 
 
 @_symlinks
