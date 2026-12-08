@@ -80,10 +80,10 @@ hooks, runs the native uninstaller, and checks cleanup. It does this installed
 for every user (`%ProgramFiles%\WGSExtract`), for the current user
 (`%LOCALAPPDATA%\Programs\WGSExtract`), and for every user over the last 0.14
 release, which installed for the current user in `%LOCALAPPDATA%\WGSExtract`.
-That upgrade downloads the 0.14 installer with `gh release download`, runs the
-new installer with no scope flag, and checks that the per-user copy, its
-registry keys and its Start-menu shortcut go while the user's app data and
-setup's runtime stay. Run the same check locally on Windows with
+That upgrade downloads the 0.14 installer with `gh release download` and runs
+the 0.14 app's setup, then runs the new installer with no scope flag and checks
+that the per-user copy, its registry keys and its Start-menu shortcut go while
+the user's app data and the runtime the 0.14 setup installed stay. Run the same check locally on Windows with
 `pwsh -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -InstallScope AllUsers`
 from an elevated shell, or `-InstallScope CurrentUser`, after
 `powershell -ExecutionPolicy Bypass -File .\make.ps1 package`. Add

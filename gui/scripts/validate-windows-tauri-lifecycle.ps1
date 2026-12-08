@@ -4,8 +4,8 @@ param(
     # in %ProgramFiles%; CurrentUser in the user's own folder. Each user's data is in their AppData either way.
     [ValidateSet("AllUsers", "CurrentUser")]
     [string]$InstallScope = "AllUsers",
-    # AllUsers only: first install the last 0.14 release, the last to install for the current user only, then
-    # check that an install for every user replaces that copy and keeps the user's setup and data.
+    # AllUsers only: first install the last 0.14 release, the last to install for the current user only, and run
+    # its setup, then check that an install for every user replaces that copy and keeps the user's setup and data.
     [switch]$ReplaceCurrentUserInstall,
     [string]$WorkspaceDirectory = "$HOME\wgs-extract",
     [string]$LogDirectory = "tmp\tauri-lifecycle",
@@ -63,7 +63,7 @@ $InstallDirectory = if ($InstallScope -eq "AllUsers") { $AllUsersInstallDirector
 # An elevated administrator's default is an install for every user (#2154), as in a silent admin install or an
 # update, so the AllUsers runs pass no scope flag; over a 0.14 copy too, which recorded no scope.
 $InstallWithDefaultScope = $InstallScope -eq "AllUsers"
-# Written to the user's app data and setup's runtime before the upgrade, which must keep them.
+# Written to the user's app data and the 0.14 copy's runtime before the upgrade, which must keep them.
 $UserDataMarkers = @(
     (Join-Path $AppDataDirectory "lifecycle-marker.txt"),
     (Join-Path $Runtime "lifecycle-marker.txt")
@@ -545,7 +545,8 @@ function Write-UserDataMarkers {
 
 # #2154: installing for every user over a copy installed for the current user removes that copy as an
 # update would, with its uninstall entry, install location and Start-menu shortcut. The user's app data and
-# setup's runtime stay, which the uninstall's /UPDATE ensures.
+# the runtime the copy's setup installed stay: the copy's uninstall runs with /UPDATE, or it would remove the
+# runtime with the setup's uninstall steps.
 function Assert-CurrentUserCopyReplaced {
     Assert-NotExists -Paths @(
         $LegacyCurrentUserInstallDirectory,
@@ -554,9 +555,10 @@ function Assert-CurrentUserCopyReplaced {
         $CurrentUserStartMenuShortcut
     )
     Assert-Exists -Paths $UserDataMarkers
-    # Setup then installs a runtime of its own where the marker was.
-    Remove-Tree -LiteralPath $Runtime
-    Remove-Item -LiteralPath $UserDataMarkers[0]
+    if (-not $SkipSetup) {
+        Assert-RuntimeInstalled
+    }
+    Remove-Item -LiteralPath $UserDataMarkers
     return "replaced; app data and runtime kept"
 }
 
@@ -635,19 +637,25 @@ function Clear-InstallData {
 }
 
 function Start-InstalledApp {
+    param(
+        [string]$Directory = $InstallDirectory,
+        # The 0.14 copy, set up without the UI and with the CLI it pins, as for its users, not this commit's.
+        [switch]$Legacy
+    )
+
     Remove-Item -LiteralPath $PortFile -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $TokenFile -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $SetupLog -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $SetupSummary -ErrorAction SilentlyContinue
-    if (-not $DriveUI -and -not $SkipSetup) {
+    if ($Legacy -or (-not $DriveUI -and -not $SkipSetup)) {
         # The headless lab explicitly opts in; the UI walkthrough makes the choice in the dialog.
         New-Item -ItemType Directory -Force -Path $AppDataDirectory | Out-Null
         Set-Content -LiteralPath (Join-Path $AppDataDirectory "settings.json") -Encoding Ascii -Value '{"networkConsent":"accepted","networkMode":"full","checkForUpdatesAtLaunch":false}'
     }
-    $appPath = Join-Path $InstallDirectory "wgsextract-gui.exe"
+    $appPath = Join-Path $Directory "wgsextract-gui.exe"
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $appPath
-    $psi.WorkingDirectory = $InstallDirectory
+    $psi.WorkingDirectory = $Directory
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     if ($null -ne $psi.Environment) {
@@ -659,6 +667,9 @@ function Start-InstalledApp {
             $psi.Environment["WGSEXTRACT_GUI_WINDOWS_ADMIN_TASK"] = [string]$script:AdminBroker.taskName
             $psi.Environment["WGSEXTRACT_GUI_WINDOWS_ADMIN_QUEUE"] = [string]$script:AdminBroker.queueDirectory
         }
+        if ($Legacy) {
+            [void]$psi.Environment.Remove("WGSEXTRACT_REF")
+        }
     } else {
         $psi.EnvironmentVariables["GFC_PORT_FILE"] = $PortFile
         $psi.EnvironmentVariables["WGSEXTRACT_GUI_AUTO_RUN_SETUP"] = "1"
@@ -667,6 +678,9 @@ function Start-InstalledApp {
             $psi.EnvironmentVariables["WGSEXTRACT_GUI_WINDOWS_ADMIN_MODE"] = "scheduled-task"
             $psi.EnvironmentVariables["WGSEXTRACT_GUI_WINDOWS_ADMIN_TASK"] = [string]$script:AdminBroker.taskName
             $psi.EnvironmentVariables["WGSEXTRACT_GUI_WINDOWS_ADMIN_QUEUE"] = [string]$script:AdminBroker.queueDirectory
+        }
+        if ($Legacy) {
+            $psi.EnvironmentVariables.Remove("WGSEXTRACT_REF")
         }
     }
     $process = [System.Diagnostics.Process]::Start($psi)
@@ -950,6 +964,14 @@ try {
     Invoke-Stage -Name "clear-install-data" -ScriptBlock { Clear-InstallData }
     if ($ReplaceCurrentUserInstall) {
         Invoke-Stage -Name "install-legacy-release" -ScriptBlock { Install-LegacyRelease }
+        if (-not $SkipSetup) {
+            Invoke-Stage -Name "legacy-launch" -ScriptBlock {
+                $script:appState = Start-InstalledApp -Directory $LegacyCurrentUserInstallDirectory -Legacy
+                "pid=$($script:appState.process.Id) port=$($script:appState.port)"
+            }
+            Invoke-Stage -Name "legacy-setup" -ScriptBlock { Invoke-SetupValidation -Port $script:appState.port }
+            Invoke-Stage -Name "legacy-close-window" -ScriptBlock { Stop-InstalledApp -Process $script:appState.process }
+        }
         Invoke-Stage -Name "write-user-data-markers" -ScriptBlock { Write-UserDataMarkers }
     }
     Invoke-Stage -Name "install" -ScriptBlock {

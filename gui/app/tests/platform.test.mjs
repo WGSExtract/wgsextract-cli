@@ -376,7 +376,9 @@ test("Windows installer lifecycle runs installed for every user, for the current
   // The upgrade starts from the last published 0.14 installer, and keeps the user's app data and runtime.
   assert.match(lifecycle, /\$LegacyReleaseLine = "0\.14"/);
   assert.match(lifecycle, /& gh release download \$tags\[0\]/);
-  assert.match(lifecycle, /Invoke-Stage -Name "install-legacy-release"[\s\S]*Invoke-Stage -Name "write-user-data-markers"[\s\S]*Invoke-Stage -Name "install"[\s\S]*Invoke-Stage -Name "current-user-copy-replaced"/);
+  // The 0.14 copy's setup runs first, so its uninstall would remove the runtime if the upgrade didn't pass /UPDATE.
+  assert.match(lifecycle, /Invoke-Stage -Name "install-legacy-release"[\s\S]*Invoke-Stage -Name "legacy-setup"[\s\S]*Invoke-Stage -Name "write-user-data-markers"[\s\S]*Invoke-Stage -Name "install"[\s\S]*Invoke-Stage -Name "current-user-copy-replaced"/);
+  assert.match(lifecycle, /function Assert-CurrentUserCopyReplaced \{[\s\S]*Assert-RuntimeInstalled[\s\S]*\n\}/);
   assert.match(lifecycle, /\(Join-Path \$AppDataDirectory "lifecycle-marker\.txt"\),\s*\(Join-Path \$Runtime "lifecycle-marker\.txt"\)/);
   assert.match(lifecycle, /Install-App -Scope \$InstallScope -Directory \$InstallDirectory -DefaultScope:\$InstallWithDefaultScope/);
   // Run in place of the self-copying uninstaller, so the lifecycle waits for the uninstall to finish.
