@@ -103,7 +103,9 @@ def observation_map(
             or meta["attempt"] < 1
             or not data["observed_tests"]
             or not all(
-                isinstance(paths := meta.get(key, []), list)
+                isinstance(
+                    paths := meta.get(key, [] if meta["schema"] == 2 else None), list
+                )
                 and all(isinstance(path, str) for path in paths)
                 for key in ("excluded_tests", "excluded_sources")
             )
@@ -125,6 +127,13 @@ def observation_map(
         if not all(
             isinstance(data.get(key), dict)
             for key in ("modules", "functions", "symbol_reads", "seconds")
+        ) or any(
+            set(meta.get(excluded, ())).intersection(data[key])
+            for excluded, keys in (
+                ("excluded_tests", ("observed_tests", "seconds")),
+                ("excluded_sources", ("modules", "functions", "symbol_reads")),
+            )
+            for key in keys
         ):
             raise ValueError
         return data, None

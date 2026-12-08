@@ -6,7 +6,6 @@ import argparse
 import ast
 import fnmatch
 import json
-import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -35,15 +34,6 @@ from scripts.ci_select_tests import (
     select_tests,
 )
 from scripts.ci_test_dependencies import test_inputs
-
-LANES = ("ubuntu", "macos", "windows", "arm64")
-PLATFORM_NAME = re.compile(
-    r"windows|win32|darwin|macos|posix|aarch64|arm64|winreg|msvcrt|windll|_winapi"
-    r"|fcntl|ntpath",
-    re.IGNORECASE,
-)
-SKIPS = {"skip", "skipif", "xfail", "importorskip"}
-PLATFORM_VALUES = {"win32", "darwin", "nt", "posix", "windows", "arm64", "aarch64"}
 
 
 def _import_graph_at(root: Path, rev: str) -> ImportGraph:
@@ -172,7 +162,7 @@ def plan(
     )
     if isinstance(extra, str):
         return fallback(extra)
-    # A failed nightly's map leaves out its failing tests; keep the routed ones.
+    # A failed nightly's map leaves out incomplete observations; keep the routed tests.
     unobserved = set(manifest.get("excluded_tests", ())) & tests
     if selection != "all":
         unobserved &= set(selection)
@@ -182,8 +172,50 @@ def plan(
     }
 
 
+def _prune_unrelated_tasks(data: dict[str, Any]) -> None:
+    features = [data, *data.get("feature", {}).values()]
+    scopes = [
+        *features,
+        *(target for f in features for target in f.get("target", {}).values()),
+    ]
+    tasks = [scope["tasks"] for scope in scopes if "tasks" in scope]
+    needed: set[str] = set()
+    pending = ["test-ci"]
+    while pending:
+        name = pending.pop()
+        if name in needed:
+            continue
+        needed.add(name)
+        for table in tasks:
+            task = table.get(name)
+            if isinstance(task, dict):
+                dependencies = task.get("depends-on", [])
+                if isinstance(dependencies, str):
+                    dependencies = [dependencies]
+                if not isinstance(dependencies, list):
+                    return
+                for dependency in dependencies:
+                    dep = (
+                        dependency.get("task")
+                        if isinstance(dependency, dict)
+                        else dependency
+                    )
+                    if not isinstance(dep, str):
+                        return  # An unknown task dependency makes all tasks relevant.
+                    pending.append(dep)
+    for scope in scopes:
+        if "tasks" in scope:
+            relevant = {
+                name: task
+                for name, task in scope.pop("tasks").items()
+                if name in needed
+            }
+            if relevant:
+                scope["tasks"] = relevant
+
+
 def _settings_changed(root: Path, path: str, before: str, after: str) -> bool:
-    """A lock-identical manifest edit matters outside tasks, tool tables and versions."""
+    """Keep pytest settings and the executed Pixi task graph in lock-identical drift."""
 
     def settings(rev: str) -> dict[str, Any] | None:
         try:
@@ -198,10 +230,10 @@ def _settings_changed(root: Path, path: str, before: str, after: str) -> bool:
         if path == "pyproject.toml":
             data["tool"] = {"pytest": data.get("tool", {}).get("pytest")}
         else:
-            data.pop("tasks", None)
-            for feature in data.get("feature", {}).values():
-                if isinstance(feature, dict):
-                    feature.pop("tasks", None)
+            try:
+                _prune_unrelated_tasks(data)
+            except (AttributeError, TypeError):
+                return None
         return data
 
     old = settings(before)
@@ -241,7 +273,7 @@ def _drift_tests(
         return frozenset(reached)
 
     def reaches_pr(path: str, rev: str) -> bool:
-        """New or edited tests are unobserved: any static path to the PR counts."""
+        """Count any transitive path to the PR; uncertainty cannot exclude drift."""
         reached = closure(path, rev)
         return (
             path in changed
@@ -251,26 +283,6 @@ def _drift_tests(
                 not name.startswith("scripts.") for name in reached & graph(rev).unsafe
             )
         )
-
-    def calls_into_pr(path: str, rev: str) -> bool:
-        """Observed code gains new paths to the PR only through its own imports.
-
-        Package initializers are followed so re-exported names still count.
-        """
-        imports = graph(rev)
-        name = module_name(path)
-        if path in changed or name not in imports.files or name in imports.unsafe:
-            return True
-        seen: set[str] = set()
-        pending = [name]
-        while pending:
-            for target in imports.edges.get(pending.pop(), set()) - seen:
-                seen.add(target)
-                if target in modules:
-                    return True
-                if imports.files[target].name == "__init__.py":
-                    pending.append(target)
-        return False
 
     readers = test_inputs(root)
     extra: set[str] = set()
@@ -287,9 +299,7 @@ def _drift_tests(
             if reaches_pr(path, rev):
                 extra.add(path)
         elif path.endswith(".py") and path.startswith(("tests/", SOURCE)):
-            # Every import in the package runs its initializer.
-            initializer = path.endswith("/__init__.py")
-            if not (reaches_pr if initializer else calls_into_pr)(path, rev):
+            if not reaches_pr(path, rev):
                 continue
             if path == "tests/conftest.py":
                 return "legacy-test-harness-changed-since-map"
@@ -306,7 +316,7 @@ def _drift_tests(
                 # The PR's own rules already treat its unobserved files.
                 unobserved.append(change)
         elif path == "conftest.py":
-            if calls_into_pr(path, rev):
+            if reaches_pr(path, rev):
                 return "legacy-test-harness-changed-since-map"
         elif path in LOCKS:
             if path == "pixi.lock" or _settings_changed(
@@ -375,146 +385,6 @@ def _readers(readers: dict[str, frozenset[str]], path: str) -> set[str]:
     }
 
 
-def _names_platform(tree: ast.AST) -> bool:
-    docstrings = {
-        id(node.body[0].value)
-        for node in ast.walk(tree)
-        if isinstance(
-            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-        )
-        and node.body
-        and isinstance(node.body[0], ast.Expr)
-        and isinstance(node.body[0].value, ast.Constant)
-    }
-    for node in ast.walk(tree):
-        match node:
-            case ast.Attribute(attr=name) if (
-                ast.unparse(node) in {"sys.platform", "os.name"}
-                or ast.unparse(node).startswith("platform.")
-                or PLATFORM_NAME.search(name)
-            ):
-                return True
-            case ast.Name(id=name) | ast.alias(name=name) if (
-                name == "platform" or PLATFORM_NAME.search(name)
-            ):
-                return True
-            case ast.ImportFrom(module=str(module)) if PLATFORM_NAME.search(module):
-                return True
-            case ast.Constant(value=str(value)) if (
-                id(node) not in docstrings and value.lower() in PLATFORM_VALUES
-            ):
-                return True
-    return False
-
-
-def platform_sensitive(source: bytes) -> bool:
-    """Code that names a platform can take branches a Linux map never saw."""
-    try:
-        return _names_platform(ast.parse(source))
-    except (SyntaxError, ValueError):
-        return True
-
-
-def platform_skips(source: bytes) -> bool:
-    """A test that skips or returns early on a platform check is partly unobserved.
-
-    Tests that only patch or compare platform values still run, and are
-    observed, on Linux.
-    """
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError):
-        return True
-
-    def skips(node: ast.AST) -> bool:
-        match node:
-            case ast.Call(func=ast.Attribute(attr=name) | ast.Name(id=name)):
-                return name in SKIPS
-            case ast.Return():
-                return True
-        return False
-
-    for node in ast.walk(tree):
-        match node:
-            case ast.Call() if skips(node) and any(
-                _names_platform(argument)
-                for argument in (*node.args, *(item.value for item in node.keywords))
-            ):
-                return True
-            case ast.If(test=test, body=body, orelse=orelse) if _names_platform(
-                test
-            ) and any(
-                skips(child) for part in (*body, *orelse) for child in ast.walk(part)
-            ):
-                return True
-    return False
-
-
-def _platform_sensitive_change(root: Path, diff: ImpactDiff) -> bool:
-    for change in diff.changes:
-        for path, rev in ((change.before, diff.base), (change.after, diff.head)):
-            if path is None or not path.startswith(SOURCE) or not path.endswith(".py"):
-                continue
-            if PLATFORM_NAME.search(path) or platform_sensitive(
-                git_blob(root, rev, path)
-            ):
-                return True
-    return False
-
-
-def lane_plans(
-    root: Path,
-    *,
-    base: str,
-    observations: Path,
-    legacy: str,
-    disabled: bool = False,
-    now: datetime | None = None,
-) -> dict[str, GateDecision]:
-    """Derive every lane from one Linux decision, keeping what Linux cannot vouch for.
-
-    macOS, Windows and ARM64 keep their routed tests when the PR changes
-    platform-specific source, plus routed tests that skip on a platform check
-    or that the Linux map never observed.
-    """
-    linux = plan(
-        root,
-        event="pull_request",
-        base=base,
-        observations=observations,
-        legacy=legacy,
-        disabled=disabled,
-        ready_tier=True,
-        now=now,
-    )
-    routed = parse_selection(json.loads(legacy) if legacy != "all" else legacy)
-    diff = impact_diff(root, base, "HEAD")
-    if linux["mode"] != "symbol":
-        # Other platforms never run more than their routed selection.
-        other: GateDecision = {"mode": linux["mode"], "selection": routed}
-    elif _platform_sensitive_change(root, diff):
-        other = {
-            "mode": "legacy-platform-sensitive-change",
-            "selection": routed,
-        }
-    else:
-        evidence, _ = observation_map(root, observations, diff.base)
-        observed = set(evidence["observed_tests"])
-        candidates = lane_tests(root, diff.head) if routed == "all" else set(routed)
-        kept = {
-            test
-            for test in candidates
-            if test not in observed
-            or not (file := root / test).is_file()
-            or platform_skips(file.read_bytes())
-        }
-        other = {
-            "mode": "symbol-platform",
-            "selection": sorted(set(linux["selection"]) | kept),
-        }
-    return {lane: linux if lane == "ubuntu" else other for lane in LANES}
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event", required=True)
@@ -525,37 +395,7 @@ def main() -> None:
     parser.add_argument("--disabled", action="store_true")
     parser.add_argument("--ready-tier", action="store_true")
     parser.add_argument("--verify-wiring", action="store_true")
-    parser.add_argument(
-        "--platform-lanes",
-        type=Path,
-        metavar="GITHUB_OUTPUT",
-        help="Append macos_tests, windows_tests and arm64_tests for a ready PR.",
-    )
     args = parser.parse_args()
-    if args.platform_lanes is not None:
-        try:
-            lanes = lane_plans(
-                Path.cwd().resolve(),
-                base=args.base,
-                observations=args.observations,
-                legacy=args.legacy,
-                disabled=args.disabled or args.event != "pull_request",
-            )
-        except ValueError as error:
-            parser.error(str(error))
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(lanes) + "\n", encoding="utf-8")
-        with args.platform_lanes.open("a", encoding="utf-8") as output:
-            for lane in LANES[1:]:
-                selection = lanes[lane]["selection"]
-                output.write(
-                    f"{lane}_tests="
-                    + (selection if selection == "all" else json.dumps(selection))
-                    + "\n"
-                )
-            output.write(f"platform_mode={lanes['macos']['mode']}\n")
-        print(f"macOS, Windows and ARM64 selection: {lanes['macos']['mode']}.")
-        return
     try:
         decision = plan(
             Path.cwd().resolve(),

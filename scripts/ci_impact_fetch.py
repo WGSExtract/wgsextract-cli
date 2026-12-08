@@ -21,10 +21,12 @@ MEMBER = "linux.json.gz"
 MAX_BYTES = 32 * 1024 * 1024
 
 
-def _trusted_runs(api: ArtifactApi, repository: str) -> list[dict[str, Any]]:
+def trusted_runs(
+    api: ArtifactApi, repository: str, *, max_age: timedelta = timedelta(hours=48)
+) -> list[dict[str, Any]]:
     prefix = f"repos/{repository}/actions/workflows/{WORKFLOW}/runs"
     recent = (
-        (datetime.now(timezone.utc) - timedelta(hours=48))
+        (datetime.now(timezone.utc) - max_age)
         .isoformat(timespec="seconds")
         .replace("+00:00", "Z")
     )
@@ -103,13 +105,13 @@ def fetch(
     *,
     api: ArtifactApi = gh_api_bytes,
 ) -> int | None:
-    """Write only a map validated against a successful run and the tested base."""
+    """Write only a map validated against a trusted run and the tested base."""
     output.unlink(missing_ok=True)
     candidate = output.with_suffix(".candidate")
     try:
         artifacts = [
             (artifact, run)
-            for run in _trusted_runs(api, repository)
+            for run in trusted_runs(api, repository)
             if (artifact := _artifact(api, repository, run)) is not None
         ]
         # Reruns retain their original workflow run ID and creation time.

@@ -25,6 +25,8 @@ from scripts.ci_impact_observations import SCHEMA
         "cancelled",
         "older-rerun",
         "wrong-lock",
+        "missing-exclusions",
+        "conflicting-exclusions",
         "wrong-attempt",
         "stale",
         "bad-digest",
@@ -73,6 +75,8 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
         manifest = {
             "source_sha": source,
             "schema": SCHEMA,
+            "excluded_tests": [],
+            "excluded_sources": [],
             "platform": "Linux",
             "machine": "x86_64",
             "python": platform.python_version(),
@@ -84,6 +88,10 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
                 now - timedelta(hours=49 if variation == "stale" else 0)
             ).isoformat(),
         }
+        if variation == "missing-exclusions":
+            del manifest["excluded_tests"]
+        if variation == "conflicting-exclusions":
+            manifest["excluded_tests"] = ["tests/test_map.py"]
         data = {"manifest": manifest, "observed_tests": ["tests/test_map.py"]}
         data.update(
             dict.fromkeys(("modules", "functions", "symbol_reads", "seconds"), {})

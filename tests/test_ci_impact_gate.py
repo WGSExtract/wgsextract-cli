@@ -192,6 +192,8 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
                     "manifest": {
                         "source_sha": base,
                         "schema": SCHEMA,
+                        "excluded_tests": [],
+                        "excluded_sources": [],
                         "platform": "Linux",
                         "machine": "x86_64",
                         "python": platform.python_version(),
@@ -298,6 +300,8 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
         ("harness", "symbol"),
         ("project-config", "legacy-test-harness-changed-since-map"),
         ("pixi-tasks", "symbol"),
+        ("pixi-test-ci", "legacy-test-harness-changed-since-map"),
+        ("pixi-test-ci-dependency", "legacy-test-harness-changed-since-map"),
         ("pixi-activation", "legacy-test-harness-changed-since-map"),
         ("run-45252205057", "legacy-unobserved-source-drift"),
     ],
@@ -387,6 +391,14 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
         write(launcher, uses_shared + "def launch(): return 'old'\n")
     if drift.startswith("pixi-"):
         write("pixi.toml", '[tasks]\nlint = "ruff"\n[activation.env]\nMODE = "old"\n')
+    pixi_test_task = (
+        "[feature.dev.tasks]\n"
+        'test-ci = {cmd = "pytest", depends-on = ["prepare"]}\n'
+        'prepare = {cmd = "mkdir -p out", depends-on = ["check"]}\n'
+        'check = "python -V"\n'
+    )
+    if drift.startswith("pixi-test-ci"):
+        write("pixi.toml", pixi_test_task)
     map_sha = commit()
     if drift == "deleted":
         (tmp_path / module).unlink()
@@ -415,6 +427,13 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
             "pixi.toml",
             '# Lint\n[tasks]\nlint = "ruff check"\n[activation.env]\nMODE = "old"\n',
         )
+    if drift == "pixi-test-ci":
+        write(
+            "pixi.toml",
+            pixi_test_task.replace("pytest", "pytest --ignore=tests/test_legacy.py"),
+        )
+    if drift == "pixi-test-ci-dependency":
+        write("pixi.toml", pixi_test_task.replace("python -V", "python --version"))
     if drift == "pixi-activation":
         write("pixi.toml", '[tasks]\nlint = "ruff"\n[activation.env]\nMODE = "new"\n')
     base = commit()
@@ -429,6 +448,8 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
                 "manifest": {
                     "source_sha": map_sha,
                     "schema": SCHEMA,
+                    "excluded_tests": [],
+                    "excluded_sources": [],
                     "platform": "Linux",
                     "machine": "x86_64",
                     "python": platform.python_version(),
@@ -467,6 +488,8 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
         "unparsed",
         "project-config",
         "pixi-activation",
+        "pixi-test-ci",
+        "pixi-test-ci-dependency",
         "run-45252205057",
     }:
         # Unresolvable imports, unread assets and pytest settings still count.

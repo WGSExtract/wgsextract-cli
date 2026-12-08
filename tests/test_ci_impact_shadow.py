@@ -137,6 +137,8 @@ def test_shadow_reports_source_scans_and_base_only_failures(
                 "manifest": {
                     "source_sha": base,
                     "schema": SCHEMA,
+                    "excluded_tests": [],
+                    "excluded_sources": [],
                     "platform": "Linux",
                     "machine": "x86_64",
                     "python": platform.python_version(),
@@ -488,6 +490,8 @@ def test_foreign_observation_map_is_not_comparable(tmp_path: Path) -> None:
                 "manifest": {
                     "source_sha": "a" * 40,
                     "schema": SCHEMA,
+                    "excluded_tests": [],
+                    "excluded_sources": [],
                     "platform": "Linux",
                     "machine": "x86_64",
                     "python": platform.python_version(),

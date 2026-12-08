@@ -9,7 +9,7 @@ import hashlib
 import json
 import platform
 import subprocess
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,8 +18,9 @@ from typing import TYPE_CHECKING, TypedDict
 if TYPE_CHECKING:
     import coverage
 
-from scripts.ci_impact_results import file_results
+from scripts.ci_impact_results import file_cases, file_results
 from scripts.ci_impact_scopes import module_scopes
+from scripts.ci_test_dependencies import is_test_filename
 
 # Schema 3 adds excluded_tests/excluded_sources for maps from failed nightlies.
 SCHEMA = 3
@@ -117,18 +118,14 @@ def read_observations(
     }
 
 
-def exclude_failures(
-    observations: Observations, failing: set[str]
+def exclude_tests(
+    observations: Observations, excluded_tests: set[str]
 ) -> tuple[Observations, list[str]]:
-    """Drop failing tests and every source they reached; both become unobserved.
-
-    A failing test may stop before its usual calls, and code it reached may be
-    the broken code, so neither side of those observations is trusted.
-    """
+    """Drop incomplete tests and every source they reached; both become unobserved."""
     excluded = sorted(
         path
         for path, tests in observations["modules"].items()
-        if failing.intersection(tests)
+        if excluded_tests.intersection(tests)
     )
     modules = {
         path: tests
@@ -143,7 +140,7 @@ def exclude_failures(
             if path not in excluded
         },
         "observed_tests": sorted(
-            {test for tests in modules.values() for test in tests} - failing
+            {test for tests in modules.values() for test in tests} - excluded_tests
         ),
         "symbol_reads": {
             path: reads
@@ -155,6 +152,62 @@ def exclude_failures(
 
 def observed_files(contexts: Iterable[str], tracked: set[str]) -> set[str]:
     return {test for context in contexts if (test := _context_file(context, tracked))}
+
+
+def failed_run_exclusions(
+    junit: Path, tracked: set[str], contexts: Iterable[str]
+) -> set[str]:
+    """Require a run context for each JUnit pass, not just one per test file."""
+    ran: Counter[tuple[str, str, str]] = Counter()
+    for context in contexts:
+        if context.endswith("|run") and (file := _context_file(context, tracked)):
+            # Pytest's JUnit classname uses dotted path/class segments; parameter
+            # IDs belong to the case name and can themselves contain '::'.
+            address, bracket, params = context.removesuffix("|run").partition("[")
+            path, *classes, name = address.split("::")
+            classname = ".".join([path.removesuffix(".py").replace("/", "."), *classes])
+            ran[file, classname, name + bracket + params] += 1
+
+    passed: set[str] = set()
+    excluded: set[str] = set()
+    failing: set[str] = set()
+    for file, case in file_cases(junit, tracked):
+        failure = case.find("failure")
+        if failure is None:
+            failure = case.find("error")
+        if failure is not None:
+            detail = failure.get("message", "")
+            if "crashed while running" in f"{detail} {failure.text}".lower():
+                raise ValueError(
+                    "an xdist worker crashed; unrelated coverage may be missing"
+                )
+            if detail == "collection failure":
+                raise ValueError(
+                    "a failed collection cannot provide complete observations"
+                )
+        if file is None:
+            raise ValueError(
+                "a failed run needs every JUnit case mapped to a test file"
+            )
+        if failure is not None:
+            failing.add(file)
+        elif case.find("skipped") is None:
+            passed.add(file)
+            key = (file, case.get("classname", ""), case.get("name", ""))
+            if ran[key] != 1:
+                excluded.add(file)
+            ran[key] = 0
+    if not failing:
+        raise ValueError("a failed run needs JUnit evidence of a failing test")
+    return (
+        excluded
+        | failing
+        | {
+            file
+            for file in tracked - passed
+            if file.startswith("tests/") and is_test_filename(Path(file).name)
+        }
+    )
 
 
 def main() -> None:
@@ -170,10 +223,11 @@ def main() -> None:
         "--outcome",
         choices=("success", "failure"),
         default="success",
-        help="A failed run publishes a map without its failing test files.",
+        help="A failed run publishes a map only with explicit evidence exclusions.",
     )
     args = parser.parse_args()
     root = Path.cwd().resolve()
+    args.output.unlink(missing_ok=True)
     if not args.coverage_file.is_file():
         parser.error(f"coverage database not found: {args.coverage_file}")
     data = coverage.CoverageData(basename=str(args.coverage_file))
@@ -184,13 +238,22 @@ def main() -> None:
         ).split("\0")
     )
     observations = read_observations(data, root, tracked)
-    results, unmapped = (
+    results, _ = (
         file_results(args.junit, tracked) if args.junit is not None else ({}, 0)
     )
-    failing = {file for file, result in results.items() if result["failed"]}
-    if args.outcome == "failure" and (unmapped or not failing):
-        parser.error("a failed run needs every JUnit failure mapped to a test file")
-    observations, excluded_sources = exclude_failures(observations, failing)
+    excluded = {file for file, result in results.items() if result["failed"]}
+    previously_observed = set(observations["observed_tests"])
+    if args.outcome == "failure":
+        if args.junit is None:
+            parser.error("a failed run needs JUnit evidence")
+        try:
+            excluded = failed_run_exclusions(
+                args.junit, tracked, data.measured_contexts()
+            )
+        except ValueError as error:
+            parser.error(str(error))
+    observations, excluded_sources = exclude_tests(observations, excluded)
+    excluded.update(previously_observed.difference(observations["observed_tests"]))
     if not observations["observed_tests"]:
         parser.error("coverage database contains no attributed test contexts")
     sha = subprocess.check_output(
@@ -208,13 +271,13 @@ def main() -> None:
         "lock_sha256": lock_sha256,
         "profile": "ubuntu-x64/all/skip-independent=false",
         "recorded_at": datetime.now(timezone.utc).isoformat(),
-        "excluded_tests": sorted(failing),
+        "excluded_tests": sorted(excluded),
         "excluded_sources": excluded_sources,
     }
     timings = {
         file: result["seconds"]
         for file, result in results.items()
-        if result["passed"] and file not in failing
+        if result["passed"] and file not in excluded
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(args.output, "wt", encoding="utf-8") as stream:

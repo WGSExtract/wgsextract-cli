@@ -194,7 +194,7 @@ def main() -> None:
     parser.add_argument(
         "--lane-maps",
         type=Path,
-        help="Also replay each lane's observation-map selection with the trusted "
+        help="Also replay the Ubuntu lane's observation-map selection with the trusted "
         "Linux maps cached in this directory (downloaded when missing).",
     )
     parser.add_argument("--jobs", type=int, default=1)

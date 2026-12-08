@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import io
 import json
+import os
 import subprocess
-import zipfile
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
 from scripts.ci_changes import routes
-from scripts.ci_github import gh_api_bytes, gh_api_object
-from scripts.ci_impact_fetch import MEMBER, WORKFLOW
-from scripts.ci_impact_gate import LANES, lane_plans
+from scripts.ci_github import gh_api_bytes
+from scripts.ci_impact_fetch import _artifact, _download, trusted_runs
+from scripts.ci_impact_gate import plan
 from scripts.ci_impact_shadow import (
     GateDecision,
     fresh_observations,
@@ -23,6 +21,7 @@ from scripts.ci_impact_shadow import (
     observation_map,
     parse_selection,
 )
+from scripts.ci_moves import select_moves
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
     import_graph,
@@ -31,14 +30,13 @@ from scripts.ci_select_tests import (
     select_tests,
     selection_context,
 )
-from scripts.ci_test_dependencies import test_inputs
+from scripts.ci_test_dependencies import repository_guard_targets, test_inputs
 from scripts.ci_test_tiers import shared_fake_data
 
 # Median minutes per ready run for broad (>300 file) selections, all jobs of
 # the lane, after the #1551 cutover (#2292 phase 1, out/2292/report.md).
 FULL_LANE_MINUTES = {"ubuntu": 22.5, "macos": 39.4, "windows": 36.8, "arm64": 17.6}
-# pr_ci.yml runs the macOS, Windows and ARM64 selector only above this size.
-SMALL_ROUTED = 100
+LANES = tuple(FULL_LANE_MINUTES)
 LOG_LANES = {"ubuntu /": "ubuntu", "macos /": "macos", "windows /": "windows"}
 LOG_LANES["arm64 /"] = "arm64"
 
@@ -54,40 +52,38 @@ def download_maps(repository: str, directory: Path) -> list[dict[str, Any]]:
     directory.mkdir(parents=True, exist_ok=True)
     index = directory / "index.json"
     known = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else []
-    seen = {entry["run_id"] for entry in known}
-    prefix = f"repos/{repository}/actions"
-    for event in ("schedule", "workflow_dispatch"):
-        query = urlencode(
-            {"event": event, "status": "success", "branch": "main", "per_page": 50}
+    seen = {
+        (entry["run_id"], entry["attempt"])
+        for entry in known
+        if (directory / entry["file"]).is_file()
+    }
+    known = [entry for entry in known if (entry["run_id"], entry["attempt"]) in seen]
+    for run in trusted_runs(gh_api_bytes, repository, max_age=timedelta(days=7)):
+        key = (run["id"], run["run_attempt"])
+        if (
+            key in seen
+            or (artifact := _artifact(gh_api_bytes, repository, run)) is None
+        ):
+            continue
+        data = _download(gh_api_bytes, repository, artifact)
+        if data is None:
+            continue
+        file = directory / f"{key[0]}-{key[1]}.json.gz"
+        file.write_bytes(data)
+        known.append(
+            {
+                "run_id": key[0],
+                "attempt": key[1],
+                "source_sha": run["head_sha"],
+                "created_at": artifact["created_at"],
+                "available_at": run["updated_at"],
+                "file": file.name,
+            }
         )
-        runs = gh_api_object(
-            gh_api_bytes, f"{prefix}/workflows/{WORKFLOW}/runs?{query}"
-        )["workflow_runs"]
-        for run in runs:
-            if run["id"] in seen:
-                continue
-            name = f"linux-test-observations-{run['run_attempt']}"
-            listed = gh_api_object(
-                gh_api_bytes, f"{prefix}/runs/{run['id']}/artifacts?name={name}"
-            )["artifacts"]
-            usable = [item for item in listed if item.get("expired") is False]
-            if len(usable) != 1:
-                continue
-            archive = gh_api_bytes(f"{prefix}/artifacts/{usable[0]['id']}/zip")
-            with zipfile.ZipFile(io.BytesIO(archive)) as files:
-                data = files.read(MEMBER)
-            file = directory / f"{run['id']}-{run['run_attempt']}.json.gz"
-            file.write_bytes(data)
-            known.append(
-                {
-                    "run_id": run["id"],
-                    "attempt": run["run_attempt"],
-                    "source_sha": run["head_sha"],
-                    "available_at": run["updated_at"],
-                    "file": file.name,
-                }
-            )
-    known.sort(key=lambda entry: entry["available_at"], reverse=True)
+        seen.add(key)
+    known.sort(
+        key=lambda entry: entry.get("created_at", entry["available_at"]), reverse=True
+    )
     index.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8")
     return known
 
@@ -101,8 +97,13 @@ def usable_map(
             continue
         file = directory / str(entry["file"])
         evidence, gap = observation_map(root, file, base)
-        if gap is None and fresh_observations(root, evidence["manifest"], now):
-            return file
+        if gap is None:
+            manifest = evidence["manifest"]
+            if all(
+                manifest[key] == entry[key]
+                for key in ("run_id", "attempt", "source_sha")
+            ) and fresh_observations(root, manifest, now):
+                return file
     return None
 
 
@@ -161,26 +162,45 @@ def replay_record(
             ),
         )
     )
-    tests = ready_test_selection(
-        paths, select_tests(paths, repository=worktree), repository=worktree
+    moves = select_moves(base, merge, repository=worktree)
+    selected = (
+        select_tests(paths, repository=worktree)
+        if moves is None
+        else sorted(
+            {*moves.tests, *repository_guard_targets(paths, repository=worktree)}
+        )
     )
+    tests = ready_test_selection(paths, selected, repository=worktree)
     cli = routes(paths, repository=worktree)["cli"]
     legacy = os_selection(paths, tests, cli=cli, repository=worktree)
     observations = usable_map(worktree, maps, directory, base, now)
-    if cli and observations is not None:
-        decisions: dict[str, GateDecision] = lane_plans(
-            worktree,
-            base=base,
-            observations=observations,
-            legacy=json.dumps(tests) if isinstance(tests, list) else tests,
-            now=now,
-        )
-    else:
-        reason = "not-cli" if not cli else "no-usable-map"
-        decisions = {
-            lane: {"mode": reason, "selection": parse_selection(legacy[lane])}
-            for lane in LANES
+    decisions: dict[str, GateDecision] = {
+        lane: {
+            "mode": "routed-platform" if cli else "not-cli",
+            "selection": parse_selection(legacy[lane]),
         }
+        for lane in LANES
+    }
+    if cli and legacy["ubuntu"]:
+        decisions["ubuntu"] = (
+            plan(
+                worktree,
+                event="pull_request",
+                base=base,
+                observations=observations,
+                legacy=json.dumps(legacy["ubuntu"])
+                if legacy["ubuntu"] != "all"
+                else "all",
+                ready_tier=True,
+                disabled=False,
+                now=now,
+            )
+            if observations is not None
+            else {
+                "mode": "no-usable-map",
+                "selection": parse_selection(legacy["ubuntu"]),
+            }
+        )
     evidence, _ = (
         observation_map(worktree, observations, base) if observations else ({}, None)
     )
@@ -195,9 +215,6 @@ def replay_record(
     lanes: dict[str, Any] = {}
     for lane in LANES:
         routed, narrowed = legacy[lane], decisions[lane]["selection"]
-        if lane != "ubuntu" and routed != "all" and len(routed) <= SMALL_ROUTED:
-            narrowed = parse_selection(routed)
-            decisions[lane] = {"mode": "routed-small", "selection": narrowed}
         routed_set = available if routed == "all" else set(routed)
         narrowed_set = available if narrowed == "all" else set(narrowed)
         failed = failures.get(lane, set())
@@ -280,6 +297,7 @@ def _replay_chunk(
     if not worktree.exists():
         _git(root, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
     results = []
+    os.chdir(worktree)
     try:
         for record in records:
             results.append(
@@ -287,6 +305,7 @@ def _replay_chunk(
             )
             print(f"PR {record['pr']}: lanes replayed", flush=True)
     finally:
+        os.chdir(root)
         _git(root, "worktree", "remove", "--force", str(worktree))
     return results
 
@@ -300,6 +319,7 @@ def replay_lanes(
     *,
     jobs: int = 1,
 ) -> dict[str, Any]:
+    root, directory, output = root.resolve(), directory.resolve(), output.resolve()
     todo = [record for record in records if record.get("merge_commit")]
     chunks = [todo[index::jobs] for index in range(jobs)]
     with ProcessPoolExecutor(max_workers=jobs) as pool:
