@@ -261,7 +261,7 @@ test("#1992: an index repair fills the typed field without putting the affected 
   const target = repairTarget({ repair_op: "reads/index", path }, "vcf/call");
   assert.ok(target);
   assert.ok(!target.href.includes(path));
-  assert.match(target.href, /^\/next\/tools\/sort-index\?/);
+  assert.match(target.href, /^\/next\/task\/check\?tool=sort-index&/);
   const query = new URLSearchParams(target.href.split("?")[1]);
   target.remember?.();
   assert.deepEqual(repairDraft("reads/index", query.get("repair"), schema), { input: path });
@@ -477,7 +477,7 @@ test("#2176: unsorted VCF repair plans queue vcf/sort with new_copy and route pr
     ""
   );
   assert.equal(target?.label, "Review VCF sort");
-  assert.match(target?.href ?? "", /^\/next\/tools\/sort-index\?op=vcf%2Fsort/);
+  assert.match(target?.href ?? "", /^\/next\/task\/check\?tool=sort-index&op=vcf%2Fsort/);
   assert.equal(
     diagnosticAdvice({
       code: "variant_not_indexable",

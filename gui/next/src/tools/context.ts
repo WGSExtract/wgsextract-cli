@@ -3,6 +3,7 @@ import { message } from "../locale.ts";
 import { localPath } from "../guided/operations.ts";
 import { catalog } from "./catalog.ts";
 import { newJobId, type Diagnostic } from "./api.ts";
+import { toolTaskHref } from "../tasks/routes.ts";
 import { groupedFields, pathField, type Draft, type InputSchema } from "./schema.ts";
 
 const alignment = ["BAM", "CRAM"];
@@ -192,10 +193,8 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
   if (!tool) return;
   const params = repair?.params ?? (diagnostic.path ? { [field]: diagnostic.path } : undefined);
   const marker = params ? newJobId() : "";
-  const query = new URLSearchParams({ op });
-  if (marker) query.set("repair", marker);
   return {
-    href: `/next/tools/${tool.slug}?${query}`,
+    href: toolTaskHref(tool.slug, { op, repair: marker || undefined }),
     label: message(
       op === "reads/sort"
         ? "next.jobs.failure.sortRepair"

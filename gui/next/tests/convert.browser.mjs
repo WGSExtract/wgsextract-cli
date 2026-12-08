@@ -55,7 +55,7 @@ test(
         },
       });
     });
-    await page.goto(`${url}/next/convert`);
+    await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const formats = page.getByRole("group", { name: "Convert to" });
@@ -294,7 +294,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     })
   );
 
-  await page.goto(`${url}/next/convert/${slugFor("alice")}/${slugFor("reads")}`);
+  await page.goto(`${url}/next/task/convert/${slugFor("alice")}/${slugFor("reads")}`);
   await page.reload();
   await page.getByText("More options", { exact: true }).click();
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
@@ -321,7 +321,7 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await openPage(t);
-    await page.goto(`${url}/next/convert/not-in-library`);
+    await page.goto(`${url}/next/task/convert/not-in-library`);
     await page.getByText("This person isn’t available in the library.").waitFor();
     assert.equal(await page.getByLabel("From").count(), 0);
     await page.getByRole("link", { name: "Use a different file" }).click();
@@ -373,7 +373,7 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
       },
     })
   );
-  await page.goto(`${url}/next/convert`);
+  await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.cram");
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByRole("link", { name: "View job" }).waitFor();
@@ -552,7 +552,7 @@ async function conversionFollowUps(t, options = {}) {
   await page.route(`${url}/v1/jobs/*/log?tail=50`, (route) =>
     route.fulfill({ contentType: "text/plain", body: `Moved original to ${recovery}` })
   );
-  await page.goto(`${url}/next/convert`);
+  await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill(source);
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByText(/^Running · /).waitFor();

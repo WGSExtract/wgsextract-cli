@@ -23,7 +23,7 @@ test(
       if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const run = page.getByRole("button", { name: "Make the files" });
     assert.equal(await run.isDisabled(), true);
     const customPath = page.getByRole("textbox", { name: "Made from" });
@@ -52,7 +52,7 @@ test(
     });
     await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
     await page.reload();
-    await page.goto(`${url}/next/dna-test/${slugFor(person.id)}`);
+    await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}`);
     await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
     const source = page.getByRole("region", { name: "Source file" });
@@ -100,7 +100,7 @@ test(
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
     await source.getByText("second-source.vcf.bgz", { exact: true }).waitFor();
     await preview.getByText("23andMe · v5 · CombinedKit v5").waitFor();
-    await page.goto(`${url}/next/dna-test/not-in-library`);
+    await page.goto(`${url}/next/task/microarray/not-in-library`);
     await page.getByText("This person isn’t available in the library.").waitFor();
     assert.equal(await customPath.count(), 0);
     assert.deepEqual(outbound, []);
@@ -113,7 +113,7 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/matrix.vcf.gz");
 
     // Default matches Classic's recommended set.
@@ -321,7 +321,7 @@ test(
       await route.fulfill({ status: 202, json: { id: route.request().headers()["x-wgse-job-id"] } });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByText(/Microarray target data is missing/).waitFor();
     const refLink = page.getByRole("link", { name: "Reference data" }).first();
     assert.equal(await refLink.getAttribute("href"), "/next/references/data");
@@ -431,7 +431,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
     const bar = page.locator(".aadr-panel-bar");
@@ -547,7 +547,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/shared-jobs.vcf.gz");
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     const missingTargets = page.getByText(/Microarray target data is missing/);
@@ -567,7 +567,7 @@ test(
     await viewJob.click();
     await page.waitForURL(/\/next\/jobs\/aadr-return-job$/);
     await page.goBack();
-    await page.waitForURL(/\/next\/dna-test$/);
+    await page.waitForURL(/\/next\/task\/microarray$/);
 
     // Mount-time read still sees AADR missing while the job is running.
     await missingTargets.waitFor();
@@ -640,7 +640,7 @@ test(
       return route.fulfill({ json: { ready: true, diagnostics: [] } });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-uninstall.vcf.gz");
@@ -706,7 +706,7 @@ test(
       await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"failed"}\n\n' });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const input = page.getByRole("textbox", { name: "Made from" });
     await input.fill("/data/manual.vcf.bgz");
     await page.getByRole("button", { name: "Make the files" }).click();
@@ -742,7 +742,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill(input);
     const action = page.getByRole("region", { name: "Output preview" });
     const repair = page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" });
@@ -755,13 +755,12 @@ test(
       element.scrollTop = 0;
     });
     const before = await run.boundingBox();
-    await main.evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
-    });
+    // Scroll to the end of the guided form; the task's All options section follows it.
+    await main.locator("article.guided").evaluate((element) => element.scrollIntoView({ block: "end" }));
     const after = await run.boundingBox();
     assert.ok(before.y + before.height <= 620 && Math.abs(before.y - after.y) <= 1);
     await repair.press("Enter");
-    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex/);
+    await page.waitForURL(/\/next\/task\/check\?tool=sort-index&op=reads%2Findex/);
     assert.equal(page.url().includes(input), false);
   }
 );
@@ -786,7 +785,7 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
     route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
   );
   await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
-  await page.goto(`${url}/next/dna-test`);
+  await page.goto(`${url}/next/task/microarray`);
   await page.getByRole("textbox", { name: "Made from" }).fill("/data/example.vcf");
   await page.getByRole("button", { name: "Make the files" }).click();
   await page.getByRole("button", { name: "Find submitted job" }).click();
@@ -834,7 +833,7 @@ test(
       return route.fulfill({ json: { ready: true, diagnostics: [] } });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
     const sourceInput = page.getByRole("textbox", { name: "Made from" });
@@ -971,7 +970,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const sourceInput = page.getByRole("textbox", { name: "Made from" });
     await sourceInput.fill("/data/source-a.vcf.gz");
     const makeFiles = page.getByRole("button", { name: "Make the files" });
@@ -1059,7 +1058,7 @@ test(
     });
     await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-overlap.vcf.gz");
@@ -1139,7 +1138,7 @@ test(
       return route.fulfill({ json: { ready: true, diagnostics: [] } });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
     const sourceInput = page.getByRole("textbox", { name: "Made from" });

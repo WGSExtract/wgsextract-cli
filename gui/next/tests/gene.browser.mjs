@@ -62,7 +62,7 @@ test(
       return route.fulfill({ json: { problem: "trackMissing" } });
     });
 
-    await page.goto(`${url}/next/tools/gene/${slugFor("first")}`);
+    await page.goto(`${url}/next/gene/${slugFor("first")}`);
     await page.getByLabel("Gene symbol").fill("RNF53");
     await page.getByLabel("Aligned reads (BAM or CRAM)").selectOption(reads.id);
     const vcf = page.getByLabel("Variants (VCF)");

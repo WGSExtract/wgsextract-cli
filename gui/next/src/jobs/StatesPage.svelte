@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../tasks/routes.ts";
   import { message } from "../locale.ts";
   import { BookOpen, Eye, HardDrive, LockKeyhole, Package, ShieldCheck, TriangleAlert, WifiOff } from "@lucide/svelte";
   import StateEmpty from "../components/StateEmpty.svelte";
@@ -29,7 +30,7 @@
       description:
         "Nothing was started. Choose an allowed output folder with more free space and check the inputs again.",
       action: "Open Realign",
-      href: "/next/tools/realign",
+      href: toolTaskHref("realign"),
     },
     {
       context: message("next.context.openingCram"),
@@ -56,7 +57,7 @@
       title: "A tool this task needs isn’t installed",
       description: "Without its required software, this task can’t start. Other tasks still work.",
       action: "See what’s missing",
-      href: "/next/tools/programs",
+      href: "/next/programs",
     },
     {
       context: "When the connection to the computer is delayed",

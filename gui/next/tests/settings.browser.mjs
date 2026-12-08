@@ -294,13 +294,13 @@ test(
         { type: "complete", result: { exitCode: 0 } }
       );
     });
-    await page.goto(`${url}/next/tools/basecall`);
+    await page.goto(`${url}/next/task/long-reads`);
     const input = page.locator("#tool-field-input");
     await input.fill("/fixture/sample.pod5");
     await page.getByRole("status").filter({ hasText: "Blocked" }).waitFor();
     await page.getByRole("link", { name: "Set up dorado" }).click();
     const current = new URL(page.url());
-    assert.match(`${current.pathname}${current.search}`, /^\/next\/tools\/programs\?tool=dorado&from=tools%2Fbasecall/);
+    assert.match(`${current.pathname}${current.search}`, /^\/next\/programs\?tool=dorado&from=task%2Flong-reads/);
     await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
     const dorado = page.getByRole("row", { name: /^dorado/ });
     assert.equal(await input.isVisible(), false);
@@ -314,7 +314,7 @@ test(
     await page.getByRole("link", { name: "Back to your task" }).click();
     await page.getByText("Input checks passed.").waitFor();
     assert.equal(await input.inputValue(), "/fixture/sample.pod5");
-    await page.goto(`${url}/next/tools/programs`);
+    await page.goto(`${url}/next/programs`);
     await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).click();
     await dorado.getByRole("button", { name: "Remove dorado" }).click();
     await page.getByText("Review license for dorado").waitFor();
@@ -419,7 +419,7 @@ test("#2009: Settings shows tool health without waiting for the offline check", 
   await tools.getByText("0 of 1 optional tools found.").waitFor();
   await tools.getByRole("button", { name: "Check again" }).waitFor();
   await tools.getByRole("link", { name: "Manage tools" }).click();
-  assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
+  assert.equal(new URL(page.url()).pathname, "/next/programs");
   await page.getByRole("table", { name: "Mandatory and optional tools" }).waitFor();
   const sidebar = page.getByRole("navigation", { name: "WGS Extract" });
   assert.equal(await sidebar.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
@@ -444,7 +444,7 @@ test("#2009 review: Switch to classic waits while a tool install streams", { tim
     await held;
     return setupStream(route, { type: "complete", result: { exitCode: 0 } });
   });
-  await page.goto(`${url}/next/tools/programs?tool=sniffles`);
+  await page.goto(`${url}/next/programs?tool=sniffles`);
   const switchButton = page.getByRole("button", { name: "Switch to classic", exact: true });
   assert.equal(await switchButton.isEnabled(), true);
   await page
@@ -484,7 +484,7 @@ test("#2009: Analysis tools focuses the requested row in a shared Pixi environme
     installed = action === "install";
     return setupStream(route, { type: "complete", result: { exitCode: 0 } });
   });
-  await page.goto(`${url}/next/tools/programs?tool=sniffles`);
+  await page.goto(`${url}/next/programs?tool=sniffles`);
   const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
   const target = inventory.getByRole("row", { name: /^sniffles/ });
   await target.getByText("Set up sniffles", { exact: true }).waitFor();
@@ -857,7 +857,7 @@ test("installation help asks the desktop again before opening a public URL", { t
     });
     return route.fulfill({ status: 403 });
   });
-  await page.goto(`${url}/next/tools/programs`);
+  await page.goto(`${url}/next/programs`);
   await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
   await page.getByRole("button", { name: "Tool installation instructions" }).click();
   await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();

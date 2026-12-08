@@ -1,0 +1,171 @@
+<script lang="ts">
+  import { ChevronRight, Search, Users } from "@lucide/svelte";
+  import type { Person } from "../library.ts";
+  import { text } from "../strings.ts";
+  import HealthGate from "./HealthGate.svelte";
+  import { healthTasks } from "./health.svelte.ts";
+  import { personTaskHref, taskFiles } from "./person.ts";
+  import { taskFits, taskGroupName, taskGroups, tasks, tasksInGroup, type TaskDefinition } from "./registry.ts";
+  import { taskHref, tasksHref } from "./routes.ts";
+  import { taskSearchText } from "./task-tools.ts";
+  import { taskText as t } from "./text.ts";
+
+  let { person }: { person?: Person } = $props();
+  let search = $state("");
+  const files = $derived(person ? taskFiles(person) : []);
+  const scoped = $derived(
+    person
+      ? tasks.filter((entry) =>
+          taskFits(
+            entry,
+            files.map(({ tag }) => tag)
+          )
+        )
+      : tasks
+  );
+  const term = $derived(search.trim().toLocaleLowerCase());
+  const shown = $derived(term ? scoped.filter((entry) => taskSearchText(entry).includes(term)) : scoped);
+  const href = (entry: TaskDefinition) => (person ? personTaskHref(entry, person, files) : taskHref(entry.id));
+</script>
+
+<header class="heading">
+  <div>
+    <h1>{person ? t.forPerson(person.name) : text.allTools}</h1>
+    <p>{person ? t.personIntro : t.intro}</p>
+  </div>
+</header>
+
+<label class="task-search">
+  <Search size={16} aria-hidden="true" />
+  <input type="search" aria-label={t.search} placeholder={t.searchPlaceholder} bind:value={search} />
+</label>
+
+{#if !shown.length}<p role="status">{t.noMatch}</p>{/if}
+
+{#each taskGroups as group (group)}
+  {@const list = tasksInGroup(group, shown)}
+  {#if list.length}
+    <section class="task-group" aria-labelledby={`task-group-${group}`}>
+      <h2 id={`task-group-${group}`}>{taskGroupName(group)}</h2>
+      {#if group === "health" && !healthTasks.acknowledged}
+        <HealthGate />
+      {:else}
+        <ul class="sheet sheet-rows task-list">
+          {#each list as entry (entry.id)}
+            <li>
+              <a class="sheet-row task-row" href={href(entry)}>
+                <span class="task-copy">
+                  <strong>{entry.name}</strong>
+                  <small>{entry.about}</small>
+                </span>
+                <span class="task-kinds">
+                  {#if entry.multiPerson}<span class="people">
+                      <Users size={16} aria-hidden="true" />{t.severalPeople}
+                    </span>{/if}
+                  {#if entry.kinds.length}<span>{t.uses(entry.kinds)}</span>{/if}
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </a>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+{/each}
+
+{#if person && scoped.length < tasks.length}
+  <p class="task-others">
+    {t.otherTasks(tasks.length - scoped.length)}
+    <a href={tasksHref()}>{t.showAll}</a>
+  </p>
+{/if}
+
+<style>
+  .task-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-inline-size: 480px;
+    margin-block: 0 var(--sp-4);
+    background: var(--c-surface);
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--v2-r);
+    padding-inline: 8px;
+  }
+  .task-search :focus-visible {
+    outline-offset: -2px;
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    min-height: var(--v2-h);
+    color: var(--c-text);
+    font: inherit;
+    border: 0;
+    background: transparent;
+  }
+  .task-group {
+    margin-block: 0 var(--sp-4);
+  }
+  h2 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--subheading-size);
+    line-height: var(--heading-leading);
+  }
+  .task-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .task-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px 14px;
+    text-decoration: none;
+    color: inherit;
+  }
+  .task-row:hover {
+    background: var(--c-surface-2);
+  }
+  .task-row:focus-visible {
+    outline-offset: -2px;
+  }
+  .task-copy small {
+    display: block;
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+    margin-block-start: 2px;
+  }
+  .task-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: end;
+    gap: 6px;
+    color: var(--c-text-3);
+    font-size: var(--fs-xs);
+  }
+  .task-kinds .people {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .task-others {
+    color: var(--c-text-2);
+  }
+  @media (max-width: 640px) {
+    .task-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .task-kinds {
+      grid-column: 1;
+      grid-row: 2;
+      justify-content: start;
+    }
+    .task-row > :global(svg) {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
+  }
+</style>

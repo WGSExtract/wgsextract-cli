@@ -6,6 +6,7 @@
   import WgseIcon from "../../icons/WgseIcon.svelte";
   import { fileTagIcon } from "../../icons/wgse-icons.ts";
   import { formatPercent } from "../../coverage/model.ts";
+  import { taskHref } from "../../tasks/routes.ts";
   import { active, type Job } from "../../jobs/api.ts";
   import { bytes, percent } from "../../jobs/format.ts";
   import { jobsText } from "../../jobs/text.ts";
@@ -24,7 +25,6 @@
     coverageDepth,
     fileIssue,
     fileUnverified,
-    guidedFileHref,
     isAlignment,
     onlineOnlyReason,
     referenceIssue,
@@ -211,7 +211,7 @@
         />
       {/if}
       {#if !remote() && person && ancestry && !issue && !pending && !onlineOnly}
-        <a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person, file)}>
+        <a class="ui-button" data-size="small" href={taskHref("haplogroups", { person, file })}>
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
       {/if}

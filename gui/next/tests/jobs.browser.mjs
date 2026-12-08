@@ -839,10 +839,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
     .getByRole("region", { name: "Needs you" })
     .getByRole("article", { name: /Ada Lovelace · ada\.cram/ });
   await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
-  assert.equal(
-    await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
-    "/next/tools/programs"
-  );
+  assert.equal(await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"), "/next/programs");
   const raw = failure.getByText(/\/fixture\/pixi install/);
   assert.equal(await raw.isVisible(), false);
   await failure.getByText("Technical details", { exact: true }).click();
@@ -1095,7 +1092,7 @@ test("#2062: report section disclaimers and advisories precede their findings", 
       json: { disclaimer: reportDisclaimer, ...(selected ? sections[selected] : { sections: summaries }) },
     });
   });
-  await page.goto(`${url}/next/tools/report?op=report&receipt=health-report`);
+  await page.goto(`${url}/next/task/personal-report?op=report&receipt=health-report`);
   const reader = page.getByRole("region", { name: "Read saved report" });
   for (const [label, section, notices] of [
     [/^Medication review/i, sections.medication_review, [sections.medication_review.disclaimer]],
@@ -1287,7 +1284,7 @@ test(
     assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
     assert.equal(
       await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"),
-      "/next/dna-test"
+      "/next/task/microarray"
     );
     verified = sourceReceipt;
     personSafe = false;
@@ -1299,9 +1296,9 @@ test(
     await page.reload();
     await page.getByText("Moved or deleted").waitFor();
     const newExport = page.getByRole("link", { name: "Make files for another site" });
-    assert.equal(await newExport.getAttribute("href"), "/next/dna-test");
+    assert.equal(await newExport.getAttribute("href"), "/next/task/microarray");
     await newExport.click();
-    await page.waitForURL(/\/next\/dna-test$/);
+    await page.waitForURL(/\/next\/task\/microarray$/);
     assert.equal(await page.getByRole("textbox", { name: "Made from" }).inputValue(), source);
     assert.equal(reuseRequests, 2);
     assert.deepEqual(outbound, []);

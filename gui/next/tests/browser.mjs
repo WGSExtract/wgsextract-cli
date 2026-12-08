@@ -121,20 +121,32 @@ export function instrumentPage(page, describePreview = describePreviewForUrl) {
   return page;
 }
 
-export async function launchBrowser(t) {
+/** The localStorage key the New UI keeps the one-time health task acknowledgement in (#2301). */
+export const HEALTH_ACKNOWLEDGED_KEY = "wgse-next-health-acknowledged";
+
+/**
+ * Pages start with the health task acknowledgement given, so suites that open
+ * health tasks test those pages; pass `acknowledgeHealthTasks: false` to test the acknowledgement.
+ */
+export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
   const systemChromium = "/usr/bin/chromium";
   const executablePath =
     engine === chromium && !existsSync(chromium.executablePath()) && existsSync(systemChromium)
       ? systemChromium
       : undefined;
   const browser = await engine.launch({ executablePath });
+  const prepare = async (page) => {
+    if (acknowledgeHealthTasks)
+      await page.addInitScript((key) => globalThis.localStorage.setItem(key, "true"), HEALTH_ACKNOWLEDGED_KEY);
+    return instrumentPage(page);
+  };
   const originalNewPage = browser.newPage.bind(browser);
-  browser.newPage = async (...args) => instrumentPage(await originalNewPage(...args));
+  browser.newPage = async (...args) => prepare(await originalNewPage(...args));
   const originalNewContext = browser.newContext.bind(browser);
   browser.newContext = async (...args) => {
     const context = await originalNewContext(...args);
     const originalContextNewPage = context.newPage.bind(context);
-    context.newPage = async (...pageArgs) => instrumentPage(await originalContextNewPage(...pageArgs));
+    context.newPage = async (...pageArgs) => prepare(await originalContextNewPage(...pageArgs));
     return context;
   };
   t.after(() => browser.close());

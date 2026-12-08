@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { toolTaskHref } from "../src/tasks/routes.ts";
 
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
   const url = await startPreview(t);
@@ -15,9 +16,11 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   };
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
-  await page.goto(`${url}/next/tools/merge-fastq`);
-  await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
-  await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
+  await page.goto(`${url}/next/task/combine-split?tool=merge-fastq`);
+  await page
+    .getByRole("navigation", { name: "Choose what to do" })
+    .getByRole("link", { name: "FASTQ-Dateien zusammenführen", exact: true })
+    .waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
   assert.equal(await page.getByText("Join sequencing lanes", { exact: true }).count(), 0);
   await assertMainFits(page);
@@ -110,14 +113,16 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   });
 
   for (const slug of ["deepvariant", "gatk", "clair3"]) {
-    await page.goto(`${url}/next/tools/${slug}`);
+    await page.goto(`${url}${toolTaskHref(slug)}`);
     await page.getByRole("link", { name: "Run several callers" }).click();
-    await page.waitForURL(new RegExp(`/next/tools/${slug}\\?.*callers=several$`));
+    await page.waitForURL(
+      (target) => target.searchParams.get("tool") === slug && target.searchParams.get("callers") === "several"
+    );
     await page.getByRole("table", { name: "Run several callers" }).waitFor();
     await page.getByRole("link", { name: "Back", exact: true }).click();
     await page.getByRole("link", { name: "Run several callers" }).waitFor();
   }
-  await page.goto(`${url}/next/tools/call-variants/${slugFor("fixture")}/${slugFor("alignment")}`);
+  await page.goto(`${url}/next/task/variants/${slugFor("fixture")}/${slugFor("alignment")}`);
   await page.getByRole("link", { name: "Run several callers" }).click();
   const matrix = page.getByRole("region", { name: "Run several callers" });
   assert.equal(await matrix.getByRole("textbox", { name: "Alignment (BAM or CRAM)" }).inputValue(), reads);
@@ -129,7 +134,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await matrix.getByRole("button", { name: "Check callers" }).click();
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
-  assert.match(await setup.getAttribute("href"), /^\/next\/tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
+  assert.match(await setup.getAttribute("href"), /^\/next\/programs\?tool=freebayes&from=task%2Fvariants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor();
   await matrix.getByText("This alignment is not from Nanopore.").waitFor();
   const review = matrix.getByRole("button", { name: "Review batch" });
@@ -234,13 +239,13 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
     })
   );
-  await page.goto(`${url}/next/tools`);
-  const nav = page.getByRole("navigation", { name: "Tool catalog" });
   const actions = page.getByRole("region", { name: "Tool actions" });
   for (const [slug, , name, option] of cases) {
-    const tool = nav.getByRole("link", { name, exact: true });
-    await tool.click();
-    await page.waitForURL(`**/next/tools/${slug}`);
+    await page.goto(`${url}${toolTaskHref(slug)}`);
+    const parts = page.getByRole("navigation", { name: "Choose what to do" });
+    if (await parts.count()) {
+      assert.equal(await parts.getByRole("link", { name, exact: true }).getAttribute("aria-current"), "page");
+    }
     await page.getByText(option).first().waitFor();
     await actions.getByRole("button", { name: "Check inputs" }).waitFor();
     if (slug === "liftover-raw") {
@@ -363,7 +368,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: ["Compare relatedness"], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/tools/relatedness/${slugFor("child")}/${slugFor("cram")}`);
+    await page.goto(`${url}/next/task/relatives/${slugFor("child")}/${slugFor("cram")}`);
     const checkbox = (name) => page.getByRole("checkbox", { name, exact: true });
     await page.getByText("1 file selected", { exact: true }).waitFor();
     assert.ok(await checkbox("Child").isChecked());
@@ -435,7 +440,7 @@ test(
 );
 
 const coverage = "info/coverage-sample";
-const coverageUrl = `/next/tools/coverage-sample/${slugFor("example")}/${slugFor("reads")}`;
+const coverageUrl = `/next/task/check/${slugFor("example")}/${slugFor("reads")}?tool=coverage-sample`;
 const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
 async function coverageFixture(page, { status = "ready" } = {}) {
   await page.route("**/v1/library", (route) =>
@@ -557,7 +562,7 @@ test(
     assert.equal(estimateCalls.length, 3);
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
-    await page.goto(`${url}/next/tools/y-str/${slugFor("example")}/${slugFor("reads")}`);
+    await page.goto(`${url}/next/task/haplogroups/${slugFor("example")}/${slugFor("reads")}?tool=y-str`);
     await strip.getByText(/No Y chromosome detected/).waitFor();
     await page.clock.runFor(450);
     assert.equal(estimateCalls.length, 3);
@@ -621,13 +626,13 @@ test(
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/v1/ops/")) submissions.push(request.url());
     });
-    await page.goto(`${url}/next/tools/coverage-sample`);
+    await page.goto(`${url}/next/task/check?tool=coverage-sample`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const field = page.getByRole("textbox", { name: /input/i });
     await field.fill(input);
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByRole("link", { name: "Open index repair" }).click();
-    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex&repair=/);
+    await page.waitForURL(/\/next\/task\/check\?tool=sort-index&op=reads%2Findex&repair=/);
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
     assert.doesNotMatch(page.url(), /reads\.bam/);
@@ -726,25 +731,18 @@ test(
     await strip.getByText(/elapsed/).waitFor();
     assert.doesNotMatch(await status.innerText(), /elapsed/);
     assert.equal(await strip.getByRole("progressbar").getAttribute("value"), null);
-    for (const [width, stacked] of [
-      [1440, false],
-      [1024, false],
-      [768, true],
-    ]) {
+    for (const width of [1440, 1024, 768]) {
       await page.setViewportSize({ width, height: 900 });
-      const [article, catalog, bar] = await settledBoundingBoxes(page, [
-        page.locator("main article").first(),
-        page.getByRole("navigation", { name: "Tool catalog" }),
+      const [article, parts, bar] = await settledBoundingBoxes(page, [
+        page.locator("main article.task-tool").first(),
+        page.getByRole("navigation", { name: "Choose what to do" }),
         strip,
       ]);
       assert.ok(
         Math.abs(bar.x - article.x) < 1 && Math.abs(bar.width - article.width) < 1,
         `The tool strip should align to the form at ${width}px`
       );
-      assert.ok(
-        stacked ? bar.y >= catalog.y + catalog.height : bar.x >= catalog.x + catalog.width,
-        `The tool strip should not overlap the ${stacked ? "stacked" : "side"} catalog at ${width}px`
-      );
+      assert.ok(bar.y >= parts.y + parts.height, `The tool strip should stay below the task's tools at ${width}px`);
     }
     const recorded = "wgsextract --network off info coverage-sample --input '/resolved/reads file.bam'";
     jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
@@ -890,7 +888,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/tools/microarray`);
+    await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
@@ -963,74 +961,55 @@ test(
 );
 
 test(
-  "#2192: All tools categories and items render finalized WGS Extract and Lucide icons",
+  "#2192: a task's tools render finalized WGS Extract icons, and tools without one render none",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
-    await page.goto(`${url}/next/tools/diploid-consensus`);
-
-    const catalogNav = page.getByRole("navigation", { name: "Tool catalog", exact: true });
-    await catalogNav.waitFor();
-
-    const expectedGroups = [
-      ["Align", "reference-genome"],
-      ["Call variants", "vcf"],
-      ["Quality", "coverage"],
-      ["Extract", "chromosome"],
-      ["Lineage", "haplogroup"],
-    ];
-    for (const [heading, icon] of expectedGroups) {
-      assert.equal(
-        await catalogNav
-          .getByRole("heading", { name: heading, exact: true })
-          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
-          .count(),
-        1,
-        `Category ${heading} should render ${icon}`
-      );
+    const parts = page.getByRole("navigation", { name: "Choose what to do", exact: true });
+    for (const [href, expectedTools] of [
+      [
+        "/next/task/extract",
+        [
+          ["Region or gene", "chromosome"],
+          ["Y chromosome", "y-chromosome"],
+          ["Mitochondrial DNA", "mtdna"],
+        ],
+      ],
+      [
+        "/next/task/haplogroups?tool=y-haplogroup",
+        [
+          ["Y haplogroup", "haplogroup"],
+          ["Ancestral Roots (an Admixture calculator)", "ancestry"],
+        ],
+      ],
+      ["/next/task/align", [["Realign", "reference-genome"]]],
+      ["/next/task/variants", [["Variant calling", "vcf"]]],
+      ["/next/task/check", [["Detailed Coverage", "coverage"]]],
+      ["/next/task/dfasta", [["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"]]],
+    ]) {
+      await page.goto(`${url}${href}`);
+      await parts.waitFor();
+      for (const [label, icon] of expectedTools) {
+        assert.equal(
+          await parts
+            .getByRole("link", { name: label, exact: true })
+            .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+            .count(),
+          1,
+          `Tool ${label} should render ${icon}`
+        );
+      }
     }
 
-    const expectedTools = [
-      ["Realign", "reference-genome"],
-      ["Variant calling", "vcf"],
-      ["Detailed Coverage", "coverage"],
-      ["Microarray files", "microarray"],
-      ["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"],
-      ["YFull upload", "yfull-upload"],
-      ["Y chromosome", "y-chromosome"],
-      ["Mitochondrial DNA", "mtdna"],
-      ["Y haplogroup", "haplogroup"],
-      ["Ancestral Roots (an Admixture calculator)", "ancestry"],
-      ["Relatedness", "relatives"],
-      ["Personal report", "person-genome"],
-    ];
-    for (const [label, icon] of expectedTools) {
-      assert.equal(
-        await catalogNav
-          .getByRole("link", { name: label, exact: true })
-          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
-          .count(),
-        1,
-        `Tool ${label} should render ${icon}`
-      );
-    }
+    await page.goto(`${url}/next/task/combine-split`);
+    const fastqLink = parts.getByRole("link", { name: "Merge FASTQ files", exact: true });
+    await fastqLink.waitFor();
+    assert.equal(await fastqLink.locator("svg").count(), 0);
 
-    const fastqLink = catalogNav.getByRole("link", { name: "Merge FASTQ files", exact: true });
-    assert.equal(await fastqLink.locator("svg[data-wgse-icon]").count(), 0);
-    assert.equal(await fastqLink.locator('svg.lucide-file[aria-hidden="true"]').count(), 1);
-
-    const commonTasks = page.locator("section.common-tasks");
-    for (const icon of ["microarray", "dfasta", "yfull-upload", "haplogroup", "ancestry"]) {
-      assert.ok(
-        (await commonTasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
-        `Common tasks should render ${icon}`
-      );
-    }
-
-    const activeHeading = page.locator("article h2.tool-heading");
-    const activeIcon = activeHeading.locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
+    await page.goto(`${url}/next/task/dfasta`);
+    const activeIcon = parts.locator('[aria-current="page"] svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
     await activeIcon.waitFor();
     const iconState = await activeIcon.evaluate((svg) => {
       const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];
@@ -1047,7 +1026,7 @@ test(
     });
     assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
     assert.equal(iconState.stroke, "currentColor");
-    assert.equal(iconState.width, "18");
+    assert.equal(iconState.width, "16");
     assert.ok(iconState.childCount > 0);
     assert.equal(iconState.allSvgNs, true);
     assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);
@@ -1142,7 +1121,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
       : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
   });
 
-  await page.goto(`${url}/next/tools/sort-index/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
+  await page.goto(`${url}/next/task/indexes/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
   await page.getByText(/Input checks passed/).waitFor();
   const strip = page.getByRole("region", { name: "Tool actions" });
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
@@ -1226,7 +1205,7 @@ test(
     };
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
     await page.route("**/v1/ops/reads/align", (route) => route.fulfill({ json: operation }));
-    await page.goto(`${url}/next/tools/align`);
+    await page.goto(`${url}/next/task/align?tool=align`);
 
     const compat = page.getByRole("region", { name: "Input compatibility" });
     await compat
@@ -1234,7 +1213,7 @@ test(
       .waitFor();
     assert.doesNotMatch(await compat.innerText(), /\b(?:illumina|dnbseq|ultima|pacbio|hifi|clr|ont|nanopore)\b/);
 
-    await page.getByText("Aligner and resources", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     const platformSelect = page.getByRole("combobox", { name: "Sequencing platform" });
     await platformSelect.waitFor();
     const optionLabels = await platformSelect.locator("option").allInnerTexts();
@@ -1298,7 +1277,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/tools/microarray`);
+    await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
@@ -1428,7 +1407,7 @@ test(
       route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } })
     );
 
-    await page.goto(`${url}/next/tools/microarray`);
+    await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
@@ -1519,7 +1498,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/tools/microarray`);
+    await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
     await aadr2m.and(page.locator(":enabled")).waitFor();
@@ -1716,7 +1695,7 @@ test(
       return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.goto(`${url}/next/task/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
     await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
 
@@ -1837,7 +1816,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.goto(`${url}/next/task/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
     await page.getByRole("status").filter({ hasText: "Make calls.vcf.gz available on this device first." }).waitFor();
 
@@ -2084,7 +2063,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.goto(`${url}/next/task/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
     await page.getByRole("status").filter({ hasText: "Make calls.vcf.gz available on this device first." }).waitFor();
     const strip = page.getByRole("region", { name: "Tool actions" });

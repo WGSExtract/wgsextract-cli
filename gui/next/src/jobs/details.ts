@@ -3,6 +3,8 @@ import type { GenomeFile, Person } from "../library.ts";
 import { catalog } from "../tools/catalog.ts";
 import { message } from "../locale.ts";
 import { text } from "../strings.ts";
+import { toolTaskHref } from "../tasks/routes.ts";
+import { toolForOp } from "../tasks/task-tools.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
 import { opLabels } from "./op-labels.ts";
 
@@ -123,8 +125,8 @@ export function stageLabel(stage: string) {
 }
 
 export function toolHref(op: string) {
-  const tool = toolFor(op);
-  return tool ? `/next/tools/${tool.slug}?op=${encodeURIComponent(op)}` : undefined;
+  const tool = toolForOp(op);
+  return tool ? toolTaskHref(tool.slug, { op }) : undefined;
 }
 
 export function recoveryLink(code?: string, repair?: string) {
@@ -139,8 +141,7 @@ export function recoveryLink(code?: string, repair?: string) {
   if (code === "vep_cache_missing") {
     return { href: "/next/references/data", label: message("next.settings.reviewReferences") };
   }
-  if (code === "missing_dependency")
-    return { href: "/next/tools/programs", label: message("next.settings.reviewTools") };
+  if (code === "missing_dependency") return { href: "/next/programs", label: message("next.settings.reviewTools") };
   const href = repair && toolHref(repair);
   if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
     return { href, label: message("next.jobs.failure.indexRepair") };

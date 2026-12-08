@@ -21,7 +21,7 @@
     type SavedSource,
   } from "./api.ts";
   import { jobHref, time } from "./format.ts";
-  import { dnaTestHref } from "../routes/library/model.ts";
+  import { taskHref } from "../tasks/routes.ts";
   import { navigate } from "../router.ts";
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
@@ -90,7 +90,7 @@
     job && subject ? (savedExport ? resultTitle(job, person) : subjectTitle(job, subject)) : text.result
   );
   const inputs = $derived(inputLabel(subject?.paths ?? [], job?.batch_member));
-  const newRun = $derived(exportRun ? dnaTestHref(person) : job && toolHref(job.op));
+  const newRun = $derived(exportRun ? taskHref("microarray", { person }) : job && toolHref(job.op));
   const relatedness = $derived(!demo && !__WGSE_REAL_PREVIEW__ && job && resultReader(job.op)?.relatedness);
   const savedReader = $derived(
     !__WGSE_REAL_PREVIEW__ && !relatedness && job?.status === "succeeded" && job.result
@@ -426,7 +426,7 @@
             title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
             announce="alert"
           >
-            {#snippet actions()}<a class="job-button" href="/next/dna-test">
+            {#snippet actions()}<a class="job-button" href={taskHref("microarray")}>
                 {message("next.ui.jobs.jobResult.choose-an-input")}
               </a>{/snippet}
           </StateNotice>

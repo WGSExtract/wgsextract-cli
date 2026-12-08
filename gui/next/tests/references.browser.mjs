@@ -833,7 +833,7 @@ test(
 
     await nav.getByRole("link", { name: "Tools", exact: true }).click();
     await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
-    assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
+    assert.equal(new URL(page.url()).pathname, "/next/programs");
     assert.equal(await nav.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
     await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor();
     await assertMainFits(page);
@@ -842,7 +842,7 @@ test(
     for (const [hash, title] of [
       ["references/genomes", "Reference genomes"],
       ["references/data", "Reference data"],
-      ["tools/programs", "Tools"],
+      ["programs", "Tools"],
     ]) {
       await page.goto(`${url}/next/${hash}`);
       await page.getByRole("heading", { name: title, exact: true }).waitFor();

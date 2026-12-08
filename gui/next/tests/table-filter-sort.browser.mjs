@@ -304,7 +304,7 @@ test(
     assert.deepEqual(await dataNames(), defaultData);
 
     // 4. Tools table: natural version sort flattens groups and Reset order restores shared environment grouping.
-    await page.goto(`${url}/next/tools/programs`);
+    await page.goto(`${url}/next/programs`);
     const toolsTable = page.getByRole("table", { name: "Mandatory and optional tools" });
     await toolsTable.waitFor();
     const toolNames = () =>
@@ -374,7 +374,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/tools/programs?tool=sniffles`);
+    await page.goto(`${url}/next/programs?tool=sniffles`);
     const toolsTable = page.getByRole("table", { name: "Mandatory and optional tools" });
     await toolsTable.waitFor();
     const snifflesRow = toolsTable.getByRole("row", { name: /^sniffles/ });

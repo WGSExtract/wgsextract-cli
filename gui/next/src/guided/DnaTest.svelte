@@ -29,6 +29,7 @@
     type DnaSubmission,
   } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
+  import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
 
   let {
@@ -279,7 +280,7 @@
       bind:input={() => input, setInput}
       accepts={acceptsDna}
       hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
-      manualHref="/next/dna-test"
+      manualHref={taskHref("microarray")}
     />
     <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
   </section>

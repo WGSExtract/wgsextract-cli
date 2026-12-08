@@ -9,23 +9,26 @@ import { canonicalizeRoute, routeHref, useNamesInLinks, type ParsedRoute } from 
 import { saveDesktopState, type Theme } from "./settings/api.ts";
 import { resolveBySlug, resolveJobRoute } from "./slugs.ts";
 import { text } from "./strings.ts";
+import { taskById } from "./tasks/registry.ts";
+import { tasksHref } from "./tasks/routes.ts";
+
+// Guided pages laid out for reading rather than for wide option forms.
+const narrowTasks = new Set(["microarray", "convert"]);
 
 export interface ResolvedAppRoute {
   selection?: Person;
-  guidedPerson?: Person;
+  /** The person a `task/<task>/<person>` or `gene/<person>` route names. */
+  taskPerson?: Person;
+  /** The file id, or the verbatim segment when it doesn't match one of the person's files. */
+  taskFile?: string;
+  /** The person a `tasks/<person>` route names. */
+  tasksPerson?: Person;
   dnaFormKey: string;
   initialPerson?: string;
   assignFile?: GenomeFile;
   initialFiles: ReturnType<typeof assignmentFiles>;
-  convertPerson?: Person;
-  convertFile?: string;
-  ancestryPerson?: Person;
-  ancestryFile?: string;
   personAmbiguous: boolean;
-  convertAmbiguous: boolean;
-  convertFileAmbiguous: boolean;
-  ancestryAmbiguous: boolean;
-  ancestryFileAmbiguous: boolean;
+  taskAmbiguous: boolean;
   addAmbiguous: boolean;
   jobId?: string;
   jobResolving: boolean;
@@ -68,48 +71,34 @@ export function resolveAppRoute(input: {
 
   const selectionLookup = resolveBySlug(people, parsed.personSlug);
   const selection = selectionLookup.status === "matched" ? selectionLookup.item : undefined;
-  const guidedPersonLookup = resolveBySlug(people, parsed.dnaTest?.personSlug);
-  const guidedPerson = guidedPersonLookup.status === "matched" ? guidedPersonLookup.item : undefined;
-  const dnaFormKey = guidedPerson ? `dna-test/${guidedPerson.id}` : "dna-test";
+  const taskSection = parsed.task ?? parsed.gene;
+  const taskPersonSlug = taskSection?.personSlug === "unassigned" ? undefined : taskSection?.personSlug;
+  const taskPersonLookup = resolveBySlug(people, taskPersonSlug);
+  const taskPerson = taskPersonLookup.status === "matched" ? taskPersonLookup.item : undefined;
+  const taskFileLookup =
+    taskPerson && taskSection?.fileSlug
+      ? resolveBySlug(taskPerson.files, taskSection.fileSlug)
+      : ({ status: "empty" } as const);
+  const taskFile =
+    taskPerson && taskSection?.fileSlug && taskFileLookup.status !== "ambiguous"
+      ? taskFileLookup.status === "matched"
+        ? taskFileLookup.item.id
+        : taskSection.fileSlug
+      : undefined;
+  const tasksPersonLookup = resolveBySlug(people, parsed.tasks?.personSlug);
+  const tasksPerson = tasksPersonLookup.status === "matched" ? tasksPersonLookup.item : undefined;
+  const dnaFormKey = taskPerson ? `dna-test/${taskPerson.id}` : "dna-test";
   const addPersonLookup = resolveBySlug(people, parsed.addPersonSlug);
   const initialPerson = addPersonLookup.status === "matched" ? addPersonLookup.item.id : undefined;
   const assignFileLookup = resolveBySlug(unassigned, parsed.assignFileSlug);
   const assignFile = assignFileLookup.status === "matched" ? assignFileLookup.item : undefined;
   const initialFiles = assignmentFiles(unassigned, assignFile);
-  const convertPersonLookup = resolveBySlug(people, parsed.convert?.personSlug);
-  const convertPerson = convertPersonLookup.status === "matched" ? convertPersonLookup.item : undefined;
-  const convertFileLookup =
-    convertPerson && parsed.convert?.fileSlug
-      ? resolveBySlug(convertPerson.files, parsed.convert.fileSlug)
-      : ({ status: "empty" } as const);
-  const convertFileAmbiguous = convertFileLookup.status === "ambiguous";
-  const convertFile =
-    convertPerson && parsed.convert?.fileSlug && !convertFileAmbiguous
-      ? convertFileLookup.status === "matched"
-        ? convertFileLookup.item.id
-        : parsed.convert.fileSlug
-      : undefined;
-  const ancestryPersonLookup = resolveBySlug(people, parsed.ancestry?.personSlug);
-  const ancestryPerson = ancestryPersonLookup.status === "matched" ? ancestryPersonLookup.item : undefined;
-  const ancestryFileLookup =
-    ancestryPerson && parsed.ancestry?.fileSlug
-      ? resolveBySlug(ancestryPerson.files, parsed.ancestry.fileSlug)
-      : ({ status: "empty" } as const);
-  const ancestryFileAmbiguous = ancestryFileLookup.status === "ambiguous";
-  const ancestryFile =
-    ancestryPerson && parsed.ancestry?.fileSlug && !ancestryFileAmbiguous
-      ? ancestryFileLookup.status === "matched"
-        ? ancestryFileLookup.item.id
-        : parsed.ancestry.fileSlug
-      : undefined;
 
+  const taskAmbiguous = taskPersonLookup.status === "ambiguous" || taskFileLookup.status === "ambiguous";
   const personAmbiguous =
     selectionLookup.status === "ambiguous" ||
-    guidedPersonLookup.status === "ambiguous" ||
-    convertPersonLookup.status === "ambiguous" ||
-    ancestryPersonLookup.status === "ambiguous";
-  const convertAmbiguous = convertPersonLookup.status === "ambiguous" || convertFileAmbiguous;
-  const ancestryAmbiguous = ancestryPersonLookup.status === "ambiguous" || ancestryFileAmbiguous;
+    taskPersonLookup.status === "ambiguous" ||
+    tasksPersonLookup.status === "ambiguous";
   const addAmbiguous = addPersonLookup.status === "ambiguous" || assignFileLookup.status === "ambiguous";
 
   const jobSlug = parsed.jobSlug;
@@ -123,7 +112,11 @@ export function resolveAppRoute(input: {
   const pageWidth =
     viewerEntry || parsed.access === "viewer"
       ? "wide"
-      : parsed.settings || parsed.jobsRoute || adding || parsed.dnaTest || parsed.convert || parsed.access === "phone"
+      : parsed.settings ||
+          parsed.jobsRoute ||
+          adding ||
+          (parsed.task && narrowTasks.has(parsed.task.id)) ||
+          parsed.access === "phone"
         ? "narrow"
         : "standard";
   let back: { label: string; href: string } | undefined;
@@ -141,10 +134,9 @@ export function resolveAppRoute(input: {
   else if (parsed.statesRoute) back = { label: text.settings, href: "/next/settings" };
   else if (learn && learn.page !== "index") back = { label: text.learn, href: learnHref() };
   else {
-    const parent = adding
-      ? people.find((person) => person.id === initialPerson)
-      : (guidedPerson ?? convertPerson ?? ancestryPerson);
+    const parent = adding ? people.find((person) => person.id === initialPerson) : (taskPerson ?? tasksPerson);
     if (parent) back = { label: parent.name, href: personHref(parent) };
+    else if (parsed.task) back = { label: text.allTools, href: tasksHref() };
     else if (parsed.personSlug || adding) back = { label: text.library, href: "/next/" };
   }
 
@@ -163,32 +155,25 @@ export function resolveAppRoute(input: {
     refSection,
     statesRoute: parsed.statesRoute,
     jobsRoute: parsed.jobsRoute,
-    tools: parsed.tools,
-    guided: Boolean(parsed.dnaTest),
-    ancestry: Boolean(parsed.ancestry),
+    tasks: Boolean(parsed.tasks),
+    taskName: parsed.gene ? taskById("gene")?.name : taskById(parsed.task?.id)?.name,
     learn: Boolean(learn),
     access: parsed.access,
-    convert: Boolean(parsed.convert),
     adding,
     personName: selection ? (useNamesInLinks() ? selection.name : text.person) : undefined,
   });
 
   return {
     selection,
-    guidedPerson,
+    taskPerson,
+    taskFile,
+    tasksPerson,
     dnaFormKey,
     initialPerson,
     assignFile,
     initialFiles,
-    convertPerson,
-    convertFile,
-    ancestryPerson,
-    ancestryFile,
     personAmbiguous,
-    convertAmbiguous,
-    convertFileAmbiguous,
-    ancestryAmbiguous,
-    ancestryFileAmbiguous,
+    taskAmbiguous,
     addAmbiguous,
     jobId,
     jobResolving,
