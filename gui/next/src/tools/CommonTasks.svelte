@@ -1,47 +1,53 @@
 <script lang="ts">
-  import { Dna, FileCode2, GitBranch, Globe, Table2 } from "@lucide/svelte";
+  import WgseIcon from "../icons/WgseIcon.svelte";
+  import type { WgseIconName } from "../icons/wgse-icons.ts";
   import { message } from "../locale.ts";
 
   let { current, href }: { current?: string; href: (slug: string) => string } = $props();
 
-  const tasks = [
+  const tasks: readonly {
+    slug: string;
+    label: () => string;
+    note: () => string;
+    icon: WgseIconName;
+  }[] = [
     {
       slug: "microarray",
       label: () => message("next.data.catalog.dna-test-files"),
       note: () => message("next.tools.common.microarrayNote"),
-      Icon: Table2,
+      icon: "microarray",
     },
     {
       slug: "diploid-consensus",
       label: () => message("next.tools.common.dfastaLabel"),
       note: () => message("next.tools.common.dfastaNote"),
-      Icon: FileCode2,
+      icon: "dfasta",
     },
     {
       slug: "yfull",
       label: () => message("next.data.catalog.yfull-upload"),
       note: () => message("next.tools.common.yfullNote"),
-      Icon: GitBranch,
+      icon: "yfull-upload",
     },
     {
       slug: "y-haplogroup",
       label: () => message("next.data.catalog.y-haplogroup"),
       note: () => message("next.tools.common.yHaplogroupNote"),
-      Icon: Dna,
+      icon: "haplogroup",
     },
     {
       slug: "mt-haplogroup",
       label: () => message("next.data.catalog.mtdna-haplogroup"),
       note: () => message("next.tools.common.mtHaplogroupNote"),
-      Icon: Dna,
+      icon: "haplogroup",
     },
     {
       slug: "ancestry-proportions",
       label: () => message("next.data.catalog.ancestry-proportions"),
       note: () => message("next.tools.common.ancestryNote"),
-      Icon: Globe,
+      icon: "ancestry",
     },
-  ] as const;
+  ];
 </script>
 
 <section class="common-tasks" aria-labelledby="common-tasks-heading">
@@ -49,7 +55,7 @@
   <div class="common-grid">
     {#each tasks as task (task.slug)}
       <a class="common-card" href={href(task.slug)} aria-current={current === task.slug ? "page" : undefined}>
-        <task.Icon size={16} aria-hidden="true" />
+        <WgseIcon name={task.icon} size={16} aria-hidden="true" />
         <span>
           <strong>{task.label()}</strong>
           <small>{task.note()}</small>

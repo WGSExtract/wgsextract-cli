@@ -1018,6 +1018,14 @@ test(
     assert.equal(await fastqLink.locator("svg[data-wgse-icon]").count(), 0);
     assert.equal(await fastqLink.locator('svg.lucide-file[aria-hidden="true"]').count(), 1);
 
+    const commonTasks = page.locator("section.common-tasks");
+    for (const icon of ["microarray", "dfasta", "yfull-upload", "haplogroup", "ancestry"]) {
+      assert.ok(
+        (await commonTasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
+        `Common tasks should render ${icon}`
+      );
+    }
+
     const activeHeading = page.locator("article h2.tool-heading");
     const activeIcon = activeHeading.locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
     await activeIcon.waitFor();
@@ -1036,7 +1044,7 @@ test(
     });
     assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
     assert.equal(iconState.stroke, "currentColor");
-    assert.equal(iconState.width, "20");
+    assert.equal(iconState.width, "18");
     assert.ok(iconState.childCount > 0);
     assert.equal(iconState.allSvgNs, true);
     assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);

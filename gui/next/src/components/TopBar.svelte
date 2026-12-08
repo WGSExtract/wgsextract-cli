@@ -47,17 +47,17 @@
         showMenu();
       }}
     >
-      <Menu size={22} aria-hidden="true" />
+      <Menu size={18} aria-hidden="true" />
     </button>
   {/if}
   {#if back}
     {#if onClose}
       <button class="top-back" type="button" bind:this={closeButton} onclick={onClose}>
-        <ChevronLeft size={14} aria-hidden="true" /><span>{back.label}</span>
+        <ChevronLeft size={16} aria-hidden="true" /><span>{back.label}</span>
       </button>
     {:else}
       <a class="top-back" href={back.href} bind:this={parentLink}>
-        <ChevronLeft size={14} aria-hidden="true" /><span>{back.label}</span>
+        <ChevronLeft size={16} aria-hidden="true" /><span>{back.label}</span>
       </a>
     {/if}
   {/if}

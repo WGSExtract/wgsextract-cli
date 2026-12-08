@@ -1,27 +1,35 @@
-/* v2 tokens. Ink on warm paper with a navy sidebar; the two strands of the
- * logo's helix carry meaning: cyan for the paternal line (Y), magenta for
- * the maternal line (mtDNA), and the two together for work in progress.
- * Status colours are reserved for status. The ancestry colour mapping uses
- * the chart series as theme-specific hue families. */
+/* Design tokens for the New UI. Ink on warm paper with a navy sidebar;
+ * cyan marks the paternal line (Y) and magenta marks the maternal line
+ * (mtDNA). Status colours are reserved for status, and progress bars use a
+ * solid primary fill. Light is the default; [data-theme="dark"] switches to
+ * dark. The ancestry colour mapping uses the --v2-s* series as theme-specific
+ * hue families. */
 :root,
 [data-theme="light"] {
+  color-scheme: light;
+
+  /* Neutrals */
   --c-bg: #f6f5f1;
   --c-surface: #ffffff;
   --c-surface-2: #efede7;
   --c-surface-3: #e4e1d9;
+  --c-overlay: rgb(17 26 46 / 0.45);
   --c-border: #dcd9d0;
   --c-border-strong: #b5b1a4;
   --c-text: #14182a;
   --c-text-2: #434859;
   --c-text-3: #5f6475;
-  --c-text-disabled: #8f93a0;
+
+  /* Action and accent */
   --c-primary: #1f4fc4;
   --c-primary-hover: #173f9f;
   --c-primary-soft: #e6ecfa;
   --c-primary-soft-text: #173f9f;
+  --c-accent: #a3238f;
   --c-focus: #1f4fc4;
+
+  /* Semantic */
   --c-success: #17703f;
-  --c-success-soft: #e3f2e9;
   --c-warn: #875000;
   --c-warn-soft: #fbefd6;
   --c-warn-border: #e6c27a;
@@ -30,6 +38,7 @@
   --c-info: #0a6a82;
   --c-info-soft: #e0f1f6;
 
+  /* Sidebar, primary actions and lineage markers */
   --v2-side: #111a2e;
   --v2-side-text: #c5cde0;
   --v2-side-dim: #8f9ab4;
@@ -44,8 +53,8 @@
   --v2-mt: #9a27a6;
   --v2-cyan: #2ec5e6;
   --v2-magenta: #c13bd4;
-  --v2-helix: linear-gradient(90deg, var(--v2-cyan), var(--v2-magenta));
 
+  /* Ancestry series */
   --v2-s1: #2a78d6;
   --v2-s2: #eb6834;
   --v2-s3: #1baf7a;
@@ -56,6 +65,42 @@
   --v2-ancestry-shade-ink: #000000;
   --v2-ancestry-unknown: #626262;
 
+  /* Typography: system fonts only (offline, private, native per platform) */
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji",
+    "Segoe UI Emoji";
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-lg: 16px;
+  --fs-xl: 18px;
+  --lh-tight: 1.2;
+  --fw-regular: 400;
+  --fw-semibold: 600;
+
+  /* Spacing: 4px grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Radii and elevation */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgb(17 26 46 / 0.06), 0 1px 1px rgb(17 26 46 / 0.04);
+  --shadow-2: 0 4px 12px rgb(17 26 46 / 0.08), 0 1px 3px rgb(17 26 46 / 0.06);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+
+  /* Layout and scale */
   --v2-r: 8px;
   --v2-r-lg: 12px;
   --v2-h: 34px;
@@ -73,23 +118,25 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
+
   --c-bg: #0b1020;
   --c-surface: #121a30;
   --c-surface-2: #19233f;
   --c-surface-3: #212d4d;
+  --c-overlay: rgb(2 6 15 / 0.66);
   --c-border: #27324f;
   --c-border-strong: #3d4a6c;
   --c-text: #e8ecf6;
   --c-text-2: #b7c0d5;
   --c-text-3: #93a0bb;
-  --c-text-disabled: #64708a;
   --c-primary: #7fb2ff;
   --c-primary-hover: #a5c9ff;
   --c-primary-soft: rgb(127 178 255 / 0.14);
   --c-primary-soft-text: #a5c9ff;
+  --c-accent: #ef7fdc;
   --c-focus: #7fb2ff;
   --c-success: #57d394;
-  --c-success-soft: rgb(87 211 148 / 0.13);
   --c-warn: #f2b84f;
   --c-warn-soft: rgb(242 184 79 / 0.12);
   --c-warn-border: rgb(242 184 79 / 0.4);
@@ -99,9 +146,10 @@
   --c-info-soft: rgb(86 212 238 / 0.12);
 
   --v2-side: #080c18;
-  --v2-act: #2ec5e6;
-  --v2-act-hover: #6ad8f1;
-  --v2-on-act: #06121f;
+  /* Light neutral primary action (16.0:1 with --v2-on-act; hover 13.2:1) */
+  --v2-act: #e8ecf6;
+  --v2-act-hover: #d0d8eb;
+  --v2-on-act: #0b1020;
   --v2-y: #56d4ee;
   --v2-mt: #e792f0;
 
@@ -114,4 +162,13 @@
   --v2-s7: #9085e9;
   --v2-ancestry-shade-ink: #ffffff;
   --v2-ancestry-unknown: #a0a0a0;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 4px 14px rgb(0 0 0 / 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+  }
 }

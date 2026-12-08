@@ -108,9 +108,9 @@
             onclick={toggleSortDirection}
           >
             {#if sort.direction === "descending"}
-              <ArrowDown size={14} aria-hidden="true" />
+              <ArrowDown size={16} aria-hidden="true" />
             {:else}
-              <ArrowUp size={14} aria-hidden="true" />
+              <ArrowUp size={16} aria-hidden="true" />
             {/if}
           </button>
         {/if}
@@ -122,7 +122,7 @@
         disabled={disabled || !sort}
         onclick={() => onSortChange?.(null)}
       >
-        <RotateCcw size={13} aria-hidden="true" />
+        <RotateCcw size={16} aria-hidden="true" />
         <span>{message("next.table.resetOrder")}</span>
       </button>
     {/if}

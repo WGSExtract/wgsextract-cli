@@ -1,3 +1,4 @@
+import { toolIcon, type WgseIconName } from "../icons/wgse-icons.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import { catalog } from "../tools/catalog.ts";
 import { message } from "../locale.ts";
@@ -16,6 +17,17 @@ const taskNames: Record<string, () => string> = {
   "example-genome/download": () => message("next.jobs.task.downloadExample"),
 };
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
+
+export function jobIcon(op?: string): WgseIconName | undefined {
+  if (!op) return undefined;
+  const matched = toolFor(op);
+  if (matched) return toolIcon(matched.slug);
+  if (op.startsWith("vcf/")) return "vcf";
+  if (op.startsWith("ancestry/")) return "ancestry";
+  if (op.startsWith("lineage/y")) return "y-chromosome";
+  if (op.startsWith("lineage/mt")) return "mtdna";
+  return undefined;
+}
 
 export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });

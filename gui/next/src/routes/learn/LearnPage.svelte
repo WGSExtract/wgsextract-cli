@@ -199,10 +199,10 @@
     />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
       <a class="v2-link" href="/next/" rel="prev">
-        <ChevronLeft size={14} aria-hidden="true" />{message("next.ui.routes.learnPage.back-to-your-library")}
+        <ChevronLeft size={16} aria-hidden="true" />{message("next.ui.routes.learnPage.back-to-your-library")}
       </a>
       <a class="v2-link" href={learnHref("dna")} rel="next">
-        {message("next.ui.routes.learnPage.start-dna-genomes")}<ChevronRight size={14} aria-hidden="true" />
+        {message("next.ui.routes.learnPage.start-dna-genomes")}<ChevronRight size={16} aria-hidden="true" />
       </a>
     </nav>
   {:else if lesson && Body}
@@ -225,11 +225,11 @@
       {/key}
       <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
         <a class="v2-link" href={learnHref(previous?.id)} rel="prev">
-          <ChevronLeft size={14} aria-hidden="true" />{previous ? message(previous.title) : text.basics}
+          <ChevronLeft size={16} aria-hidden="true" />{previous ? message(previous.title) : text.basics}
         </a>
         <span class="v2-small v2-muted">{text.position(index + 1, lessons.length)}</span>
         <a class="v2-link" href={learnHref(next?.id ?? "glossary")} rel="next">
-          {next ? text.next(message(next.title)) : text.finish}<ChevronRight size={14} aria-hidden="true" />
+          {next ? text.next(message(next.title)) : text.finish}<ChevronRight size={16} aria-hidden="true" />
         </a>
       </nav>
     </article>

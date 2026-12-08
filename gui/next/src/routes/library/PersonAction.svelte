@@ -48,23 +48,23 @@
     data-size="small"
     onclick={(event) => quickFix?.open(event.currentTarget, person.id)}
   >
-    <Wrench size={14} aria-hidden="true" />{text.quickFix(quickFix.count(person.id))}
+    <Wrench size={16} aria-hidden="true" />{text.quickFix(quickFix.count(person.id))}
   </button>
 {:else}
   {#if fixes.length}
     <button type="button" class="ui-button" data-size="small" onclick={() => review(fixes)}>
-      <Wrench size={14} aria-hidden="true" />{text.fixCount(fixes.length)}
+      <Wrench size={16} aria-hidden="true" />{text.fixCount(fixes.length)}
     </button>
   {:else if dna && !(work && active(work))}
     <a class="ui-button" data-kind="quiet" data-size="small" href={jobHref(dna.id)}>
       {text.dnaReady}
-      <ChevronRight size={14} aria-hidden="true" />
+      <ChevronRight size={16} aria-hidden="true" />
     </a>
   {:else if !work && showDna && person.files.some(canMakeDna)}
     <a class="ui-button" data-size="small" href={dnaTestHref(person)}>
       <WgseIcon name="microarray" size={16} aria-hidden="true" />{text.makeDna}
     </a>
   {:else if canEdit && !person.files.length}
-    <a class="ui-button" data-size="small" href={addHref(person)}><Plus size={14} aria-hidden="true" />{text.add}</a>
+    <a class="ui-button" data-size="small" href={addHref(person)}><Plus size={16} aria-hidden="true" />{text.add}</a>
   {/if}
 {/if}
