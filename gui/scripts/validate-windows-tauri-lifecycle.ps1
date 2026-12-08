@@ -4,8 +4,8 @@ param(
     # in %ProgramFiles%; CurrentUser in the user's own folder. Each user's data is in their AppData either way.
     [ValidateSet("AllUsers", "CurrentUser")]
     [string]$InstallScope = "AllUsers",
-    # AllUsers only: first install for the current user in the folder releases up to 0.14 used, as an upgrade
-    # from one of them, and check that the install for every user replaces that copy.
+    # AllUsers only: first install the last 0.14 release, the last to install for the current user only, then
+    # check that an install for every user replaces that copy and keeps the user's setup and data.
     [switch]$ReplaceCurrentUserInstall,
     [string]$WorkspaceDirectory = "$HOME\wgs-extract",
     [string]$LogDirectory = "tmp\tauri-lifecycle",
@@ -53,12 +53,22 @@ $script:AdminBroker = $null
 $ProductName = "WGSExtract"
 $AllUsersInstallDirectory = Join-Path $env:ProgramFiles $ProductName
 $CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\$ProductName"
-# Releases up to 0.14 installed for the current user only, here.
+# Releases up to 0.14 installed for the current user only, here. The upgrade run installs the last of them, as
+# published in $ReleaseRepository, with a Start-menu shortcut for this user.
 $LegacyCurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA $ProductName
+$LegacyReleaseLine = "0.14"
+$ReleaseRepository = "WGSExtract/wgsextract-cli"
+$CurrentUserStartMenuShortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "$ProductName.lnk"
 $InstallDirectory = if ($InstallScope -eq "AllUsers") { $AllUsersInstallDirectory } else { $CurrentUserInstallDirectory }
 # An elevated administrator's default is an install for every user (#2154), as in a silent admin install or an
-# update, so the plain AllUsers run passes no scope flag.
-$InstallWithDefaultScope = $InstallScope -eq "AllUsers" -and -not $ReplaceCurrentUserInstall
+# update, so the AllUsers runs pass no scope flag; over a 0.14 copy too, which recorded no scope.
+$InstallWithDefaultScope = $InstallScope -eq "AllUsers"
+# Written to the user's app data and setup's runtime before the upgrade, which must keep them.
+$UserDataMarkers = @(
+    (Join-Path $AppDataDirectory "lifecycle-marker.txt"),
+    (Join-Path $Runtime "lifecycle-marker.txt")
+)
+$script:LegacyReleaseTag = ""
 $UninstallKeyPath = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$ProductName"
 # Where the installer records the folder (MANUPRODUCTKEY) and installs the next time; a silent uninstall keeps
 # it. Its manufacturer is the second part of the identifier, dev.wgsextract-gui.
@@ -198,6 +208,7 @@ function Write-Summary {
         stages = $script:StageResults
         installScope = $InstallScope
         replaceCurrentUserInstall = [bool]$ReplaceCurrentUserInstall
+        legacyReleaseTag = $script:LegacyReleaseTag
         installWithDefaultScope = $InstallWithDefaultScope
         installDirectory = $InstallDirectory
         workspaceDirectory = $WorkspaceDirectory
@@ -231,7 +242,7 @@ function Invoke-External {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
         [string[]]$Arguments = @(),
-        # Passed as written, for NSIS's /D= and _?=, which must come last and unquoted even with spaces.
+        # Passed as written, for NSIS's _?=, which must come last and unquoted even with spaces.
         [string]$ArgumentString = "",
         [int]$TimeoutSeconds = 120,
         [string]$WorkingDirectory = (Get-Location).Path,
@@ -441,7 +452,6 @@ function Install-App {
     param(
         [Parameter(Mandatory = $true)][string]$Scope,
         [Parameter(Mandatory = $true)][string]$Directory,
-        [switch]$PassDirectory,
         # Run the installer without a scope flag; the checks below prove it chose $Scope.
         [switch]$DefaultScope,
         [string]$Name = "install"
@@ -449,9 +459,6 @@ function Install-App {
 
     $resolvedInstaller = Resolve-InstallerPath
     $arguments = if ($DefaultScope) { "/S" } else { "/S /$Scope" }
-    if ($PassDirectory) {
-        $arguments += " /D=$Directory"
-    }
     Invoke-External -FilePath $resolvedInstaller -ArgumentString $arguments -TimeoutSeconds $InstallTimeoutSeconds -Name $Name | Out-Null
     Assert-Exists -Paths @(
         $Directory,
@@ -465,20 +472,94 @@ function Install-App {
     return "$Scope $Directory"
 }
 
+function Get-ExecutableVersion {
+    param([Parameter(Mandatory = $true)][string]$Executable)
+
+    $versionInfo = (Get-Item -LiteralPath $Executable).VersionInfo
+    foreach ($candidate in @($versionInfo.ProductVersion, $versionInfo.FileVersion)) {
+        if ($candidate -and $candidate -match '\d+\.\d+\.\d+') {
+            return $Matches[0]
+        }
+    }
+    throw "Could not read the version of $Executable."
+}
+
+# Downloads the installer of the last published $LegacyReleaseLine release, as validate-windows-tauri-update.ps1
+# downloads releases.
+function Get-LegacyReleaseInstaller {
+    param([Parameter(Mandatory = $true)][string]$Directory)
+
+    $listed = Invoke-External -FilePath "gh" -Arguments @(
+        "release", "list", "--repo", $ReleaseRepository, "--exclude-drafts", "--exclude-pre-releases",
+        "--limit", "200", "--json", "tagName"
+    ) -Name "gh-release-list"
+    $pattern = "^v$([regex]::Escape($LegacyReleaseLine))\.\d+$"
+    $tags = @(
+        Get-Content -LiteralPath $listed.stdout -Raw | ConvertFrom-Json |
+            ForEach-Object { [string]$_.tagName } |
+            Where-Object { $_ -match $pattern } |
+            Sort-Object { [version]$_.Substring(1) } -Descending
+    )
+    if ($tags.Count -eq 0) {
+        throw "No published v$LegacyReleaseLine.x release in $ReleaseRepository."
+    }
+    Invoke-External -FilePath "gh" -Arguments @(
+        "release", "download", $tags[0], "--repo", $ReleaseRepository, "-p", "*_x64-setup.exe", "-D", $Directory, "--clobber"
+    ) -TimeoutSeconds 300 -Name "gh-release-download" | Out-Null
+    $installers = @(Get-ChildItem -LiteralPath $Directory -Filter "*_x64-setup.exe" -File)
+    if ($installers.Count -ne 1) {
+        throw "Expected one Windows installer in release $($tags[0]); found $($installers.Count)."
+    }
+    return [ordered]@{ tag = $tags[0]; version = $tags[0].Substring(1); installer = $installers[0].FullName }
+}
+
+# The copy an administrator upgrades from: the last 0.14 release, installed as it was, with no scope flag.
+function Install-LegacyRelease {
+    $downloadDirectory = New-Item -ItemType Directory -Force -Path (Join-Path ([System.IO.Path]::GetTempPath()) "wgsextract-legacy-release-$PID")
+    try {
+        $release = Get-LegacyReleaseInstaller -Directory $downloadDirectory.FullName
+        $script:LegacyReleaseTag = $release.tag
+        Invoke-External -FilePath $release.installer -ArgumentString "/S" -TimeoutSeconds $InstallTimeoutSeconds -Name "install-legacy-release" | Out-Null
+    }
+    finally {
+        Remove-Tree -LiteralPath $downloadDirectory.FullName
+        # The app and its setup run without the workflow's token, as on a user's machine.
+        Remove-Item -LiteralPath Env:GH_TOKEN -ErrorAction SilentlyContinue
+    }
+    $executable = Join-Path $LegacyCurrentUserInstallDirectory "wgsextract-gui.exe"
+    Assert-Exists -Paths @($executable, (Join-Path $LegacyCurrentUserInstallDirectory "uninstall.exe"), $CurrentUserStartMenuShortcut)
+    Assert-UninstallEntry -Scope "CurrentUser" -Directory $LegacyCurrentUserInstallDirectory
+    Assert-InstallLocation -Scope "CurrentUser" -Directory $LegacyCurrentUserInstallDirectory
+    $version = Get-ExecutableVersion -Executable $executable
+    if ($version -ne $release.version) {
+        throw "$executable is version $version, not $($release.version)."
+    }
+    return "$($release.tag) in $LegacyCurrentUserInstallDirectory"
+}
+
+function Write-UserDataMarkers {
+    foreach ($marker in $UserDataMarkers) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker) | Out-Null
+        Write-Utf8File -LiteralPath $marker -Value "written before the install for every user`n"
+    }
+    return ($UserDataMarkers -join '; ')
+}
+
 # #2154: installing for every user over a copy installed for the current user removes that copy as an
-# update would (the user's data stays), with its uninstall entry.
+# update would, with its uninstall entry, install location and Start-menu shortcut. The user's app data and
+# setup's runtime stay, which the uninstall's /UPDATE ensures.
 function Assert-CurrentUserCopyReplaced {
     Assert-NotExists -Paths @(
-        (Join-Path $LegacyCurrentUserInstallDirectory "wgsextract-gui.exe"),
-        (Join-Path $LegacyCurrentUserInstallDirectory "uninstall.exe"),
-        (Get-UninstallKey -Scope "CurrentUser")
+        $LegacyCurrentUserInstallDirectory,
+        (Get-UninstallKey -Scope "CurrentUser"),
+        (Get-ScopeKey -Scope "CurrentUser" -KeyPath $InstallLocationKeyPath),
+        $CurrentUserStartMenuShortcut
     )
-    if (Test-Path -LiteralPath $LegacyCurrentUserInstallDirectory) {
-        $left = @(Get-ChildItem -LiteralPath $LegacyCurrentUserInstallDirectory -Recurse -Force -File)
-        Remove-Tree -LiteralPath $LegacyCurrentUserInstallDirectory
-        return "replaced; removed $($left.Count) leftover file(s) from $LegacyCurrentUserInstallDirectory"
-    }
-    return "replaced; $LegacyCurrentUserInstallDirectory removed"
+    Assert-Exists -Paths $UserDataMarkers
+    # Setup then installs a runtime of its own where the marker was.
+    Remove-Tree -LiteralPath $Runtime
+    Remove-Item -LiteralPath $UserDataMarkers[0]
+    return "replaced; app data and runtime kept"
 }
 
 function Invoke-Uninstaller {
@@ -870,9 +951,8 @@ try {
     Invoke-Stage -Name "uninstall-existing" -ScriptBlock { Uninstall-ExistingApps }
     Invoke-Stage -Name "clear-install-data" -ScriptBlock { Clear-InstallData }
     if ($ReplaceCurrentUserInstall) {
-        Invoke-Stage -Name "install-current-user-copy" -ScriptBlock {
-            Install-App -Scope "CurrentUser" -Directory $LegacyCurrentUserInstallDirectory -PassDirectory -Name "install-current-user-copy"
-        }
+        Invoke-Stage -Name "install-legacy-release" -ScriptBlock { Install-LegacyRelease }
+        Invoke-Stage -Name "write-user-data-markers" -ScriptBlock { Write-UserDataMarkers }
     }
     Invoke-Stage -Name "install" -ScriptBlock {
         Install-App -Scope $InstallScope -Directory $InstallDirectory -DefaultScope:$InstallWithDefaultScope
