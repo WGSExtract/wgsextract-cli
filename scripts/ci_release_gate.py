@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -49,8 +49,12 @@ LAB = "install_lab.yml"
 MACOS_WORKFLOWS = (CLI_SMOKE, GUI, LAB, MACOS_OS_GATE, *MACOS_BUILD_GATES)
 # The REST API hides dispatch inputs, so gates whose inputs change what a run
 # proves expose them in run-name. A rerun reuses a passed gate only if its
-# title is the one the preflight's own dispatch gets.
-DEFAULT_TITLES = {"ubuntu_ci.yml": "CI Ubuntu", "windows_ci.yml": "CI Windows"}
+# title is the one the preflight's own dispatch gets. Full-suite dispatches
+# have their own title because older tags name narrowed dispatches by default.
+FULL_SUITE_TITLES = {
+    "ubuntu_ci.yml": "CI Ubuntu: full suite",
+    "windows_ci.yml": "CI Windows: full suite",
+}
 # Successful runs on at most this many commits are compared per build gate.
 BUILD_COMMITS_COMPARED = 10
 
@@ -305,7 +309,7 @@ def run_time(value: object) -> datetime:
 
 def stable_success(
     repository: str, tag: str, sha: str, workflow: str, listed: dict[str, Any]
-) -> int:
+) -> tuple[int, int]:
     run_id = listed["id"]
     if type(run_id) is not int or run_id < 1:
         raise ValueError(f"{workflow} did not return a run ID")
@@ -322,13 +326,13 @@ def stable_success(
         f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}",
         flush=True,
     )
-    return run_id
+    return run_id, attempt
 
 
 def prior_gates(
     repository: str, tag: str, sha: str, *, local_macos: bool
-) -> dict[str, int]:
-    """Select passed dispatches of this tag and commit that a rerun can reuse."""
+) -> dict[str, tuple[int, int]]:
+    """Select the run and attempt of each reusable passed dispatch of this tag."""
     passed: dict[str, list[dict[str, Any]]] = {}
     for run in tagged_dispatches(repository, tag, sha):
         if run["status"] == "completed" and run.get("conclusion") == "success":
@@ -356,8 +360,8 @@ def prior_gates(
     if smoke is not None:
         chosen[CLI_SMOKE] = smoke
     for workflow in required_gates(local_macos):
-        if workflow not in (CLI_SMOKE, GUI, LAB, *MACOS_BUILD_GATES):
-            listed = newest(workflow, DEFAULT_TITLES.get(workflow))
+        if workflow not in (CLI_SMOKE, GUI, LAB):
+            listed = newest(workflow, FULL_SUITE_TITLES.get(workflow))
             if listed is not None:
                 chosen[workflow] = listed
     # Prefer a GUI run whose Install Lab also passed; the publish step needs
@@ -370,14 +374,15 @@ def prior_gates(
         except ValueError as error:
             print(f"Not reusing {GUI} run {gui['id']}: {error}", flush=True)
             continue
-        # Install Lab checks the GUI run when it starts, so it must have
-        # started after the GUI run's current attempt finished.
+        # Install Lab checks the GUI run when it starts, so it must have been
+        # created after the GUI run's current attempt finished. A rerun resets
+        # run_started_at but keeps jobs that passed in earlier attempts.
         lab = next(
             (
                 run
                 for run in passed.get(f".github/workflows/{LAB}", [])
                 if run.get("display_title") == lab_title(gui["id"])
-                and run_time(run["run_started_at"]) > run_time(gui["updated_at"])
+                and run_time(run["created_at"]) > run_time(gui["updated_at"])
             ),
             None,
         )
@@ -409,8 +414,10 @@ def build_run_is_first_party_success(
     )
 
 
-def satisfied_build_gates(repository: str, sha: str) -> dict[str, int]:
-    """Find successful macOS build gate runs with the same build inputs as sha."""
+def satisfied_build_gates(
+    repository: str, sha: str, reused: Collection[str]
+) -> dict[str, int]:
+    """Find passed runs with sha's build inputs for macOS build gates not reused."""
     trees: dict[str, list[dict[str, Any]] | None] = {}
 
     def digest(commit: str, inputs: BuildInputs) -> str | None:
@@ -427,6 +434,8 @@ def satisfied_build_gates(repository: str, sha: str) -> dict[str, int]:
 
     satisfied: dict[str, int] = {}
     for workflow, inputs in MACOS_BUILD_INPUTS.items():
+        if workflow in reused:
+            continue
         wanted = digest(sha, inputs)
         if wanted is None:
             continue
@@ -494,9 +503,11 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
     local_macos = macos_release_certified(repository, tag, sha, gh_api)
     if local_macos:
         print(f"Using local macOS ARM64 certification for {tag} ({sha})", flush=True)
-    # Reused runs of this tag are checked again below like new dispatches.
-    pending = prior_gates(repository, tag, sha, local_macos=local_macos)
-    built = satisfied_build_gates(repository, sha)
+    # Reused runs of this tag are checked again below like new dispatches, and
+    # must still be on the attempt that was selected.
+    reused = prior_gates(repository, tag, sha, local_macos=local_macos)
+    pending = {workflow: run_id for workflow, (run_id, _) in reused.items()}
+    built = satisfied_build_gates(repository, sha, reused)
     macos = macos_dispatches(
         repository, tag, {**pending, **built}, local_macos=local_macos
     )
@@ -550,6 +561,8 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
                 continue
             attempt = completed_attempt(run, workflow, run_id)
             if attempt is not None:
+                if reused.get(workflow, (run_id, attempt)) != (run_id, attempt):
+                    raise ValueError(f"{workflow} run {run_id} changed after selection")
                 del pending[workflow]
                 if workflow == GUI:
                     gui_id = run_id

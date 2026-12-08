@@ -21,6 +21,8 @@ from tests.test_ci_release_gate import (
     SHARED_NATIVE_TEST,
     TAG,
     PreflightAPI,
+    missing_local_certification,  # noqa: F401 (autouse fixture)
+    release_artifact_id,
     tree,
 )
 from tests.test_github_actions_policy import WORKFLOWS
@@ -41,7 +43,7 @@ def passed_release(api: PreflightAPI) -> dict[str, int]:
         }.get(workflow)
         changes: dict[str, Any] = {"display_title": title} if title else {}
         if workflow == gate.LAB:
-            changes["run_started_at"] = "2026-01-01T02:00:00Z"
+            changes["created_at"] = changes["run_started_at"] = "2026-01-01T02:00:00Z"
         api.add_prior(run_id, workflow, **changes)
     api.app_input = str(GUI_PRIOR)
     return ids
@@ -60,7 +62,10 @@ def test_rerun_dispatches_only_the_gate_that_has_not_passed_on_the_tag(
     # Install Lab names the GUI run it tested, so a new GUI run needs a new lab.
     assert api.dispatched == ([missing, gate.LAB] if missing == gate.GUI else [missing])
     if missing != gate.GUI:
-        assert (result.gui_run, result.gui_artifact) == (GUI_PRIOR, 42)
+        assert (result.gui_run, result.gui_artifact) == (
+            GUI_PRIOR,
+            release_artifact_id(GUI_PRIOR),
+        )
     if missing != gate.CLI_SMOKE:
         assert (result.smoke_run, result.smoke_attempt) == (ids[gate.CLI_SMOKE], 1)
 
@@ -73,8 +78,11 @@ def test_rerun_dispatches_only_the_gate_that_has_not_passed_on_the_tag(
         ("gui-failed", [gate.GUI, gate.LAB]),
         ("lab-other-gui", [gate.LAB]),
         ("lab-before-gui-finished", [gate.LAB]),
+        ("lab-rerun-after-gui-finished", [gate.LAB]),
         ("lab-cancelled", [gate.LAB]),
         ("ubuntu-narrowed", ["ubuntu_ci.yml"]),
+        ("ubuntu-default-title", ["ubuntu_ci.yml"]),
+        ("windows-default-title", ["windows_ci.yml"]),
         ("windows-failed", ["windows_ci.yml"]),
         ("smoke-without-macos", [gate.CLI_SMOKE]),
     ],
@@ -94,11 +102,23 @@ def test_rerun_refuses_reuse_that_would_weaken_the_release(
         "gui-failed": lambda: gui.update(conclusion="failure"),
         "lab-other-gui": lambda: lab.update(display_title=gate.lab_title(7)),
         "lab-before-gui-finished": lambda: lab.update(
-            run_started_at="2026-01-01T00:30:00Z"
+            created_at="2026-01-01T00:30:00Z", run_started_at="2026-01-01T00:30:00Z"
+        ),
+        # A failed-jobs rerun restarts the clock but keeps jobs that tested the
+        # GUI run's earlier attempt.
+        "lab-rerun-after-gui-finished": lambda: lab.update(
+            created_at="2026-01-01T00:30:00Z", run_started_at="2026-01-01T02:00:00Z"
         ),
         "lab-cancelled": lambda: lab.update(conclusion="cancelled"),
         "ubuntu-narrowed": lambda: runs[ids["ubuntu_ci.yml"]].update(
             display_title="CI Ubuntu: optional tools only"
+        ),
+        # Tags from before run-name give narrowed dispatches the default name.
+        "ubuntu-default-title": lambda: runs[ids["ubuntu_ci.yml"]].update(
+            display_title="CI Ubuntu"
+        ),
+        "windows-default-title": lambda: runs[ids["windows_ci.yml"]].update(
+            display_title="CI Windows"
         ),
         "windows-failed": lambda: runs[ids["windows_ci.yml"]].update(
             conclusion="failure"
@@ -118,6 +138,53 @@ def test_rerun_refuses_reuse_that_would_weaken_the_release(
     else:
         # The new lab tests the reused GUI run that publish will download.
         assert (result.gui_run, api.app_input) == (GUI_PRIOR, str(GUI_PRIOR))
+    assert result.gui_artifact == release_artifact_id(result.gui_run)
+
+
+@pytest.mark.parametrize("lab_passed", [True, False])
+def test_rerun_prefers_a_candidate_gui_run_whose_install_lab_passed(
+    monkeypatch: pytest.MonkeyPatch, lab_passed: bool
+) -> None:
+    api = PreflightAPI("", {})
+    passed_release(api)
+    newer_gui = GUI_PRIOR + 100
+    api.add_prior(newer_gui, gate.GUI, display_title=gate.gui_title(TAG))
+    api.prior.insert(0, api.prior.pop())  # GitHub lists the newest run first.
+    if not lab_passed:
+        api.prior = [run for run in api.prior if not run["path"].endswith(gate.LAB)]
+        api.app_input = str(newer_gui)
+    monkeypatch.setattr(gate, "api", api.request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    result = gate.preflight(REPO, TAG, SHA)
+    expected_gui = GUI_PRIOR if lab_passed else newer_gui
+    assert api.dispatched == ([] if lab_passed else [gate.LAB])
+    assert (result.gui_run, result.gui_artifact) == (
+        expected_gui,
+        release_artifact_id(expected_gui),
+    )
+
+
+@pytest.mark.parametrize("workflow", [gate.GUI, gate.LAB, "ubuntu_ci.yml"])
+@pytest.mark.parametrize("rerun", ["during selection", "after selection"])
+def test_reused_gate_rerun_before_it_is_polled_fails_preflight(
+    monkeypatch: pytest.MonkeyPatch, workflow: str, rerun: str
+) -> None:
+    api = PreflightAPI("", {})
+    run_id = passed_release(api)[workflow]
+    endpoint = f"repos/{REPO}/actions/runs/{run_id}"
+    if rerun == "during selection":
+        api.runs[run_id] = {**api.runs[run_id], "run_attempt": 2}
+
+    def request(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        result = api.request(path, payload)
+        if path == endpoint:
+            api.runs[run_id] = {**result, "run_attempt": 2}
+        return result
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    with pytest.raises(ValueError, match=f"{workflow} run {run_id} changed {rerun}"):
+        gate.preflight(REPO, TAG, SHA)
 
 
 BUILD_COMMIT = "c" * 40
@@ -191,6 +258,47 @@ def test_macos_build_gate_ignores_foreign_or_unfinished_runs(
     assert "macos_aligners.yml" in api.dispatched
 
 
+def test_macos_build_gate_ignores_a_run_rerun_after_it_was_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+    api.add_prior(2001, "macos_aligners.yml", head_branch="main", head_sha=BUILD_COMMIT)
+    api.runs[2001] = {**api.prior[0], "run_attempt": 2}
+    monkeypatch.setattr(gate, "api", api.request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    gate.preflight(REPO, TAG, SHA)
+    assert "macos_aligners.yml" in api.dispatched
+
+
+def test_macos_build_gate_compares_only_the_newest_commits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+    for offset in range(gate.BUILD_COMMITS_COMPARED + 1):
+        commit = f"{offset:040x}"
+        api.add_prior(
+            2001 + offset, "macos_aligners.yml", head_branch="main", head_sha=commit
+        )
+        if offset < gate.BUILD_COMMITS_COMPARED:
+            api.trees[commit] = tree({**BUILD_TREE, ALIGNER_SOURCE: "2" * 40})
+    monkeypatch.setattr(gate, "api", api.request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    gate.preflight(REPO, TAG, SHA)
+    assert "macos_aligners.yml" in api.dispatched
+
+
+def test_rerun_reuses_a_passed_build_gate_of_the_tag_without_a_content_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI("", {})
+    passed_release(api)
+    api.trees[SHA] = tree(BUILD_TREE, truncated=True)
+    monkeypatch.setattr(gate, "api", api.request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    gate.preflight(REPO, TAG, SHA)
+    assert api.dispatched == []
+
+
 def test_truncated_tree_never_satisfies_a_build_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -203,8 +311,10 @@ def test_truncated_tree_never_satisfies_a_build_gate(
     assert "macos_clair3.yml" in api.dispatched
 
 
-def run_name(workflow: str, inputs: dict[str, str | bool]) -> str:
-    """Evaluate a workflow's run-name for a dispatch, like GitHub does."""
+def run_name(
+    workflow: str, inputs: dict[str, str | bool], event: str = "workflow_dispatch"
+) -> str:
+    """Evaluate a workflow's run-name for an event, like GitHub does."""
     source = (WORKFLOWS / workflow).read_text(encoding="utf-8")
     name = re.search(r"^name: (.+)$", source, re.M)
     assert name is not None
@@ -235,6 +345,13 @@ def run_name(workflow: str, inputs: dict[str, str | bool]) -> str:
                 result = value(operand)
             return result
         if (
+            isinstance(node, ast.Compare)
+            and ast.unparse(node.left) == "github.event_name"
+            and isinstance(node.ops[0], ast.Eq)
+            and isinstance(node.comparators[0], ast.Constant)
+        ):
+            return event == node.comparators[0].value
+        if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id == "format"
@@ -252,12 +369,18 @@ def test_reuse_titles_match_the_run_names_of_the_preflight_dispatches() -> None:
     assert run_name(
         gate.LAB, {"app_run": str(gui_run), "candidate": True}
     ) == gate.lab_title(gui_run)
-    for workflow, title in gate.DEFAULT_TITLES.items():
+    for workflow, title in gate.FULL_SUITE_TITLES.items():
         assert run_name(workflow, {}) == title
+        assert run_name(workflow, {}, event="schedule") != title
     assert run_name(gate.CLI_SMOKE, {}) == gate.FULL_SMOKE_TITLE
     assert run_name(gate.CLI_SMOKE, {"skip-macos": True}) == gate.NON_MACOS_SMOKE_TITLE
     # App release names stay what app_release_watch.yml counts.
     assert run_name(gate.LAB, {"app_release": TAG}) == f"Install Lab: app {TAG}"
+    # A non-candidate dispatch can spell the candidate title through its tag,
+    # but it can't pass: it checks out refs/tags/<tag>, which doesn't exist,
+    # and its publish job refuses a draft release.
+    spoof = run_name(gate.GUI, {"tag": f"{TAG} (candidate)"})
+    assert spoof == gate.gui_title(TAG)
 
 
 @pytest.mark.parametrize(
@@ -281,13 +404,13 @@ def test_other_dispatch_inputs_never_get_a_reusable_title(
     reusable = {
         gate.GUI: gate.gui_title(TAG),
         gate.LAB: gate.lab_title(1234),
-        **gate.DEFAULT_TITLES,
+        **gate.FULL_SUITE_TITLES,
     }
     assert run_name(workflow, inputs) != reusable[workflow]
 
 
 def test_every_gate_input_that_changes_a_run_is_in_its_title() -> None:
-    titled = {gate.CLI_SMOKE, gate.GUI, gate.LAB, *gate.DEFAULT_TITLES}
+    titled = {gate.CLI_SMOKE, gate.GUI, gate.LAB, *gate.FULL_SUITE_TITLES}
     for name in gate.required_gates(False):
         source = (WORKFLOWS / name).read_text(encoding="utf-8")
         dispatch = yaml.safe_load(source)[True]["workflow_dispatch"] or {}

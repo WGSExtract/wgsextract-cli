@@ -125,21 +125,27 @@ publishes only after preflight passes.
    Release's own dispatch gets counts: the full CLI smoke (or the Linux and
    Windows smoke with local certification), `GUI distribution: vX.Y.Z
    (candidate)`, `Install Lab: app run RUN (candidate)` naming the reused GUI
-   run and started after it finished, and the full `CI Ubuntu` and `CI Windows`
-   suites. A reused GUI run's release artifact must still be unique and
-   unexpired; publishing uploads that run's artifact. A new GUI run always gets a
-   new Install Lab run.
+   run and created after it finished, and `CI Ubuntu: full suite` and
+   `CI Windows: full suite`. Tags from before these run names give every
+   dispatch of those workflows its default name, so their runs aren't reused.
+   A reused run must still be on the attempt that was selected. A reused GUI
+   run's release artifact must still be unique and unexpired; publishing
+   uploads that run's artifact. A new GUI run always gets a new Install Lab run.
 
    The macOS build gates (`macos_aligners.yml`, `macos_deepvariant.yml`,
    `macos_clair3.yml`) build and test only; the release ships none of their
-   output. Each one passes without a dispatch when a successful first-party run
-   of it, on any commit, had the same build inputs as the tag: the sources and
+   output. One that hasn't passed on the tag still needs no dispatch when a
+   successful first-party run of it, on any commit, had the same build inputs
+   as the tag: the sources and
    recipes it builds (`native/` apart from `native/deepvariant/` and
    `native/clair3/` for the aligners, `native/deepvariant/` and
    `native/tests/` for DeepVariant, `packaging/wgse-clair3/` and `native/clair3/`
    for Clair3), `LICENSE`, the workflow file and the local actions it uses.
-   Markdown files aren't build inputs. The log names the run that satisfied
-   each gate. So with local certification (`just certify --release-tag`),
+   Markdown files aren't build inputs. The runner image, Homebrew packages and
+   the Clair3 channel solve aren't part of the match, and a matching run can be
+   of any age, so a match shows the inputs built then, not that they build
+   today. The log names the run that satisfied each gate. So with local
+   certification (`just certify --release-tag`),
    the only hosted macOS jobs left are GUI distribution's macOS build (the
    signed app) and Install Lab's macOS jobs, plus the build gates when their
    inputs changed.
