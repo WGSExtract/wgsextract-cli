@@ -18,6 +18,7 @@ import hashlib
 import heapq
 import io
 import json
+import logging
 import math
 import re
 import sys
@@ -28,6 +29,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
+
+import psutil
 
 from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
@@ -414,22 +417,147 @@ _TEMPLATE_ID_CACHE: ContextVar[dict[_TemplateIdKey, frozenset[str]] | None] = (
     ContextVar("template_id_cache", default=None)
 )
 
+_MIB = 1024**2
+# Measured on Linux x86-64 (Python 3.13) with sys.intern'd frozensets across
+# the packaged templates: 119 B/row for 1 template (575k rows, no cross-template
+# sharing yet), 78-87 B/row in a 2-file headerless merge (11 templates, 5.54M
+# rows; +324 MB peak RSS, +429-483 MB resident), and 72 B/row across all 18
+# packaged templates (9.82M rows, +706 MB resident). Using 80 B/row with a 2x
+# safety factor plus 1 GiB headroom keeps 16 GB laptops and busy hosts clear of
+# swapping.
+TEMPLATE_CACHE_BYTES_PER_ROW = 80
+TEMPLATE_CACHE_SAFETY_FACTOR = 2
+TEMPLATE_CACHE_HEADROOM_BYTES = 1024**3  # 1 GiB
+
+
+def template_cache_required_bytes(row_count: int) -> int:
+    """Available memory required to enable the template ID cache for ``row_count`` rows."""
+    estimated = max(0, row_count) * TEMPLATE_CACHE_BYTES_PER_ROW
+    return TEMPLATE_CACHE_SAFETY_FACTOR * estimated + TEMPLATE_CACHE_HEADROOM_BYTES
+
+
+def selected_template_rows(
+    template_roots: Sequence[str] | None,
+    *,
+    catalogue: Sequence[Revision] | None = None,
+) -> int:
+    """Total marker rows across cacheable templates installed in ``template_roots``.
+
+    When ``template_roots`` is None, sums every cacheable template in the
+    catalogue as a conservative upper bound.
+    """
+    rows_by_template: dict[str, int] = {}
+    for revision in catalogue or load_catalogue():
+        if (
+            not revision.detectable
+            or not revision.template
+            or revision.template_relation not in {"exact", "same-markers"}
+        ):
+            continue
+        name = revision.template
+        if revision.markers > rows_by_template.get(name, 0):
+            rows_by_template[name] = revision.markers
+    if template_roots is None:
+        return sum(rows_by_template.values())
+    roots = list(template_roots)
+    if not roots:
+        return 0
+    total = 0
+    for name, markers in rows_by_template.items():
+        info = get_template_format(name)
+        if info is None:
+            continue
+        try:
+            _resolve_templates_for_format(roots, name, info)
+        except WGSExtractError:
+            continue
+        total += markers
+    return total
+
+
+def _configured_memory_cap_bytes() -> int | None:
+    """Configured ``memory_limit`` in bytes, or None when unset or ``auto``."""
+    from wgsextract_cli.core.alignment.samtools_commands import parse_memory
+    from wgsextract_cli.core.config import settings
+
+    raw = settings.get("memory_limit")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text or text.lower() == "auto":
+        return None
+    try:
+        amount, unit = parse_memory(text)
+    except ValueError:
+        logging.debug(
+            "Microarray template cache: ignoring unparseable memory_limit=%r", raw
+        )
+        return None
+    if amount <= 0:
+        return None
+    return int(amount * (1024**3 if unit == "G" else 1024**2))
+
+
+def _should_enable_template_cache(row_count: int) -> bool:
+    """Decide whether to cache parsed template IDs or stream them."""
+    estimated = max(0, row_count) * TEMPLATE_CACHE_BYTES_PER_ROW
+    required = template_cache_required_bytes(row_count)
+    try:
+        available = max(0, int(psutil.virtual_memory().available))
+    except (OSError, psutil.Error) as error:
+        logging.debug(
+            "Microarray template cache: disabled (unable to query available memory: %s)",
+            error,
+        )
+        return False
+    cap = _configured_memory_cap_bytes()
+    budget = min(available, cap) if cap is not None else available
+    enabled = budget >= required
+    cap_note = f", config memory_limit={cap / _MIB:.1f} MiB" if cap is not None else ""
+    logging.debug(
+        "Microarray template cache: %s (rows=%d, estimated=%.1f MiB, "
+        "required=%.1f MiB, available=%.1f MiB%s)",
+        "enabled" if enabled else "disabled (streaming)",
+        row_count,
+        estimated / _MIB,
+        required / _MIB,
+        available / _MIB,
+        cap_note,
+    )
+    return enabled
+
 
 @contextlib.contextmanager
-def template_id_cache() -> Iterator[None]:
-    """Parse each template body at most once while detecting several files.
+def template_id_cache(
+    template_roots: Sequence[str] | None = None,
+    *,
+    catalogue: Sequence[Revision] | None = None,
+) -> Iterator[bool]:
+    """Parse each template body at most once while detecting several files,
+    when available memory comfortably exceeds the estimated cache size.
 
     Entries are keyed by every body and delta base's path, mtime and size, so
     a changed template is parsed again. The IDs are interned, as templates
     share most markers. Single-file detection stays uncached: holding every
     installed template costs several hundred MB. Each thread has its own
-    scope, so concurrent detections never share entries."""
+    scope, so concurrent detections never share entries. Yields True when
+    caching is active and False when streaming."""
     if _TEMPLATE_ID_CACHE.get() is not None:
-        yield
+        yield True
+        return
+    rows = selected_template_rows(template_roots, catalogue=catalogue)
+    if rows == 0:
+        logging.debug(
+            "Microarray template cache: disabled (no cacheable templates in roots)"
+        )
+        yield False
+        return
+    if not _should_enable_template_cache(rows):
+        yield False
         return
     token = _TEMPLATE_ID_CACHE.set({})
     try:
-        yield
+        yield True
     finally:
         _TEMPLATE_ID_CACHE.reset(token)
 

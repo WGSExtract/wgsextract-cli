@@ -1,11 +1,15 @@
 import gzip
 import io
 import json
+import logging
 import zipfile
+from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from tests.smoke_utils import run_cli
+from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
 from wgsextract_cli.core.microarray.templates import (
     _PACKAGED_TEMPLATES,
@@ -218,7 +222,7 @@ def test_unseen_layout_scores_exactly_against_installed_templates(tmp_path):
 
 
 def test_template_id_cache_parses_each_body_once_until_it_changes(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, caplog
 ):
     body = tmp_path / "raw_file_templates" / "body" / "LDNA_V1.txt"
     body.parent.mkdir(parents=True)
@@ -234,18 +238,78 @@ def test_template_id_cache_parses_each_body_once_until_it_changes(
         "template_rows",
         lambda name, path: parsed.append(path) or real_rows(name, path),
     )
+    monkeypatch.delitem(config.settings, "memory_limit", raising=False)
     write(REVISED)
-    with revisions.template_id_cache():
-        first = revisions.template_ids("LDNA_V1", roots)
-        assert revisions.template_ids("LDNA_V1", roots) is first
-        assert first == {m for m, _, _ in REVISED} and len(parsed) == 1
-        write(REVISED[:-1])
-        assert revisions.template_ids("LDNA_V1", roots) == first - {REVISED[-1][0]}
-        assert len(parsed) == 2
+
+    # Threshold arithmetic and selected-template row estimation.
+    revisions.load_catalogue.cache_clear()
+    rows = revisions.selected_template_rows(roots)
+    assert rows == next(
+        r.markers for r in revisions.load_catalogue() if r.template == "LDNA_V1"
+    )
+    assert revisions.selected_template_rows(()) == 0
+    assert revisions.selected_template_rows([str(_PACKAGED_TEMPLATES)]) > rows
+    assert (
+        revisions.template_cache_required_bytes(0)
+        == revisions.TEMPLATE_CACHE_HEADROOM_BYTES
+    )
+    required = revisions.template_cache_required_bytes(rows)
+    assert required == (
+        revisions.TEMPLATE_CACHE_SAFETY_FACTOR
+        * rows
+        * revisions.TEMPLATE_CACHE_BYTES_PER_ROW
+        + revisions.TEMPLATE_CACHE_HEADROOM_BYTES
+    )
+
+    def set_available(num_bytes: int) -> None:
+        monkeypatch.setattr(
+            psutil, "virtual_memory", lambda: SimpleNamespace(available=num_bytes)
+        )
+
+    # Available memory at/above threshold enables caching until the body changes.
+    set_available(required)
+    with caplog.at_level(logging.DEBUG):
+        with revisions.template_id_cache(roots) as enabled:
+            assert enabled is True
+            first = revisions.template_ids("LDNA_V1", roots)
+            assert revisions.template_ids("LDNA_V1", roots) is first
+            assert first == {m for m, _, _ in REVISED} and len(parsed) == 1
+            write(REVISED[:-1])
+            assert revisions.template_ids("LDNA_V1", roots) == first - {REVISED[-1][0]}
+            assert len(parsed) == 2
+    assert "Microarray template cache: enabled" in caplog.text
+
+    # Below threshold falls back to streaming.
+    caplog.clear()
+    set_available(required - 1)
+    with caplog.at_level(logging.DEBUG):
+        with revisions.template_id_cache(roots) as enabled:
+            assert enabled is False
+            revisions.template_ids("LDNA_V1", roots)
+            revisions.template_ids("LDNA_V1", roots)
+            assert len(parsed) == 4
+    assert "Microarray template cache: disabled (streaming)" in caplog.text
+
+    # Config memory_limit caps the budget even with abundant host RAM.
+    caplog.clear()
+    set_available(64 * 1024**3)
+    monkeypatch.setitem(config.settings, "memory_limit", "512M")
+    with caplog.at_level(logging.DEBUG):
+        with revisions.template_id_cache(roots) as enabled:
+            assert enabled is False
+            revisions.template_ids("LDNA_V1", roots)
+            revisions.template_ids("LDNA_V1", roots)
+            assert len(parsed) == 6
+    assert "config memory_limit=" in caplog.text
+
+    monkeypatch.setitem(config.settings, "memory_limit", "auto")
+    with revisions.template_id_cache(roots) as enabled:
+        assert enabled is True
+
     # Outside a scope, as for single-file detection, nothing is kept.
     revisions.template_ids("LDNA_V1", roots)
     revisions.template_ids("LDNA_V1", roots)
-    assert len(parsed) == 4
+    assert len(parsed) == 8
 
 
 def test_estimated_runner_up_keeps_an_exact_best_ambiguous(tmp_path):
