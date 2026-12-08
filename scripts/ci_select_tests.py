@@ -32,6 +32,7 @@ CI_TESTS = (
     "tests/test_ci_changes.py",
     "tests/test_ci_bugfix_policy.py",
     "tests/test_ci_bugfix_red_green.py",
+    "tests/test_ci_bugfix_verdict.py",
     "tests/test_ci_landing.py",
     "tests/test_ci_required.py",
     "tests/test_ci_selection.py",

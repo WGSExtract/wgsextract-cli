@@ -15,10 +15,10 @@ from scripts.ci_bugfix_red_green import (
     main as bugfix_main,
 )
 from scripts.ci_bugfix_red_green import (
+    targets_widened,
     touched_nodes_in_module,
     verify_red_green,
 )
-from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, product_paths
 from scripts.ci_test_dependencies import ROOT
 
 REPO = "WGSExtract/wgsextract-cli"
@@ -63,6 +63,43 @@ def test_2290_touched_nodes_in_module_targets_only_changed_tests() -> None:
     assert touched_nodes_in_module(path, source, {3}) == [path]
     assert touched_nodes_in_module(path, source, None) == [path]
     assert touched_nodes_in_module(path, "def broken(:\n", {1}) == [path]
+
+
+def test_2290_touched_nodes_in_module_selects_module_for_module_level_changes() -> None:
+    source = (
+        '"""Sample tests."""\n'
+        "import pytest\n"
+        "\n"
+        "CASES = [1, 2]\n"
+        "\n"
+        "@pytest.fixture\n"
+        "def value():\n"
+        '    """Fixture value."""\n'
+        "    # comment\n"
+        "    return 1\n"
+        "\n"
+        "def test_first():\n"
+        "    assert True\n"
+        "\n"
+        "@pytest.mark.parametrize('x', CASES)\n"
+        "def test_cases(x):\n"
+        "    assert x > 0\n"
+    )
+    path = "tests/test_sample.py"
+    # Parameter list or fixture changed beside an unrelated test edit.
+    assert touched_nodes_in_module(path, source, {4, 13}) == [path]
+    assert touched_nodes_in_module(path, source, {10, 13}) == [path]
+    # Imports, docstrings, comments and blank lines don't widen the selection.
+    first = [f"{path}::test_first"]
+    assert touched_nodes_in_module(path, source, {1, 2, 13}) == first
+    assert touched_nodes_in_module(path, source, {8, 9, 11, 12, 13}) == first
+
+
+def test_2290_targets_widened_ignores_added_modules_and_named_tests() -> None:
+    entries = [("A", "tests/test_new.py"), ("M", "tests/test_old.py")]
+    assert not targets_widened(entries, ["tests/test_new.py", "tests/test_old.py::t"])
+    assert targets_widened(entries, ["tests/test_new.py", "tests/test_old.py"])
+    assert targets_widened([("M", "tests/helpers.py")], ["tests/test_user.py"])
 
 
 def _make_fixture_repo(tmp_path: Path) -> tuple[Path, str]:
@@ -315,6 +352,55 @@ def test_2290_fixture_repo_accepts_import_error_on_parent_and_helper_overlay(
     assert overlay_verdict.classification == "red-green"
 
 
+def test_2290_fixture_repo_unions_helper_consumers_with_changed_tests(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/calc_cases.py": "CASES = [(5, 0, 5)]\n",
+            "tests/test_calc_cases.py": (
+                "from calc_cases import CASES\n"
+                "from demo.calc import add\n"
+                "\n"
+                "def test_cases():\n"
+                "    for a, b, total in CASES:\n"
+                "        assert add(a, b) == total\n"
+            ),
+        },
+    )
+    base = _commit(repo, "shared cases miss the bug")
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": ("def add(a: int, b: int) -> int:\n    return a + b\n"),
+            "tests/calc_cases.py": "CASES = [(5, 0, 5), (2, 3, 5)]\n",
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "    assert add(7, 0) == 7\n"
+            ),
+        },
+    )
+    head = _commit(repo, "fix add, strengthen shared cases, touch another test")
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[132],
+    )
+    assert verdict.targets == (
+        "tests/test_calc.py::test_zero_identity",
+        "tests/test_calc_cases.py",
+    )
+    assert verdict.classification == "red-green"
+    assert any("test_cases" in item for item in verdict.red_tests)
+
+
 def test_2290_fixture_repo_prefers_assertion_red_over_collection_error(
     tmp_path: Path,
 ) -> None:
@@ -457,51 +543,6 @@ def test_2290_fixture_repo_skipped_tests_on_runner_are_neutral(
         "neutral",
         "green-green-skipped",
     )
-
-
-def test_2290_evaluate_red_green_parent_timeout_is_neutral() -> None:
-    head = PytestRunResult(
-        passed=frozenset({("tests.test_x", "test_a")}),
-        failed=frozenset(),
-        skipped=frozenset(),
-        collection_errors=(),
-        exit_code=0,
-        timed_out=False,
-    )
-    parent = PytestRunResult(
-        passed=frozenset(),
-        failed=frozenset(),
-        skipped=frozenset(),
-        collection_errors=(),
-        exit_code=-1,
-        timed_out=True,
-    )
-    verdict = evaluate_red_green(
-        head, parent, targets=["tests/test_x.py"], parent_sha="a" * 40
-    )
-    assert (verdict.outcome, verdict.classification) == ("neutral", "parent-timeout")
-
-
-# Prefixes that aren't top-level directories keep the test-input scanner
-# (scripts/ci_test_dependencies.py) from treating these paths as test inputs.
-@pytest.mark.parametrize(
-    ("paths", "product"),
-    [
-        (["app/tests/test_example.py", "app/docs/example.md"], []),
-        (["desktop/tests/example.test.mjs", "desktop/devdocs/example.md"], []),
-        (["installer/tests/example.c"], []),
-        (
-            ["example_installer.bat", "app/tests/test_example.py"],
-            ["example_installer.bat"],
-        ),
-        (["tools/test_example.py"], ["tools/test_example.py"]),
-        (["app/docs/data/example.json"], ["app/docs/data/example.json"]),
-    ],
-)
-def test_2290_product_paths_ignore_tests_and_markdown(
-    paths: list[str], product: list[str]
-) -> None:
-    assert product_paths(paths) == product
 
 
 def test_2290_cli_verify_and_classify_outputs(

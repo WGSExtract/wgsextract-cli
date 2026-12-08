@@ -306,18 +306,24 @@ Locally, `verify --base origin/main` uses the merge-base of `--base` and
   loosen its own check; otherwise they fall back to the PR's copy.
 - **Execution:** when applicable, `bugfix-red-green` runs only the changed
   pytest files and functions under `tests/` (mapped via AST diff hunks, capped
-  at 50 targets). It checks them on the head commit (must pass), then checks out
+  at 50 targets). A changed module-level statement in a test module, such as a
+  helper, fixture, assignment or parameter list, selects the whole module;
+  changed imports, comments and docstrings don't. The test modules that import
+  a changed non-test helper under `tests/` are added when there are at most
+  five of them. It checks them on the head commit (must pass), then checks out
   the parent in a detached worktree, overlays the head's `tests/` changes onto
   that tree, and re-runs only those targets with
-  `--continue-on-collection-errors` and a 120 s budget per side. The job has a
+  `--continue-on-collection-errors` and a 120 s budget per side. While the
+  check is advisory, a HEAD timeout of a selection widened to whole modules or
+  helper consumers is neutral (`head-timeout`, budget exceeded). The job has a
   15-minute timeout, enough for a cold `dev` install.
 - **Verdicts:**
 
   | Result | Verdicts |
   |---|---|
-  | Pass | `red-green`: a test that passed on head failed or errored on the parent. `red-green-collection` (weak): the parent failed only by a collection or import error, so no assertion ran there; assertion reds take priority |
-  | Neutral pass, noted in the summary | `no-product-change` (every changed path is a test path such as `tests/` or `gui/app/tests/`, or Markdown docs), `no-tests` (no Python test under `tests/` changed, for example only GUI node, Rust or C tests), `no-head-passes` (every changed test skipped on the runner, such as Windows-only tests or tests needing tools that aren't installed), `green-green-skipped` (some changed tests skipped and the rest passed on both sides), `parent-timeout`, `parent-error` (pytest stopped on the parent before any test ran, for example a conftest importing a name the fix adds) |
-  | Fail | A product change whose changed tests all also pass on the parent (`green-green`), or whose changed tests fail or time out on head (`head-failed`) |
+  | Pass | `red-green`: a test that passed on head failed or errored on the parent. `red-green-collection` (weak): a module or package holding a test that passed on head failed to collect or import on the parent, so no assertion ran there; assertion reds take priority |
+  | Neutral pass, noted in the summary | `no-product-change` (every changed path is a test path such as `tests/` or `gui/app/tests/`, or Markdown docs), `no-tests` (no Python test under `tests/` changed, for example only GUI node, Rust or C tests), `no-head-passes` (every changed test skipped on the runner, such as Windows-only tests or tests needing tools that aren't installed), `green-green-skipped` (some changed tests skipped and the rest passed on both sides), `parent-skipped` (a test that passed on head was skipped on the parent), `head-timeout` (a widened selection exceeded the HEAD budget), `parent-timeout`, `parent-error` (pytest stopped on the parent before any test ran, for example a conftest importing a name the fix adds) |
+  | Fail | A product change whose changed tests all also pass on the parent (`green-green`), or whose changed tests fail, or time out without widening, on head (`head-failed`) |
 
 - **Explicit escape hatches:**
   - **Draft PRs** skip the check without allocating a runner.

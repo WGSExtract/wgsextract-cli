@@ -16,8 +16,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import tokenize
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from io import StringIO
 from pathlib import Path, PurePosixPath
 
 if __package__ in {None, ""}:
@@ -143,12 +145,15 @@ def touched_nodes_in_module(
         return [rel_path]
     try:
         tree = ast.parse(source)
-    except SyntaxError:
+        code_lines = _code_lines(source, tree)
+    except (SyntaxError, tokenize.TokenError):
         return [rel_path]
     selected: list[str] = []
     for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name.startswith("test_") and (_node_span(node) & changed_lines):
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ) and node.name.startswith("test_"):
+            if _node_span(node) & changed_lines:
                 selected.append(f"{rel_path}::{node.name}")
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
             class_span = _node_span(node)
@@ -168,9 +173,45 @@ def touched_nodes_in_module(
                 selected.append(f"{rel_path}::{node.name}")
             else:
                 selected.extend(touched_methods)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        elif _node_span(node) & changed_lines & code_lines:
+            # A changed helper, fixture, parameter list or other module-level
+            # statement can strengthen any test in the module.
+            return [rel_path]
     if selected:
         return list(dict.fromkeys(selected))
     return [rel_path]
+
+
+def _code_lines(source: str, tree: ast.Module) -> set[int]:
+    """Return lines holding code, leaving out comments, blanks and docstrings."""
+    lines: set[int] = set()
+    skipped = {
+        tokenize.COMMENT,
+        tokenize.NL,
+        tokenize.NEWLINE,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.ENDMARKER,
+    }
+    for token in tokenize.generate_tokens(StringIO(source).readline):
+        if token.type not in skipped:
+            lines.update(range(token.start[0], token.end[0] + 1))
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            lines.difference_update(_node_span(node))
+    return lines
+
+
+def targets_widened(entries: Sequence[tuple[str, str]], targets: Sequence[str]) -> bool:
+    """Return whether a modified test module or a helper consumer runs whole."""
+    added = {rel_path for status, rel_path in entries if status == "A"}
+    return any("::" not in target and target not in added for target in targets)
 
 
 def select_changed_test_targets(
@@ -198,15 +239,16 @@ def select_changed_test_targets(
                 targets.extend(touched_nodes_in_module(rel_path, source, lines))
         else:
             helper_paths.append(rel_path)
-    if not targets and helper_paths:
+    if helper_paths:
+        # Unchanged tests that use a changed helper can be the regression.
         inferred = select_tests(helper_paths, repository=head_tree, known_only=True)
         if isinstance(inferred, list) and 0 < len(inferred) <= MAX_HELPER_MODULES:
-            targets = [
+            targets.extend(
                 module
                 for module in inferred
                 if (head_tree / module).is_file()
                 and is_test_filename(PurePosixPath(module).name)
-            ]
+            )
     return list(dict.fromkeys(targets))[:MAX_TARGETS]
 
 
@@ -414,6 +456,7 @@ def _run_verification_with_head(
     )
     if neutral is not None:
         return neutral
+    widened = targets_widened(entries, targets)
     head_run = run_pytest(
         head_tree,
         targets,
@@ -435,6 +478,7 @@ def _run_verification_with_head(
             targets=targets,
             parent_sha=parent_sha,
             bug_issues=bug_issues,
+            widened=widened,
         )
     with detached_worktree(repo, parent_sha, tmp / "parent") as parent_tree:
         overlay_test_changes(repo, parent_tree, head_sha, entries)

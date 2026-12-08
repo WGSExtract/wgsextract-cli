@@ -24,13 +24,16 @@ STDERR_TAIL_LINES = 5
 VerdictClass = Literal[
     # pass: at least one changed test fails on the parent and passes on head
     "red-green",
-    # pass, weak: the parent failed only by collection/import error
+    # pass, weak: a module with a test that passed on head failed to collect on
+    # the parent
     "red-green-collection",
     # neutral: nothing this runner can verify
     "no-product-change",
     "no-tests",
     "no-head-passes",
+    "head-timeout",
     "green-green-skipped",
+    "parent-skipped",
     "parent-timeout",
     "parent-error",
     # fail: a product change whose changed tests miss the bug or fail on head
@@ -176,6 +179,34 @@ def _format_case(case: tuple[str, str]) -> str:
     return f"{classname}::{name}" if classname else name
 
 
+def _case_id(case: tuple[str, str]) -> str:
+    return ".".join(part for part in case if part)
+
+
+def _correlated_collection_errors(
+    head_run: PytestRunResult, parent_run: PytestRunResult
+) -> tuple[tuple[tuple[str, str, str], ...], int]:
+    """Return parent collection errors covering a HEAD pass, and those passes.
+
+    JUnit names a collection error by its dotted module or package
+    (`tests.test_calc`), the prefix of the `classname` of each test in it.
+    """
+    head_ids = [_case_id(case) for case in head_run.passed]
+    correlated: list[tuple[str, str, str]] = []
+    covered: set[str] = set()
+    for error in parent_run.collection_errors:
+        prefix = _case_id((error[0], error[1]))
+        hits = {
+            case_id
+            for case_id in head_ids
+            if prefix and (case_id == prefix or case_id.startswith(prefix + "."))
+        }
+        if hits:
+            correlated.append(error)
+            covered |= hits
+    return tuple(correlated), len(covered)
+
+
 def _stderr_tail(run: PytestRunResult) -> str:
     text = (run.stderr or run.stdout).strip()
     lines = [line for line in text.splitlines() if line.strip()]
@@ -189,10 +220,25 @@ def evaluate_red_green(
     targets: Sequence[str],
     parent_sha: str,
     bug_issues: Sequence[int] = (),
+    widened: bool = False,
 ) -> RedGreenVerdict:
-    """Classify head and parent runs of the changed tests of a product change."""
+    """Classify head and parent runs of the changed tests of a product change.
+
+    `widened` marks targets that include whole modified modules or helper
+    consumers, whose run can exceed the budget without any test failing.
+    """
     target_tuple = tuple(targets)
     parent = parent_sha[:12]
+    if head_run.timed_out and widened:
+        return RedGreenVerdict(
+            outcome="neutral",
+            classification="head-timeout",
+            summary=(
+                "Neutral (budget exceeded): the changed tests, widened to whole "
+                "modules or helper consumers, timed out on HEAD."
+            ),
+            targets=target_tuple,
+        )
     if head_run.timed_out:
         return RedGreenVerdict(
             outcome="fail",
@@ -242,18 +288,21 @@ def evaluate_red_green(
             targets=target_tuple,
             red_tests=formatted,
         )
-    if parent_run.collection_errors:
+    collection_errors, collection_passes = _correlated_collection_errors(
+        head_run, parent_run
+    )
+    if collection_errors:
         errors = tuple(
             f"{name}: {msg.splitlines()[0]}" if msg else name
-            for _, name, msg in parent_run.collection_errors
+            for _, name, msg in collection_errors
         )
         return RedGreenVerdict(
             outcome="pass",
             classification="red-green-collection",
             summary=(
                 f"Red->green (weak): the parent {parent} failed only by "
-                "collection/import error, so no assertion ran there, while "
-                f"{len(head_run.passed)} test(s) passed on HEAD "
+                "collection/import error, so no assertion ran there, in modules "
+                f"where {collection_passes} test(s) passed on HEAD "
                 f"({'; '.join(errors[:3])})."
             ),
             targets=target_tuple,
@@ -278,6 +327,19 @@ def evaluate_red_green(
                 f"{parent_run.exit_code} before running any test (for example "
                 "a conftest importing a name the fix adds): "
                 f"{_stderr_tail(parent_run)}"
+            ),
+            targets=target_tuple,
+        )
+    parent_skips = head_run.passed & parent_run.skipped
+    if parent_skips:
+        formatted = tuple(_format_case(case) for case in sorted(parent_skips))
+        return RedGreenVerdict(
+            outcome="neutral",
+            classification="parent-skipped",
+            summary=(
+                f"Neutral: {len(formatted)} changed test(s) passed on HEAD but "
+                f"were skipped on the parent {parent}, so they never ran there "
+                f"({', '.join(formatted[:5])})."
             ),
             targets=target_tuple,
         )
