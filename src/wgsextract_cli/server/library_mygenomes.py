@@ -51,6 +51,21 @@ def canonical_dir(path: Path) -> Path:
     return canonical_library_scope(PathGuard([path])).roots[0]
 
 
+def _dataless_basename(parent: Path, name: str, info: os.stat_result) -> str | None:
+    """Recover the on-disk spelling without opening the file or picking another hard link."""
+    folded = name.casefold()
+    matching_case = None
+    with os.scandir(parent) as listing:
+        for entry in listing:
+            if entry.name == name:
+                return name
+            if entry.name.casefold() == folded and os.path.samestat(
+                info, entry.stat(follow_symlinks=False)
+            ):
+                matching_case = entry.name
+    return matching_case
+
+
 def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
     """Canonical non-symlink local regular file path and stat, or None."""
     raw = os.fspath(path)
@@ -78,8 +93,15 @@ def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
         except OSError:
             return None
     parent = canonical_dir(path.parent)
-    resolved = parent / path.name
     try:
+        name = (
+            _dataless_basename(parent, path.name, info)
+            if sys.platform == "darwin"
+            else path.name
+        )
+        if name is None:
+            return None
+        resolved = parent / name
         check = resolved.lstat()
     except OSError:
         return None
