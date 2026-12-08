@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import zlib
 from collections.abc import Callable
 from http.client import HTTPException
@@ -19,8 +20,9 @@ from wgsextract_cli.core.download_progress import (
     redact_urls,
     retryable_http_status,
 )
+from wgsextract_cli.core.pinned_folder import open_staged
 
-from .segmented import TIMEOUT_SECONDS, Revision, user_agent
+from .segmented import PARTIAL_LABEL, TIMEOUT_SECONDS, Revision, user_agent
 
 _ATTEMPTS = 3
 _BLOCK_LIMIT = 65536
@@ -234,7 +236,7 @@ def repair_bgzf(
     """Repair only the bound staging file, requiring the full pin after changes."""
     location = redact_urls(url)
     try:
-        with open(path, "r+b") as file:
+        with open_staged(path, os.O_RDWR, "r+b", label=PARTIAL_LABEL) as file:
             if not _is_bgzf(file):
                 return False
             file_size = file.seek(0, 2)
