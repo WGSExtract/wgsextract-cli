@@ -241,7 +241,9 @@ start a line with `Fixes #N`, `Closes #N`, `Resolves #N`, `Refs #N`, or
 `Part of #N`. The reference may follow `(AI):` on the first line and may
 have descriptive text after it. Only maintainers should apply
 `human-authored` to human-written PRs: it skips formatting checks, not
-attribution. Release fragments use their separate validator.
+attribution. Release fragments use their separate validator. Before opening
+a PR, `python -m scripts.ci_pr_metadata pr-body BODY --title TITLE --base
+origin/main` applies the same title, body and branch-commit checks locally.
 
 The squash default is **PR title and description**, but GitHub can append
 trailers from branch commits under a `---------` separator. Metadata edits

@@ -197,6 +197,11 @@ def ready_pr(event: object, pages: object, number: int) -> list[str]:
         errors.extend(attribution(message, f"branch commit {sha[:12]}"))
     if human:
         return errors
+    return errors + agent_body_format(body)
+
+
+def agent_body_format(body: str) -> list[str]:
+    errors = []
     if not body.startswith("(AI):"):
         errors.append("PR body: start with (AI):")
     if not PR_REFERENCE.search(body):
@@ -205,6 +210,20 @@ def ready_pr(event: object, pages: object, number: int) -> list[str]:
             "(Fixes, Closes, Resolves, Refs, or Part of #N)"
         )
     return errors
+
+
+def draft_pr(title: str, body: str, base: str | None) -> list[str]:
+    """Apply the ready-PR checks to a local draft before `gh pr create`."""
+    errors = attribution(title, "PR title") + attribution(body, "PR body")
+    if base is not None:
+        log = subprocess.check_output(
+            ["git", "log", "--format=%H%x00%B%x00", f"{base}..HEAD", "--"],
+            encoding="utf-8",
+        )
+        fields = log.split("\0")
+        for sha, message in zip(fields[::2], fields[1::2], strict=False):
+            errors.extend(attribution(message, f"branch commit {sha.strip()[:12]}"))
+    return errors + agent_body_format(body)
 
 
 def pull_request(event: object, pr: object) -> list[str]:
@@ -255,6 +274,12 @@ def main(argv: list[str] | None = None) -> int:
     pr = commands.add_parser("pull-request")
     pr.add_argument("event", type=Path)
     pr.add_argument("metadata", type=Path)
+    draft = commands.add_parser(
+        "pr-body", help="Check a local PR body file before opening the PR."
+    )
+    draft.add_argument("body", type=Path)
+    draft.add_argument("--title", default="")
+    draft.add_argument("--base", help="Also check commit messages in BASE..HEAD.")
     args = parser.parse_args(argv)
     try:
         if args.command == "commit-message":
@@ -266,6 +291,9 @@ def main(argv: list[str] | None = None) -> int:
                 if attribution_rule(line.rstrip("\r\n")) is None
             )
             return 0
+        elif args.command == "pr-body":
+            body = args.body.read_text(encoding="utf-8")
+            errors = draft_pr(args.title, body, args.base)
         elif args.command == "pr-number":
             print(pr_number(read_json(args.event)))
             return 0
