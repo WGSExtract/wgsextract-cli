@@ -252,10 +252,16 @@ def test_2253_vcf_reference_skips_online_only_dbsnp_sqlite(
     )
     attempts = _forbid_reads(monkeypatch, {db_path})
 
-    def fail_connect(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError(
-            f"sqlite3.connect must not open online-only db: {args} {kwargs}"
-        )
+    real_connect = sqlite3.connect
+
+    def fail_connect(database: Any, *args: Any, **kwargs: Any) -> Any:
+        # sqlite3 is shared process-wide (coverage.py writes its data file
+        # through it too), so refuse only the online-only database.
+        if Path(str(database).removeprefix("file:").split("?")[0]) == db_path:
+            raise AssertionError(
+                f"sqlite3.connect must not open online-only db: {database}"
+            )
+        return real_connect(database, *args, **kwargs)
 
     monkeypatch.setattr(vcf_reference.sqlite3, "connect", fail_connect)
 
