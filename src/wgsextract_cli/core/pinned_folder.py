@@ -205,17 +205,18 @@ def _refuse_link(path: Path) -> None:
         raise StagedPathError(f"{path} must not be a symbolic link")
 
 
-def _final_dos_path(final: str) -> str:
-    """A ``GetFinalPathNameByHandleW`` path without its ``\\\\?\\`` prefix."""
-    if final.startswith("\\\\?\\UNC\\"):
-        return "\\\\" + final[len("\\\\?\\UNC\\") :]
-    return final.removeprefix("\\\\?\\")
+def _dos_path(path: str) -> str:
+    """A Windows path without its ``\\\\?\\`` or ``\\\\?\\UNC\\`` prefix."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[len("\\\\?\\UNC\\") :]
+    return path.removeprefix("\\\\?\\")
 
 
 def _same_windows_path(final: str, expected: str) -> bool:
-    """Whether an opened file's final path is ``expected``, ignoring case."""
-    return ntpath.normcase(ntpath.normpath(_final_dos_path(final))) == ntpath.normcase(
-        ntpath.normpath(expected)
+    """Whether an opened file's final path is ``expected``, ignoring case and
+    a long-path prefix on either side."""
+    return ntpath.normcase(ntpath.normpath(_dos_path(final))) == ntpath.normcase(
+        ntpath.normpath(_dos_path(expected))
     )
 
 

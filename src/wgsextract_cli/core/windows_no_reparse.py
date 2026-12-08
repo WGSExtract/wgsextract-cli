@@ -7,6 +7,14 @@ ELOOP, instead of being followed. Files are opened the same way relative to
 the last folder. Folders are held without delete sharing, so none of them can
 be renamed, deleted or swapped for a link until their handles are closed.
 
+A held folder can still be turned into a junction in place: anyone who may
+write to it can open it for FILE_WRITE_ATTRIBUTES, which share modes don't
+cover, and set a reparse point on it. NTFS refuses that on a folder that
+isn't empty, so every held folder but the last is safe: each holds the next
+one open without delete sharing. The last held folder stays exposed while it
+is empty, to a local writer that could already write into it. Denying write
+sharing wouldn't close this, and would make renames into the held folders fail.
+
 Network drives aren't walked: their server resolves links itself.
 ``server/_viewer_windows.py`` has the read-only walk this one follows.
 """

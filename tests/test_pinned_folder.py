@@ -287,6 +287,21 @@ def test_2364_writes_a_partial_in_a_folder_without_read_permission(tmp_path):
         ("\\\\?\\UNC\\server\\share\\big.bin", "C:\\share\\big.bin", False),
         ("\\\\?\\UNC\\other\\share\\big.bin", "\\\\server\\share\\big.bin", False),
         ("\\\\?\\Volume{1234}\\big.bin", "C:\\big.bin", False),
+        ("\\\\?\\C:\\Library\\big.bin", "\\\\?\\C:\\Library\\big.bin", True),
+        ("C:\\Library\\big.bin", "\\\\?\\c:\\library\\BIG.bin", True),
+        (
+            "\\\\?\\UNC\\server\\share\\big.bin",
+            "\\\\?\\UNC\\server\\share\\big.bin",
+            True,
+        ),
+        ("\\\\server\\share\\big.bin", "\\\\?\\UNC\\server\\share\\big.bin", True),
+        ("\\\\?\\C:\\Outside\\big.bin", "\\\\?\\C:\\Library\\big.bin", False),
+        (
+            "\\\\?\\UNC\\other\\share\\big.bin",
+            "\\\\?\\UNC\\server\\share\\big.bin",
+            False,
+        ),
+        ("\\\\?\\C:\\share\\big.bin", "\\\\?\\UNC\\server\\share\\big.bin", False),
     ],
     ids=[
         "drive",
@@ -297,6 +312,13 @@ def test_2364_writes_a_partial_in_a_folder_without_read_permission(tmp_path):
         "UNC against drive",
         "other server",
         "volume GUID",
+        "prefixed drive expected",
+        "prefixed expected only",
+        "prefixed UNC expected",
+        "plain final, prefixed UNC expected",
+        "prefixed expected, other folder",
+        "prefixed UNC expected, other server",
+        "prefixed UNC expected against drive",
     ],
 )
 def test_2416_final_path_matches_only_the_same_windows_path(final, expected, same):
