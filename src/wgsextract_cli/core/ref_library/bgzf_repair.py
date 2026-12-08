@@ -20,7 +20,7 @@ from wgsextract_cli.core.download_progress import (
     redact_urls,
     retryable_http_status,
 )
-from wgsextract_cli.core.pinned_folder import open_staged
+from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 
 from .segmented import PARTIAL_LABEL, TIMEOUT_SECONDS, Revision, user_agent
 
@@ -231,12 +231,26 @@ def _matches(file: BinaryIO, expected: str, source: _RangeSource) -> bool:
 
 
 def repair_bgzf(
-    path: str, url: str, revision: Revision, expected: str, cancel: CancelEvent | None
+    path: str,
+    url: str,
+    revision: Revision,
+    expected: str,
+    cancel: CancelEvent | None,
+    *,
+    held: os.stat_result | None = None,
 ) -> bool:
-    """Repair only the bound staging file, requiring the full pin after changes."""
+    """Repair only the bound staging file, requiring the full pin after changes.
+
+    ``held`` is the ``fstat`` of a descriptor the caller keeps open on the
+    staging file; the file opened at ``path`` must be that one.
+    """
     location = redact_urls(url)
     try:
         with open_staged(path, os.O_RDWR, "r+b", label=PARTIAL_LABEL) as file:
+            if held is not None and not os.path.samestat(os.fstat(file.fileno()), held):
+                raise StagedPathError(
+                    f"{PARTIAL_LABEL} ({path}) changed after it was checked"
+                )
             if not _is_bgzf(file):
                 return False
             file_size = file.seek(0, 2)

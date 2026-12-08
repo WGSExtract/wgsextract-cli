@@ -404,3 +404,22 @@ def test_2416_held_folders_cannot_be_renamed_while_pinned(tmp_path):
         folder.unlink("renamed")
 
     cache.rename(tmp_path / "moved")
+
+
+def test_2424_publish_held_removes_another_file_its_rename_moved(tmp_path):
+    partial = tmp_path / "big.bin.partial"
+    dest = tmp_path / "big.bin"
+    partial.write_bytes(b"hashed bytes")
+
+    with (
+        open_staged(partial, os.O_RDONLY, "rb", label="partial") as staged,
+        pytest.raises(StagedPathError, match="changed while it was published"),
+        pinned_folder.publish_held(staged, partial, dest, label="partial"),
+    ):
+        # Another file takes the name between the check and the rename.
+        other = tmp_path / "other"
+        other.write_bytes(b"other bytes!")
+        other.replace(partial)
+        partial.replace(dest)
+
+    assert not dest.exists()

@@ -17,14 +17,17 @@ volume, each component opened relative to the one above it without following
 a reparse point, and opens files relative to the last folder the same way. A
 folder swapped for a junction or symbolic link after the scope check fails the
 walk. The walked folders are held without delete sharing, so while a
-:class:`PinnedFolder` is open its path names the same folders and its by-path
-listing, ``lstat``, unlinks and renames can't pass through a swapped folder.
+:class:`PinnedFolder` is open its folders can't be renamed or replaced. Known
+residual risk: a local writer can turn the last held folder into a junction in
+place while it is empty (see :mod:`windows_no_reparse`), and its by-path
+listing, ``lstat``, unlinks and renames would then pass through it.
 
 Elsewhere on Windows (network drives), files are opened by path. A file that
 is a link or reparse point is refused before the open. After it, the opened
 file must still be the one at its path, compared by file ID, and the handle's
-final path must be the expected path. That is checked before any truncation
-or write. Known residual risk there: an ancestor folder swapped for a junction
+final path must be the expected path, which refuses a folder swapped for a
+link that the client follows. That is checked before any truncation or
+write. Known residual risk there: an ancestor folder swapped for a junction
 after the scope check is followed by the open, and O_CREAT may create an
 empty file outside the allowed folders before the final-path check refuses it.
 
@@ -46,6 +49,8 @@ import ntpath
 import os
 import stat
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, cast
 
@@ -354,15 +359,40 @@ def open_staged(
         raise
 
 
-def require_unchanged(
-    path: str | os.PathLike[str], checked: os.stat_result, *, label: str
-) -> None:
-    """Refuse to publish a staged file swapped since it was opened and checked.
+@contextmanager
+def publish_held(
+    staged: BinaryIO,
+    path: str | os.PathLike[str],
+    dest: str | os.PathLike[str],
+    *,
+    label: str,
+) -> Iterator[None]:
+    """Let the body rename ``path`` to ``dest`` only as the file ``staged`` holds.
 
-    ``checked`` is the opened file's ``fstat``. Run right before a rename by
-    name, so a link or another file left at the name isn't published. A swap
-    in the moment between this check and the rename isn't caught.
+    ``staged`` is the file opened at ``path`` and checked and hashed through
+    that descriptor. While it is open its inode can't be freed, so no file
+    swapped in at ``path`` can have its inode number. One there before the body
+    runs is refused, and one that the body's rename by name moves to ``dest``
+    instead is removed from there and refused.
+
+    A Windows rename needs delete sharing, which ``staged`` doesn't grant, so it
+    is closed first and compared by its saved file ID. NTFS and ReFS file IDs
+    carry a sequence number that changes when one is reused; FAT and exFAT IDs
+    don't, which is a known residual risk there.
     """
+    held = os.fstat(staged.fileno())
+    if sys.platform == "win32":
+        staged.close()
     named = os.lstat(path)
-    if is_reparse_link(named) or not os.path.samestat(named, checked):
+    if is_reparse_link(named) or not os.path.samestat(named, held):
         raise StagedPathError(f"{label} ({path}) changed after it was checked")
+    yield
+    published = os.lstat(dest)
+    if (
+        is_reparse_link(published)
+        or not os.path.samestat(published, held)
+        or published.st_size != held.st_size
+    ):
+        if not stat.S_ISDIR(published.st_mode):
+            os.unlink(dest)
+        raise StagedPathError(f"{label} ({path}) changed while it was published")

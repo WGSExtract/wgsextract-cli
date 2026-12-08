@@ -6,9 +6,11 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import BinaryIO
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -781,6 +783,28 @@ def test_a_port_probe_by_other_software_is_not_a_download_request_issue_987(
     assert server.gets() == [None]
 
 
+def _at_publication(monkeypatch, partial: Path, swap) -> list[BinaryIO]:
+    """Run ``swap`` once, after the partial is hashed, right before publication
+    checks its name; returns the partial file commit held open."""
+    held: list[BinaryIO] = []
+    swapped: list[bool] = []
+    publish_held, lstat = downloads.publish_held, os.lstat
+
+    def publishing(staged, path, dest, **kwargs):
+        held.append(staged)
+        return publish_held(staged, path, dest, **kwargs)
+
+    def swap_then_lstat(path, *args, **kwargs):
+        if held and not swapped and Path(path) == partial:
+            swapped.append(True)
+            swap()
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(downloads, "publish_held", publishing)
+    monkeypatch.setattr(os, "lstat", swap_then_lstat)
+    return held
+
+
 @pytest.mark.parametrize("pin", ["pinned", "first use"])
 def test_2416_a_partial_swapped_for_a_link_after_its_check_is_not_published(
     server, tmp_path, tmp_path_factory, monkeypatch, pin
@@ -789,21 +813,16 @@ def test_2416_a_partial_swapped_for_a_link_after_its_check_is_not_published(
     outside.write_bytes(DATA)
     dest = tmp_path / "big.bin"
     partial = Path(f"{dest}.partial")
-    open_staged = downloads.open_staged
 
-    @contextlib.contextmanager
-    def open_then_swap(path, flags, *args, **kwargs):
-        with open_staged(path, flags, *args, **kwargs) as stream:
-            yield stream
-        if flags == os.O_RDONLY and Path(path) == partial:
-            # A local writer swaps the checked partial for a link and leaves it.
-            partial.unlink()
-            try:
-                partial.symlink_to(outside)
-            except OSError:
-                pytest.skip("symlinks are unavailable")
+    def swap_for_link():
+        # A local writer swaps the checked partial for a link and leaves it.
+        partial.unlink()
+        try:
+            partial.symlink_to(outside)
+        except OSError:
+            pytest.skip("symlinks are unavailable")
 
-    monkeypatch.setattr(downloads, "open_staged", open_then_swap)
+    _at_publication(monkeypatch, partial, swap_for_link)
     expected = hashlib.sha256(DATA).hexdigest() if pin == "pinned" else None
 
     assert not downloads.download_file(
@@ -816,3 +835,77 @@ def test_2416_a_partial_swapped_for_a_link_after_its_check_is_not_published(
 
     assert not dest.exists() and not dest.is_symlink()
     assert outside.read_bytes() == DATA
+
+
+@pytest.mark.parametrize("pin", ["pinned", "first use"])
+def test_2424_a_partial_replaced_after_hashing_is_refused_even_with_its_inode_number(
+    transport, tmp_path, monkeypatch, pin
+):
+    server, _ = transport
+    dest = tmp_path / "big.bin"
+    partial = Path(f"{dest}.partial")
+    replacement = bytes(len(DATA))
+    original: list[os.stat_result] = []
+
+    def replace_with_a_regular_file():
+        # A local writer removes the hashed partial and writes other bytes at
+        # its name, retrying to get the partial's inode number back.
+        original.append(os.stat(partial))
+        partial.unlink()
+        for _ in range(100):
+            partial.touch()
+            if os.path.samestat(os.stat(partial), original[0]):
+                break
+            partial.unlink()
+        partial.write_bytes(replacement)
+
+    held = _at_publication(monkeypatch, partial, replace_with_a_regular_file)
+    lstat = os.lstat
+
+    def reused_inode_number(path, *args, **kwargs):
+        named = lstat(path, *args, **kwargs)
+        # Once no descriptor holds the partial, a POSIX file system may give
+        # its inode number to a new file; NTFS and ReFS file IDs change on reuse.
+        if sys.platform != "win32" and original and held[0].closed:
+            fields = tuple(named)
+            named = os.stat_result(
+                (fields[0], original[0].st_ino, original[0].st_dev, *fields[3:])
+            )
+        return named
+
+    monkeypatch.setattr(os, "lstat", reused_inode_number)
+    expected = hashlib.sha256(DATA).hexdigest() if pin == "pinned" else None
+
+    assert not downloads.download_file(
+        server.url,
+        str(dest),
+        expected_sha256=expected,
+        use_cache=False,
+        use_mirrors=False,
+    )
+
+    assert original
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("pin", ["pinned", "first use"])
+def test_2424_commit_publishes_the_partial_it_held_open(
+    transport, tmp_path, monkeypatch, pin
+):
+    server, _ = transport
+    dest = tmp_path / "big.bin"
+    partial = Path(f"{dest}.partial")
+    closed_at_check: list[bool] = []
+    held = _at_publication(
+        monkeypatch, partial, lambda: closed_at_check.append(held[0].closed)
+    )
+    expected = hashlib.sha256(DATA).hexdigest() if pin == "pinned" else None
+
+    assert downloads.download_file(
+        server.url, str(dest), expected_sha256=expected, use_cache=False
+    )
+
+    assert dest.read_bytes() == DATA
+    assert not partial.exists()
+    # Windows closes it for the rename, which needs delete sharing.
+    assert closed_at_check == [sys.platform == "win32"]

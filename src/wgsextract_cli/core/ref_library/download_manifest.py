@@ -6,6 +6,7 @@ import re
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import BinaryIO
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import (
@@ -69,14 +70,22 @@ def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
 
 
 def file_digest(path: Path, cancel: CancelEvent | None = None) -> tuple[str, int]:
+    with path.open("rb") as stream:
+        return stream_digest(stream, cancel, name=path.name)
+
+
+def stream_digest(
+    stream: BinaryIO, cancel: CancelEvent | None = None, *, name: str
+) -> tuple[str, int]:
+    """SHA-256 and size of an open file, read from its start."""
+    stream.seek(0)
     digest = hashlib.sha256()
     size = 0
-    with path.open("rb") as stream:
-        while chunk := stream.read(4 << 20):
-            if cancel is not None and cancel.is_set():
-                raise DownloadCancelled(f"Checksum cancelled for {path.name}.")
-            digest.update(chunk)
-            size += len(chunk)
+    while chunk := stream.read(4 << 20):
+        if cancel is not None and cancel.is_set():
+            raise DownloadCancelled(f"Checksum cancelled for {name}.")
+        digest.update(chunk)
+        size += len(chunk)
     return digest.hexdigest(), size
 
 
@@ -98,10 +107,12 @@ def publish_first_use(
     etag: str,
     cancel: CancelEvent | None,
     *,
+    digest: tuple[str, int],
     refresh: bool = False,
     warn_on_record: bool = True,
 ) -> None:
-    sha256, size = file_digest(staged, cancel)
+    """Publish ``staged``, whose SHA-256 and size are ``digest``, to ``dest``."""
+    sha256, size = digest
     record = {
         "verification": _METHOD,
         "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
