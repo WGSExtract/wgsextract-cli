@@ -74,27 +74,29 @@ _CLOUD_OFFLINE_ATTRIBUTES: int = (
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 )
 _REPARSE_TAG_NAME_SURROGATE_BIT: int = 0x20000000
+# Darwin's read-only dataless flag; not exported by every Python version.
+_SF_DATALESS: int = 0x40000000
 
 
 def is_cloud_offline(info: os.stat_result) -> bool:
-    """Return True when Windows marks a regular file offline or recall-on-access.
+    """Detect a regular file marked dataless on macOS or offline on Windows.
 
-    Directories are never flagged (partially synced cloud folders carry the
-    attribute). On POSIX ``os.stat_result`` has no ``st_file_attributes`` field,
-    so this always returns False on real POSIX filesystems.
+    Directories are never flagged, even when a provider marks them offline.
     """
     if not stat.S_ISREG(info.st_mode):
         return False
+    if sys.platform == "darwin" and getattr(info, "st_flags", 0) & _SF_DATALESS:
+        return True
     return bool(getattr(info, "st_file_attributes", 0) & _CLOUD_OFFLINE_ATTRIBUTES)
 
 
 def is_cloud_offline_path(path: PathInput, *, follow_symlinks: bool = True) -> bool:
-    """Return True when ``path`` is a Windows online-only cloud placeholder.
+    """Check for a macOS or Windows cloud placeholder without opening it.
 
-    No-op on POSIX. Defaults to ``follow_symlinks=True`` so callers that follow
-    symlinks when opening inspect the target's attributes.
+    Defaults to ``follow_symlinks=True`` so callers that follow symlinks when
+    opening inspect the target's attributes.
     """
-    if sys.platform != "win32":
+    if sys.platform not in ("darwin", "win32"):
         return False
     try:
         info = os.stat(path, follow_symlinks=follow_symlinks)

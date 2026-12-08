@@ -62,7 +62,9 @@ def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
         return None
     if _linked(info) or not stat.S_ISREG(info.st_mode):
         return None
-    if sys.platform == "darwin":
+    # F_GETPATH needs an open descriptor; use only directory and stat
+    # metadata for a placeholder so inventory and origin lookup don't hydrate it.
+    if sys.platform == "darwin" and not is_cloud_offline(info):
         try:
             fd = os.open(raw, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             try:

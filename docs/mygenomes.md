@@ -39,7 +39,9 @@ name, in lower case), and `--only` takes several keys and may be repeated.
 `mygenomes add --name NAME` makes an empty entry.
 
 A scan reads only file names and headers, so even a large tree takes
-seconds. It groups files like this:
+seconds. On Windows and macOS, scans don't open files marked online-only by
+the filesystem. Make those files available on this device before adding or
+importing them. A scan groups files like this:
 
 - **Lab sample IDs.** Labs name every file of a test after the ID they
   assigned, e.g. `70123456789012.bam` and
