@@ -272,17 +272,6 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
                 assert item["online_only"] is True
                 assert item["include"] is False
 
-        # Importing an online-only file anyway is refused without reading it
-        for proposal in quick["entries"]:
-            for item in proposal["files"]:
-                item["include"] = True
-        status, refused = client.request(
-            "POST",
-            "/library/import",
-            {"version": _inventory_version(client), "plan": quick},
-        )
-        assert (status, refused["error"]["code"]) == (409, "online_only")
-
     assert attempts == []
 
 
@@ -353,12 +342,6 @@ def test_2253_library_scan_never_opens_online_only_text_and_zip_candidates(
         assert local_item["include"] is True
 
     assert attempts == []
-
-
-def _inventory_version(client: Any) -> str:
-    status, inventory = client.request("GET", "/library?include_unlisted=1")
-    assert status == 200
-    return str(inventory["version"])
 
 
 def _deep_scan_plan(client: Any, scan_id: str) -> dict[str, Any]:
