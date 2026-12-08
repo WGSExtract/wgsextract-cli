@@ -489,23 +489,21 @@ function Get-ExecutableVersion {
 function Get-LegacyReleaseInstaller {
     param([Parameter(Mandatory = $true)][string]$Directory)
 
-    $listed = Invoke-External -FilePath "gh" -Arguments @(
-        "release", "list", "--repo", $ReleaseRepository, "--exclude-drafts", "--exclude-pre-releases",
-        "--limit", "200", "--json", "tagName"
-    ) -Name "gh-release-list"
+    $listed = & gh release list --repo $ReleaseRepository --exclude-drafts --exclude-pre-releases --limit 200 --json tagName --jq ".[].tagName"
+    if ($LASTEXITCODE -ne 0) {
+        throw "gh release list exited $LASTEXITCODE."
+    }
     $pattern = "^v$([regex]::Escape($LegacyReleaseLine))\.\d+$"
     $tags = @(
-        Get-Content -LiteralPath $listed.stdout -Raw | ConvertFrom-Json |
-            ForEach-Object { [string]$_.tagName } |
-            Where-Object { $_ -match $pattern } |
-            Sort-Object { [version]$_.Substring(1) } -Descending
+        $listed | Where-Object { $_ -match $pattern } | Sort-Object { [version]$_.Substring(1) } -Descending
     )
     if ($tags.Count -eq 0) {
         throw "No published v$LegacyReleaseLine.x release in $ReleaseRepository."
     }
-    Invoke-External -FilePath "gh" -Arguments @(
-        "release", "download", $tags[0], "--repo", $ReleaseRepository, "-p", "*_x64-setup.exe", "-D", $Directory, "--clobber"
-    ) -TimeoutSeconds 300 -Name "gh-release-download" | Out-Null
+    & gh release download $tags[0] --repo $ReleaseRepository -p "*_x64-setup.exe" -D $Directory --clobber | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "gh release download $($tags[0]) exited $LASTEXITCODE."
+    }
     $installers = @(Get-ChildItem -LiteralPath $Directory -Filter "*_x64-setup.exe" -File)
     if ($installers.Count -ne 1) {
         throw "Expected one Windows installer in release $($tags[0]); found $($installers.Count)."

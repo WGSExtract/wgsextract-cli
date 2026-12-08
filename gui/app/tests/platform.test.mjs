@@ -375,7 +375,7 @@ test("Windows installer lifecycle runs installed for every user, for the current
   assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers"\n/);
   // The upgrade starts from the last published 0.14 installer, and keeps the user's app data and runtime.
   assert.match(lifecycle, /\$LegacyReleaseLine = "0\.14"/);
-  assert.match(lifecycle, /"release", "download", \$tags\[0\]/);
+  assert.match(lifecycle, /& gh release download \$tags\[0\]/);
   assert.match(lifecycle, /Invoke-Stage -Name "install-legacy-release"[\s\S]*Invoke-Stage -Name "write-user-data-markers"[\s\S]*Invoke-Stage -Name "install"[\s\S]*Invoke-Stage -Name "current-user-copy-replaced"/);
   assert.match(lifecycle, /\(Join-Path \$AppDataDirectory "lifecycle-marker\.txt"\),\s*\(Join-Path \$Runtime "lifecycle-marker\.txt"\)/);
   assert.match(lifecycle, /Install-App -Scope \$InstallScope -Directory \$InstallDirectory -DefaultScope:\$InstallWithDefaultScope/);
