@@ -1740,8 +1740,12 @@ test(
     await card.getByRole("button", { name: "Run again offline" }).click();
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
     await dialog.getByText(/cloud\.bam/).waitFor();
+    const changed = dialog.getByText("The online-only files changed since you approved them. Review them again.");
+    assert.equal(await changed.count(), 0);
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await dialog.getByText(/cloud\.bam\.bai/).waitFor();
+    // #2411: the dialog shown again says why.
+    await changed.waitFor();
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(bodies, [

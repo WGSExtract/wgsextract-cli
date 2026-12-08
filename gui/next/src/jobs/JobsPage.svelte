@@ -87,6 +87,7 @@
     review: boolean;
     name: string;
     digest?: string;
+    changed: boolean;
   }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let historyRemoval = $state<HistoryRemovalRequest>();
@@ -160,6 +161,7 @@
           review: options.review,
           name: onlineOnlyName(error.message, titleFor(job), error.onlineOnly?.files),
           digest: error.onlineOnly?.digest,
+          changed: Boolean(options.onlineOnly?.digest),
         };
         await tick();
         onlineDialog?.showModal();
@@ -617,7 +619,12 @@
   />
 {/if}
 
-<OnlineOnlyDialog bind:dialog={onlineDialog} name={onlineOnly?.name ?? ""} confirm={confirmOnlineOnly} />
+<OnlineOnlyDialog
+  bind:dialog={onlineDialog}
+  name={onlineOnly?.name ?? ""}
+  changed={onlineOnly?.changed}
+  confirm={confirmOnlineOnly}
+/>
 
 <style>
   .history-toolbar {

@@ -27,6 +27,7 @@
   } = $props();
 
   let dialog = $state<HTMLDialogElement>();
+  let changed = $state(false);
   let pending: (() => void) | undefined;
   const key = $derived(onlineFiles.map(({ id }) => id).join(","));
   const needsConfirm = $derived(onlineFiles.length > 0 && confirmedKey !== key);
@@ -37,6 +38,7 @@
       action();
       return;
     }
+    changed = false;
     pending = action;
     dialog?.showModal();
   }
@@ -44,7 +46,10 @@
   /** Asks again even for the same files: the server refused the approved list. */
   export function confirmAgain(action: () => void) {
     confirmedKey = "";
-    if (needsConfirm) confirmOrRun(action);
+    if (!needsConfirm) return;
+    pending = action;
+    changed = true;
+    dialog?.showModal();
   }
 
   function proceed() {
@@ -70,5 +75,5 @@
 {/if}
 {#if needsConfirm}<p role="status">{text.makeAvailableFirst(names)}</p>{/if}
 {#if onlineFiles.length}
-  <OnlineOnlyDialog bind:dialog name={names} confirm={proceed} />
+  <OnlineOnlyDialog bind:dialog name={names} {changed} confirm={proceed} />
 {/if}

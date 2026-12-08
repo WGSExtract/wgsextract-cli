@@ -1586,8 +1586,12 @@ test(
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
     await dialog.getByText(/reads\.bam/).waitFor();
     assert.equal(await dialog.getByText(/reads\.bam\.bai/).count(), 0);
+    const changed = dialog.getByText("The online-only files changed since you approved them. Review them again.");
+    assert.equal(await changed.count(), 0);
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await dialog.getByText(/reads\.bam\.bai/).waitFor();
+    // #2411: the dialog shown again says why.
+    await changed.waitFor();
     assert.deepEqual(submissions, [shown]);
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();

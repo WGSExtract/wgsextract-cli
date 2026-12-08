@@ -28,9 +28,10 @@ from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
 from .download_jobs import is_download
-from .job_paths import Submission, reference_unconfirmed_message
+from .job_paths import Submission
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
+from .online_only_approval import reference_unconfirmed_message
 from .operations import PathGuard, RequestError, find
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
@@ -263,7 +264,7 @@ def inspect_submission(
             )
         )
     if (unlisted := submission.reference_unconfirmed) is not None:
-        # Admission refuses this job until online-only files are allowed.
+        # Admission refuses this job until it is approved with the digest.
         diagnostics.append(
             diagnostic(
                 "reference_unconfirmed",

@@ -1,13 +1,17 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { text } from "../strings.ts";
 
   let {
     dialog = $bindable(),
     name,
+    changed = false,
     confirm,
   }: {
     dialog?: HTMLDialogElement;
     name: string;
+    /** The server refused an approval because the list changed since it was shown. */
+    changed?: boolean;
     confirm: () => void;
   } = $props();
 
@@ -19,6 +23,7 @@
 
 <dialog class="job-dialog" aria-label={text.onlineOnlyDownloadTitle} bind:this={dialog}>
   <h3>{text.onlineOnlyDownloadTitle}</h3>
+  {#if changed}<p>{message("next.shell.onlineOnlyChanged")}</p>{/if}
   <p>{text.onlineOnlyDownloadBody(name)}</p>
   <div class="actions">
     <button class="ui-button" type="button" onclick={() => dialog?.close()}>{text.cancel}</button>

@@ -62,7 +62,6 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
-from .reference_probe import unconfirmed_message
 from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic, JobInputs
 
@@ -254,16 +253,6 @@ def _worker_references(
         for md5_sig in signatures
         for candidate_input in (None, input_path)
     ]
-
-
-def reference_unconfirmed_message(path: Path) -> str:
-    """Why admission can't name the online-only reference files a job may
-    use: ``path``, a folder it can't list or a manifest it can't read."""
-    return (
-        f"{unconfirmed_message(path)}, so the reference FASTA this job uses, "
-        "and whether it is online-only, can't be confirmed. Choose the "
-        "reference FASTA, or allow online-only files."
-    )
 
 
 def _genomic_header(path: Path, kind: str) -> str:
@@ -461,39 +450,54 @@ class Submission:
     reference_unconfirmed: Path | None = None
 
     @property
+    def unconfirmed_references(self) -> tuple[Path, ...]:
+        # The worker's FASTA is unknown, so its online-only files can't be
+        # disclosed by name: approving runs it anyway.
+        return (
+            () if self.reference_unconfirmed is None else (self.reference_unconfirmed,)
+        )
+
+    @property
     def online_only_digest(self) -> str | None:
-        """The digest that approves exactly this submission's online-only files."""
-        if not self.online_only:
+        """The digest that approves exactly this submission's online-only
+        files and unconfirmed reference."""
+        if not self.online_only and self.reference_unconfirmed is None:
             return None
-        return online_only_approval.online_only_digest(self.online_only)
+        return online_only_approval.online_only_digest(
+            self.online_only, self.unconfirmed_references
+        )
 
     def require_admissible(
         self,
         *,
         allow_online_only: bool = False,
         online_only_digest: str | None = None,
-    ) -> None:
+    ) -> frozenset[str]:
+        """Refuse an invalid or unapproved submission; return the
+        ``approval_keys`` the request approved."""
         self.require_valid()
-        online_only_approval.require_online_only_approval(
+        return online_only_approval.require_online_only_approval(
             self.online_only,
+            self.unconfirmed_references,
             allow_online_only=allow_online_only,
             digest=online_only_digest,
         )
-        self.require_confirmed_reference(allow_online_only=allow_online_only)
+
+    def require_approved(self, approved: frozenset[str]) -> None:
+        """Refuse unless ``approved``, the keys a request's digest approved,
+        covers this submission's online-only files and unconfirmed reference."""
+        self.require_valid()
+        keys = online_only_approval.approval_keys(
+            self.online_only, self.unconfirmed_references
+        )
+        if not keys <= approved:
+            raise online_only_approval.OnlineOnlyRefused(
+                self.online_only, self.unconfirmed_references, changed=bool(approved)
+            )
 
     def require_valid(self) -> None:
         if (issue := self.diagnostic) and issue["severity"] == "error":
             raise RequestError(400, issue["code"], issue["message"])
-
-    def require_confirmed_reference(self, *, allow_online_only: bool = False) -> None:
-        if self.reference_unconfirmed is not None and not allow_online_only:
-            # The worker's FASTA is unknown, so its online-only files can't
-            # be disclosed by name.
-            raise RequestError(
-                409,
-                "reference_unconfirmed",
-                reference_unconfirmed_message(self.reference_unconfirmed),
-            )
 
 
 def prepare_submission(

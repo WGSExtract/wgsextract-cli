@@ -199,8 +199,9 @@ ONLINE_ONLY_DIGEST = {
     "in": "query",
     "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "description": "With allow_online_only, the digest from the 409 "
-    "file_online_only response or the estimate: the job runs only if its "
-    "online-only files are still exactly the ones that response named.",
+    "file_online_only or reference_unconfirmed response or the estimate: the "
+    "job runs only if its online-only files and unconfirmed reference are "
+    "still exactly the ones that response named.",
 }
 
 

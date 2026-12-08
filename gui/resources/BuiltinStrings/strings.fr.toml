@@ -4099,6 +4099,7 @@
 "next.shell.note" = "Remarque"  # i18n-source-hash:2c924e30
 "next.shell.onComputer" = "Sur cet ordinateur"  # i18n-source-hash:bd141f51
 "next.shell.onlineOnly" = "En ligne uniquement"  # i18n-source-hash:f79cb9ff
+"next.shell.onlineOnlyChanged" = "Les fichiers en ligne uniquement ont changé depuis votre approbation. Vérifiez-les à nouveau."  # i18n-source-hash:2679349a
 "next.shell.onlineOnlyDownloadBody" = "Rendez d’abord %{name} disponible sur cet appareil, ou continuez pour laisser votre stockage cloud le télécharger maintenant."  # i18n-source-hash:2284ff8e
 "next.shell.onlineOnlyDownloadTitle" = "Télécharger le fichier en ligne uniquement ?"  # i18n-source-hash:fbd10a6d
 "next.shell.openNamedPerson" = "Ouvrir %{name}"  # i18n-source-hash:078dbbb3

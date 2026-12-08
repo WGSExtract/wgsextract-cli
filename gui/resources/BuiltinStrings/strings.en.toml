@@ -4099,6 +4099,7 @@
 "next.shell.note" = "Note"
 "next.shell.onComputer" = "On this computer"
 "next.shell.onlineOnly" = "Online only"
+"next.shell.onlineOnlyChanged" = "The online-only files changed since you approved them. Review them again."
 "next.shell.onlineOnlyDownloadBody" = "Make %{name} available on this device first, or continue to let your cloud storage download it now."
 "next.shell.onlineOnlyDownloadTitle" = "Download online-only file?"
 "next.shell.openNamedPerson" = "Open %{name}"

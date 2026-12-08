@@ -342,8 +342,10 @@ class JobManager:
             approved_download_plan=approved_download_plan,
             batch=batch,
             origin=origin,
-            allow_online_only=allow_online_only,
-            online_only_digest=online_only_digest,
+            approved_online_only=submission.require_admissible(
+                allow_online_only=allow_online_only,
+                online_only_digest=online_only_digest,
+            ),
         )
 
     def submit_prepared(
@@ -357,12 +359,11 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
-        allow_online_only: bool = False,
-        online_only_digest: str | None = None,
+        approved_online_only: frozenset[str] = frozenset(),
     ) -> JobSnapshot:
-        submission.require_admissible(
-            allow_online_only=allow_online_only, online_only_digest=online_only_digest
-        )
+        """Queue ``submission`` if ``approved_online_only``, the keys
+        ``require_online_only_approval`` returned for this request, covers it."""
+        submission.require_approved(approved_online_only)
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
@@ -378,9 +379,7 @@ class JobManager:
                 approved_download_plan=approved_download_plan,
                 batch=batch,
                 origin=origin,
-                approved_online_only=submission.online_only
-                if allow_online_only
-                else (),
+                approved_online_only=submission.online_only,
             )
 
     def _effective_allowed(self) -> list[str] | None:
