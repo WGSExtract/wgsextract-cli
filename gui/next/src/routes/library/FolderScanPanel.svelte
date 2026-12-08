@@ -377,10 +377,10 @@
         {#each directories as entry (`${entry.root}/${entry.path}`)}
           <li>
             <button type="button" class="folder-open" disabled={busy} onclick={() => openFolder([...trail, entry])}>
-              <Folder size={17} aria-hidden="true" /><span>{entry.name}</span>
+              <Folder size={16} aria-hidden="true" /><span>{entry.name}</span>
             </button>
             <button type="button" class="ui-button" data-size="small" disabled={busy} onclick={() => runScan(entry)}>
-              <FolderSearch size={15} aria-hidden="true" />{message("next.library.scan.scanRoot")}
+              <FolderSearch size={16} aria-hidden="true" />{message("next.library.scan.scanRoot")}
             </button>
           </li>
         {/each}

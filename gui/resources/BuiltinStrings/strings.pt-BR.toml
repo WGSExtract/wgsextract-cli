@@ -689,6 +689,7 @@
 "next.access.viewer.problems.headerToolMissing" = "A ferramenta local não conseguiu ler o cabeçalho deste arquivo. Verifique o arquivo e as suas ferramentas instaladas."  # i18n-source-hash:31e4dda6
 "next.access.viewer.problems.indexMissing" = "Este arquivo não tem índice. Faça um índice ao lado do arquivo para que o visualizador possa saltar para uma região."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "O visualizador não pôde abrir esta faixa. Tente novamente, ou verifique-a na Biblioteca."  # i18n-source-hash:e493ec8a
+"next.access.viewer.problems.onlineOnlyTooMany" = "Há arquivos disponíveis somente online demais para aprovar de uma vez. Disponibilize os genomas de referência neste dispositivo primeiro e tente novamente."  # i18n-source-hash:b91a0af5
 "next.access.viewer.problems.referenceCompressedIndexMissing" = "A referência compacta correspondente FASTA precisa de seu índice de compressão."  # i18n-source-hash:e617a7ff
 "next.access.viewer.problems.referenceIndexMissing" = "A referência correspondente FASTA precisa de um índice."  # i18n-source-hash:a74493ec
 "next.access.viewer.problems.referenceMissing" = "Não foi encontrada nenhuma referência indexada neste computador. Um CRAM precisa da referência exata usada para criá-la."  # i18n-source-hash:a879772a
@@ -1073,6 +1074,7 @@
 "next.data.convert.sorted-bam" = "Ordenado BAM"  # i18n-source-hash:472d8d45
 "next.data.convert.subset-reads" = "Leituras do subset"  # i18n-source-hash:e2a3fe36
 "next.data.convert.unaligned-bam" = "BAM não alinhado"  # i18n-source-hash:ab636ed3
+"next.data.dna-test.aadr-2m-check-failed" = "Não foi possível verificar os dados instalados. Tente novamente."  # i18n-source-hash:ed8d048e
 "next.data.dna-test.aadr-2m-needs-panel" = "Precisa do painel de SNPs AADR 2M. Instale-o explicitamente ou gerencie-o primeiro em Dados de referência."  # i18n-source-hash:43233b94
 "next.data.dna-test.category.consumer" = "Testes para consumidores"  # i18n-source-hash:52d25d2a
 "next.data.dna-test.category.consumer.help" = "Gera arquivos de dados RAW de microarray em chip (genotipagem)."  # i18n-source-hash:c526755d
@@ -4245,7 +4247,6 @@
 "next.settings.loadError" = "Não foi possível carregar as configurações do desktop."  # i18n-source-hash:4ae95ccd
 "next.settings.loading" = "A carregar as configurações do tela..."  # i18n-source-hash:00481c75
 "next.settings.manageOptionalTools" = "Gerenciar ferramentas opcionais nas configurações"  # i18n-source-hash:7a14ec3c
-"next.settings.mandatory" = "Obrigatória"  # i18n-source-hash:4c2ea2d1
 "next.settings.mode" = "Modo de rede"  # i18n-source-hash:31348016
 "next.settings.modes.automatic" = "Automático"  # i18n-source-hash:ac9041e7
 "next.settings.modes.full" = "Completo"  # i18n-source-hash:10b28a8c
@@ -4322,6 +4323,7 @@
 "next.settings.remoteAccess.saveError" = "Não foi possível atualizar as configurações de acesso remoto. Tente novamente."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Salvar senha"  # i18n-source-hash:7da2cef1
 "next.settings.remoteAccess.sessionsTitle" = "Dispositivos conectados"  # i18n-source-hash:09828eac
+"next.settings.remoteAccess.sessionsUnreadable" = "Não foi possível ler a lista de dispositivos conectados. Esses dispositivos não conseguem se conectar agora, mas poderão voltar a se conectar quando a lista puder ser lida. Selecione Desconectar todos os dispositivos para desconectar todos."  # i18n-source-hash:7de00f5f
 "next.settings.remoteAccess.signOut" = "Desconectar"  # i18n-source-hash:dc1649a1
 "next.settings.remoteAccess.signOutAll" = "Desconectar todos os dispositivos"  # i18n-source-hash:f14a0719
 "next.settings.remoteAccess.signOutDevice" = "Desconectar %{device}"  # i18n-source-hash:55622acc
@@ -4486,6 +4488,7 @@
 "next.shell.derivedFrom" = "Derivado de: %{names}"  # i18n-source-hash:137e0ec7
 "next.shell.derivedResults" = "Resultados: %{names}"  # i18n-source-hash:3f7f9de5
 "next.shell.details" = "Detalhes"  # i18n-source-hash:dc3decbb
+"next.shell.disconnected" = "Desconectado"  # i18n-source-hash:771e05f2
 "next.shell.diskBudget" = "%{size} orçamentado para executar trabalhos"  # i18n-source-hash:76feda98
 "next.shell.diskBudgetUnknown" = "Estimativa do disco de trabalho indisponível"  # i18n-source-hash:f2d21398
 "next.shell.diskEstimateStale" = "As informações do disco podem estar desatualizadas."  # i18n-source-hash:82a8a08e
@@ -4598,7 +4601,6 @@
 "next.shell.personUnavailable" = "Esta pessoa não está disponível na biblioteca."  # i18n-source-hash:f7f1c671
 "next.shell.possibleVariantSources.named" = "Este arquivo parece ter sido criado a partir de %{names}, na biblioteca de %{person}. Esses arquivos estão marcados como prontos. Use-os no lugar desta cópia."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Este arquivo parece ter sido criado a partir de %{names}, na biblioteca da mesma pessoa. Esses arquivos estão marcados como prontos. Use-os no lugar desta cópia."  # i18n-source-hash:2a348181
-"next.shell.preview" = "Biblioteca de demonstração"  # i18n-source-hash:e35c86a7
 "next.shell.programTools" = "Ferramentas"  # i18n-source-hash:4fa8cc86
 "next.shell.progress" = "Progresso para o %{name}"  # i18n-source-hash:efb2aa8f
 "next.shell.progressUnknown" = "Progresso desconhecido"  # i18n-source-hash:2b9b7fd1

@@ -232,7 +232,7 @@ def resolve_metadata_reference(
     and never opening online-only files or anything beyond ``probe``'s
     bounds."""
     with (
-        execution_context.bound(allow_online_only=False),
+        execution_context.bound(approved_online_only=frozenset()),
         sample_workspace.recording_paused(),
     ):
         try:
@@ -379,11 +379,23 @@ class ReferenceLibrary:
     # --- FASTA resolution -------------------------------------------------
 
     def verify_fasta(self) -> None:
-        """Check a resolved managed FASTA before analysis, not during preflight."""
-        from .download_manifest import verify_if_recorded
+        """Check a resolved managed FASTA before analysis, not during preflight.
+        A server job skips verification when the FASTA or its download manifest
+        is online-only and undisclosed by admission: reading either would
+        download it. Nothing records the FASTA as checked, so a tool that then
+        reads an online-only FASTA must still refuse it
+        (``refuse_unapproved_online_only_reference``)."""
+        from .download_manifest import manifest_path, verify_if_recorded
 
-        if self.fasta:
-            verify_if_recorded(Path(self.fasta))
+        if not self.fasta:
+            return
+        fasta = Path(self.fasta)
+        if execution_context.current().server_job and (
+            execution_context.is_unapproved_online_only(fasta)
+            or execution_context.is_unapproved_online_only(manifest_path(fasta))
+        ):
+            return
+        verify_if_recorded(fasta)
 
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None

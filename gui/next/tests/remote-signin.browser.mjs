@@ -195,6 +195,7 @@ test(
     await passwordInput.fill("correct-horse-battery");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+    await page.getByRole("banner").getByRole("status").getByText("Connected to the app", { exact: true }).waitFor();
     await page.getByRole("link", { name: /Alice/ }).first().waitFor();
     await assertMainFits(page);
 
@@ -764,5 +765,53 @@ test(
     assert.equal(await pendingWarning.count(), 0);
     assert.equal(await section.getByRole("button", { name: "Sign out all devices" }).count(), 0);
     assert.deepEqual(revokeCalls, [{ id: "f".repeat(32) }, { all: true }]);
+  }
+);
+
+test(
+  "#2377: desktop Settings warns when the signed-in devices file can't be read and offers Sign out all",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await routeDesktopSettingsPage(page);
+
+    // The server can't read its sessions file, so it lists no devices until Sign out all replaces it.
+    let sessionsUnreadable = true;
+    const revokeCalls = [];
+    await page.route("**/api/remote-access/status", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          hasPassword: true,
+          remote: false,
+          hostName: "studio-mac",
+          sessions: [],
+          pendingRevocations: false,
+          sessionsUnreadable,
+          remoteListening: true,
+          remotePort: 8788,
+          remoteUrls: [{ url: "http://192.168.1.42:8788/", kind: "lan" }],
+        },
+      })
+    );
+    await page.route("**/api/remote-access/sessions/revoke", (route) => {
+      revokeCalls.push(route.request().postDataJSON());
+      sessionsUnreadable = false;
+      return route.fulfill({ json: { sessions: [], pendingRevocations: false, sessionsUnreadable } });
+    });
+
+    await page.goto(`${url}/next/settings`);
+    const section = page.getByRole("region", { name: "Remote access" });
+    const warning = section.getByRole("alert").getByText(/The list of signed-in devices can’t be read/);
+    await warning.waitFor();
+    assert.equal(await section.getByText("No other devices are signed in.").count(), 0);
+
+    await section.getByRole("button", { name: "Sign out all devices" }).click();
+    await section.getByRole("status").getByText("All signed-in devices have been signed out.").waitFor();
+    assert.equal(await warning.count(), 0);
+    await section.getByText("No other devices are signed in.").waitFor();
+    assert.deepEqual(revokeCalls, [{ all: true }]);
   }
 );

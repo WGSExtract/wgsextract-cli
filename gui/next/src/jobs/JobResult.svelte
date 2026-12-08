@@ -233,7 +233,7 @@
     <div>
       <div class="job-row">
         {#if job && headingPeople.length}
-          <JobIdentity people={headingPeople} download={job.lane === "download"} />
+          <JobIdentity people={headingPeople} download={job.lane === "download"} op={job.op} />
         {/if}
         <h1>{title}</h1>
       </div>

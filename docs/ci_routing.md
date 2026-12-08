@@ -202,10 +202,23 @@ individual PR's overrun.
 | CLI source/tests | Affected test files on four OSes (fast tier for broad fallback), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
 | Installer, packaging, Pixi lock/manifest, CLI entry points | Affected OS suites include setup and bundle checks; Install Lab is release-only | Depends on graph reachability |
+| `pyproject.toml`, package build hooks (`scripts/build_package_artifacts.py`, `scripts/gen_server_openapi.py`, `scripts/package_smoke.py`), console entry point (`src/wgsextract_cli/main.py`), reached modules, or deleted/moved `src/wgsextract_cli/` or `scripts/` `.py` files | `package-smoke` job (`pixi run -e dev --no-install package-smoke`) on `ubuntu-latest` for ready PRs and routed merge groups (skipped on drafts), gated by `required` | ~1 warm (39–49 s); slower on `pixi.lock` cache miss |
 | Native source only | CLI help smoke and affected test files; release-only native builds are deferred | <1 for CLI help smoke plus affected tests |
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup; installer/distribution checks are release-only | Depends on the app area |
+
+`package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
+only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
+`cli`-scope cache, measured from `cli_smoke.yml` runs `48004191397`,
+`47529980678` and `47296566748`), `setup-pixi` took 18–24 s and `package-smoke`
+took 16–19 s (39–49 s total; 21 s locally for `package-smoke`), while a
+`pixi.lock` cache miss pays a cold `dev` install and PyPI resolution. Because
+the build-hook and `main.py` import closure reaches ~99% of
+`src/wgsextract_cli/` modules, routing frequency tracks CLI source changes:
+35/100 (35%) and 91/200 (45.5%) of recent first-parent `main` commits, plus
+routed merge groups, while skipping docs, GUI, native and unrelated script
+changes.
 
 The experimental Clair3 ONNX smoke runs separately on `windows-latest` for
 changes to its runtime, fixture, workflow or Pixi dependencies, or by manual
@@ -228,7 +241,9 @@ start a line with `Fixes #N`, `Closes #N`, `Resolves #N`, `Refs #N`, or
 `Part of #N`. The reference may follow `(AI):` on the first line and may
 have descriptive text after it. Only maintainers should apply
 `human-authored` to human-written PRs: it skips formatting checks, not
-attribution. Release fragments use their separate validator.
+attribution. Release fragments use their separate validator. Before opening
+a PR, `python -m scripts.ci_pr_metadata pr-body BODY --title TITLE --base
+origin/main` applies the same title, body and branch-commit checks locally.
 
 The squash default is **PR title and description**, but GitHub can append
 trailers from branch commits under a `---------` separator. Metadata edits
@@ -446,6 +461,9 @@ Use the existing ready router, not a separate path allowlist:
 | GUI/native-only without CLI inputs, or pure moves | Preserve the separate GUI/native gates and hosted move guards. |
 
 Mixed diffs take the union; a policy or site edit cannot mask a CLI input.
+The ready router checks new `tests/test_ci_*.py` modules against the head's
+`CI_TESTS` registry, read as a literal from `git show` without running PR code.
+If that registry isn't a literal, routing keeps main's and fails closed.
 Choose an immediately available slot of the exact native platform with prepared
 inputs. Otherwise record hosted fallback, without provisioning or retrying on
 that head. A local test failure is actionable, not a host-unavailability
@@ -1140,8 +1158,8 @@ required check as passing.
 
 | Event | Jobs `required` waits for | Not required |
 |---|---|---|
-| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, Pages checks, and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
-| Merge-queue group | affected lint/type checks and policy checks, CLI import/collection and bounded Ubuntu/Windows smoke where routed, secret scan and existing lightweight area gates | full OS suites run nightly and on release candidates |
+| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, package smoke (when routed), Pages checks, and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
+| Merge-queue group | affected lint/type checks and policy checks, CLI import/collection and bounded Ubuntu/Windows smoke where routed, package smoke where routed, secret scan and existing lightweight area gates | full OS suites run nightly and on release candidates |
 
 On PRs, `required` waits for the existing `ready-gate` verdict and requires it
 to succeed, so enabling auto-merge cannot bypass a failing selected OS job.

@@ -17,6 +17,8 @@ type Check =
 export function usePreflight(getOp: () => string, getParams: () => Parameters | undefined) {
   let result = $state.raw<Check>();
   let revision = $state(0);
+  let activeController: AbortController | undefined;
+  let activeTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const recheck = () => {
       revision += 1;
@@ -25,38 +27,50 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
     return () => window.removeEventListener(dependencyRecheck, recheck);
   });
   const key = $derived(JSON.stringify([getOp(), getParams(), revision]));
+
+  async function runEstimate(currentKey: string, op: string, params: Parameters, controller: AbortController) {
+    try {
+      const response = await estimate(
+        op,
+        { ...params, network: "off" },
+        AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+      );
+      if (typeof response?.ready !== "boolean" || !Array.isArray(response.diagnostics)) {
+        throw new Error("Missing preflight");
+      }
+      if (!controller.signal.aborted) {
+        result = { key: currentKey, state: "checked", estimate: response };
+        return response.ready;
+      }
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        result =
+          error instanceof ApiError && error.status >= 400 && error.status < 500
+            ? { key: currentKey, state: "rejected", error }
+            : { key: currentKey, state: "unavailable" };
+      }
+    }
+    return false;
+  }
+
   $effect(() => {
     const currentKey = key;
     const [op, params] = untrack(() => [getOp(), getParams()] as const);
+    clearTimeout(activeTimer);
+    activeController?.abort();
     if (!params) {
       result = undefined;
       return;
     }
-    const controller = new AbortController();
+    const controller = (activeController = new AbortController());
     result = { key: currentKey, state: "checking" };
-    const timer = setTimeout(() => {
-      void estimate(
-        op,
-        { ...params, network: "off" },
-        AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
-      )
-        .then((response) => {
-          if (typeof response?.ready !== "boolean" || !Array.isArray(response.diagnostics)) {
-            throw new Error("Missing preflight");
-          }
-          if (!controller.signal.aborted) result = { key: currentKey, state: "checked", estimate: response };
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return;
-          result =
-            error instanceof ApiError && error.status >= 400 && error.status < 500
-              ? { key: currentKey, state: "rejected", error }
-              : { key: currentKey, state: "unavailable" };
-        });
+    activeTimer = setTimeout(() => {
+      void runEstimate(currentKey, op, params, controller);
     }, 250);
     return () => {
-      clearTimeout(timer);
+      clearTimeout(activeTimer);
       controller.abort();
+      activeController?.abort();
     };
   });
   return {
@@ -68,6 +82,21 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
     },
     recheck() {
       revision += 1;
+    },
+    async verify(): Promise<boolean> {
+      const currentKey = key;
+      const op = getOp();
+      const params = getParams();
+      clearTimeout(activeTimer);
+      activeController?.abort();
+      if (!params) {
+        result = undefined;
+        return false;
+      }
+      const controller = (activeController = new AbortController());
+      result = { key: currentKey, state: "checking" };
+      const ok = await runEstimate(currentKey, op, params, controller);
+      return ok && !controller.signal.aborted && key === currentKey;
     },
   };
 }

@@ -52,7 +52,7 @@ exactly:
 | `person-genome.svg`    | A person with their genome                                 |
 
 Concepts kept on Lucide: Reference data uses `Database`, Phone access uses
-`Smartphone`, Tools and Jobs keep their existing Lucide icons, and generic
+`Smartphone`, Tools uses `Package`, Jobs uses `ListTodo`, and generic
 reads/FASTQ rows keep Lucide without custom read-pileup glyphs.
 
 The classic app's icons in `gui/resources/BuiltinIcons/wgse` are a separate

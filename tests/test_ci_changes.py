@@ -118,6 +118,7 @@ def test_release_only_lanes_are_not_exported_by_the_pr_router(
         "python_files": "[]",
         "routed": "true",
         "setup_checks": "false",
+        "package_smoke": "false",
         "move_modules": "[]",
         "optional_tests": "[]",
         "tests": "[]",

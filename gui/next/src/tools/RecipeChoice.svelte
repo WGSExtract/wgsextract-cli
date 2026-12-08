@@ -192,7 +192,7 @@
                 })}
                 onclick={() => move(index, -1)}
               >
-                <ArrowUp size={14} />
+                <ArrowUp size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -202,7 +202,7 @@
                 aria-label={message("next.ui.tools.recipeChoice.move-value1-later", { value1: stepLabel })}
                 onclick={() => move(index, 1)}
               >
-                <ArrowDown size={14} />
+                <ArrowDown size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -212,7 +212,7 @@
                 aria-label={message("next.ui.tools.recipeChoice.remove-value1", { value1: stepLabel })}
                 onclick={() => setSteps(steps.filter((value) => value !== step))}
               >
-                <X size={14} />
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -240,7 +240,7 @@
           addition = "";
         }}
       >
-        <Plus size={14} aria-hidden="true" />
+        <Plus size={16} aria-hidden="true" />
         {message("next.ui.tools.recipeChoice.add-step")}
       </button>
     </div>

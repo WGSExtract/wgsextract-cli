@@ -16,13 +16,14 @@ if __package__ in {None, ""}:
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
-from scripts.ci_repository_paths import violations  # noqa: E402
+from scripts.ci_repository_paths import head_ci_tests, violations  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
     CI_TESTS,
     SMOKE_TESTS,
     ci_path,
     ci_test_targets,
     os_selection,
+    package_smoke_required,
     ready_test_selection,
     select_tests,
 )
@@ -252,8 +253,12 @@ def main() -> None:
     fields = changed.decode().rstrip("\0").split("\0") if changed else []
     entries = list(zip(fields[::2], fields[1::2], strict=True))
     paths = [path for _, path in entries]
+    # The trusted ready router runs main's code, so read the head's registry as
+    # data; an unparseable registry keeps main's (fail closed).
+    head_registry = head_ci_tests(args.head) if args.ready else None
+    registry = CI_TESTS if head_registry is None else head_registry
     if problems := violations(
-        [path for status, path in entries if status != "D"], CI_TESTS
+        [path for status, path in entries if status != "D"], registry
     ):
         parser.exit(1, "\n".join(problems) + "\n")
     selected = routes(paths, draft=args.draft)
@@ -270,6 +275,8 @@ def main() -> None:
     ci_tests = ci_test_targets(paths)
     output = "".join(f"{key}={str(value).lower()}\n" for key, value in selected.items())
     output += f"setup_checks={str(setup_checks(paths)).lower()}\n"
+    package_smoke = False if args.draft else package_smoke_required(paths)
+    output += f"package_smoke={str(package_smoke).lower()}\n"
     output += "move_modules=" + json.dumps(moves.modules if moves else []) + "\n"
     optional = []
     if not args.draft and not args.queue:

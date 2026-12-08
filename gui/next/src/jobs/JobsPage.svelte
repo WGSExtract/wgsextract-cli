@@ -480,7 +480,7 @@
                       onchange={(event) => toggleHistorySelection(job.id, event.currentTarget.checked)}
                     />
                   {/if}
-                  <JobIdentity people={subject.people} download={job.lane === "download"} />
+                  <JobIdentity people={subject.people} download={job.lane === "download"} op={job.op} />
                   <div class="sheet-row-main">
                     <strong>{titleFor(job)}</strong>
                     <JobSubline
@@ -527,7 +527,7 @@
                     aria-label={`${action}: ${titleFor(job)}`}
                     title={action}
                   >
-                    <ChevronRight size={17} aria-hidden="true" />
+                    <ChevronRight size={16} aria-hidden="true" />
                   </a>
                   {#if job.status === "failed" || job.status === "interrupted" || canResumeDownload(job)}
                     <details

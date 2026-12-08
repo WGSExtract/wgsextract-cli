@@ -357,6 +357,7 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": "ref.dict",
+            "onlineOnlyPaths": [str(dict_file)],
         }
         assert dict_attempts == []
 
@@ -375,10 +376,12 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": "ref.fa",
+            "onlineOnlyPaths": [str(fasta)],
         }
         assert fasta_attempts == []
 
-    # Online-only .fai (even when the whole reference bundle is online-only) must not be read.
+    # Online-only .fai (even when the whole reference bundle is online-only) must not
+    # be read; the problem names all three so one approval covers them.
     with monkeypatch.context() as mp:
         _patch_cloud_stats(
             mp,
@@ -390,6 +393,7 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         fai_attempts = _forbid_reads(mp, {fai, dict_file, fasta})
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
-            "fileName": "ref.fa.fai",
+            "fileName": "ref.fa.fai, ref.fa, ref.dict",
+            "onlineOnlyPaths": [str(fai), str(fasta), str(dict_file)],
         }
         assert fai_attempts == []

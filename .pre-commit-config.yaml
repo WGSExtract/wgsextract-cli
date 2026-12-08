@@ -71,6 +71,12 @@ repos:
         language: python
         pass_filenames: false
         files: ^((src|tests|scripts)/.*\.py|scripts/python_size_baseline\.json)$
+      - id: agent-text
+        name: agent instruction aliases and links
+        entry: python scripts/check_agent_text.py
+        language: python
+        pass_filenames: false
+        always_run: true
       - id: validate-github-actions
         name: validate GitHub Actions policy
         entry: python scripts/validate_github_actions.py

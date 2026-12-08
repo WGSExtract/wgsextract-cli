@@ -1,3 +1,4 @@
+import { toolIcon, type WgseIconName } from "../icons/wgse-icons.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import { catalog } from "../tools/catalog.ts";
 import { message } from "../locale.ts";
@@ -26,6 +27,17 @@ export function operationLabel(op: string): string {
   if (Object.hasOwn(taskNames, op)) return taskNames[op]();
   if (Object.hasOwn(opLabels, op)) return message(opLabels[op]);
   return toolFor(op)?.label ?? message("next.jobs.task.unknown");
+}
+
+export function jobIcon(op?: string): WgseIconName | undefined {
+  if (!op) return undefined;
+  const matched = toolFor(op);
+  if (matched) return toolIcon(matched.slug);
+  if (op.startsWith("vcf/")) return "vcf";
+  if (op.startsWith("ancestry/")) return "ancestry";
+  if (op.startsWith("lineage/y")) return "y-chromosome";
+  if (op.startsWith("lineage/mt")) return "mtdna";
+  return undefined;
 }
 
 export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {

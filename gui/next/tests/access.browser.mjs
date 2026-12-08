@@ -126,6 +126,55 @@ test(
   }
 );
 
+test(
+  "#2368: the viewer asks for each online-only file it names and approves only those paths",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-host";
+    });
+    const file = {
+      id: "c".repeat(64),
+      name: "cloud.bam",
+      kind: "BAM",
+      location: "/allowed/cloud.bam",
+      size_bytes: 200,
+      status: "online_only",
+    };
+    const index = "/refs/hg38.fa.fai";
+    await page.route(/\/v1\/library\?/, (route) =>
+      route.fulfill({ json: { version: "fixture", people: [], unassigned: [file] } })
+    );
+    await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+    const approvals = [];
+    await page.route("**/api/viewer/open-context", (route) => {
+      const approved = route.request().postDataJSON().approvedOnlineOnly;
+      approvals.push(approved);
+      return route.fulfill({
+        json: approved.includes(index)
+          ? { problem: "trackMissing" }
+          : { problem: "trackOnlineOnly", fileName: "hg38.fa.fai", onlineOnlyPaths: [index] },
+      });
+    });
+    await page.goto(`${url}/next/viewer`);
+    await page.getByRole("button", { name: "Open cloud.bam in genome viewer" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.locator("main").getByRole("button", { name: "Download and continue" }).click();
+    await dialog.getByText(/hg38\.fa\.fai/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page
+      .getByRole("alert")
+      .getByText(/was moved/)
+      .waitFor();
+    assert.deepEqual(approvals, [[file.location], [file.location, index]]);
+  }
+);
+
 test("#2064: Viewer and person pages offer View for compressed VCFs only", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);

@@ -181,6 +181,65 @@ def test_tauri_preferences_mutation_uses_the_current_identifier(oracle):
     assert current.excuse_leftovers(added) == (added, [])
 
 
+def test_windows_app_is_expected_in_the_per_user_folder_the_installer_uses(tmp_path):
+    # Since #2154 a standard user's install goes to %LOCALAPPDATA%\Programs, not
+    # %LOCALAPPDATA%; the lifecycle check in CI asserts the installer's folder.
+    lifecycle = (
+        LAB_SCRIPTS.parents[1]
+        / "gui"
+        / "scripts"
+        / "validate-windows-tauri-lifecycle.ps1"
+    ).read_text(encoding="utf-8")
+    assert (
+        '$CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\\$ProductName"'
+        in lifecycle
+    )
+    app = "C:/Users/lab user/AppData/Local/Programs/WGSExtract"
+    assert f"file\t{app}/wgsextract-gui.exe" in gui_oracle.WINDOWS.installed
+
+    inventory = tmp_path / "inventory-after_uninstall.txt"
+    inventory.write_text("", encoding="utf-8")
+    evidence_mutations.WINDOWS_GUI_MUTATIONS["app-still-running"](tmp_path)
+    assert inventory.read_text(encoding="utf-8").splitlines() == [
+        f"proc\t{app}/node/node.exe"
+    ]
+
+
+PROGRAMS = "C:/Users/lab user/AppData/Local/Programs"
+
+
+def _windows_leftovers(results: Path, lines: list[str]) -> list[str]:
+    (results / "lab-run.json").write_text(
+        json.dumps({"target": "windows-host"}), encoding="utf-8"
+    )
+    (results / "inventory-after_uninstall.txt").write_text(
+        "".join(f"{line}\n" for line in lines), encoding="utf-8"
+    )
+    return lines
+
+
+def test_the_empty_shared_per_user_programs_folder_is_excused(tmp_path):
+    # The per-user installer creates %LOCALAPPDATA%\Programs; other apps share
+    # it, so no uninstaller removes it.
+    added = _windows_leftovers(tmp_path, [f"dir\t{PROGRAMS}"])
+    oracle = gui_oracle.GuiOracle(tmp_path, "nonce", {}, signed=False)
+    left, excused = oracle.excuse_leftovers(added)
+    assert left == []
+    assert excused == [
+        f"excused, empty (a shared folder other apps install in): {PROGRAMS}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "beneath",
+    [f"dir\t{PROGRAMS}/WGSExtract", f"file\t{PROGRAMS}/WGSExtract/uninstall.exe"],
+)
+def test_the_programs_folder_with_anything_beneath_it_is_left_behind(tmp_path, beneath):
+    added = _windows_leftovers(tmp_path, [f"dir\t{PROGRAMS}", beneath])
+    oracle = gui_oracle.GuiOracle(tmp_path, "nonce", {}, signed=False)
+    assert oracle.excuse_leftovers(added) == (added, [])
+
+
 @pytest.mark.parametrize(
     ("meta", "home"),
     [

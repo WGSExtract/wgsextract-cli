@@ -49,7 +49,7 @@
 <svelte:window onpointerdown={dismiss} onkeydown={dismiss} />
 
 <details class="file-overflow" bind:this={details}>
-  <summary aria-label={text.fileActions(label)}><Ellipsis size={15} aria-hidden="true" /></summary>
+  <summary aria-label={text.fileActions(label)}><Ellipsis size={16} aria-hidden="true" /></summary>
   <div class="file-overflow-menu">
     {#if person && manage}
       <FileMetadataMenu

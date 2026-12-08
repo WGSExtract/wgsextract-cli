@@ -44,10 +44,13 @@ else:
 
 
 @contextlib.contextmanager
-def try_local_lock(path: Path) -> Iterator[bool]:
-    """Try a local kernel lock; the caller must serialize inode creation/removal."""
+def try_local_lock(path: str | Path, *, dir_fd: int | None = None) -> Iterator[bool]:
+    """Try a local kernel lock; the caller must serialize inode creation/removal.
+
+    ``dir_fd`` opens ``path`` relative to that held directory.
+    """
     flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    fd = os.open(path, flags, dir_fd=dir_fd)
     try:
         try:
             _try_lock(fd)
@@ -127,11 +130,11 @@ def exclusive_lock(
 
 
 # Where Linux keeps the ID it gives this installation; containers may lack both.
-_MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
+MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
 
 
 def _machine_id() -> str | None:
-    for source in _MACHINE_ID_FILES:
+    for source in MACHINE_ID_FILES:
         try:
             text = Path(source).read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -142,12 +145,13 @@ def _machine_id() -> str | None:
 
 
 @functools.cache
-def _process_identity() -> tuple[str, str] | None:
-    """Which machine and process table this process's ID is in: on Linux, the
-    machine ID and this boot and PID namespace; None where any of them can't
-    be told. Machines, or containers, that share this computer's name and a
-    library number their processes apart, so a lock record carries these and
-    a process ID from another table is never checked here.
+def _process_identity() -> tuple[str | None, str] | None:
+    """Which machine and process table this process's ID is in: on Linux,
+    the machine ID, or None where the machine has none, and this boot and PID
+    namespace; None where the boot or namespace can't be told. Machines, or
+    containers, that share this computer's name and a library number their
+    processes apart, so a lock record carries these and a process ID from
+    another table is never checked here.
     gui/app/web/src/server/settings-lock.ts reads the same values."""
     if sys.platform != "linux":
         return None
@@ -156,21 +160,22 @@ def _process_identity() -> tuple[str, str] | None:
         namespace = os.readlink("/proc/self/ns/pid")
     except OSError:
         return None
-    machine_id = _machine_id()
-    if machine_id is None or not boot_id.strip():
+    if not boot_id.strip():
         return None
-    return machine_id, f"{boot_id.strip()}/{namespace}"
+    return _machine_id(), f"{boot_id.strip()}/{namespace}"
 
 
 def _same_process_table(owner: dict[str, object]) -> bool:
     """Whether ``owner``'s process ID can be checked here. A record without
     a machine ID or PID namespace, from an older release or a computer that
     can't tell them, is taken to be from this table. One with them is checked
-    only when it is from this machine, and from this PID namespace or from
-    before the machine's last reboot: a process from before a reboot has
-    exited, or its ID was reused, which the process ID check tells apart.
-    Where this process can't tell its own machine and namespace, such as on
-    Windows reading a lock from WSL, no record that names them is checked."""
+    when its machine ID matches this process's, or neither has one, and it is
+    from this PID namespace. One naming this machine ID is also checked when
+    it is from before the machine's last reboot: a process from before a
+    reboot has exited, or its ID was reused, which the process ID check tells
+    apart. Without a machine ID, another boot may be another machine's. Where
+    this process can't tell its own boot and namespace, such as on Windows
+    reading a lock from WSL, no record that names them is checked."""
     machine_id = owner.get("machine_id")
     namespace = owner.get("pid_namespace")
     if machine_id is None and namespace is None:
@@ -180,6 +185,8 @@ def _same_process_table(owner: dict[str, object]) -> bool:
         return False
     if namespace == ours[1]:
         return True
+    if machine_id is None:
+        return False
     boot_id, slash, _ = namespace.partition("/")
     return bool(slash and boot_id) and boot_id != ours[1].partition("/")[0]
 
@@ -189,6 +196,8 @@ def _with_process_identity(record: dict[str, object]) -> dict[str, object]:
     if identity is None:
         return record
     machine_id, namespace = identity
+    if machine_id is None:
+        return {**record, "pid_namespace": namespace}
     return {**record, "machine_id": machine_id, "pid_namespace": namespace}
 
 

@@ -297,7 +297,7 @@
   <article>
     {#if tool}
       <h2 class="tool-heading">
-        {@render catalogIcon(toolIcon(tool.slug), lucideIconForTool(tool.slug), 20)}
+        {@render catalogIcon(toolIcon(tool.slug), lucideIconForTool(tool.slug), 18)}
         <span>{tool.label}</span>
       </h2>
       {#if linkAmbiguous}

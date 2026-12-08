@@ -1,6 +1,12 @@
 param(
     [string]$InstallerPath = "",
-    [string]$InstallDirectory = "$env:LOCALAPPDATA\WGSExtract",
+    # Which install Tauri's NSIS installer (installMode "both") makes: AllUsers, an administrator's default,
+    # in %ProgramFiles%; CurrentUser in the user's own folder. Each user's data is in their AppData either way.
+    [ValidateSet("AllUsers", "CurrentUser")]
+    [string]$InstallScope = "AllUsers",
+    # AllUsers only: first install for the current user in the folder releases up to 0.14 used, as an upgrade
+    # from one of them, and check that the install for every user replaces that copy.
+    [switch]$ReplaceCurrentUserInstall,
     [string]$WorkspaceDirectory = "$HOME\wgs-extract",
     [string]$LogDirectory = "tmp\tauri-lifecycle",
     [int]$InstallTimeoutSeconds = 180,
@@ -37,9 +43,26 @@ $UninstallLog = Join-Path $LogDirectory "installed-uninstall.ndjson"
 $UninstallSummary = Join-Path $LogDirectory "installed-uninstall-summary.json"
 $WebViewDataDirectory = "$env:LOCALAPPDATA\dev.wgsextract-gui"
 # The app's own data: its settings and the CLI runtime that setup installs (not in the workspace).
+# Per user, whichever scope the app is installed in.
 $AppDataDirectory = "$env:LOCALAPPDATA\WGSExtract-gui"
 $Runtime = Join-Path $AppDataDirectory "runtime\wgsextract-cli"
 $script:AdminBroker = $null
+
+# Where the installer puts a new install, from NSIS's MultiUser.nsh: $PROGRAMFILES64 for every user, and
+# FOLDERID_UserProgramFiles (%LOCALAPPDATA%\Programs) for the current user.
+$ProductName = "WGSExtract"
+$AllUsersInstallDirectory = Join-Path $env:ProgramFiles $ProductName
+$CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\$ProductName"
+# Releases up to 0.14 installed for the current user only, here.
+$LegacyCurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA $ProductName
+$InstallDirectory = if ($InstallScope -eq "AllUsers") { $AllUsersInstallDirectory } else { $CurrentUserInstallDirectory }
+# An elevated administrator's default is an install for every user (#2154), as in a silent admin install or an
+# update, so the plain AllUsers run passes no scope flag.
+$InstallWithDefaultScope = $InstallScope -eq "AllUsers" -and -not $ReplaceCurrentUserInstall
+$UninstallKeyPath = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$ProductName"
+# Where the installer records the folder (MANUPRODUCTKEY) and installs the next time; a silent uninstall keeps
+# it. Its manufacturer is the second part of the identifier, dev.wgsextract-gui.
+$InstallLocationKeyPath = "Software\wgsextract-gui\$ProductName"
 
 function Resolve-InstallerPath {
     if ($InstallerPath) {
@@ -173,6 +196,9 @@ function Write-Summary {
         startedAt = $script:StartedAt.ToString("o")
         completedAt = (Get-Date).ToString("o")
         stages = $script:StageResults
+        installScope = $InstallScope
+        replaceCurrentUserInstall = [bool]$ReplaceCurrentUserInstall
+        installWithDefaultScope = $InstallWithDefaultScope
         installDirectory = $InstallDirectory
         workspaceDirectory = $WorkspaceDirectory
         setupLog = $SetupLog
@@ -205,6 +231,8 @@ function Invoke-External {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
         [string[]]$Arguments = @(),
+        # Passed as written, for NSIS's /D= and _?=, which must come last and unquoted even with spaces.
+        [string]$ArgumentString = "",
         [int]$TimeoutSeconds = 120,
         [string]$WorkingDirectory = (Get-Location).Path,
         [hashtable]$Environment = @{},
@@ -222,6 +250,9 @@ function Invoke-External {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
+    if ($ArgumentString) {
+        $psi.Arguments = $ArgumentString
+    }
     foreach ($argument in $Arguments) {
         [void]$psi.ArgumentList.Add($argument)
     }
@@ -365,27 +396,143 @@ function Remove-Tree {
     }
 }
 
+function Get-ScopeKey {
+    param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$KeyPath)
+
+    $hive = if ($Scope -eq "AllUsers") { "HKLM:" } else { "HKCU:" }
+    return "$hive\$KeyPath"
+}
+
+function Get-UninstallKey {
+    param([Parameter(Mandatory = $true)][string]$Scope)
+
+    return Get-ScopeKey -Scope $Scope -KeyPath $UninstallKeyPath
+}
+
+# Apps & features lists an install by its uninstall key, in HKLM for every user and HKCU for one.
+function Assert-UninstallEntry {
+    param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$Directory)
+
+    $key = Get-UninstallKey -Scope $Scope
+    $entry = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    if (-not $entry) {
+        throw "Missing uninstall entry $key"
+    }
+    $expected = Join-Path $Directory "uninstall.exe"
+    $actual = ([string]$entry.UninstallString).Trim('"')
+    if ($actual -ne $expected) {
+        throw "Uninstall entry $key runs '$actual', not '$expected'."
+    }
+}
+
+# The next install reads the folder back from this key; checking it keeps $InstallLocationKeyPath right for
+# the uninstall-existing stage, which removes it.
+function Assert-InstallLocation {
+    param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$Directory)
+
+    $key = Get-ScopeKey -Scope $Scope -KeyPath $InstallLocationKeyPath
+    $recorded = Get-ItemPropertyValue -LiteralPath $key -Name "(default)" -ErrorAction SilentlyContinue
+    if ($recorded -ne $Directory) {
+        throw "Install location $key is '$recorded', not '$Directory'."
+    }
+}
+
 function Install-App {
-    $resolvedInstaller = Resolve-InstallerPath
-    Invoke-External -FilePath $resolvedInstaller -Arguments @("/S") -TimeoutSeconds $InstallTimeoutSeconds -Name "install" | Out-Null
-    Assert-Exists -Paths @(
-        $InstallDirectory,
-        (Join-Path $InstallDirectory "wgsextract-gui.exe"),
-        (Join-Path $InstallDirectory "uninstall.exe"),
-        (Join-Path $InstallDirectory "node\node.exe"),
-        (Join-Path $InstallDirectory "examples\EmbeddedBundle")
+    param(
+        [Parameter(Mandatory = $true)][string]$Scope,
+        [Parameter(Mandatory = $true)][string]$Directory,
+        [switch]$PassDirectory,
+        # Run the installer without a scope flag; the checks below prove it chose $Scope.
+        [switch]$DefaultScope,
+        [string]$Name = "install"
     )
-    return $InstallDirectory
+
+    $resolvedInstaller = Resolve-InstallerPath
+    $arguments = if ($DefaultScope) { "/S" } else { "/S /$Scope" }
+    if ($PassDirectory) {
+        $arguments += " /D=$Directory"
+    }
+    Invoke-External -FilePath $resolvedInstaller -ArgumentString $arguments -TimeoutSeconds $InstallTimeoutSeconds -Name $Name | Out-Null
+    Assert-Exists -Paths @(
+        $Directory,
+        (Join-Path $Directory "wgsextract-gui.exe"),
+        (Join-Path $Directory "uninstall.exe"),
+        (Join-Path $Directory "node\node.exe"),
+        (Join-Path $Directory "examples\EmbeddedBundle")
+    )
+    Assert-UninstallEntry -Scope $Scope -Directory $Directory
+    Assert-InstallLocation -Scope $Scope -Directory $Directory
+    return "$Scope $Directory"
+}
+
+# #2154: installing for every user over a copy installed for the current user removes that copy as an
+# update would (the user's data stays), with its uninstall entry.
+function Assert-CurrentUserCopyReplaced {
+    Assert-NotExists -Paths @(
+        (Join-Path $LegacyCurrentUserInstallDirectory "wgsextract-gui.exe"),
+        (Join-Path $LegacyCurrentUserInstallDirectory "uninstall.exe"),
+        (Get-UninstallKey -Scope "CurrentUser")
+    )
+    if (Test-Path -LiteralPath $LegacyCurrentUserInstallDirectory) {
+        $left = @(Get-ChildItem -LiteralPath $LegacyCurrentUserInstallDirectory -Recurse -Force -File)
+        Remove-Tree -LiteralPath $LegacyCurrentUserInstallDirectory
+        return "replaced; removed $($left.Count) leftover file(s) from $LegacyCurrentUserInstallDirectory"
+    }
+    return "replaced; $LegacyCurrentUserInstallDirectory removed"
+}
+
+function Invoke-Uninstaller {
+    param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$Directory)
+
+    $uninstaller = Join-Path $Directory "uninstall.exe"
+    if (Test-Path -LiteralPath $uninstaller) {
+        # An NSIS uninstaller copies itself out of the folder, starts the copy and exits at once. Make that
+        # copy here and run it with _?=, so this waits for the uninstall and it can still remove the folder.
+        $copyDirectory = New-Item -ItemType Directory -Force -Path (Join-Path ([System.IO.Path]::GetTempPath()) "wgsextract-uninstall-$PID")
+        $copy = Join-Path $copyDirectory.FullName "uninstall.exe"
+        Copy-Item -LiteralPath $uninstaller -Destination $copy -Force
+        try {
+            Invoke-External -FilePath $copy -ArgumentString "/S /$Scope _?=$Directory" -TimeoutSeconds $InstallTimeoutSeconds -Name "uninstall" | Out-Null
+        }
+        finally {
+            Remove-Tree -LiteralPath $copyDirectory.FullName
+        }
+    }
+    Remove-Tree -LiteralPath $Directory
 }
 
 function Uninstall-App {
-    $uninstaller = Join-Path $InstallDirectory "uninstall.exe"
-    if (Test-Path -LiteralPath $uninstaller) {
-        Invoke-External -FilePath $uninstaller -Arguments @("/S") -TimeoutSeconds $InstallTimeoutSeconds -Name "uninstall" | Out-Null
+    Invoke-Uninstaller -Scope $InstallScope -Directory $InstallDirectory
+    Assert-NotExists -Paths @($InstallDirectory, (Get-UninstallKey -Scope $InstallScope))
+    return "$InstallScope $InstallDirectory"
+}
+
+# Copies an earlier run (or release) left: for the current user, in either folder, and for every user when
+# this shell can remove one. The per-user ones would be replaced by an install for every user, and either
+# would make the installer pick its folder.
+function Get-ExistingInstalls {
+    $installs = @(
+        [ordered]@{ scope = "CurrentUser"; directory = $CurrentUserInstallDirectory },
+        [ordered]@{ scope = "CurrentUser"; directory = $LegacyCurrentUserInstallDirectory }
+    )
+    if (Test-RunningElevated) {
+        $installs = @([ordered]@{ scope = "AllUsers"; directory = $AllUsersInstallDirectory }) + $installs
     }
-    Remove-Tree -LiteralPath $InstallDirectory
-    Assert-NotExists -Paths @($InstallDirectory)
-    return $InstallDirectory
+    return $installs
+}
+
+function Uninstall-ExistingApps {
+    $installs = @(Get-ExistingInstalls)
+    foreach ($install in $installs) {
+        Invoke-Uninstaller -Scope $install.scope -Directory $install.directory
+        # Left by an uninstall, or by deleting a folder without one; either would send the next install elsewhere.
+        foreach ($keyPath in @($UninstallKeyPath, $InstallLocationKeyPath)) {
+            Remove-Item -LiteralPath (Get-ScopeKey -Scope $install.scope -KeyPath $keyPath) -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $directories = @($installs | ForEach-Object { $_.directory })
+    Assert-NotExists -Paths $directories
+    return ($directories -join '; ')
 }
 
 # Setup installs the CLI runtime in the app's data folder, and nothing of it in the workspace.
@@ -704,6 +851,13 @@ if ($PrepareAdminBroker) {
     return
 }
 
+if ($InstallScope -eq "AllUsers" -and -not (Test-RunningElevated)) {
+    throw "-InstallScope AllUsers needs an elevated shell: the installer would ask for permission. Run elevated, or pass -InstallScope CurrentUser."
+}
+if ($ReplaceCurrentUserInstall -and $InstallScope -ne "AllUsers") {
+    throw "-ReplaceCurrentUserInstall needs -InstallScope AllUsers."
+}
+
 $appState = $null
 try {
     if ($AutomatedAdmin) {
@@ -713,9 +867,19 @@ try {
         }
     }
     Invoke-Stage -Name "stop-existing-processes" -ScriptBlock { Stop-TargetProcesses }
-    Invoke-Stage -Name "uninstall-existing" -ScriptBlock { Uninstall-App }
+    Invoke-Stage -Name "uninstall-existing" -ScriptBlock { Uninstall-ExistingApps }
     Invoke-Stage -Name "clear-install-data" -ScriptBlock { Clear-InstallData }
-    Invoke-Stage -Name "install" -ScriptBlock { Install-App }
+    if ($ReplaceCurrentUserInstall) {
+        Invoke-Stage -Name "install-current-user-copy" -ScriptBlock {
+            Install-App -Scope "CurrentUser" -Directory $LegacyCurrentUserInstallDirectory -PassDirectory -Name "install-current-user-copy"
+        }
+    }
+    Invoke-Stage -Name "install" -ScriptBlock {
+        Install-App -Scope $InstallScope -Directory $InstallDirectory -DefaultScope:$InstallWithDefaultScope
+    }
+    if ($ReplaceCurrentUserInstall) {
+        Invoke-Stage -Name "current-user-copy-replaced" -ScriptBlock { Assert-CurrentUserCopyReplaced }
+    }
     Invoke-Stage -Name "launch" -ScriptBlock {
         $script:appState = Start-InstalledApp
         "pid=$($script:appState.process.Id) port=$($script:appState.port)"

@@ -138,7 +138,7 @@
 {/if}
 {#if callsOnly}
   <aside class="notice calls-note">
-    <Info size={19} aria-hidden="true" />
+    <Info size={18} aria-hidden="true" />
     <div>
       <strong>{text.callsSource}</strong>
       <p>{message("next.ui.routes.personSources.a-missing-site-isn-t-the")}</p>

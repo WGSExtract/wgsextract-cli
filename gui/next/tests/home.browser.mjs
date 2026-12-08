@@ -3596,7 +3596,11 @@ test(
     );
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    await nav.getByRole("link", { name: /Jobs.*1 active.*Jobs needing attention: 1/ }).waitFor();
+    const jobsLink = nav.getByRole("link", { name: /Jobs.*1 active.*Jobs needing attention: 1/ });
+    await jobsLink.waitFor();
+    assert.equal(await jobsLink.locator(".job-count").count(), 1);
+    assert.equal(await jobsLink.locator('.rail-pip[data-status="needs_fix"]').count(), 1);
+    assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
     await page.getByRole("link", { name: "Review jobs" }).waitFor();
     await nav.getByRole("link", { name: "Example person 2 files" }).press("Enter");
     await page.getByText("Why make a GRCh38 copy?", { exact: true }).press("Enter");
@@ -3632,8 +3636,15 @@ test(
     await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
     await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
     await page.goto(`${url}/next/`);
+    const topStatus = page.getByRole("banner").getByRole("status");
+    await topStatus.getByText("Disconnected", { exact: true }).waitFor();
     await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
     await page.getByRole("region", { name: "Not assigned", exact: true }).waitFor();
+    assert.equal(await topStatus.getByText("Disconnected", { exact: true }).count(), 0);
+    assert.equal(await topStatus.getByText("Demo library", { exact: true }).count(), 0);
+    assert.equal(await topStatus.getByText("This computer", { exact: true }).count(), 0);
+    assert.equal((await topStatus.textContent())?.trim(), "WGS Extract is ready");
+    assert.equal(await page.getByRole("banner").locator(".computer-status.visually-hidden").count(), 1);
     const library = page.getByRole("table", { name: "Library", exact: true });
     assert.match(await library.textContent(), /GRCh38/);
     const { people } = await (await fetch(`${url}/v1/library`)).json();
@@ -4218,7 +4229,21 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
     await nav.waitFor();
 
-    // Sidebar icons: WGSE reference-genome, Lucide Database, Lucide Smartphone (never Server), Lucide Jobs/Tools.
+    // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Tools), Smartphone (Phone).
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Jobs", exact: true })
+        .locator('svg.lucide-list-todo[aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Tools", exact: true })
+        .locator('svg.lucide-package[aria-hidden="true"]')
+        .count(),
+      1
+    );
     assert.equal(
       await nav
         .getByRole("link", { name: "Reference genomes", exact: true })
@@ -4241,6 +4266,13 @@ test(
       1
     );
     assert.equal(await nav.locator("svg.lucide-server").count(), 0);
+    assert.equal(await nav.locator("svg.lucide-terminal").count(), 0);
+    assert.equal(await nav.locator("svg.lucide-wrench").count(), 0);
+    const navIconWidths = await nav
+      .locator("a.nav svg, button.nav svg")
+      .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("width")));
+    assert.ok(navIconWidths.length > 0);
+    assert.deepEqual([...new Set(navIconWidths)], ["18"]);
 
     // Person avatars stay initials rather than person-genome icons.
     assert.equal(await nav.locator(".avatar svg").count(), 0);

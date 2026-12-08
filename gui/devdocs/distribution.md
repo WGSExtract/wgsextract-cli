@@ -76,10 +76,15 @@ No signing is required to build the Linux packages or the Windows NSIS installer
 
 The repository's `.github/workflows/gui-tauri-installer.yml` builds the NSIS installer, silently
 installs it, launches the packaged app, runs bundle setup, runs bundle uninstall
-hooks, runs the native uninstaller, and checks cleanup. Run the same check
-locally on Windows with
-`pwsh -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin` after
-`powershell -ExecutionPolicy Bypass -File .\make.ps1 package`.
+hooks, runs the native uninstaller, and checks cleanup. It does this installed
+for every user (`%ProgramFiles%\WGSExtract`), for the current user
+(`%LOCALAPPDATA%\Programs\WGSExtract`), and for every user over a copy
+installed for the current user in `%LOCALAPPDATA%\WGSExtract`, as releases up
+to 0.14 did. Run the same check locally on Windows with
+`pwsh -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -InstallScope AllUsers`
+from an elevated shell, or `-InstallScope CurrentUser`, after
+`powershell -ExecutionPolicy Bypass -File .\make.ps1 package`. Add
+`-ReplaceCurrentUserInstall` to `AllUsers` for the upgrade from a per-user copy.
 
 Window close must stop both the app and all matched app processes within
 `-ShutdownTimeoutSeconds` (30 seconds by default). The harness waits for
