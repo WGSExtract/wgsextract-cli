@@ -17,7 +17,7 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
   const staticPages: ReadonlyArray<readonly [name: string, href: string, keywords?: string]> = [
     [text.library, "/next/", "my genomes"],
     [text.jobs, "/next/jobs"],
-    [text.allTools, "/next/tools", "tools analyses"],
+    [text.allTools, "/next/tools", "tools tasks"],
     [accessText.viewer.title, "/next/viewer"],
     [text.referenceGenomes, "/next/references/genomes", "reference genomes"],
     [text.references, "/next/references/data", "reference data"],

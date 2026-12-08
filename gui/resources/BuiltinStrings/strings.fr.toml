@@ -108,7 +108,7 @@
 "app.iconSet.emoji" = "Émojis"  # i18n-source-hash:5090a9e7
 "app.iconSet.label" = "Icônes"  # i18n-source-hash:edb8f6c1
 "app.iconSet.sfSymbols" = "Symboles SF"  # i18n-source-hash:38617e24
-"app.jobHistory.help" = "Les tâches récentes et protégées peuvent occuper plus d’espace. Les modifications s’appliquent au redémarrage du serveur de tâches."  # i18n-source-hash:4f523d4e
+"app.jobHistory.help" = "Les travaux récents et protégés peuvent occuper plus d’espace. Les modifications s’appliquent au redémarrage du serveur de travaux."  # i18n-source-hash:4f523d4e
 "app.jobHistory.loading" = "Calcul de l’espace utilisé…"  # i18n-source-hash:bb57850d
 "app.jobHistory.maximum" = "Utiliser au plus (Mio)"  # i18n-source-hash:7e7ddd07
 "app.jobHistory.minimum" = "Conserver au moins (tâches)"  # i18n-source-hash:c695d10d
@@ -393,7 +393,7 @@
 "app.terminal.exitCode.titleFormat" = "Code de sortie %{code}"  # i18n-source-hash:538f7fb7
 "app.terminal.hideOutput.label" = "Masquer la sortie de la commande"  # i18n-source-hash:46c55faf
 "app.terminal.jobSubmissionUnknown" = "Le serveur exécute peut-être encore cette tâche. Vérifiez son état avant de réessayer."  # i18n-source-hash:9027a372
-"app.terminal.mainTab.title" = "Tâches"  # i18n-source-hash:437736fd
+"app.terminal.mainTab.title" = "Travaux"  # i18n-source-hash:437736fd
 "app.terminal.nonzeroExit.summary" = "La commande s’est terminée avec un état non nul. Consultez la sortie de la commande pour plus de détails."  # i18n-source-hash:79a56aef
 "app.terminal.processError.summary" = "La commande n’a pas pu se terminer."  # i18n-source-hash:e4fc233c
 "app.terminal.processError.title" = "Échec de la commande"  # i18n-source-hash:ad9f31ca
@@ -733,7 +733,7 @@
 "next.batch.cancelFailed" = "Cochez les emplois avant de commencer un autre lot."  # i18n-source-hash:de7d4b9a
 "next.batch.cancelRemaining" = "Annuler le reste"  # i18n-source-hash:cd574133
 "next.batch.cancelled" = "Annulé"  # i18n-source-hash:a1bf92ef
-"next.batch.checkFailed" = "Impossible de vérifier ce fichier. Vérifiez ses entrées dans Analyses et réessayez."  # i18n-source-hash:48c361fa
+"next.batch.checkFailed" = "Impossible de vérifier ce fichier. Vérifiez ses entrées dans Tâches et réessayez."  # i18n-source-hash:f55d137b
 "next.batch.checking" = "Vérification des entrées et des résultats enregistrés..."  # i18n-source-hash:11b627bb
 "next.batch.choose" = "Choisir une analyse"  # i18n-source-hash:a4e2236e
 "next.batch.confirm" = "Examen du lot : %{title}"  # i18n-source-hash:6316c22d
@@ -829,7 +829,7 @@
 "next.context.cramReference" = "Ce fichier CRAM nécessite la référence correspondante"  # i18n-source-hash:e9a59dac
 "next.context.cramReferenceHelp" = "Un fichier CRAM enregistre les différences par rapport à sa référence. Il ne peut pas être lu sans la séquence correspondante."  # i18n-source-hash:65c7eb68
 "next.context.downloadStopped" = "Le téléchargement s’est arrêté avant la fin."  # i18n-source-hash:670525c8
-"next.context.exportDestination" = "Enregistré localement. Retrouvez les fichiers et la marche à suivre dans Tâches."  # i18n-source-hash:8237606d
+"next.context.exportDestination" = "Enregistré localement. Retrouvez les fichiers et la marche à suivre dans Travaux."  # i18n-source-hash:8237606d
 "next.context.jobWithoutResult" = "Ouverture d’une tâche sans résultat enregistré"  # i18n-source-hash:cc709e74
 "next.context.kitLesson" = "Ce que le séquençage peut apporter"  # i18n-source-hash:95314d10
 "next.context.kitScope" = "Un microarray vérifie un ensemble fixe de marqueurs. Le séquençage peut couvrir des sites que le microarray n’a jamais vérifiés."  # i18n-source-hash:60bf4eb9
@@ -2316,7 +2316,7 @@
 "next.intake.addItems.one" = "Ajouter %{count} élément"  # i18n-source-hash:0b7e47f1
 "next.intake.addItems.other" = "Ajouter %{count} éléments"  # i18n-source-hash:a8c5a832
 "next.intake.addItemsFor" = "%{items} (%{people})"  # i18n-source-hash:e4762923
-"next.intake.attentionCount" = "Tâches à examiner : %{count}"  # i18n-source-hash:3f0f041e
+"next.intake.attentionCount" = "Travaux à examiner : %{count}"  # i18n-source-hash:3f0f041e
 "next.intake.attentionTitle" = "Tâche à examiner"  # i18n-source-hash:e3f7eeb1
 "next.intake.elapsed" = "%{time} écoulé"  # i18n-source-hash:d06eda2f
 "next.intake.itemSummary" = "Éléments ajoutés : %{added} · Fichiers à ajouter : %{files} · Éléments ignorés : %{skipped}"  # i18n-source-hash:ba9f5e36
@@ -2331,7 +2331,7 @@
 "next.intake.realignStopping" = "Arrêt du réalignement en cours"  # i18n-source-hash:245b4efb
 "next.intake.reviewJobs" = "Examiner les tâches"  # i18n-source-hash:71890d1f
 "next.intake.whyGRCh38" = "Pourquoi créer une copie GRCh38 ?"  # i18n-source-hash:5e8b105e
-"next.jobs.actionDemo" = "Les tâches ne peuvent pas être modifiées dans la bibliothèque de démonstration."  # i18n-source-hash:3f5c8849
+"next.jobs.actionDemo" = "Les travaux ne peuvent pas être modifiés dans la bibliothèque de démonstration."  # i18n-source-hash:3f5c8849
 "next.jobs.actionError" = "Impossible de confirmer si cette modification a été prise en compte. Vérifiez la liste des tâches avant de réessayer."  # i18n-source-hash:d438dbaa
 "next.jobs.actionUnavailable" = "WGS Extract ne peut pas exécuter de tâches pour le moment. Patientez un instant ou redémarrez l’application, puis réessayez."  # i18n-source-hash:20b0c49b
 "next.jobs.activeCount.one" = "Fonction %{count} en cours ou en file d'attente"  # i18n-source-hash:60f00fd3
@@ -2347,7 +2347,7 @@
 "next.jobs.cancel" = "Annuler"  # i18n-source-hash:77dfd213
 "next.jobs.cancelQueued" = "Annuler"  # i18n-source-hash:77dfd213
 "next.jobs.clearFinishedHistory" = "Effacer l’historique terminé"  # i18n-source-hash:f94e1be6
-"next.jobs.clearHistoryCopy" = "Cela supprime tous les enregistrements et journaux de tâches terminées affichés dans l’Historique. Les tâches en cours, en file d’attente et nécessitant une intervention restent, et les fichiers de sortie enregistrés sur le disque sont conservés."  # i18n-source-hash:8dd181a3
+"next.jobs.clearHistoryCopy" = "Cela supprime tous les enregistrements et journaux de travaux terminés affichés dans l’Historique. Les travaux en cours, en file d’attente et nécessitant une intervention restent, et les fichiers de sortie enregistrés sur le disque sont conservés."  # i18n-source-hash:8dd181a3
 "next.jobs.clearHistoryTitle.one" = "Effacer %{count} tâche terminée de l’historique ?"  # i18n-source-hash:48d963fc
 "next.jobs.clearHistoryTitle.other" = "Effacer %{count} tâches terminées de l’historique ?"  # i18n-source-hash:8db17d60
 "next.jobs.commandCopied" = "Commande copiée."  # i18n-source-hash:55138c2d
@@ -2444,7 +2444,7 @@
 "next.jobs.intro" = "Fermer un journal n’arrête pas la tâche."  # i18n-source-hash:4da83f8a
 "next.jobs.jobCommand" = "Commande équivalente"  # i18n-source-hash:9de5da26
 "next.jobs.jobOutput" = "Production d'emplois"  # i18n-source-hash:72df9b16
-"next.jobs.jobs" = "Tâches"  # i18n-source-hash:437736fd
+"next.jobs.jobs" = "Travaux"  # i18n-source-hash:437736fd
 "next.jobs.keepHistory" = "Conserver l’historique"  # i18n-source-hash:7623d7cb
 "next.jobs.keepRunning" = "Garder le travail"  # i18n-source-hash:ca1e7be4
 "next.jobs.loadLog" = "Chargement du journal..."  # i18n-source-hash:97fe521d
@@ -2476,7 +2476,7 @@
 "next.jobs.origin.person" = "Depuis la page d’une personne"  # i18n-source-hash:66faece5
 "next.jobs.origin.references" = "Depuis les données de référence"  # i18n-source-hash:3a09dc20
 "next.jobs.origin.rerun" = "Relance de l’exécution de %{time}"  # i18n-source-hash:32e84724
-"next.jobs.origin.tools" = "Depuis Analyses"  # i18n-source-hash:a7e6a56a
+"next.jobs.origin.tools" = "Depuis Tâches"  # i18n-source-hash:b2eb8107
 "next.jobs.outcome" = "Comment ça s'est passé"  # i18n-source-hash:a517e5b7
 "next.jobs.outputCount.one" = "Sortie %{count}"  # i18n-source-hash:4b4c576d
 "next.jobs.outputCount.other" = "Sorties %{count}"  # i18n-source-hash:4353c349
@@ -2502,7 +2502,7 @@
 "next.jobs.refreshLog" = "Rafraîchir le journal"  # i18n-source-hash:4fb2f511
 "next.jobs.removeDownload" = "Retirer"  # i18n-source-hash:e963907d
 "next.jobs.removeFromHistory" = "Retirer"  # i18n-source-hash:e963907d
-"next.jobs.removeHistoryActiveError" = "Les tâches actives ne peuvent pas être retirées de l’historique. Arrêtez-les d’abord."  # i18n-source-hash:b4ea4fef
+"next.jobs.removeHistoryActiveError" = "Les travaux actifs ne peuvent pas être retirés de l’historique. Arrêtez-les d’abord."  # i18n-source-hash:b4ea4fef
 "next.jobs.removeHistoryBulkCopy" = "Cela supprime uniquement les enregistrements et journaux des tâches sélectionnées de WGS Extract. Les fichiers de sortie enregistrés sur le disque sont conservés."  # i18n-source-hash:ec9cbd67
 "next.jobs.removeHistoryCopy" = "Cela supprime uniquement l’enregistrement et le journal de la tâche de WGS Extract. Les fichiers de sortie enregistrés sur le disque sont conservés."  # i18n-source-hash:1293cb30
 "next.jobs.removeHistoryFailed" = "Impossible de retirer l’historique des tâches."  # i18n-source-hash:6dd33525
@@ -2516,7 +2516,7 @@
 "next.jobs.rerunWaiting" = "En attendant une nouvelle liste d'emplois avant de permettre la réessayer."  # i18n-source-hash:badf944b
 "next.jobs.resolved" = "Résolu"  # i18n-source-hash:d999aeb0
 "next.jobs.result" = "Valeur"  # i18n-source-hash:5faa59d4
-"next.jobs.resultAmbiguous" = "Ce lien correspond à plusieurs tâches. Ouvrez la tâche depuis Tâches."  # i18n-source-hash:af1aa71e
+"next.jobs.resultAmbiguous" = "Ce lien correspond à plusieurs travaux. Ouvrez le travail depuis Travaux."  # i18n-source-hash:af1aa71e
 "next.jobs.resultError" = "Je ne pouvais pas charger ce travail."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Ce travail n'a pas été trouvé."  # i18n-source-hash:216d52ba
 "next.jobs.resume" = "Reprendre hors ligne"  # i18n-source-hash:478f006d
@@ -3924,7 +3924,7 @@
 "next.references.gnomad41" = "v4.1 (GRCh38, flux d’environ 900 Go)"  # i18n-source-hash:2814b3fd
 "next.references.gnomad41Note" = "gnomAD v4.1 diffuse environ 900 Go de fichiers VCF publics dans une table compacte de fréquences alléliques GRCh38 et peut prendre plusieurs heures."  # i18n-source-hash:27a8bed2
 "next.references.goodFor" = "C'est bon pour"  # i18n-source-hash:cc14b8c8
-"next.references.impact" = "La ressource locale sera supprimée de %{folder}. Les tâches qui l’utilisent peuvent nécessiter sa réinstallation."  # i18n-source-hash:3c64ccfb
+"next.references.impact" = "La ressource locale sera supprimée de %{folder}. Les travaux qui l’utilisent peuvent nécessiter sa réinstallation."  # i18n-source-hash:3c64ccfb
 "next.references.inUse" = "Impossible de supprimer cette référence. Vérifiez que la bibliothèque n’a pas changé, qu’aucune tâche n’est en attente ou en cours et qu’il ne s’agit pas de la référence active. Actualisez ensuite."  # i18n-source-hash:6355a783
 "next.references.incomplete" = "Partiellement installé ou téléchargé."  # i18n-source-hash:8502c76d
 "next.references.index" = "Construire des index pour %{name}"  # i18n-source-hash:7dcce144
@@ -3938,7 +3938,7 @@
 "next.references.installedSize" = "%{size} de génomes de référence installés."  # i18n-source-hash:babb1d64
 "next.references.installedUnknownSize" = "La taille installée est inconnue."  # i18n-source-hash:77b93305
 "next.references.intro" = "Les génomes de référence sur lesquels vos fichiers ont été alignés, ainsi que des bases d’annotation telles que ClinVar. WGS Extract a besoin de la référence exacte pour lire un CRAM, appeler des variants ou créer des fichiers microarray."  # i18n-source-hash:a4a595d2
-"next.references.jobs" = "Ouvrir des emplois"  # i18n-source-hash:46636a90
+"next.references.jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
 "next.references.keep" = "Conserver"  # i18n-source-hash:d9f36924
 "next.references.labels.alphamissense" = "AlphaMissense"  # i18n-ignore
 "next.references.labels.cadd" = "CADD"  # i18n-ignore
@@ -4072,7 +4072,7 @@
 "next.references.status.missing" = "Non installé"  # i18n-source-hash:1aab9f18
 "next.references.status.unindexed" = "Indice des besoins"  # i18n-source-hash:640d8259
 "next.references.status.unknown" = "Non vérifié"  # i18n-source-hash:22705e73
-"next.references.stopFailed" = "Impossible d’arrêter ce téléchargement. Vérifiez son état dans Tâches."  # i18n-source-hash:bed09e6c
+"next.references.stopFailed" = "Impossible d’arrêter ce téléchargement. Vérifiez son état dans Travaux."  # i18n-source-hash:bed09e6c
 "next.references.stopTransfer" = "Arrêter ce téléchargement ?"  # i18n-source-hash:d6cf0254
 "next.references.tag" = "Filtrer par étiquette"  # i18n-source-hash:a9c93cd4
 "next.references.tagExamples" = "Exemples publics avec l’étiquette %{tag}"  # i18n-source-hash:66c58a21
@@ -4238,7 +4238,7 @@
 "next.settings.installEnvironment" = "Installer l’environnement"  # i18n-source-hash:90107f21
 "next.settings.installHelp" = "Instructions d’installation des programmes"  # i18n-source-hash:f9fcee3c
 "next.settings.invalidRoot" = "Choisissez un dossier local existant et lisible, et non la racine d'un lecteur."  # i18n-source-hash:44b0a5b2
-"next.settings.jobs" = "Tâches"  # i18n-source-hash:437736fd
+"next.settings.jobs" = "Travaux"  # i18n-source-hash:437736fd
 "next.settings.languageSaveError" = "Impossible d’enregistrer la langue de l’interface. Réessayez."  # i18n-source-hash:ebe72916
 "next.settings.library" = "Continuer vers la bibliothèque"  # i18n-source-hash:81f8dc84
 "next.settings.loadError" = "Impossible de charger les paramètres du bureau."  # i18n-source-hash:4ae95ccd
@@ -4434,7 +4434,7 @@
 "next.shell.alignJob" = "Aligner les lectures"  # i18n-source-hash:6878577b
 "next.shell.alignmentSource" = "Le séquençage des lignages se lit"  # i18n-source-hash:b485be7b
 "next.shell.allPeople" = "Montrez à tous"  # i18n-source-hash:284369fb
-"next.shell.allTools" = "Analyses"  # i18n-ignore
+"next.shell.allTools" = "Tâches"  # i18n-source-hash:090ec5f5
 "next.shell.allowedFolders" = "Dossiers autorisés"  # i18n-source-hash:ae75f212
 "next.shell.ancestry" = "Ascendance et lignées"  # i18n-source-hash:fdc33f29
 "next.shell.attention" = "Besoin d'attention"  # i18n-source-hash:a126722e
@@ -4533,7 +4533,7 @@
 "next.shell.installed" = "Cette version de WGS Extract ne propose pas encore de bibliothèque. Mettez à jour WGS Extract dans Configuration."  # i18n-source-hash:3f9e2cd2
 "next.shell.jobDidNotFinish" = "Job n'a pas fini"  # i18n-source-hash:01faafee
 "next.shell.jobProgress" = "Progrès dans l'emploi"  # i18n-source-hash:58a32508
-"next.shell.jobs" = "Tâches"  # i18n-source-hash:437736fd
+"next.shell.jobs" = "Travaux"  # i18n-source-hash:437736fd
 "next.shell.kind" = "Type"  # i18n-source-hash:e00ac23f
 "next.shell.learn" = "Apprendre"  # i18n-source-hash:b048378e
 "next.shell.library" = "Bibliothèque"  # i18n-source-hash:b8100f5b
@@ -4849,7 +4849,7 @@
 "next.ui.guided.ancestry.call-repeat-counts-from-aligned-reads" = "Le nombre de répétitions d'appel est obtenu à partir de lectures alignées sur le chromosome Y."  # i18n-source-hash:5c16103d
 "next.ui.guided.ancestry.check-again" = "Vérifiez encore"  # i18n-source-hash:e185048c
 "next.ui.guided.ancestry.compare-this-alignment-with-other-local" = "Comparer cet alignement avec d'autres échantillons locaux."  # i18n-source-hash:852960c2
-"next.ui.guided.ancestry.each-job-saves-to-a-new" = "Chaque tâche enregistre dans un nouveau dossier de résultats à côté du fichier source. Utilisez Analyses pour choisir un autre emplacement."  # i18n-source-hash:12e954d9
+"next.ui.guided.ancestry.each-job-saves-to-a-new" = "Chaque travail enregistre dans un nouveau dossier de résultats à côté du fichier source. Utilisez Tâches pour choisir un autre emplacement."  # i18n-source-hash:8f77118f
 "next.ui.guided.ancestry.find-direct-paternal-and-maternal-lines" = "Trouvez des lignées paternelles et maternelles directes, et voyez comment le génome se compare aux populations de référence."  # i18n-source-hash:7adc3bea
 "next.ui.guided.ancestry.fix-the-genome" = "Correction du génome"  # i18n-source-hash:bdc26162
 "next.ui.guided.ancestry.for" = "pour"  # i18n-source-hash:43eef9a6
@@ -4870,7 +4870,7 @@
 "next.ui.guided.ancestry.see-how-the-dna-in-this" = "Voyez comment l’ADN de ce microarray se compare aux populations de référence."  # i18n-source-hash:9c14c93e
 "next.ui.guided.ancestry.source-file" = "Fichier source"  # i18n-source-hash:f0504d68
 "next.ui.guided.ancestry.use" = "Utilisation"  # i18n-source-hash:1d4d43cc
-"next.ui.guided.ancestry.use-a-single-sample-variant-file" = "Utilisez ici un fichier de variants à échantillon unique. Pour un fichier multi-échantillons, sélectionnez l’échantillon et un dossier de sortie distinct dans Analyses."  # i18n-source-hash:d7685bf9
+"next.ui.guided.ancestry.use-a-single-sample-variant-file" = "Utilisez ici un fichier de variants à échantillon unique. Pour un fichier multi-échantillons, sélectionnez l’échantillon et un dossier de sortie distinct dans Tâches."  # i18n-source-hash:b50f6528
 "next.ui.guided.ancestry.y-str-markers" = "Marqueurs Y-STR"  # i18n-source-hash:9a85af29
 "next.ui.guided.ancestry.y-str-markers-unavailable" = "Marqueurs Y-STR non disponibles"  # i18n-source-hash:0d2fdd64
 "next.ui.guided.ancestryEvidence.a-site-missing-from-a-variant" = "Un site manquant d'une variante seulement VCF n'est pas un appel de référence confirmé. Un gVCF peut enregistrer des preuves de référence pour des sites sans variantes."  # i18n-source-hash:5b099c44
@@ -5055,7 +5055,7 @@
 "next.ui.guided.dnaTest.minimum-genotype-quality" = "Qualité minimale du génotype"  # i18n-source-hash:4536933f
 "next.ui.guided.dnaTest.more-options" = "Autres options"  # i18n-source-hash:86c0a35e
 "next.ui.guided.dnaTest.no-ready-genome-file-is-assigned" = "Aucun fichier de génome prêt n'est attribué à cette personne."  # i18n-source-hash:267f7e18
-"next.ui.guided.dnaTest.open-jobs" = "Ouvrir des emplois"  # i18n-source-hash:46636a90
+"next.ui.guided.dnaTest.open-jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
 "next.ui.guided.dnaTest.output-preview" = "Aperçu des produits"  # i18n-source-hash:26e3c9dc
 "next.ui.guided.dnaTest.preset-controls" = "Préréglages de sélection de formats"  # i18n-source-hash:67cf4653
 "next.ui.guided.dnaTest.recommended-summary" = "Recommandés : CombinedKit v5, 23andMe v5, 23andMe v3+v5"  # i18n-source-hash:4051d1ba
@@ -5087,7 +5087,7 @@
 "next.ui.guided.guidedRun.couldn-t-check-whether-this-operation" = "Impossible de vérifier si cette opération est disponible."  # i18n-source-hash:d605c8eb
 "next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check" = "Vérifie les emplois avant de commencer une autre course."  # i18n-source-hash:d19df576
 "next.ui.guided.guidedRun.couldn-t-refresh-the-job-status" = "Je n'ai pas pu rafraîchir le statut d'emploi."  # i18n-source-hash:0f354590
-"next.ui.guided.guidedRun.open-jobs" = "Ouvrir des emplois"  # i18n-source-hash:46636a90
+"next.ui.guided.guidedRun.open-jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
 "next.ui.guided.guidedRun.refresh-status" = "Actualisation de l'état"  # i18n-source-hash:ade15a52
 "next.ui.guided.guidedRun.run-again" = "Courez encore"  # i18n-source-hash:ee1d36fe
 "next.ui.guided.guidedRun.starting" = "Commencer..."  # i18n-source-hash:e5f58095
@@ -5127,9 +5127,9 @@
 "next.ui.jobs.jobResult.choose-an-input" = "Choisissez une entrée"  # i18n-source-hash:594f6bce
 "next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input" = "Impossible de réutiliser l'entrée enregistrée."  # i18n-source-hash:f5b2a633
 "next.ui.jobs.jobResult.details" = "Détails"  # i18n-source-hash:dc3decbb
-"next.ui.jobs.jobResult.jobs" = "Tâches"  # i18n-source-hash:437736fd
+"next.ui.jobs.jobResult.jobs" = "Travaux"  # i18n-source-hash:437736fd
 "next.ui.jobs.jobResult.loading-result" = "Chargement du résultat..."  # i18n-source-hash:7fe2764f
-"next.ui.jobs.jobResult.open-jobs" = "Ouvrir des emplois"  # i18n-source-hash:46636a90
+"next.ui.jobs.jobResult.open-jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
 "next.ui.jobs.jobResult.open-saved-tool-result" = "Ouvrir le résultat de l'outil enregistré"  # i18n-source-hash:fe7dd547
 "next.ui.jobs.jobResult.reported-steps" = "Étapes signalées"  # i18n-source-hash:b39e90e5
 "next.ui.jobs.jobResult.results-appear-here-when-the-job" = "Les résultats apparaissent ici quand le travail se termine."  # i18n-source-hash:5414d4e5
@@ -5172,7 +5172,7 @@
 "next.ui.jobs.statesPage.a-supported-workflow-can-reuse-steps" = "Un workflow pris en charge peut réutiliser des étapes dont les entrées et les sorties correspondent encore."  # i18n-source-hash:4f24bed5
 "next.ui.jobs.statesPage.adding-a-file-while-wgs-extract" = "Ajout d'un fichier, alors que WGS Extract le lit"  # i18n-source-hash:f7ac72ae
 "next.ui.jobs.statesPage.empty-library-example" = "Exemple de bibliothèque vide"  # i18n-source-hash:978e695b
-"next.ui.jobs.statesPage.jobs-when-an-operation-stops-and" = "Tâches, lorsqu’une opération s’arrête et peut être reprise"  # i18n-source-hash:294bfa96
+"next.ui.jobs.statesPage.jobs-when-an-operation-stops-and" = "Travaux, lorsqu’une opération s’arrête et peut être reprise"  # i18n-source-hash:294bfa96
 "next.ui.jobs.statesPage.library-before-anything-is-added" = "Bibliothèque, avant que quelque chose ne soit ajouté"  # i18n-source-hash:c1b7a075
 "next.ui.jobs.statesPage.loading-example" = "Chargement de l'exemple"  # i18n-source-hash:4426c174
 "next.ui.jobs.statesPage.no-matching-files-or-people" = "Aucun fichier ou personne correspondant"  # i18n-source-hash:57435c21
@@ -6152,24 +6152,24 @@
 "next.ui.tools.toolRunStrip.view-anyway" = "Voir quand même"  # i18n-source-hash:bde1767c
 "next.ui.tools.toolRunStrip.view-job" = "Afficher le travail"  # i18n-source-hash:1c1b839b
 "next.ui.tools.toolRunStrip.view-result" = "Affichage du résultat"  # i18n-source-hash:a4a3e204
-"next.ui.tools.toolsPage.all-tools" = "Analyses"  # i18n-ignore
-"next.ui.tools.toolsPage.back-to-tool-options" = "Retour aux options d’analyse"  # i18n-source-hash:674ca639
+"next.ui.tools.toolsPage.all-tools" = "Tâches"  # i18n-source-hash:090ec5f5
+"next.ui.tools.toolsPage.back-to-tool-options" = "Retour aux options de la tâche"  # i18n-source-hash:652bce2e
 "next.ui.tools.toolsPage.change" = "Changement"  # i18n-source-hash:64fbd995
 "next.ui.tools.toolsPage.choose-an-available-operation" = "Choisissez une opération disponible"  # i18n-source-hash:32085986
-"next.ui.tools.toolsPage.choose-an-operation-from-the-catalog" = "Choisissez une analyse dans la liste."  # i18n-source-hash:3e083e4d
-"next.ui.tools.toolsPage.could-not-reach-the-operation-catalog" = "Impossible de charger la liste des analyses."  # i18n-source-hash:da40c243
-"next.ui.tools.toolsPage.every-operation-wgs-extract-can-run" = "Toutes les analyses que WGS Extract peut lancer, avec toutes leurs options. Les plus courantes figurent aussi sur la page de chaque personne ; vous trouverez les autres ici."  # i18n-source-hash:4028a900
-"next.ui.tools.toolsPage.filter-tools" = "Filtrer les analyses"  # i18n-source-hash:d2f34242
-"next.ui.tools.toolsPage.find-a-tool" = "Rechercher une analyse"  # i18n-source-hash:79acee3a
-"next.ui.tools.toolsPage.loading-the-operation-catalog" = "Chargement des analyses…"  # i18n-source-hash:dfeb7fd3
-"next.ui.tools.toolsPage.no-tools-match-this-search" = "Aucune analyse ne correspond à cette recherche."  # i18n-source-hash:8e3395f6
+"next.ui.tools.toolsPage.choose-an-operation-from-the-catalog" = "Choisissez une tâche dans la liste."  # i18n-source-hash:a2a21ac7
+"next.ui.tools.toolsPage.could-not-reach-the-operation-catalog" = "Impossible de charger la liste des tâches."  # i18n-source-hash:5adaa99c
+"next.ui.tools.toolsPage.every-operation-wgs-extract-can-run" = "Toutes les tâches que WGS Extract peut lancer, avec toutes leurs options. Les plus courantes figurent aussi sur la page de chaque personne ; vous trouverez les autres ici."  # i18n-source-hash:e2a0aafe
+"next.ui.tools.toolsPage.filter-tools" = "Filtrer les tâches"  # i18n-source-hash:a19c7bc2
+"next.ui.tools.toolsPage.find-a-tool" = "Rechercher une tâche"  # i18n-source-hash:fcbde8e2
+"next.ui.tools.toolsPage.loading-the-operation-catalog" = "Chargement des tâches…"  # i18n-source-hash:a3495d5f
+"next.ui.tools.toolsPage.no-tools-match-this-search" = "Aucune tâche ne correspond à cette recherche."  # i18n-source-hash:4b8dc4d2
 "next.ui.tools.toolsPage.none-selected" = "Aucune sélection"  # i18n-source-hash:5798946a
-"next.ui.tools.toolsPage.the-connected-server-does-not-offer" = "Cette version de WGS Extract n’inclut pas %{preferred} pour cette analyse."  # i18n-source-hash:0af7274c
+"next.ui.tools.toolsPage.the-connected-server-does-not-offer" = "Cette version de WGS Extract n’inclut pas %{preferred} pour cette tâche."  # i18n-source-hash:ea8e600d
 "next.ui.tools.toolsPage.the-connected-server-does-not-offer-2" = "Cette version de WGS Extract n’inclut pas %{value1}."  # i18n-source-hash:15cadd9b
 "next.ui.tools.toolsPage.this-is-not-a-valid-job" = "Ce n'est pas un reçu d'emploi valide."  # i18n-source-hash:25f8a092
-"next.ui.tools.toolsPage.tool" = "Analyse :"  # i18n-source-hash:e34bd026
-"next.ui.tools.toolsPage.tool-catalog" = "Catalogue d’analyses"  # i18n-source-hash:9b78a1e8
-"next.ui.tools.toolsPage.tool-not-found" = "Analyse introuvable"  # i18n-source-hash:50a853e3
+"next.ui.tools.toolsPage.tool" = "Tâche :"  # i18n-source-hash:9db67232
+"next.ui.tools.toolsPage.tool-catalog" = "Catalogue des tâches"  # i18n-source-hash:1e906859
+"next.ui.tools.toolsPage.tool-not-found" = "Tâche introuvable"  # i18n-source-hash:69113b77
 "next.ui.tools.toolsPage.try-again" = "Réessayer"  # i18n-source-hash:042c862e
 "next.ui.tools.toolsPage.try-classic-or-update-the-cli" = "Essayez Classic ou mettez à jour WGS Extract."  # i18n-source-hash:1aac1a27
 "next.ui.tools.trioSources.choose-value1-s-file" = "Choisissez le fichier %{value1}-S"  # i18n-source-hash:13befd32

@@ -81,7 +81,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   t.after(() => setLocale(previous));
 
   setLocale("en");
-  assert.equal(message("next.shell.allTools"), "Analyses");
+  assert.equal(message("next.shell.allTools"), "Tasks");
   assert.equal(message("next.shell.programTools"), "Installed programs");
   assert.equal(message("next.settings.workspace"), "Your files folder");
   assert.equal(message("next.settings.bundle"), "App data folder");
@@ -90,6 +90,20 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   assert.equal(message("app.nextSetup.coreRuntime"), "Bundled programs");
   assert.equal(message("next.access.phone.signInTitle"), "Sign in from other devices");
 
+  const sidebarKeys = [
+    "next.shell.library",
+    "next.shell.add",
+    "next.shell.jobs",
+    "next.shell.allTools",
+    "next.access.viewer.title",
+    "next.shell.referenceGenomes",
+    "next.shell.references",
+    "next.shell.programTools",
+    "next.shell.learn",
+    "next.access.phone.title",
+    "next.shell.settings",
+    "next.shell.switchClassic",
+  ];
   const noSlugs = [
     "next.settings.outputHelp",
     "next.settings.setupStorageHelp",
@@ -98,6 +112,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
     "next.ui.guided.convert.each-run-gets-its-own-folder",
   ];
   const localizedKeys = [
+    "next.shell.allTools",
     "next.shell.programTools",
     "next.settings.workspace",
     "next.settings.next",
@@ -109,6 +124,17 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   ];
   for (const locale of ["en", "de", "fr", "pt-BR"] as const) {
     setLocale(locale);
+    const seenSidebar = new Map<string, string>();
+    for (const key of sidebarKeys) {
+      const label = message(key).trim().toLocaleLowerCase(locale);
+      const duplicate = seenSidebar.get(label);
+      assert.equal(
+        duplicate,
+        undefined,
+        `${locale}: sidebar entries ${duplicate} and ${key} share label "${message(key)}"`
+      );
+      seenSidebar.set(label, key);
+    }
     for (const key of noSlugs) {
       const value = message(key);
       assert.doesNotMatch(value, /\bwgse\/|\bWGSEv6\b/i, `${locale}:${key} leaks a folder slug: ${value}`);
