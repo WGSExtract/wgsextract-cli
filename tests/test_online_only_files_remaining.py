@@ -426,7 +426,10 @@ def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
 
         submission = manager.prepare_submission(op, params, guard)
         assert fasta in submission.online_only
-        submission.require_admissible(allow_online_only=True)
+        submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
     finally:
         manager.shutdown()
 
@@ -644,7 +647,12 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
 
         # Prevent spawning a real subprocess so we can inspect the queued Job record.
         monkeypatch.setattr(manager, "_pump", lambda: None)
-        snap = manager.submit_prepared(op, submission, allow_online_only=True)
+        snap = manager.submit_prepared(
+            op,
+            submission,
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
         job = manager._jobs[snap.id]
         worker_req = job.worker_request(
             "lease",
@@ -779,7 +787,10 @@ def test_2253_ancestry_roh_online_only_af_file_gets_preflight_warning_and_dedup(
         assert af_file.name in str(exc_info.value)
 
         submission = manager.prepare_submission(op, params, guard)
-        submission.require_admissible(allow_online_only=True)
+        submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
     finally:
         manager.shutdown()
 

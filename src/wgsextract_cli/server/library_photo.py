@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import ExitStack
 from email.message import Message
 from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from wgsextract_cli.core.person_photo import (
     ALLOWED_EXTENSIONS,
@@ -196,6 +197,39 @@ def _send_photo_headers(
     http.end_headers()
 
 
+def _read_verified_photo_bytes(
+    file: BinaryIO,
+    descriptor: int,
+    size: int,
+    version: tuple[int, int, int, int, int],
+) -> bytes:
+    file.seek(0)
+    data = file.read(size + 1)
+    if len(data) != size or _file_version(os.fstat(descriptor)) != version:
+        raise RequestError(
+            409,
+            "file_changed",
+            "Person photo changed while reading; try again.",
+        )
+    return data
+
+
+def _send_photo_bytes(
+    http: Handler,
+    media_type: str,
+    data: bytes,
+    etag: str,
+    mtime: float,
+    last_modified: str,
+) -> None:
+    if _is_not_modified(http, etag, mtime):
+        _send_not_modified(http, etag, last_modified)
+        return
+    _send_photo_headers(http, media_type, len(data), etag, last_modified)
+    if http.command != "HEAD":
+        http.wfile.write(data)
+
+
 def _serve_person_photo(
     http: Handler, person_id: str, query: dict[str, list[str]]
 ) -> None:
@@ -206,7 +240,13 @@ def _serve_person_photo(
         raise RequestError(404, "not_found", "No photo found for this person.")
 
     try:
-        with open_person_photo(owner, detected, allowed=guard.allows) as (file, info):
+        # Release the photo handle before sending final response bytes or
+        # aborting so Windows callers can delete or rename the folder right
+        # after the HTTP response completes without hitting WinError 32.
+        with ExitStack() as stack:
+            file, info = stack.enter_context(
+                open_person_photo(owner, detected, allowed=guard.allows)
+            )
             descriptor = file.fileno()
             head = file.read(SNIFF_BYTES)
             media_type = sniff_image_type(head)
@@ -233,64 +273,82 @@ def _serve_person_photo(
                 thumb = read_cached_thumbnail(
                     cache_root, person_id, raw_etag, thumb_size
                 )
-                if (
-                    thumb is None
-                    and has_thumbnail_encoder()
-                    and not thumbnail_decode_failed(raw_etag)
-                ):
-                    file.seek(0)
-                    raw_bytes = file.read(info.st_size + 1)
-                    if (
-                        len(raw_bytes) != info.st_size
-                        or _file_version(os.fstat(descriptor)) != version
-                    ):
-                        raise RequestError(
-                            409,
-                            "file_changed",
-                            "Person photo changed while reading; try again.",
-                        )
+                if thumb is not None:
+                    stack.close()
+                    _send_photo_bytes(
+                        http,
+                        thumb.media_type,
+                        thumb.data,
+                        f'"{raw_etag}-t{thumb_size}"',
+                        info.st_mtime,
+                        last_modified,
+                    )
+                    return
+                if has_thumbnail_encoder() and not thumbnail_decode_failed(raw_etag):
+                    raw_bytes = _read_verified_photo_bytes(
+                        file, descriptor, info.st_size, version
+                    )
+                    stack.close()
                     thumb = generate_thumbnail(raw_bytes, thumb_size)
                     if thumb is None:
                         remember_thumbnail_decode_failure(raw_etag)
-                    elif not state_dir_in_library_roots(http.server):
+                        _send_photo_bytes(
+                            http,
+                            media_type,
+                            raw_bytes,
+                            f'"{raw_etag}"',
+                            info.st_mtime,
+                            last_modified,
+                        )
+                        return
+                    if not state_dir_in_library_roots(http.server):
                         # Like edits, GETs never write into shared genome folders.
                         write_cached_thumbnail(
                             cache_root, person_id, raw_etag, thumb_size, thumb
                         )
-                if thumb is not None:
-                    thumb_etag = f'"{raw_etag}-t{thumb_size}"'
-                    if _is_not_modified(http, thumb_etag, info.st_mtime):
-                        _send_not_modified(http, thumb_etag, last_modified)
-                        return
-                    _send_photo_headers(
+                    _send_photo_bytes(
                         http,
                         thumb.media_type,
-                        len(thumb.data),
-                        thumb_etag,
+                        thumb.data,
+                        f'"{raw_etag}-t{thumb_size}"',
+                        info.st_mtime,
                         last_modified,
                     )
-                    if http.command != "HEAD":
-                        http.wfile.write(thumb.data)
                     return
 
             etag = f'"{raw_etag}"'
             if _is_not_modified(http, etag, info.st_mtime):
+                stack.close()
                 _send_not_modified(http, etag, last_modified)
                 return
 
-            _send_photo_headers(http, media_type, info.st_size, etag, last_modified)
             if http.command == "HEAD":
+                stack.close()
+                _send_photo_headers(http, media_type, info.st_size, etag, last_modified)
                 return
 
+            if info.st_size <= CHUNK_BYTES:
+                data = _read_verified_photo_bytes(
+                    file, descriptor, info.st_size, version
+                )
+                stack.close()
+                _send_photo_headers(http, media_type, info.st_size, etag, last_modified)
+                http.wfile.write(data)
+                return
+
+            _send_photo_headers(http, media_type, info.st_size, etag, last_modified)
             file.seek(0)
             remaining = info.st_size
             while remaining:
                 chunk = file.read(min(CHUNK_BYTES, remaining))
                 if not chunk or _file_version(os.fstat(descriptor)) != version:
+                    stack.close()
                     http.abort_response()
                     return
-                http.wfile.write(chunk)
                 remaining -= len(chunk)
+                if remaining == 0:
+                    stack.close()
+                http.wfile.write(chunk)
     except FileNotFoundError:
         raise RequestError(
             404, "not_found", "No photo found for this person."

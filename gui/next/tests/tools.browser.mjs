@@ -1532,3 +1532,65 @@ test(
     assert.deepEqual(attempts, [attempts[0], attempts[0]]);
   }
 );
+
+test(
+  "#2375: a tool whose online-only files changed after approval checks again and shows the new list",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page);
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    let files = ["/allowed/reads.bam"];
+    const offline = (path) => ({
+      code: "input_online_only",
+      field: "input",
+      severity: "warning",
+      message: `Make ${path.split("/").at(-1)} available on this device first.`,
+      path,
+    });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: { ...ready, diagnostics: files.map(offline), online_only_digest: files.length > 1 ? current : shown },
+      })
+    );
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      submissions.push(query.get("online_only_digest"));
+      if (query.get("online_only_digest") !== current) {
+        // The index went online-only after the person approved the BAM alone.
+        files = ["/allowed/reads.bam", "/allowed/reads.bam.bai"];
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "file_online_only", message: "The online-only files changed since they were approved." },
+            online_only: { files: ["reads.bam", "reads.bam.bai"], digest: current },
+          },
+        });
+      }
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
+    await strip.getByRole("button", { name: "Estimate coverage", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/reads\.bam/).waitFor();
+    assert.equal(await dialog.getByText(/reads\.bam\.bai/).count(), 0);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await dialog.getByText(/reads\.bam\.bai/).waitFor();
+    assert.deepEqual(submissions, [shown]);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.deepEqual(submissions, [shown, current]);
+  }
+);

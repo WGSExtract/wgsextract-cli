@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.result_files import FileRecord
 
+from . import online_only_approval
 from .guided_results import GUIDED_OPERATIONS, available
 from .http_request import read_json_body
 from .job_history import MAX_HISTORY_REMOVE_IDS, MAX_JOB_ID_LENGTH
@@ -173,6 +174,7 @@ def rerun(
         origin=job.origin,
         approved_download_plan=plan,
         allow_online_only=flag(query, "allow_online_only"),
+        online_only_digest=online_only_digest(query),
     )
 
 
@@ -192,6 +194,18 @@ ALLOW_ONLINE_ONLY = boolean_query(
     "allow_online_only",
     "Confirm downloading Windows online-only cloud input files.",
 )
+ONLINE_ONLY_DIGEST = {
+    "name": online_only_approval.QUERY,
+    "in": "query",
+    "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "description": "With allow_online_only, the digest from the 409 "
+    "file_online_only response or the estimate: the job runs only if its "
+    "online-only files are still exactly the ones that response named.",
+}
+
+
+def online_only_digest(query: dict[str, list[str]]) -> str | None:
+    return query.get(online_only_approval.QUERY, [None])[-1]
 
 
 def alternate_output_path(
@@ -211,6 +225,7 @@ def alternate_output_path(
                     "check", "Check the folder and inputs without starting a job."
                 ),
                 ALLOW_ONLINE_ONLY,
+                ONLINE_ONLY_DIGEST,
                 {
                     "name": "X-WGSE-Job-ID",
                     "in": "header",

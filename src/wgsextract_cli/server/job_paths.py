@@ -50,6 +50,7 @@ from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
+from . import online_only_approval
 from .download_jobs import bind_destination, is_download
 from .operations import (
     Operation,
@@ -459,16 +460,32 @@ class Submission:
     online_only_fields: tuple[tuple[str, Path], ...] = ()
     reference_unconfirmed: Path | None = None
 
-    def require_admissible(self, *, allow_online_only: bool = False) -> None:
+    @property
+    def online_only_digest(self) -> str | None:
+        """The digest that approves exactly this submission's online-only files."""
+        if not self.online_only:
+            return None
+        return online_only_approval.online_only_digest(self.online_only)
+
+    def require_admissible(
+        self,
+        *,
+        allow_online_only: bool = False,
+        online_only_digest: str | None = None,
+    ) -> None:
+        self.require_valid()
+        online_only_approval.require_online_only_approval(
+            self.online_only,
+            allow_online_only=allow_online_only,
+            digest=online_only_digest,
+        )
+        self.require_confirmed_reference(allow_online_only=allow_online_only)
+
+    def require_valid(self) -> None:
         if (issue := self.diagnostic) and issue["severity"] == "error":
             raise RequestError(400, issue["code"], issue["message"])
-        if self.online_only and not allow_online_only:
-            names = ", ".join(path.name for path in self.online_only)
-            raise RequestError(
-                409,
-                "file_online_only",
-                f"Make {names} available on this device first.",
-            )
+
+    def require_confirmed_reference(self, *, allow_online_only: bool = False) -> None:
         if self.reference_unconfirmed is not None and not allow_online_only:
             # The worker's FASTA is unknown, so its online-only files can't
             # be disclosed by name.
