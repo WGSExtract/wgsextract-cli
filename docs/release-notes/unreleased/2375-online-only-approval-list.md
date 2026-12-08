@@ -7,6 +7,9 @@
   with `allow_online_only=1`. A job whose online-only files changed in
   between, for example a file that went online-only or a different FASTA, is
   refused again with the new list instead of running, and `allow_online_only=1`
-  without the digest no longer approves any online-only file. Reruns,
+  without the digest no longer approves any online-only file it lists. A
+  job's unconfirmed reference (`reference_unconfirmed`) still accepts the flag
+  alone; binding that case too is tracked in
+  [#2411](https://github.com/WGSExtract/wgsextract-cli/issues/2411). Reruns,
   alternate output folders and analysis batches check the same way
   ([#2375, approval tied to the list shown](https://github.com/WGSExtract/wgsextract-cli/issues/2375)).
