@@ -112,18 +112,35 @@ MIN_PER_REGION = 10
 # the others instead, which is what they are. Greek was folded into the Balkan
 # region and the Sayan Turkic groups into the South Siberian one after the same
 # test showed each pair splitting a sample's share arbitrarily.
+#
+# A region also has to be identifiable at the ~14.8k sites this file uses, far
+# fewer than the base panel's 187k, so every candidate had to earn its place on
+# the measurement v1 published: take its own samples' largest share in at least
+# half of the leave-one-out trials. That test governs rather than the held-out
+# whole-genome one below, which covers only a third of the new regions and at
+# two or three genomes each cannot settle whether one of them belongs; the
+# leave-one-out has twenty to sixty samples per region and is the measurement
+# v1's published 82% comes from. Fourteen candidates failed it and are not
+# here. East African Nilotic (Masai) and Tai (Thai, Lao) lost to Horn of
+# African and Southern Chinese Tai-Kadai, both being admixed with them;
+# Baltic (Lithuanian, Estonian) and Central European (Czech, Hungarian) were
+# not separable from v1's Finnish, Eastern European and Western European at
+# this site count, though real genomes from them did land on the right region
+# when they had their own column. Egyptian,
+# Assyrian and Anatolian (Turkish) each sat between Levantine, Iranian and the
+# Caucasus and were described as mixtures of them; Scandinavian and Icelandic
+# and East Slavic were not separable from v1's British and Irish, Western
+# European and Eastern European; Northwest African (Moroccan) and Southeast
+# African Bantu-speaking (Malawi) duplicated v1's North African and East and
+# Southern African Bantu-speaking closely enough to split the share with them;
+# Ossetian lost to North Caucasian; and Gansu and Qinghai (Bonan, Yugur) and
+# Burmese are themselves historically admixed, so they lost to the unadmixed
+# neighbours they are mixtures of. Their samples are simply unused: v1's
+# columns are reused as published and so cannot absorb array samples.
 NEW_REGIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # Africa
-    ("Egyptian", "MID", ("Egyptian",)),
-    ("Northwest African", "MID", ("Moroccan",)),
     ("Horn of African", "AFR", ("Somali",)),
-    ("East African Nilotic", "AFR", ("Masai",)),
-    ("Southeast African Bantu-speaking", "AFR", ("Malawi_Chewa", "Malawi_Tumbuka")),
     # Europe
-    ("Scandinavian and Icelandic", "EUR", ("Norwegian", "Icelandic")),
-    ("Baltic", "EUR", ("Lithuanian", "Estonian")),
-    ("Central European", "EUR", ("Czech", "Hungarian")),
-    ("East Slavic", "EUR", ("Belarusian", "Ukrainian")),
     ("Balkan and Aegean", "EUR", (
         "Bulgarian", "Serbian_Serb", "Romanian", "Moldavian", "Greek",
     )),
@@ -131,9 +148,6 @@ NEW_REGIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # The Caucasus and the Near East
     ("South Caucasian", "EUR", ("Georgian", "Armenian", "Azeri")),
     ("Northeast Caucasian", "EUR", ("Lak", "Tabasaran", "Ingushian")),
-    ("Ossetian", "EUR", ("Ossetian",)),
-    ("Anatolian", "MID", ("Turkish",)),
-    ("Assyrian", "MID", ("Assyrian",)),
     ("Iranian", "MID", ("Iranian", "Iranian_Non_Zoroastrian")),
     ("Iranian Zoroastrian", "MID", ("Iranian_Zoroastrian",)),
     ("South Arabian", "MID", (
@@ -150,12 +164,9 @@ NEW_REGIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("Northeast Siberian", "EAS", ("Chukchi", "Eskimo_Naukan", "Yukagir_Tundra")),
     # East and Southeast Asia
     ("Tibetan", "EAS", ("Tibetan",)),
-    ("Gansu and Qinghai", "EAS", ("Bonan", "Yugur", "Qiang")),
     ("Southern Chinese Tai-Kadai", "EAS", ("Zhuang", "Dong", "Maonan", "Mulam")),
-    ("Tai", "EAS", ("Thai", "Tai_Lue", "Lao")),
     ("Austroasiatic", "EAS", ("Khmer", "Mon", "Htin_Mal", "Kuy_Suay")),
     ("Tibeto-Burman Southeast Asian", "EAS", ("Akha", "Karen_Sgaw")),
-    ("Burmese", "EAS", ("Burmese",)),
     ("Austronesian (Taiwan and Borneo)", "EAS", ("Ami", "Dusun")),
     ("Micronesian", "OCE", ("Micronesian",)),
     # The Americas
