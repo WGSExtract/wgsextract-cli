@@ -3,6 +3,8 @@ requires = [
     "hatchling",
     # The artifact hook imports the CLI's operation catalog.
     "platformdirs",
+    # The server import chain reaches core.bwa_mem2, which reads RAM via psutil.
+    "psutil",
     "pyliftover==0.4.1",
     "tomli; python_version < '3.11'",
     "tomli-w",

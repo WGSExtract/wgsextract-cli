@@ -351,17 +351,21 @@ function thisMachineId() {
   return undefined;
 }
 
-/** The machine ID, boot and PID namespace a lock record names on Linux, as the CLI's `_process_identity` reads them. */
+/**
+ * The boot and PID namespace a lock record names on Linux, and the machine ID where there is one, as the CLI's
+ * `_process_identity` reads them.
+ */
 function thisIdentity() {
-  const machineId = process.platform === "linux" ? thisMachineId() : undefined;
-  if (machineId === undefined) {
+  if (process.platform !== "linux") {
     return undefined;
   }
+  const machineId = thisMachineId();
   const pidNamespace = `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}/${readlinkSync("/proc/self/ns/pid")}`;
-  return { machine_id: machineId, pid_namespace: pidNamespace };
+  return { ...(machineId === undefined ? {} : { machine_id: machineId }), pid_namespace: pidNamespace };
 }
 
-const noIdentity = thisIdentity() === undefined && "no machine ID, boot and PID namespace to compare";
+const noIdentity = thisIdentity()?.machine_id === undefined && "no machine ID, boot and PID namespace to compare";
+const noPidNamespace = thisIdentity() === undefined && "no boot and PID namespace to compare";
 const otherBoot = "00000000-0000-0000-0000-000000000000";
 
 function identifiedLockRecord(pid, identity) {
@@ -371,6 +375,8 @@ function identifiedLockRecord(pid, identity) {
 for (const [owner, identity] of [
   // A container with the host's network has its name but its own process IDs. It shares this boot.
   ["another PID namespace on this machine", () => ({ ...thisIdentity(), pid_namespace: `${thisIdentity().pid_namespace.split("/")[0]}/pid:[1]` })],
+  // The same, from a container without a machine ID.
+  ["another PID namespace without a machine ID", () => ({ pid_namespace: `${thisIdentity().pid_namespace.split("/")[0]}/pid:[1]` })],
   // Another computer given this one's name, sharing the folder; it booted apart.
   ["another machine of this name", () => ({ machine_id: "fedcba9876543210fedcba9876543210", pid_namespace: `${otherBoot}/pid:[1]` })],
 ]) {
@@ -432,8 +438,83 @@ test("#2335 a lock records its machine, boot and PID namespace on Linux", async 
     recorded = JSON.parse(await readFile(lock, "utf8"));
   });
 
-  const { machine_id, pid_namespace } = recorded;
-  assert.deepEqual(machine_id === undefined && pid_namespace === undefined ? undefined : { machine_id, pid_namespace }, thisIdentity());
+  const identity = Object.fromEntries(Object.entries(recorded).filter(([key]) => key === "machine_id" || key === "pid_namespace"));
+  assert.deepEqual(identity, thisIdentity() ?? {});
+});
+
+/**
+ * Saves `file`'s own lock record into it from another app process that reads no machine ID, as in a Linux container
+ * without one; with `pidNamespaceLink`, that process is in that PID namespace of this boot.
+ */
+function saveWithoutMachineId(file, timeoutMs, pidNamespaceLink) {
+  return spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const readFileSync = fs.readFileSync;
+    fs.readFileSync = (source, ...rest) => {
+      if (source === "/etc/machine-id" || source === "/var/lib/dbus/machine-id") {
+        throw Object.assign(new Error("no machine ID"), { code: "ENOENT" });
+      }
+      return readFileSync(source, ...rest);
+    };
+    const pidNamespaceLink = ${JSON.stringify(pidNamespaceLink ?? null)};
+    const readlinkSync = fs.readlinkSync;
+    fs.readlinkSync = (source, ...rest) => pidNamespaceLink != null && source === "/proc/self/ns/pid" ? pidNamespaceLink : readlinkSync(source, ...rest);
+    syncBuiltinESMExports();
+    const { withSettingsFileLock } = await import(${JSON.stringify(new URL("../dist/web/src/server/settings-lock.js", import.meta.url).href)});
+    const file = ${JSON.stringify(file)};
+    await withSettingsFileLock(file, async () => {
+      const recorded = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(path.dirname(file), `.${path.basename(file)}.lock`))}, "utf8"));
+      fs.writeFileSync(file, JSON.stringify(recorded));
+    }, ${timeoutMs});
+  `], { encoding: "utf8" });
+}
+
+async function assertKeptWithoutMachineId(file, record, pidNamespaceLink) {
+  const lock = path.join(path.dirname(file), `.${path.basename(file)}.lock`);
+  await writeFile(lock, record);
+
+  const child = saveWithoutMachineId(file, 200, pidNamespaceLink);
+
+  assert.notEqual(child.status, 0);
+  assert.match(child.stderr, /delete the lock/);
+  assert.equal(await readFile(lock, "utf8"), record);
+}
+
+test("#2354 a lock left by a container without a machine ID is kept in another PID namespace of this boot", { skip: noPidNamespace }, async (t) => {
+  // Its process ID, gone here, may still be running there.
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const saved = saveWithoutMachineId(file, 2_000);
+  assert.equal(saved.status, 0, saved.stderr);
+  const record = await readFile(file, "utf8");
+  await rm(file);
+
+  await assertKeptWithoutMachineId(file, record, "pid:[1]");
+  await assert.rejects(stat(file), { code: "ENOENT" });
+});
+
+test("#2354 without machine IDs, a lock from another boot is kept", { skip: noPidNamespace }, async (t) => {
+  // Another boot may be another computer's.
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+
+  await assertKeptWithoutMachineId(file, identifiedLockRecord(exitedPid(), { pid_namespace: `${otherBoot}/pid:[1]` }));
+  await assert.rejects(stat(file), { code: "ENOENT" });
+});
+
+test("#2354 without machine IDs, a lock left by a save that crashed in this PID namespace does not block saving", { skip: noPidNamespace }, async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  await writeFile(lock, identifiedLockRecord(exitedPid(), { pid_namespace: thisIdentity().pid_namespace }));
+
+  const child = saveWithoutMachineId(file, 2_000);
+
+  assert.equal(child.status, 0, child.stderr);
+  const recorded = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual([recorded.machine_id, recorded.pid_namespace], [undefined, thisIdentity().pid_namespace]);
+  await assert.rejects(stat(lock), { code: "ENOENT" });
 });
 
 test("#1230 a lock still being written is not taken from the save making it", async (t) => {

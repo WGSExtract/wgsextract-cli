@@ -25,7 +25,6 @@ from wgsextract_cli.core.paths import (
     absolute_path,
     append_suffix,
     expand_path,
-    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 
@@ -63,9 +62,11 @@ def fasta_prefix(fasta: PathInput) -> str:
     return FASTA_SUFFIX_RE.sub("", fspath(fasta))
 
 
+# A genome's download state beside its FASTA, which no tool reads.
+DOWNLOAD_STATE_SIDECARS = (".partial", ".partial.source", ".partial.segments")
 # Files made from a genome's FASTA beside it: download state, indexes, aligner indexes.
 GENOME_SIDECARS = (
-    ".partial", ".partial.source", ".partial.segments",
+    *DOWNLOAD_STATE_SIDECARS,
     ".fai", ".gzi", ".dict", ".alt",
     ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
     ".0123", ".bwt.2bit.64", ".bwa-mem2.pending", ".bwa-mem2.complete",
@@ -339,13 +340,13 @@ def read_fai_lengths(
     allow_online_only: bool = False,
     probe: ReferenceProbe | None = None,
 ) -> dict[str, int]:
-    """Contig lengths from the FASTA's .fai index; empty if it is missing or
-    unreadable."""
+    """Contig lengths from the FASTA's .fai index; empty if it is missing,
+    unreadable, or online-only without this job's approval (unless
+    ``allow_online_only``, a caller's own consent for this index)."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
-    permitted = allow_online_only or execution_context.current().allow_online_only
     if not read_scope.may_follow(index) or (
-        not permitted and is_cloud_offline_path(index)
+        not allow_online_only and execution_context.is_unapproved_online_only(index)
     ):
         return lengths
     _check_probe_bounds(index, probe)
@@ -358,6 +359,44 @@ def read_fai_lengths(
     except (OSError, ValueError):
         return {}
     return lengths
+
+
+def reference_files(fasta: PathInput) -> tuple[Path, ...]:
+    """``fasta`` and the files made from it beside it that tools read: its
+    indexes, sequence dictionary, aligner indexes and wgse-bwa's dense
+    suffix-array files (whose capability probe checksums them), by the names
+    wgse-bwa reads for a BWA index, without listing the folder."""
+    from wgsextract_cli.core.dense_suffix_array import INTERVALS, side_file
+
+    return (
+        Path(fasta),
+        Path(reference_dict_path(fasta)),
+        *(
+            Path(f"{fasta}{suffix}")
+            for suffix in GENOME_SIDECARS
+            if suffix not in DOWNLOAD_STATE_SIDECARS
+        ),
+        *(side_file(fspath(fasta), interval) for interval in INTERVALS),
+    )
+
+
+def refuse_unapproved_online_only_reference(fasta: PathInput) -> None:
+    """Stop a server job before a tool reads ``fasta`` or one of its
+    ``reference_files`` that is online-only and wasn't among the files its
+    admission disclosed and the user approved: reading it would download it.
+    The CLI, which asks nobody, is unchanged."""
+    if not execution_context.current().server_job:
+        return
+    for path in reference_files(fasta):
+        if execution_context.is_unapproved_online_only(path):
+            from wgsextract_cli.core.utils import UsageError
+
+            # Only a server job gets here: name its ref field, not --ref.
+            raise UsageError(
+                f"{path.name} is online-only, and this job wasn't allowed to "
+                f"download it. Make it available on this device, or choose "
+                f"{Path(fasta).name} as ref so the job can ask first."
+            )
 
 
 def fasta_build(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str | None:
@@ -384,11 +423,10 @@ def fasta_index_build(
     if build := build_from_chr1_length(lengths):
         return build
     dict_path = Path(reference_dict_path(fasta))
-    allow_offline = execution_context.current().allow_online_only
     try:
         readable = (
             read_scope.may_follow(dict_path)
-            and (allow_offline or not is_cloud_offline_path(dict_path))
+            and not execution_context.is_unapproved_online_only(dict_path)
             and dict_path.is_file()
         )
         if readable:
@@ -425,9 +463,8 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path) or (
-        not execution_context.current().allow_online_only
-        and is_cloud_offline_path(path)
+    if not read_scope.may_follow(path) or execution_context.is_unapproved_online_only(
+        path
     ):
         return ""
     if probe is not None and not Path(path).is_file():
@@ -522,10 +559,7 @@ def resolve_input_reference_fasta(
     if (
         read_scope.may_follow(manifest_path)
         and manifest_path.is_file()
-        and (
-            execution_context.current().allow_online_only
-            or not is_cloud_offline_path(manifest_path)
-        )
+        and not execution_context.is_unapproved_online_only(manifest_path)
     ):
         _check_probe_bounds(manifest_path, probe)
         try:

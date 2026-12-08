@@ -446,6 +446,9 @@ Use the existing ready router, not a separate path allowlist:
 | GUI/native-only without CLI inputs, or pure moves | Preserve the separate GUI/native gates and hosted move guards. |
 
 Mixed diffs take the union; a policy or site edit cannot mask a CLI input.
+The ready router checks new `tests/test_ci_*.py` modules against the head's
+`CI_TESTS` registry, read as a literal from `git show` without running PR code.
+If that registry isn't a literal, routing keeps main's and fails closed.
 Choose an immediately available slot of the exact native platform with prepared
 inputs. Otherwise record hosted fallback, without provisioning or retrying on
 that head. A local test failure is actionable, not a host-unavailability

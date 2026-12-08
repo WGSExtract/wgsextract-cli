@@ -148,7 +148,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         execution_context.bound(
             result_card=request.get("card"),
             server_job=True,
-            allow_online_only=bool(request.get("allow_online_only")),
+            approved_online_only=frozenset(request.get("approved_online_only") or ()),
             conversion_evidence=request.get("conversion_evidence"),
             public_http_origins=origins,
         ),

@@ -209,7 +209,8 @@ def _no_online_only(_path: Path) -> bool:
 
 
 def _fasta_is_online_only(fasta: Path, may_read: OnlineOnlyPermission) -> bool:
-    """Whether sampling the FASTA would read an online-only file it may not."""
+    """Whether sampling ``fasta`` would read an online-only file detection
+    wasn't approved to read: discovery never widens an approval."""
     candidates = [fasta, Path(f"{fasta}.fai")]
     if fasta.name.lower().endswith((".gz", ".bgz", ".bgzf")):
         candidates.append(Path(f"{fasta}.gzi"))
@@ -453,10 +454,14 @@ def identify_vcf_reference(
     ``may_read_online_only`` lets it read the ones it accepts, asked for each
     file just before detection reads it."""
     path_str = os.fspath(vcf_path)
-    permitted = allow_online_only or execution_context.current().allow_online_only
+    job_approved = execution_context.current().approved_online_only
 
     def may_read(path: Path) -> bool:
-        return permitted or may_read_online_only(path)
+        return (
+            allow_online_only
+            or execution_context.online_only_key(path) in job_approved
+            or may_read_online_only(path)
+        )
 
     vcf_online_only = not may_read(Path(path_str)) and is_cloud_offline_path(path_str)
     if vcf_online_only:

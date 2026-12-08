@@ -43,7 +43,11 @@
 
 <a href={jobHref(job.id)} class="job-mini" class:rail-job={side}>
   <span class="mini-title">
-    {#if subject?.people.length}<JobIdentity people={subject.people} download={job.lane === "download"} />{/if}
+    {#if subject?.people.length}<JobIdentity
+        people={subject.people}
+        download={job.lane === "download"}
+        op={job.op}
+      />{/if}
     <strong>{subject ? subjectTitle(job, subject) : jobTitle(job, person)}</strong>
   </span>
   {#if inputs}<small class="mini-inputs" title={paths.join("\n") || undefined}>{inputs}</small>{/if}

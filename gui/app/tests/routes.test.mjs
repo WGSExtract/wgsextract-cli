@@ -1154,6 +1154,147 @@ test("#2191: person photo routes enforce auth, image types, size limits, cache v
   assert.deepEqual(await deleted.json(), { removed: true, avatar: null });
 });
 
+test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbnail sizes", async (t) => {
+  const personId = "d".repeat(32);
+  const photoRoute = `/v1/library/people/${personId}/photo`;
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  const maxBytes = 20 * 1024 * 1024;
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const seenGets = [];
+  const uploaded = [];
+
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    if (request.method === "GET") {
+      seenGets.push(request.url);
+      const size = new URL(request.url, "http://upstream").searchParams.get("size");
+      const etag = `"${"e".repeat(32)}-t${size}"`;
+      if (request.headers["if-none-match"] === etag) {
+        response.writeHead(304, { etag }).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "image/png", "content-length": String(pngHeader.length), etag });
+      response.end(pngHeader);
+      return;
+    }
+    if (request.method === "POST") {
+      let total = 0;
+      let head = Buffer.alloc(0);
+      for await (const chunk of request) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (head.length < pngHeader.length) {
+          head = Buffer.concat([head, buf]).subarray(0, pngHeader.length);
+        }
+        total += buf.length;
+      }
+      uploaded.push({ type: request.headers["content-type"], size: total, head });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ avatar: { path: "person_photo.png", mtime: 456, media_type: "image/png", etag: "exact-limit", removable: true } }));
+      return;
+    }
+    response.writeHead(404).end();
+  });
+
+  // Allowlisted thumbnail sizes forward on both local and remote photo routes.
+  for (const route of [`${photoRoute}?size=64&v=1`, `${photoRoute}?size=256`, `${remotePhotoRoute}?size=64&v=1`, `${remotePhotoRoute}?size=256`]) {
+    const res = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken } });
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+  }
+  assert.deepEqual(seenGets, [
+    `${photoRoute}?size=64&v=1`,
+    `${photoRoute}?size=256`,
+    `${photoRoute}?v=1&size=64`,
+    `${photoRoute}?size=256`,
+  ]);
+
+  // Both bridges let the browser cache revalidate thumbnails by ETag instead of re-downloading them.
+  for (const route of [`${photoRoute}?size=64&v=1`, `${remotePhotoRoute}?size=64&v=1`]) {
+    const res = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "private, no-cache");
+    const etag = res.headers.get("etag");
+    assert.equal(etag, `"${"e".repeat(32)}-t64"`);
+    await res.arrayBuffer();
+    const revalidated = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken, "if-none-match": etag } });
+    assert.equal(revalidated.status, 304);
+    assert.equal(revalidated.headers.get("etag"), etag);
+  }
+
+  // Helper for raw HTTP requests with explicit Content-Length or chunked streaming.
+  const sendUpload = (headers, writeBody) => new Promise((resolve, reject) => {
+    const req = httpRequest(`${baseURL}${photoRoute}`, {
+      method: "POST",
+      headers: { "x-gfc-token": apiToken, "content-type": "image/png", ...headers },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        resolve({ status: res.statusCode, json: raw ? JSON.parse(raw) : null });
+      });
+    });
+    req.on("error", (err) => {
+      // Server closing early after sending 413 may raise ECONNRESET/EPIPE on the writer.
+      if (err.code !== "ECONNRESET" && err.code !== "EPIPE") reject(err);
+    });
+    writeBody(req);
+  });
+
+  // 1. Oversized Content-Length is rejected immediately with 413/too_large and zero upstream uploads.
+  const overHeader = await sendUpload({ "content-length": String(maxBytes + 1) }, (req) => {
+    req.write(pngHeader);
+  });
+  assert.equal(overHeader.status, 413);
+  assert.equal(overHeader.json?.error?.code, "too_large");
+  assert.equal(uploaded.length, 0);
+
+  // 2. Oversized chunked upload (no Content-Length) is rejected with 413/too_large and zero upstream uploads.
+  const oneMiB = Buffer.alloc(1024 * 1024, 0x41);
+  const overChunked = await sendUpload({ "transfer-encoding": "chunked" }, (req) => {
+    let sent = 0;
+    const pump = () => {
+      while (!req.destroyed && sent <= maxBytes) {
+        const chunk = sent === 0 ? pngHeader : oneMiB;
+        sent += chunk.length;
+        if (!req.write(chunk)) {
+          req.once("drain", pump);
+          return;
+        }
+      }
+      if (!req.destroyed) req.end();
+    };
+    pump();
+  });
+  assert.equal(overChunked.status, 413);
+  assert.equal(overChunked.json?.error?.code, "too_large");
+  assert.equal(uploaded.length, 0);
+
+  // 3. Exactly-at-limit (20 MiB) PNG upload succeeds and reaches upstream intact.
+  const exactRes = await sendUpload({ "content-length": String(maxBytes) }, (req) => {
+    const firstChunk = Buffer.alloc(1024 * 1024, 0);
+    pngHeader.copy(firstChunk);
+    let remaining = maxBytes;
+    const pump = () => {
+      while (!req.destroyed && remaining > 0) {
+        const chunk = remaining === maxBytes ? firstChunk : oneMiB;
+        remaining -= chunk.length;
+        if (!req.write(chunk)) {
+          req.once("drain", pump);
+          return;
+        }
+      }
+      if (!req.destroyed) req.end();
+    };
+    pump();
+  });
+  assert.equal(exactRes.status, 200);
+  assert.equal(exactRes.json?.avatar?.etag, "exact-limit");
+  assert.equal(uploaded.length, 1);
+  assert.equal(uploaded[0].type, "image/png");
+  assert.equal(uploaded[0].size, maxBytes);
+  assert.deepEqual(uploaded[0].head, pngHeader);
+});
+
 test("#2191: remote photo route bounds only response headers by timeout and streams slow bodies completely", async (t) => {
   const personId = "b".repeat(32);
   const remotePhotoRoute = `/api/next/people/${personId}/photo`;

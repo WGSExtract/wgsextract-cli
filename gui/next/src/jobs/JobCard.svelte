@@ -91,7 +91,7 @@
 
 <article class="job-card" aria-label={jobLabel(title, inputs)}>
   <div class="job-row">
-    <JobIdentity people={subject.people} {download} />
+    <JobIdentity people={subject.people} {download} op={job.op} />
     <div class="job-grow">
       <strong>{title}</strong>
       <JobSubline

@@ -37,7 +37,7 @@
   title={label ? entry.name : undefined}
   onclick={(event) => trigger(event.currentTarget)}
 >
-  <ScanLine size={15} aria-hidden="true" />{label ?? t.view}
+  <ScanLine size={16} aria-hidden="true" />{label ?? t.view}
 </button>
 {#if entry.file?.status === "online_only"}
   <OnlineOnlyDialog

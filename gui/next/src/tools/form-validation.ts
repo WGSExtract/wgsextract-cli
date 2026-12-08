@@ -1,8 +1,12 @@
+import { microarrayResourceError } from "../guided/microarray-formats.ts";
+import type { Library } from "../library.ts";
 import { formatList, message as uiText } from "../locale.ts";
 import type { Description } from "./api.ts";
+import { compatibleFile, libraryChoices, sourcePath } from "./context.ts";
 import { formText } from "./form-text.ts";
 import { isVariantInput, type PickedSource, type SourceRule } from "./multi-sources.ts";
 import { forceOffline, nonLocalFields } from "./offline-preflight.ts";
+import type { Recipe } from "./recipe-types.ts";
 import {
   normalizeRecipeParams,
   recipeErrors,
@@ -11,7 +15,8 @@ import {
   type PresentedField,
   type RegionMode,
 } from "./recipes.ts";
-import { collectParams, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+import { collectParams, fieldType, incompatibleInputs, type Draft, type Field, type Params } from "./schema.ts";
+import { yfullOutputPreview } from "./yfull-recipe.ts";
 
 export interface DraftUpdateContext {
   op: string;
@@ -99,6 +104,7 @@ export interface ToolValidationContext {
   regionValue?: Draft;
   requirePair: boolean;
   aadr2mInstalled: boolean;
+  aadrCheckFailed?: boolean;
   trioCount: number;
   repair: string | null;
   sourcePerson?: string;
@@ -163,7 +169,10 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   const problems = {
     ...validated.errors,
     ...nonLocalFields(ctx.details.params, validated.params),
-    ...recipeErrors(ctx.op, ctx.slug, ctx.details.params, values, { aadr2mInstalled: ctx.aadr2mInstalled }),
+    ...recipeErrors(ctx.op, ctx.slug, ctx.details.params, values, {
+      aadr2mInstalled: ctx.aadr2mInstalled,
+      checkFailed: ctx.aadrCheckFailed,
+    }),
     ...(ctx.regionChooser ? regionErrors(ctx.regionMode, values) : {}),
     ...(ctx.trioCount === 3 ? trioErrors(values) : {}),
   };
@@ -200,4 +209,90 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
     problems,
     entered: Object.values(values).some((value) => typeof value === "boolean" || Boolean(value.trim())),
   };
+}
+
+export function savedToolProblems(
+  op: string,
+  validation: ToolValidation | undefined,
+  pendingParams: Params | undefined,
+  aadr2mInstalled: boolean,
+  checkFailed = false
+): Record<string, string> {
+  const problems: Record<string, string> = { ...(validation?.problems ?? {}) };
+  if (op === "microarray" && pendingParams) {
+    const formatProblem = microarrayResourceError(pendingParams.formats, { aadr2mInstalled, checkFailed });
+    if (formatProblem) problems.formats = formatProblem;
+  }
+  return problems;
+}
+
+export function toolLibraryChoices(
+  library: Library | undefined,
+  person: string | null,
+  primary: readonly Field[],
+  op: string
+) {
+  return libraryChoices(library, person).flatMap((entry) => {
+    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
+    const path = sourcePath(entry.file);
+    if (!field || !path) return [];
+    const array = fieldType(field.schema) === "array";
+    return array && /[\r\n]/.test(path) ? [] : [{ ...entry, field: field.name, path, array }];
+  });
+}
+
+export function selectedToolSources<T extends { field: string; path: string; array: boolean }>(
+  choices: readonly T[],
+  drafts: Record<string, Draft>
+): T[] {
+  return choices.filter(({ field, path, array }) =>
+    array
+      ? String(drafts[field] ?? "")
+          .split(/\r?\n/)
+          .includes(path)
+      : drafts[field] === path
+  );
+}
+
+export function toolRegionState(
+  rows: readonly PresentedField[],
+  recipe: Recipe | undefined,
+  drafts: Record<string, Draft>,
+  selectedRegion: RegionMode | undefined,
+  chromosomeDraft: string
+) {
+  const regionChooser = rows.some(
+    (field) => field.name === "region" && !field.advanced && !field.required && fieldType(field.schema) === "string"
+  );
+  const regionGene =
+    regionChooser &&
+    rows.some(
+      (field) => field.name === "gene" && !field.advanced && !field.required && fieldType(field.schema) === "string"
+    );
+  const panelScope =
+    regionChooser && recipe?.bedScope ? rows.find((field) => field.name === "bed" && !field.advanced) : undefined;
+  const allowWhole = recipe?.wholeRegion !== false;
+  const regionMode: RegionMode =
+    selectedRegion ??
+    (panelScope && drafts.bed
+      ? "bed"
+      : drafts.gene && regionGene
+        ? "gene"
+        : drafts.region || !allowWhole
+          ? "coordinates"
+          : "whole");
+  const regionValue =
+    regionMode === "chromosomes" ? chromosomeDraft : regionMode === "gene" ? drafts.gene : drafts.region;
+  return { regionChooser, regionGene, panelScope, allowWhole, regionMode, regionValue };
+}
+
+export function toolOutputPreview(op: string, recipe: Recipe | undefined, drafts: Record<string, Draft>): string {
+  return (
+    (op === "extract/y-mt-extract" ? yfullOutputPreview(drafts) : (recipe?.output ?? formText.operationOutput)) +
+    (drafts.reference_evidence !== "gvcf"
+      ? ""
+      : op === "vcf/call"
+        ? " · SNPs and indels in a gVCF"
+        : " · reference evidence (gVCF)")
+  );
 }

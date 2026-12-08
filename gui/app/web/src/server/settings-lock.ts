@@ -18,7 +18,7 @@ const machineIdFiles = ["/etc/machine-id", "/var/lib/dbus/machine-id"];
 let ownProcessIdentity: ProcessIdentity | null | undefined;
 
 interface ProcessIdentity {
-    machineId: string;
+    machineId: string | null;
     pidNamespace: string;
 }
 
@@ -92,15 +92,16 @@ function lockRecord() {
         pid: process.pid,
         host: hostname(),
         token: randomUUID(),
-        ...(identity == null ? {} : { machine_id: identity.machineId, pid_namespace: identity.pidNamespace }),
+        ...(identity?.machineId == null ? {} : { machine_id: identity.machineId }),
+        ...(identity == null ? {} : { pid_namespace: identity.pidNamespace }),
     });
 }
 
 /**
- * Which machine and process table this process's ID is in: on Linux, the machine ID and this boot and PID namespace;
- * null where any of them can't be told. Machines, or containers, that share this computer's name and a library number
- * their processes apart, so a lock record carries these and a process ID from another table is never checked here.
- * The CLI's `_process_identity` reads the same values.
+ * Which machine and process table this process's ID is in: on Linux, the machine ID, or null where the machine has
+ * none, and this boot and PID namespace; null where the boot or namespace can't be told. Machines, or containers, that
+ * share this computer's name and a library number their processes apart, so a lock record carries these and a process
+ * ID from another table is never checked here. The CLI's `_process_identity` reads the same values.
  */
 function processIdentity(): ProcessIdentity | null {
     if (ownProcessIdentity === undefined) {
@@ -122,8 +123,7 @@ function readProcessIdentity(): ProcessIdentity | null {
     catch {
         return null;
     }
-    const machineId = readMachineId();
-    return machineId == null || !bootId ? null : { machineId, pidNamespace: `${bootId}/${namespace}` };
+    return bootId ? { machineId: readMachineId(), pidNamespace: `${bootId}/${namespace}` } : null;
 }
 
 function readMachineId(): string | null {
@@ -145,21 +145,25 @@ function readMachineId(): string | null {
 /**
  * Whether an owner whose record names `machineId` and `namespace` has a process ID that can be checked here. A record
  * without them, from an older release or a computer that can't tell them, is taken to be from this table. One with
- * them is checked only when it is from this machine, and from this PID namespace or from before the machine's last
- * reboot: a process from before a reboot has exited, or its ID was reused, which the process ID check tells apart.
- * Where this process can't tell its own machine and namespace, such as on Windows reading a lock from WSL, no record
- * that names them is checked. The CLI's `_same_process_table` decides the same way.
+ * them is checked when its machine ID matches this process's, or neither has one, and it is from this PID namespace.
+ * One naming this machine ID is also checked when it is from before the machine's last reboot: a process from before a
+ * reboot has exited, or its ID was reused, which the process ID check tells apart. Without a machine ID, another boot
+ * may be another machine's. Where this process can't tell its own boot and namespace, such as on Windows reading a
+ * lock from WSL, no record that names them is checked. The CLI's `_same_process_table` decides the same way.
  */
 function sameProcessTable(machineId: unknown, namespace: unknown): boolean {
     if (machineId == null && namespace == null) {
         return true;
     }
     const ours = processIdentity();
-    if (ours == null || machineId !== ours.machineId || typeof namespace !== "string") {
+    if (ours == null || (machineId ?? null) !== ours.machineId || typeof namespace !== "string") {
         return false;
     }
     if (namespace === ours.pidNamespace) {
         return true;
+    }
+    if (machineId == null) {
+        return false;
     }
     const slash = namespace.indexOf("/");
     return slash > 0 && namespace.slice(0, slash) !== ours.pidNamespace.slice(0, ours.pidNamespace.indexOf("/"));

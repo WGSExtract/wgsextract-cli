@@ -15,7 +15,7 @@
     href={learnHref(page(), anchor)}
     aria-label={message("next.ui.routes.sectionHeading.jump-to-title", { title: title })}
   >
-    <Link2 size={15} aria-hidden="true" />
+    <Link2 size={16} aria-hidden="true" />
   </a>
 </div>
 

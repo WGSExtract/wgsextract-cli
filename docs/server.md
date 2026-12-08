@@ -316,6 +316,23 @@ folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
 file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
 files are allowed.
 
+Allowing online-only files (`allow_online_only=1`) approves the files
+admission named. Reference discovery during the job skips other online-only
+FASTAs and indexes and doesn't check their download checksums. When admission
+couldn't confirm the FASTA (`reference_unconfirmed`) and the user allowed
+online-only files anyway, a tool may still read the FASTA the job selects
+([#2293](https://github.com/WGSExtract/wgsextract-cli/issues/2293)). For an online-only BAM, CRAM or VCF, whose header
+admission doesn't read, admission names every online-only FASTA the job may
+use. `reads align` and `reads realign` stop with an error rather than align to
+an online-only FASTA from a library folder, which admission can't name; choose
+that FASTA as `ref` instead.
+
+The approval doesn't yet cover other files a job reads from the reference
+library, such as annotation files or a VEP cache: an online-only one is
+downloaded when the job reads it. Admission also lists the files again when
+the approving request arrives, so a file that went online-only after the
+first list is approved without having been shown.
+
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
 older index is not necessarily stale: preflight checks what the index
@@ -757,6 +774,28 @@ without making another edit.
 - To remove a person, send `{version, confirmed: true}` to their removal
   route. Their files become unassigned, and the same folder group doesn't
   recreate the person automatically. No genome files or results are deleted.
+- To also delete a person's generated outputs, the server must allow
+  destructive requests. Preview them with `removable-outputs`, then send
+  `{version, confirmed: true, delete_outputs: true, delete_file_ids}` to the
+  removal route. Lab files are never deleted. Each output is first moved
+  into a `.wgse-delete-quarantine` folder beside it and checked there. Only
+  the file you reviewed is deleted; a file swapped in meanwhile is put back
+  under its name (409 `library_changed`). If that name has been taken again,
+  the file stays in the quarantine folder and the error
+  (500 `delete_restore_failed`) says where it is. If the server stops
+  mid-deletion, the next deletion in that folder puts leftovers back, or
+  logs a warning naming any it can't. A deletion still running in another
+  server process holds a lock on its slot (`<id>.lock` beside it), and its
+  file is never put back. You can also move them back yourself
+  from `.wgse-delete-quarantine/<id>/`. The quarantine folders are open
+  only to the user running the server (mode 0700, or on Windows an
+  owner-only access list that inherits nothing from the output folder).
+  Nothing is put back from a quarantine folder that another user owns or
+  can change, and deletions in that folder fail (500 `delete_failed`,
+  naming it) until you check and remove it. On a drive that can't restrict
+  folder access, such as a FAT or exFAT drive on Windows, each output is
+  checked once more and deleted by name instead, with a warning in the
+  server log; there, a file swapped in at that moment can still be deleted.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on

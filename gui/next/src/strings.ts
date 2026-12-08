@@ -87,8 +87,8 @@ export const text = {
   get skip() {
     return message("next.shell.skip");
   },
-  get preview() {
-    return message("next.shell.preview");
+  get disconnected() {
+    return message("next.shell.disconnected");
   },
   get local() {
     return message("next.shell.local");

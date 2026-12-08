@@ -176,8 +176,8 @@
       dependencyFrom: dependency?.from,
     })
   );
-  const learning = $derived(resolved.learn !== null);
-  const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
+  // Props from the route alone, so library and job refreshes don't rerun the lesson's focus restoration (#2381).
+  const learnRoute = $derived(learnLocation(route));
   const conversions = new SvelteMap<string, ConvertSubmission>();
   const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
@@ -629,7 +629,8 @@
   {unassigned}
   canAdd={canEdit}
   ready={loadState === "ready" && !jobs.disconnected}
-  computerLabel={remote ? text.remote : demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
+  disconnected={loadState === "error" || loadState === "unavailable" || jobs.disconnected}
+  {remote}
   onClose={viewerEntry ? returnFromViewer : undefined}
   bind:closeButton={viewerBack}
   bind:parentLink
@@ -773,16 +774,12 @@
           {unassigned}
           open={installed && !remote ? openViewer : undefined}
         />
-      {:else if resolved.learn && learnModule}
-        {#await learnModule}
+      {:else if learnRoute}
+        <!-- An import with no reactive input: an {#await} that reruns remounts the lesson and moves focus (#2381). -->
+        {#await import("./routes/learn/LearnPage.svelte")}
           <p role="status">{learnText.loading}</p>
         {:then { default: LearnPage }}
-          <LearnPage
-            {...resolved.learn}
-            restoreScroll={learnTraversal}
-            scroller={() => main}
-            backLink={() => parentLink}
-          />
+          <LearnPage {...learnRoute} restoreScroll={learnTraversal} scroller={() => main} backLink={() => parentLink} />
         {:catch}
           <p role="alert">{learnText.loadFailed}</p>
         {/await}
