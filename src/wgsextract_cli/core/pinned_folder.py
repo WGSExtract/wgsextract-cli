@@ -12,15 +12,22 @@ of being followed. Files are opened relative to that folder descriptor with
 O_NOFOLLOW. Python has no binding for Linux ``openat2``, so Linux uses the same
 walk rather than RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS.
 
-Windows has no folder-relative open. A file that is a link or reparse point
-is refused before the open, and after it the opened file must still be the
-one at its path, compared by file ID. Known residual risk: a folder swapped
-for a junction or symbolic link between those checks isn't caught, and
-O_CREAT may first create an empty file outside the allowed folders. It needs
-a concurrent local writer in the library or the app's state folder.
+Windows opens files by path here. A file that is a link or reparse point is
+refused before the open. After it, the opened file must still be the one at
+its path, compared by file ID, and the handle's final path must be the
+expected path or one :mod:`read_scope` allows. That is checked before any
+truncation or write. Known residual risk: an ancestor folder swapped for a
+junction or symbolic link after the scope check is followed by the open, and
+O_CREAT may create an empty file outside the allowed folders before the
+final-path check refuses it. Without that check, the swap would let a write
+truncate and overwrite a file outside them. A folder-relative walk with
+NtCreateFile and OBJ_DONT_REPARSE, like the read-only one in
+``server/_viewer_windows.py``, would close it. It needs a concurrent local
+writer in the library or the app's state folder.
 
 On every platform a staged file opened for writing must have no other hard
-link.
+link. Staged files are opened non-blocking, so a FIFO at a staged name is
+refused instead of waiting for a reader.
 """
 
 from __future__ import annotations
@@ -28,16 +35,25 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import BinaryIO, cast
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.paths import is_reparse_link
 
+if sys.platform == "win32":
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+else:
+    import fcntl
+
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW
-# Folders passed through need only search permission with Linux O_PATH;
-# elsewhere they are opened for reading.
+# Folders passed through, and the folder of a staged file, need only search
+# permission with Linux O_PATH; elsewhere they are opened for reading.
 _PASS_THROUGH = getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0)
 _LINKED = (errno.ELOOP, errno.EMLINK, errno.ENOTDIR)
 
@@ -93,9 +109,10 @@ class PinnedFolder:
     def open(self, name: str, flags: int, mode: int = 0o666) -> int:
         """Open ``name`` without following a link at it; returns the descriptor.
 
-        On Windows the opened file must still be the unlinked file at its path.
+        On Windows the opened file must still be the unlinked file at its path,
+        and its final path must be that path or one :mod:`read_scope` allows.
         """
-        flags |= _NOFOLLOW | getattr(os, "O_BINARY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         path = self.path / name
         try:
             if self.fd is not None:
@@ -110,6 +127,8 @@ class PinnedFolder:
             named = os.lstat(path)
             if is_reparse_link(named) or not os.path.samestat(named, os.fstat(fd)):
                 raise StagedPathError(f"{path} changed when opened")
+            if sys.platform == "win32":
+                _require_final_path(fd, path)
         except BaseException:
             os.close(fd)
             raise
@@ -153,26 +172,69 @@ def _refuse_link(path: Path) -> None:
         raise StagedPathError(f"{path} must not be a symbolic link")
 
 
+if sys.platform == "win32":
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _final_path_of = _kernel32.GetFinalPathNameByHandleW
+    _final_path_of.argtypes = (
+        wintypes.HANDLE,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+    )
+    _final_path_of.restype = wintypes.DWORD
+
+    def _final_path(fd: int) -> str:
+        """The path the opened file has, after every junction and link."""
+        handle = msvcrt.get_osfhandle(fd)
+        size = 512
+        while True:
+            buffer = ctypes.create_unicode_buffer(size)
+            length = _final_path_of(handle, buffer, size, 0)
+            if length == 0:
+                raise ctypes.WinError(ctypes.get_last_error())
+            if length < size:
+                break
+            size = length
+        final = buffer.value
+        if final.startswith("\\\\?\\UNC\\"):
+            return "\\\\" + final[len("\\\\?\\UNC\\") :]
+        return final.removeprefix("\\\\?\\")
+
+    def _require_final_path(fd: int, path: Path) -> None:
+        """Refuse a file opened through a folder swapped after the scope check."""
+        final = _final_path(fd)
+        expected = os.path.normcase(os.path.normpath(path))
+        if os.path.normcase(os.path.normpath(final)) != expected and not (
+            read_scope.may_follow(final)
+        ):
+            raise StagedPathError(f"{path} changed when opened")
+
+
 def _by_descriptor() -> bool:
     """Whether folders can be held open and files opened relative to them."""
     return os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
 
 
-def _walk(real: str) -> PinnedFolder:
-    """Open the resolved folder ``real`` without following any link on the way."""
+def _walk(real: str, *, readable: bool) -> PinnedFolder:
+    """Open the resolved folder ``real`` without following any link on the way.
+
+    A folder that isn't ``readable`` can't list its names, but on Linux needs
+    only search permission.
+    """
     path = Path(real)
     if not _by_descriptor():
         if not stat.S_ISDIR(os.stat(path).st_mode):
             raise NotADirectoryError(errno.ENOTDIR, "Not a folder", str(path))
         return PinnedFolder(path, None)
     anchor, *parts = path.parts
-    fd = os.open(anchor, _PASS_THROUGH if parts else _FOLDER)
+    folder = _FOLDER if readable else _PASS_THROUGH | _NOFOLLOW
+    fd = os.open(anchor, _PASS_THROUGH if parts else folder)
     try:
         for index, part in enumerate(parts):
             last = index == len(parts) - 1
             try:
                 inner = os.open(
-                    part, _FOLDER if last else _PASS_THROUGH | _NOFOLLOW, dir_fd=fd
+                    part, folder if last else _PASS_THROUGH | _NOFOLLOW, dir_fd=fd
                 )
             except OSError as exc:
                 if exc.errno in _LINKED:
@@ -191,7 +253,7 @@ def _walk(real: str) -> PinnedFolder:
 
 def pin_folder(folder: str | os.PathLike[str]) -> PinnedFolder:
     """Hold ``folder``, as it resolves now, open against later link swaps."""
-    return _walk(os.path.realpath(folder))
+    return _walk(os.path.realpath(folder), readable=True)
 
 
 def open_staged(
@@ -213,15 +275,23 @@ def open_staged(
     real = os.path.realpath(path.parent)
     if not read_scope.may_follow(Path(real) / path.name):
         raise StagedPathError(f"{label} ({path}) is outside the allowed folders")
+    irregular = f"{label} ({path}) is not a regular file"
     try:
-        with _walk(real) as folder:
-            fd = folder.open(path.name, flags & ~os.O_TRUNC)
+        with _walk(real, readable=False) as folder:
+            fd = folder.open(path.name, flags & ~os.O_TRUNC | _NONBLOCK)
     except StagedPathError as exc:
         raise StagedPathError(linked) from exc
+    except OSError as exc:
+        # A FIFO opened for writing with no reader.
+        if exc.errno == errno.ENXIO:
+            raise StagedPathError(irregular) from exc
+        raise
     try:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
-            raise StagedPathError(f"{label} ({path}) is not a regular file")
+            raise StagedPathError(irregular)
+        if sys.platform != "win32" and not flags & _NONBLOCK:
+            fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~_NONBLOCK)
         if flags & (os.O_WRONLY | os.O_RDWR) and opened.st_nlink != 1:
             raise StagedPathError(f"{label} ({path}) has another hard link")
         if flags & os.O_TRUNC:

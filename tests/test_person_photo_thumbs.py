@@ -723,6 +723,9 @@ def test_2218_thumbnail_cache_prunes_temp_files_left_by_failed_writes(
     assert sorted(p.name for p in person_dir.iterdir()) == [unrelated.name]
 
 
+@pytest.mark.skipif(
+    os.open not in os.supports_dir_fd, reason="needs folder-relative opens"
+)
 def test_2364_thumbnail_write_stays_in_the_folder_it_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -166,3 +168,75 @@ def test_2364_pinned_folder_refuses_a_linked_child(tmp_path, tmp_path_factory, o
         pytest.raises(StagedPathError, match="is a link"),
     ):
         pinned.child("cache", create=True)
+
+
+def test_2364_by_path_open_refuses_a_file_swapped_after_the_link_check(
+    tmp_path, tmp_path_factory, monkeypatch
+):
+    # As on Windows: no folder descriptors and no O_NOFOLLOW at the open.
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    outside = tmp_path_factory.mktemp("outside") / "external.bin"
+    outside.write_bytes(b"external data")
+    partial = tmp_path / "big.bin.partial"
+    partial.write_bytes(b"partial bytes")
+    opened = Path(os.path.realpath(tmp_path), partial.name)
+    os_open = os.open
+
+    def swap_then_open(path, *args, **kwargs):
+        # A local writer swaps the checked file for a link just before the open.
+        if path == opened and not partial.is_symlink():
+            partial.unlink()
+            _symlink_or_skip(partial, outside)
+        return os_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+    with (
+        pinned_folder.pin_folder(tmp_path) as folder,
+        pytest.raises(StagedPathError, match="changed when opened"),
+    ):
+        folder.open(partial.name, os.O_WRONLY)
+
+    assert outside.read_bytes() == b"external data"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+@pytest.mark.parametrize("flags", [WRITE, os.O_RDONLY], ids=["write", "read"])
+def test_2364_refuses_a_fifo_partial_without_waiting_for_a_peer(tmp_path, flags):
+    fifo = tmp_path / "big.bin.partial"
+    os.mkfifo(fifo)
+    refusals: list[OSError] = []
+
+    def open_fifo():
+        try:
+            open_staged(fifo, flags, "wb" if flags else "rb", label="partial").close()
+        except OSError as exc:
+            refusals.append(exc)
+
+    opener = threading.Thread(target=open_fifo, daemon=True)
+    opener.start()
+    opener.join(timeout=10)
+    waited = opener.is_alive()
+    if waited:
+        # Give the blocked open its peer so the thread can end.
+        peer = os.O_WRONLY if flags == os.O_RDONLY else os.O_RDONLY
+        os.close(os.open(fifo, peer | os.O_NONBLOCK))
+        opener.join(timeout=10)
+
+    assert not waited
+    assert len(refusals) == 1 and isinstance(refusals[0], StagedPathError)
+    assert "not a regular file" in str(refusals[0])
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs O_PATH")
+def test_2364_writes_a_partial_in_a_folder_without_read_permission(tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    library.chmod(0o300)
+    try:
+        with open_staged(library / "big.bin.partial", WRITE, "wb", label="p") as f:
+            f.write(b"bytes")
+    finally:
+        library.chmod(0o700)
+
+    assert (library / "big.bin.partial").read_bytes() == b"bytes"
