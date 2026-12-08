@@ -115,7 +115,10 @@
   let preflightError = $state<ApiError>();
   let selectedMode = $state("");
   let paired = $state(false);
-  let onlineNotices = $state<{ confirmOrRun: (action: () => void) => void }>();
+  let onlineNotices = $state<{
+    confirmOrRun: (action: () => void) => void;
+    confirmAgain: (action: () => void) => void;
+  }>();
   let confirmedOnlineKey = $state("");
   const controller = new AbortController();
   const microarray = provideMicroarrayResources({
@@ -216,7 +219,10 @@
   );
   const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
   const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
-  const allowOnline = $derived(Boolean(onlineOnlyKey) && !onlineOnlyNeedsConfirm);
+  // Approves only the online-only files the checked plan named; the server refuses a changed list.
+  const allowOnline = $derived(
+    onlineOnlyKey && !onlineOnlyNeedsConfirm ? { digest: plan?.online_only_digest } : undefined
+  );
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -576,7 +582,14 @@
     try {
       submitted((await launch(params, id, allowOnline)).id, params.dry_run === true);
     } catch (error) {
-      if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
+      if (error instanceof ApiError && error.code === "file_online_only" && validation) {
+        // The online-only files changed after they were approved: check again and show the new list.
+        phase = "idle";
+        if (await checkInputs(validation, true)) {
+          await tick();
+          onlineNotices?.confirmAgain(() => void run(dryRun, confirmed));
+        }
+      } else if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         preflightError = error;
         if (params.dry_run !== true) {
           checked = undefined;

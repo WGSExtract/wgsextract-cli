@@ -273,9 +273,10 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         assert body["error"]["code"] == "file_online_only"
         assert "sample.bam.bai" in body["error"]["message"]
 
-        # 3. Direct submission with ?allow_online_only=1 is admitted.
+        # 3. Direct submission approving the listed files is admitted.
         status, submitted = _http_json(
-            f"{base}/v1/ops/info?allow_online_only=1&wait=5",
+            f"{base}/v1/ops/info?allow_online_only=1&wait=5"
+            f"&online_only_digest={body['online_only']['digest']}",
             token,
             body={"input": str(bam), "outdir": str(outdir)},
         )
@@ -295,9 +296,10 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         assert rerun_err["error"]["code"] == "file_online_only"
         assert "sample.bam" in rerun_err["error"]["message"]
 
-        # 5. Rerun with ?offline=1&allow_online_only=1 succeeds.
+        # 5. Rerun approving the listed files succeeds.
         status, rerun_ok = _http_json(
-            f"{base}/v1/jobs/{job_id}/rerun?offline=1&allow_online_only=1",
+            f"{base}/v1/jobs/{job_id}/rerun?offline=1&allow_online_only=1"
+            f"&online_only_digest={rerun_err['online_only']['digest']}",
             token,
         )
         assert status == 202

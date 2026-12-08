@@ -1,0 +1,7 @@
+## Fixed
+
+- Confirming a job's online-only files now covers only the files the dialog
+  listed. If the job's online-only files change before it starts, for example
+  because another file became online-only, the app shows the dialog again
+  with the new list instead of starting the job
+  ([#2375](https://github.com/WGSExtract/wgsextract-cli/issues/2375)).

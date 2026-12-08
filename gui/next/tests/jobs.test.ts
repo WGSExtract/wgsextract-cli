@@ -7,6 +7,7 @@ import {
   jobMayHaveStarted,
   JobRequestError,
   onlineOnlyName,
+  readOnlineOnlyDisclosure,
   type Job,
 } from "../src/jobs/api.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
@@ -265,4 +266,20 @@ test("#2223: onlineOnlyName extracts filename from server message and falls back
   assert.equal(onlineOnlyName("Make a.bam, a.bam.bai available on this device first.", "fallback"), "a.bam, a.bam.bai");
   assert.equal(onlineOnlyName("Unexpected error", "fallback"), "fallback");
   assert.equal(onlineOnlyName(undefined, "fallback"), "fallback");
+});
+
+test("#2375: a changed online-only list names its files and only a well-formed digest approves it", () => {
+  const digest = "c".repeat(64);
+  const changed =
+    "The online-only files changed since they were approved; review them again. Make a.bam available on this device first.";
+  assert.equal(onlineOnlyName(changed, "fallback", ["a.bam", "a.bam.bai"]), "a.bam, a.bam.bai");
+  assert.deepEqual(readOnlineOnlyDisclosure({ files: ["a.bam"], digest }), { files: ["a.bam"], digest });
+  for (const invalid of [
+    undefined,
+    { files: ["a.bam"] },
+    { files: ["a.bam"], digest: "bad" },
+    { files: [1], digest },
+  ]) {
+    assert.equal(readOnlineOnlyDisclosure(invalid), undefined);
+  }
 });

@@ -793,6 +793,24 @@ test("#2053: the desktop forwards only the authenticated alternate-output route 
   assert.deepEqual(await accepted.json(), { id });
 });
 
+test("#2375: desktop alternate output forwards only a well-formed online-only approval", async (t) => {
+  const seen = [];
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    seen.push(new URL(request.url, "http://localhost").search);
+    response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "alternate" }));
+  });
+  const path = "/v1/jobs/original/alternate-output";
+  const body = { outdir: "/fixtures/alternate" };
+  const headers = { "x-wgse-job-id": "33e44cbf-a797-4cca-9e05-04197e939ee5" };
+  const digest = "c".repeat(64);
+  for (const search of [`?online_only_digest=${digest}`, "?allow_online_only=1&online_only_digest=bad"]) {
+    assert.equal((await apiFetch(baseURL, `${path}${search}`, { body, headers })).status, 400);
+  }
+  const approved = `?allow_online_only=1&online_only_digest=${digest}`;
+  assert.equal((await apiFetch(baseURL, `${path}${approved}`, { body, headers })).status, 202);
+  assert.deepEqual(seen, [approved]);
+});
+
 test("#1992: desktop reruns cannot forward old network permissions", async (t) => {
   const { baseURL, address } = await bridgeServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");
@@ -836,6 +854,39 @@ test("#2223: desktop rerun forwards allowOnlineOnly only when confirmed and prop
   assert.equal(confirmed.status, 202);
   assert.deepEqual(await confirmed.json(), { id: "cloud-rerun" });
   assert.deepEqual(seen, ["?offline=1", "?offline=1&allow_online_only=1"]);
+});
+
+test("#2375: desktop rerun forwards the digest of the online-only list the person approved", async (t) => {
+  const shown = "a".repeat(64);
+  const current = "b".repeat(64);
+  const seen = [];
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    seen.push(url.search);
+    if (url.searchParams.get("online_only_digest") !== current) {
+      response.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({
+        error: { code: "file_online_only", message: "Make cloud.bam, cloud.bam.bai available on this device first." },
+        online_only: { files: ["cloud.bam", "cloud.bam.bai"], digest: current },
+      }));
+      return;
+    }
+    response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "cloud-rerun" }));
+  });
+  address.offlineJobRerun = true;
+  const path = "/v1/jobs/cloud-job/rerun";
+  const rerun = (body) => apiFetch(baseURL, path, { body: { resume: false, ...body } });
+  for (const invalid of [{ onlineOnlyDigest: current }, { allowOnlineOnly: true, onlineOnlyDigest: "bad" }]) {
+    assert.equal((await rerun(invalid)).status, 400);
+  }
+  const changed = await rerun({ allowOnlineOnly: true, onlineOnlyDigest: shown });
+  assert.equal(changed.status, 409);
+  assert.deepEqual((await changed.json()).online_only, { files: ["cloud.bam", "cloud.bam.bai"], digest: current });
+  const approved = await rerun({ allowOnlineOnly: true, onlineOnlyDigest: current });
+  assert.equal(approved.status, 202);
+  assert.deepEqual(seen, [
+    `?offline=1&allow_online_only=1&online_only_digest=${shown}`,
+    `?offline=1&allow_online_only=1&online_only_digest=${current}`,
+  ]);
 });
 
 test("#1992: public download resume needs fresh consent under current desktop settings", async (t) => {

@@ -17,11 +17,33 @@
         "message"
       ]
     },
+    "OnlineOnlyDisclosure": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "files",
+        "digest"
+      ]
+    },
     "Error": {
       "type": "object",
       "properties": {
         "error": {
           "$ref": "#/$defs/ErrorDetail"
+        },
+        "online_only": {
+          "$ref": "#/$defs/OnlineOnlyDisclosure"
         }
       },
       "required": [
@@ -436,6 +458,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "online_only_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [

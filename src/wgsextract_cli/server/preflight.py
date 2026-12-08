@@ -367,6 +367,8 @@ def estimate(
             "Unreported values are unknown. This check does not run the operation."
         ],
     }
+    if digest := submission.online_only_digest:
+        result["online_only_digest"] = digest
     if result["ready"]:
         if targets := _removal_targets(name, checked):
             result["removal_targets"] = targets
