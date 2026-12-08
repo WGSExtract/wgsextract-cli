@@ -2936,6 +2936,65 @@ test("#2377: a reload queued before Sign out all's replacement reads the store a
     await assertSignedOut(store, file, fp, sessions);
 });
 
+/**
+ * Fails a fresh store's first load of `file` and Sign out all's replacement of it, then lets reads recover while writes
+ * still fail, as in #2398.
+ */
+async function failSignOutAllReplacement(t) {
+    const unloaded = await writeUnloadedSessions(t);
+    const io = controlStoreFileIo(t, unloaded.file);
+    io.failingReadCode = "EACCES";
+    io.failRenames = true;
+    const store = new RemoteAccessStore({ storePath: () => unloaded.file });
+    await assert.rejects(() => store.revokeAll(), /EIO/);
+    io.failingReadCode = undefined;
+    return { ...unloaded, io, store };
+}
+
+/** Asserts that a Sign out all intent is pending: no session signs in, the file is unreadable and it's still on disk. */
+async function assertSignOutAllPending(store, file, fp, sessions) {
+    for (const { cookieValue } of sessions) {
+        assert.equal(await store.authenticate(`wgse_session=${cookieValue}`, fp), undefined);
+    }
+    assert.deepEqual(await store.listSessions(fp), []);
+    assert.equal(store.hasPendingRevocations(), true, "Settings learns the sign-out is waiting to be saved");
+    assert.equal(store.activeStoreReadError()?.code, "remote_session_store_unreadable");
+    await assert.rejects(() => store.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1"), isUnreadableStoreError());
+    assert.equal(JSON.parse(await readFile(file, "utf8")).length, sessions.length, "The failed replacement left the file");
+}
+
+test("#2398: Sign out all whose first load and replacement both fail keeps its intent until a flush replaces the file", async (t) => {
+    const { file, fp, sessions, io, store } = await failSignOutAllReplacement(t);
+
+    await assertSignOutAllPending(store, file, fp, sessions);
+    await assert.rejects(() => store.flushPendingRevocations(), /EIO/);
+    await assertSignOutAllPending(store, file, fp, sessions);
+
+    io.failRenames = false;
+    await store.flushPendingRevocations();
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.equal(store.activeStoreReadError(), undefined);
+    await assertSignedOut(store, file, fp, sessions);
+    await assert.rejects(() => stat(`${file}.sign-out-all`), { code: "ENOENT" });
+});
+
+test("#2398: a restart after Sign out all's replacement failed keeps the intent, so the old sessions stay signed out", async (t) => {
+    const { file, fp, sessions, io } = await failSignOutAllReplacement(t);
+
+    const restarted = new RemoteAccessStore({ storePath: () => file });
+    await assertSignOutAllPending(restarted, file, fp, sessions);
+    await assert.rejects(() => restarted.flushPendingRevocations(), /EIO/);
+
+    io.failRenames = false;
+    await restarted.flushPendingRevocations();
+    assert.equal(restarted.hasPendingRevocations(), false);
+    await assertSignedOut(restarted, file, fp, sessions);
+    const restartedAgain = new RemoteAccessStore({ storePath: () => file });
+    assert.deepEqual(await restartedAgain.listSessions(fp), []);
+    assert.equal(restartedAgain.hasPendingRevocations(), false);
+    assert.equal(restartedAgain.activeStoreReadError(), undefined);
+});
+
 /** Turns remote access on in config.toml with a hash of `password`, as an earlier enable would have. */
 async function writeEnabledRemoteConfig(env, password) {
     const passwordHash = await hashRemotePassword(password);
@@ -2973,6 +3032,32 @@ for (const [action, { enabledBefore, body }] of Object.entries(corruptSessionsFi
         }
     });
 }
+
+test("#2398: Settings shows a Sign out all whose replacement failed as pending until its retry replaces the file", async (t) => {
+    const env = await setupServer(t);
+    const passwordHash = await writeEnabledRemoteConfig(env, "sign-out-all-intent-pw");
+    const sessionsFile = path.join(env.tempRoot, "remote-sessions.json");
+    const writer = new RemoteAccessStore({ storePath: () => sessionsFile });
+    const { cookieValue } = await writer.createSession(passwordFingerprint(passwordHash), "Mozilla/5.0 (iPhone) Safari/604.1");
+    const io = controlStoreFileIo(t, sessionsFile);
+    io.failingReadCode = "EACCES";
+    io.failRenames = true;
+    const signOutAll = () => env.desktop("/api/remote-access/sessions/revoke", { body: { all: true } });
+
+    assert.equal((await signOutAll()).status, 500);
+    io.failingReadCode = undefined;
+    assert.equal((await env.remote("/api/next/library", { cookie: `wgse_session=${cookieValue}` })).status, 401);
+    const pending = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(pending.pendingRevocations, true, "Settings must show the sign-out as pending and offer Sign out all again");
+    assert.deepEqual(pending.sessions, []);
+
+    io.failRenames = false;
+    const retried = await signOutAll();
+    assert.equal(retried.status, 200, retried.text);
+    assert.equal(retried.json().pendingRevocations, false);
+    assert.equal(retried.json().sessionsUnreadable, false);
+    assert.deepEqual(JSON.parse(await readFile(sessionsFile, "utf8")), []);
+});
 
 test("#2377: a remote sign-out while the sessions file can't be read fails instead of reporting success", async (t) => {
     const env = await setupServer(t);
