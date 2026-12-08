@@ -348,9 +348,6 @@ export const settingsText = {
   get optional() {
     return message("next.settings.optional");
   },
-  get mandatory() {
-    return message("next.settings.mandatory");
-  },
   get installHelp() {
     return message("next.settings.installHelp");
   },

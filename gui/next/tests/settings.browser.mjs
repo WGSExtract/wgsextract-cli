@@ -1020,9 +1020,10 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.screenshot({ path: `${output}/setup-dark.png` });
   await page.getByRole("link", { name: "Manage optional tools in Settings" }).click();
   const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
+  assert.equal(await inventory.getByText("Mandatory", { exact: true }).count(), 0);
   const samtools = inventory
     .getByRole("row")
-    .filter({ has: page.getByRole("rowheader", { name: "samtools Mandatory", exact: true }) });
+    .filter({ has: page.getByRole("rowheader", { name: "samtools", exact: true }) });
   assert.match(await samtools.innerText(), /Installed.*1\.21/s);
   await samtools.getByText("Details", { exact: true }).click();
   await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();
@@ -1048,7 +1049,8 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.screenshot({ path: `${output}/install-light.png` });
   await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
-  await top.getByText("This computer").waitFor();
+  await top.getByRole("status").getByText("Disconnected", { exact: true }).waitFor();
+  assert.equal(await top.getByText("This computer", { exact: true }).count(), 0);
   assert.doesNotMatch(await top.innerHTML(), /Example workstation/);
   await page.getByText("~/wgs-extract", { exact: true }).waitFor();
   assert.equal(await page.getByRole("combobox", { name: "Network mode" }).inputValue(), "off");

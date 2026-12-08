@@ -110,6 +110,9 @@ test(
     await page.goto(`${url}/next/jobs/saved-qc`);
     await page.reload();
     await nativeFolder.waitFor();
+    assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
+    assert.equal(await page.getByRole("banner").getByText("Connected to the app", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("banner").getByText("This computer", { exact: true }).count(), 0);
     await assertMainFits(page);
     await page.screenshot({ path: `${shots}local-job-result.png`, fullPage: true });
 
@@ -2333,8 +2336,12 @@ async function verifyJobsWorkflow(page, url, mutations) {
 
   await page.route("**/v1/jobs?detail=1", (route) => route.abort(), { times: 1 });
   await page.getByText("Lost the connection to WGS Extract").waitFor();
+  const topStatus = page.getByRole("banner").getByRole("status");
+  await topStatus.getByText("Disconnected", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Lost the connection to WGS Extract").waitFor({ state: "hidden" });
+  assert.equal(await topStatus.getByText("Disconnected", { exact: true }).count(), 0);
+  assert.equal((await topStatus.textContent())?.trim(), "WGS Extract is ready");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${output}/jobs-dark.png`, animations: "disabled" });
