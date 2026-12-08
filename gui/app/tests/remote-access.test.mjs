@@ -2004,7 +2004,7 @@ function failRenamesOnto(t, basename) {
     return control;
 }
 
-function createTestRemoteListener(t, getHandler, getDesktopPort) {
+function createTestRemoteListener(t, getHandler, getDesktopPort, options = {}) {
     const remoteListener = createRemoteListener({
         getDesktopPort,
         handleRequest: (req, res) => getHandler()(req, res),
@@ -2012,6 +2012,7 @@ function createTestRemoteListener(t, getHandler, getDesktopPort) {
             hostnames: ["192.168.1.42"],
             targets: [{ host: "192.168.1.42", kind: "lan" }],
         }),
+        ...options,
     });
     t.after(() => remoteListener.stop());
     return remoteListener;
@@ -2652,20 +2653,41 @@ test("#2358: logout after a transient read error on a reloaded store revokes the
 
 test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {
     let env;
-    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    const servers = [];
+    const closedServers = new WeakSet();
+    let listenCalls = 0;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port, {
+        createHttpServer(requestListener) {
+            const server = createServer(requestListener);
+            const origListen = server.listen.bind(server);
+            server.listen = (...args) => {
+                listenCalls += 1;
+                return origListen(...args);
+            };
+            server.once("close", () => {
+                closedServers.add(server);
+            });
+            servers.push(server);
+            return server;
+        },
+    });
     env = await setupServer(t, { remoteListener });
     const enabled = await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "stale-sync-password" } });
     assert.equal(enabled.status, 200);
-    const remotePort = enabled.json().remotePort;
+    const activeServer = servers.at(-1);
+    assert.ok(activeServer && activeServer.listening, "Enable must start a listening remote server");
+    const listenCallsAfterEnable = listenCalls;
 
     // The background sync reads enabled:true, then stalls before reaching the listener.
     const origSync = remoteListener.sync.bind(remoteListener);
+    const syncCalls = [];
     let syncStartedResolve;
     let releaseSyncResolve;
     const syncStarted = new Promise((resolve) => { syncStartedResolve = resolve; });
     const releaseSync = new Promise((resolve) => { releaseSyncResolve = resolve; });
     let holdNextEnable = true;
     remoteListener.sync = async (opts) => {
+        syncCalls.push(opts.enabled);
         if (opts.enabled && holdNextEnable) {
             holdNextEnable = false;
             syncStartedResolve();
@@ -2691,10 +2713,23 @@ test("#2273: startup, bundle-load and workspace-move listener sync waits for the
     assert.equal(disabled.json().remoteListening, false);
     assert.equal(parseToml(await readFile(env.configFile, "utf8")).remote_access.enabled, false);
     assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
-    await assert.rejects(() => rawRequest(`http://127.0.0.1:${remotePort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // Assert listener state directly instead of probing the released port (ECONNREFUSED is flaky on Windows, #2365).
+    const listenerStatus = await env.context.remoteListener.status();
+    assert.equal(listenerStatus.listening, false, "Context must have no active remote listener after disable");
+    assert.equal(listenerStatus.port, undefined);
+    assert.equal(activeServer.listening, false, "Closed remote listener server must report listening === false");
+    assert.equal(closedServers.has(activeServer), true, "Remote listener server close must complete before disable resolves");
+    assert.equal(servers.every((server) => server.listening === false), true);
+    assert.equal(listenCalls, listenCallsAfterEnable, "No listen call may happen after disable");
+    assert.deepEqual(syncCalls, [true, false]);
 
     // A later background sync reads the disabled config and keeps the listener stopped.
     assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, false);
+    assert.equal((await env.context.remoteListener.status()).listening, false);
+    assert.equal(servers.every((server) => server.listening === false), true);
+    assert.equal(listenCalls, listenCallsAfterEnable, "Later background sync must not call listen");
+    assert.deepEqual(syncCalls, [true, false, false]);
 });
 
 test("#2273: when the rollback write fails too, enable and change_password turn remote access off instead of leaving config on with the listener stopped", async (t) => {

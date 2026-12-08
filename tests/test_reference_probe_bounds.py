@@ -455,7 +455,7 @@ def test_2291_admission_refuses_when_an_input_manifest_hides_the_fasta(
     submission.require_admissible(allow_online_only=True)
 
 
-@needs_tools("bcftools")
+@needs_tools("bcftools", "samtools")
 def test_2291_y_private_discloses_no_fasta_for_a_vcf_it_reads_without_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
