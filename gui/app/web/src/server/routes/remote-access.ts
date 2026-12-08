@@ -355,13 +355,24 @@ export function remoteAccessPostRoutes(
             if (auth?.remoteSession) {
                 await store.revokeSession(auth.remoteSession.id);
             } else {
+                // Taken before the flush below, whose reload can clear it: authentication then couldn't read the
+                // sessions file, so this cookie's session may still be in it (#2377).
+                const readErrorAtAuthentication = store.activeStoreReadError();
                 // A retry after a failed write no longer finds its session in memory; it succeeds only
                 // once that revocation is on disk, so a restart can't restore the session.
                 await store.flushPendingRevocations();
-                // While the sessions file can't be read, this cookie's session may still be in it and become valid
-                // again once it can be read, so the sign-out fails instead of reporting success (#2377).
-                const readError = store.activeStoreReadError();
-                if (readError && hasSessionCookie(request)) throw readError;
+                if (hasSessionCookie(request)) {
+                    // Once the file can be read again, sign out the session authentication couldn't find in it.
+                    const passwordHash = auth?.config.passwordHash;
+                    if (readErrorAtAuthentication && passwordHash && !store.activeStoreReadError()) {
+                        const session = await store.authenticate(request.headers.cookie, passwordFingerprint(passwordHash));
+                        if (session) await store.revokeSession(session.id);
+                    }
+                    // While the sessions file can't be read, this cookie's session may still be in it and become valid
+                    // again once it can be read, so the sign-out fails instead of reporting success (#2377).
+                    const readError = store.activeStoreReadError();
+                    if (readError) throw readError;
+                }
             }
             response.setHeader("set-cookie", buildSessionCookie("", { https: isHttpsRequest(request), clear: true }));
             json(response, { ok: true });

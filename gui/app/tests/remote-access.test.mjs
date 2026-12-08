@@ -2886,6 +2886,56 @@ test("#2377: Sign out all replaces a store whose first load failed even when a c
     await assertSignedOut(store, file, fp, sessions);
 });
 
+/**
+ * Starts Sign out all on a fresh store whose first load of `file` fails, while a request reloads that file just before the
+ * replacement is queued, so the reload's read is queued ahead of it. A remote stream that Sign out all closes starts it.
+ */
+async function signOutAllWithReloadQueuedFirst(t) {
+    const { file, otherFile, fp, sessions } = await writeUnloadedSessions(t);
+    let storeFile = otherFile;
+    const store = new RemoteAccessStore({ storePath: () => storeFile });
+    t.after(() => store.destroyActiveResponses());
+    const other = await store.createSession(fp, "Mozilla/5.0 (Macintosh) Safari/604.1");
+    const io = controlStoreFileIo(t, file);
+    storeFile = file;
+    io.failNextRead("EBUSY");
+
+    let reload;
+    const signOutAll = store.revokeAll();
+    // Tracked before Sign out all's load replaces the other store's sessions in memory.
+    store.trackResponse(other.session.id, {
+        destroyed: false,
+        writableEnded: false,
+        destroy() { reload = store.listSessions(fp); },
+    });
+    return { file, fp, sessions, store, io, signOutAll, reload: () => reload };
+}
+
+test("#2377: a reload queued before Sign out all's replacement keeps the store unreadable when the replacement fails", async (t) => {
+    const { file, fp, sessions, store, io, signOutAll, reload } = await signOutAllWithReloadQueuedFirst(t);
+    io.failRenames = true;
+
+    await assert.rejects(signOutAll, /EIO/);
+    assert.deepEqual(await reload(), [], "A reload that lands before the replacement must authenticate no session");
+    assert.equal(store.activeStoreReadError()?.code, "remote_session_store_unreadable");
+    assert.equal(JSON.parse(await readFile(file, "utf8")).length, sessions.length);
+    // The retry reads the file again, so it can't resolve while the old sessions are still on disk.
+    await assert.rejects(() => store.revokeAll(), /EIO/);
+
+    io.failRenames = false;
+    await store.revokeAll();
+    await assertSignedOut(store, file, fp, sessions);
+});
+
+test("#2377: a reload queued before Sign out all's replacement reads the store as readable once the replacement succeeds", async (t) => {
+    const { file, fp, sessions, store, signOutAll, reload } = await signOutAllWithReloadQueuedFirst(t);
+
+    await signOutAll;
+    assert.deepEqual(await reload(), []);
+    assert.equal(store.activeStoreReadError(), undefined);
+    await assertSignedOut(store, file, fp, sessions);
+});
+
 /** Turns remote access on in config.toml with a hash of `password`, as an earlier enable would have. */
 async function writeEnabledRemoteConfig(env, password) {
     const passwordHash = await hashRemotePassword(password);
@@ -2944,6 +2994,23 @@ test("#2377: a remote sign-out while the sessions file can't be read fails inste
     const signedOut = await logout(`wgse_session=${cookieValue}`);
     assert.equal(signedOut.status, 200, signedOut.text);
     assert.deepEqual(JSON.parse(await readFile(sessionsFile, "utf8")), []);
+});
+
+test("#2377: a remote sign-out whose authentication can't read the sessions file still revokes its session once a reload can", async (t) => {
+    const env = await setupServer(t);
+    const passwordHash = await writeEnabledRemoteConfig(env, "logout-transient-pw");
+    const sessionsFile = path.join(env.tempRoot, "remote-sessions.json");
+    const writer = new RemoteAccessStore({ storePath: () => sessionsFile });
+    const { cookieValue } = await writer.createSession(passwordFingerprint(passwordHash), "Mozilla/5.0 (iPhone) Safari/604.1");
+    const io = controlStoreFileIo(t, sessionsFile);
+    // Only authentication's read fails; the sign-out's own reload reads the file.
+    io.failNextRead("EBUSY");
+
+    const signedOut = await env.remote("/api/remote-access/logout", { method: "POST", body: {}, cookie: `wgse_session=${cookieValue}` });
+    assert.equal(signedOut.status, 200, signedOut.text);
+    assert.deepEqual(JSON.parse(await readFile(sessionsFile, "utf8")), [], "A sign-out that succeeds must remove its session");
+    const restarted = new RemoteAccessStore({ storePath: () => sessionsFile });
+    assert.equal(await restarted.authenticate(`wgse_session=${cookieValue}`, passwordFingerprint(passwordHash)), undefined);
 });
 
 test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {

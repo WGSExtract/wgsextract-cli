@@ -266,7 +266,12 @@ export class RemoteAccessStore {
                 : new RemoteSessionStoreUnreadableError(error);
             return { sessions: new Map(), readError };
         }
-        if (this.storeFileReplacements.has(target)) return { sessions: new Map() };
+        // Stay unreadable until the queued replacement succeeds and clears the
+        // error; a read that lands first must not mark the file readable and
+        // empty, or a failed replacement would let Sign out all fail open.
+        if (this.storeFileReplacements.has(target)) {
+            return { sessions: new Map(), readError: new RemoteSessionStoreUnreadableError() };
+        }
         for (const id of this.pendingRevocations.get(target) ?? []) {
             loadedSessions.delete(id);
         }
@@ -320,9 +325,12 @@ export class RemoteAccessStore {
                 await handle.writeFile(serialized, "utf8");
                 // Flush before the rename, so a crash can't leave an empty store file in place of the old one.
                 await handle.sync();
-            } finally {
-                await handle.close();
+            } catch (error) {
+                // A close error here would hide why the write failed.
+                await handle.close().catch(() => undefined);
+                throw error;
             }
+            await handle.close();
             if (process.platform !== "win32") await chmod(temp, 0o600).catch(() => undefined);
             await rename(temp, target);
         } catch (error) {
