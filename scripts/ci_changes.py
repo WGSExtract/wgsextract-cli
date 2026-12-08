@@ -16,7 +16,7 @@ if __package__ in {None, ""}:
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
-from scripts.ci_repository_paths import violations  # noqa: E402
+from scripts.ci_repository_paths import head_ci_tests, violations  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
     CI_TESTS,
     SMOKE_TESTS,
@@ -252,8 +252,12 @@ def main() -> None:
     fields = changed.decode().rstrip("\0").split("\0") if changed else []
     entries = list(zip(fields[::2], fields[1::2], strict=True))
     paths = [path for _, path in entries]
+    # The trusted ready router runs main's code, so read the head's registry as
+    # data; an unparseable registry keeps main's (fail closed).
+    head_registry = head_ci_tests(args.head) if args.ready else None
+    registry = CI_TESTS if head_registry is None else head_registry
     if problems := violations(
-        [path for status, path in entries if status != "D"], CI_TESTS
+        [path for status, path in entries if status != "D"], registry
     ):
         parser.exit(1, "\n".join(problems) + "\n")
     selected = routes(paths, draft=args.draft)

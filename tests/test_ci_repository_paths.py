@@ -1,11 +1,15 @@
 """The PR router rejects local artifacts and CI tests that miss their lane."""
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from tests.ci_routing_helpers import run_router
+from scripts.ci_repository_paths import CI_TEST_REGISTRY, literal_ci_tests
+from scripts.ci_select_tests import CI_TESTS
+from scripts.ci_test_dependencies import ROOT
+from tests.ci_routing_helpers import run_router, stage_router
 from tests.test_ci_changes import empty_routing_checkout as empty_routing_checkout
 
 
@@ -50,3 +54,75 @@ def test_2068_pr_router_refuses_misplaced_new_files_but_allows_removal(
     subprocess.run(["git", "rm", "--", path], cwd=root, check=True)
     subprocess.run([*commit, "remove fixture"], cwd=root, check=True)
     assert "routed=true" in run_router(root, "HEAD^").splitlines()
+
+
+NEW_POLICY_TEST = "tests/test_ci_new_policy.py"
+COMMIT = [
+    "git",
+    "-c",
+    "user.name=CI",
+    "-c",
+    "user.email=ci@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+]
+
+
+def register_in_head(source: str) -> str:
+    return source.replace(
+        "CI_TESTS = (\n", f'CI_TESTS = (\n    "{NEW_POLICY_TEST}",\n', 1
+    )
+
+
+def compute_in_head(source: str) -> str:
+    return source + f'\nCI_TESTS = (*CI_TESTS, "{NEW_POLICY_TEST}")\n'
+
+
+def leave_unregistered(source: str) -> str:
+    return source
+
+
+def commit_new_ci_test(root: Path, edit_registry: Callable[[str], str]) -> None:
+    """Commit main's registry, then a head that adds the CI test and edits it."""
+    registry = root / CI_TEST_REGISTRY
+    stage_router(root)
+    subprocess.run(["git", "add", "--", CI_TEST_REGISTRY], cwd=root, check=True)
+    subprocess.run([*COMMIT, "main registry"], cwd=root, check=True)
+    registry.write_text(
+        edit_registry(registry.read_text(encoding="utf-8")), encoding="utf-8"
+    )
+    (root / NEW_POLICY_TEST).parent.mkdir()
+    (root / NEW_POLICY_TEST).write_text("\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", "--", CI_TEST_REGISTRY, NEW_POLICY_TEST], cwd=root, check=True
+    )
+    subprocess.run([*COMMIT, "add CI test"], cwd=root, check=True)
+
+
+def test_2384_main_ci_test_registry_stays_readable_as_data() -> None:
+    source = (ROOT / CI_TEST_REGISTRY).read_text(encoding="utf-8")
+    assert literal_ci_tests(source) == CI_TESTS
+
+
+def test_2384_ready_router_accepts_a_ci_test_registered_by_the_head(
+    empty_routing_checkout: Path,
+) -> None:
+    commit_new_ci_test(empty_routing_checkout, register_in_head)
+    # run_router restores main's router code; only the head's registry data differs.
+    output = run_router(empty_routing_checkout, "HEAD^", "--ready")
+    assert "routed=true" in output.splitlines()
+
+
+@pytest.mark.parametrize("edit_registry", [leave_unregistered, compute_in_head])
+def test_2384_ready_router_still_refuses_unregistered_or_computed_head_registry(
+    empty_routing_checkout: Path,
+    capfd: pytest.CaptureFixture[str],
+    edit_registry: Callable[[str], str],
+) -> None:
+    commit_new_ci_test(empty_routing_checkout, edit_registry)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        run_router(empty_routing_checkout, "HEAD^", "--ready")
+    assert error.value.returncode == 1
+    assert f"{NEW_POLICY_TEST}: register in CI_TESTS" in capfd.readouterr().err
