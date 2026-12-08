@@ -32,6 +32,11 @@ Steps:
   Prints its SHA-256 for src/wgsextract_cli/core/ancestry_reference.py.
 - ``validate-regions``: leave-one-out and held-out fits against the regions,
   written to ``regions-validation.json``.
+- ``fetch-phased``, ``dense --chip-sites FILE`` and ``package-dense --regions
+  FILE --config FILE``: the optional dense chip painting reference
+  (dense.py), from gnomAD's phased HGDP+1KG haplotypes at the chip sites.
+  Each takes ``--chrom N ...`` (default: the 22 autosomes); ``--chrom 22``
+  is the pilot.
 
 The data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
 released by gnomAD without access restrictions under CC0 1.0.
@@ -287,13 +292,36 @@ def reference_fastas(config: Path) -> dict[str, str]:
     return fastas
 
 
+def _dense_step(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    from scripts.ancestry_reference import dense
+
+    if args.step == "fetch-phased":
+        dense.fetch_phased(args.work, args.chrom)
+    elif args.step == "dense":
+        if args.chip_sites is None or not args.chip_sites.is_file():
+            parser.error("dense requires --chip-sites with the GRCh38 chip target")
+        dense.build_dense(args.work, args.chip_sites, args.chrom)
+    else:
+        if args.regions is None or not args.regions.is_file():
+            parser.error("package-dense requires --regions with the regions .npz")
+        if args.config is None:
+            parser.error(
+                "package-dense requires --config with an [ancestry_reference.fasta] table"
+            )
+        try:
+            fastas = reference_fastas(args.config)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        dense.package_dense(args.work, args.regions, fastas, args.chrom)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
         "step",
         choices=(
             "fetch", "export", "prepare", "train", "package", "regions",
-            "validate-regions",
+            "validate-regions", "fetch-phased", "dense", "package-dense",
         ),
     )  # fmt: skip
     parser.add_argument("--work", type=Path, required=True)
@@ -304,8 +332,22 @@ def main() -> None:
     parser.add_argument(
         "--base", type=Path, help="The package step's .npz, for the regions step"
     )
+    parser.add_argument(
+        "--chrom", type=int, nargs="+", default=list(range(1, 23)),
+        help="Autosomes for the dense steps (default: all 22)",
+    )  # fmt: skip
+    parser.add_argument(
+        "--chip-sites", type=Path, help="The chip target (All_SNPs_GRCh38_ref.tab.gz)"
+    )
+    parser.add_argument(
+        "--regions", type=Path, help="The regions step's .npz, for package-dense"
+    )
     args = parser.parse_args()
-    if args.step == "fetch":
+    if any(not 1 <= c <= 22 for c in args.chrom):
+        parser.error("--chrom takes autosomes, 1 to 22")
+    if args.step in ("fetch-phased", "dense", "package-dense"):
+        _dense_step(parser, args)
+    elif args.step == "fetch":
         fetch(args.work)
     elif args.step == "export":
         export(args.work, args.threads)
