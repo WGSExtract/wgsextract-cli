@@ -683,7 +683,7 @@
 "next.access.viewer.onDesktop" = "Abra o visualizador de genomas no computador que executa o aplicativo ou baixe os arquivos da biblioteca ou dos resultados."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Pessoa"  # i18n-source-hash:8c41ae88
 "next.access.viewer.presets" = "Saltar para"  # i18n-source-hash:cfd6869b
-"next.access.viewer.problems.headerToolMissing" = "A ferramenta local não conseguiu ler o cabeçalho deste arquivo. Verifique o arquivo e as suas ferramentas instaladas."  # i18n-source-hash:31e4dda6
+"next.access.viewer.problems.headerToolMissing" = "O programa local não conseguiu ler o cabeçalho deste arquivo. Verifique o arquivo e os programas instalados."  # i18n-source-hash:ef855c3f
 "next.access.viewer.problems.indexMissing" = "Este arquivo não tem índice. Faça um índice ao lado do arquivo para que o visualizador possa saltar para uma região."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "O visualizador não pôde abrir esta faixa. Tente novamente, ou verifique-a na Biblioteca."  # i18n-source-hash:e493ec8a
 "next.access.viewer.problems.onlineOnlyTooMany" = "Há arquivos disponíveis somente online demais para aprovar de uma vez. Disponibilize os genomas de referência neste dispositivo primeiro e tente novamente."  # i18n-source-hash:b91a0af5
@@ -2416,9 +2416,9 @@
 "next.jobs.failure.sortVcf" = "Este VCF precisa ser ordenado antes de ser indexado"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "Revisar ordenação de VCF"  # i18n-source-hash:ba8ba12b
 "next.jobs.failure.technical" = "Detalhes técnicos"  # i18n-source-hash:4be37be9
-"next.jobs.failure.tools" = "Falta uma ferramenta de análise necessária"  # i18n-source-hash:eab486ee
-"next.jobs.failure.toolsHelp" = "Instale as ferramentas ausentes em Configurações → Ferramentas de análise e execute novamente."  # i18n-source-hash:abcfa402
-"next.jobs.failure.toolsNamed" = "Ferramentas de análise ausentes: %{tools}"  # i18n-source-hash:ca4994a5
+"next.jobs.failure.tools" = "Falta um programa necessário"  # i18n-source-hash:4ed00e12
+"next.jobs.failure.toolsHelp" = "Instale os programas ausentes em Programas instalados e execute novamente."  # i18n-source-hash:b5737e8a
+"next.jobs.failure.toolsNamed" = "Programas ausentes: %{tools}"  # i18n-source-hash:ca794689
 "next.jobs.failure.variantDamaged" = "Este arquivo de variantes pode estar incompleto ou danificado"  # i18n-source-hash:33289244
 "next.jobs.failure.variantDamagedHelp" = "Obtenha uma nova cópia antes de tentar indexá-lo."  # i18n-source-hash:58d34dc0
 "next.jobs.fileChanged" = "Este arquivo ou recibo foi alterado. Atualizar o resultado antes de tentar novamente."  # i18n-source-hash:140df382
@@ -2547,8 +2547,8 @@
 "next.jobs.task.ancestryRoh" = "Segmentos de homozigose"  # i18n-source-hash:545cd9d6
 "next.jobs.task.bamRemoveSource" = "Remover original verificado"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Verificar conversão"  # i18n-source-hash:fa1474f8
-"next.jobs.task.depsCheck" = "Verificar ferramentas de análise"  # i18n-source-hash:864bde4c
-"next.jobs.task.depsList" = "Listar ferramentas de análise"  # i18n-source-hash:7c4dfc6b
+"next.jobs.task.depsCheck" = "Verificar programas instalados"  # i18n-source-hash:87eb27df
+"next.jobs.task.depsList" = "Listar programas instalados"  # i18n-source-hash:2bae0046
 "next.jobs.task.dnaPerson" = "Arquivos de microarray para %{person}"  # i18n-source-hash:fb3ffadb
 "next.jobs.task.downloadData" = "Baixar os dados de referência"  # i18n-source-hash:0bf7af2c
 "next.jobs.task.downloadExample" = "Baixar o genoma do exemplo"  # i18n-source-hash:ef3722fe

@@ -122,6 +122,15 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
     "next.access.phone.signInBody",
     "next.access.phone.openSettings",
   ];
+  const noStaleAnalysisTools = [
+    "next.jobs.failure.analysisTools",
+    "next.jobs.failure.tools",
+    "next.jobs.failure.toolsHelp",
+    "next.jobs.failure.toolsNamed",
+    "next.jobs.task.depsCheck",
+    "next.jobs.task.depsList",
+    "next.access.viewer.problems.headerToolMissing",
+  ];
   for (const locale of ["en", "de", "fr", "pt-BR"] as const) {
     setLocale(locale);
     const seenSidebar = new Map<string, string>();
@@ -144,5 +153,17 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
       assert.notEqual(value, key);
       assert.doesNotMatch(value, /Users workspace|Bundle workspace|Bootstrap support|Desktop runtime/i);
     }
+    for (const key of noStaleAnalysisTools) {
+      const value = message(key);
+      assert.doesNotMatch(
+        value,
+        /analysis tools?|Analysewerkzeug|outils?\s+d[’']analyse|ferramentas?\s+de\s+análise|→/i,
+        `${locale}:${key} leaks stale analysis-tools copy: ${value}`
+      );
+    }
   }
+  setLocale("fr");
+  assert.equal(message("next.jobs.failure.analysisTools"), "Ouvrir les programmes installés");
+  assert.equal(message("next.access.phone.openSettings"), "Ouvrir l’accès à distance dans les paramètres");
+  assert.equal(message("next.references.jobs"), "Ouvrir les travaux");
 });

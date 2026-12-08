@@ -683,7 +683,7 @@
 "next.access.viewer.onDesktop" = "Öffne den Genom-Viewer auf dem Computer, auf dem die App läuft, oder lade Dateien aus der Bibliothek oder einem Auftragsergebnis herunter."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Person"  # i18n-ignore
 "next.access.viewer.presets" = "Springen Sie auf"  # i18n-source-hash:cfd6869b
-"next.access.viewer.problems.headerToolMissing" = "Das lokale Tool konnte den Header dieser Datei nicht lesen. Überprüfen Sie die Datei und die installierten Tools."  # i18n-source-hash:31e4dda6
+"next.access.viewer.problems.headerToolMissing" = "Das lokale Programm konnte den Header dieser Datei nicht lesen. Überprüfen Sie die Datei und die installierten Programme."  # i18n-source-hash:ef855c3f
 "next.access.viewer.problems.indexMissing" = "Diese Datei hat keinen Index. Machen Sie einen Index neben der Datei, damit der Betrachter zu einer Region springen kann."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "Der Betrachter konnte diese Spur nicht öffnen. Versuchen Sie es noch einmal, oder überprüfen Sie es in der Bibliothek."  # i18n-source-hash:e493ec8a
 "next.access.viewer.problems.onlineOnlyTooMany" = "Zu viele nur online verfügbare Dateien, um sie auf einmal zu bestätigen. Stellen Sie die Referenzgenome zuerst auf diesem Gerät bereit und versuchen Sie es dann erneut."  # i18n-source-hash:b91a0af5
@@ -2416,9 +2416,9 @@
 "next.jobs.failure.sortVcf" = "Dieses VCF muss sortiert werden, bevor es indiziert werden kann"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "VCF-Sortierung prüfen"  # i18n-source-hash:ba8ba12b
 "next.jobs.failure.technical" = "Technische Details"  # i18n-source-hash:4be37be9
-"next.jobs.failure.tools" = "Ein benötigtes Analysewerkzeug fehlt"  # i18n-source-hash:eab486ee
-"next.jobs.failure.toolsHelp" = "Installiere die fehlenden Werkzeuge unter Einstellungen → Analysewerkzeuge und starte den Auftrag erneut."  # i18n-source-hash:abcfa402
-"next.jobs.failure.toolsNamed" = "Fehlende Analysewerkzeuge: %{tools}"  # i18n-source-hash:ca4994a5
+"next.jobs.failure.tools" = "Ein benötigtes Programm fehlt"  # i18n-source-hash:4ed00e12
+"next.jobs.failure.toolsHelp" = "Installiere die fehlenden Programme unter Installierte Programme und starte den Auftrag erneut."  # i18n-source-hash:b5737e8a
+"next.jobs.failure.toolsNamed" = "Fehlende Programme: %{tools}"  # i18n-source-hash:ca794689
 "next.jobs.failure.variantDamaged" = "Diese Variantendatei ist möglicherweise unvollständig oder beschädigt"  # i18n-source-hash:33289244
 "next.jobs.failure.variantDamagedHelp" = "Besorgen Sie eine neue Kopie, bevor Sie die Datei indexieren."  # i18n-source-hash:58d34dc0
 "next.jobs.fileChanged" = "Diese Datei oder Quittung hat sich geändert. Aktualisieren Sie das Ergebnis, bevor Sie es erneut versuchen."  # i18n-source-hash:140df382
@@ -2547,8 +2547,8 @@
 "next.jobs.task.ancestryRoh" = "Homozygotie-Abschnitte"  # i18n-source-hash:545cd9d6
 "next.jobs.task.bamRemoveSource" = "Geprüftes Original entfernen"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Konvertierung prüfen"  # i18n-source-hash:fa1474f8
-"next.jobs.task.depsCheck" = "Analysewerkzeuge prüfen"  # i18n-source-hash:864bde4c
-"next.jobs.task.depsList" = "Analysewerkzeuge auflisten"  # i18n-source-hash:7c4dfc6b
+"next.jobs.task.depsCheck" = "Installierte Programme prüfen"  # i18n-source-hash:87eb27df
+"next.jobs.task.depsList" = "Installierte Programme auflisten"  # i18n-source-hash:2bae0046
 "next.jobs.task.dnaPerson" = "Microarray-Dateien für %{person}"  # i18n-source-hash:fb3ffadb
 "next.jobs.task.downloadData" = "Download-Referenzdaten"  # i18n-source-hash:0bf7af2c
 "next.jobs.task.downloadExample" = "Download Beispiel Genom"  # i18n-source-hash:ef3722fe

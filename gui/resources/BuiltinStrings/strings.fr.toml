@@ -659,7 +659,7 @@
 "library.tags.preInstalled" = "Préinstallé"  # i18n-source-hash:e3498d75
 "library.tags.recommended" = "Recommandé"  # i18n-source-hash:9ef93755
 "next.access.phone.intro" = "Parcourez votre bibliothèque et consultez ou téléchargez des résultats depuis un téléphone, une tablette ou un autre ordinateur sur votre réseau, tandis que cet ordinateur conserve vos fichiers."  # i18n-source-hash:1b08e686
-"next.access.phone.openSettings" = "Ouvrir Accès à distance dans les paramètres"  # i18n-source-hash:8fce922a
+"next.access.phone.openSettings" = "Ouvrir l’accès à distance dans les paramètres"  # i18n-source-hash:8fce922a
 "next.access.phone.signInBody" = "Activez l’accès à distance dans les paramètres pour définir un mot de passe et vous connecter depuis un téléphone, une tablette ou un autre ordinateur. Les appareils connectés peuvent parcourir votre bibliothèque et consulter ou télécharger des résultats ; le lancement d’analyses, la modification des paramètres et la suppression de fichiers restent sur cet ordinateur."  # i18n-source-hash:eb2e25ee
 "next.access.phone.signInTitle" = "Se connecter depuis d’autres appareils"  # i18n-source-hash:d322b255
 "next.access.phone.title" = "Accès au téléphone"  # i18n-source-hash:6b243276
@@ -683,7 +683,7 @@
 "next.access.viewer.onDesktop" = "Ouvrez le visualiseur de génomes sur l’ordinateur qui exécute l’application ou téléchargez les fichiers depuis la bibliothèque ou un résultat."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Personne"  # i18n-source-hash:8c41ae88
 "next.access.viewer.presets" = "Aller à"  # i18n-source-hash:cfd6869b
-"next.access.viewer.problems.headerToolMissing" = "L'outil local ne pouvait pas lire cet en-tête de fichier. Vérifiez le fichier et vos outils installés."  # i18n-source-hash:31e4dda6
+"next.access.viewer.problems.headerToolMissing" = "Le programme local n’a pas pu lire l’en-tête de ce fichier. Vérifiez le fichier et vos programmes installés."  # i18n-source-hash:ef855c3f
 "next.access.viewer.problems.indexMissing" = "Ce fichier n'a pas d'index. Faites un index à côté du fichier afin que le spectateur puisse sauter vers une région."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "Le spectateur ne pouvait pas ouvrir cette piste. Essayez encore, ou vérifiez-la dans la bibliothèque."  # i18n-source-hash:e493ec8a
 "next.access.viewer.problems.onlineOnlyTooMany" = "Trop de fichiers disponibles en ligne uniquement à approuver en une fois. Rendez d’abord les génomes de référence disponibles sur cet appareil, puis réessayez."  # i18n-source-hash:b91a0af5
@@ -2379,7 +2379,7 @@
 "next.jobs.estimate.without" = "A propos de %{time} gauche dans cette étape"  # i18n-source-hash:96be3992
 "next.jobs.etaUnknown" = "Temps restant inconnu"  # i18n-source-hash:3c25cc4f
 "next.jobs.failure.allowedFolders" = "Vérifier les dossiers autorisés"  # i18n-source-hash:172ab990
-"next.jobs.failure.analysisTools" = "Ouvrir Programmes installés"  # i18n-source-hash:c3d96a26
+"next.jobs.failure.analysisTools" = "Ouvrir les programmes installés"  # i18n-source-hash:c3d96a26
 "next.jobs.failure.assemblyMismatch" = "Les entrées sélectionnées utilisent des assemblages différents"  # i18n-source-hash:b6d8f496
 "next.jobs.failure.compress" = "Ce VCF doit être compressé en BGZF avant de pouvoir être indexé"  # i18n-source-hash:544982ae
 "next.jobs.failure.compressRepair" = "Vérifier la compression"  # i18n-source-hash:38225c9d
@@ -2416,9 +2416,9 @@
 "next.jobs.failure.sortVcf" = "Ce VCF doit être trié avant de pouvoir être indexé"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "Vérifier le tri du VCF"  # i18n-source-hash:ba8ba12b
 "next.jobs.failure.technical" = "Détails techniques"  # i18n-source-hash:4be37be9
-"next.jobs.failure.tools" = "Un outil d’analyse nécessaire est manquant"  # i18n-source-hash:eab486ee
-"next.jobs.failure.toolsHelp" = "Installez les outils manquants dans Paramètres → Outils d’analyse, puis relancez la tâche."  # i18n-source-hash:abcfa402
-"next.jobs.failure.toolsNamed" = "Outils d’analyse manquants : %{tools}"  # i18n-source-hash:ca4994a5
+"next.jobs.failure.tools" = "Un programme nécessaire est manquant"  # i18n-source-hash:4ed00e12
+"next.jobs.failure.toolsHelp" = "Installez les programmes manquants dans Programmes installés, puis relancez le travail."  # i18n-source-hash:b5737e8a
+"next.jobs.failure.toolsNamed" = "Programmes manquants : %{tools}"  # i18n-source-hash:ca794689
 "next.jobs.failure.variantDamaged" = "Ce fichier de variants est peut-être incomplet ou endommagé"  # i18n-source-hash:33289244
 "next.jobs.failure.variantDamagedHelp" = "Récupérez une nouvelle copie avant de tenter de l’indexer."  # i18n-source-hash:58d34dc0
 "next.jobs.fileChanged" = "Ce fichier ou reçu a changé. Rafraîchir le résultat avant d'essayer à nouveau."  # i18n-source-hash:140df382
@@ -2547,8 +2547,8 @@
 "next.jobs.task.ancestryRoh" = "Segments d’homozygotie"  # i18n-source-hash:545cd9d6
 "next.jobs.task.bamRemoveSource" = "Retirer l’original vérifié"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Vérifier la conversion"  # i18n-source-hash:fa1474f8
-"next.jobs.task.depsCheck" = "Vérifier les outils d’analyse"  # i18n-source-hash:864bde4c
-"next.jobs.task.depsList" = "Lister les outils d’analyse"  # i18n-source-hash:7c4dfc6b
+"next.jobs.task.depsCheck" = "Vérifier les programmes installés"  # i18n-source-hash:87eb27df
+"next.jobs.task.depsList" = "Lister les programmes installés"  # i18n-source-hash:2bae0046
 "next.jobs.task.dnaPerson" = "Fichiers microarray pour %{person}"  # i18n-source-hash:fb3ffadb
 "next.jobs.task.downloadData" = "Télécharger les données de référence"  # i18n-source-hash:0bf7af2c
 "next.jobs.task.downloadExample" = "Télécharger l'exemple du génome"  # i18n-source-hash:ef3722fe
@@ -3938,7 +3938,7 @@
 "next.references.installedSize" = "%{size} de génomes de référence installés."  # i18n-source-hash:babb1d64
 "next.references.installedUnknownSize" = "La taille installée est inconnue."  # i18n-source-hash:77b93305
 "next.references.intro" = "Les génomes de référence sur lesquels vos fichiers ont été alignés, ainsi que des bases d’annotation telles que ClinVar. WGS Extract a besoin de la référence exacte pour lire un CRAM, appeler des variants ou créer des fichiers microarray."  # i18n-source-hash:a4a595d2
-"next.references.jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
+"next.references.jobs" = "Ouvrir les travaux"  # i18n-source-hash:46636a90
 "next.references.keep" = "Conserver"  # i18n-source-hash:d9f36924
 "next.references.labels.alphamissense" = "AlphaMissense"  # i18n-ignore
 "next.references.labels.cadd" = "CADD"  # i18n-ignore
@@ -5055,7 +5055,7 @@
 "next.ui.guided.dnaTest.minimum-genotype-quality" = "Qualité minimale du génotype"  # i18n-source-hash:4536933f
 "next.ui.guided.dnaTest.more-options" = "Autres options"  # i18n-source-hash:86c0a35e
 "next.ui.guided.dnaTest.no-ready-genome-file-is-assigned" = "Aucun fichier de génome prêt n'est attribué à cette personne."  # i18n-source-hash:267f7e18
-"next.ui.guided.dnaTest.open-jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
+"next.ui.guided.dnaTest.open-jobs" = "Ouvrir les travaux"  # i18n-source-hash:46636a90
 "next.ui.guided.dnaTest.output-preview" = "Aperçu des produits"  # i18n-source-hash:26e3c9dc
 "next.ui.guided.dnaTest.preset-controls" = "Préréglages de sélection de formats"  # i18n-source-hash:67cf4653
 "next.ui.guided.dnaTest.recommended-summary" = "Recommandés : CombinedKit v5, 23andMe v5, 23andMe v3+v5"  # i18n-source-hash:4051d1ba
@@ -5087,7 +5087,7 @@
 "next.ui.guided.guidedRun.couldn-t-check-whether-this-operation" = "Impossible de vérifier si cette opération est disponible."  # i18n-source-hash:d605c8eb
 "next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check" = "Vérifie les emplois avant de commencer une autre course."  # i18n-source-hash:d19df576
 "next.ui.guided.guidedRun.couldn-t-refresh-the-job-status" = "Je n'ai pas pu rafraîchir le statut d'emploi."  # i18n-source-hash:0f354590
-"next.ui.guided.guidedRun.open-jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
+"next.ui.guided.guidedRun.open-jobs" = "Ouvrir les travaux"  # i18n-source-hash:46636a90
 "next.ui.guided.guidedRun.refresh-status" = "Actualisation de l'état"  # i18n-source-hash:ade15a52
 "next.ui.guided.guidedRun.run-again" = "Courez encore"  # i18n-source-hash:ee1d36fe
 "next.ui.guided.guidedRun.starting" = "Commencer..."  # i18n-source-hash:e5f58095
@@ -5129,7 +5129,7 @@
 "next.ui.jobs.jobResult.details" = "Détails"  # i18n-source-hash:dc3decbb
 "next.ui.jobs.jobResult.jobs" = "Travaux"  # i18n-source-hash:437736fd
 "next.ui.jobs.jobResult.loading-result" = "Chargement du résultat..."  # i18n-source-hash:7fe2764f
-"next.ui.jobs.jobResult.open-jobs" = "Ouvrir Travaux"  # i18n-source-hash:46636a90
+"next.ui.jobs.jobResult.open-jobs" = "Ouvrir les travaux"  # i18n-source-hash:46636a90
 "next.ui.jobs.jobResult.open-saved-tool-result" = "Ouvrir le résultat de l'outil enregistré"  # i18n-source-hash:fe7dd547
 "next.ui.jobs.jobResult.reported-steps" = "Étapes signalées"  # i18n-source-hash:b39e90e5
 "next.ui.jobs.jobResult.results-appear-here-when-the-job" = "Les résultats apparaissent ici quand le travail se termine."  # i18n-source-hash:5414d4e5
@@ -6136,7 +6136,7 @@
 "next.ui.tools.toolRunStrip.job-progress" = "Progrès dans l'emploi"  # i18n-source-hash:58a32508
 "next.ui.tools.toolRunStrip.keep-running" = "Continuez à courir"  # i18n-source-hash:fecf6907
 "next.ui.tools.toolRunStrip.of-current-step" = " de l ' étape actuelle"  # i18n-source-hash:7b516044
-"next.ui.tools.toolRunStrip.open-jobs-to-check-the-latest" = "Ouvrez Jobs pour vérifier le dernier état."  # i18n-source-hash:1433bd09
+"next.ui.tools.toolRunStrip.open-jobs-to-check-the-latest" = "Ouvrez les travaux pour vérifier le dernier état."  # i18n-source-hash:1433bd09
 "next.ui.tools.toolRunStrip.queued" = "En attente"  # i18n-source-hash:6a599877
 "next.ui.tools.toolRunStrip.reading-job-status" = "Lire l'état d'avancement..."  # i18n-source-hash:e0329b7b
 "next.ui.tools.toolRunStrip.run-again" = "Courez encore"  # i18n-source-hash:ee1d36fe
