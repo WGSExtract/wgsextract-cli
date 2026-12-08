@@ -7,6 +7,7 @@ import logging
 import os
 import stat
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -644,23 +645,94 @@ def _recreate_reusing_the_inode(
     sys.platform == "win32",
     reason="POSIX inode reuse; NTFS and ReFS file IDs aren't reused",
 )
+@pytest.mark.parametrize("deleted", ["through quarantine", "in place"])
 def test_2382_file_recreated_on_the_reviewed_inode_is_not_deleted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    deleted: str,
 ) -> None:
     root = tmp_path / "genomes"
     output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
     guard = PathGuard([root], allow_destructive=True)
     verified = verify_regular_file_in_root(output, guard)
-    _before_first_rename(
-        monkeypatch,
-        lambda: _recreate_reusing_the_inode(monkeypatch, output, b"replaced!"),
-    )
+
+    def recreate() -> None:
+        _recreate_reusing_the_inode(monkeypatch, output, b"replaced!")
+
+    if deleted == "in place":
+        _without_permissions(monkeypatch, recreate)
+    else:
+        _before_first_rename(monkeypatch, recreate)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (409, "library_changed")
+    assert ("in place instead" in caplog.text) == (deleted == "in place")
+    assert output.read_bytes() == b"replaced!"
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def _before_quarantine_folder(
+    monkeypatch: pytest.MonkeyPatch, before: Callable[[], object]
+) -> None:
+    """Run ``before`` once the output is held, as its quarantine folder is made."""
+    real_mkdir = os.mkdir
+    calls = 0
+
+    def mkdir(*args: Any, **kwargs: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            before()
+        real_mkdir(*args, **kwargs)
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+
+
+def _rewrite_keeping_mtime(path: Path, data: bytes) -> None:
+    """Rewrite ``path`` in place with its size and mtime, until its ctime moves.
+
+    The change time comes from a coarse clock, so a rewrite right after the
+    review can keep it; real edits come later.
+    """
+    before = path.lstat()
+    assert len(data) == before.st_size
+    deadline = time.monotonic() + 5
+    while True:
+        with path.open("r+b") as stream:
+            stream.write(data)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        if path.lstat().st_ctime_ns != before.st_ctime_ns:
+            return
+        assert time.monotonic() < deadline, "ctime never advanced"
+        time.sleep(0.005)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows checks by name")
+@pytest.mark.parametrize("deleted", ["through quarantine", "in place"])
+def test_2382_reviewed_file_rewritten_with_its_mtime_is_not_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, deleted: str
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+
+    def rewrite() -> None:
+        _rewrite_keeping_mtime(output, b"rewritten")
+
+    if deleted == "in place":
+        _without_permissions(monkeypatch, rewrite)
+    else:
+        _before_quarantine_folder(monkeypatch, rewrite)
 
     with pytest.raises(RequestError) as error:
         unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
 
     assert (error.value.status, error.value.code) == (409, "library_changed")
-    assert output.read_bytes() == b"replaced!"
+    assert output.read_bytes() == b"rewritten"
     assert not (output.parent / QUARANTINE_FOLDER).exists()
 
 
@@ -715,10 +787,10 @@ def test_2382_rerun_restore_finishes_and_a_later_deletion_sticks(
     sys.platform == "win32" or os.geteuid() == 0,
     reason="Windows checks by name; root can open any file",
 )
-def test_2382_output_that_cannot_be_held_open_is_checked_by_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def test_2382_output_that_cannot_be_held_open_is_not_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without O_PATH or O_EVTONLY, an unreadable output can't be opened."""
+    """Without O_PATH an unreadable output can't be opened, as with O_EVTONLY."""
     root = tmp_path / "genomes"
     output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
     output.chmod(0o200)
@@ -726,9 +798,11 @@ def test_2382_output_that_cannot_be_held_open_is_checked_by_name(
     monkeypatch.delattr(os, "O_PATH", raising=False)
     monkeypatch.delattr(os, "O_EVTONLY", raising=False)
 
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(RequestError) as error:
         _delete(output, guard)
 
-    assert not output.exists()
-    assert "Checking calls.vcf.gz by name" in caplog.text
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert "Delete it yourself" in str(error.value)
+    output.chmod(0o600)
+    assert output.read_bytes() == b"generated"
     assert not (output.parent / QUARANTINE_FOLDER).exists()

@@ -5,7 +5,8 @@ its own folder, which keeps it on the same filesystem, and its identity is
 checked there. Only the reviewed file is deleted. Anything else goes back to
 its original name without replacing what may have appeared there since. On
 POSIX the reviewed file is held open from its check until it is deleted, so
-no file recreated meanwhile can reuse its inode and pass as it (#2382). If a
+on local filesystems no file recreated meanwhile can reuse its inode and pass
+as it (#2382); a file that can't be held open isn't deleted. If a
 crash leaves files in the quarantine folder, the next deletion in that folder
 puts them back, or logs where they are when their name is taken again; a
 restore interrupted after its link is finished, not kept twice.
@@ -72,8 +73,8 @@ class QuarantineSlot:
 class PinnedOutput:
     """The output a deletion checked, with the descriptor that keeps its inode.
 
-    ``descriptor`` is None on Windows and where the file can't be opened;
-    ``info`` then comes from the file's name instead.
+    ``descriptor`` is None on Windows, where ``info`` comes from the file's
+    name instead.
     """
 
     descriptor: int | None
@@ -110,14 +111,17 @@ def pinned_output(
 ) -> Iterator[PinnedOutput]:
     """Hold ``name``, which ``listed`` showed as a regular file, open until exit.
 
-    While the descriptor is open the kernel can't give the file's inode to
-    another file, so a file deleted and recreated with the same size and
-    mtime can't take its device and inode number. Linux opens with
-    ``O_PATH`` and macOS with ``O_EVTONLY``, asking for no file data, so an
-    online-only output isn't fetched; a file that still can't be opened is
-    checked by name, as before #2382. Windows checks by name too: a
-    descriptor opened there would refuse the move into quarantine, and the
-    NTFS and ReFS file IDs that ``st_ino`` reports aren't given to a new file.
+    While the descriptor is open, a local filesystem can't give the file's
+    inode to another file, so on local filesystems a file deleted and
+    recreated with the same size and mtime can't take its device and inode
+    number. A network filesystem such as NFS can still reuse it when another
+    client deletes the file. Linux opens with ``O_PATH`` and macOS with
+    ``O_EVTONLY``, asking for no file data, so an online-only output isn't
+    fetched. A file that still can't be opened, such as an unreadable file
+    on macOS, where ``O_EVTONLY`` needs read permission, is refused rather
+    than deleted unverified. Windows checks by name: a descriptor opened there
+    would refuse the move into quarantine, and the NTFS and ReFS file IDs
+    that ``st_ino`` reports aren't given to a new file.
     """
     if sys.platform == "win32":
         yield PinnedOutput(None, listed)
@@ -128,9 +132,13 @@ def pinned_output(
     try:
         descriptor = os.open(name, flags, dir_fd=parent)
     except PermissionError as error:
-        logging.warning(f"Checking {name} by name: it can't be held open: {error}.")
-        yield PinnedOutput(None, listed)
-        return
+        raise RequestError(
+            500,
+            "delete_failed",
+            f"Could not delete {name}: it can't be opened to check that it is "
+            f"the reviewed file ({error.strerror}). Delete it yourself if you "
+            "still want it gone.",
+        ) from None
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise _changed() from None
@@ -161,6 +169,18 @@ def _is_reviewed(info: os.stat_result, output: PinnedOutput) -> bool:
     if output.descriptor is None:
         return True
     return moved_file_identity(os.fstat(output.descriptor)) == identity
+
+
+def _check_unchanged(output: PinnedOutput) -> None:
+    """Refuse unless the held file still has its full reviewed stamp.
+
+    Run before the move, which changes the change time: a reviewed file
+    rewritten in place with its mtime put back still has a new ctime.
+    """
+    if output.descriptor is not None and file_stamp(
+        os.fstat(output.descriptor)
+    ) != file_stamp(output.info):
+        raise _changed()
 
 
 def _open_child_directory(parent: int, name: str) -> int:
@@ -524,6 +544,7 @@ def _delete_in_place(
             pinned.enter_context(_directory(root, folder, pin=True))
         # Mapped here: the pinned folder reports any OSError as a denial.
         try:
+            _check_unchanged(output)
             if not _is_reviewed(_entry_info(parent, name), output):
                 raise _changed()
             _unlink_entry(parent, name)
@@ -539,6 +560,7 @@ def _delete_through_slot(
     name: str,
     output: PinnedOutput,
 ) -> None:
+    _check_unchanged(output)
     _move_into_slot(parent, slot.handle, name)
     failure: BaseException
     try:
