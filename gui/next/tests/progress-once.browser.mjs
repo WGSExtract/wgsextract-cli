@@ -209,6 +209,17 @@ test(
     assert.equal(await countVisibleText(page, /About 15 min left/), 1);
     assert.equal(await countVisibleText(page, /\b64%/), 1);
 
+    // 1b. Searching for Ada hides Gordon's row, so Gordon's sidebar card appears; clearing search restores the table bar.
+    const librarySearch = page.getByRole("searchbox", { name: "Filter people or files", exact: true });
+    await librarySearch.fill("Ada");
+    await nav.getByRole("link", { name: /Realign Gordon McDonald/ }).waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
+    assert.deepEqual(await visibleProgressBars(page), [{ label: "Job progress", inSidebar: true, inMain: false }]);
+    await librarySearch.fill("");
+    await page.getByRole("table", { name: "Library", exact: true }).getByRole("progressbar").waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor({ state: "hidden" });
+    assert.deepEqual(await visibleProgressBars(page), [{ label: "Job progress", inSidebar: false, inMain: true }]);
+
     // 2. Library (All files view): single progress bar in Gordon's header, none in sidebar or gordon_grch38.cram row.
     await page.getByText("All files", { exact: true }).click();
     await page.getByText("gordon_grch38.cram", { exact: true }).waitFor();
@@ -324,6 +335,53 @@ test(
     await page.getByRole("progressbar", { name: "Progress for ada.vcf.gz" }).waitFor();
     assert.deepEqual(await visibleProgressBars(page), [
       { label: "Progress for ada.vcf.gz", inSidebar: false, inMain: true },
+    ]);
+
+    // 10. Pending file job absent from the People summary still shows in the sidebar until All files renders its row.
+    const gordonBgzfJob = {
+      id: "job-gordon-bgzf",
+      op: "vcf/bgzf",
+      status: "running",
+      created: "2026-12-06T09:05:00Z",
+      started: "2026-12-06T09:05:10Z",
+      inputs: { paths: ["/fixture/gordon.vcf"] },
+      progress: { stage: "compress", fraction: 0.4, fraction_scope: "job", eta_s: 120 },
+    };
+    jobsList = [realignJob, gordonBgzfJob];
+    libraryPayload = {
+      ...libraryPayload,
+      people: [
+        {
+          ...libraryPayload.people[0],
+          files: [
+            { ...libraryPayload.people[0].files[0], active_job: realignJob.id },
+            {
+              id: "5".repeat(64),
+              name: "gordon.vcf.gz",
+              location: "/fixture/gordon.vcf.gz",
+              kind: "VCF",
+              size_bytes: 40_000_000,
+              status: "being_made",
+              job: gordonBgzfJob.id,
+            },
+          ],
+        },
+        libraryPayload.people[1],
+      ],
+    };
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("table", { name: "Library", exact: true }).getByRole("progressbar").waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
+    assert.deepEqual(await visibleProgressBars(page), [
+      { label: "Job progress", inSidebar: true, inMain: false },
+      { label: "Job progress", inSidebar: false, inMain: true },
+    ]);
+    await page.getByText("All files", { exact: true }).click();
+    await page.getByRole("progressbar", { name: "Progress for gordon.vcf.gz" }).waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor({ state: "hidden" });
+    assert.deepEqual(await visibleProgressBars(page), [
+      { label: "Job progress", inSidebar: false, inMain: true },
+      { label: "Progress for gordon.vcf.gz", inSidebar: false, inMain: true },
     ]);
 
     assert.deepEqual(pageErrors, [], "No Svelte or runtime errors should occur");

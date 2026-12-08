@@ -46,7 +46,7 @@
   let timer: ReturnType<typeof setTimeout>;
   const running = $derived(current?.status === "running");
   const progressClaims = getProgressClaims();
-  $effect(() => (running ? progressClaims.claim(id) : undefined));
+  $effect(() => (!unavailable && running ? progressClaims.claim(id) : undefined));
   const active = $derived(current?.status === "queued" || running);
   const timeRunning = $derived(current && elapsed(current.started, current.finished ?? now));
   const measured = $derived(fraction(current?.progress));

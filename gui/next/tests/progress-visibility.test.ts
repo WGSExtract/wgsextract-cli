@@ -50,7 +50,7 @@ const ada: Person = { id: "p-ada", name: "Ada", files: [adaFile] };
 const people: Person[] = [gordon, ada];
 const inventory: GenomeFile[] = [gordonOrig, gordonMaking, adaFile, unassignedMaking];
 
-test("#2286: Library hides person, pending-file and batch progress from the sidebar while keeping off-library jobs", () => {
+test("#2286: Library hides only claimed progress views and batch progress while keeping unrendered jobs in the sidebar", () => {
   const realign = makeJob({
     id: "j-realign",
     op: "reads/realign",
@@ -67,32 +67,52 @@ test("#2286: Library hides person, pending-file and batch progress from the side
 
   const jobs = new Map<string, Job>([
     [realign.id, realign],
-    [refDownload.id, refDownload],
     [unassignedJob.id, unassignedJob],
+    [refDownload.id, refDownload],
   ]);
   const rail = activeWork(jobs.values(), people, inventory);
 
-  const vis = screenProgressVisibility({
+  // Without mounted claims (e.g. Gordon's row filtered out by search), Library does not suppress Gordon's sidebar card.
+  const unrendered = screenProgressVisibility({
     screen: "library",
     loadState: "ready",
     people,
     unassigned: [unassignedMaking],
     rail,
-    jobs,
   });
-  assert.equal(vis.hidesBatchProgress, true);
-  assert.equal(vis.jobIds.has("j-realign"), true);
-  assert.equal(vis.jobIds.has("j-unassigned"), true);
-  assert.equal(vis.jobIds.has("j-ref"), false);
+  assert.equal(unrendered.hidesBatchProgress, true);
+  assert.equal(unrendered.jobIds.size, 0);
+  assert.equal(sidebarRunningJob(rail, unrendered.jobIds)?.job.id, "j-realign");
 
-  // Sidebar skips library-rendered jobs and falls back to the reference download.
-  assert.equal(sidebarRunningJob(rail, vis.jobIds)?.job.id, "j-ref");
+  // With only Gordon's row claimed (People summary), an unrendered pending file job still falls back to the sidebar.
+  const peopleOnly = screenProgressVisibility({
+    screen: "library",
+    loadState: "ready",
+    people,
+    unassigned: [unassignedMaking],
+    rail,
+    claimedIds: new Set(["j-realign"]),
+  });
+  assert.equal(peopleOnly.jobIds.has("j-realign"), true);
+  assert.equal(peopleOnly.jobIds.has("j-unassigned"), false);
+  assert.equal(sidebarRunningJob(rail, peopleOnly.jobIds)?.job.id, "j-unassigned");
+
+  // When both Library renderers are claimed, the sidebar falls back to the off-library reference download.
+  const allLibraryClaimed = screenProgressVisibility({
+    screen: "library",
+    loadState: "ready",
+    people,
+    unassigned: [unassignedMaking],
+    rail,
+    claimedIds: new Set(["j-realign", "j-unassigned"]),
+  });
+  assert.equal(sidebarRunningJob(rail, allLibraryClaimed.jobIds)?.job.id, "j-ref");
 
   // When a library batch is active on the Library page, the sidebar hides the duplicate batch bar.
   const batch = { label: "Indexing 1 of 2", complete: 0, total: 2 };
   const onLibrary = sidebarLiveWork(
     rail,
-    { jobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "library" },
     "ready",
     people,
@@ -104,7 +124,7 @@ test("#2286: Library hides person, pending-file and batch progress from the side
   // Off the Library page, the sidebar shows the batch bar again.
   const onSettings = sidebarLiveWork(
     rail,
-    { jobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "other" },
     "ready",
     people,
@@ -134,7 +154,7 @@ test("#2286: Person page hides its realign banner job and claimed file-row jobs 
   // On Gordon's page, Gordon's realign banner hides j-realign, so sidebar falls back to Ada's running job.
   const onGordon = sidebarLiveWork(
     rail,
-    { jobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "person", selection: gordon },
     "ready",
     people,
@@ -146,7 +166,7 @@ test("#2286: Person page hides its realign banner job and claimed file-row jobs 
   // On Ada's page, Ada's coverage job has no banner or being_made row, so sidebar still shows Gordon's prioritized job.
   const onAda = sidebarLiveWork(
     rail,
-    { jobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "person", selection: ada },
     "ready",
     people,
@@ -161,7 +181,7 @@ test("#2286: Person page hides its realign banner job and claimed file-row jobs 
   const onlyAdaRail = activeWork(onlyAdaJobs.values(), people, inventory);
   const onlyAdaOnAda = sidebarLiveWork(
     onlyAdaRail,
-    { jobs: onlyAdaJobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "person", selection: ada },
     "ready",
     people,
@@ -182,7 +202,7 @@ test("#2286: Jobs hides all running jobs, claimed main bars hide their jobs, and
 
   const onJobs = sidebarLiveWork(
     rail,
-    { jobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "jobs" },
     "ready",
     people,
@@ -195,7 +215,7 @@ test("#2286: Jobs hides all running jobs, claimed main bars hide their jobs, and
   const claimed = new Set<string>(["j-realign"]);
   const onToolWithClaim = sidebarLiveWork(
     rail,
-    { jobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "other" },
     "ready",
     people,
@@ -208,7 +228,7 @@ test("#2286: Jobs hides all running jobs, claimed main bars hide their jobs, and
   // When an overlay (Viewer or Program Tools) hides the underlying page, claims on that hidden page do not hide sidebar.
   const onOverlay = sidebarLiveWork(
     rail,
-    { jobs, progress: (job) => job.progress },
+    { progress: (job) => job.progress },
     { activeScreen: "overlay" },
     "ready",
     people,

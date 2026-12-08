@@ -67,14 +67,6 @@ export function activeWork(
 
 export type ActiveWork = ReturnType<typeof activeWork>;
 
-function addPendingFileJobs(files: readonly GenomeFile[], jobs: ReadonlyMap<string, Job>, target: Set<string>) {
-  for (const file of files) {
-    if (file.status !== "being_made" || !file.job) continue;
-    const job = jobs.get(file.job);
-    if (job && active(job)) target.add(job.id);
-  }
-}
-
 /** Lists job IDs whose progress is already rendered in the main view so the sidebar hides duplicates. */
 export function screenProgressVisibility(input: {
   screen: ActiveAppScreen;
@@ -83,10 +75,9 @@ export function screenProgressVisibility(input: {
   people: readonly Person[];
   unassigned: readonly GenomeFile[];
   rail: ActiveWork;
-  jobs: ReadonlyMap<string, Job>;
   claimedIds?: ReadonlySet<string>;
 }): { jobIds: Set<string>; hidesBatchProgress: boolean } {
-  const { screen, loadState, selection, people, unassigned, rail, jobs, claimedIds } = input;
+  const { screen, loadState, selection, people, unassigned, rail, claimedIds } = input;
   if (screen === "overlay") return { jobIds: new Set<string>(), hidesBatchProgress: false };
   const jobIds = new Set<string>(claimedIds);
   if (screen === "jobs") {
@@ -98,16 +89,9 @@ export function screenProgressVisibility(input: {
     if (work?.op === "reads/realign" && active(work)) jobIds.add(work.id);
     return { jobIds, hidesBatchProgress: false };
   }
-  if (screen === "library" && loadState === "ready" && (people.length > 0 || unassigned.length > 0)) {
-    for (const person of people) {
-      const work = rail.activeByPerson.get(person.id);
-      if (work && active(work)) jobIds.add(work.id);
-      addPendingFileJobs(person.files, jobs, jobIds);
-    }
-    addPendingFileJobs(unassigned, jobs, jobIds);
-    return { jobIds, hidesBatchProgress: true };
-  }
-  return { jobIds, hidesBatchProgress: false };
+  const hidesBatchProgress =
+    screen === "library" && loadState === "ready" && (people.length > 0 || unassigned.length > 0);
+  return { jobIds, hidesBatchProgress };
 }
 
 export function sidebarRunningJob(rail: ActiveWork, hiddenJobIds: ReadonlySet<string>): RailJob | undefined {
@@ -116,7 +100,7 @@ export function sidebarRunningJob(rail: ActiveWork, hiddenJobIds: ReadonlySet<st
 
 export function sidebarLiveWork(
   rail: ActiveWork,
-  jobs: { readonly jobs: ReadonlyMap<string, Job>; progress: (job: Job) => Progress | undefined },
+  jobs: { progress: (job: Job) => Progress | undefined },
   resolved: { activeScreen: ActiveAppScreen; selection?: Person },
   loadState: "loading" | "error" | "unavailable" | "ready",
   people: readonly Person[],
@@ -131,7 +115,6 @@ export function sidebarLiveWork(
     people,
     unassigned,
     rail,
-    jobs: jobs.jobs,
     claimedIds,
   });
   if (batchProgress) return hidesBatchProgress ? {} : { batchProgress };
