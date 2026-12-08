@@ -38,10 +38,9 @@ is the tie-breaker for genealogy and reference-genome wording.
 | **microarray** test, microarray file | kit, DNA kit, DNA-test kit, autosomal test | Consumer genotyping-chip tests such as 23andMe, AncestryDNA, MyHeritage and FTDNA Family Finder. The chips carry more than autosomal markers; vendors strip or use only some of them. *RAW file* or *raw data file* is fine for the downloaded file. Biologists' *genotyping chip* or *genotyping test* is accurate but less familiar; use it only in specialist text. |
 | **Ancestral Roots (Admixture)** | Proportions, ancestry proportions, ancestral divisions | The feature name. On its own the result can be called the *mixture* (from admixture). Never use *proportion* or *proportions*. |
 
-## Open questions
-
-- The New UI calls its microarray export page and files *DNA-test files*.
-  Keep that as the plain-language name, or use *microarray files*?
+Decided 2026-12-08: the New UI says *microarray files* for its export page
+and files, matching the CLI, rather than *DNA-test files*. This can be revisited
+later.
 
 ## Reference genomes
 
