@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.check_agent_text import ALIASES, ROOT, main
+from scripts.check_agent_text import ALIASES, ROOT, is_alias, is_git_symlink, main
 
 
 def git(root: Path, *args: str, stdin: str | None = None) -> str:
@@ -145,6 +145,71 @@ def test_agent_text_check_rejects_dangling_os_symlink_alias(
     err = capsys.readouterr().err
     assert "gui/AGENTS.md: required instruction file is missing" in err
     assert "gui/CLAUDE.md: symlink target AGENTS.md does not exist" in err
+    assert ".github/copilot-instructions.md" not in err
+
+
+def test_agent_text_check_normalizes_windows_symlink_separators(
+    tmp_path: Path,
+) -> None:
+    root = instructions_tree(tmp_path, "# Rules\n", git_symlinks=False)
+    copilot = root / ".github/copilot-instructions.md"
+    copilot.unlink()
+    try:
+        copilot.symlink_to(r"..\AGENTS.md")
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    assert is_alias(
+        root, ".github/copilot-instructions.md", "../AGENTS.md", symlink_sep="\\"
+    )
+    assert not is_alias(
+        root, ".github/copilot-instructions.md", "../AGENTS.md", symlink_sep="/"
+    )
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"])
+def test_agent_text_check_accepts_core_symlinks_false_clone(
+    tmp_path: Path, ending: str
+) -> None:
+    origin_dir = tmp_path / "origin"
+    origin_dir.mkdir()
+    origin = instructions_tree(origin_dir, "# Rules\n")
+    git(origin, "config", "user.name", "Test")
+    git(origin, "config", "user.email", "test@example.com")
+    git(
+        origin,
+        "add",
+        "AGENTS.md",
+        "gui/AGENTS.md",
+        "docs/guide.md",
+        ".agents/skills/example/SKILL.md",
+    )
+    git(origin, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial")
+
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "-c", "core.symlinks=false", "clone", "-q", str(origin), str(clone)],
+        check=True,
+    )
+    for alias, target in ALIASES.items():
+        alias_path = clone / alias
+        assert not alias_path.is_symlink()
+        if ending:
+            alias_path.write_bytes((target + ending).encode("utf-8"))
+
+    assert is_git_symlink(clone, r".github\copilot-instructions.md")
+    assert main(["--root", str(clone)]) == 0
+
+
+def test_agent_text_check_rejects_extra_lines_in_core_symlinks_false_alias(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = instructions_tree(tmp_path, "# Rules\n")
+    (root / ".github/copilot-instructions.md").write_bytes(b"../AGENTS.md\r\n\r\n")
+    assert main(["--root", str(root)]) == 1
+    assert (
+        ".github/copilot-instructions.md: must be a symlink to ../AGENTS.md"
+        in capsys.readouterr().err
+    )
 
 
 def test_agent_text_check_rejects_regular_file_alias_with_target_text(

@@ -93,10 +93,15 @@ def link_findings(root: Path, path: str) -> list[Finding]:
     return findings
 
 
+def normalize_symlink_target(target: str, *, sep: str = os.sep) -> str:
+    return target.replace(sep, "/") if sep != "/" else target
+
+
 def is_git_symlink(root: Path, alias: str) -> bool:
+    alias_posix = alias.replace("\\", "/")
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-s", "--", alias],
+            ["git", "-C", str(root), "ls-files", "-s", "--", alias_posix],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -117,20 +122,23 @@ def is_git_symlink(root: Path, alias: str) -> bool:
         len(parts) == 3
         and parts[0] == "120000"
         and parts[2] == "0"
-        and recorded_path == alias
+        and recorded_path == alias_posix
     )
 
 
-def is_alias(root: Path, alias: str, target: str) -> bool:
+def is_alias(root: Path, alias: str, target: str, *, symlink_sep: str = os.sep) -> bool:
     path = root / alias
     if path.is_symlink():
-        return os.readlink(path) == target
+        return normalize_symlink_target(os.readlink(path), sep=symlink_sep) == target
     # Checkouts without symlink support (core.symlinks=false) hold the target
     # text; accept that fallback only when Git records the path as a symlink.
     try:
-        is_target_text = path.is_file() and path.read_text(encoding="utf-8") == target
-    except UnicodeError:
+        if not path.is_file():
+            return False
+        raw = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError):
         return False
+    is_target_text = raw.removesuffix("\n").removesuffix("\r") == target
     return is_target_text and is_git_symlink(root, alias)
 
 

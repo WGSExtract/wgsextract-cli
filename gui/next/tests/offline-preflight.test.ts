@@ -5,14 +5,16 @@ import { activeToolDrafts } from "../src/tools/form-validation.ts";
 import { onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
 import type { InputSchema } from "../src/tools/schema.ts";
 
-const file = (name: string, extra: Partial<GenomeFile> = {}): GenomeFile => ({
+type LocatedGenomeFile = GenomeFile & { location: string };
+
+const file = (name: string, extra: Partial<GenomeFile> = {}): LocatedGenomeFile => ({
   id: name,
   name,
-  location: `/cloud/${name}`,
   tag: "FASTQ",
   status: "ready",
   size_gb: 1,
   ...extra,
+  location: extra.location ?? `/cloud/${name}`,
 });
 
 const alignSchema: InputSchema = {
@@ -38,7 +40,7 @@ test("#2223: onlineOnlyInputs detects online-only R2 mate when paired and ignore
   const library: Library = { people: [{ id: "p1", name: "Alice", files: [r1, r2] }], unassigned: [], unlisted: [] };
 
   const pairedValues = activeToolDrafts({
-    drafts: { r1: r1.location!, r2: r2.location!, outdir: "/cloud/out" },
+    drafts: { r1: r1.location, r2: r2.location, outdir: "/cloud/out" },
     inactive: [],
     hasMate: true,
     paired: true,
@@ -56,7 +58,7 @@ test("#2223: onlineOnlyInputs detects online-only R2 mate when paired and ignore
   ]);
 
   const singleValues = activeToolDrafts({
-    drafts: { r1: r1.location!, r2: r2.location!, outdir: "/cloud/out" },
+    drafts: { r1: r1.location, r2: r2.location, outdir: "/cloud/out" },
     inactive: [],
     hasMate: true,
     paired: false,
@@ -85,7 +87,7 @@ test("#2223: onlineOnlyInputs detects online-only mother/father in TrioSources w
   assert.deepEqual(
     onlineOnlyInputs({
       schema: trioSchema,
-      values: { proband: proband.location!, mother: mother.location!, father: father.location! },
+      values: { proband: proband.location, mother: mother.location, father: father.location },
       library,
       multi: [],
     }),
@@ -107,7 +109,7 @@ test("#2223: onlineOnlyInputs incorporates preflight input_online_only diagnosti
   assert.deepEqual(
     onlineOnlyInputs({
       schema: trioSchema,
-      values: { mother: mother.location! },
+      values: { mother: mother.location },
       library,
       multi: [],
       diagnostics: [
@@ -116,7 +118,7 @@ test("#2223: onlineOnlyInputs incorporates preflight input_online_only diagnosti
           field: "mother",
           severity: "warning",
           message: "Make mother.vcf.gz available on this device first.",
-          path: mother.location!,
+          path: mother.location,
         },
         {
           code: "input_online_only",
