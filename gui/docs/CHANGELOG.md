@@ -396,6 +396,15 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   an online-only file in the viewer or running a tool requires explicit
   confirmation before downloading
   ([#2223](https://github.com/WGSExtract/wgsextract-cli/issues/2223)).
+- Sidebar, library table, and person header avatars now request size-bounded
+  thumbnails (`64` px and `256` px). When the server can't make thumbnails, the
+  app downloads the original photo once and shrinks it in the browser for both
+  sizes. A large photo the browser can't shrink, such as HEIC outside Safari, is
+  kept in memory only while it's on screen and is revalidated from the browser
+  cache when shown again ([#2218, person photo thumbnails](https://github.com/WGSExtract/wgsextract-cli/issues/2218)).
+- Rewrote New UI messages, errors and labels to describe the person’s task and
+  the fix instead of internal architecture details such as the job server, CLI,
+  runtime, bundle, recipe or preview (#2281).
 
 ### Fixed
 - Switching between alternative inputs in All tools clears incompatible fields and names what changed. Imputation no longer keeps a manually entered BAM when you select a Library VCF.
@@ -507,6 +516,17 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   just as remote access is being turned off, and otherwise says that
   config.toml still has remote access on
   ([#2334](https://github.com/WGSExtract/wgsextract-cli/issues/2334)).
+- Reference data now offers Verify, Remove and Update for gnomAD only when
+  the selected release is installed; with only v2.1.1 installed, choosing
+  v4.1 offers Install
+  ([#2247, gnomAD state per release](https://github.com/WGSExtract/wgsextract-cli/issues/2247)).
+- Readable job and tool receipt links now resolve short job IDs against the
+  union of listed and cached jobs so an 8-character prefix collision fails as
+  ambiguous instead of opening a different job.
+- Learn in the New UI no longer reloads the lesson or moves keyboard focus back
+  to its heading when the library or job list refreshes, so a focused term
+  keeps its definition open while jobs run
+  ([#2381](https://github.com/WGSExtract/wgsextract-cli/issues/2381)).
 
 ### Security
 - Restricted pages and endpoints that embed or serve the desktop API token to trusted local desktop requests, and limited signed-in remote sessions to browsing the Library and viewing or downloading results within allowed folders while refusing job submission, settings changes, and removals.
@@ -534,6 +554,18 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 - A device you signed out can no longer sign back in when the app switches
   workspace or bundle away and back while it retries saving that sign-out
   ([#2334](https://github.com/WGSExtract/wgsextract-cli/issues/2334)).
+- Expiring remote sessions are now written back only to the store file they
+  were loaded from, so an expiry sweep or response check after switching
+  workspace or bundle can no longer copy one workspace's remote sessions into
+  another's store file
+  ([#2342](https://github.com/WGSExtract/wgsextract-cli/issues/2342)).
+- Signing out a remote device after switching workspace or bundle now revokes
+  its session in the store file it signed in against, so switching back no
+  longer makes the signed-out session work again. A sign-out whose write fails
+  stays pending for that file until a retry saves it, and Sign out all,
+  changing the password or turning remote access off now also revoke sessions
+  in other store files this app session has opened
+  ([#2358](https://github.com/WGSExtract/wgsextract-cli/issues/2358)).
 
 ## [0.14.0] - 2026-12-05
 
