@@ -33,6 +33,9 @@ SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
 NATIVE_UPSTREAM_TEST = "tests/test_ci_native_upstream.py"
 CI_TESTS = (
     "tests/test_ci_changes.py",
+    "tests/test_ci_bugfix_policy.py",
+    "tests/test_ci_bugfix_red_green.py",
+    "tests/test_ci_bugfix_verdict.py",
     "tests/test_ci_landing.py",
     "tests/test_ci_required.py",
     "tests/test_ci_selection.py",
@@ -46,6 +49,7 @@ CI_TESTS = (
     "tests/test_workflow_paths.py",
     SITE_SOURCE_TEST,
     "tests/test_python_size.py",
+    "tests/test_ci_tighten_size_ceilings.py",
     "tests/test_test_smells.py",
     "tests/test_mypy_policy.py",
     "tests/test_ci_certify.py",

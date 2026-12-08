@@ -207,6 +207,7 @@ individual PR's overrun.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
+| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` job on `ubuntu-latest` (runs only changed Python test files/functions on head and on the parent with head's `tests/` overlaid); advisory until 2026-12-23, then gated by `required` | ~1 warm (0 when skipped, exempt or test/docs-only) |
 
 `package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
 only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
@@ -273,6 +274,73 @@ The filter removes only lines recognized by the attribution checker,
 preserving human co-authors. Review the rewritten messages and obtain
 owner approval before a lease-protected push. Never rewrite another
 contributor's branch.
+
+### Bugfix red→green check (#2290)
+
+Ready PRs that close a `bug`-labelled issue in this repository should include at
+least one added or modified test that **fails** on the parent and **passes** on
+the PR head (`scripts/ci_bugfix_red_green.py`). In CI the parent is the merge
+commit's first parent, the current tip of `main`, not the PR's merge-base.
+Locally, `verify --base origin/main` uses the merge-base of `--base` and
+`--head`.
+
+- **Advisory until 2026-12-23:** the job's `continue-on-error` steps report a
+  failing verdict as an annotation, a warning and a job summary line without
+  failing the job, and neither `ready-gate` nor `required` needs it yet. The
+  `classify` step in `changes` also uses `continue-on-error`, so an API error
+  skips the check instead of failing routing. It becomes required on
+  2026-12-23, two weeks after the check merged: #2440 (make
+  bugfix-red-green required) rechecks the verdicts seen in that window,
+  removes `continue-on-error` and adds the job to both gates.
+- **Detection:** in `changes`, `classify` reads the live PR body and labels plus
+  each closing issue reference (`Fixes`/`Closes`/`Resolves #N`, same-repo
+  `owner/repo#N`, or issue URL) via the GitHub API using read-only permissions
+  (`pull-requests: read`, `issues: read`). It makes no API call when the event's
+  PR body has no closing reference, and treats a deleted issue (HTTP 404 or 410)
+  as not a bug. Non-closing references such as `Part of #N` and `Refs #N`, and
+  references inside fenced/inline code or HTML comments, do not trigger the
+  check. When no referenced issue carries the `bug` label, `bugfix-red-green` is
+  skipped with zero extra runner minutes.
+- **Base policy code:** `classify`, `preflight` and `verify` run from the base
+  commit's `scripts/` when it has `scripts/ci_bugfix_policy.py`, so a PR can't
+  loosen its own check; otherwise they fall back to the PR's copy.
+- **Execution:** when applicable, `bugfix-red-green` runs only the changed
+  pytest files and functions under `tests/` (mapped via AST diff hunks, capped
+  at 50 targets). A changed module-level statement in a test module, such as a
+  helper, fixture, assignment or parameter list, selects the whole module;
+  changed imports, comments and docstrings don't. The test modules that import
+  a changed non-test helper under `tests/` are added when there are at most
+  five of them. It checks them on the head commit (must pass), then checks out
+  the parent in a detached worktree, overlays the head's `tests/` changes onto
+  that tree, and re-runs only those targets with
+  `--continue-on-collection-errors` and a 120 s budget per side. While the
+  check is advisory, a HEAD timeout of a selection widened to whole modules or
+  helper consumers is neutral (`head-timeout`, budget exceeded). The job has a
+  15-minute timeout, enough for a cold `dev` install.
+- **Verdicts:**
+
+  | Result | Verdicts |
+  |---|---|
+  | Pass | `red-green`: a test that passed on head failed or errored on the parent. `red-green-collection` (weak): a module or package holding a test that passed on head failed to collect or import on the parent, so no assertion ran there; assertion reds take priority |
+  | Neutral pass, noted in the summary | `no-product-change` (every changed path is a test path such as `tests/` or `gui/app/tests/`, or Markdown docs), `no-tests` (no Python test under `tests/` changed, for example only GUI node, Rust or C tests), `no-head-passes` (every changed test skipped on the runner, such as Windows-only tests or tests needing tools that aren't installed), `green-green-skipped` (some changed tests skipped and the rest passed on both sides), `parent-skipped` (a test that passed on head was skipped on the parent), `head-timeout` (a widened selection exceeded the HEAD budget), `parent-timeout`, `parent-error` (pytest stopped on the parent before any test ran, for example a conftest importing a name the fix adds) |
+  | Fail | A product change whose changed tests all also pass on the parent (`green-green`), or whose changed tests fail, or time out without widening, on head (`head-failed`) |
+
+- **Explicit escape hatches:**
+  - **Draft PRs** skip the check without allocating a runner.
+  - **`no-regression-test` label + reason line:** for docs-only or untestable
+    fixes (for example `.bat` installers), apply the `no-regression-test` label
+    **and** include a non-empty `No-regression-test: <reason>` line in the PR
+    body. Having the label without a valid reason line fails the check; having
+    the line without the label does not exempt the PR.
+  - Labels and body edits don't start a new run. After adding the label or the
+    reason line, re-run the failed `Bugfix red-green` job.
+- **Routing:** the job runs for ready PRs only (skipped on drafts and merge
+  groups). Writer self-certification does not skip it, because local
+  certification validates only the head tree. Locally, check a branch with:
+
+```sh
+pixi run -e dev python -m scripts.ci_bugfix_red_green verify --base origin/main --head HEAD
+```
 
 ## Coverage
 
