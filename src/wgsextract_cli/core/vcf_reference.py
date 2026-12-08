@@ -22,7 +22,7 @@ import os
 import re
 import sqlite3
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -200,18 +200,30 @@ def _stream_vcf_snps(
     return sites, max_pos, _naming_from_chroms(seen_chroms)
 
 
-def _fasta_is_online_only(fasta: Path) -> bool:
+# Whether detection may read one online-only file, asked just before reading it.
+OnlineOnlyPermission = Callable[[Path], bool]
+
+
+def _no_online_only(_path: Path) -> bool:
+    return False
+
+
+def _fasta_is_online_only(fasta: Path, may_read: OnlineOnlyPermission) -> bool:
+    """Whether sampling the FASTA would read an online-only file it may not."""
     candidates = [fasta, Path(f"{fasta}.fai")]
     if fasta.name.lower().endswith((".gz", ".bgz", ".bgzf")):
         candidates.append(Path(f"{fasta}.gzi"))
-    return any(is_cloud_offline_path(candidate) for candidate in candidates)
+    return any(
+        is_cloud_offline_path(candidate) and not may_read(candidate)
+        for candidate in candidates
+    )
 
 
 def _candidate_fastas(
     ref_lib_dir: str | None,
     reference_fasta: str | None,
     *,
-    allow_online_only: bool = False,
+    may_read: OnlineOnlyPermission = _no_online_only,
 ) -> list[tuple[str, str, Path]]:
     """Return one indexed FASTA per Major Build: [(major_build, canonical_build, fasta_path)]."""
     candidates: list[Path] = []
@@ -230,9 +242,11 @@ def _candidate_fastas(
     for fasta in candidates:
         if not Path(str(fasta) + ".fai").is_file():
             continue
-        if not allow_online_only and _fasta_is_online_only(fasta):
+        if _fasta_is_online_only(fasta, may_read):
             continue
-        lengths = read_fai_lengths(str(fasta), allow_online_only=allow_online_only)
+        lengths = read_fai_lengths(
+            str(fasta), allow_online_only=may_read(Path(f"{fasta}.fai"))
+        )
         if not lengths:
             continue
         sig = sequence_signature(lengths)
@@ -257,7 +271,7 @@ def _match_ref_bases(
     sites: Sequence[SampledVcfSite],
     candidates: Sequence[tuple[str, str, Path]],
     *,
-    allow_online_only: bool = False,
+    may_read: OnlineOnlyPermission = _no_online_only,
 ) -> tuple[str, str, int, int, int | None] | None:
     """Match sampled SNV REF alleles against candidate FASTAs via samtools faidx.
 
@@ -269,9 +283,11 @@ def _match_ref_bases(
 
     scores: list[tuple[float, int, int, str, str]] = []
     for major, canon, fasta in candidates:
-        if not allow_online_only and _fasta_is_online_only(fasta):
+        if _fasta_is_online_only(fasta, may_read):
             continue
-        lengths = read_fai_lengths(str(fasta), allow_online_only=allow_online_only)
+        lengths = read_fai_lengths(
+            str(fasta), allow_online_only=may_read(Path(f"{fasta}.fai"))
+        )
         if not lengths:
             continue
         # Map canonical chrom -> exact contig name in this FASTA
@@ -428,12 +444,21 @@ def identify_vcf_reference(
     header: str | None = None,
     allow_body_sampling: bool = True,
     allow_online_only: bool = False,
+    may_read_online_only: OnlineOnlyPermission = _no_online_only,
     max_snps: int = 250,
 ) -> VcfReferenceDetection:
-    """Identify a VCF's reference model (header first) or Major Build (body sampling fallback)."""
+    """Identify a VCF's reference model (header first) or Major Build (body sampling fallback).
+
+    ``allow_online_only`` lets detection read any online-only file;
+    ``may_read_online_only`` lets it read the ones it accepts, asked for each
+    file just before detection reads it."""
     path_str = os.fspath(vcf_path)
     permitted = allow_online_only or execution_context.current().allow_online_only
-    vcf_online_only = not permitted and is_cloud_offline_path(path_str)
+
+    def may_read(path: Path) -> bool:
+        return permitted or may_read_online_only(path)
+
+    vcf_online_only = not may_read(Path(path_str)) and is_cloud_offline_path(path_str)
     if vcf_online_only:
         if header is None:
             return VcfReferenceDetection(
@@ -500,10 +525,8 @@ def identify_vcf_reference(
         from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 
         ref_lib_dir = resolve_reference_library(None)
-    candidates = _candidate_fastas(
-        ref_lib_dir, reference_fasta, allow_online_only=permitted
-    )
-    ref_match = _match_ref_bases(sites, candidates, allow_online_only=permitted)
+    candidates = _candidate_fastas(ref_lib_dir, reference_fasta, may_read=may_read)
+    ref_match = _match_ref_bases(sites, candidates, may_read=may_read)
     if ref_match is not None:
         major, canon, matched, compared, runner_up = ref_match
         detail = (

@@ -157,15 +157,16 @@ def _vcf_fallback_fasta(
         if fact and isinstance(fact.value, str):
             recorded_build = canonical_build(fact.value)
 
-    # Detection's one switch lets it read the input and every candidate it
-    # samples, so it's on only when none of those is online-only and unapproved.
+    # Detection asks the approvals about each online-only file just before it
+    # reads it, so a file that turns online-only after this listing stays
+    # unread. The listing only names the files to approve.
     blockers = _detection_blockers(root, approvals)
     detection = identify_vcf_reference(
         input_path,
         ref_lib_dir=root,
         header=header,
         allow_body_sampling=recorded_build is None,
-        allow_online_only=blockers == [],
+        may_read_online_only=approvals.allows,
     )
     build = detection.build or recorded_build
     if not build:

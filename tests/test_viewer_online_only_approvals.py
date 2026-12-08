@@ -219,7 +219,20 @@ def test_2368_unapproved_sequence_dictionary_is_named_and_approving_it_proceeds(
     assert opened == {"fasta": str(fasta), "locus": "chr1:1-100"}
 
 
-def test_2368_vcf_detection_reads_no_online_only_file_when_the_folder_is_too_large(
+def _vcf_header_tools(monkeypatch: pytest.MonkeyPatch, header: str) -> None:
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.utils.run_command",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=header),
+    )
+
+
+_VCF_HEADER = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+
+
+def test_2368_vcf_detection_may_read_only_approved_files_when_the_folder_is_too_large(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from wgsextract_cli.core import vcf_reference
@@ -234,40 +247,85 @@ def test_2368_vcf_detection_reads_no_online_only_file_when_the_folder_is_too_lar
         monkeypatch,
         {online.stat().st_ino: _ONLINE_ONLY, online_fai.stat().st_ino: _ONLINE_ONLY},
     )
-    header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-    monkeypatch.setattr(
-        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
-    )
-    monkeypatch.setattr(
-        "wgsextract_cli.core.utils.run_command",
-        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=header),
-    )
-    detections: list[bool] = []
+    _vcf_header_tools(monkeypatch, _VCF_HEADER)
+    permissions: list[Any] = []
 
-    def fake_identify(*_args: Any, allow_online_only: bool, **_kw: Any) -> Any:
-        detections.append(allow_online_only)
+    def fake_identify(*_args: Any, may_read_online_only: Any, **_kw: Any) -> Any:
+        permissions.append(may_read_online_only)
         return SimpleNamespace(build=None, naming=None)
 
     monkeypatch.setattr(vcf_reference, "identify_vcf_reference", fake_identify)
     approved = [str(vcf), str(online), str(online_fai)]
 
-    # Every online-only file listed is approved, but the folder can't be
-    # listed within bounds, so detection may not read any online-only file.
+    # The folder can't be listed within bounds, so no file is named to approve,
+    # but detection still asks for each file whether the person approved it.
     # With the FASTA and its index, one entry past the bound.
     for number in range(ReferenceProbe().max_entries - 1):
         (genomes / f"notes-{number}.txt").touch()
-    with monkeypatch.context() as mp:
-        attempts = _forbid_reads(mp, {online, online_fai})
-        result = module.resolve_reference(
-            str(vcf), str(config), approved_online_only=approved
-        )
-        assert attempts == []
+    result = module.resolve_reference(
+        str(vcf), str(config), approved_online_only=approved
+    )
     assert result == {"problem": "referenceMissing"}
-    assert detections == [False]
+    [may_read] = permissions
+    assert may_read(online) and may_read(online_fai) and may_read(vcf)
+    assert not may_read(genomes / "other.fa")
 
-    (genomes / "notes-0.txt").unlink()
-    module.resolve_reference(str(vcf), str(config), approved_online_only=approved)
-    assert detections == [False, True]
+
+def test_2368_vcf_detection_rechecks_a_reference_that_turns_online_only_after_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+
+    module = _load_viewer_reference_module("viewer_reference_2368_sync")
+    genomes, config = _library(tmp_path)
+    fasta, fai = _reference(genomes, "hg38.fa")
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        _VCF_HEADER
+        + "".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in range(1, 13)),
+        encoding="utf-8",
+    )
+    online_only: dict[int, tuple[int, int]] = {}
+    _patch_cloud_stats(monkeypatch, online_only)
+    sampled: list[str] = []
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[1] == "view":
+            return subprocess.CompletedProcess(cmd, 0, stdout=_VCF_HEADER, stderr="")
+        if cmd[1] == "faidx":
+            sampled.append(cmd[2])
+            stdout = "".join(f">{region}\nA\n" for region in cmd[3:])
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr("wgsextract_cli.core.utils.run_command", fake_run)
+    monkeypatch.setattr(vcf_reference, "get_tool_path", lambda name: name)
+    monkeypatch.setattr(vcf_reference, "run_command", fake_run)
+    list_folder = module._detection_blockers
+    read_attempts: list[list[str]] = []
+
+    def listing_then_cloud_sync(*args: Any) -> Any:
+        # Cloud sync makes the reference online-only between the listing,
+        # which found nothing to approve, and detection's reads.
+        blockers = list_folder(*args)
+        assert blockers == []
+        online_only.update(
+            {fasta.stat().st_ino: _ONLINE_ONLY, fai.stat().st_ino: _ONLINE_ONLY}
+        )
+        read_attempts.append(_forbid_reads(monkeypatch, {fasta, fai}))
+        # The library lookup sampled the then-local reference; count only after.
+        sampled.clear()
+        return blockers
+
+    monkeypatch.setattr(module, "_detection_blockers", listing_then_cloud_sync)
+
+    result = module.resolve_reference(str(vcf), str(config), approved_online_only=[])
+    assert sampled == []
+    assert read_attempts == [[]]
+    assert "fasta" not in result
 
 
 def test_2368_a_problem_never_names_more_files_than_one_request_may_approve(
