@@ -6,8 +6,8 @@
   import { readOperations, type Operation } from "./api.ts";
   import { operationLabels } from "./catalog.ts";
   import { recipeFor, scoresOp } from "./recipes.ts";
-  import { libraryChoices, sourceFormats } from "./context.ts";
-  import type { Library } from "../library.ts";
+  import { opForFile } from "./context.ts";
+  import type { GenomeFile, Library } from "../library.ts";
   import type { Job, JobsApi } from "../jobs/api.ts";
   import { operationLabel } from "../jobs/details.ts";
   import type { BatchPlan } from "../batch/plan.ts";
@@ -117,15 +117,23 @@
   const receiptResolving = $derived(receiptLookup.status === "resolving");
   const matrixEntry = $derived(entrySlugs.has(tool.slug));
   const matrixMode = $derived(matrixEntry && query.get("callers") === "several");
-  const librarySource = $derived(libraryChoices(library, person).find((item) => item.file.id === file));
-  const inspection = $derived(
-    tool.slug === "file-info" && librarySource
-      ? offered.find((op) => sourceFormats(op, "input").includes(librarySource.file.tag.toUpperCase()))
-      : undefined
-  );
+  const infer = $derived(preferred === null && offered.length > 1 ? fileObj : undefined);
+  let inferred = $state.raw<{ file: GenomeFile; ops: readonly string[]; op?: string }>();
+  const inferring = $derived(infer && (inferred?.file !== infer || inferred.ops !== offered));
   const selected = $derived(
-    preferred === null ? (inspection ?? offered[0]) : offered.find((name) => name === preferred)
+    preferred === null ? ((infer && inferred?.op) ?? offered[0]) : offered.find((name) => name === preferred)
   );
+
+  $effect(() => {
+    if (!infer) return;
+    const file = infer;
+    const ops = offered;
+    const inference = new AbortController();
+    void opForFile(ops, file, inference.signal).then((op) => {
+      if (!inference.signal.aborted) inferred = { file, ops, op };
+    });
+    return () => inference.abort();
+  });
 
   async function load() {
     failure = false;
@@ -154,7 +162,7 @@
 {:else if failure}
   <p role="alert">{message("next.ui.tools.toolsPage.could-not-reach-the-operation-catalog")}</p>
   <button type="button" class="ui-button" onclick={load}>{message("next.ui.tools.toolsPage.try-again")}</button>
-{:else if !operations || receiptResolving}
+{:else if !operations || receiptResolving || inferring}
   <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
 {:else if receiptAmbiguous}
   <a class="back" href={href(selected)}>{message("next.ui.tools.toolsPage.back-to-tool-options")}</a>

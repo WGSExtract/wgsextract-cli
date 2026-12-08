@@ -5,7 +5,7 @@ import { message } from "../locale.ts";
 // page, the person page and every task link read this list.
 
 export type TaskGroupId = "share" | "lineage" | "health" | "check" | "make" | "specialist" | "advanced";
-export type FileKind = "BAM" | "CRAM" | "VCF" | "GVCF" | "FASTQ" | "RAW" | "POD5";
+export type FileKind = "BAM" | "CRAM" | "VCF" | "GVCF" | "BCF" | "FASTQ" | "RAW" | "POD5";
 /** Which page leads a task: a guided page, the Gene page, or the wrapped tool forms. */
 export type TaskPageKind = "dna-test" | "convert" | "ancestry" | "tools";
 
@@ -63,7 +63,8 @@ const groupKeys: Record<TaskGroupId, string> = {
 export const taskGroupName = (group: TaskGroupId) => message(groupKeys[group]);
 
 const alignments: readonly FileKind[] = ["BAM", "CRAM"];
-const variants: readonly FileKind[] = ["VCF", "GVCF"];
+const vcfKinds = ["VCF", "GVCF"] as const;
+const variants: readonly FileKind[] = [...vcfKinds, "BCF"];
 const genomes: readonly FileKind[] = [...alignments, ...variants];
 
 export const taskOnlyTools: readonly TaskOnlyTool[] = [
@@ -203,7 +204,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "ftdna-repair",
       group: "share",
-      kinds: ["BAM", "CRAM", "VCF"],
+      kinds: genomes,
       page: "tools",
       parts: [{ tool: "repair-ftdna" }],
       aliases: "Repair FTDNA BAM CRAM VCF big y",
@@ -267,7 +268,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "report-changes",
       group: "health",
-      kinds: genomes,
+      kinds: [...alignments, ...vcfKinds],
       page: "tools",
       parts: [{ tool: "report-delta" }],
       health: true,
@@ -468,7 +469,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "extract",
       group: "make",
-      kinds: genomes,
+      kinds: [...alignments, ...vcfKinds],
       page: "tools",
       parts: [
         { tool: "region" },
@@ -554,7 +555,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "several-people",
       group: "specialist",
-      kinds: [...genomes, "FASTQ"],
+      kinds: [...alignments, ...vcfKinds, "FASTQ"],
       page: "tools",
       parts: [{ tool: "comprehensive" }, { tool: "batch-file" }],
       multiPerson: true,

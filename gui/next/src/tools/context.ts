@@ -2,7 +2,7 @@ import type { GenomeFile, Library } from "../library.ts";
 import { message } from "../locale.ts";
 import { localPath } from "../guided/operations.ts";
 import { catalog } from "./catalog.ts";
-import { newJobId, type Diagnostic } from "./api.ts";
+import { describe, newJobId, type Diagnostic } from "./api.ts";
 import { toolTaskHref } from "../tasks/routes.ts";
 import { groupedFields, pathField, type Draft, type InputSchema } from "./schema.ts";
 
@@ -58,6 +58,7 @@ const alignmentInputs = new Set([
   "health/repeats",
 ]);
 const variantInputs = new Set([
+  "ancestry/roh",
   "health/acmg",
   "vcf/alphamissense",
   "vcf/annotate",
@@ -84,6 +85,7 @@ const variantInputs = new Set([
   "vcf/trio",
   "vcf/unindex",
   "vcf/variantqc",
+  "lookup",
   "qc/vcf",
   "repair/ftdna-vcf",
   "health/pgs",
@@ -146,6 +148,17 @@ export function compatibleFile(file: GenomeFile, op: string, field: string) {
     file.status !== "being_made" &&
     sourceFormats(op, field).includes(file.tag.toUpperCase())
   );
+}
+
+/** Match the first operation whose declared primary inputs include a source for the linked file. */
+export async function opForFile(ops: readonly string[], file: GenomeFile, signal: AbortSignal) {
+  const descriptions = await Promise.allSettled(ops.map((op) => describe(op, signal)));
+  if (signal.aborted) return;
+  return ops.find((op, index) => {
+    const result = descriptions[index];
+    const params = result.status === "fulfilled" && result.value.op === op && result.value.params;
+    return params && primaryInputs(op, params).some(({ name }) => compatibleFile(file, op, name));
+  });
 }
 
 export const sourcePath = (file: GenomeFile) => file.location ?? file.path;

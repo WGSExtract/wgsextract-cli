@@ -9,8 +9,20 @@ const job = (op, properties = {}) => ({
   kind: "job",
   params: { required: ["input"], properties: { input: path, ...properties } },
 });
+const variantJob = (op) => ({ op, kind: "job", params: { properties: { vcf_input: path } } });
 const ops = [
   job("info"),
+  job("reads/repair"),
+  job("repair/ftdna-vcf"),
+  job("reads/unsort"),
+  job("reads/unindex"),
+  variantJob("vcf/bgzf"),
+  variantJob("vcf/unindex"),
+  job("reads/sort"),
+  job("reads/index"),
+  variantJob("vcf/sort"),
+  variantJob("vcf/index"),
+  variantJob("vcf/info"),
   job("info/coverage-sample"),
   job("info/calculate-coverage"),
   job("bam/to-cram"),
@@ -61,6 +73,13 @@ const helen = {
     },
   ],
 };
+const morgan = {
+  id: "person-morgan",
+  name: "Morgan Bell",
+  files: [{ ...helen.files[0], id: "file-bcf", name: "morgan.bcf", location: "/fixture/morgan.bcf", kind: "BCF" }],
+};
+const morganSlug = `morgan-bell-${slugFor(morgan.id)}`;
+const bcfSlug = `morgan-bcf-${slugFor(morgan.files[0].id)}`;
 const gordonSlug = `gordon-mcdonald-${slugFor(gordon.id)}`;
 const cramSlug = `gordon-cram-${slugFor("file-cram")}`;
 const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
@@ -91,7 +110,7 @@ async function openDesktop(
     })
   );
   await page.route("**/api/state/save", (route) => route.fulfill({ json: {} }));
-  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops } }));
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: ops.map(({ op, kind }) => ({ op, kind })) } }));
   await page.route("**/v1/ops/**", (route) => {
     const op = new URL(route.request().url()).pathname.slice("/v1/ops/".length);
     return route.fulfill({ json: ops.find((item) => item.op === op) ?? ops[0] });
@@ -188,6 +207,33 @@ test(
     await main.getByRole("link", { name: /^Dog or cat genome/ }).waitFor();
   }
 );
+
+test("#2301: a BCF-only person sees compatible tasks on both person pages", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await openDesktop(browser, { people: [morgan] });
+  await page.goto(`${url}/next/people/${morganSlug}`);
+  const main = page.getByRole("main");
+  const shortlist = main.getByRole("complementary", { name: "" }).filter({ hasText: "More tasks for Morgan Bell" });
+  const dfasta = shortlist.getByRole("link", { name: "Generate dFASTA", exact: true });
+  assert.equal(await dfasta.getAttribute("href"), `/next/task/dfasta/${morganSlug}/${bcfSlug}`);
+  await shortlist.getByRole("link", { name: "Annotate variants", exact: true }).waitFor();
+  assert.equal(await shortlist.getByRole("link", { name: "Find variants", exact: true }).count(), 0);
+
+  await shortlist.getByRole("link", { name: "More tasks for Morgan Bell", exact: true }).click();
+  await main.getByRole("heading", { level: 1, name: "Tasks for Morgan Bell" }).waitFor();
+  for (const [name, id] of [
+    ["Generate dFASTA", "dfasta"],
+    ["Fix a FamilyTreeDNA Big Y file", "ftdna-repair"],
+    ["Unsort, unindex or compress", "indexes"],
+    ["Runs of homozygosity", "roh"],
+  ]) {
+    const link = main.getByRole("link", { name: new RegExp(`^${name}`) });
+    assert.equal(await link.getAttribute("href"), `/next/task/${id}/${morganSlug}/${bcfSlug}`);
+  }
+  assert.equal(await main.getByRole("link", { name: /^Extract part of a genome/ }).count(), 0);
+  assert.equal(await main.getByRole("link", { name: /^What changed since my last report/ }).count(), 0);
+});
 
 test(
   "#2301: person Tasks list what matches a file needing an index without selecting it",
@@ -303,6 +349,37 @@ test(
     await current.and(basecall).waitFor();
   }
 );
+
+test("#2301: task operations default to the linked file's primary input", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const vcf = { ...helen.files[0], name: "helen.vcf", location: "/fixture/helen.vcf" };
+  const page = await openDesktop(browser, { people: [{ ...helen, files: [vcf] }, morgan] });
+  const main = page.getByRole("main");
+  const linkedVcf = `${helenSlug}/${slugFor(vcf.id)}`;
+  const source = main.getByRole("region", { name: "Source", exact: true });
+  const selected = (op) => main.locator(`input[type=radio][value="${op}"]:checked`);
+
+  await page.goto(`${url}/next/task/indexes/${linkedVcf}`);
+  await selected("vcf/bgzf").waitFor();
+  await source.getByText(vcf.name, { exact: true }).waitFor();
+
+  await page.goto(`${url}/next/task/ftdna-repair/${linkedVcf}`);
+  await selected("repair/ftdna-vcf").waitFor();
+  await source.getByText(vcf.name, { exact: true }).waitFor();
+
+  await page.goto(`${url}/next/task/check/${linkedVcf}?tool=sort-index`);
+  await selected("vcf/sort").waitFor();
+  await source.getByText(vcf.name, { exact: true }).waitFor();
+
+  await page.goto(`${url}/next/task/indexes/${morganSlug}/${bcfSlug}`);
+  await main.locator('[aria-current="page"][href$="?tool=unindex-vcf"]').waitFor();
+  await source.getByText("morgan.bcf", { exact: true }).waitFor();
+
+  await page.goto(`${url}/next/task/indexes/${linkedVcf}?op=reads%2Funsort`);
+  await selected("reads/unsort").waitFor();
+  assert.equal(await source.getByText(vcf.name, { exact: true }).count(), 0);
+});
 
 test(
   "#2301: health tasks appear after a one-time acknowledgement that the desktop keeps",
