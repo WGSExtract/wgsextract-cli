@@ -1,0 +1,583 @@
+"""Regressions for #2252: confirmed output deletion quarantines before it deletes."""
+
+from __future__ import annotations
+
+import errno
+import logging
+import os
+import stat
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from wgsextract_cli.server import library_output_quarantine
+from wgsextract_cli.server.library import _id, file_stamp
+from wgsextract_cli.server.library_browse import _directory
+from wgsextract_cli.server.library_output_quarantine import QUARANTINE_FOLDER
+from wgsextract_cli.server.library_outputs import (
+    delete_verified_outputs,
+    unlink_verified_file,
+    verify_regular_file_in_root,
+)
+from wgsextract_cli.server.operations import PathGuard, RequestError
+from wgsextract_cli.server.transport import LibraryFile
+
+
+def _make_file(path: Path, data: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _leave_in_quarantine(root: Path, folder: Path, name: str, data: bytes) -> Path:
+    """Leave ``name`` in a slot, as a deletion interrupted after its move would.
+
+    The slot comes from ``quarantine_slot``, so its owner and permissions are
+    the ones a real deletion gives it on each platform.
+    """
+    parts = folder.relative_to(root).parts
+    with (
+        _directory(root, parts, pin=False) as parent,
+        library_output_quarantine.quarantine_slot(parent, root, parts) as slot,
+    ):
+        left = slot.path / name
+        left.write_bytes(data)
+    return left
+
+
+def _swap(path: Path, data: bytes) -> None:
+    """Replace ``path`` with a different file (a new inode) in one rename."""
+    staged = path.with_name(path.name + ".swap")
+    staged.write_bytes(data)
+    os.replace(staged, path)
+
+
+def _before_first_rename(
+    monkeypatch: pytest.MonkeyPatch,
+    before: Callable[[], object],
+    after: Callable[[], object] = lambda: None,
+) -> None:
+    """Run ``before`` and ``after`` around the move of the file into quarantine."""
+    real_rename = os.rename
+    calls = 0
+
+    def rename(*args: Any, **kwargs: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            before()
+        real_rename(*args, **kwargs)
+        if calls == 1:
+            after()
+
+    monkeypatch.setattr(os, "rename", rename)
+
+
+def _hold_slot_like_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the slot inside ``_directory``, as the Windows branch does.
+
+    ``_directory`` turns any OSError crossing it into a 403 or 404, so the
+    deletion must map its own errors before they leave the slot.
+    """
+    real_slot = library_output_quarantine.quarantine_slot
+
+    @contextmanager
+    def slot(
+        parent: int | Path, root: Path, folder: tuple[str, ...]
+    ) -> Iterator[library_output_quarantine.QuarantineSlot]:
+        with (
+            _directory(root, folder, pin=False),
+            real_slot(parent, root, folder) as held,
+        ):
+            yield held
+
+    monkeypatch.setattr(library_output_quarantine, "quarantine_slot", slot)
+
+
+def _delete(path: Path, guard: PathGuard) -> None:
+    verified = verify_regular_file_in_root(path, guard)
+    unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+
+def test_2252_normal_deletion_removes_file_and_leaves_no_quarantine(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+
+    _delete(output, guard)
+
+    assert not output.exists()
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def test_2252_file_swapped_before_unlink_is_restored_not_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    _before_first_rename(monkeypatch, lambda: _swap(output, b"generated"))
+
+    with pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (409, "library_changed")
+    assert output.read_bytes() == b"generated"
+    assert output.stat().st_ino != verified.info.st_ino
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def test_2252_restore_never_overwrites_a_new_file_at_the_original_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    _before_first_rename(
+        monkeypatch,
+        lambda: _swap(output, b"swapped-in"),
+        lambda: output.write_bytes(b"newcomer"),
+    )
+
+    with pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (500, "delete_restore_failed")
+    assert output.read_bytes() == b"newcomer"
+    [kept] = (output.parent / QUARANTINE_FOLDER).glob("*/calls.vcf.gz")
+    assert kept.read_bytes() == b"swapped-in"
+    assert str(kept) in str(error.value)
+
+
+@pytest.mark.parametrize("held_like_windows", [False, True])
+def test_2252_failed_delete_after_match_restores_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_like_windows: bool
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    if held_like_windows:
+        _hold_slot_like_windows(monkeypatch)
+    real_unlink = os.unlink
+    calls = 0
+
+    def unlink(*args: Any, **kwargs: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise PermissionError(errno.EACCES, "denied")
+        real_unlink(*args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    with pytest.raises(RequestError) as error:
+        _delete(output, guard)
+
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert output.read_bytes() == b"generated"
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+@pytest.mark.parametrize("held_like_windows", [False, True])
+def test_2252_output_gone_before_quarantine_is_library_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_like_windows: bool
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    if held_like_windows:
+        _hold_slot_like_windows(monkeypatch)
+    _before_first_rename(monkeypatch, output.unlink)
+
+    with pytest.raises(RequestError) as error:
+        _delete(output, guard)
+
+    assert (error.value.status, error.value.code) == (409, "library_changed")
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def _fail_slot_creation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse to create any folder inside the quarantine folder."""
+
+    def fail_inside_quarantine(make: Callable[..., None]) -> Callable[..., None]:
+        def create(path: Any, *args: Any, **kwargs: Any) -> None:
+            if Path(path).name != QUARANTINE_FOLDER:
+                raise PermissionError(errno.EACCES, "denied")
+            make(path, *args, **kwargs)
+
+        return create
+
+    if sys.platform == "win32":
+        monkeypatch.setattr(
+            library_output_quarantine,
+            "create_owner_only_folder",
+            fail_inside_quarantine(library_output_quarantine.create_owner_only_folder),
+        )
+    else:
+        monkeypatch.setattr(os, "mkdir", fail_inside_quarantine(os.mkdir))
+
+
+def test_2252_slot_that_cannot_be_created_is_a_refusal_not_a_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    _hold_slot_like_windows(monkeypatch)
+    _fail_slot_creation(monkeypatch)
+
+    with pytest.raises(RequestError) as error:
+        _delete(output, guard)
+
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert str(output.parent / QUARANTINE_FOLDER) in str(error.value)
+    assert output.read_bytes() == b"generated"
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+
+
+def test_2252_swapped_output_keeps_its_unreviewed_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    index = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz.tbi", b"index")
+    guard = PathGuard([root], allow_destructive=True)
+    file_id = _id(output)
+    file = LibraryFile(
+        id=file_id,
+        name=output.name,
+        kind="VCF",
+        size_bytes=output.stat().st_size,
+        status="ready",
+        origin="generated",
+    )
+    stamps = {file_id: file_stamp(output.lstat())}
+    _before_first_rename(monkeypatch, lambda: _swap(output, b"replacement"))
+
+    with pytest.raises(RequestError) as error:
+        delete_verified_outputs(
+            [file_id], {file_id: file}, {file_id: output}, stamps, guard
+        )
+
+    assert error.value.code == "library_changed"
+    assert output.read_bytes() == b"replacement"
+    assert index.read_bytes() == b"index"
+
+
+def test_2252_next_deletion_restores_files_left_by_an_interrupted_one(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    left = _leave_in_quarantine(root, folder, "left.bam", b"left-behind")
+    taken = _leave_in_quarantine(root, folder, "taken.bam", b"left-behind-too")
+    newer = _make_file(folder / "taken.bam", b"newer")
+    guard = PathGuard([root], allow_destructive=True)
+
+    with caplog.at_level(logging.WARNING):
+        _delete(output, guard)
+
+    assert not output.exists()
+    assert (folder / "left.bam").read_bytes() == b"left-behind"
+    assert not left.exists()
+    assert newer.read_bytes() == b"newer"
+    assert taken.read_bytes() == b"left-behind-too"
+    assert str(taken) in caplog.text
+
+
+def test_2252_recovery_skips_the_slot_of_a_deletion_still_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two deleters share a folder, as two server processes can."""
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    first = _make_file(folder / "calls.vcf.gz", b"generated")
+    second = _make_file(folder / "calls.bam", b"aligned")
+    guard = PathGuard([root], allow_destructive=True)
+    first_verified = verify_regular_file_in_root(first, guard)
+    second_verified = verify_regular_file_in_root(second, guard)
+    # The second deletion recovers the folder while the first holds its
+    # file in quarantine, before checking and unlinking it there.
+    _before_first_rename(
+        monkeypatch,
+        lambda: None,
+        lambda: unlink_verified_file(
+            second_verified, guard, expected_stamp=file_stamp(second_verified.info)
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        unlink_verified_file(
+            first_verified, guard, expected_stamp=file_stamp(first_verified.info)
+        )
+
+    assert not first.exists()
+    assert not second.exists()
+    assert "another deletion is using it" in caplog.text
+    assert "Restored" not in caplog.text
+    assert not (folder / QUARANTINE_FOLDER).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_2252_quarantine_folder_is_private_while_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    quarantine = output.parent / QUARANTINE_FOLDER
+    quarantine.mkdir()
+    quarantine.chmod(0o755)
+    guard = PathGuard([root], allow_destructive=True)
+    modes: list[int] = []
+    _before_first_rename(
+        monkeypatch, lambda: modes.append(stat.S_IMODE(quarantine.stat().st_mode))
+    )
+
+    _delete(output, guard)
+
+    assert modes == [0o700]
+    assert not output.exists()
+
+
+def _not_mine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every file look owned by another user."""
+    if sys.platform != "win32":
+        uid = os.geteuid()
+        monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
+
+
+def _world_writable(quarantine: Path) -> None:
+    quarantine.chmod(0o777)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners and modes")
+@pytest.mark.parametrize(
+    ("make_untrusted", "reason"),
+    [
+        (lambda _quarantine, monkeypatch: _not_mine(monkeypatch), "another user"),
+        (lambda quarantine, _monkeypatch: _world_writable(quarantine), "other users"),
+    ],
+    ids=["foreign", "writable"],
+)
+def test_2252_untrusted_quarantine_is_never_restored_from(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    make_untrusted: Callable[[Path, pytest.MonkeyPatch], None],
+    reason: str,
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / QUARANTINE_FOLDER
+    planted = _make_file(quarantine / "a" / "planted.bam", b"planted")
+    (quarantine / "a").chmod(0o700)
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    make_untrusted(quarantine, monkeypatch)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert reason in str(error.value) and str(quarantine) in str(error.value)
+    assert str(quarantine) in caplog.text
+    assert not (folder / "planted.bam").exists()
+    assert planted.read_bytes() == b"planted"
+    assert output.read_bytes() == b"generated"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_2252_writable_slot_is_never_restored_from(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    planted = _leave_in_quarantine(root, folder, "planted.bam", b"planted")
+    planted.parent.chmod(0o777)
+    left = _leave_in_quarantine(root, folder, "left.bam", b"left-behind")
+    guard = PathGuard([root], allow_destructive=True)
+
+    with caplog.at_level(logging.WARNING):
+        _delete(output, guard)
+
+    assert not output.exists()
+    assert not (folder / "planted.bam").exists()
+    assert planted.read_bytes() == b"planted"
+    assert f"Didn't restore anything from {planted.parent}" in caplog.text
+    assert (folder / "left.bam").read_bytes() == b"left-behind"
+    assert not left.exists()
+
+
+def _quarantine_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    created: bool,
+    check_access: Callable[..., library_output_quarantine.FolderAccess],
+) -> str:
+    """Use a quarantine folder, refuse it with the reason, or delete in place."""
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / QUARANTINE_FOLDER
+    if not created:
+        quarantine.mkdir()
+    seen_created: list[bool] = []
+
+    def report_access(
+        dir_handle: int | Path, path: Path, *, created: bool
+    ) -> library_output_quarantine.FolderAccess:
+        seen_created.append(created)
+        return check_access(dir_handle, path, created=created)
+
+    monkeypatch.setattr(library_output_quarantine, "folder_access", report_access)
+    parts = folder.relative_to(root).parts
+    identity = library_output_quarantine.moved_file_identity(output.lstat())
+
+    with caplog.at_level(logging.WARNING):
+        try:
+            with _directory(root, parts, pin=False) as parent:
+                library_output_quarantine.delete_through_quarantine(
+                    parent, root, parts, output.name, identity
+                )
+        except RequestError as refused:
+            assert seen_created == [created]
+            assert (refused.status, refused.code) == (500, "delete_failed")
+            assert str(quarantine) in str(refused)
+            assert output.read_bytes() == b"generated"
+            return str(refused)
+
+    assert not output.exists()
+    assert not quarantine.exists()
+    if "in place instead" in caplog.text:
+        assert seen_created == [created]
+        return "in place"
+    assert seen_created == [created, True]
+    return "used"
+
+
+@pytest.mark.parametrize(
+    ("access", "created", "outcome"),
+    [
+        ("private", False, "used"),
+        ("private", True, "used"),
+        ("foreign", False, "another user owns it"),
+        ("shared", False, "other users can change it"),
+        ("unrestricted", False, "in place"),
+        ("foreign", True, "in place"),
+        ("shared", True, "in place"),
+        ("unrestricted", True, "in place"),
+    ],
+)
+def test_2252_quarantine_folder_access_decides_use_refusal_or_in_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    access: library_output_quarantine.FolderAccess,
+    created: bool,
+    outcome: str,
+) -> None:
+    """The decision both platforms share; Windows reports ``access`` from its DACL."""
+    result = _quarantine_decision(
+        tmp_path,
+        monkeypatch,
+        caplog,
+        created=created,
+        check_access=lambda _folder, _path, *, created: access,
+    )
+
+    assert outcome in result
+
+
+@pytest.mark.parametrize(
+    ("created", "outcome"),
+    [(False, "its permissions can't be checked"), (True, "in place")],
+)
+def test_2252_quarantine_whose_access_check_fails_is_refused_unless_just_made(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    created: bool,
+    outcome: str,
+) -> None:
+    def unreadable(
+        _folder: object, _path: Path, *, created: bool
+    ) -> library_output_quarantine.FolderAccess:
+        raise PermissionError(errno.EACCES, "denied")
+
+    result = _quarantine_decision(
+        tmp_path,
+        monkeypatch,
+        caplog,
+        created=created,
+        check_access=unreadable,
+    )
+
+    assert outcome in result
+
+
+def _without_permissions(
+    monkeypatch: pytest.MonkeyPatch, on_chmod: Callable[[], object] = lambda: None
+) -> None:
+    """Act like a filesystem that ignores modes: every folder is 0777 for good."""
+    real_mkdir = os.mkdir
+
+    def mkdir(path: Any, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        real_mkdir(path, mode, dir_fd=dir_fd)
+        os.chmod(path, 0o777, dir_fd=dir_fd)
+
+    def fchmod(_descriptor: int, _mode: int) -> None:
+        on_chmod()
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    monkeypatch.setattr(os, "fchmod", fchmod)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_2252_deletes_in_place_when_no_private_quarantine_is_possible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    _without_permissions(monkeypatch)
+
+    with caplog.at_level(logging.WARNING):
+        _delete(output, guard)
+
+    assert not output.exists()
+    assert not (output.parent / QUARANTINE_FOLDER).exists()
+    assert "Deleting calls.vcf.gz in place instead" in caplog.text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_2252_in_place_fallback_still_keeps_a_swapped_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    _without_permissions(monkeypatch, lambda: _swap(output, b"replacement"))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(RequestError) as error:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert (error.value.status, error.value.code) == (409, "library_changed")
+    assert "in place instead" in caplog.text
+    assert output.read_bytes() == b"replacement"
+    assert not (output.parent / QUARANTINE_FOLDER).exists()

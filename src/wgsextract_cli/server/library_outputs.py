@@ -16,6 +16,12 @@ from wgsextract_cli.core.mygenomes.catalog import path_key
 
 from .library import _linked, file_stamp
 from .library_browse import _directory, _entry_info, canonical_library_scope
+from .library_output_quarantine import (
+    delete_through_quarantine,
+    deletion_error,
+    moved_file_identity,
+    restore_quarantined_outputs,
+)
 from .operations import PathGuard, RequestError
 from .transport import LibraryFile, LibraryRemovableFile
 
@@ -173,7 +179,11 @@ def unlink_verified_file(
     *,
     expected_stamp: tuple[int, ...] | None = None,
 ) -> None:
-    """Unlink ``target`` without following symlinks and verifying its file identity."""
+    """Delete ``target`` through a same-folder quarantine, never following symlinks.
+
+    The file is moved aside, checked there against the reviewed identity and
+    deleted only on a match; anything else is put back (#2252).
+    """
     scope = canonical_library_scope(guard)
     if not scope.allows(target.path):
         raise RequestError(
@@ -181,9 +191,13 @@ def unlink_verified_file(
             "path_not_allowed",
             "Refusing to delete a file outside allowed folders.",
         )
-    try:
-        with _directory(target.root, target.parts[:-1]) as parent:
-            info = _entry_info(parent, target.parts[-1])
+    folder, name = target.parts[:-1], target.parts[-1]
+    # Unpinned: Windows refuses renames in a folder held without write sharing.
+    with _directory(target.root, folder, pin=False) as parent:
+        # Mapped here: _directory reports any OSError left to it as a denial.
+        try:
+            restore_quarantined_outputs(parent, target.root, folder)
+            info = _entry_info(parent, name)
             if _linked(info) or not stat.S_ISREG(info.st_mode):
                 raise RequestError(
                     403,
@@ -197,22 +211,11 @@ def unlink_verified_file(
                     "library_changed",
                     "The file changed before deletion. Refresh and review it again.",
                 )
-            if isinstance(parent, int):
-                os.unlink(target.parts[-1], dir_fd=parent)
-            else:
-                (parent / target.parts[-1]).unlink()
-    except RequestError:
-        raise
-    except FileNotFoundError:
-        raise RequestError(
-            409,
-            "library_changed",
-            "The file changed before deletion. Refresh and review it again.",
-        ) from None
-    except OSError as error:
-        raise RequestError(
-            500, "delete_failed", f"Could not delete {target.path.name}: {error}"
-        ) from None
+            delete_through_quarantine(
+                parent, target.root, folder, name, moved_file_identity(info)
+            )
+        except OSError as error:
+            raise deletion_error(error, name) from None
 
 
 def _format_index_candidates(path: Path) -> list[Path]:
