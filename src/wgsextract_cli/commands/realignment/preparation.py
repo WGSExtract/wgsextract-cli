@@ -15,9 +15,8 @@ from wgsextract_cli.core.chunked_alignment import (
 )
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import (
-    find_fasta_by_signature,
     input_stem,
-    reference_genomes_dir,
+    library_fasta_by_signature,
     resolve_reference_library,
 )
 from wgsextract_cli.core.storage_placement import warn_reference_storage
@@ -96,9 +95,7 @@ def _input_cram_reference(job: RealignJob) -> list[str]:
     if target and Path(target).is_file() and cram_encoded_with(target, job.input):
         fasta: str | None = target
     else:
-        fasta = find_fasta_by_signature(
-            [reflib, reference_genomes_dir(reflib)], signature
-        )
+        fasta = library_fasta_by_signature(signature)
     if not fasta:
         raise WGSExtractError(
             f"Neither --ref nor any FASTA in the reference library ({reflib}) "

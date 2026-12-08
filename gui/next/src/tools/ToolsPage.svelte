@@ -37,8 +37,8 @@
   import GenePage from "./gene/GenePage.svelte";
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import { toolHrefFor } from "../routes/library/model.ts";
-  import { navigate, parseRoute } from "../router.ts";
-  import { isShortJobSlug, resolveBySlug, resolveJob } from "../slugs.ts";
+  import { navigate, parseRoute, routeFileKeys } from "../router.ts";
+  import { buildKeyMap, resolveBySlug, resolveJobRoute, resolveManyBySlug } from "../slugs.ts";
   import { text } from "../strings.ts";
   import "./tools.css";
   // Stack the catalog above the form when the page is narrow, or when the
@@ -92,12 +92,21 @@
   );
   const personObj = $derived(personLookup.status === "matched" ? personLookup.item : undefined);
   const person = $derived(personObj?.id ?? (personSlug && personSlug !== "unassigned" ? personSlug : null));
+  const allFiles = $derived(library ? [...library.people.flatMap((entry) => entry.files), ...library.unassigned] : []);
+  const fileKeys = $derived.by(() => {
+    const shared = routeFileKeys();
+    if (allFiles.every((entry) => shared.has(entry.id))) return shared;
+    return buildKeyMap(
+      allFiles.map((entry) => entry.id),
+      shared
+    );
+  });
   const fileLookup = $derived(
     fileSlug
       ? personSlug === "unassigned"
-        ? resolveBySlug(library?.unassigned ?? [], fileSlug)
+        ? resolveBySlug(library?.unassigned ?? [], fileSlug, fileKeys)
         : personObj
-          ? resolveBySlug(personObj.files, fileSlug)
+          ? resolveBySlug(personObj.files, fileSlug, fileKeys)
           : ({ status: "empty" } as const)
       : ({ status: "empty" } as const)
   );
@@ -105,11 +114,7 @@
   const file = $derived(fileObj?.id ?? fileSlug ?? null);
   const sourceLookups = $derived.by(() => {
     if (!query.has("source")) return undefined;
-    const allFiles = library ? [...library.people.flatMap((entry) => entry.files), ...library.unassigned] : [];
-    return query
-      .getAll("source")
-      .filter(Boolean)
-      .map((item) => ({ item, lookup: resolveBySlug(allFiles, item) }));
+    return resolveManyBySlug(allFiles, query.getAll("source").filter(Boolean), fileKeys);
   });
   const linkedFiles = $derived(
     sourceLookups?.map(({ item, lookup }) => (lookup.status === "matched" ? lookup.item.id : item))
@@ -121,18 +126,10 @@
         Boolean(sourceLookups?.some(({ lookup }) => lookup.status === "ambiguous")))
   );
   const receiptSlug = $derived(query.get("receipt"));
-  const receiptLookup = $derived(receiptSlug && jobs ? resolveJob(receiptSlug, jobs.values()) : undefined);
-  const receiptAmbiguous = $derived(receiptLookup?.status === "ambiguous");
-  const receipt = $derived(
-    receiptSlug && !receiptAmbiguous
-      ? receiptLookup?.status === "matched"
-        ? receiptLookup.id
-        : jobsReady || !isShortJobSlug(receiptSlug)
-          ? receiptSlug
-          : null
-      : null
-  );
-  const receiptResolving = $derived(Boolean(receiptSlug) && !receiptAmbiguous && receipt === null);
+  const receiptLookup = $derived(resolveJobRoute(receiptSlug, jobs?.values() ?? [], jobsReady));
+  const receiptAmbiguous = $derived(receiptLookup.status === "ambiguous");
+  const receipt = $derived(receiptLookup.status === "matched" ? receiptLookup.id : null);
+  const receiptResolving = $derived(receiptLookup.status === "resolving");
   const matrixEntry = $derived(tool && entrySlugs.has(tool.slug));
   const matrixMode = $derived(matrixEntry && query.get("callers") === "several");
   const librarySource = $derived(libraryChoices(library, person).find((item) => item.file.id === file));

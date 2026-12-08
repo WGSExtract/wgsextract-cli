@@ -1374,8 +1374,8 @@ test(
     assert.equal(await page.getByRole("button", { name: "Start realign" }).isDisabled(), true);
     assert.equal(submissions.length, 0);
     await page.getByRole("button", { name: "Recheck" }).click();
-    await page.getByText(/Preflight checks passed/).waitFor();
-    await page.getByText("Preflight details", { exact: true }).click();
+    await page.getByText(/Input checks passed/).waitFor();
+    await page.getByText("Check details", { exact: true }).click();
     await page.getByText(/GPU: Metal/).waitFor();
     await page.getByRole("main").evaluate((main) => {
       main.scrollTop = 0;
@@ -1595,7 +1595,7 @@ test(
     assert.equal(await readsInput.inputValue(), "");
     assert.equal(await vcfInput.inputValue(), calls);
     await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
 
     const sample = page.getByRole("textbox", { name: "Sample name" });
     await sample.fill("Sample");
@@ -1787,7 +1787,7 @@ test(
       );
       await edit();
       const { params } = (await request).postDataJSON();
-      await page.getByText(/Preflight checks passed/).waitFor();
+      await page.getByText(/Input checks passed/).waitFor();
       return params;
     };
     assert.equal((await check(() => bed.fill("/fixture/targets.bed"))).bed, "/fixture/targets.bed");
@@ -1881,7 +1881,7 @@ test(
     );
     await page.goto(`${url}/next/tools/deepvariant`);
     await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.equal(await button("Start DeepVariant").isEnabled(), true);
     await page.getByRole("radio", { name: "Whole genome" }).focus();
     await page.keyboard.press("ArrowRight");
@@ -1889,7 +1889,7 @@ test(
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
     await page.getByText("Enter at least one chromosome.").waitFor();
     await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await page.getByText("Type it", { exact: true }).click();
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
 
@@ -1942,7 +1942,7 @@ test(
     await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
     await button("Move REVEL earlier").click();
     assert.equal(await page.getByRole("button", { name: /Move GTEx/ }).count(), 0);
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     const submission = () =>
       page.waitForRequest((request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST");
     const dryRun = submission();
@@ -3695,7 +3695,9 @@ test(
     await page.route("**/v1/library", (route) => route.fulfill({ status: 404 }));
     await page.goto(`${url}/next/`);
     await page.reload();
-    await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
+    await page
+      .getByText("This version of WGS Extract doesn’t include a library yet. Update WGS Extract in Setup.")
+      .waitFor();
     assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
   }
 );

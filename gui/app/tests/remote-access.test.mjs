@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -2133,55 +2133,126 @@ test("#2273: a store that reloads its file keeps pending revocations out until a
     assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
 });
 
+let activeStoreFileIoPatch;
+
 /** Fails or holds renames onto one store file and holds one read of it, so a test can order a load against a write. */
 function controlStoreFileIo(t, file) {
-    const require = createRequire(import.meta.url);
-    const fsPromises = require("node:fs/promises");
-    const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+    if (!activeStoreFileIoPatch) {
+        const require = createRequire(import.meta.url);
+        const fsPromises = require("node:fs/promises");
+        const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+        const active = [];
+        fsPromises.rename = async (from, to) => {
+            const target = String(to);
+            for (const entry of [...active].reverse()) {
+                if (entry.file !== target || !active.includes(entry)) continue;
+                if (entry.control.failRenames) {
+                    throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+                }
+                const hold = entry.takeRenameHold();
+                if (hold) {
+                    hold.didReach = true;
+                    hold.reached.resolve();
+                    await hold.released.promise;
+                }
+            }
+            return originalRename(from, to);
+        };
+        fsPromises.readFile = async (target, options) => {
+            const targetPath = String(target);
+            const hold = [...active].reverse()
+                .find((entry) => entry.file === targetPath && entry.hasReadHold())
+                ?.takeReadHold();
+            if (!hold) return originalReadFile(target, options);
+            // Take the contents when the read starts, as a read that opened the file before a rename would.
+            hold.contents = readFileSync(target, options);
+            hold.reached.resolve();
+            await hold.released.promise;
+            return hold.contents;
+        };
+        syncBuiltinESMExports();
+        activeStoreFileIoPatch = {
+            active,
+            restore() {
+                fsPromises.rename = originalRename;
+                fsPromises.readFile = originalReadFile;
+                syncBuiltinESMExports();
+            },
+        };
+    }
+    const patch = activeStoreFileIoPatch;
     let renameHold;
     let readHold;
     const control = {
         failRenames: false,
         holdNextRename() {
-            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers() };
+            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers(), didReach: false };
             renameHold = hold;
-            return { reached: hold.reached.promise, release: () => hold.released.resolve() };
+            return {
+                reached: hold.reached.promise,
+                isReached: () => hold.didReach,
+                release: () => hold.released.resolve(),
+            };
         },
         holdNextRead() {
-            const hold = { released: Promise.withResolvers(), contents: undefined };
+            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers(), contents: undefined };
             readHold = hold;
-            return { release: () => hold.released.resolve(), contents: () => hold.contents };
+            return {
+                reached: hold.reached.promise,
+                release: () => hold.released.resolve(),
+                contents: () => hold.contents,
+            };
         },
     };
-    fsPromises.rename = async (from, to) => {
-        if (String(to) === file) {
-            if (control.failRenames) throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+    const entry = {
+        file,
+        control,
+        takeRenameHold() {
             const hold = renameHold;
             renameHold = undefined;
-            if (hold) {
-                hold.reached.resolve();
-                await hold.released.promise;
-            }
-        }
-        return originalRename(from, to);
+            return hold;
+        },
+        hasReadHold: () => Boolean(readHold),
+        takeReadHold() {
+            const hold = readHold;
+            readHold = undefined;
+            return hold;
+        },
     };
-    fsPromises.readFile = async (target, options) => {
-        const hold = String(target) === file ? readHold : undefined;
-        if (!hold) return originalReadFile(target, options);
-        readHold = undefined;
-        // Take the contents when the read starts, as a read that opened the file before a rename would.
-        hold.contents = readFileSync(target, options);
-        await hold.released.promise;
-        return hold.contents;
-    };
-    syncBuiltinESMExports();
+    patch.active.push(entry);
     t.after(() => {
-        fsPromises.rename = originalRename;
-        fsPromises.readFile = originalReadFile;
-        syncBuiltinESMExports();
+        const index = patch.active.indexOf(entry);
+        if (index !== -1) patch.active.splice(index, 1);
+        if (patch.active.length === 0 && activeStoreFileIoPatch === patch) {
+            activeStoreFileIoPatch = undefined;
+            patch.restore();
+        }
     });
     return control;
 }
+
+test("nested controlStoreFileIo controls restore original fs.promises.readFile and rename", async (t) => {
+    const require = createRequire(import.meta.url);
+    const fsPromises = require("node:fs/promises");
+    const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+
+    await t.test("two controls in the same test and a nested subtest", async (subtest) => {
+        controlStoreFileIo(subtest, "/tmp/first-store.json");
+        controlStoreFileIo(subtest, "/tmp/second-store.json");
+        assert.notEqual(fsPromises.readFile, originalReadFile);
+        assert.notEqual(fsPromises.rename, originalRename);
+        await subtest.test("inner control cleans up without restoring outer patch", (nested) => {
+            controlStoreFileIo(nested, "/tmp/third-store.json");
+        });
+        assert.notEqual(fsPromises.readFile, originalReadFile);
+        assert.notEqual(fsPromises.rename, originalRename);
+    });
+
+    assert.equal(fsPromises.readFile, originalReadFile);
+    assert.equal(fsPromises.rename, originalRename);
+    assert.equal(readFile, originalReadFile);
+    assert.equal(rename, originalRename);
+});
 
 test("#2334: a store reload that overlaps a revocation retry to the same file can't reinstate the revoked session", async (t) => {
     const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-overlapping-load-"));
@@ -2216,6 +2287,161 @@ test("#2334: a store reload that overlaps a revocation retry to the same file ca
     assert.equal(await store.authenticate(`wgse_session=${cookieValue}`, fp), undefined);
     assert.equal(store.hasPendingRevocations(), false);
     assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
+});
+
+/** Creates a store over switchable files: secondFile has one session, and firstFile is loaded with an earlier-expiring and a live session. */
+async function setupSwitchableSessionStores(t) {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-store-switch-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const firstFile = path.join(tempRoot, "first", "remote-sessions.json");
+    const secondFile = path.join(tempRoot, "second", "remote-sessions.json");
+    const thirdFile = path.join(tempRoot, "third", "remote-sessions.json");
+    let storeFile = firstFile;
+    let nowMs = Date.parse("2026-06-01T00:00:00.000Z");
+    const fp = passwordFingerprint("scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    const store = new RemoteAccessStore({
+        storePath: () => storeFile,
+        now: () => nowMs,
+        expiryCheckIntervalMs: 60_000,
+    });
+    t.after(() => store.destroyActiveResponses());
+    const expiring = await store.createSession(fp, "Mozilla/5.0 (iPhone) Safari/604.1");
+    nowMs += 24 * 60 * 60 * 1000;
+    storeFile = secondFile;
+    const second = await store.createSession(fp, "Mozilla/5.0 (Macintosh) Safari/604.1");
+    storeFile = firstFile;
+    const live = await store.createSession(fp, "Mozilla/5.0 (Linux; Android 15) Chrome/130.0");
+    return {
+        firstFile,
+        secondFile,
+        thirdFile,
+        fp,
+        store,
+        second,
+        expiring,
+        live,
+        setStoreFile(next) { storeFile = next; },
+        setNowMs(next) { nowMs = next; },
+        readIds: async (file) => JSON.parse(await readFile(file, "utf8")).map((s) => s.id),
+    };
+}
+
+test("#2342: sweepExpired after a workspace switch writes to the loaded store file, not the new one", async (t) => {
+    const {
+        firstFile, secondFile, thirdFile, fp, store, second, expiring, live, setStoreFile, setNowMs, readIds,
+    } = await setupSwitchableSessionStores(t);
+    const expiringRes = { destroyed: false, writableEnded: false, destroy() { this.destroyed = true; } };
+    const liveRes = { destroyed: false, writableEnded: false, destroy() { this.destroyed = true; } };
+    assert.ok(store.trackResponse(expiring.session.id, expiringRes));
+    assert.ok(store.trackResponse(live.session.id, liveRes));
+
+    // Switch workspace before ensureLoaded() runs, then expire one of firstFile's sessions and sweep.
+    setStoreFile(secondFile);
+    setNowMs(Date.parse(expiring.session.expiresAt) + 1);
+    const io = controlStoreFileIo(t, firstFile);
+    const heldRename = io.holdNextRename();
+    t.after(() => heldRename.release());
+    const sweep = store.sweepExpired();
+    await Promise.race([heldRename.reached, sweep]);
+    assert.equal(heldRename.isReached(), true, "sweepExpired must persist to the loaded store file, not the newly active one");
+    assert.equal(expiringRes.destroyed, true);
+    assert.equal(liveRes.destroyed, false);
+
+    // The newly active store file keeps only its own session and contains none of firstFile's sessions.
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.deepEqual((await store.listSessions(fp)).map((s) => s.id), [second.session.id]);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+
+    // Switching back reloads firstFile through its per-file queue, after the sweep write finishes.
+    setStoreFile(firstFile);
+    const heldRead = io.holdNextRead();
+    t.after(() => heldRead.release());
+    const reload = store.listSessions(fp);
+    heldRename.release();
+    await sweep;
+    heldRead.release();
+
+    assert.deepEqual((await reload).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(JSON.parse(heldRead.contents()).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(await readIds(firstFile), [live.session.id]);
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+    assert.equal(await store.authenticate(`wgse_session=${expiring.cookieValue}`, fp), undefined);
+    assert.equal(store.hasPendingRevocations(), false);
+
+    // Sweeping after switching to a workspace with no store file yet does not create that file.
+    setStoreFile(thirdFile);
+    setNowMs(Date.parse(live.session.expiresAt) + 1);
+    await store.sweepExpired();
+    assert.equal(liveRes.destroyed, true);
+    await assert.rejects(() => readFile(thirdFile, "utf8"), { code: "ENOENT" });
+    assert.deepEqual(await readIds(firstFile), []);
+    assert.deepEqual(await store.listSessions(fp), []);
+    setStoreFile(firstFile);
+    assert.deepEqual(await store.listSessions(fp), []);
+});
+
+test("#2342: trackResponse on an expired session after a workspace switch writes to the loaded store file, not the new one", async (t) => {
+    const {
+        firstFile, secondFile, fp, store, second, expiring, live, setStoreFile, setNowMs, readIds,
+    } = await setupSwitchableSessionStores(t);
+    setStoreFile(secondFile);
+    setNowMs(Date.parse(expiring.session.expiresAt) + 1);
+
+    const secondIo = controlStoreFileIo(t, secondFile);
+    const firstIo = controlStoreFileIo(t, firstFile);
+    const secondRename = secondIo.holdNextRename();
+    const firstRename = firstIo.holdNextRename();
+    t.after(() => {
+        firstRename.release();
+        secondRename.release();
+    });
+
+    const tracked = store.trackResponse(expiring.session.id, { destroyed: false, writableEnded: false, destroy() {} });
+    assert.equal(tracked, undefined);
+    await Promise.race([firstRename.reached, secondRename.reached]);
+    assert.equal(secondRename.isReached(), false, "trackResponse must not write to the newly active store file");
+    assert.equal(firstRename.isReached(), true, "trackResponse must persist to the loaded store file");
+
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.deepEqual((await store.listSessions(fp)).map((s) => s.id), [second.session.id]);
+
+    setStoreFile(firstFile);
+    const heldRead = firstIo.holdNextRead();
+    t.after(() => heldRead.release());
+    const reload = store.listSessions(fp);
+    firstRename.release();
+    heldRead.release();
+
+    assert.deepEqual((await reload).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(JSON.parse(heldRead.contents()).map((s) => s.id), [live.session.id]);
+    assert.deepEqual(await readIds(firstFile), [live.session.id]);
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+    assert.equal(store.hasPendingRevocations(), false);
+});
+
+test("#2342: overlapping store loads across workspace switches keep each store's sessions in its own file", async (t) => {
+    const {
+        firstFile, secondFile, thirdFile, fp, store, second, expiring, live, setStoreFile, readIds,
+    } = await setupSwitchableSessionStores(t);
+    const secondIo = controlStoreFileIo(t, secondFile);
+    const heldSecondRead = secondIo.holdNextRead();
+    t.after(() => heldSecondRead.release());
+
+    setStoreFile(secondFile);
+    const createOnSecond = store.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1");
+    await heldSecondRead.reached;
+
+    // While secondFile's load is in flight, switch to thirdFile and trigger another load.
+    setStoreFile(thirdFile);
+    const listThird = store.listSessions(fp);
+    heldSecondRead.release();
+
+    const created = await createOnSecond;
+    assert.deepEqual(await listThird, []);
+    assert.deepEqual((await readIds(firstFile)).sort(), [expiring.session.id, live.session.id].sort());
+    assert.deepEqual((await readIds(secondFile)).sort(), [second.session.id, created.session.id].sort());
+    await assert.rejects(() => readFile(thirdFile, "utf8"), { code: "ENOENT" });
 });
 
 test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {

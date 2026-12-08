@@ -17,6 +17,7 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesShowParams,
 )
 from wgsextract_cli.cli.registration.mygenomes import register as register
+from wgsextract_cli.core.genome_library import GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import (
     SINGLETS_FOLDER,
     Entry,
@@ -282,6 +283,9 @@ def run_remove(params: MyGenomesRemoveParams) -> None:
 
 
 def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
+    """Mark the files ``--lab`` and ``--generated`` name on the entries that
+    hold them, unsaved, so a single entry is saved once with its other
+    changes."""
     lab: Origin = "lab"
     generated: Origin = "generated"
     marks = [(Path(p), lab) for p in params.lab or ()] + [
@@ -297,14 +301,31 @@ def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
         for path in paths:
             origin = next(o for p, o in marks if p == path)
             set_origin(target, path, origin, library)
-        target.save()
         changed.append(target)
     return changed
+
+
+def _save_testers(testers: list[Entry]) -> None:
+    """Save each Microarray Singlets tester's own catalog. One refused because
+    the app saved it meanwhile says which testers were already saved."""
+    saved: list[str] = []
+    for tester in testers:
+        try:
+            tester.save()
+        except GenomeConfigChanged as error:
+            if not saved:
+                raise
+            raise GenomeConfigChanged(
+                f"{error} The changes to {', '.join(saved)} were already saved; "
+                "running the same command again is safe."
+            ) from error
+        saved.append(tester.id)
 
 
 def run_set(params: MyGenomesSetParams) -> None:
     changed = _set_origins(params)
     if params.entry.strip("/") == SINGLETS_FOLDER:
+        _save_testers(changed)
         current_result().set_details(
             {"id": SINGLETS_FOLDER, "changed": [t.id for t in changed]}
         )

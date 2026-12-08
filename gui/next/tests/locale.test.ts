@@ -49,3 +49,27 @@ test("#2009 review: the Y haplogroup recipe's action and output follow the selec
     ["Trouver l’haplogroupe Y", "Éléments sur l’haplogroupe paternel"]
   );
 });
+
+test("#2281 review: alternate-output, convert-job and disconnected messages follow the selected language", async (t) => {
+  const { activeLocale, message, setLocale } = await import("../src/locale.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const keysToCheck = [
+    "next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked",
+    "next.ui.jobs.alternateOutput.found-a-different-job-instead",
+    "next.ui.jobs.alternateOutput.this-job-wasn-t-recorded",
+    "next.ui.guided.convertJob.this-job-isn-t-available-here",
+    "next.jobs.disconnected",
+  ];
+  setLocale("en");
+  const english = keysToCheck.map((key) => message(key));
+  for (const [index, key] of keysToCheck.entries()) assert.notEqual(english[index], key);
+  for (const locale of ["de", "fr", "pt-BR"] as const) {
+    setLocale(locale);
+    for (const [index, key] of keysToCheck.entries()) {
+      const value = message(key);
+      assert.notEqual(value, key);
+      assert.notEqual(value, english[index]);
+    }
+  }
+});

@@ -173,6 +173,11 @@ export function fileLinkSlug(file: { id: string; name?: string } | string): stri
   return formatEntitySlug(suffix, name, namesInLinks);
 }
 
+export function routeFileKeys(): ReadonlyMap<string, string> {
+  trackLinks();
+  return fileKeys;
+}
+
 export function jobLinkSlug(id: string): string {
   trackLinks();
   return rememberShortJobId(id, knownJobIds);

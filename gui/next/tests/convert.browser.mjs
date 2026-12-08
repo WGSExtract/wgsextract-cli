@@ -69,7 +69,7 @@ test(
     const estimate = page.waitForRequest(
       (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON().params.cram_version === "2.1"
     );
-    await versions.getByRole("radio", { name: "Server default" }).press("ArrowRight");
+    await versions.getByRole("radio", { name: "Default" }).press("ArrowRight");
     assert.equal(await versions.getByRole("radio", { name: "2.1" }).isChecked(), true);
     await estimate;
     await page.getByRole("radio", { name: /Subset reads/ }).check();
@@ -625,10 +625,10 @@ test(
 
     flow.setRefusal("in_use");
     await flow.confirm();
-    await page.getByText(/Another job is using the server/).waitFor();
+    await page.getByText(/Another job is running/).waitFor();
     flow.setRefusal("verification_required");
     await flow.confirm();
-    await page.getByText(/This verification receipt is no longer current/).waitFor();
+    await page.getByText(/This verification is no longer current/).waitFor();
     assert.equal(await moveButton.count(), 0);
     const old = flow.verificationId();
     await page.getByRole("button", { name: "Verify again", exact: true }).click();
@@ -649,16 +649,16 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const disabled = await conversionFollowUps(t, { allowed: false });
-    await disabled.page.getByText(/wgsextract serve --allow-destructive/).waitFor();
+    await disabled.page.getByText(/Allow confirmed removals/).waitFor();
     assert.equal(await disabled.moveButton.count(), 0);
     const race = await conversionFollowUps(t);
     race.setRefusal("busy");
     await race.confirm();
-    await race.page.getByText(/did not start the request/).waitFor();
+    await race.page.getByText(/so nothing was started/).waitFor();
     assert.equal(await race.moveButton.count(), 1);
     race.setRefusal("destructive");
     await race.confirm();
-    await race.page.getByText(/wgsextract serve --allow-destructive/).waitFor();
+    await race.page.getByText(/Allow confirmed removals/).waitFor();
     assert.equal(await race.moveButton.count(), 0);
   }
 );

@@ -367,6 +367,108 @@ test(
 );
 
 test(
+  "#2279: listed-vs-cached short job ID collisions fail as ambiguous on Tools receipts and Jobs",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(12_000);
+
+    const cachedId = "12345678-abcd-41d4-a716-446655440000";
+    const listedId = "12345678-dead-41d4-a716-446655440000";
+    const cachedOnlyId = "87654321-beef-41d4-a716-446655440000";
+    const requestedJobIds = [];
+
+    await page.addInitScript(
+      (cachedIds) => {
+        globalThis.__GFC_API_TOKEN__ = "routing-union-token";
+        globalThis.sessionStorage.setItem("wgse-next-job-ids", JSON.stringify(cachedIds));
+      },
+      [cachedId, cachedOnlyId]
+    );
+
+    const listedJob = {
+      id: listedId,
+      op: "info/coverage-sample",
+      status: "succeeded",
+      created: "2026-12-06T10:00:00Z",
+      finished: "2026-12-06T10:00:05Z",
+      params: { input: "/data/listed.cram" },
+      result: { status: "succeeded", metrics: { mean_depth: 11.1 }, outputs: [] },
+    };
+    const cachedOnlyJob = {
+      id: cachedOnlyId,
+      op: "info/coverage-sample",
+      status: "succeeded",
+      created: "2026-12-06T09:00:00Z",
+      finished: "2026-12-06T09:00:05Z",
+      params: { input: "/data/cached-only.cram" },
+      result: { status: "succeeded", metrics: { mean_depth: 33.3 }, outputs: [] },
+    };
+    const allJobs = new Map([
+      [listedId, listedJob],
+      [cachedOnlyId, cachedOnlyJob],
+    ]);
+
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          path: "/workspace/config.toml",
+          target: "/workspace/config.toml",
+          values: { keep_awake: false },
+          workspace: "/workspace",
+          bundleWorkspace: "/bundle",
+          bundleGeneration: 1,
+          ui: "next",
+          useNamesInLinks: true,
+          network: { consent: "deferred", mode: "off", detectedCost: "unconstrained", allowUpdateChecks: false },
+        },
+      })
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({ json: { tools: [], summary: { found: 0, total: 0 } } })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({ json: { version: "rev-1", people: [], unassigned: [], unlisted: [] } })
+    );
+    await page.route("**/v1/ops", (route) =>
+      route.fulfill({
+        json: {
+          ops: [{ op: "info/coverage-sample", kind: "job", params: { properties: { input: { type: "string" } } } }],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [listedJob] } }));
+    await page.route("**/api/next/jobs/*", (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
+      if (pathname.endsWith("/coverage")) return route.fulfill({ json: { status: "unavailable" } });
+      const id = pathname.split("/").pop();
+      requestedJobIds.push(id);
+      const found = allJobs.get(id);
+      return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+    });
+
+    // 1. Tools receipt link with a listed-vs-cached 8-char collision rejects lookup without fetching either job.
+    await page.goto(`${url}/next/tools/coverage-sample?op=info%2Fcoverage-sample&receipt=12345678`);
+    await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
+    assert.deepEqual(requestedJobIds, []);
+
+    // 2. Jobs detail link with the same listed-vs-cached collision also fails as ambiguous without fetching either job.
+    await page.goto(`${url}/next/jobs/12345678`);
+    await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
+    assert.deepEqual(requestedJobIds, []);
+
+    // 3. A unique cached-only short receipt link still opens the cached job cleanly.
+    await page.goto(`${url}/next/tools/coverage-sample?op=info%2Fcoverage-sample&receipt=87654321`);
+    await page.getByRole("region", { name: "Job receipt" }).waitFor();
+    assert.equal(requestedJobIds.includes(cachedOnlyId), true);
+  }
+);
+
+test(
   "#2190: privacy mode canonicalizes tool, add-person, file-assignment, ?source= and ?from= routes",
   { timeout: 60_000 },
   async (t) => {

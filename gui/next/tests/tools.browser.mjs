@@ -114,7 +114,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     await page.getByRole("link", { name: "Run several callers" }).click();
     await page.waitForURL(new RegExp(`/next/tools/${slug}\\?.*callers=several$`));
     await page.getByRole("table", { name: "Run several callers" }).waitFor();
-    await page.getByRole("link", { name: "Back to single-recipe options" }).click();
+    await page.getByRole("link", { name: "Back", exact: true }).click();
     await page.getByRole("link", { name: "Run several callers" }).waitFor();
   }
   await page.goto(`${url}/next/tools/call-variants/${slugFor("fixture")}/${slugFor("alignment")}`);
@@ -376,7 +376,7 @@ test(
       .waitFor();
     assert.equal(estimates.length, 0);
     await page.getByRole("combobox", { name: "Change file for Child" }).selectOption("calls");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates[0].inputs, ["/allowed/child.vcf.gz"]);
     assert.equal(estimates[0].require_pair, true);
     await checkbox("Father").press("Space");
@@ -394,7 +394,7 @@ test(
     await checkbox("Compare with family roles from your Library").check();
     await page.getByRole("row", { name: "Child Father Mother Unknown (0)" }).waitFor();
     await page.getByText(/Parent links shown here are inferred/).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates.at(-1).inputs, [
       "/allowed/child.vcf.gz",
       "/allowed/father.bam",
@@ -411,7 +411,7 @@ test(
     await picker.getByRole("button", { name: "Use this file name" }).click();
     await page.getByText("4 files selected", { exact: true }).waitFor();
     assert.equal(page.url(), link);
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.equal(estimates.at(-1).inputs.at(-1), "/allowed/cousin.somalier");
     await assertMainFits(page);
 
@@ -421,7 +421,7 @@ test(
     assert.equal(await checkbox("Child").isChecked(), false);
     await page.getByRole("button", { name: "Select all", exact: true }).click();
     await page.getByText("3 files selected", { exact: true }).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     await strip.getByRole("button", { name: "Compare samples", exact: true }).click();
@@ -763,7 +763,7 @@ test(
     const input = page.getByRole("textbox", { name: "Input file" });
     assert.equal(await input.inputValue(), "/allowed/reads.bam");
     await input.fill("/allowed/revised.bam");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     cannotRefresh = true;
@@ -793,7 +793,7 @@ test(
     }
 
     await button("Edit inputs").click();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await button("Stop…").click();
     const dialog = page.getByRole("dialog", { name: "Stop this job?" });
@@ -805,7 +805,7 @@ test(
     assert.equal(stops, 1);
 
     await button("Edit inputs").click();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     jobs.get("sample-4").status = "interrupted";
@@ -1135,7 +1135,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   });
 
   await page.goto(`${url}/next/tools/sort-index/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
-  await page.getByText(/Preflight checks passed/).waitFor();
+  await page.getByText(/Input checks passed/).waitFor();
   const strip = page.getByRole("region", { name: "Tool actions" });
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
   await runButton.click();
@@ -1272,7 +1272,7 @@ test(
     lookupStatus = 404;
     await findJob.click();
 
-    const resend = strip.getByRole("button", { name: "Resend with the same job ID", exact: true });
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
     await resend.waitFor();
     const formatsError = page.locator("#tool-field-formats-error");
     await formatsError.waitFor();
@@ -1383,7 +1383,7 @@ test(
       .getByRole("button", { name: "Make microarray files", exact: true })
       .and(page.locator(":enabled"))
       .click();
-    const resend = strip.getByRole("button", { name: "Resend with the same job ID", exact: true });
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
     await resend.and(page.locator(":enabled")).waitFor();
     assert.equal(attempts.length, 1);
 
@@ -1476,7 +1476,7 @@ test(
       .and(page.locator(":enabled"))
       .click();
     const findJob = strip.getByRole("button", { name: "Find submitted job", exact: true });
-    const resend = strip.getByRole("button", { name: "Resend with the same job ID", exact: true });
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
     await resend.and(page.locator(":enabled")).waitFor();
     assert.equal(attempts.length, 1);
 

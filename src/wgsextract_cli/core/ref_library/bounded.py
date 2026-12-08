@@ -1,44 +1,47 @@
-"""Bounded local FASTA index inspection and execution-equivalent CRAM lookup."""
+"""Bounded local FASTA index reads and the CRAM source FASTA preflight confirms."""
 
 from __future__ import annotations
 
-import os
 import stat
 from collections.abc import Callable
-from itertools import islice
-from os import fspath
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from wgsextract_cli.core.builds import (
-    build_from_chr1_length,
-    build_from_path,
-    canonical_build,
-)
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
-from wgsextract_cli.core.constants import REF_GENOME_FILENAMES, REFERENCE_MODELS
-from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.paths import PathInput, expand_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     header_sequences,
-    is_fasta_path,
+    library_fasta_by_signature,
     reference_dict_path,
-    reference_genomes_dir,
-    select_reference_fasta,
-    sequence_signature,
+    resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.resolver import library_roots
+from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.variant_files import calculate_bam_md5
 
-MAX_INDEX_BYTES = 8 << 20
+_PROBE = ReferenceProbe()
+MAX_INDEX_BYTES = _PROBE.max_index_bytes
 IndexStatus = Literal["missing", "ok", "uninspectable"]
 
 
-class BoundedCramReference(NamedTuple):
-    """Result of bounded, execution-equivalent CRAM source FASTA lookup."""
+class ProbedReference(NamedTuple):
+    """The worker's FASTA as preflight confirmed it, with its bounded local
+    ``.fai`` lengths and ``.dict`` rows; else ``unconfirmed``, the index or
+    folder beyond the probe's bounds, if one stopped it. ``needs_records``
+    is an input VCF whose records may swap ``fasta``, a guess (see
+    ``ReferenceSelection``). ``needs_checksums`` is the missing local ``.dict``
+    of a ``reads realign`` --ref whose names and lengths fit its CRAM: the
+    worker computes its M5s and may reject it for the library's FASTA."""
 
     fasta: Path | None
     lengths: dict[str, int]
     dictionary: list[dict[str, str]]
-    uninspectable_index: Path | None = None
+    unconfirmed: Path | None = None
+    needs_records: Path | None = None
+    needs_checksums: Path | None = None
 
 
 def _read_bounded_text(
@@ -116,13 +119,16 @@ def read_bounded_dict(
     return "ok", header_sequences(text)
 
 
-def read_bounded_metadata(
+def _local_allowed(path: Path) -> bool:
+    return read_scope.may_follow(path) and not is_cloud_offline_path(path)
+
+
+def _read_indexes(
     reference: Path,
     *,
     allowed: Callable[[Path], bool],
     max_bytes: int = MAX_INDEX_BYTES,
 ) -> tuple[dict[str, int], list[dict[str, str]], Path | None]:
-    """Read bounded ``.fai`` lengths and ``.dict`` rows for ``reference``."""
     dict_status, dictionary = read_bounded_dict(
         reference, allowed=allowed, max_bytes=max_bytes
     )
@@ -134,209 +140,174 @@ def read_bounded_metadata(
         uninspectable = Path(f"{reference}.fai")
     elif dict_status == "uninspectable":
         uninspectable = Path(reference_dict_path(reference))
-    if not lengths and dictionary:
-        lengths = {
-            row["SN"]: int(row["LN"])
-            for row in dictionary
-            if "SN" in row and row.get("LN", "").isdigit()
-        }
     return lengths, dictionary, uninspectable
 
 
-def _cram_reference_incompatible(
-    sequences: list[dict[str, str]],
-    lengths: dict[str, int],
-    ref_lengths: dict[str, int],
-    dictionary: list[dict[str, str]],
-) -> bool:
-    if sequences:
-        try:
-            return bool(
-                alignment_reference_problems(
-                    sequences,
-                    ref_lengths,
-                    dictionary,
-                    allow_reference_subset=False,
-                )
-            )
-        except (KeyError, ValueError):
-            return True
-    return any(ref_lengths.get(name) != ln for name, ln in lengths.items())
+def _dict_lengths(dictionary: list[dict[str, str]]) -> dict[str, int]:
+    return {
+        row["SN"]: int(row["LN"])
+        for row in dictionary
+        if "SN" in row and row.get("LN", "").isdigit()
+    }
 
 
-def _default_library_fasta(
-    genome_dirs: list[Path],
-    candidates: list[Path],
-    specified: Path | None,
-    allowed: Callable[[Path], bool],
-) -> Path | None:
-    """Mirror ``ReferenceLibrary._default_fasta()`` within bounded rules."""
-    for folder in genome_dirs:
-        for file_name in REF_GENOME_FILENAMES.values():
-            potential = folder / file_name
-            if allowed(potential) and potential.is_file():
-                return potential
-    chosen = select_reference_fasta(
-        [str(candidate) for candidate in candidates],
-        str(specified) if specified is not None else None,
-    )
-    return Path(chosen) if chosen else None
-
-
-def _reresolve_for_known_signature(
-    selected: Path,
-    known: dict[str, int],
-    dictionary: list[dict[str, str]],
-    lengths: dict[str, int],
-    genome_dirs: list[Path],
-    allowed: Callable[[Path], bool],
-    max_bytes: int,
-) -> BoundedCramReference:
-    """Mirror ``ReferenceLibrary._reresolve_fasta_for_build()`` for known signatures."""
-    model = REFERENCE_MODELS.get(sequence_signature(lengths))
-    target = canonical_build(model[0]) if model else None
-    if not target:
-        return BoundedCramReference(selected, known, dictionary)
-    path_build = build_from_chr1_length(known) or build_from_path(selected.name)
-    if not path_build or path_build == target:
-        return BoundedCramReference(selected, known, dictionary)
-    for folder in genome_dirs:
-        for key, file_name in REF_GENOME_FILENAMES.items():
-            if build_from_path(f"{key} {file_name}") != target:
-                continue
-            potential = folder / file_name
-            if allowed(potential) and potential.is_file():
-                ref_lengths, ref_dict, uninspectable = read_bounded_metadata(
-                    potential, allowed=allowed, max_bytes=max_bytes
-                )
-                if uninspectable is not None:
-                    return BoundedCramReference(
-                        None, {}, [], uninspectable_index=uninspectable
-                    )
-                return BoundedCramReference(potential, ref_lengths, ref_dict)
-    return BoundedCramReference(None, {}, [])
-
-
-def resolve_bounded_cram_source(
-    specified: PathInput | None,
-    lengths: dict[str, int],
-    sequences: list[dict[str, str]],
+def read_bounded_metadata(
+    reference: Path,
     *,
     allowed: Callable[[Path], bool],
     max_bytes: int = MAX_INDEX_BYTES,
-) -> BoundedCramReference:
-    """Bounded, execution-equivalent CRAM source FASTA lookup for ``base_args()``.
-
-    Mirrors ``ReferenceLibrary``'s signature scan, default-FASTA fallback and
-    build re-resolution without opening any ``.fai`` or ``.dict`` larger than
-    ``max_bytes``. When a candidate's existing index exceeds ``max_bytes`` or
-    cannot be read, stops immediately and returns an unconfirmed result naming
-    ``uninspectable_index`` rather than skipping to a later FASTA that
-    execution's unbounded lookup might not choose.
-    """
-    expanded = Path(os.path.expanduser(fspath(specified))) if specified else None
-    if expanded is not None:
-        if not allowed(expanded):
-            return BoundedCramReference(None, {}, [])
-        if expanded.is_file():
-            ref_lengths, ref_dict, uninspectable = read_bounded_metadata(
-                expanded, allowed=allowed, max_bytes=max_bytes
-            )
-            return BoundedCramReference(
-                expanded, ref_lengths, ref_dict, uninspectable_index=uninspectable
-            )
-    if not lengths:
-        return BoundedCramReference(None, {}, [])
-    roots = library_roots(expanded)
-    if roots.fasta:
-        fasta = Path(roots.fasta)
-        if not allowed(fasta) or not fasta.is_file():
-            return BoundedCramReference(None, {}, [])
-        ref_lengths, ref_dict, uninspectable = read_bounded_metadata(
-            fasta, allowed=allowed, max_bytes=max_bytes
-        )
-        return BoundedCramReference(
-            fasta, ref_lengths, ref_dict, uninspectable_index=uninspectable
-        )
-    if not roots.root:
-        return BoundedCramReference(None, {}, [])
-    library = Path(roots.root)
-    genome_dirs = [
-        folder
-        for folder in dict.fromkeys((library, Path(reference_genomes_dir(library))))
-        if allowed(folder) and folder.is_dir()
-    ]
-    if not genome_dirs:
-        return BoundedCramReference(None, {}, [])
-
-    target_signature = sequence_signature(lengths)
-    candidates: list[Path] = []
-    signature_selected: Path | None = None
-    signature_lengths: dict[str, int] = {}
-    for folder in genome_dirs:
-        try:
-            entries = sorted(islice(folder.iterdir(), 256))
-        except OSError:
-            continue
-        for candidate in entries:
-            if (
-                not is_fasta_path(candidate)
-                or not allowed(candidate)
-                or not candidate.is_file()
-            ):
-                continue
-            candidates.append(candidate)
-            fai_status, fai_lengths = read_bounded_fai(
-                candidate, allowed=allowed, max_bytes=max_bytes
-            )
-            if fai_status == "uninspectable":
-                return BoundedCramReference(
-                    None,
-                    {},
-                    [],
-                    uninspectable_index=Path(f"{candidate}.fai"),
-                )
-            if fai_lengths and sequence_signature(fai_lengths) == target_signature:
-                signature_selected = candidate
-                signature_lengths = fai_lengths
-                break
-        if signature_selected is not None:
-            break
-
-    if signature_selected is not None:
-        dict_status, dictionary = read_bounded_dict(
-            signature_selected, allowed=allowed, max_bytes=max_bytes
-        )
-        if dict_status == "uninspectable":
-            return BoundedCramReference(
-                None,
-                {},
-                [],
-                uninspectable_index=Path(reference_dict_path(signature_selected)),
-            )
-        if not signature_lengths or _cram_reference_incompatible(
-            sequences, lengths, signature_lengths, dictionary
-        ):
-            return BoundedCramReference(None, {}, [])
-        return BoundedCramReference(signature_selected, signature_lengths, dictionary)
-
-    selected = _default_library_fasta(genome_dirs, candidates, expanded, allowed)
-    if selected is None:
-        return BoundedCramReference(None, {}, [])
-    known, dictionary, uninspectable = read_bounded_metadata(
-        selected, allowed=allowed, max_bytes=max_bytes
+) -> tuple[dict[str, int], list[dict[str, str]], Path | None]:
+    """Read bounded ``.fai`` lengths and ``.dict`` rows for ``reference``."""
+    lengths, dictionary, uninspectable = _read_indexes(
+        reference, allowed=allowed, max_bytes=max_bytes
     )
+    if not lengths and dictionary:
+        lengths = _dict_lengths(dictionary)
+    return lengths, dictionary, uninspectable
+
+
+def local_metadata(
+    reference: Path, *, max_bytes: int = MAX_INDEX_BYTES
+) -> tuple[dict[str, int], list[dict[str, str]], Path | None]:
+    """``read_bounded_metadata`` within the read scope, treating an online-only
+    index as absent rather than downloading it."""
+    return read_bounded_metadata(
+        reference,
+        allowed=_local_allowed,
+        max_bytes=max_bytes,
+    )
+
+
+def _explicit_reference(fasta: Path) -> ProbedReference:
+    lengths, dictionary, uninspectable = local_metadata(fasta)
     if uninspectable is not None:
-        return BoundedCramReference(None, {}, [], uninspectable_index=uninspectable)
-    resolved = _reresolve_for_known_signature(
-        selected, known, dictionary, lengths, genome_dirs, allowed, max_bytes
+        return ProbedReference(None, {}, [], uninspectable)
+    return ProbedReference(fasta, lengths, dictionary)
+
+
+def _decodes(
+    fai_lengths: dict[str, int],
+    dictionary: list[dict[str, str]],
+    header: str,
+) -> bool | None:
+    """``cram_encoded_with`` on bounded .fai/.dict: the CRAM's @SQ names and
+    lengths equal the .fai's, in order, and its M5s, where it records any,
+    the .dict's. None when that needs the M5s ``samtools dict`` computes by
+    reading the whole FASTA, which has no local .dict."""
+    reads = header_sequences(header)
+    if not reads:
+        return False
+    names = [(read.get("SN"), read.get("LN")) for read in reads]
+    lengths = [(name, str(length)) for name, length in fai_lengths.items()]
+    if lengths and names != lengths:
+        return False
+    if lengths and not any(read.get("M5") for read in reads):
+        return True
+    if not dictionary:
+        return None
+    if names != [(row.get("SN"), row.get("LN")) for row in dictionary]:
+        return False
+    return all(
+        not read.get("M5") or read["M5"].lower() == row.get("M5", "").lower()
+        for read, row in zip(reads, dictionary, strict=True)
     )
-    if resolved.uninspectable_index is not None:
-        return resolved
-    if resolved.fasta is None or not resolved.lengths:
-        return BoundedCramReference(None, {}, [])
-    if _cram_reference_incompatible(
-        sequences, lengths, resolved.lengths, resolved.dictionary
-    ):
-        return BoundedCramReference(None, {}, [])
-    return resolved
+
+
+def realign_library_reference(
+    header: str, *, probe: ReferenceProbe = _PROBE
+) -> ProbedReference:
+    """The FASTA ``reads realign`` falls back to for decoding a CRAM of
+    ``header``: ``library_fasta_by_signature``, which searches the built-in
+    default library when none is configured."""
+    with execution_context.bound(allow_online_only=False):
+        try:
+            fasta = library_fasta_by_signature(
+                calculate_bam_md5("", header=header), probe=probe
+            )
+        except ReferenceProbeLimit as limit:
+            return ProbedReference(None, {}, [], limit.path)
+        except OSError as error:
+            unlisted = error.filename or resolve_reference_library()
+            return ProbedReference(None, {}, [], Path(unlisted))
+    return _explicit_reference(Path(fasta)) if fasta else ProbedReference(None, {}, [])
+
+
+def resolve_bounded_realign_source(
+    input_ref: PathInput | None,
+    target: PathInput | None,
+    header: str,
+    *,
+    probe: ReferenceProbe = _PROBE,
+) -> ProbedReference:
+    """The FASTA ``reads realign`` decodes an input CRAM with
+    (``_input_cram_reference``): --input-ref, else --ref when its bounded
+    .fai/.dict show it encodes the CRAM (``needs_checksums`` when only its
+    M5s can tell), else ``realign_library_reference``."""
+    if input_ref is not None:
+        explicit = Path(expand_path(input_ref))
+        if not read_scope.may_follow(explicit) or not explicit.is_file():
+            return ProbedReference(None, {}, [])
+        return _explicit_reference(explicit)
+    if target is not None:
+        candidate = Path(expand_path(target))
+        if read_scope.may_follow(candidate) and candidate.is_file():
+            fai_lengths, dictionary, uninspectable = _read_indexes(
+                candidate, allowed=_local_allowed
+            )
+            if uninspectable is not None:
+                return ProbedReference(None, {}, [], uninspectable)
+            encoder = ProbedReference(
+                candidate, fai_lengths or _dict_lengths(dictionary), dictionary
+            )
+            decodes = _decodes(fai_lengths, dictionary, header)
+            if decodes is None:
+                return encoder._replace(
+                    needs_checksums=Path(reference_dict_path(candidate))
+                )
+            if decodes:
+                return encoder
+    return realign_library_reference(header, probe=probe)
+
+
+def resolve_bounded_cram_source(
+    specified: PathInput | None, header: str
+) -> ProbedReference:
+    """``base_args()``'s CRAM source FASTA, confirmed for decoding.
+
+    Selects as ``resolve_reference()`` does, by the shared ``ReferenceLibrary``
+    resolver in probe mode, then confirms the FASTA only when its bounded
+    ``.fai``/``.dict`` match every input contig in length and M5. A probe
+    bound reached first leaves it ``unconfirmed``.
+    """
+    unconfirmed = ProbedReference(None, {}, [])
+    expanded = Path(expand_path(specified)) if specified else None
+    if expanded is not None and not read_scope.may_follow(expanded):
+        return unconfirmed
+    if expanded is not None and expanded.is_file():
+        return _explicit_reference(expanded)
+    lengths = sequence_lengths(header)
+    if not lengths:
+        return unconfirmed
+    selection = resolve_metadata_reference(
+        expanded, md5_sig=calculate_bam_md5("", header=header)
+    )
+    if selection.fasta is None:
+        return unconfirmed._replace(unconfirmed=selection.unconfirmed)
+    ref_lengths, dictionary, uninspectable = local_metadata(selection.fasta)
+    if uninspectable is not None:
+        return unconfirmed._replace(unconfirmed=uninspectable)
+    sequences = header_sequences(header)
+    try:
+        problems = alignment_reference_problems(
+            sequences, ref_lengths, dictionary, allow_reference_subset=False
+        )
+    except (KeyError, ValueError):
+        return unconfirmed
+    mismatch = (
+        problems
+        if sequences
+        else any(ref_lengths.get(name) != length for name, length in lengths.items())
+    )
+    if not ref_lengths or mismatch:
+        return unconfirmed
+    return ProbedReference(selection.fasta, ref_lengths, dictionary)

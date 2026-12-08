@@ -31,6 +31,7 @@ export type LocalGenome = {
 
 type Annotation = { installed: boolean; file?: string };
 export type ResourceState = "installed" | "unindexed" | "missing";
+export type GnomadRelease = "2.1.1" | "4.1";
 export type AnnotationResourceID =
   "clinvar" | "revel" | "gnomad" | "cadd" | "gerp" | "phylop" | "spliceai" | "alphamissense" | "pharmgkb";
 export type ResourceID =
@@ -60,6 +61,7 @@ export type Inventory = {
     referenceGenomeLibrary: { available: boolean; exists?: boolean; path?: string };
     genomes: LocalGenome[];
     annotations: Record<string, Record<string, Annotation>>;
+    gnomadReleases?: Partial<Record<GnomadRelease, Record<string, Annotation>>>;
     managedResources?: Record<string, Partial<Record<ResourceID, ResourceState>>>;
     resourceSizes?: Record<string, number>;
     bootstrap?: {

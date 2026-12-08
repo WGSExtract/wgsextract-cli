@@ -1,6 +1,7 @@
 """Saving a My Genomes catalog (#2275): a malformed record is never dropped,
 two simultaneous saves never lose an edit, and the staged copy is never
-readable more widely than the catalog it replaces."""
+readable more widely than the catalog it replaces. A command that saves one
+entry twice never overwrites what the app saved in between (#2335)."""
 
 from __future__ import annotations
 
@@ -19,13 +20,20 @@ from typing import Any
 
 import pytest
 
-from tests.test_mygenomes import _cli, _data
+from tests.test_mygenomes import _cli, _data, _raw
 from wgsextract_cli.core import file_lock, genome_library
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
-from wgsextract_cli.core.mygenomes.catalog import Entry, create_entry, load_entry
+from wgsextract_cli.core.mygenomes import catalog
+from wgsextract_cli.core.mygenomes.catalog import (
+    SINGLETS_FOLDER,
+    Entry,
+    create_entry,
+    load_entry,
+)
 from wgsextract_cli.core.mygenomes.outputs import record_result
-from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.core.mygenomes.plan import add_files, apply_plan, catalog_file
+from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.utils import WGSExtractError
 
 
@@ -342,3 +350,170 @@ def test_2275_a_read_only_catalog_that_cant_be_replaced_leaves_no_staged_copy(
         assert jane.config_path.read_bytes() == before
     finally:
         jane.config_path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def _app_saves_once_a_catalog_save_unlocks(
+    monkeypatch: pytest.MonkeyPatch, library: Path
+) -> list[Path]:
+    """The app records a lab file in a catalog just after the next CLI save
+    of it releases its lock. Returns the lab files the app recorded."""
+    real_write = catalog.write_genome_config
+    recorded: list[Path] = []
+
+    def app_saves_after_unlock(
+        config_path: Path, config: dict[str, Any], **options: Any
+    ) -> genome_library.GenomeConfigStamp | None:
+        written = real_write(config_path, config, **options)
+        if not recorded:
+            folder = config_path.parent
+            lab_vcf = _data(folder / "app_VarQC.vcf", 50)
+            recorded.append(lab_vcf)
+            app_entry = load_entry(folder, folder.name)
+            add_files(app_entry, [catalog_file(lab_vcf, library, origin="lab")])
+            app_entry.save()
+        return written
+
+    monkeypatch.setattr(catalog, "write_genome_config", app_saves_after_unlock)
+    return recorded
+
+
+def test_2335_set_saves_an_entry_once_so_it_is_never_half_applied(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jane = create_entry("Jane", "genome", library)
+    bam = _data(jane.folder / "jane.bam", 100)
+    add_files(jane, [catalog_file(bam, library, origin="lab")])
+    jane.save()
+    recorded = _app_saves_once_a_catalog_save_unlocks(monkeypatch, library)
+
+    # The origin and the name are saved together, before the app saves.
+    code, text = _code_and_text(
+        "--json", "mygenomes", "set", "Jane", "--generated", str(bam),
+        "--name", "Jane Doe", "--mygenomes-library", str(library),
+    )  # fmt: skip
+
+    assert code == 0, text
+    [lab_vcf] = recorded
+    saved = load_entry(jane.folder, jane.id)
+    lab_record = saved.find(lab_vcf)
+    assert lab_record is not None and lab_record.origin == "lab"
+    bam_record = saved.find(bam)
+    assert bam_record is not None and bam_record.origin == "generated"
+    assert saved.name == "Jane Doe"
+
+
+def _tester(folder: Path) -> Entry:
+    return load_entry(folder, f"{SINGLETS_FOLDER}/{folder.name}")
+
+
+def test_2335_set_on_singlets_names_the_testers_already_saved(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    micro = tmp_path / "micro"
+    ann = _raw(micro / "23andMe_Ann_Smith.txt")
+    bob = _raw(micro / "AncestryDNA_Bob_Jones.txt", "AncestryDNA")
+    code, text = _code_and_text(
+        "--json", "mygenomes", "add", str(micro), "--mygenomes-library", str(library)
+    )
+    assert code == 0, text
+    real_write = catalog.write_genome_config
+    app_saved: list[Path] = []
+
+    def app_saves_the_other_tester(
+        config_path: Path, config: dict[str, Any], **options: Any
+    ) -> genome_library.GenomeConfigStamp | None:
+        written = real_write(config_path, config, **options)
+        if not app_saved:
+            # The app saves the other tester once this run saved the first.
+            other = next(
+                f for f in (library / SINGLETS_FOLDER).iterdir()
+                if f != config_path.parent
+            )  # fmt: skip
+            app_saved.append(other)
+            app_entry = _tester(other)
+            app_entry.note = "saved by the app"
+            app_entry.save()
+        return written
+
+    monkeypatch.setattr(catalog, "write_genome_config", app_saves_the_other_tester)
+    argv = (
+        "--json", "mygenomes", "set", SINGLETS_FOLDER, "--generated", str(ann),
+        str(bob), "--mygenomes-library", str(library),
+    )  # fmt: skip
+
+    code, text = _code_and_text(*argv)
+
+    assert code != 0
+    [other] = app_saved
+    first = next(f for f in (library / SINGLETS_FOLDER).iterdir() if f != other)
+    assert (
+        f"The changes to {SINGLETS_FOLDER}/{first.name} were already saved; "
+        "running the same command again is safe."
+    ) in text
+    code, text = _code_and_text(*argv)
+    assert code == 0, text
+    testers = [_tester(folder) for folder in (library / SINGLETS_FOLDER).iterdir()]
+    records = [r for t in testers for r in t.files if r.path in (ann, bob)]
+    assert sorted(r.origin for r in records) == ["generated", "generated"]
+    assert _tester(other).note == "saved by the app"
+
+
+def test_2335_add_never_overwrites_an_app_save_after_creating_the_entry(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = tmp_path / "lab"
+    bam = _data(lab / "70123456789012.bam", 500)
+    recorded = _app_saves_once_a_catalog_save_unlocks(monkeypatch, library)
+
+    # Creates the entry, then saves the files the scan found into it.
+    code, text = _code_and_text(
+        "--json", "mygenomes", "add", str(lab), "--mygenomes-library", str(library)
+    )
+
+    assert code != 0
+    assert "changed on disk while saving" in text
+    [lab_vcf] = recorded
+    folder = lab_vcf.parent
+    assert f"Already saved: made {folder.name}, with no files yet." in text
+    saved = load_entry(folder, folder.name)
+    lab_record = saved.find(lab_vcf)
+    assert lab_record is not None and lab_record.origin == "lab"
+    assert saved.find(bam) is None
+
+
+def test_2335_import_names_what_it_saved_before_a_refused_save(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
+        ],
+    }
+    real_write = catalog.write_genome_config
+
+    def app_saves_bob_once_made(
+        config_path: Path, config: dict[str, Any], **options: Any
+    ) -> genome_library.GenomeConfigStamp | None:
+        made = not config_path.exists()
+        written = real_write(config_path, config, **options)
+        if made and config_path.parent.name == "Bob":
+            app_entry = load_entry(config_path.parent, "Bob")
+            app_entry.note = "saved by the app"
+            app_entry.save()
+        return written
+
+    monkeypatch.setattr(catalog, "write_genome_config", app_saves_bob_once_made)
+
+    with pytest.raises(genome_library.GenomeConfigChanged) as refused:
+        apply_plan(plan, library)
+
+    assert str(refused.value).endswith(
+        "Already saved: made Ann (1 file added); made Bob, with no files yet."
+    )
+    assert load_entry(library / "Ann", "Ann").find(ann_bam) is not None
+    bob = load_entry(library / "Bob", "Bob")
+    assert bob.note == "saved by the app" and bob.find(bob_bam) is None

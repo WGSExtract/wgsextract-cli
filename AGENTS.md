@@ -41,6 +41,7 @@ Long-running work is driven by a supervisor agent that works through GitHub issu
   - **Claim races:** after adding your label, re-read the issue's labels. If another machine label is there too, the label added first in the issue timeline wins; the other agent removes its label and doesn't start.
   - Create a new `machine-*` label for a new machine.
 - **Assignees.** Don't work on an issue assigned to someone other than the account you're signed in as (`gh api user --jq .login`).
+- **Creator-only.** Skip an issue labelled `creator-only` unless you're signed in as its author; the author's machines still claim it with their `machine-*` label.
 - **Keep going.** When given a queue of work (such as a list of GitHub issues), keep working through it without stopping to ask for confirmation between items.
   - When an item is blocked on something only the user can provide, or needs owner sign-off first, note it and move on to other work in the queue that isn't blocked.
   - Stop only when the queue is empty or every remaining item is blocked.

@@ -211,6 +211,12 @@ For the network consent tests in `make test`, install the pinned Chromium with
 prefer Playwright's headless shell for faster startup; a full Chromium install
 is a fallback when the shell is not installed.
 
+For a race between saves, restarts or a bundle switch, write the regression with
+`exploreSchedules` from `app/tests/support/schedule.mjs` rather than with sleeps.
+The scenario holds the replies of its fake seams, and the harness runs every
+ordering of them for up to three operations. Revert the fix once to check that
+the test fails.
+
 Edit the desktop styles in `app/web/styles/`. The build joins these files in
 the cascade order listed in `app/scripts/web-styles.mjs`. `make dev` and
 `make tauri` rebuild the generated `app/web/styles.css` on edits.

@@ -395,7 +395,7 @@ test(
     const toggle = dialog.getByLabel("Also delete 1 generated output file");
     assert.equal(await toggle.isDisabled(), true);
     assert.equal(await toggle.isChecked(), false);
-    await dialog.getByText("Deleting generated outputs is off on this server.", { exact: false }).waitFor();
+    await dialog.getByText("Deleting generated outputs is turned off.", { exact: false }).waitFor();
     await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });

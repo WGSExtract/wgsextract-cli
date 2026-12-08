@@ -140,7 +140,7 @@ export function localizationLabels(table: StringMap = {}) {
         networkMode: table["app.network.mode"] ?? "Network mode",
         nextUIClassicLabel: table["app.next.classic"] ?? "Classic",
         nextUIPreferenceLabel: table["app.next.interface"] ?? "Interface",
-        nextUIPreviewLabel: table["app.next.preview"] ?? "New UI (preview)",
+        nextUIPreviewLabel: table["app.next.preview"] ?? "New UI",
         uiSwitchBusyLabel: table["app.next.switchBusy"] ?? "Finish the current setup or wait for jobs to start before switching.",
         uiSwitchDetachError: table["app.next.switchDetachError"] ?? "Could not switch without interrupting running jobs. Try again.",
         uiSwitchHelp: table["app.next.switchHelp"] ?? "Running jobs keep going.",
