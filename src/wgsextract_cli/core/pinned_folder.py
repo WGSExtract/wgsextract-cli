@@ -36,6 +36,7 @@ import errno
 import os
 import stat
 import sys
+from collections.abc import Generator
 from pathlib import Path
 from typing import BinaryIO, cast
 
@@ -150,6 +151,22 @@ class PinnedFolder:
         listing = os.open(".", _FOLDER, dir_fd=self.fd)
         try:
             return os.listdir(listing)
+        finally:
+            os.close(listing)
+
+    def iter_names(self) -> Generator[str, None, None]:
+        """``names`` one at a time, so a caller can stop partway through a
+        huge folder; the listing closes when the iterator does."""
+        if self.fd is None:
+            with os.scandir(self.path) as entries:
+                for entry in entries:
+                    yield entry.name
+            return
+        listing = os.open(".", _FOLDER, dir_fd=self.fd)
+        try:
+            with os.scandir(listing) as entries:
+                for entry in entries:
+                    yield entry.name
         finally:
             os.close(listing)
 

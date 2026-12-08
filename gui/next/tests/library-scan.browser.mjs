@@ -103,7 +103,7 @@ async function startFixtureServer(t) {
         state.deepState = "running";
         return send(202, { scan_id: scanId, state: "running", progress: { folders: 0, entries: 0, files: 0 } });
       }
-      return send(200, plan("quick", [alice], { reason: "depth", limit: 8 }));
+      return send(200, { ...plan("quick", [alice], { reason: "depth", limit: 8 }), skipped_links: 3 });
     }
     if (request.method === "POST" && url.pathname === "/v1/library/import") {
       if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
@@ -202,6 +202,7 @@ test("#2309: a limited quick scan offers Scan deeper, with progress, cancel and 
   // The quick scan says where it stopped and offers a deeper scan
   await page.getByRole("checkbox", { name: "S101", exact: true }).waitFor();
   await page.getByText("The scan stopped 8 folders deep, so files in deeper folders weren't checked.").waitFor();
+  await page.getByText("Skipped 3 symbolic links. Scan the folders they point to separately").waitFor();
   assert.equal(state.scanBodies[0].depth, "quick");
   const deeper = page.getByRole("button", { name: "Scan deeper" });
 

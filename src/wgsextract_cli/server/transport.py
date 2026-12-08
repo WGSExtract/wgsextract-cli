@@ -534,6 +534,7 @@ class LibraryScanResultRequired(TypedDict):
 
 class LibraryScanResult(LibraryScanResultRequired, total=False):
     limited: LibraryScanLimited
+    skipped_links: Annotated[int, Constraints(minimum=1)]
 
 
 class LibraryScanProgress(TypedDict):

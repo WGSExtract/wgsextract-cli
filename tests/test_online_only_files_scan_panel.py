@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -26,6 +27,7 @@ from wgsextract_cli.core.paths import (
 )
 from wgsextract_cli.server import job_paths
 from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.library import _id
 from wgsextract_cli.server.operations import (
     PathGuard,
     RequestError,
@@ -340,6 +342,64 @@ def test_2253_library_scan_never_opens_online_only_text_and_zip_candidates(
         assert local_item["role"] == "vcf"
         assert "online_only" not in local_item
         assert local_item["include"] is True
+
+    assert attempts == []
+
+
+@pytest.mark.xfail(
+    sys.platform == "darwin",
+    reason="#2443: macOS opens a file by path to canonicalise it for origin marks",
+)
+def test_2309_library_scan_with_origin_marks_never_opens_online_only_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2309: with origin marks in library.json, which a scan looks every file
+    up in, online-only files are still listed without being opened."""
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    intake = tmp_path / "intake"
+    marked = _write_vcf(intake / "Alice" / "LAB1234_local.vcf", sample="LAB1234")
+    cloud = _write_vcf(intake / "Alice" / "LAB1234_calls.vcf", sample="LAB1234")
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "library.json").write_text(
+        json.dumps(
+            {
+                "revision": "r1",
+                "assignments": {},
+                "people": {},
+                "visibility": {},
+                "origins": {_id(marked.resolve()): "generated"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _patch_cloud_stats(
+        monkeypatch, {cloud.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+    )
+    attempts = _forbid_reads(monkeypatch, {cloud})
+
+    with _serve(
+        tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
+    ) as client:
+        status, quick = client.request("POST", "/library/scan", {"path": str(intake)})
+        assert status == 200, quick
+        status, started = client.request(
+            "POST", "/library/scan", {"path": str(intake), "depth": "deep"}
+        )
+        assert status == 202, started
+        deep = _deep_scan_plan(client, started["scan_id"])
+
+        for result in (quick, deep):
+            _validate_scan_response(result)
+            listed = {
+                item["name"]: item
+                for p in [*result["entries"], *result["singlets"]]
+                for item in p["files"]
+            }
+            assert listed[marked.name]["origin"] == "generated"
+            assert listed[cloud.name]["online_only"] is True
+            assert listed[cloud.name]["include"] is False
 
     assert attempts == []
 

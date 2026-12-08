@@ -268,17 +268,21 @@ def _is_test(f: Found) -> bool:
     return f.role in MAIN_ROLES and f.role != "microarray"
 
 
-def _cluster(files: list[Found]) -> dict[int, list[int]]:
+def _cluster(
+    files: list[Found], check_cancel: Callable[[], None]
+) -> dict[int, list[int]]:
     """Sequencing files grouped into tests: by ID, then by folder."""
     groups = _Groups(files)
     owners: dict[str, list[int]] = defaultdict(list)
     for i, f in enumerate(files):
         for key in f.keys:
             owners[key].append(i)
+    check_cancel()
     for i, f in enumerate(files):
         for link in f.links:
             for j in owners.get(link, ()):
                 groups.join(i, j)
+    check_cancel()
     # Only IDs in file names tell tests apart within a folder; files tied
     # together by header sample names alone are still the folder's one test.
     named = {groups.root(i) for i, f in enumerate(files) if f.ids}
@@ -286,6 +290,7 @@ def _cluster(files: list[Found]) -> dict[int, list[int]]:
     for i, f in enumerate(files):
         by_home[_home(f.path)].append(i)
     for members in by_home.values():
+        check_cancel()
         tests = {
             groups.root(i)
             for i in members
@@ -420,12 +425,13 @@ def _auto_proposals(
     known: list[Entry],
     library: Path | None,
     origin_mode: OriginMode,
+    check_cancel: Callable[[], None],
 ) -> list[Proposal]:
     raw = [f for f in files if f.role == "microarray" and f.origin == "lab"]
     sequencing = [
         f for f in files if not (f.role == "microarray" and f.origin == "lab")
     ]
-    clusters = _cluster(sequencing)
+    clusters = _cluster(sequencing, check_cancel)
     test_of: dict[str, int] = {}
     for root, members in clusters.items():
         for i in members:
@@ -441,6 +447,7 @@ def _auto_proposals(
             sequencing.append(f)
     proposals: list[Proposal] = []
     for members in clusters.values():
+        check_cancel()
         group = [sequencing[i] for i in members]
         folder = _common_folder(group)
         if library is not None and origin_mode == "top-lab-subfolders-generated":
@@ -497,13 +504,16 @@ def scan(
     walk: FolderWalk | None = None,
 ) -> dict[str, Any]:
     """Proposed entries and Microarray Singlets for the files under ``paths``
-    (a file stands for its folder, and only its own entry is proposed).
+    (a file stands for its folder, and only its own entry is proposed; one
+    named through a symbolic link stands for the file it links to).
     ``marked`` gives an origin a caller holds outside the catalogs, which the
     proposals keep as ``LibraryOrigins`` does. ``walk`` bounds the scan
     (``DEEP_LIMITS`` if not given); the plan's ``limited`` says which limit
     stopped it."""
     library = library or library_root()
     walk = walk or FolderWalk(DEEP_LIMITS)
+    # The walk skips links, so a file the user named through one is resolved.
+    paths = [p.resolve() if p.is_symlink() and p.is_file() else p for p in paths]
     catalogued = {path_key(f.path): e.id for e in known for f in e.files}
     origins = LibraryOrigins.of(known, marked=marked)
 
@@ -552,7 +562,9 @@ def scan(
                 if proposal is not None:
                     proposals.append(proposal)
         if loose:
-            proposals.extend(_auto_proposals(loose, known, library, origin_mode))
+            proposals.extend(
+                _auto_proposals(loose, known, library, origin_mode, walk.check_cancel)
+            )
     else:
         roots = [p for p in paths if p.is_dir()]
         default_root = (
@@ -561,7 +573,10 @@ def scan(
             else None
         )
         files = list(found(paths, lambda _: default_root))
-        proposals = _auto_proposals(files, known, library, origin_mode)
+        proposals = _auto_proposals(
+            files, known, library, origin_mode, walk.check_cancel
+        )
+    walk.check_cancel()
     focus = {path_key(p) for p in paths if p.is_file()}
     proposals = _finish_proposals(proposals, focus)
     plan: dict[str, Any] = {
@@ -574,6 +589,8 @@ def scan(
     }
     if walk.limited is not None:
         plan["limited"] = dict(walk.limited)
+    if walk.links:
+        plan["skipped_links"] = walk.links
     return plan
 
 

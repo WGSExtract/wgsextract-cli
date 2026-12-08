@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.mygenomes.catalog import Entry
 from wgsextract_cli.core.mygenomes.files import (
@@ -26,6 +27,7 @@ from wgsextract_cli.core.mygenomes.plan import apply_plan
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
 from wgsextract_cli.core.mygenomes.walk import QUICK_LIMITS, FolderWalk
 from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
+from wgsextract_cli.core.pinned_folder import StagedPathError
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
@@ -351,18 +353,29 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
         raise catalog_error(error) from None
     marks = _registry_origin_marks(http)
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
+    guards = (http.server.guard, http.server.browse_guard)
+
+    def allowed(path: str) -> bool:
+        return any(guard.allows(path) for guard in guards)
 
     def run(walk: FolderWalk) -> dict[str, Any]:
+        # The walk refuses a folder that no longer resolves into the allowed
+        # folders once pinned, and (on Windows) a file opened through a link.
         try:
-            plan = scan(
-                [target],
-                known,
-                mygenomes_root,
-                layout=layout,
-                origin_mode=origin_mode,
-                marked=_registry_origin(marks) if marks else None,
-                walk=walk,
-            )
+            with read_scope.limited_to(allowed):
+                plan = scan(
+                    [target],
+                    known,
+                    mygenomes_root,
+                    layout=layout,
+                    origin_mode=origin_mode,
+                    marked=_registry_origin(marks) if marks else None,
+                    walk=walk,
+                )
+        except StagedPathError:
+            raise RequestError(
+                403, "path_not_allowed", "That folder is outside the allowed folders."
+            ) from None
         except (UsageError, WGSExtractError) as exc:
             raise RequestError(400, "usage", str(exc)) from None
         result: dict[str, Any] = {
@@ -382,6 +395,8 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
         }
         if "limited" in plan:
             result["limited"] = plan["limited"]
+        if "skipped_links" in plan:
+            result["skipped_links"] = plan["skipped_links"]
         return result
 
     if depth == "deep":

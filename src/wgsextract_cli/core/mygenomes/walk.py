@@ -1,11 +1,26 @@
 """The folder walk behind a My Genomes scan: bounded, cancellable, and never
 following a link.
 
-Folders are held open by descriptor (``PinnedFolder``) and every child is
-opened beneath its parent with O_NOFOLLOW, so a symbolic link or junction in
-a scanned tree is skipped, and one swapped in mid-scan fails the open instead
-of leading outside the tree. Online-only cloud files are listed from their
-folder's metadata and never opened, so a scan never downloads one.
+A symbolic link or junction in a scanned tree is skipped and counted
+(``links``). A scanned folder is resolved once and pinned; under a
+:mod:`read_scope` (the server's) the pinned folder must still be in it, so an
+ancestor swapped for a link leading out of it before the pin is refused.
+
+POSIX: folders are held open by descriptor (``PinnedFolder``) and every child
+is opened beneath its parent with O_NOFOLLOW, so a link swapped in mid-scan
+fails the open instead of leading outside the tree.
+
+Windows names folders by path. A child that is a link or junction is skipped
+when listed, and a file opened through one swapped in after that must have a
+final path the read scope allows. Known residual risk, as in
+``pinned_folder``: a folder swapped for a junction after its check is
+listed, so names and sizes from outside the read scope can reach the plan,
+though files there are not opened. It needs a concurrent local writer in the
+scanned folder.
+
+Online-only cloud files are listed from their folder's metadata and never
+opened. Only Windows marks them today (``is_cloud_offline``); macOS
+dataless files are not yet detected (#2443).
 
 A quick scan stops at ``QUICK_LIMITS``; a deep one (the CLI's, or the
 desktop's "Scan deeper") at ``DEEP_LIMITS``. Either says which limit it hit.
@@ -22,13 +37,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Literal, TypedDict
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.mygenomes.not_genomes import (
     in_reference_folder,
     reference_folder,
 )
 from wgsextract_cli.core.paths import is_cloud_offline, is_reparse_link
-from wgsextract_cli.core.pinned_folder import PinnedFolder, pin_folder
+from wgsextract_cli.core.pinned_folder import (
+    PinnedFolder,
+    StagedPathError,
+    pin_folder,
+)
 
 LimitReason = Literal["depth", "entries", "files"]
 _SKIPPED_FOLDERS = frozenset({"$RECYCLE.BIN", "System Volume Information"})
@@ -46,8 +66,9 @@ class ScanLimits:
 
 
 QUICK_LIMITS = ScanLimits(depth=8, entries=10_000, files=500)
-# Deep enough for a whole drive; the depth cap bounds the folders held open.
-DEEP_LIMITS = ScanLimits(depth=64, entries=None, files=None)
+# Deep enough for a whole drive; the depth cap bounds the folders held open
+# and the entry cap the memory a scan of millions of files holds.
+DEEP_LIMITS = ScanLimits(depth=64, entries=2_000_000, files=None)
 
 
 class ScanLimited(TypedDict):
@@ -101,8 +122,9 @@ class FolderWalk:
     """Lists the files under scanned folders within ``limits``.
 
     ``files``, ``folders`` and ``entries`` count as the walk goes, so another
-    thread can read them as progress; setting ``cancel`` stops the walk with
-    ``ScanCancelled``.
+    thread can read them as progress; ``links`` counts the links skipped.
+    Setting ``cancel`` stops the walk, and the grouping after it
+    (``check_cancel``), with ``ScanCancelled``.
     """
 
     def __init__(
@@ -113,11 +135,16 @@ class FolderWalk:
         self.folders = 0
         self.entries = 0
         self.files = 0
+        self.links = 0
         self.limited: ScanLimited | None = None
         self._seen: set[str] = set()
 
     def progress(self) -> ScanProgress:
         return {"folders": self.folders, "entries": self.entries, "files": self.files}
+
+    def check_cancel(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise ScanCancelled
 
     def keep(self) -> bool:
         """Count a genome file the scan keeps; False, ending the walk, once
@@ -156,7 +183,29 @@ class FolderWalk:
             except OSError:
                 continue
             with folder:
+                if not read_scope.may_follow(folder.path):
+                    raise StagedPathError(
+                        f"{folder.path} is outside the allowed folders"
+                    )
                 yield from self._folder(folder, folder_path, 0, recurse, skip_keys)
+
+    def _names(self, folder: PinnedFolder) -> list[str]:
+        """The folder's names, read no further than the entry limit could
+        reach (one more, so the walk sees the limit) or a cancel."""
+        room = None
+        if self.limits.entries is not None:
+            room = max(self.limits.entries - self.entries, 0) + 1
+        names: list[str] = []
+        listing = folder.iter_names()
+        try:
+            for name in listing:
+                self.check_cancel()
+                names.append(name)
+                if room is not None and len(names) >= room:
+                    break
+        finally:
+            listing.close()
+        return names
 
     @property
     def _stopped(self) -> bool:
@@ -176,13 +225,12 @@ class FolderWalk:
     ) -> Iterator[WalkedFile]:
         self.folders += 1
         try:
-            names = sorted(folder.names())
+            names = sorted(self._names(folder))
         except OSError:
             return
         subfolders: list[str] = []
         for name in names:
-            if self.cancel is not None and self.cancel.is_set():
-                raise ScanCancelled
+            self.check_cancel()
             if self._stopped:
                 return
             if self.limits.entries is not None and self.entries >= self.limits.entries:
@@ -194,6 +242,7 @@ class FolderWalk:
             except OSError:
                 continue
             if is_reparse_link(info):
+                self.links += 1
                 continue
             child = path / name
             if stat.S_ISDIR(info.st_mode):

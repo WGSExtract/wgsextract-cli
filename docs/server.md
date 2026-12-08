@@ -857,22 +857,32 @@ On loopback only, `POST /v1/library/scan` scans one local folder in an
 allowed folder (`path`), grouped by `layout` and `origin_mode` as
 `mygenomes scan` groups it, and changes nothing. The plan it returns goes to
 `POST /v1/library/import` once the user has reviewed it. A scan never follows
-a symbolic link or junction, opens files only beneath the folder it scans,
-and lists an online-only cloud file with `online_only` and unticked, without
-opening or downloading it. It skips the My Genomes library, reference
-libraries and the DNA-test header templates.
+a symbolic link or junction and counts the ones it skips in `skipped_links`.
+The scanned folder must still resolve into an allowed folder once the scan
+holds it open. On macOS and Linux every file is opened beneath its held
+folder, so a link swapped in mid-scan fails the open. Windows names folders
+by path: a file opened through a junction swapped in mid-scan must still be
+in an allowed folder, but a folder swapped for one after its check is
+listed, so names and sizes from outside can reach the plan. That needs a
+concurrent local writer in the scanned folder. On Windows a scan lists an
+online-only cloud file with `online_only` and unticked, without opening or
+downloading it; macOS online-only files are not detected yet
+([#2443](https://github.com/WGSExtract/wgsextract-cli/issues/2443)). A scan
+skips the My Genomes library, reference libraries and the DNA-test header
+templates.
 
 - **`quick`** (the default) stops 8 folders deep, after 10,000 folder entries
   or after 500 genome files, and answers 200 with the plan. When it stops
   early, `limited` names the `reason` (`depth`, `entries` or `files`) and the
   `limit`.
-- **`deep`** has no entry or file limit and stops 64 folders deep. It runs in
+- **`deep`** has no file limit and stops 64 folders deep or after 2,000,000
+  folder entries. It runs in
   the background: the request answers 202 with a `scan_id`, `state` and
   `progress` (folders, entries and genome files so far).
   `GET /v1/library/scan/{scan_id}` reports the same, with the `plan` once
   `state` is `done` (or `error` once it is `failed`), and `DELETE` cancels it.
-  One deep scan runs at a time; starting another cancels it, and none survives
-  a server restart.
+  One deep scan runs at a time; starting another cancels it, and the new one
+  waits for the cancelled one to stop. None survives a server restart.
 
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The

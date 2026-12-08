@@ -39,10 +39,15 @@ name, in lower case), and `--only` takes several keys and may be repeated.
 `mygenomes add --name NAME` makes an empty entry.
 
 A scan reads only file names and headers, so even a large tree takes
-seconds. It never follows a symbolic link, never opens or downloads an
-online-only cloud file (it lists it with `online_only`), skips reference
-libraries and DNA-test header templates, and stops 64 folders deep. A plan
-from a scan that stopped early has `limited`, naming the limit it hit. It
+seconds. It never follows a symbolic link inside the folders it scans: the
+plan's `skipped_links` and the line "Skipped N symbolic links" count them,
+so scan the folders they point to separately. A file or folder you name
+through a link is still scanned. A scan skips reference libraries and DNA-test
+header templates, and stops 64 folders deep or after 2,000,000 entries; a
+plan from a scan that stopped early has `limited`, naming the limit it hit.
+On Windows it lists an online-only cloud file with `online_only` and never
+opens or downloads it. macOS online-only files are not detected yet
+([#2443](https://github.com/WGSExtract/wgsextract-cli/issues/2443)). It
 groups files like this:
 
 - **Lab sample IDs.** Labs name every file of a test after the ID they

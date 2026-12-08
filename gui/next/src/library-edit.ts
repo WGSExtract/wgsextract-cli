@@ -86,6 +86,7 @@ export interface ScanPlan {
   origin_mode: ScanOriginMode;
   depth: ScanDepth;
   limited?: ScanLimited;
+  skipped_links?: number;
   entries: ScanProposal[];
   singlets: ScanProposal[];
 }

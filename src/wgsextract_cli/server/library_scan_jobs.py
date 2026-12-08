@@ -4,7 +4,8 @@ and cancel.
 ``POST /v1/library/scan`` with ``depth: "deep"`` starts one and answers 202
 with its ``scan_id``; ``GET /v1/library/scan/{scan_id}`` reports progress and,
 once it finishes, the plan; ``DELETE`` cancels it. A new deep scan cancels the
-one before it. Scans run in this process and are not kept across restarts.
+one before it, and waits for it to stop, so only one walks the disk at a
+time. Scans run in this process and are not kept across restarts.
 """
 
 from __future__ import annotations
@@ -66,6 +67,7 @@ class DeepScanSlot:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._scan: _DeepScan | None = None
+        self._worker: threading.Thread | None = None
         self._closing = False
 
     def start(self, run: Callable[[FolderWalk], dict[str, Any]]) -> dict[str, Any]:
@@ -81,18 +83,26 @@ class DeepScanSlot:
             if self._scan is not None:
                 self._scan.cancel.set()
             self._scan = scan
-            context_thread(
+            worker = context_thread(
                 target=self._run,
-                args=(scan, run),
+                args=(scan, run, self._worker),
                 name="library-deep-scan",
                 daemon=True,
-            ).start()
+            )
+            self._worker = worker
+            worker.start()
             return scan.view()
 
     def _run(
-        self, scan: _DeepScan, run: Callable[[FolderWalk], dict[str, Any]]
+        self,
+        scan: _DeepScan,
+        run: Callable[[FolderWalk], dict[str, Any]],
+        previous: threading.Thread | None,
     ) -> None:
         try:
+            if previous is not None:
+                previous.join()  # cancelled, it stops at its next check
+            scan.walk.check_cancel()
             plan = run(scan.walk)
         except ScanCancelled:
             outcome: tuple[DeepScanState, Any] = ("cancelled", None)

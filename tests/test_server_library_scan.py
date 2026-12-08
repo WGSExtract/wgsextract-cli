@@ -25,11 +25,11 @@ from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.mygenomes import facts as mygenomes_facts
 from wgsextract_cli.core.mygenomes import files as mygenomes_files
 from wgsextract_cli.core.mygenomes import scan as scan_module
-from wgsextract_cli.core.mygenomes.walk import FolderWalk, ScanLimits
+from wgsextract_cli.core.mygenomes.walk import FolderWalk, ScanCancelled, ScanLimits
 from wgsextract_cli.server import library_scan_http
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.operations import PathGuard, RequestError
 
 
 def _write_vcf(
@@ -274,6 +274,7 @@ def test_quick_scan_scoping_links_and_limits(
         assert "limited" not in result
         assert set(_files(result)) == {"a_R1.fastq", "b_R1.fastq"}
         assert "secret" not in str(result).lower()
+        assert result.get("skipped_links") == (None if sys.platform == "win32" else 2)
 
         # The depth limit reports itself
         monkeypatch.setattr(
@@ -421,6 +422,80 @@ def test_deep_scan_runs_in_the_background_with_progress_and_cancel(
 
         status, unknown = client.request("DELETE", f"/library/scan/{'f' * 32}")
         assert (status, unknown["error"]["code"]) == (404, "not_found")
+
+
+def test_a_new_deep_scan_cancels_a_running_one_and_waits_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    intake = tmp_path / "intake"
+    for index in range(3):
+        _write_fastq(intake / f"level{index}" / f"S{index}_R1.fastq")
+    held: list[FolderWalk] = []
+    release = threading.Event()
+    real_keep = FolderWalk.keep
+
+    def held_keep(self: FolderWalk) -> bool:
+        if self not in held:
+            held.append(self)
+        assert release.wait(30)
+        return real_keep(self)
+
+    monkeypatch.setattr(FolderWalk, "keep", held_keep)
+    with _scan_server(tmp_path, intake) as client:
+        status, first = _scan(client, intake, depth="deep")
+        assert status == 202, first
+        deadline = time.monotonic() + 30
+        while not held and time.monotonic() < deadline:
+            time.sleep(0.01)
+        [first_walk] = held
+
+        status, second = _scan(client, intake, depth="deep")
+        assert status == 202, second
+        assert first_walk.cancel is not None and first_walk.cancel.is_set()
+        status, gone = client.request("GET", f"/library/scan/{first['scan_id']}")
+        assert (status, gone["error"]["code"]) == (404, "not_found")
+        # The second waits for the cancelled first to stop before walking
+        time.sleep(0.2)
+        assert held == [first_walk]
+        status, waiting = client.request("GET", f"/library/scan/{second['scan_id']}")
+        assert waiting["state"] == "running"
+        assert waiting["progress"]["folders"] == 0
+
+        release.set()
+        done = _until_done(client, second["scan_id"])
+        assert done["state"] == "done", done
+        assert set(_files(done["plan"])) == {f"S{i}_R1.fastq" for i in range(3)}
+        assert len(held) == 2
+
+
+def test_server_close_cancels_the_deep_scan_and_refuses_new_ones(
+    tmp_path: Path,
+) -> None:
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    manager = JobManager(
+        tmp_path / "state" / "jobs", config_path=get_config_path(), allowed=[managed]
+    )
+    server = Server(0, TOKEN, manager, PathGuard([managed]), mygenomes_root=managed)
+
+    def run(walk: FolderWalk) -> dict[str, Any]:
+        assert walk.cancel is not None and walk.cancel.wait(30)
+        raise ScanCancelled
+
+    try:
+        started = server.deep_scans.start(run)
+        server.server_close()
+        deadline = time.monotonic() + 30
+        while server.deep_scans.status(started["scan_id"])["state"] == "running":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert server.deep_scans.status(started["scan_id"])["state"] == "cancelled"
+        with pytest.raises(RequestError) as refused:
+            server.deep_scans.start(run)
+        assert (refused.value.status, refused.value.code) == (503, "stopping")
+    finally:
+        server.server_close()
+        manager.shutdown()
 
 
 def test_scan_is_documented_in_openapi(tmp_path: Path) -> None:

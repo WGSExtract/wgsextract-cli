@@ -1814,6 +1814,10 @@
         },
         "limited": {
           "$ref": "#/$defs/LibraryScanLimited"
+        },
+        "skipped_links": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [

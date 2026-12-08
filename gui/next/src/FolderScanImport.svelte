@@ -108,13 +108,15 @@
     }
   }
 
-  function showPlan(result: ScanPlan) {
+  // A plan keeps the library version from before its scan, so an import
+  // after the library changed mid-scan is refused as stale.
+  function showPlan(result: ScanPlan, planVersion: string) {
     const all = [...result.entries, ...result.singlets];
     for (const item of all) {
       item.merge_into_person_id = item.existing_person_id ?? (all.length === 1 ? (initialPerson ?? "") : "");
     }
     plan = result;
-    currentVersion = version;
+    currentVersion = planVersion;
   }
 
   function limitedMessage(limited: ScanLimited) {
@@ -129,11 +131,12 @@
     error = "";
     notice = "";
     imported = undefined;
+    const planVersion = version;
     try {
       const result = await scanFolder(target, layout, originMode, own.signal);
       if (own.signal.aborted) return;
       scanned = { path: target, layout, originMode };
-      showPlan(result);
+      showPlan(result, planVersion);
     } catch (cause) {
       if (own.signal.aborted) return;
       plan = undefined;
@@ -153,6 +156,7 @@
     error = "";
     notice = "";
     deep = { folders: 0, entries: 0, files: 0 };
+    const planVersion = version;
     try {
       let view = await startDeepScan(scanned.path, scanned.layout, scanned.originMode, own.signal);
       deepId = view.scan_id;
@@ -164,7 +168,7 @@
         view = await deepScanStatus(deepId, own.signal);
       }
       if (view.state === "done" && view.plan) {
-        showPlan(view.plan);
+        showPlan(view.plan, planVersion);
       } else {
         plan = quick;
         if (view.state === "cancelled") notice = message("next.scan.deepCancelled");
@@ -326,6 +330,9 @@
           </button>
         {/if}
       </div>
+    {/if}
+    {#if plan.skipped_links}
+      <p role="status">{message("next.scan.skippedLinks", { count: formatNumber(plan.skipped_links) })}</p>
     {/if}
     {#if !proposals.length}
       <p role="status">{message("next.scan.empty")}</p>
