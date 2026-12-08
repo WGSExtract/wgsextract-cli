@@ -20,7 +20,7 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, sam_to_bam
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
-from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -223,6 +223,45 @@ def test_publication_failure_restores_the_previous_index(tmp_path, monkeypatch):
     assert index.read_bytes() == b"previous index"
     assert alternate.read_bytes() == b"alternate index"
     assert set(tmp_path.iterdir()) == {output, index, alternate}
+
+
+@pytest.mark.parametrize("previous", [b'{"previous": true}', None])
+def test_2424_rollback_removes_a_published_manifest_whose_staged_name_was_taken(
+    tmp_path, previous
+):
+    work = tmp_path / "work"
+    work.mkdir()
+    sidecar = work / "big.bin.download.json"
+    staged = tmp_path / "big.bin.partial"
+    manifest = tmp_path / "big.bin.download.json"
+    dest = tmp_path / "big.bin"
+    sidecar.write_bytes(b'{"new": true}')
+    staged.write_bytes(b"download")
+    if previous is not None:
+        manifest.write_bytes(previous)
+
+    def reject():
+        # Another writer recreates the staged manifest name as a dangling link.
+        try:
+            sidecar.symlink_to(work / "missing")
+        except OSError:
+            pytest.skip("symlinks are unavailable")
+        raise WGSExtractError("download rejected")
+
+    with pytest.raises(WGSExtractError, match="download rejected"):
+        publish_output_set(
+            {sidecar: manifest, staged: dest},
+            finalize=reject,
+            allow_empty=True,
+            retain_staged_on_error=True,
+        )
+
+    if previous is None:
+        assert not os.path.lexists(manifest)
+    else:
+        assert manifest.read_bytes() == previous
+    assert sidecar.is_symlink() and not sidecar.exists()
+    assert staged.read_bytes() == b"download" and not dest.exists()
 
 
 def test_atomic_output_publishes_the_index_its_writer_wrote(tmp_path):

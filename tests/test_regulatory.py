@@ -11,6 +11,7 @@ import signal
 import sys
 from contextlib import suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -24,6 +25,7 @@ from wgsextract_cli.api.ref import RefRegulatoryParams
 from wgsextract_cli.api.vcf import VcfRegulatoryParams
 from wgsextract_cli.commands.vcf import regulatory
 from wgsextract_cli.core import regulatory_data, regulatory_overlap
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import popen, run_command
 
 BED = (
@@ -264,6 +266,34 @@ def test_2002_screen_install_reuses_a_partial_from_the_same_source(
         result = api.ref.regulatory(RefRegulatoryParams(ref=tmp_path, download=True))
         assert result.status == "ok" and table.is_file()
         assert f"bytes={len(kept)}-" in source.gets()
+
+
+class _GuardedTemporaryDirectory(TemporaryDirectory):
+    """Fails clean-up while a lock guard inside is held, as Windows does."""
+
+    def cleanup(self) -> None:
+        try:
+            for guard in Path(self.name).glob("*.guard"):
+                with exclusive_lock(guard.with_suffix(""), timeout=0):
+                    pass
+        finally:
+            super().cleanup()
+
+
+def test_2424_screen_install_releases_download_locks_before_removing_its_stage(
+    tmp_path, monkeypatch
+):
+    table = regulatory_data.path(str(tmp_path))
+    monkeypatch.setattr(
+        regulatory_data, "TemporaryDirectory", _GuardedTemporaryDirectory
+    )
+    with serving(BED) as source:
+        monkeypatch.setattr(regulatory_data, "URL", source.url)
+        monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
+        # The API call holds output locks until it returns; the download into
+        # the temporary stage must not.
+        result = api.ref.regulatory(RefRegulatoryParams(ref=tmp_path, download=True))
+    assert result.status == "ok" and table.is_file()
 
 
 def test_1624_missing_screen_requires_download_and_is_reused_offline(

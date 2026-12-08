@@ -405,3 +405,24 @@ def test_2364_a_complete_linked_partial_is_neither_repaired_nor_published(
         assert server.gets() == [f"bytes={len(data)}-"]
     else:
         assert server.gets() == []
+
+
+def test_2424_bgzf_repair_refuses_a_partial_other_than_the_held_one(
+    server: RangeServer, bgzf_panel: Panel, tmp_path: Path
+) -> None:
+    data, (_, (_, first_end), *_) = bgzf_panel
+    damaged = _flip_bytes(0, data, first_end - 8)
+    partial = tmp_path / "panel.vcf.gz.partial"
+    partial.write_bytes(damaged)
+    held = tmp_path / "held"
+    held.write_bytes(damaged)
+    revision = ranged_revision(server.url)
+    assert revision is not None
+
+    expected = hashlib.sha256(data).hexdigest()
+    assert not repair_bgzf(
+        str(partial), server.url, revision, expected, None, held=os.stat(held)
+    )
+
+    assert partial.read_bytes() == damaged
+    assert server.gets() == []

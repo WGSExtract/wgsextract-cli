@@ -15,6 +15,7 @@ from scripts.ci_bugfix_red_green import (
     main as bugfix_main,
 )
 from scripts.ci_bugfix_red_green import (
+    run_pytest,
     targets_widened,
     touched_nodes_in_module,
     verify_red_green,
@@ -100,6 +101,24 @@ def test_2290_targets_widened_ignores_added_modules_and_named_tests() -> None:
     assert not targets_widened(entries, ["tests/test_new.py", "tests/test_old.py::t"])
     assert targets_widened(entries, ["tests/test_new.py", "tests/test_old.py"])
     assert targets_widened([("M", "tests/helpers.py")], ["tests/test_user.py"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires directory symlinks")
+def test_2290_run_pytest_keeps_junit_ids_under_symlinked_root(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    alias = tmp_path / "alias"
+    _write_files(tree, {"tests/test_sample.py": "def test_sample():\n    pass\n"})
+    alias.symlink_to(tree, target_is_directory=True)
+
+    result = run_pytest(
+        alias,
+        ["tests/test_sample.py"],
+        junit_path=tmp_path / "result.xml",
+        basetemp=tmp_path / "pytest-tmp",
+        python_executable=sys.executable,
+    )
+
+    assert result.passed == {("tests.test_sample", "test_sample")}
 
 
 def _make_fixture_repo(tmp_path: Path) -> tuple[Path, str]:

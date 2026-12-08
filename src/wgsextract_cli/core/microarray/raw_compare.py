@@ -600,7 +600,7 @@ def compare_raw_files(
     compared_on: str | None = None,
 ) -> RawCompareSummary:
     """Compare two consumer microarray RAW files and compute concordance statistics."""
-    with template_id_cache():
+    with template_id_cache(template_roots):
         parsed1 = parse_raw_file(path1, template_roots=template_roots)
         parsed2 = parse_raw_file(path2, template_roots=template_roots)
 
