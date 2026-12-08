@@ -877,7 +877,7 @@ test(
     await review.getByRole("button", { name: "Review compressed copy…" }).click();
     const confirmation = page.getByRole("dialog", { name: "Make a compressed copy?" });
     await confirmation.getByText(/Estimated disk space for the copy and index/).waitFor();
-    await confirmation.getByText(/original isn’t changed or uploaded/).waitFor();
+    await confirmation.getByText(/original isn’t changed\./).waitFor();
     await mkdir(output, { recursive: true });
     await page.screenshot({ path: `${output}large-vcf-recovery-${browser.browserType().name()}.png` });
     assert.equal(jobs.length, 0);

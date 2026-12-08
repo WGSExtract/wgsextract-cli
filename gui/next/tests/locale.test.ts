@@ -74,3 +74,33 @@ test("#2281 review: alternate-output, convert-job and disconnected messages foll
     }
   }
 });
+
+test("#2283: action labels omit offline across locales while Library privacy and network consent remain", async (t) => {
+  const { activeLocale, message, setLocale } = await import("../src/locale.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const actionKeys = [
+    "next.jobs.startOver",
+    "next.jobs.resume",
+    "next.jobs.retryAfterDownload",
+    "next.ui.jobs.alternateOutput.start-offline-in-this-folder",
+    "next.references.verified",
+    "next.data.recipe.automatic-offline",
+  ];
+  const offlineTerm = /\b(offline|hors ligne|hors connexion|desligado)\b/i;
+  for (const locale of ["en", "de", "fr", "pt-BR"] as const) {
+    setLocale(locale);
+    for (const key of actionKeys) {
+      const value = message(key);
+      assert.notEqual(value, key);
+      assert.doesNotMatch(value, offlineTerm, `${locale} ${key} should not mention offline: ${value}`);
+    }
+  }
+  setLocale("en");
+  assert.equal(message("next.jobs.startOver"), "Run again");
+  assert.equal(message("next.jobs.resume"), "Resume");
+  assert.equal(message("next.references.verified"), "Verified");
+  assert.equal(message("next.settings.stayOffline"), "Stay offline");
+  assert.match(message("next.shell.libraryHelp"), /nothing is copied or uploaded/i);
+  assert.match(message("next.data.recipe.per-run-lookups-are-unavailable-in"), /without network access/i);
+});
