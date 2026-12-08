@@ -82,13 +82,13 @@ async function walkFiles(baseDir, currentDir = baseDir, acc = []) {
 async function startFixtureServer(
   t,
   fixtureRoot,
-  { forceTruncated = false, onRegister = null, onLibraryGet = null } = {}
+  { forceTruncated = false, onRegister = null, onLibraryGet = null, onFolderScan = null, seedPeople = [] } = {}
 ) {
   const rootId = sha256(fixtureRoot);
   const rootName = basename(fixtureRoot);
   let generation = 1;
   const version = () => generation.toString(16).padStart(64, "0");
-  const people = [];
+  const people = [...seedPeople];
   const fileIndex = new Map();
   const registeredPaths = [];
 
@@ -205,14 +205,18 @@ async function startFixtureServer(
         });
       }
       const proposals = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
-      return send(200, {
+      const scanned = {
         root: rootId,
         path: data.path,
         folder_name: data.path ? data.path.split("/").at(-1) : rootName,
         proposals,
         file_count: found.length,
         truncated: forceTruncated,
-      });
+      };
+      // The response keeps the ownership read above even if the library changes while the hook holds it.
+      if (onFolderScan) await onFolderScan({ registerDirectly });
+      if (response.destroyed || response.writableEnded) return;
+      return send(200, scanned);
     }
 
     if (request.method === "POST" && url.pathname === "/v1/library/people") {
@@ -533,4 +537,79 @@ test("#2198: post-import refresh reconciles external registrations and requires 
   assert.deepEqual(people.map((person) => person.name).sort(), ["Alice External", "Bob", "Carol Smith"]);
   const aliceExternal = people.find((person) => person.name === "Alice External");
   assert.equal(aliceExternal?.files.length, 2);
+});
+
+test("#2251: a library refresh while the scan is pending blocks Add until the proposals are re-planned", async (t) => {
+  const fixtureRoot = await createFixtureTree(t);
+  let libraryReads = 0;
+  const readWaiters = [];
+  const waitForLibraryReads = (count) => {
+    const target = libraryReads + count;
+    return new Promise((resolve) => readWaiters.push({ target, resolve }));
+  };
+  let holdScan = async () => {};
+  // A pending sex check makes the app re-read the library in the background every few seconds.
+  const pollingPerson = {
+    id: "d".repeat(32),
+    name: "Dana",
+    files: [{ id: "d".repeat(64), name: "dana.bam", kind: "BAM", size_bytes: 1, status: "ready", sex_pending: true }],
+  };
+  const { discovery, rootName, people, registeredPaths } = await startFixtureServer(t, fixtureRoot, {
+    seedPeople: [pollingPerson],
+    onLibraryGet: () => {
+      libraryReads += 1;
+      for (const waiter of readWaiters.filter(({ target }) => libraryReads >= target)) {
+        readWaiters.splice(readWaiters.indexOf(waiter), 1);
+        waiter.resolve();
+      }
+    },
+    onFolderScan: (fixture) => holdScan(fixture),
+  });
+  const previewUrl = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  const panel = page.locator("section.scan-proposals");
+  const changedWhileScanning = panel.getByText("The library changed while scanning");
+
+  await page.goto(`${previewUrl}/next/add`);
+  await page.getByRole("button", { name: "Find genome files in a folder" }).click();
+  await page.getByRole("button", { name: rootName }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click();
+
+  // Background reads that find the same version leave the scan applicable. The
+  // second read after the hold starts proves the first one reached the page.
+  holdScan = () => waitForLibraryReads(2);
+  await page.getByRole("button", { name: "Scan this folder" }).click();
+  await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("button")].some((b) => b.textContent?.includes("Add all (5)") && !b.disabled)
+  );
+  assert.equal(await changedWhileScanning.count(), 0);
+
+  // Another session registers Alice's BAM while the scan response is held, and
+  // the page's background refresh picks up the newer library version.
+  holdScan = async ({ registerDirectly }) => {
+    registerDirectly("family/Alice/S101_wgs.bam", "Alice External");
+    await waitForLibraryReads(2);
+  };
+  await page.getByRole("button", { name: "Scan another folder" }).click();
+  await page.getByRole("button", { name: "Scan this folder" }).click();
+  await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
+  await changedWhileScanning.waitFor();
+  assert.equal(await page.getByRole("button", { name: "Add all (5)" }).isDisabled(), true);
+  assert.deepEqual(registeredPaths, []);
+
+  // Refreshing re-plans against the newer library: Alice's BAM is no longer proposed.
+  holdScan = async () => {};
+  await panel.getByRole("button", { name: "Refresh library" }).click();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("button")].some((b) => b.textContent?.includes("Add all (4)") && !b.disabled)
+  );
+  assert.equal(await changedWhileScanning.count(), 0);
+  await page.getByRole("button", { name: "Add all (4)" }).click();
+  await page.getByText(/Added 4 files for/).waitFor();
+
+  assert.equal(registeredPaths.includes("family/Alice/S101_wgs.bam"), false);
+  const aliceExternal = people.find((person) => person.name === "Alice External");
+  assert.deepEqual(aliceExternal?.files.map((file) => file.name).sort(), ["S101_calls.vcf", "S101_wgs.bam"]);
 });
