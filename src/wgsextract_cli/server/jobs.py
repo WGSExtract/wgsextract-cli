@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
@@ -372,7 +373,9 @@ class JobManager:
                 approved_download_plan=approved_download_plan,
                 batch=batch,
                 origin=origin,
-                allow_online_only=allow_online_only,
+                approved_online_only=submission.online_only
+                if allow_online_only
+                else (),
             )
 
     def _effective_allowed(self) -> list[str] | None:
@@ -416,7 +419,7 @@ class JobManager:
         approved_download_plan: str | None,
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
-        allow_online_only: bool = False,
+        approved_online_only: tuple[Path, ...] = (),
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -430,7 +433,9 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
-            allow_online_only=allow_online_only,
+            approved_online_only=tuple(
+                execution_context.online_only_key(path) for path in approved_online_only
+            ),
             batch=batch,
             batch_member=batch is not None,
             origin=origin,

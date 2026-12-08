@@ -17,6 +17,7 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
     library_fasta_by_signature,
+    refuse_unapproved_online_only_reference,
     resolve_reference_library,
 )
 from wgsextract_cli.core.storage_placement import warn_reference_storage
@@ -73,11 +74,16 @@ def _find_existing_fastqs(input_path: str, outdir: str) -> tuple[str, str] | Non
 
 def _long_read_reference(job: RealignJob, target: str | None) -> str | None:
     """The FASTA a long-read alignment maps to: ``target``, else the one
-    align resolves from --ref or the input's sequence dictionary."""
+    align resolves from --ref or the input's sequence dictionary. Admission
+    doesn't disclose a FASTA chosen from a library, so a server job stops
+    before fingerprinting or aligning to an online-only one."""
     if target and Path(target).is_file():
         return target
     resolved = resolve_reference(job.ref, calculate_bam_md5(job.input, None))
-    return resolved if resolved and Path(resolved).is_file() else None
+    if not resolved or not Path(resolved).is_file():
+        return None
+    refuse_unapproved_online_only_reference(resolved)
+    return resolved
 
 
 def _input_cram_reference(job: RealignJob) -> list[str]:

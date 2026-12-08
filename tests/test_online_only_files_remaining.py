@@ -578,7 +578,7 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#2253: local uncompressed FASTA + online-only .fai is blocked by default,
-    and succeeds when execution_context / worker propagates allow_online_only=True."""
+    and succeeds when execution_context / worker propagates the approved .fai."""
     fasta = tmp_path / "local.fa"
     fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8")
     fai = tmp_path / "local.fa.fai"
@@ -598,20 +598,21 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
         assert read_fai_lengths(fasta) == {}
         assert attempts == []
 
-    # 2. With allow_online_only bound in ExecutionContext, read_fai_lengths and
+    # 2. With the .fai approved in ExecutionContext, read_fai_lengths and
     # validate_calling_reference succeed on the local FASTA + online-only .fai.
     monkeypatch.setattr(
         calling_reference,
         "get_bam_header",
         lambda _p: "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n",
     )
-    with execution_context.bound(allow_online_only=True):
+    approved = frozenset({execution_context.online_only_key(fai)})
+    with execution_context.bound(approved_online_only=approved):
         assert read_fai_lengths(fasta) == {"chr1": 248956422}
         build = calling_reference.validate_calling_reference(str(bam), str(fasta))
         assert build == "hg38"
 
-    # 3. Job worker_request propagates allow_online_only transiently (never persisted
-    # in job.record()), and worker._run binds it into execution_context.
+    # 3. Job worker_request propagates the approved paths transiently (never
+    # persisted in job.record()), and worker._run binds them into execution_context.
     guard = PathGuard([tmp_path])
     manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
     try:
@@ -639,12 +640,12 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
             None,
             working_copy_overrides={},
         )
-        assert worker_req["allow_online_only"] is True
-        assert "allow_online_only" not in job.record()
+        assert worker_req["approved_online_only"] == sorted(approved)
+        assert "approved_online_only" not in job.record()
     finally:
         manager.shutdown()
 
-    # Verify worker._run binds allow_online_only into execution_context for op.run().
+    # Verify worker._run binds the approved paths into execution_context for op.run().
     observed: dict[str, Any] = {}
 
     class _FakeOutcome:
@@ -659,8 +660,8 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
         command = "bam to-cram"
 
         def run(self, *_args: Any, **_kwargs: Any) -> _FakeOutcome:
-            observed["allow_online_only"] = (
-                execution_context.current().allow_online_only
+            observed["approved_online_only"] = (
+                execution_context.current().approved_online_only
             )
             observed["lengths"] = read_fai_lengths(fasta)
             return _FakeOutcome()
@@ -683,14 +684,14 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
             "params": {},
             "config": str(tmp_path / "config.toml"),
             "allowed": [str(tmp_path)],
-            "allow_online_only": True,
+            "approved_online_only": sorted(approved),
         },
         io.StringIO(""),
         out_buf,
     )
     assert exit_code == 0
     assert observed == {
-        "allow_online_only": True,
+        "approved_online_only": approved,
         "lengths": {"chr1": 248956422},
     }
 
