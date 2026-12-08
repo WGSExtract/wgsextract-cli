@@ -6,6 +6,7 @@ import errno
 import logging
 import os
 import stat
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -418,6 +419,92 @@ def test_2252_writable_slot_is_never_restored_from(
     assert f"Didn't restore anything from {planted.parent}" in caplog.text
     assert (folder / "left.bam").read_bytes() == b"left-behind"
     assert not left.exists()
+
+
+_MACOS_ACL = pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACLs")
+_OTHERS_MAY_CHANGE = "everyone allow list,search,add_file,add_subdirectory,delete_child"
+
+
+def _add_acl_entry(path: Path, entry: str) -> None:
+    subprocess.run(["chmod", "+a", entry, str(path)], check=True)
+
+
+def _acl_entries(path: Path) -> list[str]:
+    """The ACL entries ``ls -led`` lists for ``path``, one per line."""
+    listing = subprocess.run(
+        ["ls", "-led", str(path)], check=True, capture_output=True, text=True
+    ).stdout
+    return listing.splitlines()[1:]
+
+
+@_MACOS_ACL
+def test_2374_quarantine_drops_acl_entries_inherited_from_the_output_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    _add_acl_entry(
+        output.parent, f"{_OTHERS_MAY_CHANGE},file_inherit,directory_inherit"
+    )
+    quarantine = output.parent / QUARANTINE_FOLDER
+    seen: dict[str, list[str]] = {}
+
+    def record() -> None:
+        (slot,) = (path for path in quarantine.iterdir() if path.is_dir())
+        seen.update(quarantine=_acl_entries(quarantine), slot=_acl_entries(slot))
+
+    _before_first_rename(monkeypatch, record)
+
+    _delete(output, PathGuard([root], allow_destructive=True))
+
+    assert seen == {"quarantine": [], "slot": []}
+    assert not output.exists()
+    assert not quarantine.exists()
+
+
+@_MACOS_ACL
+def test_2374_acl_writable_quarantine_is_refused_and_never_restored_from(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    planted = _leave_in_quarantine(root, folder, "planted.bam", b"planted")
+    quarantine = folder / QUARANTINE_FOLDER
+    _add_acl_entry(quarantine, _OTHERS_MAY_CHANGE)
+    guard = PathGuard([root], allow_destructive=True)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(RequestError) as error:
+        _delete(output, guard)
+
+    assert (error.value.status, error.value.code) == (500, "delete_failed")
+    assert "other users can change it" in str(error.value)
+    assert str(quarantine) in caplog.text
+    assert not (folder / "planted.bam").exists()
+    assert planted.read_bytes() == b"planted"
+    assert output.read_bytes() == b"generated"
+    assert len(_acl_entries(quarantine)) == 1
+
+
+@_MACOS_ACL
+def test_2374_acl_writable_slot_is_never_restored_from(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    planted = _leave_in_quarantine(root, folder, "planted.bam", b"planted")
+    _add_acl_entry(planted.parent, _OTHERS_MAY_CHANGE)
+    guard = PathGuard([root], allow_destructive=True)
+
+    with caplog.at_level(logging.WARNING):
+        _delete(output, guard)
+
+    assert not output.exists()
+    assert not (folder / "planted.bam").exists()
+    assert planted.read_bytes() == b"planted"
+    assert f"Didn't restore anything from {planted.parent}" in caplog.text
+    assert "other users can change it" in caplog.text
 
 
 def _quarantine_decision(

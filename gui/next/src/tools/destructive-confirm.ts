@@ -1,5 +1,6 @@
 import { message } from "../locale.ts";
 import type { Description } from "./api.ts";
+import { choiceLabel, fieldLabel as schemaFieldLabel } from "./recipe-copy.ts";
 import type { FieldSchema, Params } from "./schema.ts";
 
 export interface DestructiveTarget {
@@ -32,17 +33,20 @@ function stringParam(value: Params[string] | undefined): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function fieldLabel(key: string, schema: FieldSchema | undefined): string {
-  if (schema?.["x-ui-label-key"]) return message(schema["x-ui-label-key"]);
-  if (schema?.["x-ui-label"]) return schema["x-ui-label"];
-  return key.replace(/^./, (char) => char.toUpperCase()).replaceAll("_", " ");
+function fieldLabel(key: string, op: string): string {
+  return schemaFieldLabel(key, op);
+}
+
+function formatParamValue(value: string, schema: FieldSchema | undefined): string {
+  const trimmed = value.trim();
+  return schema?.enum?.includes(trimmed) ? choiceLabel(trimmed) : trimmed;
 }
 
 function isPathSchema(schema: FieldSchema | undefined): boolean {
   return schema?.format === "path" || schema?.items?.format === "path";
 }
 
-function pathTargetLabel(key: string, schema: FieldSchema | undefined): string {
+function pathTargetLabel(key: string, schema: FieldSchema | undefined, op: string): string {
   const kind = schema?.["x-ui-path-kind"] ?? schema?.items?.["x-ui-path-kind"];
   if (kind === "directory" || key === "workspace" || key === "outdir") {
     return message("next.tools.confirm.selectedFolder");
@@ -50,7 +54,7 @@ function pathTargetLabel(key: string, schema: FieldSchema | undefined): string {
   if (kind === "file" || key === "input" || key === "vcf_input") {
     return message("next.tools.confirm.selectedFile");
   }
-  return fieldLabel(key, schema);
+  return fieldLabel(key, op);
 }
 
 function genericTargetsAndItems(operation: Description, params: Params, fallbackItem: string) {
@@ -59,7 +63,7 @@ function genericTargetsAndItems(operation: Description, params: Params, fallback
   for (const [key, value] of Object.entries(params)) {
     const schema = operation.params.properties[key];
     if (isPathSchema(schema)) {
-      const label = pathTargetLabel(key, schema);
+      const label = pathTargetLabel(key, schema, operation.op);
       const values = Array.isArray(value) ? value.map(String) : [String(value)];
       for (const entry of values) {
         if (entry.trim()) targets.push({ label, value: entry });
@@ -68,13 +72,15 @@ function genericTargetsAndItems(operation: Description, params: Params, fallback
     }
     if (IGNORED_GENERIC_PARAMS.has(key)) continue;
     if (value === true) {
-      items.push(fieldLabel(key, schema));
+      items.push(fieldLabel(key, operation.op));
     } else if (typeof value === "string" && value.trim()) {
-      items.push(`${fieldLabel(key, schema)}: ${value.trim()}`);
+      items.push(`${fieldLabel(key, operation.op)}: ${formatParamValue(value, schema)}`);
     } else if (typeof value === "number") {
-      items.push(`${fieldLabel(key, schema)}: ${value}`);
+      items.push(`${fieldLabel(key, operation.op)}: ${value}`);
     } else if (Array.isArray(value) && value.length) {
-      items.push(`${fieldLabel(key, schema)}: ${value.map(String).join(", ")}`);
+      items.push(
+        `${fieldLabel(key, operation.op)}: ${value.map((entry) => formatParamValue(String(entry), schema?.items)).join(", ")}`
+      );
     }
   }
   return { targets, items: items.length ? items : [fallbackItem] };

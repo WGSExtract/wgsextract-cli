@@ -21,8 +21,20 @@ class ErrorDetail(TypedDict):
     message: str
 
 
-class Error(TypedDict):
+class ErrorRequired(TypedDict):
     error: ErrorDetail
+
+
+class OnlineOnlyDisclosure(TypedDict):
+    """The online-only files a 409 ``file_online_only`` names, and the
+    digest to send back as ``online_only_digest`` to approve exactly them."""
+
+    files: list[str]
+    digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+
+
+class Error(ErrorRequired, total=False):
+    online_only: OnlineOnlyDisclosure
 
 
 class OfflineRerun(TypedDict):
@@ -120,6 +132,8 @@ class EstimateRequired(TypedDict):
 
 class Estimate(EstimateRequired, total=False):
     removal_targets: list[str]
+    # Approves exactly the online-only files this check named (#2375).
+    online_only_digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
 
 
 class Health(TypedDict):

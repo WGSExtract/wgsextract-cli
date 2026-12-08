@@ -12,19 +12,17 @@ if __package__ in {None, ""}:
 
 from scripts.ci_certifications import CertificationTestFailure  # noqa: E402
 from scripts.ci_certify import (  # noqa: E402
-    changed_paths,
     generic_commands,
     git,
+    head_selection,
     host_platform,
     platform_commands,
     required_environments,
     run_layer,
-    selection,
 )
 from scripts.ci_certify_inputs import validate_environments, validate_reference  # noqa: E402
 from scripts.ci_certify_ssh import RESULT  # noqa: E402
-from scripts.ci_changes import ready_optional_tests, setup_checks  # noqa: E402
-from scripts.ci_select_tests import select_tests  # noqa: E402
+from scripts.ci_changes import setup_checks  # noqa: E402
 
 
 def verify_checkout(sha: str, expected_platform: str) -> str:
@@ -48,12 +46,10 @@ def execute(
     prepared_only: bool = False,
 ) -> None:
     verify_checkout(sha, platform)
-    paths = changed_paths(base, sha)
-    affected = select_tests(paths)
-    optional_tests = tuple(ready_optional_tests(paths, affected))
-    cli, targets = selection(paths, platform)
+    head = head_selection(base, sha, platform)
+    cli, targets = head.cli, head.platform_targets
     environments = required_environments(
-        name, platform, cli, targets, optional_tests=optional_tests
+        name, platform, cli, targets, optional_tests=head.optional_tests
     )
     setup = ["pixi", "run", "--no-install", "python", "scripts/ci_certify_setup.py"]
     for environment in environments:
@@ -86,14 +82,14 @@ def execute(
             )
     verify_checkout(sha, platform)
     commands = (
-        generic_commands(paths, affected)
+        generic_commands(head.paths, head.affected, repository=head.repository)
         if name == "generic"
         else platform_commands(
             platform,
             targets,
             not cli,
-            optional_tests=optional_tests,
-            setup_selected=setup_checks(paths),
+            optional_tests=head.optional_tests,
+            setup_selected=setup_checks(head.paths),
         )
     )
     run_layer(name, commands, sha, workers, stream_output=True)

@@ -162,7 +162,7 @@ export function activeToolDrafts(ctx: ActiveDraftContext): Record<string, Draft>
 
 export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   const values = activeToolDrafts(ctx);
-  const validated = collectParams(ctx.details.params, values);
+  const validated = collectParams(ctx.details.params, values, ctx.op);
   forceOffline(ctx.op, ctx.details.params, validated.params);
   normalizeRecipeParams(ctx.op, validated.params);
   if (ctx.requirePair) validated.params.require_pair = true;

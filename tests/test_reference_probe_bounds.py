@@ -423,7 +423,9 @@ def test_2291_an_unconfirmed_reference_names_every_online_only_fasta_it_may_use(
         submission.require_admissible()
     assert (refused.value.status, refused.value.code) == (409, "file_online_only")
     assert "b.fa" in str(refused.value)
-    submission.require_admissible(allow_online_only=True)
+    submission.require_admissible(
+        allow_online_only=True, online_only_digest=submission.online_only_digest
+    )
     # Nothing it may select is online-only: nothing to disclose.
     (genomes / "b.fa").unlink()
     _admit(tmp_path, bam)
@@ -452,7 +454,9 @@ def test_2291_admission_refuses_when_an_input_manifest_hides_the_fasta(
         submission.require_admissible()
     assert (refused.value.status, refused.value.code) == (409, "reference_unconfirmed")
     assert "manifest.json" in str(refused.value)
-    submission.require_admissible(allow_online_only=True)
+    submission.require_admissible(
+        allow_online_only=True, online_only_digest=submission.online_only_digest
+    )
 
 
 @needs_tools("bcftools", "samtools")

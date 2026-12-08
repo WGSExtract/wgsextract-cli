@@ -1,8 +1,16 @@
 <script lang="ts">
   import { tick } from "svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
-  import { jobMayHaveStarted, JobRequestError, onlineOnlyName, type Job, type JobsApi } from "../../jobs/api.ts";
+  import {
+    jobMayHaveStarted,
+    JobRequestError,
+    onlineOnlyName,
+    type Job,
+    type JobsApi,
+    type OnlineOnlyApproval,
+  } from "../../jobs/api.ts";
   import type { DownloadConsent as Consent } from "../../jobs/consent.ts";
+  import { jobTitle } from "../../jobs/details.ts";
   import DownloadConsent from "../../jobs/DownloadConsent.svelte";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
   import JobFailure from "../../jobs/JobFailure.svelte";
@@ -12,13 +20,13 @@
   import JobProgress from "./JobProgress.svelte";
 
   let { job, api, store }: { job: Job; api?: JobsApi; store: JobsStore } = $props();
-  let consent = $state<{ details: Consent; allowOnlineOnly: boolean }>();
-  let onlineOnly = $state<{ approval?: string; name: string }>();
+  let consent = $state<{ details: Consent; onlineOnly?: OnlineOnlyApproval }>();
+  let onlineOnly = $state<{ approval?: string; name: string; digest?: string }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let failed = $state(false);
   const pending = $derived(store.rerunState(job.id));
 
-  async function review(approval?: string, allowOnlineOnly = false) {
+  async function review(approval?: string, approvedOnlineOnly?: OnlineOnlyApproval) {
     if (!api || store.disconnected || store.alternateAttempts.has(job.id)) return;
     const previous = job.id;
     const attempt = store.reserveRerun(previous);
@@ -26,14 +34,18 @@
     failed = false;
     onlineOnly = undefined;
     try {
-      const next = await api.rerun(previous, false, approval, true, allowOnlineOnly);
+      const next = await api.rerun(previous, false, approval, true, approvedOnlineOnly);
       if (!next?.id || next.id === previous) throw new Error("Missing rerun receipt");
       attempt.markAccepted(next.id);
     } catch (error) {
       if (error instanceof JobRequestError && error.consent) {
-        consent = { details: error.consent, allowOnlineOnly };
+        consent = { details: error.consent, onlineOnly: approvedOnlineOnly };
       } else if (error instanceof JobRequestError && error.status === 409 && error.code === "file_online_only") {
-        onlineOnly = { approval, name: onlineOnlyName(error.message, job.op) };
+        onlineOnly = {
+          approval,
+          name: onlineOnlyName(error.message, jobTitle(job), error.onlineOnly?.files),
+          digest: error.onlineOnly?.digest,
+        };
         await tick();
         onlineDialog?.showModal();
       } else {
@@ -73,9 +85,9 @@
       consent = undefined;
     }}
     accept={(approval: string) => {
-      const allowOnlineOnly = consent?.allowOnlineOnly ?? false;
+      const approvedOnlineOnly = consent?.onlineOnly;
       consent = undefined;
-      void review(approval, allowOnlineOnly);
+      void review(approval, approvedOnlineOnly);
     }}
   />
 {/if}
@@ -86,6 +98,6 @@
   confirm={() => {
     const request = onlineOnly;
     onlineOnly = undefined;
-    if (request) void review(request.approval, true);
+    if (request) void review(request.approval, { digest: request.digest });
   }}
 />

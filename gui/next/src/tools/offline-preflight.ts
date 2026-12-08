@@ -5,6 +5,7 @@ import { ApiError, type Diagnostic } from "./api.ts";
 import { sourcePath } from "./context.ts";
 import { formText } from "./form-text.ts";
 import type { PickedSource } from "./multi-sources.ts";
+import { fieldLabel } from "./recipe-copy.ts";
 import { fieldType, groupedFields, pathField, type Draft, type InputSchema, type Params } from "./schema.ts";
 
 export interface OnlineOnlyTarget {
@@ -13,13 +14,14 @@ export interface OnlineOnlyTarget {
 }
 
 export function onlineOnlyInputs(options: {
+  op?: string;
   schema?: InputSchema;
   values: Record<string, Draft>;
   library?: Library;
   multi: readonly PickedSource[];
   diagnostics?: readonly Diagnostic[];
 }): OnlineOnlyTarget[] {
-  const { schema, values, library, multi, diagnostics } = options;
+  const { op, schema, values, library, multi, diagnostics } = options;
   const byPath = new Map<string, GenomeFile>();
   for (const file of [
     ...(library?.people.flatMap(({ files }) => files) ?? []),
@@ -64,8 +66,8 @@ export function onlineOnlyInputs(options: {
       const name = issue.path.split(/[/\\]/).at(-1) || issue.path;
       add(`path:${issue.path}`, name);
     } else {
-      const label = issue.field ?? issue.code;
-      add(`diag:${label}:${issue.message}`, label);
+      const label = issue.field ? fieldLabel(issue.field, op) : message("next.tools.unknownField");
+      add(`diag:${issue.field ?? issue.code}:${issue.message}`, label);
     }
   }
   return result;

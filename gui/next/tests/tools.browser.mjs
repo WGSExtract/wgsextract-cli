@@ -1200,6 +1200,57 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
 });
 
 test(
+  "#2282: compatibility strip and advanced options show humanised labels without raw identifiers",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    const operation = {
+      op: "reads/align",
+      kind: "job",
+      params: {
+        properties: {
+          r1: { type: "string", format: "path" },
+          platform: {
+            type: "string",
+            enum: ["illumina", "dnbseq", "ultima", "pacbio", "hifi", "clr", "ont", "nanopore"],
+            description: "Sequencing platform (default: illumina).",
+          },
+          future_flag: {
+            type: "boolean",
+            "x-ui-label": "Future flag",
+            "x-ui-help": "Raw CLI help with ``future_flag`` and None.",
+          },
+        },
+      },
+    };
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route("**/v1/ops/reads/align", (route) => route.fulfill({ json: operation }));
+    await page.goto(`${url}/next/tools/align`);
+
+    const compat = page.getByRole("region", { name: "Input compatibility" });
+    await compat
+      .getByText("Illumina, DNBSEQ, Ultima, PacBio HiFi, PacBio CLR, and Oxford Nanopore", { exact: true })
+      .waitFor();
+    assert.doesNotMatch(await compat.innerText(), /\b(?:illumina|dnbseq|ultima|pacbio|hifi|clr|ont|nanopore)\b/);
+
+    await page.getByText("Aligner and resources", { exact: true }).click();
+    const platformSelect = page.getByRole("combobox", { name: "Sequencing platform" });
+    await platformSelect.waitFor();
+    const optionLabels = await platformSelect.locator("option").allInnerTexts();
+    assert.ok(optionLabels.includes("Oxford Nanopore"));
+    assert.ok(optionLabels.includes("PacBio HiFi"));
+    assert.ok(optionLabels.includes("PacBio CLR"));
+    assert.ok(!optionLabels.includes("ont"));
+    assert.ok(!optionLabels.includes("nanopore"));
+    assert.equal(await page.getByText("Sequencing platform (default: illumina).").count(), 0);
+    assert.equal(await page.getByText(/Raw CLI help/).count(), 0);
+    await page.getByRole("combobox", { name: "Option", exact: true }).waitFor();
+    await assertMainFits(page);
+  }
+);
+
+test(
   "#2238: removing AADR 2M after an uncertain ToolForm submission blocks replay with the readiness prompt until reinstalled",
   { timeout: 45_000 },
   async (t) => {
@@ -1530,5 +1581,290 @@ test(
     await resend.and(page.locator(":enabled")).click();
     await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
     assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  }
+);
+
+test(
+  "#2375: a tool whose online-only files changed after approval checks again and shows the new list",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page);
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    let files = ["/allowed/reads.bam"];
+    const offline = (path) => ({
+      code: "input_online_only",
+      field: "input",
+      severity: "warning",
+      message: `Make ${path.split("/").at(-1)} available on this device first.`,
+      path,
+    });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: { ...ready, diagnostics: files.map(offline), online_only_digest: files.length > 1 ? current : shown },
+      })
+    );
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      submissions.push(query.get("online_only_digest"));
+      if (query.get("online_only_digest") !== current) {
+        // The index went online-only after the person approved the BAM alone.
+        files = ["/allowed/reads.bam", "/allowed/reads.bam.bai"];
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "file_online_only", message: "The online-only files changed since they were approved." },
+            online_only: { files: ["reads.bam", "reads.bam.bai"], digest: current },
+          },
+        });
+      }
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
+    await strip.getByRole("button", { name: "Estimate coverage", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/reads\.bam/).waitFor();
+    assert.equal(await dialog.getByText(/reads\.bam\.bai/).count(), 0);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await dialog.getByText(/reads\.bam\.bai/).waitFor();
+    assert.deepEqual(submissions, [shown]);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.deepEqual(submissions, [shown, current]);
+  }
+);
+
+test(
+  "#2376: after recovering an uncertain dry run, Start runs a fresh normal check and submits the real job",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = "vcf/chain-annotate";
+    const operation = {
+      op,
+      kind: "job",
+      params: {
+        required: ["vcf_input"],
+        properties: {
+          vcf_input: { type: "string", format: "path" },
+          annotations: { type: "string", default: "clinvar,revel" },
+          dry_run: { type: "boolean", default: false },
+        },
+      },
+    };
+    const jobList = [];
+    const estimates = [];
+    const attempts = [];
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route(`**/v1/ops/${op}`, (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: operation });
+      const id = route.request().headers()["x-wgse-job-id"];
+      const body = route.request().postDataJSON();
+      attempts.push({ id, body });
+      if (attempts.length === 1) return route.abort();
+      jobList.push({
+        id,
+        op,
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ afterAttempts: attempts.length, params: body?.params });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    const dryRun = strip.getByRole("button", { name: "Dry run", exact: true });
+    const start = strip.getByRole("button", { name: "Run chain", exact: true });
+    await dryRun.and(page.locator(":enabled")).click();
+
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.dry_run, true);
+    assert.equal(attempts[0].body.vcf_input, "/fixture/calls.vcf.gz");
+    assert.equal(attempts[0].body.annotations, "clinvar,revel,gtex");
+
+    await resend.click();
+    await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[1], attempts[0]);
+
+    const realSubmission = page.waitForRequest(
+      (request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST"
+    );
+    await start.and(page.locator(":enabled")).click();
+    await realSubmission;
+    assert.equal(attempts.length, 3);
+    assert.notEqual(attempts[2].id, attempts[0].id);
+    assert.notEqual(attempts[2].body.dry_run, true);
+    assert.equal(attempts[2].body.vcf_input, "/fixture/calls.vcf.gz");
+    assert.equal(attempts[2].body.annotations, "clinvar,revel,gtex");
+    assert.ok(
+      estimates.some((entry) => entry.afterAttempts === 2 && entry.params?.dry_run !== true),
+      `expected a fresh non-dry-run estimate after replay, got ${JSON.stringify(estimates)}`
+    );
+    await strip.getByRole("link", { name: "View result", exact: true }).waitFor();
+  }
+);
+
+test(
+  "#2376 + #2375: dry-run recovery and subsequent Start carry updated online-only approval digests",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = "vcf/chain-annotate";
+    const operation = {
+      op,
+      kind: "job",
+      params: {
+        required: ["vcf_input"],
+        properties: {
+          vcf_input: { type: "string", format: "path" },
+          annotations: { type: "string", default: "clinvar,revel" },
+          dry_run: { type: "boolean", default: false },
+        },
+      },
+    };
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    let files = ["/fixture/calls.vcf.gz"];
+    const offline = (path) => ({
+      code: "input_online_only",
+      field: "vcf_input",
+      severity: "warning",
+      message: `Make ${path.split("/").at(-1)} available on this device first.`,
+      path,
+    });
+    const jobList = [];
+    const attempts = [];
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route(/\/v1\/ops\/vcf\/chain-annotate(?:\?.*)?$/, (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: operation });
+      const query = new URL(route.request().url()).searchParams;
+      const id = route.request().headers()["x-wgse-job-id"];
+      const body = route.request().postDataJSON();
+      const digest = query.get("online_only_digest");
+      attempts.push({ id, body, digest, allow: query.get("allow_online_only") });
+      if (attempts.length === 1) return route.abort();
+      if (digest !== current) {
+        files = ["/fixture/calls.vcf.gz", "/fixture/calls.vcf.gz.tbi"];
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "file_online_only", message: "The online-only files changed since they were approved." },
+            online_only: { files: ["calls.vcf.gz", "calls.vcf.gz.tbi"], digest: current },
+          },
+        });
+      }
+      jobList.push({
+        id,
+        op,
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ready: true,
+          steps: [],
+          diagnostics: files.map(offline),
+          uncertainty: [],
+          online_only_digest: files.length > 1 ? current : shown,
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await page.getByRole("status").filter({ hasText: "Make calls.vcf.gz available on this device first." }).waitFor();
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    const dryRun = strip.getByRole("button", { name: "Dry run", exact: true });
+    const start = strip.getByRole("button", { name: "Run chain", exact: true });
+    await dryRun.and(page.locator(":enabled")).click();
+
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/calls\.vcf\.gz/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].digest, shown);
+    assert.equal(attempts[0].body.dry_run, true);
+
+    // Replay with the old digest gets 409 file_online_only, re-checks, and prompts with the new list.
+    await resend.click();
+    await dialog.getByText(/calls\.vcf\.gz\.tbi/).waitFor();
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1].id, attempts[0].id);
+    assert.equal(attempts[1].digest, shown);
+
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    assert.equal(attempts.length, 3);
+    assert.equal(attempts[2].id, attempts[0].id);
+    assert.equal(attempts[2].digest, current);
+    assert.equal(attempts[2].body.dry_run, true);
+
+    const realSubmission = page.waitForRequest(
+      (request) => request.url().includes(`/v1/ops/${op}`) && request.method() === "POST"
+    );
+    await start.and(page.locator(":enabled")).click();
+    await realSubmission;
+    assert.equal(attempts.length, 4);
+    assert.notEqual(attempts[3].id, attempts[0].id);
+    assert.notEqual(attempts[3].body.dry_run, true);
+    assert.equal(attempts[3].allow, "1");
+    assert.equal(attempts[3].digest, current);
+    await strip.getByRole("link", { name: "View result", exact: true }).waitFor();
   }
 );

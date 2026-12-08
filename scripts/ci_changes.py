@@ -35,6 +35,7 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     SITE_SOURCE_VALIDATORS,
     docs_test_targets,
     structural_test_targets,
+    target_exists,
     test_inputs,
 )
 from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS  # noqa: E402
@@ -115,20 +116,28 @@ def queue_runners(
     ]
 
 
-def queue_test_targets(paths: list[str]) -> list[str]:
-    tests = set(QUEUE_SMOKE_TESTS) | structural_test_targets(paths)
+def queue_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
+    tests = set(QUEUE_SMOKE_TESTS) | structural_test_targets(
+        paths, repository=repository
+    )
     if any(
         (path.startswith("src/wgsextract_cli/") and path.endswith(".py"))
         or path == HELP_BUDGET_TEST.split("::")[0]
         for path in paths
     ):
         tests.add(HELP_BUDGET_TEST)
-    return sorted(tests)
+    return sorted(test for test in tests if target_exists(test, repository))
 
 
-def ready_optional_tests(paths: list[str], affected: list[str] | str) -> list[str]:
+def ready_optional_tests(
+    paths: list[str], affected: list[str] | str, *, repository: Path = ROOT
+) -> list[str]:
     return routed_suites(
-        paths, select_tests(paths, known_only=True) if affected == "all" else affected
+        paths,
+        select_tests(paths, repository=repository, known_only=True)
+        if affected == "all"
+        else affected,
+        repository=repository,
     )
 
 
@@ -145,7 +154,11 @@ def documentation_targets(
 ) -> list[str]:
     targets = docs_test_targets(paths, repository=repository)
     if isinstance(tests, list):
-        targets += sorted((set(tests) & DOCS_TEST_MODULES) - set(targets))
+        targets += sorted(
+            test
+            for test in (set(tests) & DOCS_TEST_MODULES) - set(targets)
+            if target_exists(test, repository)
+        )
     return targets
 
 

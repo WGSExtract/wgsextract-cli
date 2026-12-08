@@ -730,7 +730,7 @@ test(
     await timeline.getByText("Extract reads").waitFor();
     await timeline.getByText("Align reads").waitFor();
     assert.equal(await timeline.getByRole("listitem").count(), 2);
-    assert.equal(await page.getByRole("article", { name: "deps/list" }).count(), 0);
+    assert.equal(await page.getByRole("article", { name: /List analysis tools|deps\/list/ }).count(), 0);
     const attention = page.getByRole("region", { name: "Needs you" });
     await attention.getByText("Output disk is full.").waitFor();
     await attention.getByText("Index couldn’t be written.").waitFor();
@@ -1623,6 +1623,8 @@ test(
     );
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByText("Call SNPs", { exact: true }).waitFor();
+    assert.equal(await card.getByText("vcf/snp", { exact: true }).count(), 0);
     assert.match(
       await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
       /op=reads%2Findex/
@@ -1688,6 +1690,67 @@ test(
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true }]);
+  }
+);
+
+test(
+  "#2375: a rerun whose online-only files changed after approval asks again with the new list",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    const bodies = [];
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "cloud-failed",
+              op: "info",
+              status: "failed",
+              created: "2026-01-01",
+              output_count: 0,
+              error: { code: "failed", message: "Stopped." },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/cloud-failed/rerun", async (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      if (body.onlineOnlyDigest === current) {
+        await route.fulfill({ status: 202, json: { id: "cloud-rerun-2", rerun_of: "cloud-failed" } });
+        return;
+      }
+      // The index went online-only after the person approved the BAM alone.
+      const files = body.onlineOnlyDigest === shown ? ["cloud.bam", "cloud.bam.bai"] : ["cloud.bam"];
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: { code: "file_online_only", message: `Make ${files.join(", ")} available on this device first.` },
+          online_only: { files, digest: body.onlineOnlyDigest === shown ? current : shown },
+        },
+      });
+    });
+    await page.goto(`${url}/next/jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByRole("button", { name: "Run again offline" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await dialog.getByText(/cloud\.bam\.bai/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByText("Queued the new job.").waitFor();
+    assert.deepEqual(bodies, [
+      { resume: false },
+      { resume: false, allowOnlineOnly: true, onlineOnlyDigest: shown },
+      { resume: false, allowOnlineOnly: true, onlineOnlyDigest: current },
+    ]);
   }
 );
 

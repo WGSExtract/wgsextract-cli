@@ -553,7 +553,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
   await page.getByText("Y-DNA analysis is unavailable", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
   await page.getByText("More options", { exact: true }).click();
-  await page.getByRole("combobox", { name: /Force/ }).selectOption("true");
+  await page.getByRole("combobox", { name: /Bypass the female-sample safeguard/ }).selectOption("true");
   assert.equal((await forced.promise).input, "/data/sample.bam");
   await page.getByText("Continuing because --force was set.", { exact: true }).waitFor();
   assert.equal(submittedForce, false);

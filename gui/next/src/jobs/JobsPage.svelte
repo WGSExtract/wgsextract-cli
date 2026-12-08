@@ -18,6 +18,7 @@
     type HistoryRemovalRequest,
     type Job,
     type JobsApi,
+    type OnlineOnlyApproval,
   } from "./api.ts";
   import { recoveryLink } from "./details.ts";
   import type { DownloadConsent as Consent } from "./consent.ts";
@@ -78,8 +79,15 @@
   let busy = $state(false);
   let reconnecting = $state(false);
   let target = $state<Job>();
-  let download = $state<{ job: Job; details: Consent; review: boolean; allowOnlineOnly: boolean }>();
-  let onlineOnly = $state<{ job: Job; resume: boolean; approval?: string; review: boolean; name: string }>();
+  let download = $state<{ job: Job; details: Consent; review: boolean; onlineOnly?: OnlineOnlyApproval }>();
+  let onlineOnly = $state<{
+    job: Job;
+    resume: boolean;
+    approval?: string;
+    review: boolean;
+    name: string;
+    digest?: string;
+  }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let historyRemoval = $state<HistoryRemovalRequest>();
   let confirmation: HTMLDialogElement;
@@ -99,7 +107,7 @@
     run: () => Promise<unknown>,
     success = "",
     job?: Job,
-    options?: { resume: boolean; approval?: string; review: boolean; allowOnlineOnly?: boolean }
+    options?: { resume: boolean; approval?: string; review: boolean; onlineOnly?: OnlineOnlyApproval }
   ) {
     if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
@@ -134,7 +142,7 @@
           job,
           details: error.consent,
           review: options?.review ?? false,
-          allowOnlineOnly: options?.allowOnlineOnly ?? false,
+          onlineOnly: options?.onlineOnly,
         };
         return;
       }
@@ -150,7 +158,8 @@
           resume: options.resume,
           approval: options.approval,
           review: options.review,
-          name: onlineOnlyName(error.message, titleFor(job)),
+          name: onlineOnlyName(error.message, titleFor(job), error.onlineOnly?.files),
+          digest: error.onlineOnly?.digest,
         };
         await tick();
         onlineDialog?.showModal();
@@ -184,13 +193,13 @@
     const request = download;
     download = undefined;
     if (request) {
-      const { job, review, allowOnlineOnly } = request;
+      const { job, review, onlineOnly } = request;
       const resume = !review;
-      void act(() => api.rerun(job.id, resume, approval, review, allowOnlineOnly), text.queuedNew, job, {
+      void act(() => api.rerun(job.id, resume, approval, review, onlineOnly), text.queuedNew, job, {
         resume,
         approval,
         review,
-        allowOnlineOnly,
+        onlineOnly,
       });
     }
   }
@@ -199,12 +208,14 @@
     const request = onlineOnly;
     onlineOnly = undefined;
     if (request) {
-      const { job, resume, approval, review } = request;
-      void act(() => api.rerun(job.id, resume, approval, review, true), text.queuedNew, job, {
+      const { job, resume, approval, review, digest } = request;
+      // Approves only the files the dialog listed; a changed list is refused and shown again.
+      const onlineOnly = { digest };
+      void act(() => api.rerun(job.id, resume, approval, review, onlineOnly), text.queuedNew, job, {
         resume,
         approval,
         review,
-        allowOnlineOnly: true,
+        onlineOnly,
       });
     }
   }

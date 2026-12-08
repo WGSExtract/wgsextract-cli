@@ -14,6 +14,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -474,7 +475,9 @@ def platform_commands(
     return commands
 
 
-def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[str]]:
+def generic_commands(
+    paths: list[str], targets: list[str] | str, *, repository: Path
+) -> list[list[str]]:
     pixi = ["pixi", "run", "--no-install"]
     commands = [
         [*pixi, "ruff", "check", "."],
@@ -484,11 +487,11 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
         [*pixi, "python", "scripts/validate_github_actions.py"],
         [*pixi, "python", "scripts/validate_site_sources.py"],
     ]
-    policy = ci_test_targets(paths)
+    policy = ci_test_targets(paths, repository=repository)
     if policy:
         commands.append([*pixi, "pytest", *policy])
     python_files = [
-        path for path in paths if path.endswith(".py") and Path(path).is_file()
+        path for path in paths if path.endswith(".py") and (repository / path).is_file()
     ]
     cli_files = [path for path in python_files if not path.startswith("gui/")]
     gui_files = [path for path in python_files if path.startswith("gui/")]
@@ -525,12 +528,13 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
                 ],
             ]
         )
-    docs = documentation_targets(paths, targets)
+    docs = documentation_targets(paths, targets, repository=repository)
     if docs:
         commands.append([*pixi, "pytest", *docs])
-    if site_validation(paths) or routes(paths)["site"]:
+    site_routed = routes(paths, repository=repository)["site"]
+    if site_validation(paths) or site_routed:
         commands.append([*pixi, "python", "gui/scripts/validate_site_sources.py"])
-    if routes(paths)["site"]:
+    if site_routed:
         commands.append([*pixi, "-e", "dev", "python", "scripts/build_site.py"])
         commands.append([*pixi, "python", "gui/scripts/build_site.py"])
         commands.append(
@@ -551,8 +555,10 @@ def changed_paths(base: str, sha: str) -> list[str]:
     return changed.decode().rstrip("\0").split("\0") if changed else []
 
 
-def selection(paths: list[str], host: str) -> tuple[bool, list[str] | str]:
-    selected = routes(paths)
+def selection(
+    paths: list[str], host: str, *, repository: Path
+) -> tuple[bool, list[str] | str]:
+    selected = routes(paths, repository=repository)
     os = {
         "linux-x64": "ubuntu",
         "linux-arm64": "arm64",
@@ -561,8 +567,46 @@ def selection(paths: list[str], host: str) -> tuple[bool, list[str] | str]:
         "windows-x64": "windows",
     }[host]
     return selected["cli"], os_selection(
-        paths, select_tests(paths), cli=selected["cli"]
+        paths,
+        select_tests(paths, repository=repository),
+        cli=selected["cli"],
+        repository=repository,
     )[os]
+
+
+@dataclass(frozen=True)
+class HeadSelection:
+    """What one PR head certifies, read only from the checkout under test.
+
+    A trusted certifier may run its own main-checkout scripts inside the PR
+    worktree. Main can hold tests the head lacks (#2417), so the import graph
+    and test files come from the head's tree, and the paths from its diff
+    against the merge base.
+    """
+
+    repository: Path
+    paths: list[str]
+    affected: list[str] | str
+    optional_tests: tuple[str, ...]
+    cli: bool
+    platform_targets: list[str] | str
+
+
+def head_selection(base: str, sha: str, host: str) -> HeadSelection:
+    repository = Path(git("rev-parse", "--show-toplevel"))
+    paths = changed_paths(base, sha)
+    affected = select_tests(paths, repository=repository)
+    cli, platform_targets = selection(paths, host, repository=repository)
+    return HeadSelection(
+        repository=repository,
+        paths=paths,
+        affected=affected,
+        optional_tests=tuple(
+            ready_optional_tests(paths, affected, repository=repository)
+        ),
+        cli=cli,
+        platform_targets=platform_targets,
+    )
 
 
 def required_environments(
@@ -686,21 +730,20 @@ def main() -> None:
         return
     host = host_platform()
     subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
-    paths = changed_paths(pr["base"]["sha"], sha)
-    targets = select_tests(paths)
-    optional_tests = tuple(ready_optional_tests(paths, targets))
-    cli, platform_targets = selection(paths, host)
+    head = head_selection(pr["base"]["sha"], sha, host)
     layers = {}
     if not args.generic_only:
         layers[host] = platform_commands(
             host,
-            platform_targets,
-            not cli,
-            optional_tests=optional_tests,
-            setup_selected=setup_checks(paths),
+            head.platform_targets,
+            not head.cli,
+            optional_tests=head.optional_tests,
+            setup_selected=setup_checks(head.paths),
         )
     if not args.platform_only:
-        layers["generic"] = generic_commands(paths, targets)
+        layers["generic"] = generic_commands(
+            head.paths, head.affected, repository=head.repository
+        )
     summaries = []
     for name, commands in layers.items():
 
@@ -710,7 +753,11 @@ def main() -> None:
         ) -> tuple[str, str]:
             validate_environments(
                 required_environments(
-                    name, host, cli, platform_targets, optional_tests=optional_tests
+                    name,
+                    host,
+                    head.cli,
+                    head.platform_targets,
+                    optional_tests=head.optional_tests,
                 )
             )
             summary, log = run_layer(name, commands, sha, args.workers)
