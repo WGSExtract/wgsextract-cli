@@ -9,6 +9,7 @@ import os as os
 import shutil
 import subprocess as subprocess
 import sys as sys
+from collections.abc import Iterator
 from pathlib import Path as Path
 from pathlib import PurePosixPath as PurePosixPath
 from typing import Any as Any
@@ -875,53 +876,60 @@ def _scans_repository(test: Path, source: str) -> bool:
     tree = ast.parse(source)
     top_directories = frozenset(c.name for c in ROOT.iterdir() if c.is_dir())
     resolver = RepositoryInputs(ROOT, test, tree, top_directories)
-    functions = {
-        node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-    }
+    nodes = list(ast.walk(tree))
+    functions = {node.name: node for node in nodes if isinstance(node, ast.FunctionDef)}
+    calls = [node for node in nodes if isinstance(node, ast.Call)]
     # Helper parameters that some call in the module binds to the repository root.
     root_parameters = {
         (call.func.id, parameter.arg)
-        for call in ast.walk(tree)
-        if isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id in functions
+        for call in calls
+        if isinstance(call.func, ast.Name) and call.func.id in functions
         for parameter, argument in zip(
             functions[call.func.id].args.args, call.args, strict=False
         )
         if resolver.value(argument) == ROOT
     }
-    scopes: list[tuple[str, ast.AST]] = [("", tree), *functions.items()]
-    for scope, node in scopes:
+    parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
 
-        def is_root(value: ast.AST | None, scope: str = scope) -> bool:
-            if isinstance(value, ast.Name) and (scope, value.id) in root_parameters:
-                return True
-            return value is not None and resolver.value(value) == ROOT
+    def scopes(call: ast.Call) -> Iterator[str]:
+        """The module and each helper (by name) whose body holds ``call``."""
+        yield ""
+        node = parents.get(call)
+        while node is not None:
+            if isinstance(node, ast.FunctionDef) and functions[node.name] is node:
+                yield node.name
+            node = parents.get(node)
 
-        for call in ast.walk(node):
-            if not isinstance(call, ast.Call):
-                continue
-            function = call.func
-            keywords = {keyword.arg: keyword.value for keyword in call.keywords}
-            name = function.attr if isinstance(function, ast.Attribute) else ""
-            receiver = function.value if isinstance(function, ast.Attribute) else None
-            literals = {
-                item.value
-                for item in ast.walk(call)
-                if isinstance(item, ast.Constant) and isinstance(item.value, str)
-            }
-            pattern = call.args[0] if call.args else None
-            recursive = not (
-                isinstance(pattern, ast.Constant)
-                and isinstance(pattern.value, str)
-                and "**" not in pattern.value
-            )
+    for call in calls:
+        function = call.func
+        keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+        name = function.attr if isinstance(function, ast.Attribute) else ""
+        receiver = function.value if isinstance(function, ast.Attribute) else None
+        pattern = call.args[0] if call.args else None
+        recursive = not (
+            isinstance(pattern, ast.Constant)
+            and isinstance(pattern.value, str)
+            and "**" not in pattern.value
+        )
+        for scope in scopes(call):
+
+            def is_root(value: ast.AST | None, scope: str = scope) -> bool:
+                if isinstance(value, ast.Name) and (scope, value.id) in root_parameters:
+                    return True
+                return value is not None and resolver.value(value) == ROOT
+
             if (
                 (name == "walk" and is_root(pattern))
                 or (name == "rglob" and is_root(receiver))
                 or (name == "glob" and recursive and is_root(receiver))
                 or (name in {"glob", "iglob"} and is_root(keywords.get("root_dir")))
-                or ("ls-files" in literals and is_root(keywords.get("cwd")))
+                or (
+                    is_root(keywords.get("cwd"))
+                    and any(
+                        isinstance(item, ast.Constant) and item.value == "ls-files"
+                        for item in ast.walk(call)
+                    )
+                )
             ):
                 return True
     return False
