@@ -405,6 +405,14 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 - Rewrote New UI messages, errors and labels to describe the person’s task and
   the fix instead of internal architecture details such as the job server, CLI,
   runtime, bundle, recipe or preview (#2281).
+- Show the New UI top-bar connection status only for exceptional states
+  (disconnected or remote sessions) while keeping status announcements
+  accessible for assistive technology (#2284).
+- Replaced the duplicate unlabelled Jobs count pill in the New UI sidebar with
+  a single active-job count alongside a warning indicator for jobs needing
+  attention (#2284).
+- Removed the permanent `Mandatory` tags from rows in Settings → Tools;
+  required-tool health remains summarized above the table (#2284).
 
 ### Fixed
 - Switching between alternative inputs in All tools clears incompatible fields and names what changed. Imputation no longer keeps a manually entered BAM when you select a Library VCF.
@@ -528,6 +536,11 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   to its heading when the library or job list refreshes, so a focused term
   keeps its definition open while jobs run
   ([#2381](https://github.com/WGSExtract/wgsextract-cli/issues/2381)).
+- Re-check resource readiness before resending an uncertain job submission in
+  Tools, DNA-test export, guided Convert, and alternate-output recovery,
+  blocking replay with the normal readiness message and install/repair action
+  while keeping the original job ID, settings, and job lookup available
+  ([#2238](https://github.com/WGSExtract/wgsextract-cli/issues/2238)).
 
 ### Security
 - Restricted pages and endpoints that embed or serve the desktop API token to trusted local desktop requests, and limited signed-in remote sessions to browsing the Library and viewing or downloading results within allowed folders while refusing job submission, settings changes, and removals.
