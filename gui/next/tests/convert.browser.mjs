@@ -171,9 +171,36 @@ test(
       await route.abort();
     });
     await run.click();
+    let blockRetryEstimate = true;
+    const estimateEndpoint = `${url}/v1/estimate`;
+    await page.route(estimateEndpoint, (route) =>
+      blockRetryEstimate
+        ? route.fulfill({
+            json: {
+              ready: false,
+              diagnostics: [
+                {
+                  code: "index_missing",
+                  message: "No usable index.",
+                  repair_op: "reads/index",
+                  path: "/data/fixture.bam",
+                },
+              ],
+            },
+          })
+        : route.continue()
+    );
     const checkSubmission = page.getByRole("button", { name: "Check submission" });
     await checkSubmission.click();
     await page.getByText(/No job was found with this ID/).waitFor();
+    const retryButton = page.getByRole("button", { name: "Retry this submission" });
+    await page.getByRole("link", { name: "Open index repair" }).waitFor();
+    assert.equal(await retryButton.isDisabled(), true);
+    assert.equal(await checkSubmission.isDisabled(), false);
+    blockRetryEstimate = false;
+    await checkSubmission.click();
+    await retryButton.and(page.locator(":enabled")).waitFor();
+    await page.unroute(estimateEndpoint);
     await page.unroute(endpoint);
     let receipt;
     await page.route(endpoint, async (route) => {
@@ -182,7 +209,7 @@ test(
       receipt = { ok: response.ok(), body: await response.json(), request: route.request() };
       await route.abort();
     });
-    await page.getByRole("button", { name: "Retry this submission" }).click();
+    await retryButton.click();
     await checkSubmission.click();
     const viewJob = page.getByRole("link", { name: "View job" });
     await viewJob.waitFor();

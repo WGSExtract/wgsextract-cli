@@ -974,6 +974,7 @@
 "next.data.convert.sorted-bam" = "Ordenado BAM"  # i18n-source-hash:472d8d45
 "next.data.convert.subset-reads" = "Leituras do subset"  # i18n-source-hash:e2a3fe36
 "next.data.convert.unaligned-bam" = "BAM não alinhado"  # i18n-source-hash:ab636ed3
+"next.data.dna-test.aadr-2m-check-failed" = "Não foi possível verificar os dados instalados. Tente novamente."  # i18n-source-hash:ed8d048e
 "next.data.dna-test.aadr-2m-needs-panel" = "Precisa do painel de SNPs AADR 2M. Instale-o explicitamente ou gerencie-o primeiro em Dados de referência."  # i18n-source-hash:43233b94
 "next.data.dna-test.category.consumer" = "Testes para consumidores"  # i18n-source-hash:52d25d2a
 "next.data.dna-test.category.consumer.help" = "Gera arquivos de dados RAW de microarray em chip (genotipagem)."  # i18n-source-hash:c526755d

@@ -1507,7 +1507,16 @@ test(
         ? route.fulfill({ json: original })
         : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
+    let blockAlternateResend = false;
     await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
+      if (blockAlternateResend) {
+        return route.fulfill({
+          json: {
+            ready: false,
+            diagnostics: [{ code: "reference_missing", message: "Reference FASTA missing." }],
+          },
+        });
+      }
       const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
       return route.fulfill({
         json: {
@@ -1542,6 +1551,12 @@ test(
     await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
     await recovery.getByRole("button", { name: "Try again" }).waitFor();
     assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
+    blockAlternateResend = true;
+    await recovery.getByRole("button", { name: "Try again" }).click();
+    await recovery.getByText("Reference FASTA missing.").waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(await recovery.getByRole("button", { name: "Find submitted job" }).isDisabled(), false);
+    blockAlternateResend = false;
     await recovery.getByRole("button", { name: "Try again" }).click();
     await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
     await recovery.getByRole("button", { name: "Find submitted job" }).click();
