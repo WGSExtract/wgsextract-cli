@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -43,11 +44,14 @@ from wgsextract_cli.core.download_progress import (
     retryable_http_status,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.pinned_folder import open_staged
 from wgsextract_cli.core.stop import wait_for_futures
 
 CONNECTIONS = 8
 SEGMENTED_MIN_SIZE = 1024**3
 SEGMENT_SIZE = 256 * 1024**2
+# Names a resumable download's staged files in refusals.
+PARTIAL_LABEL = "download partial file"
 ATTEMPTS = 5
 TIMEOUT_SECONDS = 60
 USER_AGENT = (
@@ -327,7 +331,8 @@ def download_segmented(
         # A sparse segmented partial must never look like a single download.
         Path(partial + ".source").unlink(missing_ok=True)
         Path(state_path).unlink(missing_ok=True)
-        with open(partial, "wb") as f:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        with open_staged(partial, flags, "wb", label=PARTIAL_LABEL) as f:
             f.truncate(size)
         received = {str(start): 0 for start in starts}
     else:
@@ -339,11 +344,10 @@ def download_segmented(
         with lock:
             snapshot = dict(received)
         tmp = state_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(
-                {"url_sha256": url_digest, **remote.to_json(), "received": snapshot},
-                f,
-            )
+        state = {"url_sha256": url_digest, **remote.to_json(), "received": snapshot}
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        with open_staged(tmp, flags, "wb", label=PARTIAL_LABEL) as f:
+            f.write(json.dumps(state).encode())
         Path(tmp).replace(state_path)
 
     def fetch(start: int) -> None:
@@ -376,7 +380,9 @@ def download_segmented(
                         raise RangesUnsupported(location)
                     if range_start(response.headers.get("Content-Range")) != pos:
                         raise RemoteChanged(location)
-                    with open(partial, "r+b") as f:
+                    with open_staged(
+                        partial, os.O_RDWR, "r+b", label=PARTIAL_LABEL
+                    ) as f:
                         f.seek(pos)
                         while pos < end:
                             if stop.is_set():

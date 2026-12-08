@@ -35,6 +35,7 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
+from wgsextract_cli.core.pinned_folder import open_staged
 from wgsextract_cli.core.utils import WGSExtractError
 
 from . import segmented
@@ -48,7 +49,7 @@ from .download_manifest import (
 )
 from .download_resume import bind_single_partial, read_source, write_source
 from .download_sha256 import checksum_filename, verify_sha256
-from .segmented import range_start
+from .segmented import PARTIAL_LABEL, range_start
 
 
 class CancelEvent(Protocol):
@@ -647,7 +648,13 @@ def _urllib_download(
                         "starting from scratch."
                     )
                     initial_size = 0
-                with open(partial_dest, "wb" if whole else "ab") as f:
+                start = os.O_TRUNC if whole else os.O_APPEND
+                with open_staged(
+                    partial_dest,
+                    os.O_WRONLY | os.O_CREAT | start,
+                    "wb" if whole else "ab",
+                    label=PARTIAL_LABEL,
+                ) as f:
                     # Only once the old version's bytes are gone (#1225).
                     if whole:
                         write_source(url, partial_path, served)

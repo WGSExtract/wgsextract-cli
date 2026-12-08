@@ -721,3 +721,32 @@ def test_2218_thumbnail_cache_prunes_temp_files_left_by_failed_writes(
     # Invalidation removes every cached thumbnail and temp file for the person.
     invalidate_person_thumbnails(cache_root, person_id)
     assert sorted(p.name for p in person_dir.iterdir()) == [unrelated.name]
+
+
+def test_2364_thumbnail_write_stays_in_the_folder_it_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_root = thumbnail_cache_dir(tmp_path / "state")
+    person_id = "a" * 32
+    (cache_root / person_id).mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / person_id).mkdir(parents=True)
+    moved = tmp_path / "moved"
+    thumb = generate_thumbnail(_make_jpeg(100, 80), 64)
+    assert thumb is not None
+    token_hex = thumbs_mod.secrets.token_hex
+
+    def swap_then_name(nbytes: int) -> str:
+        # A local writer swaps the cache folder for a link once it was checked.
+        cache_root.rename(moved)
+        try:
+            cache_root.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            moved.rename(cache_root)
+            pytest.skip("symlinks are unavailable")
+        return token_hex(nbytes)
+
+    monkeypatch.setattr(thumbs_mod.secrets, "token_hex", swap_then_name)
+    write_cached_thumbnail(cache_root, person_id, "b" * 32, 64, thumb)
+
+    assert not list((outside / person_id).iterdir())
