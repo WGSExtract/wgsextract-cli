@@ -13,14 +13,14 @@ export function supportsLineage(path: string, line: "y" | "mt") {
 export const lineageOptions = [
   {
     key: "y",
-    op: "lineage/y-haplogroup",
+    op: "lineage/y",
     title: "Paternal line",
     description: "Y-DNA, father to son",
     score: "qc_score",
   },
   {
     key: "mt",
-    op: "lineage/mt-haplogroup",
+    op: "lineage/mt",
     title: "Maternal line",
     description: "mtDNA, mother to children",
     score: "haplogroup_quality",

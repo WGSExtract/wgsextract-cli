@@ -22,13 +22,14 @@ export type BundleState = {
     dismissedJobIDs: string[];
     iconSet: "emoji" | "platform";
     colorTheme: "light" | "dark" | "system";
+    useNamesInLinks: boolean;
     webUIFont: "sfPro" | "system";
     uiMode: UIMode;
 };
 
 /** A partial state update; appearance values are normalized and setup runs are stored as given. */
 export type BundleStateUpdate = {
-    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
+    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "useNamesInLinks" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
 } & {
     finishedJob?: JobSummary;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
@@ -37,6 +38,7 @@ export type BundleStateUpdate = {
     setupRun?: SetupRun | LooseRecord | null;
     iconSet?: unknown;
     colorTheme?: unknown;
+    useNamesInLinks?: unknown;
     webUIFont?: unknown;
     uiMode?: unknown;
 };
@@ -46,6 +48,9 @@ export function normalizeIconSet(value: unknown): BundleState["iconSet"] {
 }
 export function normalizeColorTheme(value: unknown): BundleState["colorTheme"] {
     return value === "light" || value === "dark" ? value : "system";
+}
+export function normalizeUseNamesInLinks(value: unknown): boolean {
+    return value !== false;
 }
 export function normalizeWebUIFont(value: unknown): BundleState["webUIFont"] {
     return value === "sfPro" ? "sfPro" : "system";
@@ -69,13 +74,91 @@ export function emptyBundleState(): BundleState {
         dismissedJobIDs: [],
         iconSet: "platform",
         colorTheme: "system",
+        useNamesInLinks: true,
         webUIFont: "system",
         uiMode: "basic",
     };
 }
 let saveBundleStateQueue: Promise<unknown> = Promise.resolve();
 const bundleStateWarnings = new Map<string, string>();
+const admittedStateWritesByRoot = new Map<string, Set<Promise<void>>>();
 const maxDismissedJobs = 512;
+
+export const bundleStateIO = {
+    readFile,
+    writeFileAtomically,
+};
+
+export type BundleReplacementContext = {
+    setupContextChanging?: boolean;
+    setupRevision?: number;
+    bundleGeneration?: number;
+};
+
+function trackAdmittedStateWrite(bundleRoot: string): () => void {
+    const key = path.resolve(bundleRoot);
+    let resolve!: () => void;
+    const pending = new Promise<void>((res) => {
+        resolve = res;
+    });
+    let entries = admittedStateWritesByRoot.get(key);
+    if (!entries) {
+        entries = new Set();
+        admittedStateWritesByRoot.set(key, entries);
+    }
+    entries.add(pending);
+    let released = false;
+    return () => {
+        if (released) {
+            return;
+        }
+        released = true;
+        entries.delete(pending);
+        if (entries.size === 0) {
+            admittedStateWritesByRoot.delete(key);
+        }
+        resolve();
+    };
+}
+
+/** Waits for already-admitted state-file writes (never unfinished HTTP request bodies) to finish committing. */
+export async function waitForAdmittedBundleStateWrites(bundleRoot?: string): Promise<void> {
+    const key = bundleRoot ? path.resolve(bundleRoot) : undefined;
+    for (;;) {
+        const pending = key
+            ? [...(admittedStateWritesByRoot.get(key) ?? [])]
+            : [...admittedStateWritesByRoot.values()].flatMap((entries) => [...entries]);
+        if (pending.length === 0) {
+            return;
+        }
+        await Promise.allSettled(pending);
+    }
+}
+
+/**
+ * Replaces the active bundle after stopping new generation-gated saves and draining already-admitted
+ * state-file writes so a switch cannot overtake an in-flight write on disk.
+ */
+export async function replaceBundleContext<Prepared>(
+    context: BundleReplacementContext,
+    prepare: () => Promise<Prepared>,
+    commit: (prepared: Prepared) => void,
+    beforeCommit?: () => Promise<void>,
+): Promise<Prepared> {
+    const prepared = await prepare();
+    context.setupContextChanging = true;
+    try {
+        await beforeCommit?.();
+        await waitForAdmittedBundleStateWrites();
+        commit(prepared);
+        context.setupRevision = (context.setupRevision ?? 0) + 1;
+        context.bundleGeneration = (context.bundleGeneration ?? 0) + 1;
+    }
+    finally {
+        context.setupContextChanging = false;
+    }
+    return prepared;
+}
 
 export function isJobID(value: unknown): value is string {
     return typeof value === "string" && /^[A-Za-z0-9-]{1,128}$/.test(value);
@@ -90,13 +173,14 @@ function normalizeDismissedJobs(value: unknown): string[] {
  * is queued for `takeBundleStateWarning`, so the UI can tell the user their saved state was reset.
  */
 export async function loadBundleState(bundleRoot: string): Promise<BundleState> {
+    await waitForAdmittedBundleStateWrites(bundleRoot);
     return loadBundleStateFile(bundleStatePath(bundleRoot), bundleRoot);
 }
 
 async function loadBundleStateFile(statePath: string, bundleRoot: string): Promise<BundleState> {
     let text: string;
     try {
-        text = await readFile(statePath, "utf8");
+        text = await bundleStateIO.readFile(statePath, "utf8");
     }
     catch (error) {
         if (errnoCode(error) === "ENOENT") {
@@ -133,6 +217,7 @@ async function loadBundleStateFile(statePath: string, bundleRoot: string): Promi
         dismissedJobIDs: normalizeDismissedJobs(state.dismissedJobIDs),
         iconSet: normalizeIconSet(state.iconSet),
         colorTheme: normalizeColorTheme(state.colorTheme),
+        useNamesInLinks: normalizeUseNamesInLinks(state.useNamesInLinks),
         webUIFont: normalizeWebUIFont(state.webUIFont),
         uiMode: normalizeUIMode(state.uiMode),
     };
@@ -144,59 +229,88 @@ export function takeBundleStateWarning(bundleRoot: string): string | undefined {
 }
 /** A bundle may seed user settings, but only runs in the workspace can authorize history cards. */
 export async function seedBundleState(source: string, bundleRoot: string): Promise<void> {
-    await withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
-        try {
-            await access(target);
-            return;
-        }
-        catch (error) {
-            if (errnoCode(error) !== "ENOENT") throw error;
-        }
-        const text = await readFile(source, "utf8");
-        let defaults: unknown;
-        try {
-            defaults = JSON.parse(text);
-        }
-        catch {
-            // Keep the original text so first load can report and back up malformed defaults.
-        }
-        if (defaults && typeof defaults === "object" && "jobHistory" in defaults) {
-            delete defaults.jobHistory;
-            await writeFileAtomically(target, `${JSON.stringify(defaults, null, 2)}\n`);
-        } else {
-            await writeFileAtomically(target, text);
-        }
-    });
+    let releaseAdmittedWrite: (() => void) | undefined;
+    try {
+        await withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
+            try {
+                await access(target);
+                return;
+            }
+            catch (error) {
+                if (errnoCode(error) !== "ENOENT") throw error;
+            }
+            releaseAdmittedWrite = trackAdmittedStateWrite(bundleRoot);
+            const text = await readFile(source, "utf8");
+            let defaults: unknown;
+            try {
+                defaults = JSON.parse(text);
+            }
+            catch {
+                // Keep the original text so first load can report and back up malformed defaults.
+            }
+            if (defaults && typeof defaults === "object" && "jobHistory" in defaults) {
+                delete defaults.jobHistory;
+                await bundleStateIO.writeFileAtomically(target, `${JSON.stringify(defaults, null, 2)}\n`);
+            } else {
+                await bundleStateIO.writeFileAtomically(target, text);
+            }
+        });
+    }
+    finally {
+        releaseAdmittedWrite?.();
+    }
 }
 
-export async function saveBundleState(partialState: BundleStateUpdate, bundleRoot: string): Promise<BundleState> {
-    const saveOperation = saveBundleStateQueue.then(() => withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
-        const current = await loadBundleStateFile(target, bundleRoot);
-        const next: BundleState = {
-            localizationCode: Object.hasOwn(partialState, "localizationCode") ? partialState.localizationCode ?? null : current.localizationCode,
-            configFilePaths: partialState.configFilePaths ?? current.configFilePaths,
-            fieldValues: partialState.fieldValues ?? current.fieldValues,
-            autoFilledFieldIDs: partialState.autoFilledFieldIDs ?? current.autoFilledFieldIDs,
-            checkedOptions: partialState.checkedOptions ?? current.checkedOptions,
-            selectedPageID: Object.hasOwn(partialState, "selectedPageID") ? partialState.selectedPageID ?? null : current.selectedPageID,
-            sectionExpansion: { ...current.sectionExpansion, ...partialState.sectionExpansion },
-            // Setup runs are validated as objects at the request boundary and stored as reported.
-            setupRun: Object.hasOwn(partialState, "setupRun") ? (partialState.setupRun ?? null) as SetupRun | null : current.setupRun,
-            jobHistory: (partialState.finishedJob ? [...current.jobHistory, partialState.finishedJob].slice(-maxClassicRecentActions) : current.jobHistory)
-                .filter((job) => !partialState.removedJobIDs?.includes(job.id)),
-            dismissedJobIDs: partialState.dismissJobID
-                ? normalizeDismissedJobs([...current.dismissedJobIDs.filter((id) => id !== partialState.dismissJobID), partialState.dismissJobID])
-                : current.dismissedJobIDs,
-            iconSet: Object.hasOwn(partialState, "iconSet") ? normalizeIconSet(partialState.iconSet) : current.iconSet,
-            colorTheme: Object.hasOwn(partialState, "colorTheme")
-                ? normalizeColorTheme(partialState.colorTheme)
-                : current.colorTheme,
-            webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
-            uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
-        };
-        await writeFileAtomically(target, `${JSON.stringify(next, null, 2)}\n`);
-        return next;
-    }));
+export type BundleStateWriteStage = "admit" | "commit";
+
+export async function saveBundleState(
+    partialState: BundleStateUpdate,
+    bundleRoot: string,
+    beforeWrite?: (stage: BundleStateWriteStage) => void,
+): Promise<BundleState> {
+    const saveOperation = saveBundleStateQueue.then(async () => {
+        beforeWrite?.("admit");
+        let releaseAdmittedWrite: (() => void) | undefined;
+        try {
+            return await withSettingsFileLock(bundleStatePath(bundleRoot), async (target) => {
+                beforeWrite?.("admit");
+                // Register synchronously after validation so any bundle replacement started after this point drains us.
+                releaseAdmittedWrite = trackAdmittedStateWrite(bundleRoot);
+                const current = await loadBundleStateFile(target, bundleRoot);
+                const next: BundleState = {
+                    localizationCode: Object.hasOwn(partialState, "localizationCode") ? partialState.localizationCode ?? null : current.localizationCode,
+                    configFilePaths: partialState.configFilePaths ?? current.configFilePaths,
+                    fieldValues: partialState.fieldValues ?? current.fieldValues,
+                    autoFilledFieldIDs: partialState.autoFilledFieldIDs ?? current.autoFilledFieldIDs,
+                    checkedOptions: partialState.checkedOptions ?? current.checkedOptions,
+                    selectedPageID: Object.hasOwn(partialState, "selectedPageID") ? partialState.selectedPageID ?? null : current.selectedPageID,
+                    sectionExpansion: { ...current.sectionExpansion, ...partialState.sectionExpansion },
+                    // Setup runs are validated as objects at the request boundary and stored as reported.
+                    setupRun: Object.hasOwn(partialState, "setupRun") ? (partialState.setupRun ?? null) as SetupRun | null : current.setupRun,
+                    jobHistory: (partialState.finishedJob ? [...current.jobHistory, partialState.finishedJob].slice(-maxClassicRecentActions) : current.jobHistory)
+                        .filter((job) => !partialState.removedJobIDs?.includes(job.id)),
+                    dismissedJobIDs: partialState.dismissJobID
+                        ? normalizeDismissedJobs([...current.dismissedJobIDs.filter((id) => id !== partialState.dismissJobID), partialState.dismissJobID])
+                        : current.dismissedJobIDs,
+                    iconSet: Object.hasOwn(partialState, "iconSet") ? normalizeIconSet(partialState.iconSet) : current.iconSet,
+                    colorTheme: Object.hasOwn(partialState, "colorTheme")
+                        ? normalizeColorTheme(partialState.colorTheme)
+                        : current.colorTheme,
+                    useNamesInLinks: Object.hasOwn(partialState, "useNamesInLinks")
+                        ? normalizeUseNamesInLinks(partialState.useNamesInLinks)
+                        : current.useNamesInLinks,
+                    webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
+                    uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
+                };
+                beforeWrite?.("commit");
+                await bundleStateIO.writeFileAtomically(target, `${JSON.stringify(next, null, 2)}\n`);
+                return next;
+            });
+        }
+        finally {
+            releaseAdmittedWrite?.();
+        }
+    });
     saveBundleStateQueue = saveOperation.then(() => undefined, () => undefined);
     return saveOperation;
 }

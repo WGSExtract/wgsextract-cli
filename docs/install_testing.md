@@ -93,8 +93,8 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
 3. The workload (`guest/workload.sh`) on the HG00096 mini genome: `--help`,
    `deps check`, `ref bootstrap` (a real GitHub release download with digest
    verification), `info` on BAM and CRAM, `extract mt-bam` / `mito-vcf`,
-   `lineage mt-haplogroup` / `y-haplogroup`, `vcf snp`, `sample set --sex Male`,
-   `microarray`, `align`
+   `lineage mt` / `lineage y`, `vcf snp`, `sample set --sex Male`,
+   `microarray`, `reads align`
    (bwa, from FASTQs), `vcf gatk` (after explicitly installing the optional
    `gatk` Pixi environment), and a command that must fail.
 4. Update by rerunning the installer; a marker in `app/reference/` must survive,
@@ -281,7 +281,9 @@ the standard user Lab User:
    users-workspace deletion question, and clicks Close, so the controls used are
    the wizard's real ones. The machine must then match the baseline,
    including the registry (Apps entries, user `Path`), the Start menu and
-   `%LOCALAPPDATA%`.
+   `%LOCALAPPDATA%`. Only an empty `%LOCALAPPDATA%\Programs` may stay: the
+   installer creates that shared folder for a per-user install, and other apps
+   install there too.
 
 Setup installs the CLI release the app pins, or this tree with
 `--cli-from-tree`. `lab.py mutate` has Windows-specific corruptions too (an
@@ -461,11 +463,14 @@ have". The `pinned` jobs test the published app with the CLI release it pins,
 exactly as on a user's machine. Preflight instead takes the candidate's
 distribution run ID and runs only the `tree` app jobs, since the pinned
 release isn't public yet. The pinned jobs check out the same immutable release
-revision used to select the installer and use its Install Lab plan and app
-step/report expectations, not the current tree's action names or workspace
-tokens. The judge and mutation checks use that trusted checkout too, never a
-plan or oracle from collected evidence. All scientific output checks and
-clean-machine/state checks remain those of the current tree. Locally, select
+revision used to select the installer and use its Install Lab plan, its app
+step/report expectations and the files that show the app installed (a release
+up to 0.14 installed for the current user in `%LOCALAPPDATA%\WGSExtract`, later
+ones in `%LOCALAPPDATA%\Programs\WGSExtract`), not the current tree's action
+names or workspace tokens. The judge and mutation checks use that trusted
+checkout too, never a plan or oracle from collected evidence. All scientific
+output checks and the other clean-machine/state checks remain those of the
+current tree. Locally, select
 such a checkout with `lab.py --app-contract <release-checkout> run ...` (or
 `judge ...` / `mutate ...`); the checkout must contain
 `scripts/installlab/gui_oracle.py` and its `gui/wgsextract-plan.json`.

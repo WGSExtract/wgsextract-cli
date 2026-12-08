@@ -147,7 +147,7 @@ sequence/tag preservation. The full run used coordinator lease L6448
 
 ## Whole-genome host requirement
 
-Before a run starts, `realign` (chunked or not), `vcf deepvariant` and `vcf
+Before a run starts, `reads realign` (chunked or not), `vcf deepvariant` and `vcf
 clair3` print what it needs of this computer in one line, from the estimates
 below and the measured whole-genome runs:
 
@@ -229,7 +229,7 @@ filesystem), `memory_bytes`, `memory_floor_bytes`, `memory_capacity_bytes`,
 `threads`, `approximate_hours`, `shortfalls` and `enforced`. A DeepVariant
 rerun that keeps finished stages needs less than a fresh one, so it only warns.
 Parabricks (`--gpu` for short reads) has [its own
-check](#nvidia-gpus-parabricks). `realign --dry-run` shows a separate advisory
+check](#nvidia-gpus-parabricks). `reads realign --dry-run` shows a separate advisory
 stage plan without running or enforcing those checks.
 
 ### Realign on two filesystems
@@ -262,7 +262,7 @@ BAM-to-CRAM pass with both files on disk.
 
 ## Other pipelines
 
-Native `align` (BWA/BWA-MEM2 and minimap2), `realign`, `bam sort`, `bam to-bam`,
+Native `reads align` (BWA/BWA-MEM2 and minimap2), `reads realign`, `reads sort`, `bam to-bam`,
 `bam to-cram`, `vcf snp`/`indel`/`gatk`/`deepvariant` (CPU, every platform) and
 `vcf clair3` report estimates before starting their heavy pipelines. For example:
 
@@ -282,7 +282,7 @@ Python's native `disk_usage`, including Windows drives.
 
 `LOW` warns. Some commands also refuse: explicitly selected
 BWA-MEM2 refuses inadequate RAM, BWA warns, auto can fall back to BWA,
-whole-file sorting retains its disk guard, and `realign`, `vcf deepvariant`
+whole-file sorting retains its disk guard, and `reads realign`, `vcf deepvariant`
 and `vcf clair3` refuse what their [host requirement](#whole-genome-host-requirement)
 can't get. `--no-preflight` bypasses those, not BWA-MEM2's memory guard;
 informational estimates are still printed. Realignment reports before FASTQ
@@ -425,8 +425,8 @@ refuses an allocation larger than RAM plus swap however few reads arrive: the
 sort fails with `couldn't allocate memory for bam_mem` and the aligner then dies
 of a broken pipe (#781). An explicit `--memory` can ask for more. Automatic
 memory budgets start at 25% of effective RAM (host RAM capped by the Linux
-cgroup v2 limit), divided across threads and rounded down. `align`, `realign`,
-`pet`, `bam sort` and `bam to-ubam` give each sort the smallest of:
+cgroup v2 limit), divided across threads and rounded down. `reads align`, `reads realign`,
+`pet`, `reads sort` and `bam to-ubam` give each sort the smallest of:
 
 - `--memory` per thread;
 - what its read files can fill: 96 bytes of records per byte of input (the
@@ -442,7 +442,7 @@ order are unchanged: a sort that fits its input sorts in memory, and a sort
 that spills merges its spills stably. FASTQ collation uses the total budget
 to size its buckets and does not have samtools sort's per-thread minimum.
 Alignment memory checks count the sort's reservation (threads × `-m`) at
-least, as well as what its reads fill. `realign`'s checks before extracting
+least, as well as what its reads fill. `reads realign`'s checks before extracting
 FASTQs use the requested `--memory`, so they never ask for less than its
 alignment uses.
 
@@ -473,8 +473,8 @@ minimap2 2.31 on hs38 (3.10 Gbases):
 | --- | ---: | ---: |
 | Index build, `map-ont` / `map-hifi` and `lr:hq` / `map-pb` / `sr` | 11.17 / 11.11 / 8.62 / 11.31 GiB | 11.40 / 11.40 / 9.75 / 12.58 GiB |
 | Mapping 40k HG002 ONT reads (20 kb mean) from the `map-ont` index, 4 threads | 10.93 GiB | 12.68 GiB |
-| ONT chr20 `realign`, 4 threads, `--memory 512M` (#299, whole pipeline) | 14.8 GB | 19.45 GiB (20.9 GB) |
-| Whole-genome HG002 ONT `realign` (#475, 103.7 GB CRAM), 5 threads, `--memory 256M` | ≥ 15.46 GiB (killed for lack of memory) | 18.94 GiB |
+| ONT chr20 `reads realign`, 4 threads, `--memory 512M` (#299, whole pipeline) | 14.8 GB | 19.45 GiB (20.9 GB) |
+| Whole-genome HG002 ONT `reads realign` (#475, 103.7 GB CRAM), 5 threads, `--memory 256M` | ≥ 15.46 GiB (killed for lack of memory) | 18.94 GiB |
 | The same, 4 threads, `--memory 192M` | ≥ 15.26 GiB | 17.05 GiB |
 
 Before #475 the whole-genome run at 5 threads was estimated at 13.85 GiB,
@@ -484,7 +484,7 @@ minimap2 alone peaked 5.8 GiB above its index, samtools sort held 1.65–1.7 ×
 peak lower, so their estimates are conservative.
 
 When the estimate exceeds the available memory (the cgroup limit included),
-`align` and `realign` log a structured `alignment_memory` warning before
+`reads align` and `reads realign` log a structured `alignment_memory` warning before
 minimap2 starts. It suggests the most threads, then the largest per-thread
 `--memory` (down to 256M), that fit, or says that even one thread does not. The
 run then continues as requested. minimap2's index takes the same memory however
@@ -534,7 +534,7 @@ additional sort-spill space for unchunked runs.
 
 ### Long-read disk
 
-Long-read `align` and `realign` scale their disk estimates with the input's
+Long-read `reads align` and `reads realign` scale their disk estimates with the input's
 size, not a per-read size. minimap2's `-Y` keeps every supplementary alignment's
 full read, quality and tags, and HG002 ONT has many: chromosomes 1, 2, 5, 12
 and X carried 1.42–1.70 bases of mapped records per input base (about 1.55
@@ -546,7 +546,7 @@ genome-wide). The figures are bytes per byte of input CRAM (BAM inputs count
 | samtools sort spills | 3.0 | whole-genome run 2.65–2.8 when stopped at 12% of the input; full-hs38 slice 3.35 |
 | Extra spill while sort merges 32 spill files into one | 33 × 0.65 × `--memory` per thread, up to the spills | samtools 1.24's merge |
 | Output CRAM / BAM | 1.8 / 2.75 | slice CRAM 1.90 (1.91 bases per base); whole genome 1.79 (#431) |
-| Tagged bgzipped FASTQ (`realign`) | 1.45 | 1.39 |
+| Tagged bgzipped FASTQ (`reads realign`) | 1.45 | 1.39 |
 
 Chunked long-read realignment streams its sorted BAM into one reference group
 at a time when pysam 0.24.1 or newer is installed. It no longer writes a
@@ -554,7 +554,7 @@ temporary BAM and CSI for each chunk. The external sort spills still need
 scratch space, and the groups and assembly stay on disk so the run can resume.
 Installations without this pysam version keep using the indexed BAM handoff.
 
-`realign --tmp-dir` on another volume needs the spills there, and the output and
+`reads realign --tmp-dir` on another volume needs the spills there, and the output and
 FASTQ in the output directory. For the 103.7 GB HG002 ONT CRAM at `--threads 5
 --memory 256M` that is about 316 GiB of scratch and 174 GiB of output plus 141
 GiB of FASTQ. Before #474 the guard asked for 376 GiB of scratch; the
@@ -562,7 +562,7 @@ whole-genome run stopped at 12% of its input had already spilled 33.6 GB.
 
 ## NVIDIA GPUs (Parabricks)
 
-With `--gpu`, `align`, `realign`, `vcf deepvariant` and `vcf gatk` read each
+With `--gpu`, `reads align`, `reads realign`, `vcf deepvariant` and `vcf gatk` read each
 GPU's total and free memory from `nvidia-smi` before starting Parabricks, and
 report a `gpu` row beside the host `memory` row. pbrun uses every GPU, so each
 GPU is checked against its own memory: low-memory mode is chosen when any GPU
@@ -613,7 +613,7 @@ container's RAM capped (no swap), every run was killed: fq2bam at 24 and
 HaplotypeCaller at 12 GiB. fq2bam's `--memory-limit 16` left its peak at
 33 GiB. minimap2's 18 GB default need is NVIDIA's figure, not measured here.
 
-The whole genome, `realign --gpu` of HG00096 (30x, 49.6 GB BAM out) on the
+The whole genome, `reads realign --gpu` of HG00096 (30x, 49.6 GB BAM out) on the
 same host with the GPU free, ran fq2bam in its default mode with no warnings:
 
 | Step | Time | GPU peak | Host RAM peak |
@@ -838,7 +838,7 @@ accuracy and caveats are in
 
 | Step | Host, threads | Wall time | Peak RAM | Disk |
 | --- | --- | ---: | ---: | --- |
-| `realign`, chunked, streamed from the URL, `--memory 512M` | Apple M1 16 GB, 7 | 21.4 h | 10.5 GB (minimap2) | 185.5 GB output (1.79x input); preflight asked for about 211 GiB |
+| `reads realign`, chunked, streamed from the URL, `--memory 512M` | Apple M1 16 GB, 7 | 21.4 h | 10.5 GB (minimap2) | 185.5 GB output (1.79x input); preflight asked for about 211 GiB |
 | `vcf deepvariant --ont`, Google's CPU image | Ryzen 5 5600X, 10 | 11.3 h | not recorded | from the 81.4 GB primary-only CRAM 3.0 copy: work directory not recorded, 150 GB was enough; CRAM 3.1 input also needs about 1.95x its size free for a staged CRAM 3.0 copy |
 | `vcf clair3 --gpu` | Ryzen 5 5600X + RTX 3090, 6 | 2.5 h | 15.2 GiB, GPU 6.1 GiB | about 100 GiB temporary (full-alignment tensors, about 1 GiB per 1% of the genome) |
 | `rtg vcfeval` of one whole-genome VCF | 4 | 1 min | 7.2 GB | |
@@ -989,7 +989,7 @@ print(json.dumps(estimate.to_dict()))
 The function only inspects file metadata, reference index sizes/FAI, RAM and
 free disk. It neither creates output directories nor executes alignment/indexing
 tools. The caller supplies resolved reference/aligner choices; the CLI still
-validates dependencies normally. A GUI may supply `temp_dir`, and `realign`
+validates dependencies normally. A GUI may supply `temp_dir`, and `reads realign`
 callers set `extract_fastq=True` only for newly extracted reads. Existing input
 files and reused FASTQs are not charged again.
 

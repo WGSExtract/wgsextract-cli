@@ -117,7 +117,7 @@ def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepT
 
 
 def reference_library_for(ref: Path | None) -> str:
-    """Reference library for ``lineage mt-haplogroup``: an explicit folder, else config."""
+    """Reference library for ``lineage mt``: an explicit folder, else config."""
     return resolve_reference_library(
         ref if ref is not None and read_scope.may_follow(ref) and ref.is_dir() else None
     )

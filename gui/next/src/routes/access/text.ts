@@ -93,6 +93,79 @@ export const accessText = {
     get references() {
       return message("next.access.viewer.references");
     },
+    remote: {
+      get title() {
+        return message("viewer.remoteTitle");
+      },
+      get help() {
+        return message("viewer.remoteHelp");
+      },
+      get chooseConfig() {
+        return message("viewer.remoteImport");
+      },
+      get forget() {
+        return message("viewer.remoteForget");
+      },
+      get notConfigured() {
+        return message("viewer.remoteNotConfigured");
+      },
+      destination: (destination: string) => message("viewer.remoteDestination", { destination }),
+      get plaintext() {
+        return message("viewer.remotePlaintext");
+      },
+      get path() {
+        return message("viewer.remotePath");
+      },
+      get index() {
+        return message("viewer.remoteIndex");
+      },
+      get reference() {
+        return message("viewer.remoteReference");
+      },
+      get referenceHelp() {
+        return message("viewer.remoteReferenceHelp");
+      },
+      get locus() {
+        return message("viewer.locus");
+      },
+      get consent() {
+        return message("viewer.remoteConsent");
+      },
+      get open() {
+        return message("viewer.remoteOpen");
+      },
+      get connecting() {
+        return message("next.access.viewer.remoteConnecting");
+      },
+      get connectionChanged() {
+        return message("next.access.viewer.remoteConnectionChanged");
+      },
+      get consentRequired() {
+        return message("next.access.viewer.remoteConsentRequired");
+      },
+      get destinationLabel() {
+        return message("next.access.viewer.remoteDestinationLabel");
+      },
+      get grantExpired() {
+        return message("next.access.viewer.remoteGrantExpired");
+      },
+      notice: (destination: string) => message("next.access.viewer.remoteNotice", { destination }),
+      get offline() {
+        return message("next.access.viewer.remoteOffline");
+      },
+      get pathInvalid() {
+        return message("next.access.viewer.remotePathInvalid");
+      },
+      get referenceLabel() {
+        return message("next.access.viewer.remoteReference");
+      },
+      get referenceInvalid() {
+        return message("next.access.viewer.remoteReferenceInvalid");
+      },
+      get networkSettings() {
+        return message("next.settings.networkSettings");
+      },
+    },
     get repair() {
       return message("next.access.viewer.repair");
     },
@@ -105,6 +178,9 @@ export const accessText = {
     problems: {
       get trackMissing() {
         return message("next.access.viewer.problems.trackMissing");
+      },
+      get trackOnlineOnly() {
+        return message("next.access.viewer.problems.trackOnlineOnly");
       },
       get trackChanged() {
         return message("next.access.viewer.problems.trackChanged");
@@ -138,6 +214,9 @@ export const accessText = {
       },
       get libraryUnavailable() {
         return message("next.access.viewer.problems.libraryUnavailable");
+      },
+      get onlineOnlyTooMany() {
+        return message("next.access.viewer.problems.onlineOnlyTooMany");
       },
     },
   },

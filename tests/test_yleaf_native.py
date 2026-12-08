@@ -178,7 +178,7 @@ def test_2117_y_manifest_reports_marker_counts_for_the_called_branch(
     )
     output = tmp_path / "output"
     main([
-        "lineage", "y-haplogroup", "--input", str(vcf), "--build", "hg38",
+        "lineage", "y", "--input", str(vcf), "--build", "hg38",
         "--outdir", str(output), "--no-ref-inference", "--pos-file", str(panel),
         "--min-score", "0.6",
     ])  # fmt: skip
@@ -221,10 +221,10 @@ def test_1729_y_low_pass_hint_for_bam(tmp_path, native_tables, depth, ancient):
         for i in range(depth)
     ]
     bam = sam_to_bam(["@SQ\tSN:chrY\tLN:400", *reads], tmp_path / "kit.bam")
-    result = CommandResult(command="lineage y-haplogroup")
+    result = CommandResult(command="lineage y")
     with collecting(result):
         run_wgsextract(
-            "lineage", "y-haplogroup", "--input", bam, "--build", "hg38",
+            "lineage", "y", "--input", bam, "--build", "hg38",
             "--outdir", str(tmp_path / "output"), "--min-reads", "2",
             *(["--ancient"] if ancient else []),
         )  # fmt: skip
@@ -258,10 +258,10 @@ def test_1729_y_vcf_hint_requires_observed_depth(tmp_path, native_tables, eviden
             .replace("\tGT:DP\t1:2\n", "\tGT:AD:GQ\t1:0,2:10\n"),
             encoding="utf-8",
         )
-    result = CommandResult(command="lineage y-haplogroup")
+    result = CommandResult(command="lineage y")
     with collecting(result), pytest.raises(WGSExtractError, match="passed QC"):
         run_wgsextract(
-            "lineage", "y-haplogroup", "--input", str(vcf), "--build", "hg38",
+            "lineage", "y", "--input", str(vcf), "--build", "hg38",
             "--no-ref-inference", "--outdir", str(tmp_path / "output"),
         )  # fmt: skip
     assert any(warning.code == "y_low_pass" for warning in result.warnings) is (

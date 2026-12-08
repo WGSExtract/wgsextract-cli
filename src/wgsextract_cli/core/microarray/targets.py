@@ -650,6 +650,8 @@ def _chain(reflib_dir: str, source: ChainSource, search: Sequence[str] = ()) -> 
     if found:
         return found
     chain = str(Path(reflib_dir, source.name))
+    if not read_scope.may_follow(chain):
+        raise WGSExtractError(f"LiftOver chain {chain} is outside the allowed folders.")
     if not Path(chain).is_file():
         Path(chain).parent.mkdir(parents=True, exist_ok=True)
         with _build_lock(chain + ".lock"):

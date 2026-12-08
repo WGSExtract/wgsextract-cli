@@ -35,6 +35,11 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
+from wgsextract_cli.core.pinned_folder import (
+    StagedPathError,
+    open_staged,
+    require_unchanged,
+)
 from wgsextract_cli.core.utils import WGSExtractError
 
 from . import segmented
@@ -48,7 +53,7 @@ from .download_manifest import (
 )
 from .download_resume import bind_single_partial, read_source, write_source
 from .download_sha256 import checksum_filename, verify_sha256
-from .segmented import range_start
+from .segmented import PARTIAL_LABEL, range_start
 
 
 class CancelEvent(Protocol):
@@ -410,6 +415,12 @@ def _download_file(
         return True
 
     def commit(path: str, revision: segmented.Revision) -> bool:
+        # A linked partial is refused before it is hashed, repaired or published,
+        # and one swapped in since is refused right before it is published.
+        with open_staged(path, os.O_RDONLY, "rb", label=PARTIAL_LABEL) as staged:
+            checked = os.fstat(staged.fileno())
+            if checked.st_nlink != 1:
+                raise StagedPathError(f"{PARTIAL_LABEL} ({path}) has another hard link")
         if expected_sha256 is not None and not verify_sha256(
             path,
             expected_sha256,
@@ -424,6 +435,7 @@ def _download_file(
                 Path(path).unlink(missing_ok=True)
                 raise DownloadChecksumError(str(exc)) from exc
         elif expected_sha256 is None:
+            require_unchanged(path, checked, label=PARTIAL_LABEL)
             try:
                 publish_first_use(
                     manifest_for,
@@ -442,6 +454,7 @@ def _download_file(
                 )
                 return False
             return True
+        require_unchanged(path, checked, label=PARTIAL_LABEL)
         Path(path).replace(dest_path)
         return True
 
@@ -647,7 +660,13 @@ def _urllib_download(
                         "starting from scratch."
                     )
                     initial_size = 0
-                with open(partial_dest, "wb" if whole else "ab") as f:
+                start = os.O_TRUNC if whole else os.O_APPEND
+                with open_staged(
+                    partial_dest,
+                    os.O_WRONLY | os.O_CREAT | start,
+                    "wb" if whole else "ab",
+                    label=PARTIAL_LABEL,
+                ) as f:
                     # Only once the old version's bytes are gone (#1225).
                     if whole:
                         write_source(url, partial_path, served)

@@ -1,6 +1,6 @@
-# Sex, relatedness and ancestry (`qc relate`)
+# Sex, relatedness and ancestry (`ancestry relate`)
 
-`wgsextract qc relate` answers three questions with
+`wgsextract ancestry relate` answers three questions with
 [somalier](https://github.com/brentp/somalier) (Pedersen et al. 2020,
 *Genome Medicine*):
 
@@ -16,9 +16,9 @@
 ```sh
 pixi install -e somalier                 # once: the optional somalier tool
 wgsextract ref somalier --install        # once: sites and 1000 Genomes sketches (~85 MB)
-wgsextract qc relate me.cram
-wgsextract qc relate child.cram mother.cram father.cram --ped trio.ped
-wgsextract qc relate me.cram somalier/cousin.somalier
+wgsextract ancestry relate me.cram
+wgsextract ancestry relate child.cram mother.cram father.cram --ped trio.ped
+wgsextract ancestry relate me.cram somalier/cousin.somalier
 ```
 
 ## Inputs
@@ -94,7 +94,7 @@ In `--outdir`, else beside the first input (for sketches in an earlier run's
 | `ped_sex_mismatch` | With `--ped`: a sample's sex disagrees with the pedigree |
 
 `--ped` takes a PED or PLINK `.fam` file (family, sample, father, mother,
-sex), tab- or space-separated, naming the samples as `qc relate` does.
+sex), tab- or space-separated, naming the samples as `ancestry relate` does.
 Alternatively, repeat `--pedigree-record INPUT,FATHER,MOTHER,SEX` for each
 known record. Positions are 1-based in the input list, with one sample per
 file. Use `0` for an unknown parent or sex, `1` for male and `2` for female.

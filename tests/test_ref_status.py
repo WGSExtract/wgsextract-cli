@@ -1,10 +1,11 @@
 from pathlib import Path
 from typing import Any
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
 from wgsextract_cli import api
 from wgsextract_cli.api import RefStatusParams
 from wgsextract_cli.commands.ref.status import print_ref_status, ref_status_values
+from wgsextract_cli.core import ancestry_reference, read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import (
     BOOTSTRAP_FILENAME,
@@ -76,6 +77,92 @@ def test_inventory_keeps_offline_resource_builds_separate(tmp_path):
     assert status["testGenome"]["status"] == "missing"
     check = _status(ref=library, verify_resource="gene-map", resource_build="hg38")
     assert check["status"] == "verified"
+
+
+def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    datasets = tmp_path / "datasets"
+
+    missing = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    expected_file = library / "ancestry" / "wgsextract-ancestry-hgdp1kg-v1.npz"
+    assert missing["ancestry"] == {"installed": False, "file": str(expected_file)}
+
+    expected_file.parent.mkdir(parents=True)
+    expected_file.write_bytes(b"npz")
+    installed = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert installed["ancestry"] == {"installed": True, "file": str(expected_file)}
+
+    # An explicit nonexistent --ref must report that path as unavailable rather
+    # than falling back to a configured or bootstrapped default library.
+    monkeypatch.setitem(settings, "reference_library", str(library))
+    absent = tmp_path / "absent-library"
+    unavailable = _status(ref=absent, mygenomes_library=datasets, inventory_only=True)
+    assert unavailable["referenceLibrary"]["path"] == str(absent)
+    assert unavailable["referenceLibrary"]["exists"] is False
+    assert "ancestry" not in unavailable
+
+
+def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
+    tmp_path: Path, monkeypatch
+) -> None:
+    library = tmp_path / "reference"
+    outside = tmp_path / "outside"
+    datasets = tmp_path / "datasets"
+    (library / "ancestry").mkdir(parents=True)
+    outside.mkdir()
+    secret = outside / "secret.npz"
+    secret.write_bytes(b"outside")
+    ancestry_file = library / "ancestry" / ancestry_reference.NAME
+    ancestry_file.symlink_to(secret)
+
+    called = False
+    real_installed = ancestry_reference.installed
+
+    def spy_installed(reflib: str | None = None) -> bool:
+        nonlocal called
+        called = True
+        return real_installed(reflib)
+
+    monkeypatch.setattr(ancestry_reference, "installed", spy_installed)
+
+    with read_scope.limited_to_folders([library, datasets]):
+        inventory = _status(
+            ref=library, mygenomes_library=datasets, inventory_only=True
+        )
+        full = _status(ref=library, mygenomes_library=datasets, inventory_only=False)
+
+    assert inventory["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    assert full["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    assert not called
+
+    # Replacing the escaped symlink with a symlinked ancestry folder outside scope
+    # must also be refused before probing the target.
+    ancestry_file.unlink()
+    (library / "ancestry").rmdir()
+    outside_dir = outside / "ancestry"
+    outside_dir.mkdir()
+    (outside_dir / ancestry_reference.NAME).write_bytes(b"outside")
+    (library / "ancestry").symlink_to(outside_dir, target_is_directory=True)
+
+    with read_scope.limited_to_folders([library, datasets]):
+        folder_escape = _status(
+            ref=library, mygenomes_library=datasets, inventory_only=True
+        )
+
+    assert folder_escape["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    assert not called
+
+    # An in-scope ancestry file is still reported as installed.
+    (library / "ancestry").unlink()
+    (library / "ancestry").mkdir()
+    ancestry_file.write_bytes(b"inside")
+
+    with read_scope.limited_to_folders([library, datasets]):
+        allowed = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+
+    assert allowed["ancestry"] == {"installed": True, "file": str(ancestry_file)}
+    assert called
 
 
 def test_ref_status_bootstrap_distinguishes_installed_and_available_releases(
@@ -288,3 +375,365 @@ def test_ref_status_reports_a_bwa_mem2_index_without_its_0123_file(tmp_path, cap
     assert genome["bwaMem3Index"] is True
     printed = capsys.readouterr().out
     assert "wgse-bwa-mem2 0.5.0+; bwa-mem2 needs .0123" in printed
+
+
+def _populate_verified_bootstrap(library: Path, monkeypatch) -> dict[str, Path]:
+    import hashlib
+    from dataclasses import replace
+
+    from wgsextract_cli.core.microarray import raw_liftover_chains
+    from wgsextract_cli.core.microarray import targets as microarray_targets
+
+    files = {
+        "chm13v2-grch38.chain": b"chain 100 chr1 100 + 0 100 chr1 100 + 0 100 1\n100\n",
+        "hg19-chm13v2.chain": b"chain 100 chr1 100 + 0 100 chr1 100 + 0 100 2\n100\n",
+        "hg19ToHg38.over.chain.gz": b"fake-hg19-to-hg38-chain\n",
+        "microarray/raw_file_templates/head/MyHeritage_V2.csv": b"RSID,CHROM,POS,RESULT\n",
+        "xgen_plus_spikein.GRCh38num.bed": b"1\t10\t20\n",
+        "ploidy_hg19.txt": b"* * * M 2\n",
+        "ploidy_hg38.txt": b"* * * M 2\n",
+    }
+    created: dict[str, Path] = {}
+    for rel, content in files.items():
+        path = library / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        created[rel] = path
+    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    monkeypatch.setattr(
+        raw_liftover_chains,
+        "CHM13_TO_GRCH38_CHAIN",
+        replace(
+            raw_liftover_chains.CHM13_TO_GRCH38_CHAIN,
+            sha256=hashlib.sha256(files["chm13v2-grch38.chain"]).hexdigest(),
+        ),
+    )
+    monkeypatch.setattr(
+        raw_liftover_chains,
+        "HG19_TO_CHM13_CHAIN",
+        replace(
+            raw_liftover_chains.HG19_TO_CHM13_CHAIN,
+            sha256=hashlib.sha256(files["hg19-chm13v2.chain"]).hexdigest(),
+        ),
+    )
+    monkeypatch.setattr(
+        microarray_targets,
+        "HG19_TO_HG38_CHAIN",
+        replace(
+            microarray_targets.HG19_TO_HG38_CHAIN,
+            sha256=hashlib.sha256(files["hg19ToHg38.over.chain.gz"]).hexdigest(),
+        ),
+    )
+    return created
+
+
+@needs_htslib
+def test_2194_inventory_reports_resource_sizes_and_verifies_resources(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    datasets = tmp_path / "datasets"
+
+    vcf = downloads / "clinvar_hg38.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    bgzip_index(vcf)
+    _populate_verified_bootstrap(library, monkeypatch)
+
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["resourceSizes"]["clinvar"] > 0
+
+    assert (
+        _status(ref=library, verify_resource="clinvar", resource_build="hg38")["status"]
+        == "verified"
+    )
+    assert (
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")[
+            "status"
+        ]
+        == "verified"
+    )
+    with pytest.raises(api.CommandFailed, match="missing"):
+        _status(ref=library, verify_resource="ancestry", resource_build="hg38")
+
+
+@needs_htslib
+def test_2194_verify_tabix_checks_index_manifest_and_truncation(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    import json
+
+    import pytest
+
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        file_digest,
+        manifest_path,
+    )
+
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+
+    # 1) Recorded .tbi digest mismatch must fail even when the stale index is readable.
+    pgkb = downloads / "pharmgkb_hg38.vcf"
+    pgkb.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    pgkb_gz = Path(bgzip_index(pgkb))
+    pgkb_tbi = Path(f"{pgkb_gz}.tbi")
+    for path, url in (
+        (pgkb_gz, "https://example.invalid/pharmgkb.vcf.gz"),
+        (pgkb_tbi, "https://example.invalid/pharmgkb.vcf.gz.tbi"),
+    ):
+        digest, size = file_digest(path)
+        manifest_path(path).write_text(
+            json.dumps(
+                {
+                    "verification": "trust-on-first-use",
+                    "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+                    "sha256": digest,
+                    "size": size,
+                    "etag": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+    assert (
+        _status(ref=library, verify_resource="pharmgkb", resource_build="hg38")[
+            "status"
+        ]
+        == "verified"
+    )
+    # Replace .tbi with a different valid tabix index.
+    other = tmp_path / "other.vcf"
+    other.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr2\t20\t.\tC\tT\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    other_gz = Path(bgzip_index(other))
+    pgkb_tbi.write_bytes(Path(f"{other_gz}.tbi").read_bytes())
+    with pytest.raises(api.CommandFailed, match="SHA-256"):
+        _status(ref=library, verify_resource="pharmgkb", resource_build="hg38")
+
+    # 2) Without a manifest, a truncated BGZF data file with an intact .tbi must fail.
+    clinvar = downloads / "clinvar_hg38.vcf"
+    clinvar.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    clinvar_gz = Path(bgzip_index(clinvar))
+    assert (
+        _status(ref=library, verify_resource="clinvar", resource_build="hg38")["status"]
+        == "verified"
+    )
+    # Strip the trailing 28-byte BGZF EOF block; tabix -l still lists chr1 from .tbi.
+    clinvar_gz.write_bytes(clinvar_gz.read_bytes()[:-28])
+    with pytest.raises(api.CommandFailed, match="truncated"):
+        _status(ref=library, verify_resource="clinvar", resource_build="hg38")
+
+
+def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+
+    import pytest
+
+    from wgsextract_cli.core.result_files import fingerprint
+    from wgsextract_cli.core.results import manifest_path_for
+
+    library = tmp_path / "reference"
+    library.mkdir()
+    datasets = tmp_path / "datasets"
+
+    # Marker-only library: inventory stays fast/installed, but Verify fails.
+    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    inv = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert inv["bootstrap"]["installed"] is True
+    with pytest.raises(api.CommandFailed, match="missing required file"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+
+    # Complete bootstrap with pinned chains and recorded run manifest verifies cleanly.
+    created = _populate_verified_bootstrap(library, monkeypatch)
+    template = created["microarray/raw_file_templates/head/MyHeritage_V2.csv"]
+    manifest = manifest_path_for(library / "bootstrap")
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "outputs": [
+                    {
+                        "path": str(template),
+                        "role": "reference_resource",
+                        "exists": True,
+                        "size_bytes": template.stat().st_size,
+                        "fingerprint": fingerprint(template),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")[
+            "status"
+        ]
+        == "verified"
+    )
+
+    # Corrupted template caught by recorded bootstrap manifest integrity check.
+    original_template = template.read_bytes()
+    template.write_bytes(b"CORRUPTED-TEMPLATE-DATA\n")
+    with pytest.raises(api.CommandFailed, match="size|digest"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+    template.write_bytes(original_template)
+
+    # Corrupted pinned chain caught offline by SHA-256 check.
+    chain = created["hg19-chm13v2.chain"]
+    original_chain = chain.read_bytes()
+    chain.write_bytes(b"tampered-chain\n")
+    with pytest.raises(api.CommandFailed, match="SHA-256"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+    chain.write_bytes(original_chain)
+
+    # Missing ploidy file fails Verify even when marker is present.
+    created["ploidy_hg38.txt"].unlink()
+    with pytest.raises(api.CommandFailed, match="ploidy_hg38.txt"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+
+
+@needs_htslib
+def test_2194_verify_gnomad_selects_requested_release(tmp_path: Path) -> None:
+    import pytest
+
+    from wgsextract_cli.core.utils import run_command
+
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+
+    # Install both gnomAD v4.1 (.tsv.gz) and v2.1.1 (.vcf.bgz) for hg38, plus v2.1.1 (.vcf.gz) for hg19.
+    tsv_raw = tmp_path / "gnomad_hg38.tsv"
+    tsv_raw.write_text(
+        "#CHROM\tPOS\tREF\tALT\tAF\nchr1\t10\tA\tG\t0.1\n", encoding="utf-8"
+    )
+    v41_table = downloads / "gnomad_hg38.tsv.gz"
+    with v41_table.open("wb") as out:
+        run_command(["bgzip", "-c", str(tsv_raw)], stdout=out)
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(v41_table)])
+
+    vcf_body = (
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\t.\n"
+    )
+    hg38_vcf_src = tmp_path / "gnomad_hg38.vcf"
+    hg38_vcf_src.write_text(vcf_body, encoding="utf-8")
+    v211_hg38 = downloads / "gnomad_hg38.vcf.bgz"
+    with v211_hg38.open("wb") as out:
+        run_command(["bgzip", "-c", str(hg38_vcf_src)], stdout=out)
+    run_command(["tabix", "-p", "vcf", str(v211_hg38)])
+
+    hg19_vcf_src = downloads / "gnomad_hg19.vcf"
+    hg19_vcf_src.write_text(vcf_body, encoding="utf-8")
+    bgzip_index(hg19_vcf_src)
+
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="4.1",
+        )["release"]
+        == "4.1"
+    )
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="2.1.1",
+        )["release"]
+        == "2.1.1"
+    )
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg19",
+            resource_release="2.1.1",
+        )["status"]
+        == "verified"
+    )
+
+    # Corrupt v2.1.1 GRCh38 while keeping v4.1 valid: verifying 2.1.1 must fail, 4.1 still passes.
+    v211_hg38.write_bytes(v211_hg38.read_bytes()[:-28])
+    assert (
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="4.1",
+        )["status"]
+        == "verified"
+    )
+    with pytest.raises(api.CommandFailed, match="truncated"):
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg38",
+            resource_release="2.1.1",
+        )
+
+    # v4.1 is GRCh38-only.
+    with pytest.raises(api.CommandFailed, match="GRCh38"):
+        _status(
+            ref=library,
+            verify_resource="gnomad",
+            resource_build="hg19",
+            resource_release="4.1",
+        )
+
+
+def test_2247_inventory_reports_gnomad_state_per_release(tmp_path: Path) -> None:
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    vcf = downloads / "gnomad_hg38.vcf.bgz"
+    vcf.write_bytes(b"v2.1.1")
+    Path(f"{vcf}.tbi").write_bytes(b"index")
+    datasets = tmp_path / "datasets"
+
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["gnomadReleases"] == {
+        "2.1.1": {
+            "hg19": {"file": "", "installed": False},
+            "hg38": {"file": str(vcf), "installed": True},
+        },
+        "4.1": {"hg38": {"file": "", "installed": False}},
+    }
+
+    table = downloads / "gnomad_hg38.tsv.gz"
+    table.write_bytes(b"v4.1")
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["gnomadReleases"]["2.1.1"]["hg38"]["installed"] is True
+    assert status["gnomadReleases"]["4.1"]["hg38"] == {
+        "file": str(table),
+        "installed": False,
+    }

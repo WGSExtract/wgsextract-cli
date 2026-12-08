@@ -46,8 +46,21 @@ device you're browsing from. Phone pairing is not available yet.
 Job logs may include full file paths and run details, so read or save them on
 the computer running the app. In the desktop app, **Download** opens a native
 save dialog; choose a new filename rather than overwriting an existing file.
-Do not use a reverse proxy that forwards through loopback and rewrites `Host`
-to a loopback name. Use the app's directly bound address instead.
+
+Never put the app's desktop address behind a reverse proxy. A proxy on this
+computer that removes the `Forwarded` and `X-Forwarded-*` headers and rewrites
+`Host` to `127.0.0.1` makes every browser that reaches it look like this
+computer; nginx's default `proxy_pass` does both. The app can't tell the
+difference. To use the app from another device, turn on **Settings → Remote
+access** and open one of the addresses it lists. They point to a separate
+remote listener that always asks for the password.
+
+The remote listener uses plain HTTP, so connect through Tailscale or a VPN on
+networks you don't control. For HTTPS, run a TLS proxy on this computer in
+front of the remote listener's port, never the desktop port. Keep the
+browser's `Host` header, send `X-Forwarded-Proto: https`, and add the proxy's
+host name to `server.allowed_hosts` in `config.toml`. The sign-in cookie is
+then marked `Secure`.
 
 ## First launch and Network mode
 
@@ -77,7 +90,7 @@ choice; **Privacy mode** on reads as **Allow check for updates** unchecked.
 | --- | --- | --- | --- | --- |
 | **1. Automatic connections** | First-run setup downloads and app release checks at startup | **Off on a fresh install until you choose OK** | **Never** — downloads public files or sends version metadata, OS/arch, IP, and standard HTTP headers | **Low** defers large downloads; **Off** blocks network operations, including startup update checks |
 | **2. Interactive prerequisite prompts** | Clicking **Install and Continue** when a command or [Gene Page](gene-page.md) reports a missing reference genome or Gene Map | **Asks before downloading** — never downloads silently | **Never** — fetches public reference files only | Click **Cancel** or **Continue** instead, or pre-install files beforehand |
-| **3. Explicit management & help actions** | Running **Setup** manually, clicking **Install / Download** on [Reference Data](reference-data.md), [Reference Genomes](reference-genomes.md), or [Tools](tools.md), clicking **Look up sizes**, opening a documentation link, or clicking **Open GitHub issue** | **Off until you click** | **Never** (except a redacted bug report that you preview and submit yourself) | Only runs when you explicitly click the button or link |
+| **3. Explicit management & help actions** | Running **Setup** manually, clicking **Install / Download** on [Reference Data](reference-data.md), [Reference Genomes](reference-genomes.md), or [Tools](tools.md), clicking **Look up sizes**, opening a documentation link, opening a YFull or HRAS link from a haplogroup result, or clicking **Open GitHub issue** | **Off until you click** | **No, except user-initiated haplogroup links** — setup, downloads, size lookups, and documentation links send no sample data (and bug reports are redacted and previewed before you submit them); a haplogroup is sample-derived genetic information, and clicking a YFull or HRAS link is an explicit user-initiated exception that sends the sample's inferred haplogroup (and only that) to `www.yfull.com` or `hras.yseq.net` | Only runs when you explicitly click the button or link; blocked when **Network mode** is **Off** |
 | **4. Sample-derived remote features** | [Remote Genome Viewer](genome-viewer.md#view-files-on-a-remote-server) (**Connect and view remote file**), or realigning a remote `https://` alignment URL | **Always explicit opt-in** (off in Basic & Advanced) | **Yes** — sends requested file paths and genomic byte ranges to the server you chose | Never enabled by default; requires explicit per-action confirmation |
 
 [Open in gene.iobio](gene-page.md#open-in-geneiobio) also requires explicit
@@ -116,6 +129,19 @@ This applies to automatic update checks as well as manual downloads:
 - **Documentation hot-links** (`https://wgse.bio/wgsextract-cli/...`) open in
   your web browser only when you click them. Your browser's own privacy settings
   apply.
+- **Haplogroup result links** (**Open on YFull** and **Where it’s found (HRAS)**)
+  appear only on Y-DNA and mtDNA haplogroup results and open in your web browser
+  only when you click them (subject to **Network mode** and network consent).
+  A haplogroup is sample-derived genetic information: clicking one of these
+  links is a user-initiated exception that sends the sample's inferred
+  haplogroup (for Y-DNA, the terminal branch marker when available) — and only
+  that — in the URL to `www.yfull.com`
+  (`https://www.yfull.com/tree/<haplogroup>/` for YTree or
+  `https://www.yfull.com/mtree/<haplogroup>/` for MTree) or `hras.yseq.net`
+  (`https://hras.yseq.net/?dna_type=y|mt&hg=<haplogroup>`). Each button
+  discloses the destination host and haplogroup before you click. Nothing is
+  fetched in the background, and no sample name, file path, or variant data is
+  sent. Your browser's own privacy settings apply once the page opens.
 
 ## Local-only guarantees
 
@@ -135,6 +161,13 @@ This applies to automatic update checks as well as manual downloads:
   machine. The optional remote Genome Viewer never connects without your
   explicit connection and transfer confirmation, keeps your server token out of
   browser-delivered data, and enforces HTTPS certificate validation.
+- **Optional name-free links (`Use names in links`):** In the New UI,
+  [Settings](settings.md#standard-ui-options-appearance-and-language) includes
+  **Use names in links** under **Display** (on by default). Turn it off when
+  sharing screens or links so new local page addresses use short opaque IDs
+  instead of people or file names, and person pages use a generic browser title
+  from that point on. The local server does not log request paths and sets
+  `Referrer-Policy: no-referrer` on every response.
 
 ## Network mode
 

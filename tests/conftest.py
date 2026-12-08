@@ -4,6 +4,7 @@ import platform
 import shutil
 import signal
 import socket
+import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -180,23 +181,84 @@ def pytest_collection_modifyitems(
     config.hook.pytest_deselected(items=deselected)
 
 
+_StateEntry = tuple[int, int, int]
+_StateSnapshot = dict[str, _StateEntry]
+
 _CHECKOUT_STATE = repo_root() / "state"
-_CHECKOUT_STATE_EXISTED = _CHECKOUT_STATE.exists()
+_CHECKOUT_STATE_SNAPSHOT = pytest.StashKey[_StateSnapshot]()
+
+
+def _snapshot_state(root: Path) -> _StateSnapshot:
+    """Snapshot relative paths under ``root`` with (entry type, mtime_ns, size)."""
+    try:
+        root_stat = root.lstat()
+    except FileNotFoundError:
+        return {}
+    entries: _StateSnapshot = {
+        ".": (stat.S_IFMT(root_stat.st_mode), root_stat.st_mtime_ns, root_stat.st_size)
+    }
+    if not stat.S_ISDIR(root_stat.st_mode):
+        return entries
+
+    stack: list[tuple[Path, str]] = [(root, "")]
+    while stack:
+        current, prefix = stack.pop()
+        try:
+            with os.scandir(current) as children:
+                entries_list = list(children)
+        except (FileNotFoundError, PermissionError):
+            continue
+        for child in entries_list:
+            rel = f"{prefix}/{child.name}" if prefix else child.name
+            try:
+                child_stat = child.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            entries[rel] = (
+                stat.S_IFMT(child_stat.st_mode),
+                child_stat.st_mtime_ns,
+                child_stat.st_size,
+            )
+            if stat.S_ISDIR(child_stat.st_mode):
+                stack.append((Path(child.path), rel))
+    return entries
+
+
+def _state_changes(before: _StateSnapshot, after: _StateSnapshot) -> list[str]:
+    """Return relative paths that are new or modified in ``after``."""
+    changed = sorted(rel for rel, meta in after.items() if before.get(rel) != meta)
+    children = [rel for rel in changed if rel != "."]
+    return children or changed
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Initialize real/session test defaults explicitly, not during config import."""
-    if sys.platform == "darwin" and not hasattr(session.config, "workerinput"):
-        sweep_unwritten_openmp_registrations(Path("/private/tmp"))
+    if not hasattr(session.config, "workerinput"):
+        if sys.platform == "darwin":
+            sweep_unwritten_openmp_registrations(Path("/private/tmp"))
+        session.config.stash[_CHECKOUT_STATE_SNAPSHOT] = _snapshot_state(
+            _CHECKOUT_STATE
+        )
     reload_settings()
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Fail the run if a test recorded a run in the checkout's state/."""
-    if not _CHECKOUT_STATE_EXISTED and _CHECKOUT_STATE.exists():
+    before = session.config.stash.get(_CHECKOUT_STATE_SNAPSHOT, None)
+    if before is None:
+        return
+    changes = _state_changes(before, _snapshot_state(_CHECKOUT_STATE))
+    if changes:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
-        print(f"\nA test wrote {_CHECKOUT_STATE}; point state_directory at tmp_path.")
+        shown = ", ".join(changes[:10])
+        if len(changes) > 10:
+            shown += f" (+{len(changes) - 10} more)"
+        print(
+            f"\nA test wrote {_CHECKOUT_STATE} ({shown}); "
+            "point state_directory at tmp_path."
+        )
 
 
 _REAL_CONFIG = get_config_path()
@@ -321,6 +383,14 @@ def _restore_signal_handlers() -> Iterator[None]:
     yield
     for sig, handler in saved.items():
         signal.signal(sig, handler)
+
+
+@pytest.fixture(params=[False, True], ids=["library-json", "shared-catalog"])
+def shared_catalog(request: pytest.FixtureRequest) -> bool:
+    """Run a library server test both with people kept in library.json (no My
+    Genomes root) and in the shared genome-config.toml catalogs, as
+    `wgsextract serve` runs it."""
+    return bool(request.param)
 
 
 @pytest.fixture

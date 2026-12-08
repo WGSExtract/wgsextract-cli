@@ -89,6 +89,29 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
     try:
         with run_logging(args, tokens):
             if hasattr(args, "func"):
+                if (
+                    args.command != "serve"
+                    and not (
+                        args.command == "mygenomes"
+                        and getattr(args, "mygenomes_cmd", None) == "migrate"
+                    )
+                    and not (
+                        args.command == "sign"
+                        and getattr(args, "sign_cmd", None) == "verify"
+                    )
+                ):
+                    from .core.command_migration import ensure_migrated
+
+                    try:
+                        ensure_migrated()
+                    except Exception as exc:
+                        import logging
+
+                        logging.warning(
+                            "Command-name migration failed; continuing "
+                            "(run 'wgsextract mygenomes migrate' to retry): %s",
+                            exc,
+                        )
                 from .cli.dispatch import dispatch_command
 
                 dispatch_command(args, explicit_dests)

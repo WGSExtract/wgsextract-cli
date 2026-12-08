@@ -197,15 +197,28 @@ individual PR's overrun.
 | PR changes | Checks selected (in addition to routing and the secret scan) | Estimated runner-minutes/push |
 |---|---|---|
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |
-| Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | Only site-source validation if a site source changes; otherwise no docs job | <1 (previously ~125) |
+| Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | [Repository guards](#repository-guards) in the cheap docs lane, plus site-source validation if a site source changes | 1–2 (previously ~125) |
 | Generated API/command reference only | Its freshness check in the cheap docs lane | 1–3 |
 | CLI source/tests | Affected test files on four OSes (fast tier for broad fallback), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
 | Installer, packaging, Pixi lock/manifest, CLI entry points | Affected OS suites include setup and bundle checks; Install Lab is release-only | Depends on graph reachability |
+| `pyproject.toml`, package build hooks (`scripts/build_package_artifacts.py`, `scripts/gen_server_openapi.py`, `scripts/package_smoke.py`), console entry point (`src/wgsextract_cli/main.py`), reached modules, or deleted/moved `src/wgsextract_cli/` or `scripts/` `.py` files | `package-smoke` job (`pixi run -e dev --no-install package-smoke`) on `ubuntu-latest` for ready PRs and routed merge groups (skipped on drafts), gated by `required` | ~1 warm (39–49 s); slower on `pixi.lock` cache miss |
 | Native source only | CLI help smoke and affected test files; release-only native builds are deferred | <1 for CLI help smoke plus affected tests |
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
-| App source | Applicable GUI CI and GUI developer setup; installer/distribution checks are release-only | Depends on the app area |
+| App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
+
+`package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
+only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
+`cli`-scope cache, measured from `cli_smoke.yml` runs `48004191397`,
+`47529980678` and `47296566748`), `setup-pixi` took 18–24 s and `package-smoke`
+took 16–19 s (39–49 s total; 21 s locally for `package-smoke`), while a
+`pixi.lock` cache miss pays a cold `dev` install and PyPI resolution. Because
+the build-hook and `main.py` import closure reaches ~99% of
+`src/wgsextract_cli/` modules, routing frequency tracks CLI source changes:
+35/100 (35%) and 91/200 (45.5%) of recent first-parent `main` commits, plus
+routed merge groups, while skipping docs, GUI, native and unrelated script
+changes.
 
 The experimental Clair3 ONNX smoke runs separately on `windows-latest` for
 changes to its runtime, fixture, workflow or Pixi dependencies, or by manual
@@ -228,7 +241,9 @@ start a line with `Fixes #N`, `Closes #N`, `Resolves #N`, `Refs #N`, or
 `Part of #N`. The reference may follow `(AI):` on the first line and may
 have descriptive text after it. Only maintainers should apply
 `human-authored` to human-written PRs: it skips formatting checks, not
-attribution. Release fragments use their separate validator.
+attribution. Release fragments use their separate validator. Before opening
+a PR, `python -m scripts.ci_pr_metadata pr-body BODY --title TITLE --base
+origin/main` applies the same title, body and branch-commit checks locally.
 
 The squash default is **PR title and description**, but GitHub can append
 trailers from branch commits under a `---------` separator. Metadata edits
@@ -446,6 +461,9 @@ Use the existing ready router, not a separate path allowlist:
 | GUI/native-only without CLI inputs, or pure moves | Preserve the separate GUI/native gates and hosted move guards. |
 
 Mixed diffs take the union; a policy or site edit cannot mask a CLI input.
+The ready router checks new `tests/test_ci_*.py` modules against the head's
+`CI_TESTS` registry, read as a literal from `git show` without running PR code.
+If that registry isn't a literal, routing keeps main's and fails closed.
 Choose an immediately available slot of the exact native platform with prepared
 inputs. Otherwise record hosted fallback, without provisioning or retrying on
 that head. A local test failure is actionable, not a host-unavailability
@@ -463,6 +481,19 @@ passed-test cache. Lint, strict typing, changed-file lint, routed docs/site chec
 and the selector's complete affected CI-policy union form the generic layer.
 Logs/JUnit live in `out/certify/<sha>/<layer>/`; successful exact-head statuses
 include machine, test count, duration and the full log SHA-256.
+
+Certification selects tests from the head it certifies, even when a trusted
+certifier runs its own scripts from a main checkout: the changed paths are the
+head's diff against its merge base with the PR base, and the import graph and
+test files are the head's own. A test that main added after the PR branched
+isn't in the head, so it isn't selected. Hosted PR CI runs its routed selection
+on the merge ref, which includes such tests where they are routed. The merge
+queue only collects the full suite on the merged tree and executes the bounded
+smoke set, so a main-only test outside both can first run in the nightly full
+suite. Every test the PR adds or edits is in the head and stays
+selected; nothing is dropped after selection, and `ci_run_tests.py` still
+refuses a selection that names a missing file (#2417: certification selection
+named a test only main had).
 
 Certification never provisions its execution environments, including inside the
 nested pytest runner (the installer regression still exercises its own isolated
@@ -701,14 +732,27 @@ separately in lint: it reports review warnings and fails on hard-ceiling
 violations on the checked-out tree. Its pytest module tests the checker on
 fixture trees. See the [module size policy](developer_setup.md#python-module-size-ratchet).
 
-Changes to conftest, helpers, shared fixtures, the dependency manifests/lockfile,
-deleted modules and unknown paths trigger broad fallback. The server-specific `tests/server_helpers.py`,
-`tests/server_data.py` and `tests/server_path_cases.py` are an exception: their
-callers and fixture users import them explicitly, so a change selects their
-transitive importers and any literal readers. HTTP limits and job-log tests
-live in `tests/test_server_http_limits.py`; reference-library and dependency
-queries live in `tests/test_server_queries.py`. Both are routed by those
-imports in the same way as other server test modules.
+Changes to conftest, shared fixture data (`tests/fixtures/`, `tests/data/`),
+the dependency manifests/lockfile, deleted modules and unknown paths trigger
+broad fallback. Shared test modules such as `tests/server_helpers.py` or
+`tests/disk_volumes.py` select their transitive importers and any literal
+readers, including tests that import them by bare name through pytest's
+`tests/` path. HTTP limits and job-log tests live in
+`tests/test_server_http_limits.py`; reference-library and dependency queries
+live in `tests/test_server_queries.py`. Other paths with declared readers
+(#2292) select only those readers:
+
+- **Packaged JSON Schemas** (`src/wgsextract_cli/assets/schemas/*.json`): the
+  schema generator and output-contract scripts, tests that call a
+  `load_schema()` helper (only tests call it), and tests that name a schema
+  file.
+- **Python under `gui/`**: root tests that read any Python file or wildcard
+  path in the same top-level `gui/` directory, because those scripts import
+  their neighbours. GUI CI runs the app's own Python tests.
+- **Root tool configuration** (`.pre-commit-config.yaml`,
+  `.git-blame-ignore-revs`, `justfile`): the tests that read them. The
+  developer setup workflow (`dev_setup.yml`) covers `justfile` and pre-commit.
+
 On ready PRs a broad fallback means the fast tier
 plus known affected tests; diagnostic and local certification selection can
 still request the full suite. Eager package
@@ -718,7 +762,7 @@ The current shared fixture helper imports the typed API, whose eager package
 initializer connects almost all application modules. Those changes can
 select the whole suite even without the explicit `all` fallback. Narrowing
 that shared dependency requires a separate fixture/API refactor, not dropping
-edges from this safety graph. Non-Python application resources currently fail open
+edges from this safety graph. Other non-Python application resources fail open
 because the test-input scanner does not inspect runtime resource consumers.
 Explicitly declared generated documentation inputs retain their freshness lane.
 
@@ -770,7 +814,8 @@ latest PR head, not historical imports or every earlier push. Main/nightly
 misses must become selector regressions rather than suppressed failures.
 
 The lightweight documentation job installs the package and documentation test dependencies
-**only when its selected Python tests are nonempty**, never for prose alone.
+**only when its selected Python tests are nonempty**. Prose alone selects only
+the repository guards below.
 `DOCS_TARGET_INPUTS` in `scripts/ci_test_dependencies.py`, complemented by exact
 test-input reads, selects each target independently:
 
@@ -789,9 +834,9 @@ test-input reads, selects each target independently:
 `DOCS_TEST_TARGETS` in `scripts/ci_test_dependencies.py` is the available target
 inventory, not an unconditional test batch. The router outputs `docs_tests`
 and `site_validation`. Prose outside `site_src/` and `gui/site_src/` selects
-neither; ordinary site prose runs both source validators with system Python
-and no package installation. Reference page templates and the configuration
-guide also select the site generation test.
+only the repository guards; ordinary site prose also runs both source
+validators with system Python and no package installation. Reference page
+templates and the configuration guide also select the site generation test.
 Version/changelog prose does not run release-script tests.
 
 When the CLI lane is selected, `docs_tests` is empty: affected freshness checks
@@ -803,6 +848,42 @@ The same routing/output contract applies to PR and merge-queue diffs, and
 `site_src/cli.md` cannot bypass the generated-card freshness assertion, and
 `native/bench/power.py` runs its unit tests through CLI pytest.
 
+#### Repository guards
+
+`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists tests that
+scan every text file in the checkout, Markdown included; today that is
+`tests/test_command_renames.py`, whose retired-command scan walks the whole
+repository. No import or path literal connects them to the files they read, so
+#2386 (a `gui/next/tests/*.ts`-only change listing retired op names) skipped the
+scan and merged red main (#2425). Every non-empty diff now selects these guards.
+They add no CLI lane, and a path read only by a guard doesn't start one. Alone
+they run in the documentation job (and in generic certification). A diff that
+touches CI paths runs them in the `ci-policy` job instead, because
+`ci_test_targets` selects them and `docs_tests` drops anything in `ci_tests`.
+With product changes the CLI lanes collect them, including pure-move PRs
+(`scripts/ci_moves.py` / `scripts/ci_changes.py`) and the Ubuntu symbol-mode
+impact gate (`scripts/ci_impact_gate.py`, which inherits `docs_test_targets`
+into its shared set). Smoke-only OS lanes (`os_selection` when `cli=false`)
+omit them because `docs_tests` or `ci_tests` runs them instead. In the
+merge queue the documentation or `ci-policy` job runs them for non-CLI entries,
+and the queue smoke suite runs them whenever it has runners, so CLI entries
+scan the merged tree too. The selector cannot import a guard's skip rules, so
+binary or ignored paths select it too.
+
+Cost, replaying today's router over the last 200 first-parent `main` commits: 56
+commits that previously ran no test job, almost all GUI-only or Markdown-only,
+now run one documentation job per ready push and again per merge-queue group.
+No docs-job duration has been measured yet; the estimate is 1–2 billed
+runner-minutes each (`ci-policy` setup plus a ~20 s scan). Running the guards
+only in CLI lanes would instead have started the four-OS CLI matrix for 76 of
+the 200. The replay reads today's guard allowlist, which names #2386's file, so
+the old router would replay #2386 into the CLI matrix; when it merged it ran no
+test job at all.
+
+`tests/test_ci_changes.py` statically finds root tests that call `os.walk`,
+`rglob`, a recursive glob or `git ls-files` on the repository root (directly or
+through a helper parameter) and fails until they are declared here.
+
 ### Test result cache
 
 On top of the selection, `scripts/ci_test_cache.py` (#915, Bazel-style test
@@ -813,8 +894,8 @@ passed. A test file's hash covers:
   import closure, conftest dependencies and declared file inputs, evaluated
   one file at a time with the selector itself);
 - every file whose change makes the selector fall back to `all` (`pixi.lock`,
-  `pixi.toml`, `pyproject.toml`, runtime resources, shared fixtures and
-  helpers, unknown paths);
+  `pixi.toml`, `pyproject.toml`, runtime resources, shared fixture data,
+  unknown paths);
 - how tests run: `os_tests.yml`, the four OS callers, `setup-pixi`, the
   runner, tier and cache scripts;
 - the test file's identity, the job (OS, tier, shard), Python version, platform
@@ -999,7 +1080,10 @@ before extending it; remove a module if it starts catching regressions.
 cross-section on the merged tree, including path authorization, HTTP guards,
 output contracts and native Windows text behavior. It adds structural checks
 whose declared source trees changed, including the import-layer suite's
-startup import check. It imports the CLI and collects the regular suite,
+startup import check, and the [repository guards](#repository-guards) for any
+non-empty diff: queued CLI lanes run no selected tests, so for CLI entries only
+the queue suite scans the merged tree. It imports the CLI and collects the
+regular suite,
 then executes the selected tests without a pass cache. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 
@@ -1127,8 +1211,8 @@ required check as passing.
 
 | Event | Jobs `required` waits for | Not required |
 |---|---|---|
-| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, Pages checks, and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
-| Merge-queue group | affected lint/type checks and policy checks, CLI import/collection and bounded Ubuntu/Windows smoke where routed, secret scan and existing lightweight area gates | full OS suites run nightly and on release candidates |
+| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, package smoke (when routed), Pages checks, and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
+| Merge-queue group | affected lint/type checks and policy checks, CLI import/collection and bounded Ubuntu/Windows smoke where routed, package smoke where routed, secret scan and existing lightweight area gates | full OS suites run nightly and on release candidates |
 
 On PRs, `required` waits for the existing `ready-gate` verdict and requires it
 to succeed, so enabling auto-merge cannot bypass a failing selected OS job.

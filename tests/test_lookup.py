@@ -305,7 +305,7 @@ def test_1178_report_findings_and_unrun_analyses_are_attributed(reported):
     assert sections["clinvar"]["status"] == "ok"
     pharmacogenomics = sections["pharmacogenomics"]
     assert pharmacogenomics["status"] == "not_run"
-    assert any("pharmcat" in m["command"] for m in pharmacogenomics["missing"])
+    assert any("health pgx" in m["command"] for m in pharmacogenomics["missing"])
     gene = _lookup(input=vcf, report=report, gene="MUTYH").details
     assert gene["region"]["phase_sets"][0]["positions"] == [45329439, 45330515]
 

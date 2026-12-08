@@ -29,6 +29,8 @@
   import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
   import { verificationText } from "./verification-copy.ts";
   import { jobLink } from "./operations.ts";
+  import { guidedFileHref, toolHrefFor } from "../routes/library/model.ts";
+  import { navigate } from "../router.ts";
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import { estimatedBytes, estimatedTime, usePreflight } from "./preflight.svelte.ts";
   import SourceField from "./SourceField.svelte";
@@ -66,16 +68,16 @@
   let selected = $state<Conversion>();
   const choices = $derived(conversionChoices(input));
   const choice = $derived(choices.find((item) => item.op === selected) ?? choices[0]);
-  const basic = $derived(choices.filter((item) => !["bam/to-ubam", "extract/bam-subset"].includes(item.op)));
+  const basic = $derived(choices.filter((item) => !["bam/to-ubam", "reads/subset"].includes(item.op)));
   const advanced = $derived(choices.filter((item) => !basic.includes(item)));
   let referenceOverride = $state<{ input: string; path: string }>();
   const reference = $derived(referenceOverride?.input === input ? referenceOverride.path : "");
   let outdir = $state("");
   let version = $state("");
-  const cramVersions = [
-    { value: "", label: "Server default" },
+  const cramVersions = $derived([
+    { value: "", label: message("next.ui.guided.convert.server-default") },
     ...["2.1", "3.0", "3.1"].map((value) => ({ value, label: value })),
-  ];
+  ]);
   let percent = $state<number | undefined>(10);
   let threadsText = $state("");
   const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);
@@ -148,17 +150,15 @@
     selected = undefined;
     referenceOverride = undefined;
     const file = sourceFiles.find((item) => item.path === path);
-    if (person && file) location.hash = `convert/${encodeURIComponent(person.id)}/${encodeURIComponent(file.id)}`;
+    if (person && file) navigate(guidedFileHref("convert", person, file));
   }
 
   function toolLink(slug: string) {
-    return person && assignedFile
-      ? `#tools/${slug}?${new URLSearchParams({ person: person.id, file: assignedFile.id })}`
-      : `#tools/${slug}`;
+    return person && assignedFile ? toolHrefFor(slug, { person, file: assignedFile }) : `/next/tools/${slug}`;
   }
 
   $effect(() => {
-    const first = (fileId ? sourceFiles.find((file) => encodeURIComponent(file.id) === fileId) : sourceFiles[0])?.path;
+    const first = (fileId ? sourceFiles.find((file) => file.id === fileId) : sourceFiles[0])?.path;
     if (first && !untrack(() => source)) source = first;
   });
   $effect(() => {
@@ -194,7 +194,7 @@
       accepts={acceptsAlignment}
       label={message("next.ui.guided.convert.from")}
       hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
-      manualHref="#convert"
+      manualHref="/next/convert"
     />
   </section>
 
@@ -214,7 +214,7 @@
         }}
       />
       <span class="choice-copy">
-        <strong>{item.op === "bam/sort" ? message("next.ui.guided.convert.bam") : item.label}</strong><small>
+        <strong>{item.op === "reads/sort" ? message("next.ui.guided.convert.bam") : item.label}</strong><small>
           {item.detail}
         </small>
       </span>
@@ -299,7 +299,7 @@
             {#each advanced as item (item.op)}{@render formatRow(item, "advanced")}{/each}
           </div>
         </fieldset>
-        {#if choice.op === "extract/bam-subset"}
+        {#if choice.op === "reads/subset"}
           <label>
             {message("next.ui.guided.convert.reads-to-keep")}
             <input
@@ -419,7 +419,7 @@
       <ConvertRun
         {input}
         op={choice.op}
-        format={choice.op === "bam/sort" ? "BAM" : choice.label}
+        format={choice.op === "reads/sort" ? "BAM" : choice.label}
         {params}
         {submissions}
         {trackConversion}

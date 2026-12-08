@@ -1,16 +1,17 @@
 """Cheap, offline availability checks; each runner still verifies asset content."""
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 from wgsextract_cli.api._params import Params, with_config_defaults
-from wgsextract_cli.api._specs.lineage import MtHaplogroupParams, YHaplogroupParams
+from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+from wgsextract_cli.api._specs.health import HealthPgsParams
+from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayParams,
 )
-from wgsextract_cli.api._specs.qc import QcAncestryParams
-from wgsextract_cli.api._specs.score import ScorePgsParams
 from wgsextract_cli.api.vcf_specs.annotations import (
     VcfAlphamissenseParams,
     VcfCaddParams,
@@ -47,7 +48,7 @@ from wgsextract_cli.core.ref_library.resolver import (
 )
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
-from .transport import PublicDownloadTarget
+from .transport import Diagnostic, PublicDownloadTarget
 
 
 class Asset(NamedTuple):
@@ -92,7 +93,7 @@ def _cached(root: Path, files: dict[str, Any]) -> bool:
     return all(_present(root / name, meta["size"]) for name, meta in files.items())
 
 
-def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
+def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
     from wgsextract_cli.ydna.yleaf_native import custom_trees, data, trees
 
     params = with_config_defaults(params)
@@ -153,7 +154,7 @@ def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
             (asset.url,),
             library,
             "analysis",
-            "lineage/y-haplogroup",
+            "lineage/y",
             "Yleaf tree and marker tables",
         )
         for asset in trees.tree_download_assets(
@@ -163,8 +164,8 @@ def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
     ]
 
 
-def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
-    from wgsextract_cli.commands.score import (
+def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
+    from wgsextract_cli.commands.health.pgs import (
         needs_calibration_reference,
         selected_pgs_ids,
     )
@@ -184,7 +185,7 @@ def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
                             (f"{pgs.CATALOG_ORIGIN}/rest/score/{pgs_id}/",),
                             folder,
                             "analysis",
-                            "score/pgs",
+                            "health/pgs",
                             "Polygenic score data",
                         )
                     )
@@ -195,7 +196,7 @@ def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
                             (f"{pgs.WEIGHTS_ROOT}/{pgs_id}/",),
                             folder,
                             "analysis",
-                            "score/pgs",
+                            "health/pgs",
                             "Polygenic score data",
                         )
                     )
@@ -209,7 +210,7 @@ def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
                     (pgs_reference.URL,),
                     pgs_lib,
                     "analysis",
-                    "score/pgs",
+                    "health/pgs",
                     "Polygenic score data",
                 )
             )
@@ -221,7 +222,7 @@ def _pgs_missing(params: ScorePgsParams) -> list[Asset]:
                     (ancestry_reference.URL,),
                     anc_lib,
                     "analysis",
-                    "score/pgs",
+                    "health/pgs",
                     "Polygenic score data",
                 )
             )
@@ -444,7 +445,7 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
 
 def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
-    if isinstance(params, MtHaplogroupParams):
+    if isinstance(params, LineageMtParams):
         filled_mt = with_config_defaults(params)
         library = haplogrep_trees.reference_library_for(filled_mt.ref)
         tree = haplogrep_trees.tree_location(
@@ -459,16 +460,16 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
                     (meta["url"],),
                     library,
                     "analysis",
-                    "lineage/mt-haplogroup",
+                    "lineage/mt",
                     f"Haplogrep tree {tree.spec}",
                 )
             ]
-    elif isinstance(params, YHaplogroupParams):
+    elif isinstance(params, LineageYParams):
         try:
             return _yleaf_missing(params, build)
         except WGSExtractError as error:
             return [Asset(str(error))]
-    elif isinstance(params, QcAncestryParams):
+    elif isinstance(params, AncestryAdmixtureParams):
         from wgsextract_cli.core import ancestry_reference
 
         filled = with_config_defaults(params)
@@ -482,11 +483,11 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
                     (ancestry_reference.URL,),
                     library,
                     "analysis",
-                    "qc/ancestry",
+                    "ancestry/admixture",
                     "HGDP+1KG ancestry reference",
                 )
             ]
-    elif isinstance(params, ScorePgsParams):
+    elif isinstance(params, HealthPgsParams):
         return _pgs_missing(params)
     elif isinstance(params, MicroarrayLiftoverParams):
         return _liftover_missing(params)
@@ -613,3 +614,62 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     else:
         return _annotation_missing(params, build)
     return []
+
+
+def analysis_data_diagnostics(
+    name: str,
+    field: str,
+    missing: list[Asset],
+    values: Mapping[str, Any],
+) -> list[Diagnostic]:
+    """``analysis_data_missing`` rows for ``missing``, one per download target."""
+    groups: dict[
+        tuple[str | None, str | None, tuple[tuple[str, str | bool], ...]],
+        list[Asset],
+    ] = {}
+    for asset in missing:
+        key = (asset.download_kind, asset.download_id, asset.download_options)
+        groups.setdefault(key, []).append(asset)
+    rows: list[Diagnostic] = []
+    can_download = values.get("download") and (
+        values.get("network") == "full"
+        or (values.get("network") == "low" and values.get("allow_large_download"))
+    )
+    skip_missing = name == "vcf/chain-annotate" and bool(
+        values.get("continue_on_error")
+    )
+    for assets in groups.values():
+        target = assets[0].download_target()
+        names = ", ".join(asset.describe() for asset in assets)
+        if target and target["kind"] == "resource":
+            hint = (
+                f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
+            )
+            if name == "vcf/chain-annotate":
+                from wgsextract_cli.commands.vcf.chain import MANDATORY_CHAIN_TRACKS
+
+                optional_track = target["id"] not in MANDATORY_CHAIN_TRACKS
+                severity: Literal["error", "warning"] = (
+                    "warning" if (optional_track or skip_missing) else "error"
+                )
+            else:
+                severity = "error"
+        else:
+            if values.get("download") and not can_download:
+                hint = "The effective network policy blocks bulk downloads."
+            else:
+                hint = (
+                    "Install it first, or explicitly allow public data downloads with "
+                    f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
+                )
+            severity = "warning" if can_download else "error"
+        row: Diagnostic = {
+            "code": "analysis_data_missing",
+            "field": field,
+            "severity": severity,
+            "message": f"Missing local analysis data: {names}. {hint}",
+        }
+        if target is not None:
+            row["download"] = target
+        rows.append(row)
+    return rows

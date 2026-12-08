@@ -4,12 +4,13 @@
   import { resultFacts, scoreRows } from "./result-readers.ts";
   import { ancestryRows, reportedPopulations, reportedTree } from "../guided/ancestry.ts";
   import { yResultForceNote } from "../sample-sex.ts";
+  import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
   import ResultEvidenceTable from "./ResultEvidenceTable.svelte";
 
   let { job }: { job: Job } = $props();
   const facts = $derived(resultFacts(job.op, job.result?.metrics));
-  const scores = $derived(job.op === "score/pgs" ? scoreRows(job.result?.details) : []);
-  const ancestry = $derived(job.op === "qc/ancestry" ? ancestryRows(job.result?.metrics ?? {}, 7) : []);
+  const scores = $derived(job.op === "health/pgs" ? scoreRows(job.result?.details) : []);
+  const ancestry = $derived(job.op === "ancestry/admixture" ? ancestryRows(job.result?.metrics ?? {}, 7) : []);
   const tree = $derived(job.op.startsWith("lineage/") ? reportedTree(job.result?.details) : "");
   const forced = $derived(yResultForceNote(job));
   const labels: Record<string, string> = {
@@ -102,6 +103,7 @@
     {#each scores as row, index (index)}{@render fields(row)}{/each}
     {#if tree}<p>{message("next.recipe.reportedTree", { tree })}</p>{/if}
     {#if forced}<p class="notice">{forced}</p>{/if}
+    <LineageExternalLinks op={job.op} metrics={job.result?.metrics} />
     {#if ancestry.length}
       <ul aria-label={message("next.recipe.ancestryEvidence")}>
         {#each ancestry as { key, label, share, interval } (key)}

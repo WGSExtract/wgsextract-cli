@@ -188,6 +188,12 @@ export const settingsText = {
   get toolsNoMatches() {
     return message("next.settings.toolsNoMatches");
   },
+  get searchTools() {
+    return message("next.settings.searchTools");
+  },
+  get updateInSetup() {
+    return message("next.settings.updateInSetup");
+  },
   toolNotListed: (name: string) => message("next.settings.toolNotListed", { name }),
   get installEnvironment() {
     return message("next.settings.installEnvironment");
@@ -198,12 +204,12 @@ export const settingsText = {
     return message("next.settings.readToolLicense");
   },
   get coreRuntime() {
-    return label("coreRuntime", "Desktop runtime and core tools");
+    return label("coreRuntime", "Core WGS Extract tools");
   },
   get setupDownload() {
     return label(
       "setupDownload",
-      "Setup may download Pixi and the locked CLI and starter reference data from GitHub, and packages from conda-forge, Bioconda and PyPI. Your genome files are not sent."
+      "Setup may download Pixi, WGS Extract’s core tools and starter reference data from GitHub, and packages from conda-forge, Bioconda and PyPI. Your genome files are not sent."
     );
   },
   get setupAppleDownload() {
@@ -295,32 +301,32 @@ export const settingsText = {
     return label("toolProvenance", "License and provenance");
   },
   get serverUnavailable() {
-    return label("serverUnavailable", "The local WGS Extract job server is unavailable");
+    return label("serverUnavailable", "WGS Extract isn’t ready");
   },
   get serverUnavailableHelp() {
     return label(
       "serverUnavailableHelp",
-      "Library and analysis jobs need a compatible local CLI runtime. Retry or open Setup to check the installation."
+      "Your library and jobs appear once it starts. Try again, or open Setup to check the installation."
     );
   },
   get serverLog() {
     return label("serverLog", "View startup log");
   },
   get serverNoLog() {
-    return label("serverNoLog", "The desktop host has not reported a startup event.");
+    return label("serverNoLog", "No startup events have been recorded yet.");
   },
   get serverEvents(): Record<string, string> {
     return {
-      starting: label("starting", "Starting the local CLI job server."),
-      ready: label("ready", "The local CLI reported that it was ready."),
-      timed_out: label("timedOut", "The local CLI did not report readiness before the startup deadline."),
-      exited: label("exited", "The local CLI process exited. Check the runtime in Setup, then retry."),
-      refused: label("refused", "The local CLI refused to start. Check the runtime and workspace in Setup."),
-      incompatible: label(
-        "incompatible",
-        "This CLI is too old for the job server. Run Setup to install the bundled runtime."
+      starting: label("starting", "Starting local analysis tools."),
+      ready: label("ready", "WGS Extract is ready."),
+      timed_out: label("timedOut", "WGS Extract took too long to start. Try again, or check Setup."),
+      exited: label(
+        "exited",
+        "WGS Extract stopped unexpectedly. Open Setup to check the installation, then try again."
       ),
-      failed: label("failed", "The desktop host could not launch the local CLI. Check the runtime in Setup."),
+      refused: label("refused", "WGS Extract couldn’t start. Check your installation and folders in Setup."),
+      incompatible: label("incompatible", "The installed WGS Extract tools are out of date. Run Setup to update them."),
+      failed: label("failed", "WGS Extract couldn’t start its analysis tools. Open Setup to check the installation."),
     };
   },
   updateAvailable: (version: string) => label("updateAvailable", "Update available: %{version}", { version }),
@@ -341,9 +347,6 @@ export const settingsText = {
   },
   get optional() {
     return message("next.settings.optional");
-  },
-  get mandatory() {
-    return message("next.settings.mandatory");
   },
   get installHelp() {
     return message("next.settings.installHelp");
@@ -426,6 +429,24 @@ export const settingsText = {
   },
   get restartRoots() {
     return message("next.settings.restartRoots");
+  },
+  get rootsApplied() {
+    return message("next.settings.rootsApplied");
+  },
+  get rootsRestartFailed() {
+    return message("next.settings.rootsRestartFailed");
+  },
+  get applyRootsNow() {
+    return message("next.settings.applyRootsNow");
+  },
+  get applyRootsBusy() {
+    return message("next.settings.applyRootsBusy");
+  },
+  get allowAnotherFolder() {
+    return message("next.settings.allowAnotherFolder");
+  },
+  get allowFolderDeferred() {
+    return message("next.settings.allowFolderDeferred");
   },
   get invalidRoot() {
     return message("next.settings.invalidRoot");
@@ -565,6 +586,12 @@ export const settingsText = {
   },
   get about() {
     return message("next.settings.about");
+  },
+  get useNamesInLinks() {
+    return message("next.settings.useNamesInLinks");
+  },
+  get useNamesInLinksHelp() {
+    return message("next.settings.useNamesInLinksHelp");
   },
   get computerName() {
     return message("next.settings.computerName");

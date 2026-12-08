@@ -1,4 +1,4 @@
-"""repair ftdna-bam / ftdna-vcf on tiny files read back with samtools/bcftools."""
+"""reads repair / ftdna-vcf on tiny files read back with samtools/bcftools."""
 
 import io
 import json
@@ -65,9 +65,7 @@ def _records(path: str, *opts: str) -> list[list[str]]:
 
 def test_repair_bam_replaces_spaces_in_read_names_only(tmp_path):
     bam = _ftdna_bam(tmp_path / "bigy.bam")
-    run_wgsextract(
-        "repair", "ftdna-bam", "--input", bam, "--outdir", str(tmp_path / "o")
-    )
+    run_wgsextract("reads", "repair", "--input", bam, "--outdir", str(tmp_path / "o"))
     out = str(tmp_path / "o" / "bigy_repaired.bam")
     assert [r[0] for r in _records(out)] == [
         "FTDNA:read:7",
@@ -98,7 +96,7 @@ def test_1896_repair_bam_guards_companions_of_nonstandard_output_names(
 
     with pytest.raises(WGSExtractError, match="overwrite.*input"):
         run_wgsextract(
-            "repair", "ftdna-bam", "--input", str(source), "--output", str(output)
+            "reads", "repair", "--input", str(source), "--output", str(output)
         )
 
     assert protected.read_bytes() == before
@@ -114,9 +112,7 @@ def test_1896_repair_does_not_remove_neighboring_bam_index(tmp_path: Path) -> No
     output = tmp_path / "sample.fixed"
 
     with pytest.raises(WGSExtractError, match="may share"):
-        run_wgsextract(
-            "repair", "ftdna-bam", "--input", source, "--output", str(output)
-        )
+        run_wgsextract("reads", "repair", "--input", source, "--output", str(output))
 
     assert index.read_bytes() == before
     assert not output.exists()
@@ -127,7 +123,7 @@ def test_repair_bam_reads_cram_with_reference(tmp_path):
     cram = _ftdna_bam(tmp_path / "bigy.cram", "-C", ref)
     out = tmp_path / "fixed.bam"
     run_wgsextract(
-        "repair", "ftdna-bam", "--input", cram, "--ref", str(ref), "--output", str(out)
+        "reads", "repair", "--input", cram, "--ref", str(ref), "--output", str(out)
     )
     assert [r[9] for r in _records(str(out))] == [
         r[9] for r in _records(cram, "-T", str(ref))
@@ -140,7 +136,7 @@ def test_repair_bam_cram_with_missing_reference_fails(tmp_path):
     cram.write_bytes(b"")
     with pytest.raises(WGSExtractError, match="No reference FASTA"):
         run_wgsextract(
-            "repair", "ftdna-bam", "--input", str(cram), "--ref",
+            "reads", "repair", "--input", str(cram), "--ref",
             str(tmp_path / "nope.fa"),
         )  # fmt: skip
 
@@ -149,7 +145,7 @@ def test_repair_bam_unreadable_input_fails_without_output(tmp_path):
     bad = tmp_path / "bad.bam"
     bad.write_text("not a bam\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="FTDNA BAM repair failed"):
-        run_wgsextract("repair", "ftdna-bam", "--input", str(bad))
+        run_wgsextract("reads", "repair", "--input", str(bad))
     assert not (tmp_path / "bad_repaired.bam").exists()
 
 
@@ -157,7 +153,7 @@ def test_repair_bam_unreadable_input_names_the_reader(tmp_path):
     bad = tmp_path / "bad.bam"
     bad.write_text("not a bam\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match=r"samtools view -h \(exit"):
-        run_wgsextract("repair", "ftdna-bam", "--input", str(bad))
+        run_wgsextract("reads", "repair", "--input", str(bad))
 
 
 @pytest.mark.skipif(
@@ -172,8 +168,8 @@ def test_repair_bam_writer_failure_is_reported(tmp_path, capsys):
         with pytest.raises(SystemExit) as exit_info:
             main(
                 [
+                    "reads",
                     "repair",
-                    "ftdna-bam",
                     "--input",
                     bam,
                     "--output",
@@ -190,7 +186,7 @@ def test_repair_bam_writer_failure_is_reported(tmp_path, capsys):
 
 def test_repair_bam_requires_existing_input(tmp_path):
     with pytest.raises(WGSExtractError, match="does not exist"):
-        run_wgsextract("repair", "ftdna-bam", "--input", str(tmp_path / "x.bam"))
+        run_wgsextract("reads", "repair", "--input", str(tmp_path / "x.bam"))
 
 
 def test_1087_repair_cli_streams_stdin_to_stdout_without_input(monkeypatch, tmp_path):
@@ -199,7 +195,7 @@ def test_1087_repair_cli_streams_stdin_to_stdout_without_input(monkeypatch, tmp_
     sam = "@SQ\tSN:chrY\tLN:300\nA B C\t4\t*\t0\t0\t*\t*\t0\t0\tAC\tII\n"
     monkeypatch.setattr(sys, "stdin", io.StringIO(sam))
     monkeypatch.setattr(sys, "stdout", out := io.StringIO())
-    main(["--config", str(config), "repair", "ftdna-bam"])
+    main(["--config", str(config), "reads", "repair"])
     assert out.getvalue() == sam.replace("A B C", "A:B:C")
 
     vcf = "##x=a b\n#CHROM\tPOS\nchr1\t5\t.\tA\tG\t9\tDP=1\t.\n"
@@ -386,7 +382,7 @@ def test_1224_failed_bam_repair_preserves_previous_output(tmp_path):
 
     with pytest.raises(WGSExtractError, match="samtools view -h"):
         run_wgsextract(
-            "repair", "ftdna-bam", "--input", str(source), "--output", str(output)
+            "reads", "repair", "--input", str(source), "--output", str(output)
         )
     assert output.read_bytes() == original
     assert list(dest.iterdir()) == [output]
@@ -395,7 +391,7 @@ def test_1224_failed_bam_repair_preserves_previous_output(tmp_path):
 def test_1224_bam_repair_is_reproducible_at_the_same_destination(tmp_path):
     source = _ftdna_bam(tmp_path / "kit.bam")
     output = tmp_path / "fixed.bam"
-    args = ["repair", "ftdna-bam", "--input", source, "--output", str(output)]
+    args = ["reads", "repair", "--input", source, "--output", str(output)]
 
     main(args)
     first = output.read_bytes()
@@ -449,7 +445,7 @@ def test_repair_cram_finds_the_reference_beside_it(tmp_path, monkeypatch):
     # A configured (here empty) reference library, as every install has.
     (tmp_path / "library").mkdir()
     monkeypatch.setitem(settings, "reference_library", str(tmp_path / "library"))
-    run_wgsextract("repair", "ftdna-bam", "--input", cram)
+    run_wgsextract("reads", "repair", "--input", cram)
     assert _records(str(kit / "WGSEv6" / "bigy_repaired.bam"))[0][0] == "FTDNA:read:7"
 
 

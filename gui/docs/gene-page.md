@@ -93,7 +93,7 @@ command that provides it:
 | Consequences and impacts | `wgsextract vep run --vcf-input VCF` |
 | ClinVar significance | `wgsextract vcf clinvar --vcf-input VCF` |
 | gnomAD frequencies (needed to pick out rare variants) | `wgsextract vcf gnomad --vcf-input VCF` |
-| Research-only ACMG classes | `wgsextract vcf acmg --vcf-input VCF` |
+| Research-only ACMG classes | `wgsextract health acmg --vcf-input VCF` |
 | A VCF | `wgsextract vcf call --input BAM` |
 
 When required reference files are missing (such as **Gene Maps** from

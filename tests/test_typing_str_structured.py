@@ -23,7 +23,7 @@ def fixture_callers_on_windows(monkeypatch):
     verify_platform = dispatch.verify_platform_support
 
     def verify(args):
-        if args.command != "typing" or args.typing_cmd != "str":
+        if args.command != "health" or args.health_cmd != "repeats":
             verify_platform(args)
 
     # The real STR callers are unavailable; these use fixture executables.
@@ -111,7 +111,7 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
     )
     out = tmp_path / "results"
     base = [
-        "typing", "str", *sample, "-o", str(out), "--catalog", str(catalog),
+        "health", "repeats", *sample, "-o", str(out), "--catalog", str(catalog),
     ]  # fmt: skip
     main(base)
     original_manifest = _manifest(out)
@@ -186,7 +186,7 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
         == _manifest(parquet_out)["details"]
     )
     metadata = _assert_parity(tsv, _output(result, "repeat_summary"), result)
-    assert metadata[b"command"] == b"typing str"
+    assert metadata[b"command"] == b"health repeats"
     assert metadata[b"reference_build"] == b"hg38"
     assert metadata[b"input_fingerprint"]
     assert metadata[b"input_2_fingerprint"]
@@ -211,7 +211,7 @@ def test_1286_unknown_locus_is_rejected_before_running_caller(tmp_path, sample, 
     out = tmp_path / "results"
     with pytest.raises(UsageError, match="Unknown.*MISSING"):
         run_wgsextract(
-            "typing", "str", *sample, "-o", str(out), "--catalog",
+            "health", "repeats", *sample, "-o", str(out), "--catalog",
             str(catalog), "--caller", caller, "--loci", "HTT,MISSING",
         )  # fmt: skip
     assert not list(out.glob("s.str*"))
@@ -272,7 +272,7 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     fake_tools(monkeypatch, tmp_path, tools)
     out = tmp_path / "results"
     args = [
-        "typing", "str", *sample, "-o", str(out), "--catalog", str(catalog),
+        "health", "repeats", *sample, "-o", str(out), "--catalog", str(catalog),
         "--caller", caller, "--json",
     ]  # fmt: skip
     main(args)
@@ -333,7 +333,7 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     )
     out = tmp_path / "results"
     opts = [
-        "typing", "str", *sample, "-o", str(out), "--catalog", str(catalog),
+        "health", "repeats", *sample, "-o", str(out), "--catalog", str(catalog),
         "--caller", caller, "--loci", "HTT_CCG,FXN",
     ]  # fmt: skip
     main(opts)
@@ -415,7 +415,7 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     )
     out = tmp_path / "results"
     main([
-        "typing", "str", sample[0], clipped, *sample[2:],
+        "health", "repeats", sample[0], clipped, *sample[2:],
         "--caller", "strkit", "--catalog", str(catalog), "--outdir", str(out),
     ])  # fmt: skip
     result = _manifest(out)

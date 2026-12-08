@@ -2,13 +2,28 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { catalog } from "../src/tools/catalog.ts";
+import { aadrSampleIdError, microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
+import { hasOperationLabel, jobTitle } from "../src/jobs/details.ts";
+import { choiceLabel, hasChoiceLabel } from "../src/tools/choice-labels.ts";
+import { recipeCompatibility } from "../src/tools/compatibility.ts";
+import { perOperationCopy } from "../src/tools/operation-field-copy.ts";
+import { localizedCopy } from "../src/locale.ts";
+import { fieldHelp, hasFieldLabel } from "../src/tools/recipe-copy.ts";
+import { ref, region } from "../src/tools/recipe-shared.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
-import { fieldType } from "../src/tools/schema.ts";
+import { fieldType, groupedFields } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
 import { recipeMode } from "../src/tools/recipe-modes.ts";
+import { caveatHelpDrops, sharedFieldMeanings } from "./field-audit.ts";
 
+// Schema help that warns about an unsafe or overriding choice, and the wording its desktop help must keep.
+const strongCaution = /\b(?:unsafe|bias(?:es|ed)?|bypass\w*|not recommended|non-commercial|despite|even when)\b/i;
+const keptCaution = /\b(?:unsafe|bias|not recommended|non-commercial|even when|bypass|refused|overrid\w*|only)\b/i;
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
+// #2282: CLI help with one of these words states a restriction, precondition or risk that desktop help must keep.
+const caveatWords =
+  /\b(?:only|not|incompatible|bias(?:es|ed)?|overrid(?:e|es|ing)|bypass(?:es|ing)?|requires?|must|unless|whole-genome|exomes?|risks?|unsafe|warnings?|needs?|never|refused|GRCh\d+|hg(?:19|38))\b/i;
 const extraScoreFile = {
   label: [/score cutoff.*extra variant file/i],
   help: [/also write/i, /at or above/i, /separate file/i],
@@ -22,16 +37,18 @@ const buildOverride = { label: [/build override/i], help: [/use the detected bui
 const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
-  "bam/merge.sample": outputSample,
+  "reads/merge.sample": outputSample,
   "bam/to-ubam.sample": outputSample,
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
   "extract/ydna-bam.poz": {
-    label: [/restrict.*bundled y marker/i],
+    label: [/restrict.*built-in y marker/i],
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
-  "lineage/y-haplogroup.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
+  "lineage/mt.tree": { help: [/non-commercial/i] },
+  "lineage/y.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
+  "lineage/y.assume_reference": { help: [/bias/i, /unsafe/i] },
   "lineage/y-str.build": buildOverride,
   "methylation/pileup.context": { help: [/cpg sites or all cytosines/i, /overrides the configured setting/i] },
   "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },
@@ -41,14 +58,14 @@ const requiredCopy = {
   "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
   "sample/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
   "sample/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
-  "score/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
-  "score/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
-  "score/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
+  "health/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
+  "health/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
+  "health/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
   "microarray.assume_hom_ref": { help: [/confidently called/i, /leave unreported sites blank/i] },
   "vcf/alphamissense.min_score": extraScoreFile,
   "vcf/cadd.min_score": extraScoreFile,
   "vcf/call.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
-  "vcf/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
+  "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the built-in exon model/i] },
   "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
   "vcf/clair3.reference_evidence": extraGvcf,
   "vcf/deepvariant.model_type": {
@@ -64,7 +81,7 @@ const requiredCopy = {
   "vcf/gatk.scatter": { label: [/ultima flow-mode/i], help: [/opt in/i, /can change genotypes and annotations/i] },
   "vcf/gerp.min_score": extraScoreFile,
   "vcf/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
-  "vcf/pharmcat.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
+  "health/pgx.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
   "vcf/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
   "vcf/impute.vcf_input": {
     label: [/genotype vcf/i],
@@ -82,16 +99,19 @@ const cli = `
 import json
 import sys
 sys.path.insert(0, "src")
+from pathlib import Path
 from wgsextract_cli.api._specs.extract import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
-from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams
+from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayParams
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
+from wgsextract_cli.commands.microarray import _output_units
+from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.commands.vcf.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
-from wgsextract_cli.core.microarray.aadr import aadr_panel
+from wgsextract_cli.core.microarray.aadr import aadr_panel, validate_aadr_sample_id
 from wgsextract_cli.core.microarray.formats import FORMAT_ALIASES, resolve_format_key
 from wgsextract_cli.core.pgs import CURATED
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.server.operations import operations
 
 def microarray_formats(candidates):
@@ -103,7 +123,38 @@ def microarray_formats(candidates):
             continue
         yield candidate
 
-requested = json.load(sys.stdin)
+def preview_contract(cases):
+    results = {}
+    for formats_csv in cases:
+        items = formats_csv.split(",")
+        aadr = any(aadr_panel(item) for item in items)
+        units, _ = _output_units(
+            MicroarrayParams(input=Path("/tmp/sample.vcf.gz"), formats=formats_csv),
+            "/tmp",
+            "sample",
+            {},
+            aadr,
+            None,
+        )
+        results[formats_csv] = {
+            "retainsCombinedKit": reuse.COMBINED in units,
+            "aadrPanels": sum(1 for key in units if key.startswith("aadr_")),
+            "kitCount": sum(1 for key in units if not key.startswith("aadr_")),
+        }
+    return results
+
+def aadr_sample_contract(samples):
+    results = {}
+    for sample in samples:
+        try:
+            validate_aadr_sample_id(sample)
+            results[sample] = True
+        except WGSExtractError:
+            results[sample] = False
+    return results
+
+payload = json.load(sys.stdin)
+requested = payload["formats"]
 build_choices = {
     f"microarray/liftover.{field.name}": [
         value for value in ("36", "37", "38", "t2t") if field.spec.cli_type(value) == value
@@ -116,13 +167,15 @@ tokens = {
     "extract/region.formats": REGION_FORMATS,
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
     "report.gene_list": list(builtin_ids()),
-    "score/pgs.trait": list(CURATED),
+    "health/pgs.trait": list(CURATED),
     "vcf/call.types": CALL_TYPES,
     "vcf/chain-annotate.annotations": [*_VCF_STEPS, "vep", "gtex"],
 }
 print(json.dumps({
     "operations": {key: value.describe_http(False) for key, value in operations().items()},
     "tokens": tokens,
+    "microarrayUnits": preview_contract(payload["previewCases"]),
+    "aadrSampleIds": aadr_sample_contract(payload["aadrSampleCases"]),
 }))
 `;
 
@@ -145,14 +198,61 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
   const formats = recipeFor("microarray", "microarray")?.rows.find(
     (row) => typeof row !== "string" && row.name === "formats"
   );
-  const { operations, tokens } = JSON.parse(
+  const previewCases = [
+    "23andme_v5",
+    "all,23andme_v5,23andme_v35",
+    "aadr_1240k",
+    "aadr_ho,aadr_1240k",
+    "23andme_v5,aadr_1240k",
+    "all,23andme_v5,aadr_1240k",
+    "combined_v3,aadr_1240k",
+  ];
+  const aadrSampleCases = [
+    "sample",
+    "a",
+    "0",
+    "research_01",
+    "sample-1.a",
+    "A" + "0".repeat(38),
+    "research 01",
+    "-leading",
+    "_leading",
+    ".leading",
+    "a" + "0".repeat(39),
+    "sample/1",
+    "café",
+  ];
+  const { operations, tokens, microarrayUnits, aadrSampleIds } = JSON.parse(
     execFileSync(process.argv[2] ?? "python3", ["-c", cli], {
       cwd: new URL("../../../", import.meta.url),
       encoding: "utf8",
       maxBuffer: 8 * 1024 * 1024,
-      input: JSON.stringify(typeof formats === "object" ? formats.choices.map(({ value }) => value) : []),
+      input: JSON.stringify({
+        formats: typeof formats === "object" ? formats.choices.map(({ value }) => value) : [],
+        previewCases,
+        aadrSampleCases,
+      }),
     })
   );
+  for (const sample of aadrSampleCases) {
+    assert.equal(
+      aadrSampleIdError(sample) === undefined,
+      aadrSampleIds[sample],
+      `AADR sample label parity mismatch for ${JSON.stringify(sample)}`
+    );
+  }
+  for (const csv of previewCases) {
+    const preview = microarrayOutputPreview(csv.split(","));
+    assert.deepEqual(
+      {
+        retainsCombinedKit: preview.retainsCombinedKit,
+        aadrPanels: preview.researchPanelCount,
+        kitCount: preview.kitCount,
+      },
+      microarrayUnits[csv],
+      `preview mismatch for ${csv}`
+    );
+  }
   const describe = process.argv[3] ? await desktopSchemas(process.argv[3]) : (op) => operations[op];
   const unindex = await describe("vcf/unindex");
   assert.equal(unindex.destructive, true, "Removing a variant index must remain a destructive operation");
@@ -163,7 +263,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       assert.ok(recipe, `${slug} / ${op} has no presentation recipe`);
       assert.ok(recipe.summary.trim(), `${op} has no plain-language summary`);
       const { params } = await describe(op);
-      if (op === "score/pgs") {
+      if (op === "health/pgs") {
         const options = recipeMode(op, params).options.map(({ value }) => value);
         for (const name of params["x-ui-input-alternatives"].flat(2)) assert.ok(options.includes(name), name);
         assert.ok(options.includes("scoring_file"));
@@ -185,11 +285,12 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
         assert.ok(!names.has(name), `${op}.${name} is listed twice`);
         names.add(name);
       }
-      for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
+      for (const field of resolveRows(params, recipe, op)) {
+        const { name, schema, presentation, advanced } = field;
         const key = `${op}.${name}`;
         if (presentation?.reorder)
           assert.ok(
-            key === "score/pgs.pgs_ids" || (key === "vcf/chain-annotate.annotations" && slug === "scores"),
+            key === "health/pgs.pgs_ids" || (key === "vcf/chain-annotate.annotations" && slug === "scores"),
             `${key} needs explicit support for order`
           );
         const description = `${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`;
@@ -204,7 +305,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
           expectedCopy.delete(key);
           for (const [part, patterns] of Object.entries(contract)) {
             for (const pattern of patterns)
-              assert.match(presentation?.[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
+              assert.match(presentation?.[part] ?? field[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
           }
         }
         if (advanced) continue;
@@ -226,4 +327,93 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     }
   }
   assert.deepEqual([...expectedCopy], [], "Copy contracts must refer to existing recipe fields");
+
+  // #2282: rendered fields whose CLI help states a caveat keep it in specific desktop help, unless in caveatHelpDrops.
+  const genericHelp = new Set(
+    [
+      fieldHelp("input"),
+      fieldHelp("inputs"),
+      fieldHelp("output"),
+      localizedCopy(region.help),
+      localizedCopy(ref.help),
+    ].filter(Boolean)
+  );
+  const unusedDrops = new Set(Object.keys(caveatHelpDrops));
+  for (const { slug, ops } of catalog) {
+    for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
+      const { params } = await describe(op);
+      for (const { name, schema, presentation, help } of resolveRows(params, recipeFor(op, slug), op)) {
+        const spec = schema["x-ui-help"] ?? schema.description ?? "";
+        if (!caveatWords.test(spec)) continue;
+        const key = `${op}.${name}`;
+        const shown = (presentation?.help ?? help ?? "").trim();
+        const specific = Boolean(shown) && !genericHelp.has(shown);
+        if (Object.hasOwn(caveatHelpDrops, key)) {
+          unusedDrops.delete(key);
+          assert.ok(!specific, `${key} now has specific help: remove it from caveatHelpDrops`);
+          continue;
+        }
+        assert.ok(specific, `${key} must keep this caveat in specific desktop help: ${spec}`);
+      }
+    }
+  }
+  assert.deepEqual([...unusedDrops], [], "caveatHelpDrops must name rendered fields whose CLI help states a caveat");
+
+  // #2282: every live API op, schema field and enum value has a humanised label.
+  const lowercaseId = /^[a-z][a-z0-9-]*$/;
+  const allowedSlash = /\b(?:A\/T|C\/G)\b/g;
+  const checkLabel = (label, context, allowSlash = false) => {
+    assert.ok(label.trim(), `${context}: empty label`);
+    assert.ok(!label.includes("_"), `${context}: label contains '_': ${JSON.stringify(label)}`);
+    assert.ok(
+      !(allowSlash ? label.replace(allowedSlash, "") : label).includes("/"),
+      `${context}: label contains '/': ${JSON.stringify(label)}`
+    );
+    if (label !== "vep-rs") {
+      assert.ok(!lowercaseId.test(label), `${context}: all-lowercase identifier label: ${JSON.stringify(label)}`);
+    }
+  };
+  // #2282: reused field names are audited; per-operation names have copy for exactly the live operations.
+  const fieldUsers = new Map();
+  for (const [op, description] of Object.entries(operations))
+    for (const name of Object.keys(description.params.properties))
+      fieldUsers.set(name, [...(fieldUsers.get(name) ?? []), op]);
+  for (const [name, ops] of fieldUsers) {
+    if (ops.length > 1)
+      assert.ok(
+        Object.hasOwn(sharedFieldMeanings, name) || Object.hasOwn(perOperationCopy, name),
+        `${name} is used by ${ops.join(", ")}: audit whether it means the same in each operation`
+      );
+  }
+  for (const [name, byOp] of Object.entries(perOperationCopy))
+    assert.deepEqual(Object.keys(byOp).sort(), [...(fieldUsers.get(name) ?? [])].sort(), `${name} operations`);
+  for (const [op, description] of Object.entries(operations)) {
+    const slug = catalog.find(({ ops }) => ops.includes(op))?.slug;
+    for (const field of resolveRows(description.params, slug && recipeFor(op, slug), op)) {
+      if (!strongCaution.test(`${field.schema["x-ui-help"] ?? field.schema.description ?? ""}`)) continue;
+      assert.match(
+        field.presentation?.help ?? field.help ?? "",
+        keptCaution,
+        `${op}.${field.name} must keep its caution`
+      );
+    }
+  }
+  for (const [op, description] of Object.entries(operations)) {
+    assert.ok(hasOperationLabel(op), `Live API op ${op} is missing a humanised label`);
+    checkLabel(jobTitle({ op }), `op ${op}`);
+    for (const field of groupedFields(description.params, op).flatMap(({ fields }) => fields)) {
+      assert.ok(hasFieldLabel(field.name, op), `Live API field ${op}.${field.name} is missing a humanised label`);
+      checkLabel(field.label, `field ${op}.${field.name}`, true);
+      for (const value of [...(field.schema.enum ?? []), ...(field.schema.items?.enum ?? [])]) {
+        if (typeof value !== "string") continue;
+        assert.ok(hasChoiceLabel(value), `Live API enum ${op}.${field.name}=${value} is missing a humanised label`);
+        checkLabel(choiceLabel(value), `enum ${op}.${field.name}=${value}`);
+      }
+    }
+    const compat = recipeCompatibility(op, description.params);
+    if (compat) {
+      for (const build of compat.builds) checkLabel(build, `compat build ${op}`);
+      for (const platform of compat.platforms) checkLabel(platform, `compat platform ${op}`);
+    }
+  }
 });

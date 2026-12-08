@@ -1,14 +1,26 @@
+import {
+  aadrSampleIdError,
+  hasAadrFormat,
+  microarrayResourceError,
+  recommendedMicroarrayFormats,
+} from "../guided/microarray-formats.ts";
 import { recipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
-import { fieldType, groupedFields, type Draft, type Field, type InputSchema } from "./schema.ts";
+import { fieldType, groupedFields, type Draft, type Field, type InputSchema, type Params } from "./schema.ts";
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
 import { primaryInputs } from "./context.ts";
 import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
+import { yfullRecipe } from "./yfull-recipe.ts";
+import { validPgsIds } from "./ordered-values.ts";
 
 export const scoresOp = "vcf/chain-annotate";
-const registry: Readonly<Record<string, Recipe | undefined>> = { ...recipes, ...fileRecipes };
+const registry: Readonly<Record<string, Recipe | undefined>> = {
+  ...recipes,
+  ...fileRecipes,
+  "extract/y-mt-extract": yfullRecipe,
+};
 export const recipeFor = (op: string, slug: string): Recipe | undefined =>
   localizedCopy(
     op === scoresOp && slug === "scores" ? combinedScores : Object.hasOwn(registry, op) ? registry[op] : undefined
@@ -70,7 +82,7 @@ export function trioErrors(drafts: Record<string, Draft>): Record<string, string
 }
 
 export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
-  const all = groupedFields(schema)
+  const all = groupedFields(schema, op)
     .flatMap(({ fields }) => fields)
     .filter(({ name }) => !offlineFields.has(name) && !fileRecipeHidden(op).includes(name));
   const rows = new Map(
@@ -79,7 +91,7 @@ export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
   const mainSources = new Set(
     op === "vcf/trio"
       ? Object.keys(recipe?.sourceRoles ?? {})
-      : [...(op ? primaryInputs(op, schema).map(({ name }) => name) : []), ...(op === "align" ? ["r2"] : [])]
+      : [...(op ? primaryInputs(op, schema).map(({ name }) => name) : []), ...(op === "reads/align" ? ["r2"] : [])]
   );
   return [
     ...[...rows.keys()].flatMap((name) => all.filter((field) => field.name === name)),
@@ -143,19 +155,81 @@ export function listValue(field: Field, value?: Draft) {
   return { values, separator };
 }
 
-export function recipeErrors(op: string, slug: string, schema: InputSchema, drafts: Record<string, Draft>) {
+export function initialRecipeDrafts(op: string, slug: string): Record<string, Draft> {
+  if (op === scoresOp && slug === "scores") return { annotations: "" };
+  if (op === "microarray") return { formats: recommendedMicroarrayFormats.join(",") };
+  return {};
+}
+
+export function normalizeRecipeParams(op: string, params: Params) {
+  if (op === "microarray" && typeof params.aadr_sample_id === "string") {
+    const trimmed = params.aadr_sample_id.trim();
+    if (trimmed) params.aadr_sample_id = trimmed;
+    else delete params.aadr_sample_id;
+  }
+}
+
+function checklistFieldError(
+  op: string,
+  slug: string,
+  field: PresentedField,
+  drafts: Record<string, Draft>,
+  options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
+): string | undefined {
+  const control = field.presentation?.control;
+  if (control !== "checklist" && control !== "ordered") return;
+  const list = listValue(field, drafts[field.name] ?? (slug === "scores" ? "" : undefined));
+  if ((field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) && !list.values.length) {
+    return "Choose at least one.";
+  }
+  if (op === "microarray" && field.name === "formats") {
+    return microarrayResourceError(list.values, {
+      aadr2mInstalled: options?.aadr2mInstalled === true,
+      checkFailed: options?.checkFailed === true,
+    });
+  }
+  return undefined;
+}
+
+export function recipeErrors(
+  op: string,
+  slug: string,
+  schema: InputSchema,
+  drafts: Record<string, Draft>,
+  options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
+) {
   const errors = fileRecipeErrors(op, drafts);
   const recipe = recipeFor(op, slug);
-  for (const field of resolveRows(schema, recipe, op)) {
-    const control = field.presentation?.control;
-    if (control !== "checklist" && control !== "ordered") continue;
-    if (
-      (field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) &&
-      !listValue(field, drafts[field.name] ?? (slug === "scores" ? "" : undefined)).values.length
-    )
-      errors[field.name] = "Choose at least one.";
+  const rows = resolveRows(schema, recipe, op);
+  for (const field of rows) {
+    const problem = checklistFieldError(op, slug, field, drafts, options);
+    if (problem) errors[field.name] = problem;
   }
-  if (op === "vcf/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
+  if (op === "microarray" && typeof drafts.aadr_sample_id === "string") {
+    const formatsField = rows.find((field) => field.name === "formats");
+    const selectedFormats = formatsField
+      ? listValue(formatsField, drafts.formats).values
+      : typeof drafts.formats === "string"
+        ? drafts.formats
+            .split(",")
+            .map((part) => part.trim())
+            .filter(Boolean)
+        : [];
+    if (hasAadrFormat(selectedFormats)) {
+      const sampleProblem = aadrSampleIdError(drafts.aadr_sample_id);
+      if (sampleProblem) errors.aadr_sample_id = sampleProblem;
+    }
+  }
+  if (op === "health/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
     errors.research_acmg = "Confirm research-only use before checking inputs.";
+  if (
+    drafts.pgs_ids &&
+    !validPgsIds(
+      String(drafts.pgs_ids)
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+    )
+  )
+    errors.pgs_ids = message("next.recipe.invalidPgsIds");
   return errors;
 }

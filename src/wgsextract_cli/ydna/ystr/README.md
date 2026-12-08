@@ -61,8 +61,8 @@ count. That matches capillary sizing (for example, DYS458 `17.2`).
   reverse-complemented flanks in reference orientation. DYS448 and DYS589
   can therefore be called on T2T. DYS589's conserved flank is widened beyond
   its poly-T boundary. The variable non-STR poly-T/AG segment is removed in
-  each reference and each read, so its CHM13 reference allele is 12, not
-  12.1. Indels inside the STR still produce fractional alleles.
+  each reference and each read, so its CHM13 reference allele is 11, not
+  11.1. Indels inside the STR still produce fractional alleles.
 * **Too-long check.** Reads that contain only one flank set a lower bound on
   the length. Two or more bounds above the call make it `conflicting` (single
   copy) or `too_long` (multicopy), not a falsely short value.
@@ -83,9 +83,9 @@ Build gaps:
 
 * hg19 lacks DYS716.
 
-### Why not `typing str` (ExpansionHunter)
+### Why not `health repeats` (ExpansionHunter)
 
-`typing str` runs ExpansionHunter with a catalog of pathogenic expansions. It
+`health repeats` runs ExpansionHunter with a catalog of pathogenic expansions. It
 needs a separate Pixi environment on Linux or macOS. This counter needs only
 samtools, so it runs on every platform, including Windows. It also handles
 compound and multicopy Y-STRs, and per-marker FTDNA/NIST conventions, which
@@ -116,16 +116,57 @@ tables or BACs require the generator's explicit `--download` option (about
 | [Y-LineageTracker](https://github.com/Shuhua-Group/Y-LineageTracker) (Chen et al. 2021) | Windows and motifs | MIT |
 | [Y-STR_Kit](https://github.com/savolab/Y-STR_Kit) | GRCh37 windows and repeat regexes. Its windows place 5 markers. Its regex counts back the reference count of 30 unverified markers, are the only source for 11 of them, and break ties between sources | README says MIT; the repository has no LICENSE file. Only its windows and regexes are used, and nothing from it is bundled. |
 | 1000 Genomes PowerPlex Y23 typings | DYS448 and DYS481 reference counts (calibration) | Open access, IGSR data policy |
+| FamilyTreeDNA Y-111 results of 15 men, with 29 of their Big Y and 30x WGS alignments | Reference counts of 26 markers NIST does not list; the DYS434 and DYS520 FTDNA vs NIST offsets | Private results. Only per-marker offsets and counts of men are recorded; no genotype is bundled. |
 
 Panel membership and column order follow FamilyTreeDNA's published Y-STR
 results guide; only marker names and their order are used.
 FTDNA values that differ from NIST nomenclature are adjusted per marker
-(`ftdna_minus_nist`: Y-GATA-H4 −1, DYS442 −5, Y-GATA-A10 −2, DYS441 −1).
+(`ftdna_minus_nist`: Y-GATA-H4 −1, DYS442 −5, Y-GATA-A10 −2, DYS441 −1,
+and, measured against FTDNA results, DYS434 −1 and DYS520 −1).
 
-**Unverified values.** 36 markers, mostly in Y-67 and Y-111, have no
-NIST-anchored reference allele. Their counts follow the cited tools' convention,
-which can differ from FTDNA's by a constant. The CLI flags them as "unverified
-FTDNA convention", and `value_convention` names the source.
+**FTDNA-checked values.** 26 markers NIST does not list were checked against
+FTDNA's own Y-111 results with `scripts/verify_ystr_convention.py` (below).
+Their `value_convention` is "FamilyTreeDNA results (n men)". Seven needed a
+constant offset from the tools' count: DYS561 +4, DYF395S1 +2 per copy,
+DYF406S1, DYS636 and DYS650 +1, and DYS485 and DYS589 −1.
+
+**Unverified values.** 11 markers have neither a NIST-anchored nor an
+FTDNA-checked reference allele: DYS513, DYS568, DYS587, DYS593, DYS640,
+DYS710, DYS715, DYS716 and DYS717, and the Yfiler Plus markers DYS518 and
+DYS627. Their counts follow the cited tools' convention, which can differ from
+FTDNA's by a constant. The check pointed to offsets for DYS717 (+4), DYS715
+(−1), DYS568 (+1), DYS593 (−1) and DYS587 (+1), but an outlier sample, or
+too few men or FTDNA alleles, left each unconfirmed. The CLI flags these
+markers as "unverified FTDNA convention", and `value_convention` names the
+source.
+
+**Checking against FTDNA results.** `scripts/verify_ystr_convention.py`
+compares the calls with FamilyTreeDNA's own Y-STR results for the same men.
+It reads a manifest TSV with one row per BAM or CRAM. The required columns are
+`sample` and `man`, and `ftdna` (the FTDNA CSV export). Each row also needs
+`input` with `ref`, or an existing `ystr_tsv`. `ftdna_kit` is optional.
+The script runs `lineage y-str --panel Y-111` on each input. For each marker it
+then takes FTDNA's value minus ours:
+
+| Across samples | Verdict |
+|---|---|
+| Always 0 | `match` |
+| Always the same k | `offset k` |
+| Varies | `inconsistent`: a calling problem, not a convention one |
+
+A verdict is `confirmed` when at least two different men support it. An offset
+also needs at least two different FTDNA alleles, so one miscall repeated in
+every man cannot pass as a convention. Use FTDNA's capillary Y-111 values as
+the truth, not "Big Y STRs" derived from sequencing. One man's Big Y and WGS
+count once, and if they disagree the notes say so.
+
+```sh
+pixi run python scripts/verify_ystr_convention.py manifest.tsv --out out/ystr-convention
+```
+
+`markers.tsv` has the verdict for every marker. `calibration.tsv` keeps only
+confirmed verdicts and holds no genotypes. `samples.tsv` holds every man's
+values, so keep it private.
 
 To regenerate the panel (needs samtools and the three reference FASTAs):
 

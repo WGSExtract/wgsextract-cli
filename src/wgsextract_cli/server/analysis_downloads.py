@@ -4,13 +4,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._params import Params, with_config_defaults
-from wgsextract_cli.api._specs.lineage import MtHaplogroupParams, YHaplogroupParams
+from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+from wgsextract_cli.api._specs.health import HealthPgsParams
+from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayParams,
 )
-from wgsextract_cli.api._specs.qc import QcAncestryParams
-from wgsextract_cli.api._specs.score import ScorePgsParams
 
 from .catalog_sizes import transfer_bytes
 
@@ -29,10 +29,10 @@ _T2T_CHAIN_LICENCE = (
 
 REVIEWABLE_ANALYSIS_OPS = frozenset(
     {
-        "qc/ancestry",
-        "score/pgs",
-        "lineage/mt-haplogroup",
-        "lineage/y-haplogroup",
+        "ancestry/admixture",
+        "health/pgs",
+        "lineage/mt",
+        "lineage/y",
         "microarray",
         "microarray/liftover",
     }
@@ -40,9 +40,9 @@ REVIEWABLE_ANALYSIS_OPS = frozenset(
 
 
 def can_review(op: str, values: dict[str, object]) -> bool:
-    if op == "qc/ancestry":
+    if op == "ancestry/admixture":
         return True
-    if op == "score/pgs":
+    if op == "health/pgs":
         return bool(
             values.get("build") == "GRCh38"
             or (
@@ -50,14 +50,14 @@ def can_review(op: str, values: dict[str, object]) -> bool:
                 and any(values.get(key) for key in ("pgs_id", "pgs_ids", "trait"))
             )
         )
-    if op == "lineage/mt-haplogroup":
+    if op == "lineage/mt":
         from wgsextract_cli.core import haplogrep_trees
 
         tree = values.get("tree")
         return tree is None or (
             isinstance(tree, str) and tree in haplogrep_trees.TREE_IDS
         )
-    if op == "lineage/y-haplogroup":
+    if op == "lineage/y":
         from wgsextract_cli.ydna.yleaf_native import trees
 
         tree = values.get("tree")
@@ -117,7 +117,7 @@ def _input_header_build(path: Path) -> str | None:
         return assembly_of(header_lengths(header))
 
 
-def _yleaf_assets(params: YHaplogroupParams) -> list["TreeDownloadAsset"]:
+def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.builds import build_from_path, canonical_build
     from wgsextract_cli.core.ref_library.assets import (
@@ -152,11 +152,11 @@ def _yleaf_assets(params: YHaplogroupParams) -> list["TreeDownloadAsset"]:
     )
 
 
-def _yleaf_files(params: YHaplogroupParams) -> list[tuple[str, Path]]:
+def _yleaf_files(params: LineageYParams) -> list[tuple[str, Path]]:
     return [(asset.url, asset.archive) for asset in _yleaf_assets(params)]
 
 
-def _mt_files(params: MtHaplogroupParams) -> list[tuple[str, Path]]:
+def _mt_files(params: LineageMtParams) -> list[tuple[str, Path]]:
     from wgsextract_cli.core import haplogrep_trees
 
     params = with_config_defaults(params)
@@ -253,7 +253,7 @@ def _liftover_files(params: MicroarrayLiftoverParams) -> list[tuple[str, Path]]:
 
 
 def analysis_files(params: Params) -> list[tuple[str, Path]]:
-    if isinstance(params, QcAncestryParams):
+    if isinstance(params, AncestryAdmixtureParams):
         from wgsextract_cli.core import ancestry_reference
 
         params = with_config_defaults(params)
@@ -261,17 +261,17 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
             str(params.ref) if params.ref else None
         )
         return [(ancestry_reference.URL, ancestry_reference.path(library))]
-    if isinstance(params, MtHaplogroupParams):
+    if isinstance(params, LineageMtParams):
         return _mt_files(params)
-    if isinstance(params, YHaplogroupParams):
+    if isinstance(params, LineageYParams):
         return _yleaf_files(params)
     if isinstance(params, MicroarrayParams):
         return _microarray_files(params)
     if isinstance(params, MicroarrayLiftoverParams):
         return _liftover_files(params)
-    if not isinstance(params, ScorePgsParams):
+    if not isinstance(params, HealthPgsParams):
         return []
-    from wgsextract_cli.commands.score import (
+    from wgsextract_cli.commands.health.pgs import (
         needs_calibration_reference,
         selected_pgs_ids,
     )
@@ -312,14 +312,14 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
 def analysis_transfer_size(
     params: Params, files: list[tuple[str, Path]], sizes: dict[str, int]
 ) -> int | None:
-    if isinstance(params, MtHaplogroupParams):
+    if isinstance(params, LineageMtParams):
         from wgsextract_cli.core import haplogrep_trees
 
         params = with_config_defaults(params)
         tree_id = params.tree or haplogrep_trees.DEFAULT_TREE
         size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
         return size if type(size) is int and size > 0 else None
-    if isinstance(params, YHaplogroupParams):
+    if isinstance(params, LineageYParams):
         known: dict[str, int] = {
             asset.url: asset.size
             for asset in _yleaf_assets(params)
@@ -345,12 +345,12 @@ def analysis_transfer_size(
 
 
 def analysis_licences(params: Params) -> list[str]:
-    if isinstance(params, QcAncestryParams):
+    if isinstance(params, AncestryAdmixtureParams):
         from wgsextract_cli.core import ancestry_reference
 
         return [ancestry_reference.SOURCE]
-    if isinstance(params, ScorePgsParams):
-        from wgsextract_cli.commands.score import needs_calibration_reference
+    if isinstance(params, HealthPgsParams):
+        from wgsextract_cli.commands.health.pgs import needs_calibration_reference
         from wgsextract_cli.core import ancestry_reference, pgs
 
         params = with_config_defaults(params)
@@ -358,7 +358,7 @@ def analysis_licences(params: Params) -> list[str]:
         if needs_calibration_reference(params, will_refresh=True):
             terms.append(ancestry_reference.SOURCE)
         return terms
-    if isinstance(params, MtHaplogroupParams):
+    if isinstance(params, LineageMtParams):
         from wgsextract_cli.core import haplogrep_trees
 
         params = with_config_defaults(params)
@@ -366,7 +366,7 @@ def analysis_licences(params: Params) -> list[str]:
         entry = haplogrep_trees.MANIFEST["trees"].get(tree_id, {})
         licence = entry.get("license")
         return [str(licence)] if licence else ["licence: see source"]
-    if isinstance(params, YHaplogroupParams):
+    if isinstance(params, LineageYParams):
         return list(
             dict.fromkeys(
                 licence for asset in _yleaf_assets(params) for licence in asset.licenses

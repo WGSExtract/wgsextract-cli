@@ -92,13 +92,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa --atomize --emit-partition-vcfs --outdir comparison",
         "wgsextract vcf compare --mode unique --callset child=child.vcf.gz --callset parent=parent.g.vcf.gz --include child --exclude parent --reference-evidence gvcf --emit-vcf",
     ),
-    "vcf callability": _h(
-        "exon_callability.json (per gene: callable, partial, not readable or not "
-        "run, with the sources and thresholds) and exon_callability.tsv (one row "
-        "per coding exon).",
-        "wgsextract vcf callability --vcf-input snps.vcf.gz",
-        "wgsextract vcf callability --vcf-input sample.g.vcf.gz --genes BRCA1,STAR --download",
-    ),
     "vcf clinvar": _h(
         "clinvar_annotated.vcf.gz and clinvar_pathogenic.vcf.gz (+ .tbi).",
         f"wgsextract vcf clinvar {_VCF_IN}",
@@ -150,12 +143,6 @@ ENTRIES: dict[str, CommandHelp] = {
         _SCORED.format(name="alphamissense"),
         f"wgsextract vcf alphamissense {_VCF_IN}",
     ),
-    "vcf acmg": _h(
-        "acmg_annotated.vcf.gz (+ .tbi) with INFO ACMG_CLASS, ACMG_CRITERIA and "
-        "ACMG_TRANSCRIPT, and acmg_summary.json; research only, not a diagnosis.",
-        "wgsextract vcf acmg --vcf-input sample_vep.vcf.gz --research-acmg "
-        "--sa-dir acmg_sa --gff3 Homo_sapiens.GRCh38.116.gff3.gz",
-    ),
     "vcf info": _h(
         "Prints a VCF summary (reference model/build, samples, format, record counts); "
         "writes no files unless --card is set.",
@@ -173,6 +160,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "BGZF VCF and .tbi. Uses <stem>_bgzf.vcf.gz if the default name would "
         "match the input.",
         f"wgsextract vcf bgzf {_VCF_IN}",
+    ),
+    "vcf sort": _h(
+        "<stem>_sorted.vcf.gz (+ .tbi, or .csi for contigs over 512 Mb).",
+        f"wgsextract vcf sort {_VCF_IN}",
     ),
     "vcf gvcf-to-vcf": _h(
         "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
@@ -198,11 +189,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "with --to-table, chain_annotated_variants.tsv (or .parquet) and .sqlite.",
         f"wgsextract vcf chain-annotate {_VCF_IN} --annotations clinvar,gnomad "
         "--region chr22:19000000-20000000 --threads 4 --to-table",
-    ),
-    "vcf pharmcat": _h(
-        "<stem>.report.html and <stem>.phenotype.json from PharmCAT. With supplemental "
-        "reference evidence, also <stem>.reference-evidence.json.",
-        f"wgsextract vcf pharmcat {_VCF_IN}",
     ),
     "vcf trio": _h(
         "trio_<mode>.vcf.gz, trio.manifest.json. VCF denovo/comphet: "

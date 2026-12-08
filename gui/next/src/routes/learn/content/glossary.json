@@ -5,7 +5,7 @@
     "aliases": ["next.learn.glossary.ubam.alias1"],
     "short": "next.learn.glossary.ubam.short",
     "more": "next.learn.glossary.ubam.more",
-    "learn": "#learn/files/bam"
+    "learn": "/next/learn/files/bam"
   },
   "multiqc": {
     "term": "next.learn.glossary.multiqc.term",
@@ -13,7 +13,7 @@
     "aliases": [],
     "short": "next.learn.glossary.multiqc.short",
     "more": "next.learn.glossary.multiqc.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "gerp": {
     "term": "next.learn.glossary.gerp.term",
@@ -21,7 +21,7 @@
     "aliases": ["next.learn.glossary.gerp.alias1", "next.learn.glossary.gerp.alias2"],
     "short": "next.learn.glossary.gerp.short",
     "more": "next.learn.glossary.gerp.more",
-    "learn": "#learn/health/scores"
+    "learn": "/next/learn/health/scores"
   },
   "phylop": {
     "term": "next.learn.glossary.phylop.term",
@@ -29,7 +29,7 @@
     "aliases": ["next.learn.glossary.phylop.alias1", "next.learn.glossary.phylop.alias2"],
     "short": "next.learn.glossary.phylop.short",
     "more": "next.learn.glossary.phylop.more",
-    "learn": "#learn/health/scores"
+    "learn": "/next/learn/health/scores"
   },
   "pharmgkb": {
     "term": "next.learn.glossary.pharmgkb.term",
@@ -37,7 +37,7 @@
     "aliases": [],
     "short": "next.learn.glossary.pharmgkb.short",
     "more": "next.learn.glossary.pharmgkb.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "pod5": {
     "term": "next.learn.glossary.pod5.term",
@@ -45,14 +45,14 @@
     "aliases": ["next.learn.glossary.pod5.alias1"],
     "short": "next.learn.glossary.pod5.short",
     "more": "next.learn.glossary.pod5.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "dorado": {
     "term": "next.learn.glossary.dorado.term",
     "aliases": [],
     "short": "next.learn.glossary.dorado.short",
     "more": "next.learn.glossary.dorado.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "iupac": {
     "term": "next.learn.glossary.iupac.term",
@@ -60,21 +60,21 @@
     "aliases": ["next.learn.glossary.iupac.alias1"],
     "short": "next.learn.glossary.iupac.short",
     "more": "next.learn.glossary.iupac.more",
-    "learn": "#learn/variants/genotype"
+    "learn": "/next/learn/variants/genotype"
   },
   "readgroup": {
     "term": "next.learn.glossary.readgroup.term",
     "aliases": ["next.learn.glossary.readgroup.alias1", "next.learn.glossary.readgroup.alias2"],
     "short": "next.learn.glossary.readgroup.short",
     "more": "next.learn.glossary.readgroup.more",
-    "learn": "#learn/files/bam"
+    "learn": "/next/learn/files/bam"
   },
   "adaptive": {
     "term": "next.learn.glossary.adaptive.term",
     "aliases": ["next.learn.glossary.adaptive.alias1"],
     "short": "next.learn.glossary.adaptive.short",
     "more": "next.learn.glossary.adaptive.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "gff3": {
     "term": "next.learn.glossary.gff3.term",
@@ -82,7 +82,7 @@
     "aliases": [],
     "short": "next.learn.glossary.gff3.short",
     "more": "next.learn.glossary.gff3.more",
-    "learn": "#learn/health/annotation"
+    "learn": "/next/learn/health/annotation"
   },
   "modtags": {
     "term": "next.learn.glossary.modtags.term",
@@ -90,14 +90,14 @@
     "aliases": ["next.learn.glossary.modtags.alias1"],
     "short": "next.learn.glossary.modtags.short",
     "more": "next.learn.glossary.modtags.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "fastvep": {
     "term": "next.learn.glossary.fastvep.term",
     "aliases": [],
     "short": "next.learn.glossary.fastvep.short",
     "more": "next.learn.glossary.fastvep.more",
-    "learn": "#learn/health/annotation"
+    "learn": "/next/learn/health/annotation"
   },
   "dna": {
     "term": "next.learn.glossary.dna.term",
@@ -105,7 +105,7 @@
     "aliases": [],
     "short": "next.learn.glossary.dna.short",
     "more": "next.learn.glossary.dna.more",
-    "learn": "#learn/dna/dna"
+    "learn": "/next/learn/dna/dna"
   },
   "genome": {
     "term": "next.learn.glossary.genome.term",
@@ -116,7 +116,7 @@
     ],
     "short": "next.learn.glossary.genome.short",
     "more": "next.learn.glossary.genome.more",
-    "learn": "#learn/dna/chromosomes"
+    "learn": "/next/learn/dna/chromosomes"
   },
   "chromosome": {
     "term": "next.learn.glossary.chromosome.term",
@@ -128,21 +128,21 @@
     ],
     "short": "next.learn.glossary.chromosome.short",
     "more": "next.learn.glossary.chromosome.more",
-    "learn": "#learn/dna/chromosomes"
+    "learn": "/next/learn/dna/chromosomes"
   },
   "gene": {
     "term": "next.learn.glossary.gene.term",
     "aliases": ["next.learn.glossary.gene.alias1", "next.learn.glossary.gene.alias2"],
     "short": "next.learn.glossary.gene.short",
     "more": "next.learn.glossary.gene.more",
-    "learn": "#learn/dna/genes"
+    "learn": "/next/learn/dna/genes"
   },
   "allele": {
     "term": "next.learn.glossary.allele.term",
     "aliases": ["next.learn.glossary.allele.alias1", "next.learn.glossary.allele.alias2"],
     "short": "next.learn.glossary.allele.short",
     "more": "next.learn.glossary.allele.more",
-    "learn": "#learn/variants/genotype"
+    "learn": "/next/learn/variants/genotype"
   },
   "vcf": {
     "term": "next.learn.glossary.vcf.term",
@@ -150,7 +150,7 @@
     "aliases": ["next.learn.glossary.vcf.alias1", "next.learn.glossary.vcf.alias2"],
     "short": "next.learn.glossary.vcf.short",
     "more": "next.learn.glossary.vcf.more",
-    "learn": "#learn/files/vcf",
+    "learn": "/next/learn/files/vcf",
     "link": "https://samtools.github.io/hts-specs/VCFv4.5.pdf"
   },
   "gvcf": {
@@ -163,7 +163,7 @@
     ],
     "short": "next.learn.glossary.gvcf.short",
     "more": "next.learn.glossary.gvcf.more",
-    "learn": "#learn/files/vcf"
+    "learn": "/next/learn/files/vcf"
   },
   "bam": {
     "term": "next.learn.glossary.bam.term",
@@ -171,7 +171,7 @@
     "aliases": ["next.learn.glossary.bam.alias1", "next.learn.glossary.bam.alias2"],
     "short": "next.learn.glossary.bam.short",
     "more": "next.learn.glossary.bam.more",
-    "learn": "#learn/files/bam",
+    "learn": "/next/learn/files/bam",
     "link": "https://h600.org/wiki/Sequencing+File+Formats"
   },
   "cram": {
@@ -180,7 +180,7 @@
     "aliases": ["next.learn.glossary.cram.alias1", "next.learn.glossary.cram.alias2"],
     "short": "next.learn.glossary.cram.short",
     "more": "next.learn.glossary.cram.more",
-    "learn": "#learn/files/bam",
+    "learn": "/next/learn/files/bam",
     "link": "https://samtools.github.io/hts-specs/CRAMv3.pdf"
   },
   "fastq": {
@@ -193,7 +193,7 @@
     ],
     "short": "next.learn.glossary.fastq.short",
     "more": "next.learn.glossary.fastq.more",
-    "learn": "#learn/files/fastq",
+    "learn": "/next/learn/files/fastq",
     "link": "https://h600.org/wiki/Sequencing+File+Formats"
   },
   "fasta": {
@@ -202,7 +202,7 @@
     "aliases": ["next.learn.glossary.fasta.alias1", "next.learn.glossary.fasta.alias2"],
     "short": "next.learn.glossary.fasta.short",
     "more": "next.learn.glossary.fasta.more",
-    "learn": "#learn/files/reference"
+    "learn": "/next/learn/files/reference"
   },
   "index": {
     "term": "next.learn.glossary.index.term",
@@ -218,7 +218,7 @@
     ],
     "short": "next.learn.glossary.index.short",
     "more": "next.learn.glossary.index.more",
-    "learn": "#learn/files/indexes"
+    "learn": "/next/learn/files/indexes"
   },
   "bed": {
     "term": "next.learn.glossary.bed.term",
@@ -226,7 +226,7 @@
     "aliases": ["next.learn.glossary.bed.alias1", "next.learn.glossary.bed.alias2"],
     "short": "next.learn.glossary.bed.short",
     "more": "next.learn.glossary.bed.more",
-    "learn": "#learn/reference/coordinates"
+    "learn": "/next/learn/reference/coordinates"
   },
   "kit": {
     "term": "next.learn.glossary.kit.term",
@@ -240,7 +240,7 @@
     ],
     "short": "next.learn.glossary.kit.short",
     "more": "next.learn.glossary.kit.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "chip": {
     "term": "next.learn.glossary.chip.term",
@@ -252,14 +252,14 @@
     ],
     "short": "next.learn.glossary.chip.short",
     "more": "next.learn.glossary.chip.more",
-    "learn": "#learn/sequencing/sample"
+    "learn": "/next/learn/sequencing/sample"
   },
   "marker": {
     "term": "next.learn.glossary.marker.term",
     "aliases": ["next.learn.glossary.marker.alias1", "next.learn.glossary.marker.alias2"],
     "short": "next.learn.glossary.marker.short",
     "more": "next.learn.glossary.marker.more",
-    "learn": "#learn/ancestry/autosomal"
+    "learn": "/next/learn/ancestry/autosomal"
   },
   "rsid": {
     "term": "next.learn.glossary.rsid.term",
@@ -267,7 +267,7 @@
     "aliases": ["next.learn.glossary.rsid.alias1"],
     "short": "next.learn.glossary.rsid.short",
     "more": "next.learn.glossary.rsid.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "strand": {
     "term": "next.learn.glossary.strand.term",
@@ -278,7 +278,7 @@
     ],
     "short": "next.learn.glossary.strand.short",
     "more": "next.learn.glossary.strand.more",
-    "learn": "#learn/dna/dna"
+    "learn": "/next/learn/dna/dna"
   },
   "reference": {
     "term": "next.learn.glossary.reference.term",
@@ -289,7 +289,7 @@
     ],
     "short": "next.learn.glossary.reference.short",
     "more": "next.learn.glossary.reference.more",
-    "learn": "#learn/reference/reference",
+    "learn": "/next/learn/reference/reference",
     "link": "https://www.ncbi.nlm.nih.gov/grc/human"
   },
   "build": {
@@ -301,7 +301,7 @@
     ],
     "short": "next.learn.glossary.build.short",
     "more": "next.learn.glossary.build.more",
-    "learn": "#learn/reference/builds",
+    "learn": "/next/learn/reference/builds",
     "link": "https://h600.org/wiki/Genome+Build"
   },
   "grch37": {
@@ -310,7 +310,7 @@
     "aliases": ["next.learn.glossary.grch37.alias1", "next.learn.glossary.grch37.alias2"],
     "short": "next.learn.glossary.grch37.short",
     "more": "next.learn.glossary.grch37.more",
-    "learn": "#learn/reference/builds"
+    "learn": "/next/learn/reference/builds"
   },
   "grch38": {
     "term": "next.learn.glossary.grch38.term",
@@ -318,7 +318,7 @@
     "aliases": ["next.learn.glossary.grch38.alias1", "next.learn.glossary.grch38.alias2"],
     "short": "next.learn.glossary.grch38.short",
     "more": "next.learn.glossary.grch38.more",
-    "learn": "#learn/reference/builds"
+    "learn": "/next/learn/reference/builds"
   },
   "hs37d5": {
     "term": "next.learn.glossary.hs37d5.term",
@@ -326,7 +326,7 @@
     "aliases": [],
     "short": "next.learn.glossary.hs37d5.short",
     "more": "next.learn.glossary.hs37d5.more",
-    "learn": "#learn/reference/cram"
+    "learn": "/next/learn/reference/cram"
   },
   "hs38": {
     "term": "next.learn.glossary.hs38.term",
@@ -334,7 +334,7 @@
     "aliases": ["next.learn.glossary.hs38.alias1", "next.learn.glossary.hs38.alias2"],
     "short": "next.learn.glossary.hs38.short",
     "more": "next.learn.glossary.hs38.more",
-    "learn": "#learn/reference/cram"
+    "learn": "/next/learn/reference/cram"
   },
   "t2t": {
     "term": "next.learn.glossary.t2t.term",
@@ -342,7 +342,7 @@
     "aliases": ["next.learn.glossary.t2t.alias1", "next.learn.glossary.t2t.alias2", "next.learn.glossary.t2t.alias3"],
     "short": "next.learn.glossary.t2t.short",
     "more": "next.learn.glossary.t2t.more",
-    "learn": "#learn/reference/builds",
+    "learn": "/next/learn/reference/builds",
     "link": "https://github.com/marbl/CHM13"
   },
   "decoy": {
@@ -354,7 +354,7 @@
     ],
     "short": "next.learn.glossary.decoy.short",
     "more": "next.learn.glossary.decoy.more",
-    "learn": "#learn/reference/cram"
+    "learn": "/next/learn/reference/cram"
   },
   "reads": {
     "term": "next.learn.glossary.reads.term",
@@ -366,7 +366,7 @@
     ],
     "short": "next.learn.glossary.reads.short",
     "more": "next.learn.glossary.reads.more",
-    "learn": "#learn/sequencing/reads"
+    "learn": "/next/learn/sequencing/reads"
   },
   "paired": {
     "term": "next.learn.glossary.paired.term",
@@ -377,7 +377,7 @@
     ],
     "short": "next.learn.glossary.paired.short",
     "more": "next.learn.glossary.paired.more",
-    "learn": "#learn/sequencing/reads"
+    "learn": "/next/learn/sequencing/reads"
   },
   "bp": {
     "term": "next.learn.glossary.bp.term",
@@ -385,14 +385,14 @@
     "aliases": ["next.learn.glossary.bp.alias1", "next.learn.glossary.bp.alias2"],
     "short": "next.learn.glossary.bp.short",
     "more": "next.learn.glossary.bp.more",
-    "learn": "#learn/dna/dna"
+    "learn": "/next/learn/dna/dna"
   },
   "illumina": {
     "term": "next.learn.glossary.illumina.term",
     "aliases": [],
     "short": "next.learn.glossary.illumina.short",
     "more": "next.learn.glossary.illumina.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "longreads": {
     "term": "next.learn.glossary.longreads.term",
@@ -403,7 +403,7 @@
     ],
     "short": "next.learn.glossary.longreads.short",
     "more": "next.learn.glossary.longreads.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "pacbio": {
     "term": "next.learn.glossary.pacbio.term",
@@ -411,7 +411,7 @@
     "aliases": ["next.learn.glossary.pacbio.alias1", "next.learn.glossary.pacbio.alias2"],
     "short": "next.learn.glossary.pacbio.short",
     "more": "next.learn.glossary.pacbio.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "ont": {
     "term": "next.learn.glossary.ont.term",
@@ -419,7 +419,7 @@
     "aliases": ["next.learn.glossary.ont.alias1", "next.learn.glossary.ont.alias2", "next.learn.glossary.ont.alias3"],
     "short": "next.learn.glossary.ont.short",
     "more": "next.learn.glossary.ont.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "align": {
     "term": "next.learn.glossary.align.term",
@@ -434,7 +434,7 @@
     ],
     "short": "next.learn.glossary.align.short",
     "more": "next.learn.glossary.align.more",
-    "learn": "#learn/files/alignment"
+    "learn": "/next/learn/files/alignment"
   },
   "bwa": {
     "term": "next.learn.glossary.bwa.term",
@@ -442,7 +442,7 @@
     "aliases": ["next.learn.glossary.bwa.alias1", "next.learn.glossary.bwa.alias2", "next.learn.glossary.bwa.alias3"],
     "short": "next.learn.glossary.bwa.short",
     "more": "next.learn.glossary.bwa.more",
-    "learn": "#learn/files/alignment"
+    "learn": "/next/learn/files/alignment"
   },
   "bwamem2": {
     "term": "next.learn.glossary.bwamem2.term",
@@ -450,7 +450,7 @@
     "aliases": [],
     "short": "next.learn.glossary.bwamem2.short",
     "more": "next.learn.glossary.bwamem2.more",
-    "learn": "#learn/files/alignment"
+    "learn": "/next/learn/files/alignment"
   },
   "bwamem3": {
     "term": "next.learn.glossary.bwamem3.term",
@@ -458,14 +458,14 @@
     "aliases": [],
     "short": "next.learn.glossary.bwamem3.short",
     "more": "next.learn.glossary.bwamem3.more",
-    "learn": "#learn/files/alignment"
+    "learn": "/next/learn/files/alignment"
   },
   "minimap2": {
     "term": "next.learn.glossary.minimap2.term",
     "aliases": [],
     "short": "next.learn.glossary.minimap2.short",
     "more": "next.learn.glossary.minimap2.more",
-    "learn": "#learn/files/alignment"
+    "learn": "/next/learn/files/alignment"
   },
   "depth": {
     "term": "next.learn.glossary.depth.term",
@@ -477,14 +477,14 @@
     ],
     "short": "next.learn.glossary.depth.short",
     "more": "next.learn.glossary.depth.more",
-    "learn": "#learn/sequencing/depth"
+    "learn": "/next/learn/sequencing/depth"
   },
   "unmapped": {
     "term": "next.learn.glossary.unmapped.term",
     "aliases": ["next.learn.glossary.unmapped.alias1", "next.learn.glossary.unmapped.alias2"],
     "short": "next.learn.glossary.unmapped.short",
     "more": "next.learn.glossary.unmapped.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "phred": {
     "term": "next.learn.glossary.phred.term",
@@ -497,7 +497,7 @@
     ],
     "short": "next.learn.glossary.phred.short",
     "more": "next.learn.glossary.phred.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "mapq": {
     "term": "next.learn.glossary.mapq.term",
@@ -505,7 +505,7 @@
     "aliases": ["next.learn.glossary.mapq.alias1"],
     "short": "next.learn.glossary.mapq.short",
     "more": "next.learn.glossary.mapq.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "gq": {
     "term": "next.learn.glossary.gq.term",
@@ -513,7 +513,7 @@
     "aliases": ["next.learn.glossary.gq.alias1", "next.learn.glossary.gq.alias2"],
     "short": "next.learn.glossary.gq.short",
     "more": "next.learn.glossary.gq.more",
-    "learn": "#learn/variants/confidence"
+    "learn": "/next/learn/variants/confidence"
   },
   "n50": {
     "term": "next.learn.glossary.n50.term",
@@ -521,14 +521,14 @@
     "aliases": ["next.learn.glossary.n50.alias1"],
     "short": "next.learn.glossary.n50.short",
     "more": "next.learn.glossary.n50.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "variant": {
     "term": "next.learn.glossary.variant.term",
     "aliases": ["next.learn.glossary.variant.alias1", "next.learn.glossary.variant.alias2"],
     "short": "next.learn.glossary.variant.short",
     "more": "next.learn.glossary.variant.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "calling": {
     "term": "next.learn.glossary.calling.term",
@@ -543,14 +543,14 @@
     ],
     "short": "next.learn.glossary.calling.short",
     "more": "next.learn.glossary.calling.more",
-    "learn": "#learn/files/calling"
+    "learn": "/next/learn/files/calling"
   },
   "genotype": {
     "term": "next.learn.glossary.genotype.term",
     "aliases": ["next.learn.glossary.genotype.alias1", "next.learn.glossary.genotype.alias2"],
     "short": "next.learn.glossary.genotype.short",
     "more": "next.learn.glossary.genotype.more",
-    "learn": "#learn/variants/genotype"
+    "learn": "/next/learn/variants/genotype"
   },
   "snp": {
     "term": "next.learn.glossary.snp.term",
@@ -558,7 +558,7 @@
     "aliases": ["next.learn.glossary.snp.alias1"],
     "short": "next.learn.glossary.snp.short",
     "more": "next.learn.glossary.snp.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "snv": {
     "term": "next.learn.glossary.snv.term",
@@ -566,7 +566,7 @@
     "aliases": ["next.learn.glossary.snv.alias1"],
     "short": "next.learn.glossary.snv.short",
     "more": "next.learn.glossary.snv.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "indel": {
     "term": "next.learn.glossary.indel.term",
@@ -574,7 +574,7 @@
     "aliases": ["next.learn.glossary.indel.alias1", "next.learn.glossary.indel.alias2"],
     "short": "next.learn.glossary.indel.short",
     "more": "next.learn.glossary.indel.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "sv": {
     "term": "next.learn.glossary.sv.term",
@@ -582,7 +582,7 @@
     "aliases": ["next.learn.glossary.sv.alias1", "next.learn.glossary.sv.alias2", "next.learn.glossary.sv.alias3"],
     "short": "next.learn.glossary.sv.short",
     "more": "next.learn.glossary.sv.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "cnv": {
     "term": "next.learn.glossary.cnv.term",
@@ -595,7 +595,7 @@
     ],
     "short": "next.learn.glossary.cnv.short",
     "more": "next.learn.glossary.cnv.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "str": {
     "term": "next.learn.glossary.str.term",
@@ -608,7 +608,7 @@
     ],
     "short": "next.learn.glossary.str.short",
     "more": "next.learn.glossary.str.more",
-    "learn": "#learn/variants/types"
+    "learn": "/next/learn/variants/types"
   },
   "ystr": {
     "term": "next.learn.glossary.ystr.term",
@@ -616,14 +616,14 @@
     "aliases": ["next.learn.glossary.ystr.alias1"],
     "short": "next.learn.glossary.ystr.short",
     "more": "next.learn.glossary.ystr.more",
-    "learn": "#learn/ancestry/lineage"
+    "learn": "/next/learn/ancestry/lineage"
   },
   "deepvariant": {
     "term": "next.learn.glossary.deepvariant.term",
     "aliases": [],
     "short": "next.learn.glossary.deepvariant.short",
     "more": "next.learn.glossary.deepvariant.more",
-    "learn": "#learn/files/calling"
+    "learn": "/next/learn/files/calling"
   },
   "gatk": {
     "term": "next.learn.glossary.gatk.term",
@@ -631,7 +631,7 @@
     "aliases": ["next.learn.glossary.gatk.alias1", "next.learn.glossary.gatk.alias2"],
     "short": "next.learn.glossary.gatk.short",
     "more": "next.learn.glossary.gatk.more",
-    "learn": "#learn/files/calling"
+    "learn": "/next/learn/files/calling"
   },
   "bcftools": {
     "term": "next.learn.glossary.bcftools.term",
@@ -639,7 +639,7 @@
     "aliases": [],
     "short": "next.learn.glossary.bcftools.short",
     "more": "next.learn.glossary.bcftools.more",
-    "learn": "#learn/files/calling"
+    "learn": "/next/learn/files/calling"
   },
   "samtools": {
     "term": "next.learn.glossary.samtools.term",
@@ -647,7 +647,7 @@
     "aliases": [],
     "short": "next.learn.glossary.samtools.short",
     "more": "next.learn.glossary.samtools.more",
-    "learn": "#learn/files/indexes"
+    "learn": "/next/learn/files/indexes"
   },
   "htslib": {
     "term": "next.learn.glossary.htslib.term",
@@ -655,7 +655,7 @@
     "aliases": [],
     "short": "next.learn.glossary.htslib.short",
     "more": "next.learn.glossary.htslib.more",
-    "learn": "#learn/files/indexes"
+    "learn": "/next/learn/files/indexes"
   },
   "phasing": {
     "term": "next.learn.glossary.phasing.term",
@@ -667,7 +667,7 @@
     ],
     "short": "next.learn.glossary.phasing.short",
     "more": "next.learn.glossary.phasing.more",
-    "learn": "#learn/variants/phasing"
+    "learn": "/next/learn/variants/phasing"
   },
   "imputation": {
     "term": "next.learn.glossary.imputation.term",
@@ -679,35 +679,35 @@
     ],
     "short": "next.learn.glossary.imputation.short",
     "more": "next.learn.glossary.imputation.more",
-    "learn": "#learn/variants/phasing"
+    "learn": "/next/learn/variants/phasing"
   },
   "denovo": {
     "term": "next.learn.glossary.denovo.term",
     "aliases": ["next.learn.glossary.denovo.alias1"],
     "short": "next.learn.glossary.denovo.short",
     "more": "next.learn.glossary.denovo.more",
-    "learn": "#learn/variants/confidence"
+    "learn": "/next/learn/variants/confidence"
   },
   "heteroplasmy": {
     "term": "next.learn.glossary.heteroplasmy.term",
     "aliases": ["next.learn.glossary.heteroplasmy.alias1", "next.learn.glossary.heteroplasmy.alias2"],
     "short": "next.learn.glossary.heteroplasmy.short",
     "more": "next.learn.glossary.heteroplasmy.more",
-    "learn": "#learn/ancestry/lineage"
+    "learn": "/next/learn/ancestry/lineage"
   },
   "contamination": {
     "term": "next.learn.glossary.contamination.term",
     "aliases": ["next.learn.glossary.contamination.alias1", "next.learn.glossary.contamination.alias2"],
     "short": "next.learn.glossary.contamination.short",
     "more": "next.learn.glossary.contamination.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "relatedness": {
     "term": "next.learn.glossary.relatedness.term",
     "aliases": ["next.learn.glossary.relatedness.alias1", "next.learn.glossary.relatedness.alias2"],
     "short": "next.learn.glossary.relatedness.short",
     "more": "next.learn.glossary.relatedness.more",
-    "learn": "#learn/ancestry/relatives"
+    "learn": "/next/learn/ancestry/relatives"
   },
   "ploidy": {
     "term": "next.learn.glossary.ploidy.term",
@@ -718,7 +718,7 @@
     ],
     "short": "next.learn.glossary.ploidy.short",
     "more": "next.learn.glossary.ploidy.more",
-    "learn": "#learn/variants/genotype"
+    "learn": "/next/learn/variants/genotype"
   },
   "zygosity": {
     "term": "next.learn.glossary.zygosity.term",
@@ -730,7 +730,7 @@
     ],
     "short": "next.learn.glossary.zygosity.short",
     "more": "next.learn.glossary.zygosity.more",
-    "learn": "#learn/variants/genotype"
+    "learn": "/next/learn/variants/genotype"
   },
   "titv": {
     "term": "next.learn.glossary.titv.term",
@@ -742,7 +742,7 @@
     ],
     "short": "next.learn.glossary.titv.short",
     "more": "next.learn.glossary.titv.more",
-    "learn": "#learn/variants/confidence"
+    "learn": "/next/learn/variants/confidence"
   },
   "jointcalling": {
     "term": "next.learn.glossary.jointcalling.term",
@@ -753,14 +753,14 @@
     ],
     "short": "next.learn.glossary.jointcalling.short",
     "more": "next.learn.glossary.jointcalling.more",
-    "learn": "#learn/files/vcf"
+    "learn": "/next/learn/files/vcf"
   },
   "haplogroup": {
     "term": "next.learn.glossary.haplogroup.term",
     "aliases": ["next.learn.glossary.haplogroup.alias1", "next.learn.glossary.haplogroup.alias2"],
     "short": "next.learn.glossary.haplogroup.short",
     "more": "next.learn.glossary.haplogroup.more",
-    "learn": "#learn/ancestry/lineage",
+    "learn": "/next/learn/ancestry/lineage",
     "link": "https://isogg.org/wiki/Haplogroup"
   },
   "ydna": {
@@ -769,7 +769,7 @@
     "aliases": ["next.learn.glossary.ydna.alias1", "next.learn.glossary.ydna.alias2"],
     "short": "next.learn.glossary.ydna.short",
     "more": "next.learn.glossary.ydna.more",
-    "learn": "#learn/ancestry/lineage"
+    "learn": "/next/learn/ancestry/lineage"
   },
   "mtdna": {
     "term": "next.learn.glossary.mtdna.term",
@@ -777,28 +777,28 @@
     "aliases": ["next.learn.glossary.mtdna.alias1"],
     "short": "next.learn.glossary.mtdna.short",
     "more": "next.learn.glossary.mtdna.more",
-    "learn": "#learn/ancestry/lineage"
+    "learn": "/next/learn/ancestry/lineage"
   },
   "admixture": {
     "term": "next.learn.glossary.admixture.term",
     "aliases": ["next.learn.glossary.admixture.alias1", "next.learn.glossary.admixture.alias2"],
     "short": "next.learn.glossary.admixture.short",
     "more": "next.learn.glossary.admixture.more",
-    "learn": "#learn/ancestry/autosomal"
+    "learn": "/next/learn/ancestry/autosomal"
   },
   "refpop": {
     "term": "next.learn.glossary.refpop.term",
     "aliases": ["next.learn.glossary.refpop.alias1", "next.learn.glossary.refpop.alias2"],
     "short": "next.learn.glossary.refpop.short",
     "more": "next.learn.glossary.refpop.more",
-    "learn": "#learn/ancestry/autosomal"
+    "learn": "/next/learn/ancestry/autosomal"
   },
   "kg1000": {
     "term": "next.learn.glossary.kg1000.term",
     "aliases": ["next.learn.glossary.kg1000.alias1"],
     "short": "next.learn.glossary.kg1000.short",
     "more": "next.learn.glossary.kg1000.more",
-    "learn": "#learn/ancestry/autosomal"
+    "learn": "/next/learn/ancestry/autosomal"
   },
   "hgdp": {
     "term": "next.learn.glossary.hgdp.term",
@@ -806,14 +806,14 @@
     "aliases": ["next.learn.glossary.hgdp.alias1"],
     "short": "next.learn.glossary.hgdp.short",
     "more": "next.learn.glossary.hgdp.more",
-    "learn": "#learn/ancestry/autosomal"
+    "learn": "/next/learn/ancestry/autosomal"
   },
   "interval": {
     "term": "next.learn.glossary.interval.term",
     "aliases": ["next.learn.glossary.interval.alias1"],
     "short": "next.learn.glossary.interval.short",
     "more": "next.learn.glossary.interval.more",
-    "learn": "#learn/ancestry/limits"
+    "learn": "/next/learn/ancestry/limits"
   },
   "annotation": {
     "term": "next.learn.glossary.annotation.term",
@@ -825,7 +825,7 @@
     ],
     "short": "next.learn.glossary.annotation.short",
     "more": "next.learn.glossary.annotation.more",
-    "learn": "#learn/health/annotation"
+    "learn": "/next/learn/health/annotation"
   },
   "clinvar": {
     "term": "next.learn.glossary.clinvar.term",
@@ -833,7 +833,7 @@
     "aliases": [],
     "short": "next.learn.glossary.clinvar.short",
     "more": "next.learn.glossary.clinvar.more",
-    "learn": "#learn/health/clinvar",
+    "learn": "/next/learn/health/clinvar",
     "link": "https://www.ncbi.nlm.nih.gov/clinvar/"
   },
   "vep": {
@@ -842,7 +842,7 @@
     "aliases": ["next.learn.glossary.vep.alias1"],
     "short": "next.learn.glossary.vep.short",
     "more": "next.learn.glossary.vep.more",
-    "learn": "#learn/health/annotation",
+    "learn": "/next/learn/health/annotation",
     "link": "https://www.ensembl.org/info/docs/tools/vep/index.html"
   },
   "gnomad": {
@@ -851,7 +851,7 @@
     "aliases": [],
     "short": "next.learn.glossary.gnomad.short",
     "more": "next.learn.glossary.gnomad.more",
-    "learn": "#learn/health/frequency",
+    "learn": "/next/learn/health/frequency",
     "link": "https://gnomad.broadinstitute.org/"
   },
   "af": {
@@ -860,7 +860,7 @@
     "aliases": ["next.learn.glossary.af.alias1", "next.learn.glossary.af.alias2"],
     "short": "next.learn.glossary.af.short",
     "more": "next.learn.glossary.af.more",
-    "learn": "#learn/health/frequency"
+    "learn": "/next/learn/health/frequency"
   },
   "acmg": {
     "term": "next.learn.glossary.acmg.term",
@@ -868,7 +868,7 @@
     "aliases": [],
     "short": "next.learn.glossary.acmg.short",
     "more": "next.learn.glossary.acmg.more",
-    "learn": "#learn/health/clinvar"
+    "learn": "/next/learn/health/clinvar"
   },
   "cadd": {
     "term": "next.learn.glossary.cadd.term",
@@ -876,7 +876,7 @@
     "aliases": [],
     "short": "next.learn.glossary.cadd.short",
     "more": "next.learn.glossary.cadd.more",
-    "learn": "#learn/health/scores"
+    "learn": "/next/learn/health/scores"
   },
   "revel": {
     "term": "next.learn.glossary.revel.term",
@@ -884,7 +884,7 @@
     "aliases": [],
     "short": "next.learn.glossary.revel.short",
     "more": "next.learn.glossary.revel.more",
-    "learn": "#learn/health/scores"
+    "learn": "/next/learn/health/scores"
   },
   "spliceai": {
     "term": "next.learn.glossary.spliceai.term",
@@ -892,14 +892,14 @@
     "aliases": [],
     "short": "next.learn.glossary.spliceai.short",
     "more": "next.learn.glossary.spliceai.more",
-    "learn": "#learn/health/scores"
+    "learn": "/next/learn/health/scores"
   },
   "alphamissense": {
     "term": "next.learn.glossary.alphamissense.term",
     "aliases": [],
     "short": "next.learn.glossary.alphamissense.short",
     "more": "next.learn.glossary.alphamissense.more",
-    "learn": "#learn/health/scores"
+    "learn": "/next/learn/health/scores"
   },
   "pgx": {
     "term": "next.learn.glossary.pgx.term",
@@ -907,7 +907,7 @@
     "aliases": ["next.learn.glossary.pgx.alias1", "next.learn.glossary.pgx.alias2"],
     "short": "next.learn.glossary.pgx.short",
     "more": "next.learn.glossary.pgx.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "pharmcat": {
     "term": "next.learn.glossary.pharmcat.term",
@@ -915,7 +915,7 @@
     "aliases": [],
     "short": "next.learn.glossary.pharmcat.short",
     "more": "next.learn.glossary.pharmcat.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "hla": {
     "term": "next.learn.glossary.hla.term",
@@ -923,7 +923,7 @@
     "aliases": ["next.learn.glossary.hla.alias1"],
     "short": "next.learn.glossary.hla.short",
     "more": "next.learn.glossary.hla.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "cyp2d6": {
     "term": "next.learn.glossary.cyp2d6.term",
@@ -931,14 +931,14 @@
     "aliases": [],
     "short": "next.learn.glossary.cyp2d6.short",
     "more": "next.learn.glossary.cyp2d6.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "missense": {
     "term": "next.learn.glossary.missense.term",
     "aliases": ["next.learn.glossary.missense.alias1"],
     "short": "next.learn.glossary.missense.short",
     "more": "next.learn.glossary.missense.more",
-    "learn": "#learn/health/annotation"
+    "learn": "/next/learn/health/annotation"
   },
   "pathogenic": {
     "term": "next.learn.glossary.pathogenic.term",
@@ -950,7 +950,7 @@
     ],
     "short": "next.learn.glossary.pathogenic.short",
     "more": "next.learn.glossary.pathogenic.more",
-    "learn": "#learn/health/clinvar"
+    "learn": "/next/learn/health/clinvar"
   },
   "vus": {
     "term": "next.learn.glossary.vus.term",
@@ -958,7 +958,7 @@
     "aliases": [],
     "short": "next.learn.glossary.vus.short",
     "more": "next.learn.glossary.vus.more",
-    "learn": "#learn/health/clinvar"
+    "learn": "/next/learn/health/clinvar"
   },
   "staralleles": {
     "term": "next.learn.glossary.staralleles.term",
@@ -969,7 +969,7 @@
     ],
     "short": "next.learn.glossary.staralleles.short",
     "more": "next.learn.glossary.staralleles.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "pgs": {
     "term": "next.learn.glossary.pgs.term",
@@ -977,7 +977,7 @@
     "aliases": ["next.learn.glossary.pgs.alias1", "next.learn.glossary.pgs.alias2"],
     "short": "next.learn.glossary.pgs.short",
     "more": "next.learn.glossary.pgs.more",
-    "learn": "#learn/health/polygenic"
+    "learn": "/next/learn/health/polygenic"
   },
   "prs": {
     "term": "next.learn.glossary.prs.term",
@@ -985,14 +985,14 @@
     "aliases": [],
     "short": "next.learn.glossary.prs.short",
     "more": "next.learn.glossary.prs.more",
-    "learn": "#learn/health/polygenic"
+    "learn": "/next/learn/health/polygenic"
   },
   "methylation": {
     "term": "next.learn.glossary.methylation.term",
     "aliases": ["next.learn.glossary.methylation.alias1", "next.learn.glossary.methylation.alias2"],
     "short": "next.learn.glossary.methylation.short",
     "more": "next.learn.glossary.methylation.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "cpg": {
     "term": "next.learn.glossary.cpg.term",
@@ -1000,7 +1000,7 @@
     "aliases": ["next.learn.glossary.cpg.alias1"],
     "short": "next.learn.glossary.cpg.short",
     "more": "next.learn.glossary.cpg.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "m5c": {
     "term": "next.learn.glossary.m5c.term",
@@ -1008,7 +1008,7 @@
     "aliases": [],
     "short": "next.learn.glossary.m5c.short",
     "more": "next.learn.glossary.m5c.more",
-    "learn": "#learn/sequencing/platforms"
+    "learn": "/next/learn/sequencing/platforms"
   },
   "igv": {
     "term": "next.learn.glossary.igv.term",
@@ -1016,7 +1016,7 @@
     "aliases": ["next.learn.glossary.igv.alias1", "next.learn.glossary.igv.alias2"],
     "short": "next.learn.glossary.igv.short",
     "more": "next.learn.glossary.igv.more",
-    "learn": "#learn/variants/confidence"
+    "learn": "/next/learn/variants/confidence"
   },
   "gpu": {
     "term": "next.learn.glossary.gpu.term",
@@ -1024,7 +1024,7 @@
     "aliases": ["next.learn.glossary.gpu.alias1"],
     "short": "next.learn.glossary.gpu.short",
     "more": "next.learn.glossary.gpu.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "cpu": {
     "term": "next.learn.glossary.cpu.term",
@@ -1032,7 +1032,7 @@
     "aliases": ["next.learn.glossary.cpu.alias1", "next.learn.glossary.cpu.alias2", "next.learn.glossary.cpu.alias3"],
     "short": "next.learn.glossary.cpu.short",
     "more": "next.learn.glossary.cpu.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "ram": {
     "term": "next.learn.glossary.ram.term",
@@ -1040,7 +1040,7 @@
     "aliases": [],
     "short": "next.learn.glossary.ram.short",
     "more": "next.learn.glossary.ram.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "cuda": {
     "term": "next.learn.glossary.cuda.term",
@@ -1048,42 +1048,42 @@
     "aliases": [],
     "short": "next.learn.glossary.cuda.short",
     "more": "next.learn.glossary.cuda.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "metal": {
     "term": "next.learn.glossary.metal.term",
     "aliases": [],
     "short": "next.learn.glossary.metal.short",
     "more": "next.learn.glossary.metal.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "docker": {
     "term": "next.learn.glossary.docker.term",
     "aliases": ["next.learn.glossary.docker.alias1", "next.learn.glossary.docker.alias2"],
     "short": "next.learn.glossary.docker.short",
     "more": "next.learn.glossary.docker.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "pixi": {
     "term": "next.learn.glossary.pixi.term",
     "aliases": ["next.learn.glossary.pixi.alias1", "next.learn.glossary.pixi.alias2"],
     "short": "next.learn.glossary.pixi.short",
     "more": "next.learn.glossary.pixi.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "liftover": {
     "term": "next.learn.glossary.liftover.term",
     "aliases": ["next.learn.glossary.liftover.alias1", "next.learn.glossary.liftover.alias2"],
     "short": "next.learn.glossary.liftover.short",
     "more": "next.learn.glossary.liftover.more",
-    "learn": "#learn/reference/liftover"
+    "learn": "/next/learn/reference/liftover"
   },
   "chain": {
     "term": "next.learn.glossary.chain.term",
     "aliases": ["next.learn.glossary.chain.alias1", "next.learn.glossary.chain.alias2"],
     "short": "next.learn.glossary.chain.short",
     "more": "next.learn.glossary.chain.more",
-    "learn": "#learn/reference/liftover"
+    "learn": "/next/learn/reference/liftover"
   },
   "rna": {
     "term": "next.learn.glossary.rna.term",
@@ -1091,14 +1091,14 @@
     "aliases": [],
     "short": "next.learn.glossary.rna.short",
     "more": "next.learn.glossary.rna.more",
-    "learn": "#learn/dna/genes"
+    "learn": "/next/learn/dna/genes"
   },
   "transcript": {
     "term": "next.learn.glossary.transcript.term",
     "aliases": ["next.learn.glossary.transcript.alias1", "next.learn.glossary.transcript.alias2"],
     "short": "next.learn.glossary.transcript.short",
     "more": "next.learn.glossary.transcript.more",
-    "learn": "#learn/health/annotation"
+    "learn": "/next/learn/health/annotation"
   },
   "splicing": {
     "term": "next.learn.glossary.splicing.term",
@@ -1109,14 +1109,14 @@
     ],
     "short": "next.learn.glossary.splicing.short",
     "more": "next.learn.glossary.splicing.more",
-    "learn": "#learn/health/scores"
+    "learn": "/next/learn/health/scores"
   },
   "frameshift": {
     "term": "next.learn.glossary.frameshift.term",
     "aliases": ["next.learn.glossary.frameshift.alias1"],
     "short": "next.learn.glossary.frameshift.short",
     "more": "next.learn.glossary.frameshift.more",
-    "learn": "#learn/health/annotation"
+    "learn": "/next/learn/health/annotation"
   },
   "recessive": {
     "term": "next.learn.glossary.recessive.term",
@@ -1127,21 +1127,21 @@
     ],
     "short": "next.learn.glossary.recessive.short",
     "more": "next.learn.glossary.recessive.more",
-    "learn": "#learn/health/clinvar"
+    "learn": "/next/learn/health/clinvar"
   },
   "penetrance": {
     "term": "next.learn.glossary.penetrance.term",
     "aliases": ["next.learn.glossary.penetrance.alias1"],
     "short": "next.learn.glossary.penetrance.short",
     "more": "next.learn.glossary.penetrance.more",
-    "learn": "#learn/health/clinvar"
+    "learn": "/next/learn/health/clinvar"
   },
   "mosaicism": {
     "term": "next.learn.glossary.mosaicism.term",
     "aliases": ["next.learn.glossary.mosaicism.alias1", "next.learn.glossary.mosaicism.alias2"],
     "short": "next.learn.glossary.mosaicism.short",
     "more": "next.learn.glossary.mosaicism.more",
-    "learn": "#learn/variants/confidence"
+    "learn": "/next/learn/variants/confidence"
   },
   "par": {
     "term": "next.learn.glossary.par.term",
@@ -1149,21 +1149,21 @@
     "aliases": ["next.learn.glossary.par.alias1", "next.learn.glossary.par.alias2"],
     "short": "next.learn.glossary.par.short",
     "more": "next.learn.glossary.par.more",
-    "learn": "#learn/variants/genotype"
+    "learn": "/next/learn/variants/genotype"
   },
   "adapter": {
     "term": "next.learn.glossary.adapter.term",
     "aliases": ["next.learn.glossary.adapter.alias1", "next.learn.glossary.adapter.alias2"],
     "short": "next.learn.glossary.adapter.short",
     "more": "next.learn.glossary.adapter.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "duplicate": {
     "term": "next.learn.glossary.duplicate.term",
     "aliases": ["next.learn.glossary.duplicate.alias1", "next.learn.glossary.duplicate.alias2"],
     "short": "next.learn.glossary.duplicate.short",
     "more": "next.learn.glossary.duplicate.more",
-    "learn": "#learn/sequencing/depth"
+    "learn": "/next/learn/sequencing/depth"
   },
   "basecalling": {
     "term": "next.learn.glossary.basecalling.term",
@@ -1174,21 +1174,21 @@
     ],
     "short": "next.learn.glossary.basecalling.short",
     "more": "next.learn.glossary.basecalling.more",
-    "learn": "#learn/sequencing/sample"
+    "learn": "/next/learn/sequencing/sample"
   },
   "freebayes": {
     "term": "next.learn.glossary.freebayes.term",
     "aliases": [],
     "short": "next.learn.glossary.freebayes.short",
     "more": "next.learn.glossary.freebayes.more",
-    "learn": "#learn/files/calling"
+    "learn": "/next/learn/files/calling"
   },
   "clair3": {
     "term": "next.learn.glossary.clair3.term",
     "aliases": [],
     "short": "next.learn.glossary.clair3.short",
     "more": "next.learn.glossary.clair3.more",
-    "learn": "#learn/files/calling"
+    "learn": "/next/learn/files/calling"
   },
   "fastqc": {
     "term": "next.learn.glossary.fastqc.term",
@@ -1196,7 +1196,7 @@
     "aliases": ["next.learn.glossary.fastqc.alias1", "next.learn.glossary.fastqc.alias2"],
     "short": "next.learn.glossary.fastqc.short",
     "more": "next.learn.glossary.fastqc.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "smn": {
     "term": "next.learn.glossary.smn.term",
@@ -1204,7 +1204,7 @@
     "aliases": ["next.learn.glossary.smn.alias1", "next.learn.glossary.smn.alias2"],
     "short": "next.learn.glossary.smn.short",
     "more": "next.learn.glossary.smn.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "checksum": {
     "term": "next.learn.glossary.checksum.term",
@@ -1217,7 +1217,7 @@
     "full": "next.learn.glossary.checksum.full",
     "short": "next.learn.glossary.checksum.short",
     "more": "next.learn.glossary.checksum.more",
-    "learn": "#learn/reference/cram"
+    "learn": "/next/learn/reference/cram"
   },
   "bcf": {
     "term": "next.learn.glossary.bcf.term",
@@ -1225,7 +1225,7 @@
     "aliases": [],
     "short": "next.learn.glossary.bcf.short",
     "more": "next.learn.glossary.bcf.more",
-    "learn": "#learn/files/vcf"
+    "learn": "/next/learn/files/vcf"
   },
   "tsv": {
     "term": "next.learn.glossary.tsv.term",
@@ -1233,14 +1233,14 @@
     "aliases": [],
     "short": "next.learn.glossary.tsv.short",
     "more": "next.learn.glossary.tsv.more",
-    "learn": "#learn/files/reference"
+    "learn": "/next/learn/files/reference"
   },
   "parquet": {
     "term": "next.learn.glossary.parquet.term",
     "aliases": [],
     "short": "next.learn.glossary.parquet.short",
     "more": "next.learn.glossary.parquet.more",
-    "learn": "#learn/files/reference"
+    "learn": "/next/learn/files/reference"
   },
   "json": {
     "term": "next.learn.glossary.json.term",
@@ -1248,7 +1248,7 @@
     "aliases": [],
     "short": "next.learn.glossary.json.short",
     "more": "next.learn.glossary.json.more",
-    "learn": "#learn/files/reference"
+    "learn": "/next/learn/files/reference"
   },
   "ssd": {
     "term": "next.learn.glossary.ssd.term",
@@ -1256,7 +1256,7 @@
     "aliases": ["next.learn.glossary.ssd.alias1"],
     "short": "next.learn.glossary.ssd.short",
     "more": "next.learn.glossary.ssd.more",
-    "learn": "#learn/files/computing"
+    "learn": "/next/learn/files/computing"
   },
   "qc": {
     "term": "next.learn.glossary.qc.term",
@@ -1264,7 +1264,7 @@
     "aliases": [],
     "short": "next.learn.glossary.qc.short",
     "more": "next.learn.glossary.qc.more",
-    "learn": "#learn/sequencing/quality"
+    "learn": "/next/learn/sequencing/quality"
   },
   "acmgsf": {
     "term": "next.learn.glossary.acmgsf.term",
@@ -1272,7 +1272,7 @@
     "aliases": ["next.learn.glossary.acmgsf.alias1"],
     "short": "next.learn.glossary.acmgsf.short",
     "more": "next.learn.glossary.acmgsf.more",
-    "learn": "#learn/health/clinvar"
+    "learn": "/next/learn/health/clinvar"
   },
   "cpic": {
     "term": "next.learn.glossary.cpic.term",
@@ -1280,7 +1280,7 @@
     "aliases": [],
     "short": "next.learn.glossary.cpic.short",
     "more": "next.learn.glossary.cpic.more",
-    "learn": "#learn/health/medicines"
+    "learn": "/next/learn/health/medicines"
   },
   "amp": {
     "term": "next.learn.glossary.amp.term",
@@ -1288,35 +1288,35 @@
     "aliases": [],
     "short": "next.learn.glossary.amp.short",
     "more": "next.learn.glossary.amp.more",
-    "learn": "#learn/health/clinvar"
+    "learn": "/next/learn/health/clinvar"
   },
   "stopgained": {
     "term": "next.learn.glossary.stopgained.term",
     "aliases": ["next.learn.glossary.stopgained.alias1", "next.learn.glossary.stopgained.alias2"],
     "short": "next.learn.glossary.stopgained.short",
     "more": "next.learn.glossary.stopgained.more",
-    "learn": "#learn/health/annotation"
+    "learn": "/next/learn/health/annotation"
   },
   "ttandme": {
     "term": "next.learn.glossary.ttandme.term",
     "aliases": [],
     "short": "next.learn.glossary.ttandme.short",
     "more": "next.learn.glossary.ttandme.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "ancestrydna": {
     "term": "next.learn.glossary.ancestrydna.term",
     "aliases": ["next.learn.glossary.ancestrydna.alias1"],
     "short": "next.learn.glossary.ancestrydna.short",
     "more": "next.learn.glossary.ancestrydna.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "myheritage": {
     "term": "next.learn.glossary.myheritage.term",
     "aliases": ["next.learn.glossary.myheritage.alias1"],
     "short": "next.learn.glossary.myheritage.short",
     "more": "next.learn.glossary.myheritage.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "ftdna": {
     "term": "next.learn.glossary.ftdna.term",
@@ -1328,7 +1328,7 @@
     ],
     "short": "next.learn.glossary.ftdna.short",
     "more": "next.learn.glossary.ftdna.more",
-    "learn": "#learn/ancestry",
+    "learn": "/next/learn/ancestry",
     "link": "https://www.h600.org/wiki/Characterizing+an+FTDNA+BigY+file"
   },
   "livingdna": {
@@ -1336,14 +1336,14 @@
     "aliases": [],
     "short": "next.learn.glossary.livingdna.short",
     "more": "next.learn.glossary.livingdna.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "dante": {
     "term": "next.learn.glossary.dante.term",
     "aliases": ["next.learn.glossary.dante.alias1", "next.learn.glossary.dante.alias2"],
     "short": "next.learn.glossary.dante.short",
     "more": "next.learn.glossary.dante.more",
-    "learn": "#learn/reference",
+    "learn": "/next/learn/reference",
     "link": "https://h600.org/wiki/Dante+Labs"
   },
   "nebula": {
@@ -1351,7 +1351,7 @@
     "aliases": ["next.learn.glossary.nebula.alias1"],
     "short": "next.learn.glossary.nebula.short",
     "more": "next.learn.glossary.nebula.more",
-    "learn": "#learn/files/bam",
+    "learn": "/next/learn/files/bam",
     "link": "https://h600.org/wiki/Nebula+Genomics"
   },
   "seqcom": {
@@ -1359,7 +1359,7 @@
     "aliases": [],
     "short": "next.learn.glossary.seqcom.short",
     "more": "next.learn.glossary.seqcom.more",
-    "learn": "#learn/files/bam",
+    "learn": "/next/learn/files/bam",
     "link": "https://wiki.h600.org/WGS+Test+Companies"
   },
   "fullgenomes": {
@@ -1368,7 +1368,7 @@
     "aliases": ["next.learn.glossary.fullgenomes.alias1"],
     "short": "next.learn.glossary.fullgenomes.short",
     "more": "next.learn.glossary.fullgenomes.more",
-    "learn": "#learn/ancestry",
+    "learn": "/next/learn/ancestry",
     "link": "https://h600.org/wiki/Full+Genomes"
   },
   "yseq": {
@@ -1377,7 +1377,7 @@
     "aliases": [],
     "short": "next.learn.glossary.yseq.short",
     "more": "next.learn.glossary.yseq.more",
-    "learn": "#learn/ancestry",
+    "learn": "/next/learn/ancestry",
     "link": "https://wiki.h600.org/WGS+Test+Companies"
   },
   "veritas": {
@@ -1385,7 +1385,7 @@
     "aliases": ["next.learn.glossary.veritas.alias1"],
     "short": "next.learn.glossary.veritas.short",
     "more": "next.learn.glossary.veritas.more",
-    "learn": "#learn/files/bam"
+    "learn": "/next/learn/files/bam"
   },
   "genographic": {
     "term": "next.learn.glossary.genographic.term",
@@ -1393,34 +1393,34 @@
     "aliases": ["next.learn.glossary.genographic.alias1", "next.learn.glossary.genographic.alias2"],
     "short": "next.learn.glossary.genographic.short",
     "more": "next.learn.glossary.genographic.more",
-    "learn": "#learn/ancestry"
+    "learn": "/next/learn/ancestry"
   },
   "decodeme": {
     "term": "next.learn.glossary.decodeme.term",
     "aliases": [],
     "short": "next.learn.glossary.decodeme.short",
     "more": "next.learn.glossary.decodeme.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "navigenics": {
     "term": "next.learn.glossary.navigenics.term",
     "aliases": [],
     "short": "next.learn.glossary.navigenics.short",
     "more": "next.learn.glossary.navigenics.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "tellmegen": {
     "term": "next.learn.glossary.tellmegen.term",
     "aliases": [],
     "short": "next.learn.glossary.tellmegen.short",
     "more": "next.learn.glossary.tellmegen.more",
-    "learn": "#learn/files/kits"
+    "learn": "/next/learn/files/kits"
   },
   "gedmatch": {
     "term": "next.learn.glossary.gedmatch.term",
     "aliases": [],
     "short": "next.learn.glossary.gedmatch.short",
     "more": "next.learn.glossary.gedmatch.more",
-    "learn": "#learn/privacy"
+    "learn": "/next/learn/privacy"
   }
 }

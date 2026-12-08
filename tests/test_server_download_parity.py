@@ -83,7 +83,7 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
                 "POST",
                 "/estimate",
                 {
-                    "op": "lineage/y-haplogroup",
+                    "op": "lineage/y",
                     "params": {"input": str(calls), "tree": tree_id, "build": "hg38"},
                 },
             )
@@ -94,7 +94,7 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
             assert f"{tree_id} polarity" in missing["message"]
             assert missing["download"] == {
                 "kind": "analysis",
-                "id": "lineage/y-haplogroup",
+                "id": "lineage/y",
                 "label": "Yleaf tree and marker tables",
             }
 
@@ -104,7 +104,7 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
                 "/downloads",
                 {
                     "kind": "analysis",
-                    "id": "lineage/y-haplogroup",
+                    "id": "lineage/y",
                     "options": {
                         "input": str(calls),
                         "tree": tree_id,
@@ -129,7 +129,7 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
                 "POST",
                 "/estimate",
                 {
-                    "op": "lineage/y-haplogroup",
+                    "op": "lineage/y",
                     "params": {
                         "input": str(calls),
                         "tree": tree_id,
@@ -147,7 +147,7 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
                 "/downloads",
                 {
                     "kind": "analysis",
-                    "id": "lineage/y-haplogroup",
+                    "id": "lineage/y",
                     "options": {
                         "input": str(calls),
                         "tree": tree_id,
@@ -174,7 +174,7 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
                 "POST",
                 "/estimate",
                 {
-                    "op": "lineage/y-haplogroup",
+                    "op": "lineage/y",
                     "params": {"input": str(calls), "tree": tree_id, "build": "hg38"},
                 },
             )
@@ -490,7 +490,7 @@ def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration
     with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         # Offline preflight retains checksum-only eligibility for cached non-pinned weights.
         status, offline = client.request(
-            "POST", "/estimate", {"op": "score/pgs", "params": params}
+            "POST", "/estimate", {"op": "health/pgs", "params": params}
         )
         assert status == 200
         assert not any(
@@ -501,7 +501,7 @@ def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration
         status, plan = client.request(
             "POST",
             "/downloads",
-            {"kind": "analysis", "id": "score/pgs", "options": params},
+            {"kind": "analysis", "id": "health/pgs", "options": params},
         )
         assert status == 200 and plan["kind"] == "public-download"
         assert pgs_reference.NAME in plan["files"]
@@ -516,7 +516,7 @@ def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration
             "/downloads",
             {
                 "kind": "analysis",
-                "id": "score/pgs",
+                "id": "health/pgs",
                 "options": params,
                 "plan": plan["plan"],
                 "network": "full",
@@ -536,7 +536,7 @@ def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration
             "/downloads",
             {
                 "kind": "analysis",
-                "id": "score/pgs",
+                "id": "health/pgs",
                 "options": {
                     "input": str(calls38),
                     "outdir": str(outdir),
@@ -563,12 +563,12 @@ def test_2224_analysis_download_rejects_non_string_tree_with_400(
     calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
 
     bad_trees: tuple[object, ...] = ([], {})
-    for op in ("lineage/y-haplogroup", "lineage/mt-haplogroup"):
+    for op in ("lineage/y", "lineage/mt"):
         for bad_tree in bad_trees:
             assert can_review(op, {"tree": bad_tree}) is False
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
-        for op in ("lineage/y-haplogroup", "lineage/mt-haplogroup"):
+        for op in ("lineage/y", "lineage/mt"):
             for bad_tree in bad_trees:
                 status, body = client.request(
                     "POST",
@@ -827,7 +827,7 @@ def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
             "/downloads",
             {
                 "kind": "analysis",
-                "id": "lineage/y-haplogroup",
+                "id": "lineage/y",
                 "options": {"input": str(calls37), "tree": "ftdna"},
             },
         )
@@ -848,7 +848,7 @@ def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
             "/downloads",
             {
                 "kind": "analysis",
-                "id": "lineage/y-haplogroup",
+                "id": "lineage/y",
                 "options": {"input": str(calls38), "tree": "isogg"},
             },
         )
@@ -868,7 +868,7 @@ def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
             "/downloads",
             {
                 "kind": "analysis",
-                "id": "lineage/y-haplogroup",
+                "id": "lineage/y",
                 "options": {"input": str(calls38), "tree": "ftdna", "build": "t2t"},
             },
         )
@@ -916,7 +916,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
     calls = _write_vcf(tmp_path / "calls.vcf", "GRCh38")
     selector = {
         "kind": "analysis",
-        "id": "qc/ancestry",
+        "id": "ancestry/admixture",
         "options": {"input": str(calls)},
     }
     worker = [

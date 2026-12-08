@@ -1,17 +1,26 @@
 """Job listing and rerun options for the HTTP transport."""
 
-import os
-from typing import Any
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.result_files import FileRecord
 
+from . import online_only_approval
 from .guided_results import GUIDED_OPERATIONS, available
+from .http_request import read_json_body
+from .job_history import MAX_HISTORY_REMOVE_IDS, MAX_JOB_ID_LENGTH
 from .job_record import JobSnapshot, supports_step_resume
 from .job_rerun_plan import check_finished, describe_rerun
 from .jobs import JobManager
 from .library_lineage import lineage_path_resolver
 from .operations import PathGuard, RequestError, find
-from .transport import DetailedJobs, Jobs, JobSummary
+from .transport import DetailedJobs, JobHistoryRemoved, Jobs, JobSummary
+
+if TYPE_CHECKING:
+    from .http_api import Handler
 
 
 def flag(query: dict[str, list[str]], name: str) -> bool:
@@ -60,7 +69,7 @@ def source_results(
     sources = query["source"]
     if len(sources) != 1 or not sources[0] or set(query) != {"source"}:
         raise RequestError(400, "usage", "Expected one absolute source path.")
-    resolve = lineage_path_resolver(map(os.fspath, guard.roots))
+    resolve = lineage_path_resolver(guard.effective_allowed())
     if (path := resolve(sources[0], None)) is None:
         raise RequestError(
             403, "path_not_allowed", "Source is outside allowed folders."
@@ -164,6 +173,8 @@ def rerun(
         rerun_of=job.id,
         origin=job.origin,
         approved_download_plan=plan,
+        allow_online_only=flag(query, "allow_online_only"),
+        online_only_digest=online_only_digest(query),
     )
 
 
@@ -179,6 +190,24 @@ def boolean_query(name: str, description: str) -> dict[str, Any]:
 REVIEW_DOWNLOAD = boolean_query(
     "download", "Review public data for a failed or interrupted analysis."
 )
+ALLOW_ONLINE_ONLY = boolean_query(
+    "allow_online_only",
+    "Confirm downloading Windows online-only cloud input files.",
+)
+ONLINE_ONLY_DIGEST = {
+    "name": online_only_approval.QUERY,
+    "in": "query",
+    "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "description": "With allow_online_only, the digest from the 409 "
+    "file_online_only or reference_unconfirmed response or the estimate: the "
+    "job runs only if its online-only files (online_only.files) and the "
+    "folders or manifests that left its reference unconfirmed "
+    "(online_only.references) are still exactly the ones that response named.",
+}
+
+
+def online_only_digest(query: dict[str, list[str]]) -> str | None:
+    return query.get(online_only_approval.QUERY, [None])[-1]
 
 
 def alternate_output_path(
@@ -197,6 +226,8 @@ def alternate_output_path(
                 boolean_query(
                     "check", "Check the folder and inputs without starting a job."
                 ),
+                ALLOW_ONLINE_ONLY,
+                ONLINE_ONLY_DIGEST,
                 {
                     "name": "X-WGSE-Job-ID",
                     "in": "header",
@@ -311,4 +342,132 @@ def list_contract(errors: dict[str, Any]) -> dict[str, Any]:
             ],
             "responses": {"200": LIST_RESPONSE, **errors},
         }
+    }
+
+
+def _require_local_history_removal(http: Handler, query: dict[str, list[str]]) -> None:
+    if not http.server.loopback:
+        raise RequestError(
+            403,
+            "job_history_local_only",
+            "Removing job history requires a local server.",
+        )
+    if query or http._request_url().query:
+        raise RequestError(
+            400, "usage", "Job history removal does not accept query parameters."
+        )
+
+
+def remove_history_entry(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    _require_local_history_removal(http, query)
+    removed = http.server.manager.remove_history([match["id"]], strict=True)
+    http._send_json(200, JobHistoryRemoved(removed=removed))
+
+
+def remove_history_batch(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    _require_local_history_removal(http, query)
+    body = read_json_body(http)
+    if not isinstance(body, dict) or not set(body) <= {"ids", "all_finished"}:
+        raise RequestError(
+            400,
+            "usage",
+            "Expected a JSON object with either 'ids' or 'all_finished': true.",
+        )
+    has_ids = "ids" in body
+    has_all = "all_finished" in body
+    if has_ids == has_all:
+        raise RequestError(
+            400,
+            "usage",
+            "Specify either a non-empty 'ids' list or 'all_finished': true.",
+        )
+    if has_all:
+        if body["all_finished"] is not True:
+            raise RequestError(
+                400, "usage", "'all_finished' must be true when provided."
+            )
+        removed = http.server.manager.remove_history(all_finished=True)
+    else:
+        raw_ids = body["ids"]
+        if not isinstance(raw_ids, list):
+            raise RequestError(400, "usage", "'ids' must be a list of job IDs.")
+        removed = http.server.manager.remove_history(raw_ids)
+    http._send_json(200, JobHistoryRemoved(removed=removed))
+
+
+def job_history_paths(
+    job_id: dict[str, Any],
+    response: Callable[[str, str], dict[str, Any]],
+    errors: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "/v1/job-history": {
+            "get": {
+                "operationId": "job_history_usage",
+                "summary": "Saved job history usage and effective retention policy",
+                "responses": {
+                    "200": response("Job count, bytes and policy", "JobHistoryUsage"),
+                    **errors(401),
+                },
+            }
+        },
+        "/v1/job-history/{id}": {
+            "parameters": [job_id],
+            "delete": {
+                "operationId": "remove_job_history_entry",
+                "summary": "Remove a finished job from history without deleting output files (local server only)",
+                "responses": {
+                    "200": response("Removed job history entry", "JobHistoryRemoved"),
+                    **errors(400, 401, 403, 404, 409),
+                },
+            },
+        },
+        "/v1/job-history/remove": {
+            "post": {
+                "operationId": "remove_job_history_entries",
+                "summary": "Remove finished jobs from history without deleting output files (local server only)",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "ids": {
+                                                "type": "array",
+                                                "minItems": 1,
+                                                "maxItems": MAX_HISTORY_REMOVE_IDS,
+                                                "items": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": MAX_JOB_ID_LENGTH,
+                                                },
+                                            }
+                                        },
+                                        "required": ["ids"],
+                                        "additionalProperties": False,
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {"all_finished": {"const": True}},
+                                        "required": ["all_finished"],
+                                        "additionalProperties": False,
+                                    },
+                                ]
+                            }
+                        }
+                    },
+                },
+                "responses": {
+                    "200": response("Removed job history entries", "JobHistoryRemoved"),
+                    **errors(400, 401, 403, 409, 411, 413, 415),
+                },
+            }
+        },
     }

@@ -30,6 +30,12 @@ export const text = {
   get personUnavailable() {
     return message("next.shell.personUnavailable");
   },
+  get linkAmbiguous() {
+    return message("next.shell.linkAmbiguous");
+  },
+  get jobAmbiguous() {
+    return message("next.jobs.resultAmbiguous");
+  },
   get useDifferentFile() {
     return message("next.shell.useDifferentFile");
   },
@@ -38,6 +44,9 @@ export const text = {
   },
   get people() {
     return message("next.shell.people");
+  },
+  get person() {
+    return message("next.library.summary.person");
   },
   get jobs() {
     return message("next.shell.jobs");
@@ -50,6 +59,12 @@ export const text = {
   },
   get references() {
     return message("next.shell.references");
+  },
+  get referenceGenomes() {
+    return message("next.shell.referenceGenomes");
+  },
+  get programTools() {
+    return message("next.shell.programTools");
   },
   get learn() {
     return message("next.shell.learn");
@@ -72,8 +87,8 @@ export const text = {
   get skip() {
     return message("next.shell.skip");
   },
-  get preview() {
-    return message("next.shell.preview");
+  get disconnected() {
+    return message("next.shell.disconnected");
   },
   get local() {
     return message("next.shell.local");
@@ -89,6 +104,21 @@ export const text = {
   },
   get onComputer() {
     return message("next.shell.onComputer");
+  },
+  get onlineOnly() {
+    return message("next.shell.onlineOnly");
+  },
+  get unknown() {
+    return message("next.values.unknown");
+  },
+  makeAvailableFirst: (name: string) => message("next.shell.makeAvailableFirst", { name }),
+  get onlineOnlyDownloadTitle() {
+    return message("next.shell.onlineOnlyDownloadTitle");
+  },
+  onlineOnlyDownloadBody: (name: string) => message("next.shell.onlineOnlyDownloadBody", { name }),
+  onlineOnlyUnconfirmedReference: (name: string) => message("next.shell.onlineOnlyUnconfirmedReference", { name }),
+  get downloadAndContinue() {
+    return message("next.shell.downloadAndContinue");
   },
   get search() {
     return message("next.shell.search");
@@ -572,6 +602,28 @@ export const text = {
   },
   get aboutLicense() {
     return message("next.shell.aboutLicense");
+  },
+  get aboutAppVersion() {
+    return message("next.shell.aboutAppVersion");
+  },
+  aboutAppVersionDev: (version: string) => message("next.shell.aboutAppVersionDev", { version }),
+  get aboutBundleVersion() {
+    return message("next.shell.aboutBundleVersion");
+  },
+  get aboutCliVersion() {
+    return message("next.shell.aboutCliVersion");
+  },
+  get aboutVersionUnavailable() {
+    return message("next.shell.aboutVersionUnavailable");
+  },
+  get aboutCopyVersions() {
+    return message("next.shell.aboutCopyVersions");
+  },
+  get aboutVersionsCopied() {
+    return message("next.shell.aboutVersionsCopied");
+  },
+  get aboutVersionsCopyFailed() {
+    return message("next.shell.aboutVersionsCopyFailed");
   },
   aboutVersion: (version: string) => message("next.shell.aboutVersion", { version }),
   get aboutSource() {

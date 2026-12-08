@@ -1,5 +1,5 @@
-"""``vcf index``, ``vcf unindex``, ``vcf bgzf`` and ``vcf gvcf-to-vcf``: a
-VCF's index and compression, and a regular VCF of a gVCF's variant calls."""
+"""``vcf index``, ``vcf unindex``, ``vcf bgzf``, ``vcf sort`` and ``vcf gvcf-to-vcf``:
+a VCF's index, compression and sort order, and a regular VCF of a gVCF's variant calls."""
 
 from __future__ import annotations
 
@@ -8,10 +8,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import (
     VcfBgzfParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,
+    VcfSortParams,
     VcfUnindexParams,
 )
 from wgsextract_cli.core.atomic_output import publish_new_output_set, publish_output_set
@@ -21,6 +23,7 @@ from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import append_suffix, file_generation
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.reference_evidence_records import HEADER_KEY
+from wgsextract_cli.core.resource_policy import get_resource_threads
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
 from wgsextract_cli.core.temp_directory import move_file, scratch_directory
@@ -39,23 +42,31 @@ from wgsextract_cli.core.variant_files import (
     publish_indexed_vcf,
     verify_paths_exist,
 )
-from wgsextract_cli.core.variant_index_paths import short_index_sibling
+from wgsextract_cli.core.variant_index_paths import (
+    short_index_sibling,
+    variant_index_candidates,
+)
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_input import is_gvcf
-from wgsextract_cli.core.vcf_repair import UNSORTED_VCF, copy_conflict, copy_destination
+from wgsextract_cli.core.vcf_repair import (
+    UNSORTED_VCF,
+    copy_conflict,
+    copy_destination,
+    sort_conflict,
+    sort_destination,
+    vcf_sort_memory,
+)
 
 from .basic import require_vcf_input, vcf_input_handler
 from .prepare import input_compression
+from .prepare_header import plan_header, scan_records
 
 _INDEX_SUFFIXES = (".tbi", ".csi")
 
 
 def _index_files(vcf: Path) -> list[Path]:
     """Every index name htslib looks for: s.vcf.gz.tbi, s.vcf.tbi, and .csi."""
-    return [
-        *(append_suffix(vcf, ext) for ext in _INDEX_SUFFIXES),
-        *(vcf.with_suffix(ext) for ext in _INDEX_SUFFIXES),
-    ]
+    return list(variant_index_candidates(vcf))
 
 
 def _owned_index_files(vcf: Path) -> list[Path]:
@@ -74,7 +85,13 @@ def _owned_index_files(vcf: Path) -> list[Path]:
 
 
 def _input(
-    params: VcfIndexParams | VcfUnindexParams | VcfBgzfParams | VcfGvcfToVcfParams,
+    params: (
+        VcfIndexParams
+        | VcfUnindexParams
+        | VcfBgzfParams
+        | VcfSortParams
+        | VcfGvcfToVcfParams
+    ),
 ) -> Path:
     vcf = require_vcf_input(params)
     verify_paths_exist({"--vcf-input": vcf})
@@ -111,7 +128,12 @@ def run_vcf_index(params: VcfIndexParams) -> None:
                 break
             error = (done.stderr or done.stdout or "").strip()
         else:
-            raise WGSExtractError(f"Indexing {vcf.name} failed: {error}")
+            order_hint = (
+                " Run 'wgsextract vcf sort' to write a sorted, indexed copy."
+                if is_tabix_order_error(error)
+                else ""
+            )
+            raise WGSExtractError(f"Indexing {vcf.name} failed: {error}{order_hint}")
         apply_source_read_mode(staged, vcf)
         # A reader could pick up the other kind, left from an older index.
         publish_output_set(
@@ -263,6 +285,211 @@ def run_vcf_bgzf(params: VcfBgzfParams) -> None:
     human_output(f"Wrote {final} (BGZF{', indexed' if index is not None else ''}).")
 
 
+_SORT_OUTPUT_EXTS = (".vcf.gz", ".vcf.bgz", ".gvcf.gz", ".gvcf.bgz")
+
+
+def _sort_output(vcf: Path, params: VcfSortParams) -> Path:
+    default = sort_destination(vcf)
+    if params.new_copy:
+        return default
+    target = Path(single_output_path(vcf, params.output, params.outdir, default.name))
+    if not target.name.lower().endswith(_SORT_OUTPUT_EXTS):
+        raise UsageError(
+            f"--output {target} must end in .vcf.gz (or .gvcf.gz): it is BGZF VCF."
+        )
+    return target
+
+
+def _vcf_record_count(indexed: Path) -> int:
+    records = run_command(
+        ["bcftools", "index", "-n", str(indexed)], capture_output=True
+    ).stdout
+    return int(records.strip() or 0)
+
+
+def _is_missing_header_error(detail: str) -> bool:
+    return (
+        "is not defined in the header" in detail
+        or "Could not add dummy header for" in detail
+    )
+
+
+def _sort_with_declared_header(
+    vcf: Path,
+    staged: Path,
+    work: Path,
+    sort_mem: str,
+    threads: str,
+) -> bool:
+    """Declare missing contigs/tags using ``vcf prepare``'s header planner and
+    stream the reheadered VCF through ``bcftools sort``."""
+    header = run_command(
+        ["bcftools", "view", "-h", "--no-version", str(vcf)], capture_output=True
+    ).stdout
+    scan = scan_records(str(vcf), work)
+    plan = plan_header(header, scan, None, declared_by="vcf sort")
+    if not plan.changed:
+        return False
+    staged.unlink(missing_ok=True)
+    header_file = work / "header.vcf"
+    header_file.write_text(plan.text, encoding="utf-8", newline="\n")
+    logging.info(
+        "Declaring missing VCF header entries for %s before sorting...", vcf.name
+    )
+    run_pipeline(
+        [
+            ["bcftools", "view", "--no-version", "-Ov", str(vcf)],
+            ["bcftools", "reheader", "-h", str(header_file), "-"],
+            [
+                "bcftools",
+                "sort",
+                "-m",
+                sort_mem,
+                "--threads",
+                threads,
+                "-T",
+                str(work / "sort_repaired"),
+                "-Oz",
+                "-o",
+                str(staged),
+                "-",
+            ],
+        ],
+        description=f"Sorting {vcf.name} with declared header lines",
+        cancel_event=cancel_event(),
+        stderr_dir=work,
+    )
+    if plan.declared_contigs:
+        warn(
+            "vcf_sort_contigs_declared",
+            f"Declared {len(plan.declared_contigs)} contig(s) the records use but "
+            "the header did not.",
+            contigs=len(plan.declared_contigs),
+        )
+    if plan.declared_tags:
+        warn(
+            "vcf_sort_ids_declared",
+            f"Declared {len(plan.declared_tags)} ID(s) the records use without a "
+            "header line.",
+            ids=len(plan.declared_tags),
+        )
+    return True
+
+
+def run_vcf_sort(params: VcfSortParams) -> None:
+    verify_dependencies(["bcftools", "tabix"])
+    vcf = _input(params)
+    generation = file_generation(vcf)
+    params.preflight()
+    compression = input_compression(str(vcf))
+    if compression in ("bgzf", "bcf") and (
+        problem := variant_end_problem(vcf, vcf=compression != "bcf")
+    ):
+        raise UsageError(problem.message)
+    final = _sort_output(vcf, params)
+    sort_mem = vcf_sort_memory(params.memory)
+    threads = get_resource_threads(params.threads, stage="sort")
+    final.parent.mkdir(parents=True, exist_ok=True)
+    result = current_result()
+    result.expect_output(str(final))
+
+    with (
+        scratch_directory(final.parent, ".wgse_vcf_sort_") as work_dir,
+        tempfile.TemporaryDirectory(
+            dir=final.parent, prefix=".wgse_publish_"
+        ) as staging,
+    ):
+        staged = Path(staging, "sorted.vcf.gz")
+        temp_prefix = Path(work_dir, "sort")
+        logging.info(f"Sorting {vcf.name} by coordinate position...")
+        report("step", "Sort variants", step="Sort variants", step_status="running")
+        try:
+            run_command(
+                [
+                    "bcftools",
+                    "sort",
+                    "-m",
+                    sort_mem,
+                    "--threads",
+                    threads,
+                    "-T",
+                    str(temp_prefix),
+                    "-Oz",
+                    "-o",
+                    str(staged),
+                    str(vcf),
+                ],
+                capture_output=True,
+            )
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or error.stdout or "").strip()
+            if not (
+                _is_missing_header_error(detail)
+                and _sort_with_declared_header(
+                    vcf, staged, Path(work_dir), sort_mem, threads
+                )
+            ):
+                raise WGSExtractError(
+                    f"Sorting {vcf.name} failed{f': {detail}' if detail else '.'}"
+                ) from None
+        report("step", "Sort variants", step="Sort variants", step_status="succeeded")
+        apply_source_read_mode(staged, vcf)
+
+        if params.new_copy:
+            if conflict := sort_conflict(final):
+                raise UsageError(conflict)
+            report(
+                "step", "Index variants", step="Index variants", step_status="running"
+            )
+            ensure_vcf_indexed(staged, display_name=vcf.name)
+            records = _vcf_record_count(staged)
+            report(
+                "step",
+                "Index variants",
+                step="Index variants",
+                step_status="succeeded",
+            )
+            if file_generation(vcf) != generation:
+                raise WGSExtractError(
+                    "The VCF changed while the sorted copy was being made."
+                )
+            outputs, _ = indexed_vcf_publication(staged, final)
+            try:
+                publish_new_output_set(outputs)
+            except FileExistsError as error:
+                raise UsageError(
+                    "The sorted copy or its index already exists and wasn't replaced."
+                ) from error
+            index_path = next(iter(outputs.values()))
+            result.add_output(
+                final,
+                "sorted_vcf",
+                sources=[vcf],
+                no_overwrite=True,
+                metrics={"records": records},
+            )
+            result.add_output(index_path, "sorted_vcf_index")
+            human_output(
+                f"Wrote {final} (sorted, BGZF, indexed; {records:,} variant records)."
+            )
+            return
+
+        counted: list[int] = []
+
+        def count(indexed: Path) -> None:
+            counted.append(_vcf_record_count(indexed))
+
+        report("step", "Index variants", step="Index variants", step_status="running")
+        final_index = publish_indexed_vcf(staged, final, count)
+        report("step", "Index variants", step="Index variants", step_status="succeeded")
+
+    result.add_output(final, "sorted_vcf", metrics={"records": counted[0]})
+    result.add_output(final_index, "sorted_vcf_index")
+    human_output(
+        f"Wrote {final} (sorted, BGZF, indexed; {counted[0]:,} variant records)."
+    )
+
+
 # gVCF suffixes whose plain-VCF name drops the "g".
 _GVCF_SUFFIXES = (".g.vcf.gz", ".g.vcf.bgz", ".gvcf.gz", ".g.vcf", ".gvcf", ".g.bcf")
 
@@ -389,4 +616,5 @@ def run_gvcf_to_vcf(params: VcfGvcfToVcfParams) -> None:
 cmd_vcf_index = vcf_input_handler(VcfIndexParams, run_vcf_index)
 cmd_vcf_unindex = vcf_input_handler(VcfUnindexParams, run_vcf_unindex)
 cmd_vcf_bgzf = vcf_input_handler(VcfBgzfParams, run_vcf_bgzf)
+cmd_vcf_sort = vcf_input_handler(VcfSortParams, run_vcf_sort)
 cmd_gvcf_to_vcf = vcf_input_handler(VcfGvcfToVcfParams, run_gvcf_to_vcf)

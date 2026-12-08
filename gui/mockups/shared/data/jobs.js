@@ -7,7 +7,7 @@
   window.WGSM.data.jobs = [
     {
       id: "20261111-081502-3fa9c1",
-      op: "realign",
+      op: "reads/realign",
       title: "Realign to hs38",
       icon: "realign",
       genome: "hg003",
@@ -39,7 +39,7 @@
     },
     {
       id: "20261111-061133-c01a42",
-      op: "lineage/y-haplogroup",
+      op: "lineage/y",
       title: "Y haplogroup",
       icon: "y-lineage",
       genome: "hg002",
@@ -53,7 +53,7 @@
     },
     {
       id: "20261111-060955-a9e3f0",
-      op: "lineage/mt-haplogroup",
+      op: "lineage/mt",
       title: "mtDNA haplogroup",
       icon: "mt-ring",
       genome: "hg002",

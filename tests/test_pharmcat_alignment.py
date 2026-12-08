@@ -156,7 +156,7 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
             ref.rename(moved)
             Path(f"{ref}.fai").rename(Path(f"{moved}.fai"))
     out = tmp_path / "out"
-    argv = ["vcf", "pharmcat", "--vcf-input", str(vcf), "--pharmcat-dir",
+    argv = ["health", "pgx", "--vcf-input", str(vcf), "--pharmcat-dir",
             str(release), "--alignment", str(aln), "--outdir", str(out),
             "--confidence-depth", "8", "20"]  # fmt: skip
     if auto:
@@ -238,7 +238,7 @@ def test_1885_alignment_reference_lookup_rejects_non_unique_matches(
     for name in ("first.fa", "second.fa"):
         write_fasta(library / name, {"chr1": sequence})
     args = [
-        "vcf", "pharmcat", "--vcf-input", str(vcf), "--pharmcat-dir", str(release),
+        "health", "pgx", "--vcf-input", str(vcf), "--pharmcat-dir", str(release),
         "--alignment", str(aln), "--ref", str(library),
     ]  # fmt: skip
     with pytest.raises(WGSExtractError, match=f"{problem}.*--alignment-reference"):
@@ -268,7 +268,7 @@ def test_1885_manifest_preserves_reported_activity_scores(
     )
     vcf = _vcf(tmp_path / "sample.vcf.gz", SNPS)
     out = tmp_path / "out"
-    main(["vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir", str(release),
+    main(["health", "pgx", "--vcf-input", vcf, "--pharmcat-dir", str(release),
           "--outdir", str(out)])  # fmt: skip
     manifest_path = next(out.glob("manifests/*.manifest.json"))
     genes = json.loads(manifest_path.read_text(encoding="utf-8"))["details"][
@@ -306,7 +306,7 @@ def test_1477_refuses_incompatible_alignment(
     aln = _alignment(tmp_path / "reads.bam", sample=sample, chr1_length=length)
     with pytest.raises(WGSExtractError, match=problem):
         run_wgsextract(
-            "vcf", "pharmcat", "--vcf-input", str(vcf),
+            "health", "pgx", "--vcf-input", str(vcf),
             "--pharmcat-dir", str(release), "--alignment", str(aln),
             "--alignment-reference", str(ref),
         )  # fmt: skip
@@ -327,7 +327,7 @@ def test_1477_refuses_vcf_assembly_without_contig_lengths(
     aln = _alignment(tmp_path / "reads.bam")
     with pytest.raises(WGSExtractError, match="GRCh38 VCF"):
         run_wgsextract(
-            "vcf", "pharmcat", "--vcf-input", str(vcf),
+            "health", "pgx", "--vcf-input", str(vcf),
             "--pharmcat-dir", str(release), "--alignment", str(aln),
         )  # fmt: skip
 
@@ -350,7 +350,7 @@ def test_1477_pileup_limit_applies_before_base_quality(
             )
     run_command(["samtools", "view", "-b", "-o", str(reads), str(sam)])
     run_command(["samtools", "index", str(reads)])
-    main(["vcf", "pharmcat", "--vcf-input", str(vcf), "--pharmcat-dir",
+    main(["health", "pgx", "--vcf-input", str(vcf), "--pharmcat-dir",
           str(release),           "--alignment", str(reads), "--alignment-reference", str(fasta),
           "--outdir", str(tmp_path / "out")])  # fmt: skip
     rows = (r.split("\t") for r in _view(release / "seen.vcf.gz", "-H"))
@@ -374,14 +374,14 @@ def test_1477_explicit_alignment_overrides_companion_but_not_no_calls(
     producer.set_manifest_stem(tmp_path / "producer")
     producer.finalize(probe_tools=False)
     producer.write_manifest()
-    params = api.VcfPharmcatParams(vcf_input=vcf, pharmcat_dir=release)
-    companion = api.vcf.pharmcat(params)
+    params = api.HealthPgxParams(vcf_input=vcf, pharmcat_dir=release)
+    companion = api.health.pgx(params)
     assert companion.details is not None
     summary = companion.details["pharmcat_reference_evidence"]
     assert isinstance(summary, dict) and summary["source"] == "companion_gvcf"
     aln = _alignment(tmp_path / "reads.bam", sample="")
-    aligned = api.vcf.pharmcat(
-        api.VcfPharmcatParams(
+    aligned = api.health.pgx(
+        api.HealthPgxParams(
             vcf_input=vcf, pharmcat_dir=release, alignment=aln, alignment_reference=ref
         )
     )
@@ -392,7 +392,7 @@ def test_1477_explicit_alignment_overrides_companion_but_not_no_calls(
     }
     assert rows["125"] == "./." and rows["155"] == "./."
     with pytest.raises(UsageError, match="cannot be used together"):
-        api.VcfPharmcatParams(vcf_input=vcf, alignment=aln, absent_to_ref=True)
+        api.HealthPgxParams(vcf_input=vcf, alignment=aln, absent_to_ref=True)
 
 
 @pytest.mark.parametrize("alignment_kind", ["bam", "cram", "unknown", "none"])
@@ -432,8 +432,8 @@ def test_1967_joint_pgx_confidence_uses_only_the_matched_alignment_freemix(
             "contamination", alignment, 0.2, method="VerifyBamID2", confidence="high"
         )
 
-    result = api.vcf.pharmcat(
-        api.VcfPharmcatParams(
+    result = api.health.pgx(
+        api.HealthPgxParams(
             vcf_input=joint,
             sample="HG002",
             pharmcat_dir=release,

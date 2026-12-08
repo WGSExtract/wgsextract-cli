@@ -30,9 +30,9 @@ test("#2202: downloadTarget accepts only missing-data diagnostics with valid tar
   assert.deepEqual(
     downloadTarget({
       code: "public_data_missing",
-      download: { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
+      download: { kind: "analysis", id: "health/pgs", label: "Polygenic score data" },
     }),
-    { kind: "analysis", id: "score/pgs", label: "Polygenic score data" }
+    { kind: "analysis", id: "health/pgs", label: "Polygenic score data" }
   );
 });
 
@@ -50,12 +50,12 @@ test("#2177: selectionFor strips network flags from analysis params and keeps re
   );
   assert.deepEqual(
     selectionFor(
-      { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
+      { kind: "analysis", id: "health/pgs", label: "Polygenic score data" },
       { input: "/allowed/sample.vcf", build: "GRCh37", trait: "height", network: "off", download: false }
     ),
     {
       kind: "analysis",
-      id: "score/pgs",
+      id: "health/pgs",
       label: "Polygenic score data",
       options: { input: "/allowed/sample.vcf", build: "GRCh37", trait: "height" },
     }
@@ -119,11 +119,11 @@ test("#2202: waitForDownload polls until terminal status", async () => {
 test("#2224: checkPendingDownload distinguishes found, confirmed missing, and uncertain lookups", async () => {
   const signal = AbortSignal.timeout(5_000);
   const foundApi = {
-    get: (id: string) => Promise.resolve({ id, op: "score/pgs", status: "running", created: "2026-01-01" } as Job),
+    get: (id: string) => Promise.resolve({ id, op: "health/pgs", status: "running", created: "2026-01-01" } as Job),
   } as unknown as JobsApi;
   assert.deepEqual(await checkPendingDownload("approval-1", signal, foundApi), {
     kind: "found",
-    job: { id: "approval-1", op: "score/pgs", status: "running", created: "2026-01-01" },
+    job: { id: "approval-1", op: "health/pgs", status: "running", created: "2026-01-01" },
   });
 
   const missingApi = {
@@ -153,7 +153,7 @@ test("#2224: checkPendingDownload distinguishes found, confirmed missing, and un
   assert.deepEqual(await checkPendingDownload("approval-1", signal, networkApi), { kind: "uncertain" });
 
   const mismatchedApi = {
-    get: () => Promise.resolve({ id: "other-id", op: "score/pgs", status: "running", created: "2026-01-01" } as Job),
+    get: () => Promise.resolve({ id: "other-id", op: "health/pgs", status: "running", created: "2026-01-01" } as Job),
   } as unknown as JobsApi;
   assert.deepEqual(await checkPendingDownload("approval-1", signal, mismatchedApi), { kind: "uncertain" });
 });

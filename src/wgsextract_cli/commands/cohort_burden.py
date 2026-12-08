@@ -120,7 +120,7 @@ def _write_covariates(
             ancestry = row["ancestry"]
             if not isinstance(ancestry, dict):
                 raise UsageError(
-                    f"Participant #{number} needs a matched qc ancestry PCA result."
+                    f"Participant #{number} needs a matched ancestry admixture PCA result."
                 )
             if (
                 overlap := float(ancestry["ancestry_pca_sites_fraction"])
@@ -209,7 +209,9 @@ def run_export_burden(params: CohortExportBurdenParams) -> None:
             "Cohort IDs must be PLINK-compatible tokens other than 0 or '.'."
         )
     if any(person.ancestry is None for person in analysis.cohort.participants):
-        raise UsageError("Every participant needs a matched qc ancestry PCA result.")
+        raise UsageError(
+            "Every participant needs a matched ancestry admixture PCA result."
+        )
     masks = local_path(Path.cwd(), str(params.masks))
     spec = _read_masks(masks, analysis.cohort.build)
     stem = analysis.outdir / "cohort.burden"

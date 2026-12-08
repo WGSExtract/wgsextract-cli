@@ -60,6 +60,24 @@ def alignment_sidecars(
     )
 
 
+def alignment_unindex_candidates(source: Path) -> tuple[Path, ...]:
+    """Candidate index paths ``reads unindex`` checks and removes for ``source``,
+    derived from its detected content format rather than its extension."""
+    return tuple(
+        dict.fromkeys(
+            (
+                *alignment_sidecars(
+                    source, fmt=alignment_format(source), unknown_format=True
+                ),
+                *(
+                    append_suffix(source, suffix)
+                    for suffix in (".bai", ".crai", ".csi")
+                ),
+            )
+        )
+    )
+
+
 def refuse_output_aliases(
     outputs: Sequence[PathInput],
     inputs: Sequence[PathInput],

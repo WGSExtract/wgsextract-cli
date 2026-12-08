@@ -1,4 +1,4 @@
-"""``bam merge``: lanes or flow-cell runs of one sample into one file (#339).
+"""``reads merge``: lanes or flow-cell runs of one sample into one file (#339).
 
 Each run keeps its read group; the read groups get one sample name (SM) and
 platform (PL). samtools merge names the read groups (renaming clashing IDs and,
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.api._specs.bam import BamMergeParams
+from wgsextract_cli.api._specs.reads import ReadsMergeParams
 from wgsextract_cli.core.alignment.metadata import (
     read_group_fields,
     read_group_records,
@@ -414,7 +414,7 @@ def _check_read_groups(samtools: str, path: str, ref: str | None) -> None:
         proc.wait()
 
 
-def _merge_output_path(params: BamMergeParams, outdir: str) -> str:
+def _merge_output_path(params: ReadsMergeParams, outdir: str) -> str:
     ext = ".cram" if params.cram else ".bam"
     name = params.output or f"merged{ext}"
     if not name.lower().endswith((".bam", ".cram")):
@@ -452,7 +452,7 @@ def _report_depths(inputs: Sequence[_Input], out_file: str, ref: str | None) -> 
     current_result().set_details({"runs": runs})
 
 
-def run_merge(params: BamMergeParams) -> None:
+def run_merge(params: ReadsMergeParams) -> None:
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     from wgsextract_cli.core.dependencies import get_tool_path
@@ -460,7 +460,7 @@ def run_merge(params: BamMergeParams) -> None:
     samtools = get_tool_path("samtools") or "samtools"
     paths = [fspath(p) for p in params.inputs]
     if len(paths) < 2:
-        raise UsageError("bam merge needs at least two input files.")
+        raise UsageError("reads merge needs at least two input files.")
     check_samtools_merge_fds(len(paths))
     verify_paths_exist({f"input {i}": path for i, path in enumerate(paths, 1)})
     outdir = fspath(params.outdir or absolute_path(paths[0]).parent)
@@ -477,7 +477,7 @@ def run_merge(params: BamMergeParams) -> None:
         header = _header(samtools, path)
         if not is_sorted(path, header=header):
             raise WGSExtractError(
-                f"{path} is not coordinate-sorted; run 'wgsextract bam sort' first."
+                f"{path} is not coordinate-sorted; run 'wgsextract reads sort' first."
             )
         inputs.append(_Input(path, header, read_groups(header)))
     differs = _same_reference([x.header for x in inputs])

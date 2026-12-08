@@ -48,7 +48,7 @@
   <div class="drawer-heading">
     <!-- svelte-ignore a11y_autofocus (Focus the close control when the user opens the drawer.) -->
     <button type="button" class="drawer-close" aria-label={text.close} onclick={() => drawer.close()} autofocus>
-      <X size={22} aria-hidden="true" />
+      <X size={18} aria-hidden="true" />
     </button>
   </div>
   {@render children()}

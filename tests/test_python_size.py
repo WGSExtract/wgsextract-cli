@@ -14,7 +14,7 @@ import pytest
 from scripts import check_python_size as size_guard
 from scripts.ci_changes import routes
 from scripts.ci_select_tests import ci_test_targets
-from scripts.ci_test_dependencies import docs_test_targets
+from scripts.ci_test_dependencies import REPOSITORY_GUARD_TESTS, docs_test_targets
 
 CHECKER = Path(__file__).resolve().parents[1] / "scripts/check_python_size.py"
 
@@ -93,7 +93,8 @@ def test_1930_refresh_lowers_budgets_and_retires_entries_at_new_scope_limits(
     module(tmp_path, "src/reduced.py", 1050)
     module(tmp_path, "tests/split.py", 1200)
     stale = check(tmp_path)
-    assert stale.returncode == 1
+    assert stale.returncode == 0
+    assert "scripts/deleted.py: python_size_stale_baseline" in stale.stdout
     assert "unrelated ceilings" in stale.stdout
     result = check(tmp_path, "--refresh")
     assert result.returncode == 0, result.stdout
@@ -103,6 +104,17 @@ def test_1930_refresh_lowers_budgets_and_retires_entries_at_new_scope_limits(
 
     module(tmp_path, "src/reduced.py", 1051)
     assert check(tmp_path).returncode == 1
+
+
+def test_2240_stale_baseline_warning_does_not_mask_exceeded_ceiling(
+    tmp_path: Path,
+) -> None:
+    baseline(tmp_path, {"scripts/deleted.py": 1100, "src/large.py": 1100})
+    module(tmp_path, "src/large.py", 1101)
+    result = check(tmp_path)
+    assert result.returncode == 1
+    assert "scripts/deleted.py: python_size_stale_baseline" in result.stdout
+    assert "src/large.py: python_size_exceeded" in result.stdout
 
 
 @pytest.mark.parametrize("name", ["src/existing.py", "scripts/new.py"])
@@ -243,6 +255,7 @@ def test_826_unreadable_subtrees_fail_without_rewriting_budgets(
         "gui/app/shared/config.ts",
     ],
 )
-def test_826_policy_fixture_paths_do_not_start_gui_only_docs_jobs(path: str) -> None:
-    assert not routes([path])["docs"]
-    assert docs_test_targets([path]) == []
+def test_826_policy_fixture_paths_select_only_repository_guards(path: str) -> None:
+    # Only the repository-wide scans (#2425) run; fixture mentions add nothing.
+    assert not routes([path])["cli"]
+    assert docs_test_targets([path]) == list(REPOSITORY_GUARD_TESTS)

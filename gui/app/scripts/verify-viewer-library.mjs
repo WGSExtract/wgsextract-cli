@@ -84,7 +84,7 @@ async function checkDrawing(target, name) {
 
 async function verifyNextEntry() {
     const bam = path.resolve(values.fixtures, "reads.bam");
-    const route = new URL("/next/#viewer", url);
+    const route = new URL("/next/viewer", url);
     await page.addInitScript(() => {
         if (location.pathname === "/viewer" && location.search === "?from=next") {
             window.__TAURI__ = { core: { invoke: () => Promise.reject("Network settings do not allow this update request.") } };

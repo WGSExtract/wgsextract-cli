@@ -1,5 +1,6 @@
+import { getContext, setContext } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { desktop } from "../settings/api.ts";
+import { saveDesktopState } from "../settings/api.ts";
 import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 import { rememberStep, type ObservedStep } from "./details.ts";
 
@@ -44,6 +45,7 @@ export function createJobsStore(api: JobsApi) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let tracking = false;
   let revision = 0;
+  let bundleGeneration: number | undefined;
 
   function recordStep(id: string, progress: ProgressUpdate | undefined, observedAt: number) {
     const history = steps.get(id) ?? [];
@@ -205,14 +207,15 @@ export function createJobsStore(api: JobsApi) {
   return {
     jobs,
     dismissed,
-    restoreDismissals(ids: string[] | undefined) {
+    restoreDismissals(ids: string[] | undefined, generation?: number) {
+      if (generation !== undefined) bundleGeneration = generation;
       for (const id of ids ?? []) dismissed.add(id);
     },
     async dismiss(id: string, demo: boolean) {
       if (!demo) {
-        const state = await desktop<{ dismissedJobIDs?: string[] }>(
-          "state/save",
-          { state: { dismissJobID: id } },
+        const state = await saveDesktopState<{ dismissedJobIDs?: string[] }>(
+          { dismissJobID: id },
+          bundleGeneration,
           scope.signal
         );
         if (!state?.dismissedJobIDs?.includes(id)) throw new Error("Missing dismissal receipt");
@@ -240,6 +243,9 @@ export function createJobsStore(api: JobsApi) {
     get snapshot() {
       return snapshot;
     },
+    get hasActive() {
+      return !disconnected && [...jobs.values()].some(active);
+    },
     get disconnected() {
       return disconnected;
     },
@@ -261,3 +267,14 @@ export function createJobsStore(api: JobsApi) {
 }
 
 export type JobsStore = ReturnType<typeof createJobsStore>;
+
+const JOBS_STORE_CONTEXT = Symbol("jobs-store");
+
+export function provideJobsStore(store: JobsStore): JobsStore {
+  setContext(JOBS_STORE_CONTEXT, store);
+  return store;
+}
+
+export function sharedJobsStore(): JobsStore | undefined {
+  return getContext<JobsStore | undefined>(JOBS_STORE_CONTEXT);
+}

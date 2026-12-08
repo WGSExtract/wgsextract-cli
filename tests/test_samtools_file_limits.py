@@ -129,7 +129,7 @@ def test_issue1724_tiny_cram_region_can_sort_under_low_limit(tmp_path: Path) -> 
     subprocess.run(["samtools", "index", str(cram)], check=True, timeout=30)
     with patch.object(resource, "getrlimit", return_value=(32, 32)):
         run_wgsextract(
-            "bam", "sort", "--input", str(cram), "--ref", str(reference),
+            "reads", "sort", "--input", str(cram), "--ref", str(reference),
             "--outdir", str(tmp_path), "--threads", "1", "--memory", "1M",
             "--region", "chr1:1-1",
         )  # fmt: skip
@@ -234,7 +234,7 @@ def test_issue1724_highly_compressed_alignment_does_not_undercount_spills(
         pytest.raises(WGSExtractError, match=r"spill files.*32.*ulimit"),
     ):
         run_wgsextract(
-            "bam", "sort", "--input", str(cram), "--ref", str(ref), "--outdir",
+            "reads", "sort", "--input", str(cram), "--ref", str(ref), "--outdir",
             str(tmp_path), "--threads", "1", "--memory", "2M",
         )  # fmt: skip
     assert not (tmp_path / "in_sorted.cram").exists()

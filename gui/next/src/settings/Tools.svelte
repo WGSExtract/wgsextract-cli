@@ -1,24 +1,41 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import SortableHeader from "../components/SortableHeader.svelte";
+  import Status from "../components/Status.svelte";
+  import TableControls from "../components/TableControls.svelte";
+  import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
+  import { activeLocale } from "../locale.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
+  import { text } from "../strings.ts";
   import { desktop, type DesktopSettings, type Inventory, type Tool } from "./api.ts";
   import SetupLog from "./SetupLog.svelte";
   import ToolAction from "./ToolAction.svelte";
   import ToolHealth from "./ToolHealth.svelte";
   import { appendLog, installAllowed, streamSetup } from "./setup-run.ts";
   import { settingsText as t } from "./strings.ts";
-  import { downloadSource, inventoryGroups } from "./tool-inventory.ts";
+  import {
+    downloadSource,
+    inventoryGroups,
+    matchesToolFilter,
+    sortedToolInstall,
+    sortTools,
+    type ToolFilter,
+    type ToolGroup,
+    type ToolSortColumn,
+  } from "./tool-inventory.ts";
   let {
     demo = false,
     docsAllowed = false,
     settings,
     requested,
+    returnTo,
     changed,
   }: {
     demo?: boolean;
     docsAllowed?: boolean;
     settings?: DesktopSettings;
     requested?: string;
+    returnTo?: string;
     changed: () => void;
   } = $props();
   let inventory = $state<Inventory>();
@@ -30,13 +47,28 @@
   let log = $state("");
   const controller = new AbortController();
   const listed = $derived(inventory?.status === "ok" ? inventory.tools : []);
+  const cliVersion = $derived(inventory?.status === "ok" ? inventory.cliVersion : undefined);
   const optional = $derived(inventoryGroups(listed));
   const target = $derived(listed.find(({ name }) => name === requested));
   const canDownload = $derived(installAllowed(settings?.network));
-  let filter = $state("all");
+  let filter = $state<ToolFilter>("all");
+  let query = $state("");
+  let sort = $state<TableSort<ToolSortColumn> | null>(null);
   let table = $state<HTMLTableElement>();
+  const matchesFilter = (tool: Tool) => matchesToolFilter(tool, filter, query);
+  const matchingTools = $derived(listed.filter(matchesFilter));
+  const sortedTools = $derived(sort ? sortTools(matchingTools, sort, activeLocale()) : []);
   const required = $derived(listed.filter((tool) => tool.group === "mandatory" && matchesFilter(tool)));
   const groups = $derived(optional.filter((group) => group.tools.some(matchesFilter)));
+  const groupByTool = $derived(
+    new Map<string, ToolGroup>(optional.flatMap((group) => group.tools.map((tool) => [tool.name, group])))
+  );
+  const filtering = $derived(filter !== "all" || query.trim().length > 0);
+  const sortColumns = $derived<ReadonlyArray<SortOption<ToolSortColumn>>>([
+    { id: "name", label: t.toolName },
+    { id: "status", label: t.toolStatus },
+    { id: "version", label: t.toolVersion },
+  ]);
   $effect(() => {
     const row = requested && table?.querySelector<HTMLElement>("[data-requested]");
     if (row) {
@@ -45,8 +77,17 @@
     }
   });
 
-  function matchesFilter(tool: Tool) {
-    return filter === "all" || (filter === "installed") === (tool.status === "installed");
+  function toggleSort(column: ToolSortColumn) {
+    sort = nextTableSort(sort, column);
+  }
+
+  function setSort(next: TableSort<ToolSortColumn> | null) {
+    sort = next;
+  }
+
+  function clearFilters() {
+    filter = "all";
+    query = "";
   }
 
   async function check() {
@@ -114,14 +155,20 @@
 </script>
 
 <div class="tool-inventory utility-page">
+  {#if returnTo}<a class="ui-button return-link" data-size="small" href={returnTo}>{t.returnToTask}</a>{/if}
   <div class="heading">
     <div>
-      <h1>{t.analysisTools}</h1>
+      <h1>{text.programTools}</h1>
       <p>{t.toolsHelp}</p>
     </div>
-    {#if !demo}<button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
-        {t.check}
-      </button>{/if}
+    {#if !demo}
+      <div class="utility-actions">
+        <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+        <button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
+          {t.check}
+        </button>
+      </div>
+    {/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
   {#if checking}<p role="status">{t.checking}</p>{/if}
@@ -142,19 +189,17 @@
         run={() => changeTool(tool, kind)}
       />
     {/snippet}
-    {#snippet row(tool: Tool, install?: Tool, remove?: Tool)}
+    {#snippet row(tool: Tool, install?: Tool, remove?: Tool, managedByGroup = false, members?: string[])}
       {@const focused = tool.name === requested}
+      {@const showUpdate = tool.group === "mandatory" && (tool.status === "missing" || tool.status === "blocked")}
+      {@const showCheck = !install && !remove && !showUpdate && !managedByGroup && tool.status !== "unavailable"}
+      {@const hasAction = Boolean(install || remove || showUpdate || showCheck)}
       <tr data-requested={focused || undefined} tabindex={focused ? -1 : undefined}>
-        <th scope="row">
-          <span>{tool.name}</span>
-          {#if tool.group === "mandatory"}<span class="tag">{t.mandatory}</span>{/if}
+        <th scope="row" aria-label={tool.name}>
+          <div class="inventory-row-title">
+            <span>{tool.name}</span>
+          </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
-        </th>
-        <td>{t.toolStatuses[tool.status]}</td>
-        <td>{tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}</td>
-        <td>
-          {#if install}{@render action(install, "install", focused)}{/if}
-          {#if remove}{@render action(remove, "remove")}{/if}
           {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
             <details class="tool-details">
               <summary>{t.toolDiagnostic}</summary>
@@ -173,128 +218,200 @@
               {/if}
             </details>
           {/if}
+        </th>
+        <td data-label={t.toolStatus}>
+          <Status tone={tool.status === "installed" ? "ready" : tool.status === "blocked" ? "needs_fix" : "neutral"}>
+            {t.toolStatuses[tool.status]}
+          </Status>
+        </td>
+        <td class="tool-version" data-label={t.toolVersion}>
+          {tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}
+        </td>
+        <td data-actions data-empty={!hasAction || undefined}>
+          <div class="inventory-row-actions">
+            {#if install}{@render action(install, "install", focused, members)}{/if}
+            {#if remove}{@render action(remove, "remove", false, members)}{/if}
+            {#if showUpdate}
+              <a class="utility-button" href="/next/setup">{t.updateInSetup}</a>
+            {/if}
+            {#if showCheck}
+              <button
+                class="utility-button"
+                type="button"
+                disabled={checking || !!active}
+                aria-label={`${t.check}: ${tool.name}`}
+                onclick={check}
+              >
+                {t.check}
+              </button>
+            {/if}
+            {#if !hasAction}<span class="action-empty">—</span>{/if}
+          </div>
         </td>
       </tr>
     {/snippet}
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
     <div class="setup-tool-check"><ToolHealth tools={listed} /></div>
     <section class="utility-section" aria-labelledby="tool-inventory-title">
-      <div class="utility-spread inventory-heading">
-        <div>
+      <TableControls
+        bind:query
+        searchLabel={t.searchTools}
+        disabled={!!active}
+        {sort}
+        {sortColumns}
+        onSortChange={setSort}
+        total={listed.length}
+        shown={matchingTools.length}
+        {filtering}
+        noMatchesMessage={t.toolsNoMatches}
+        onClearFilters={clearFilters}
+      >
+        {#snippet leading()}
           <h2 id="tool-inventory-title">{t.toolInventory}</h2>
-          {#if inventory.cliVersion}<p class="utility-caption">{t.cliVersion(inventory.cliVersion)}</p>{/if}
-        </div>
-        <label class="utility-actions">
-          <span>{t.toolFilter}</span>
-          <select bind:value={filter} disabled={!!active}>
-            <option value="all">{t.toolsAll}</option>
-            <option value="installed">{t.toolStatuses.installed}</option>
-            <option value="not-installed">{t.toolsNotInstalled}</option>
-          </select>
-        </label>
-      </div>
-      {#if required.length || groups.length}
+          {#if cliVersion}<p class="utility-caption">{t.cliVersion(cliVersion)}</p>{/if}
+        {/snippet}
+        {#snippet filters()}
+          <label class="inventory-filter">
+            <span>{t.toolFilter}</span>
+            <select bind:value={filter} disabled={!!active}>
+              <option value="all">{t.toolsAll}</option>
+              <option value="installed">{t.toolStatuses.installed}</option>
+              <option value="not-installed">{t.toolsNotInstalled}</option>
+            </select>
+          </label>
+        {/snippet}
+      </TableControls>
+      {#if matchingTools.length}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the tool inventory.) -->
         <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="tool-inventory-title">
-          <table bind:this={table} class="data-table" aria-labelledby="tool-inventory-title">
+          <table bind:this={table} class="data-table inventory-table" aria-labelledby="tool-inventory-title">
             <thead>
               <tr>
-                <th scope="col">{t.toolName}</th>
-                <th scope="col">{t.toolStatus}</th>
-                <th scope="col">{t.toolVersion}</th>
+                <SortableHeader column="name" label={t.toolName} {sort} disabled={!!active} onSort={toggleSort} />
+                <SortableHeader column="status" label={t.toolStatus} {sort} disabled={!!active} onSort={toggleSort} />
+                <SortableHeader column="version" label={t.toolVersion} {sort} disabled={!!active} onSort={toggleSort} />
                 <th scope="col">{t.toolActions}</th>
               </tr>
             </thead>
-            <tbody>
-              {#each required as tool (tool.name)}
-                {@render row(tool)}
-              {/each}
-            </tbody>
-            {#each groups as group (group.id)}
-              {@const members = group.tools.map(({ name }) => name)}
-              {@const shared = group.tools.length > 1 && !!group.environment}
-              {@const focusedInstall =
-                shared && group.tools.find((tool) => tool === target && tool.canInstall && matchesFilter(tool))}
-              <tbody class:shared-group={shared}>
-                {#if shared}
-                  <tr class="tool-group">
-                    <th scope="rowgroup" colspan="3">{t.toolGroup(group.environment ?? "")}</th>
-                    <td>
-                      {#if group.install && !focusedInstall}{@render action(
-                          group.install,
-                          "install",
-                          false,
-                          members
-                        )}{/if}
-                      {#if group.remove}{@render action(group.remove, "remove", false, members)}{/if}
-                    </td>
-                  </tr>
-                {/if}
-                {#each group.tools.filter(matchesFilter) as tool (tool.name)}
-                  {@render row(
-                    tool,
-                    shared ? (focusedInstall === tool ? tool : undefined) : group.install,
-                    shared ? undefined : group.remove
-                  )}
+            {#if sort}
+              <tbody>
+                {#each sortedTools as tool (tool.name)}
+                  {@const group = groupByTool.get(tool.name)}
+                  {@const shared = Boolean(group && group.tools.length > 1 && group.environment)}
+                  {@const members = shared && group ? group.tools.map(({ name }) => name) : undefined}
+                  {@render row(tool, sortedToolInstall(tool, group, requested), group?.remove, false, members)}
                 {/each}
               </tbody>
-            {/each}
+            {:else}
+              <tbody>
+                {#each required as tool (tool.name)}
+                  {@render row(tool)}
+                {/each}
+              </tbody>
+              {#each groups as group (group.id)}
+                {@const members = group.tools.map(({ name }) => name)}
+                {@const shared = group.tools.length > 1 && !!group.environment}
+                {@const focusedInstall =
+                  shared && group.tools.find((tool) => tool === target && tool.canInstall && matchesFilter(tool))}
+                {@const groupHasAction = Boolean((group.install && !focusedInstall) || group.remove)}
+                {@const managedByGroup = shared && Boolean(group.install || group.remove)}
+                <tbody class:shared-group={shared}>
+                  {#if shared}
+                    <tr class="tool-group">
+                      <th scope="rowgroup" colspan="3">{t.toolGroup(group.environment ?? "")}</th>
+                      <td data-actions data-empty={!groupHasAction || undefined}>
+                        <div class="inventory-row-actions">
+                          {#if group.install && !focusedInstall}{@render action(
+                              group.install,
+                              "install",
+                              false,
+                              members
+                            )}{/if}
+                          {#if group.remove}{@render action(group.remove, "remove", false, members)}{/if}
+                        </div>
+                      </td>
+                    </tr>
+                  {/if}
+                  {#each group.tools.filter(matchesFilter) as tool (tool.name)}
+                    {@render row(
+                      tool,
+                      shared ? (focusedInstall === tool ? tool : undefined) : group.install,
+                      shared ? undefined : group.remove,
+                      managedByGroup
+                    )}
+                  {/each}
+                </tbody>
+              {/each}
+            {/if}
           </table>
         </div>
-      {:else}
+      {:else if !listed.length}
         <p role="status">{t.toolsNoMatches}</p>
       {/if}
     </section>
   {:else if inventory}
     <p role="alert">{t.checkFailures[inventory.status]}</p>
-    <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
+    <a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a>
   {/if}
   {#if docsAllowed}
-    <p>
+    <p class="tools-docs-link">
       <ExternalLink href="https://wgsextract.github.io/wgsextract-cli/installation.html">{t.installHelp}</ExternalLink>
     </p>
   {/if}
 </div>
 
 <style>
-  .inventory-heading {
-    margin-bottom: var(--sp-2);
+  .return-link {
+    margin-block-end: var(--sp-2);
   }
-  .inventory-heading :is(h2, p) {
-    margin: 0;
+  .tool-version {
+    font-variant-numeric: tabular-nums;
   }
-  .data-table {
-    table-layout: fixed;
-    min-width: 32rem;
+  .action-empty {
+    color: var(--c-text-3);
+    font-size: var(--fs-xs);
   }
-  thead th:nth-child(1) {
-    width: 27%;
+  .tools-docs-link {
+    margin-block-start: var(--sp-3);
+    font-size: var(--fs-sm);
   }
-  thead th:nth-child(2) {
-    width: 21%;
-  }
-  thead th:nth-child(3) {
-    width: 16%;
+  @media (min-width: 721px) {
+    .data-table {
+      table-layout: fixed;
+    }
+    thead :global(th:nth-child(1)) {
+      width: 28%;
+    }
+    thead :global(th:nth-child(2)) {
+      width: 20%;
+    }
+    thead :global(th:nth-child(3)) {
+      width: 14%;
+    }
+    .shared-group th[scope="row"] {
+      padding-inline-start: var(--sp-6);
+    }
   }
   .data-table :is(td, th) {
-    padding-block: var(--sp-2);
-    vertical-align: top;
     overflow-wrap: anywhere;
   }
   .tool-group {
     background: var(--c-surface-2);
   }
-  .shared-group th[scope="row"] {
-    padding-inline-start: var(--sp-6);
-  }
   [data-requested] {
     background: var(--c-surface-2);
-    outline: 1px solid var(--c-accent);
+    outline: 1px solid var(--c-primary);
     outline-offset: -1px;
   }
   .requested-label,
   .tool-details code {
     display: block;
+  }
+  .tool-details {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    color: var(--c-text-3);
+    font-weight: 400;
   }
   .requested-label,
   .tool-details :is(p, code) {

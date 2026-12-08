@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
@@ -15,7 +15,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   };
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
-  await page.goto(`${url}/next/#tools/merge-fastq`);
+  await page.goto(`${url}/next/tools/merge-fastq`);
   await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
   await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
@@ -110,14 +110,14 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   });
 
   for (const slug of ["deepvariant", "gatk", "clair3"]) {
-    await page.goto(`${url}/next/#tools/${slug}`);
+    await page.goto(`${url}/next/tools/${slug}`);
     await page.getByRole("link", { name: "Run several callers" }).click();
-    await page.waitForURL(new RegExp(`#tools/${slug}\\?.*callers=several$`));
+    await page.waitForURL(new RegExp(`/next/tools/${slug}\\?.*callers=several$`));
     await page.getByRole("table", { name: "Run several callers" }).waitFor();
-    await page.getByRole("link", { name: "Back to single-recipe options" }).click();
+    await page.getByRole("link", { name: "Back", exact: true }).click();
     await page.getByRole("link", { name: "Run several callers" }).waitFor();
   }
-  await page.goto(`${url}/next/#tools/call-variants?person=fixture&file=alignment`);
+  await page.goto(`${url}/next/tools/call-variants/${slugFor("fixture")}/${slugFor("alignment")}`);
   await page.getByRole("link", { name: "Run several callers" }).click();
   const matrix = page.getByRole("region", { name: "Run several callers" });
   assert.equal(await matrix.getByRole("textbox", { name: "Alignment (BAM or CRAM)" }).inputValue(), reads);
@@ -129,7 +129,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await matrix.getByRole("button", { name: "Check callers" }).click();
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
-  assert.match(await setup.getAttribute("href"), /^#settings\/tools\?tool=freebayes&from=tools%2Fcall-variants/);
+  assert.match(await setup.getAttribute("href"), /^\/next\/tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor();
   await matrix.getByText("This alignment is not from Nanopore.").waitFor();
   const review = matrix.getByRole("button", { name: "Review batch" });
@@ -152,7 +152,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     const outcome = page.getByRole("listitem").filter({ hasText: label });
     assert.equal(
       await outcome.getByRole("link", { name: "View result" }).getAttribute("href"),
-      `#jobs/${receipts[index].id}`
+      `/next/jobs/${receipts[index].id.slice(0, 8)}`
     );
   }
   assert.equal(submissions, 1);
@@ -168,22 +168,22 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
   const toggle = { type: "boolean", default: false };
   const cases = [
     ["merge-fastq", "fastq/merge", "Merge FASTQ files", "Join sequencing lanes", { input: path, merge_lanes: toggle }],
-    ["split-fastq", "fastq/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
+    ["split-fastq", "reads/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
     [
       "compare-raw",
       "microarray/compare",
-      "Compare DNA-test files",
-      "Second DNA-test file",
+      "Compare microarray files",
+      "Second microarray file",
       { input: path, input2: path },
     ],
     [
       "liftover-raw",
       "microarray/liftover",
-      "Change DNA-test reference build",
+      "Change microarray reference build",
       "Target build",
       { input: path, target: { type: "string" } },
     ],
-    ["merge-raw", "microarray/merge", "Merge DNA-test files", "DNA-test files to merge", { inputs: paths }],
+    ["merge-raw", "microarray/merge", "Merge microarray files", "Microarray files to merge", { inputs: paths }],
     ["unindex-vcf", "vcf/unindex", "Remove variant index", "This deletes the index file.", { vcf_input: path }],
     ["gvcf-to-vcf", "vcf/gvcf-to-vcf", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
     [
@@ -234,13 +234,13 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
     })
   );
-  await page.goto(`${url}/next/#tools`);
+  await page.goto(`${url}/next/tools`);
   const nav = page.getByRole("navigation", { name: "Tool catalog" });
   const actions = page.getByRole("region", { name: "Tool actions" });
   for (const [slug, , name, option] of cases) {
     const tool = nav.getByRole("link", { name, exact: true });
     await tool.click();
-    await page.waitForURL(`**/#tools/${slug}`);
+    await page.waitForURL(`**/next/tools/${slug}`);
     await page.getByText(option).first().waitFor();
     await actions.getByRole("button", { name: "Check inputs" }).waitFor();
     if (slug === "liftover-raw") {
@@ -298,14 +298,16 @@ test(
       { id: "kit", name: "Kit owner", files: [file("chip", "kit.txt", "KIT")] },
     ];
     await page.route(/\/v1\/library(\?|$)/, (route) => route.fulfill({ json: { people, unassigned: [] } }));
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "qc/relate", kind: "job" }] } }));
+    await page.route("**/v1/ops", (route) =>
+      route.fulfill({ json: { ops: [{ op: "ancestry/relate", kind: "job" }] } })
+    );
     let relatednessRuns = 0;
-    await page.route("**/v1/ops/qc/relate", (route) =>
+    await page.route("**/v1/ops/ancestry/relate", (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ status: 202, json: { id: `relatedness-${++relatednessRuns}` } })
         : route.fulfill({
             json: {
-              op: "qc/relate",
+              op: "ancestry/relate",
               kind: "job",
               params: {
                 required: ["inputs"],
@@ -324,7 +326,7 @@ test(
       return route.fulfill({
         json: {
           id,
-          op: "qc/relate",
+          op: "ancestry/relate",
           status: "succeeded",
           result: {
             outputs: [
@@ -361,12 +363,12 @@ test(
       return route.fulfill({ json: { ready: true, steps: ["Compare relatedness"], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/#tools/relatedness?person=child&file=cram`);
+    await page.goto(`${url}/next/tools/relatedness/${slugFor("child")}/${slugFor("cram")}`);
     const checkbox = (name) => page.getByRole("checkbox", { name, exact: true });
     await page.getByText("1 file selected", { exact: true }).waitFor();
     assert.ok(await checkbox("Child").isChecked());
     assert.ok(await checkbox("Kit owner").isDisabled());
-    await page.getByText(/Only DNA-test files/).waitFor();
+    await page.getByText(/Only microarray files/).waitFor();
     await page.getByRole("button", { name: "Check inputs" }).click();
     await page
       .getByRole("alert")
@@ -374,7 +376,7 @@ test(
       .waitFor();
     assert.equal(estimates.length, 0);
     await page.getByRole("combobox", { name: "Change file for Child" }).selectOption("calls");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates[0].inputs, ["/allowed/child.vcf.gz"]);
     assert.equal(estimates[0].require_pair, true);
     await checkbox("Father").press("Space");
@@ -392,7 +394,7 @@ test(
     await checkbox("Compare with family roles from your Library").check();
     await page.getByRole("row", { name: "Child Father Mother Unknown (0)" }).waitFor();
     await page.getByText(/Parent links shown here are inferred/).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates.at(-1).inputs, [
       "/allowed/child.vcf.gz",
       "/allowed/father.bam",
@@ -409,7 +411,7 @@ test(
     await picker.getByRole("button", { name: "Use this file name" }).click();
     await page.getByText("4 files selected", { exact: true }).waitFor();
     assert.equal(page.url(), link);
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.equal(estimates.at(-1).inputs.at(-1), "/allowed/cousin.somalier");
     await assertMainFits(page);
 
@@ -419,7 +421,7 @@ test(
     assert.equal(await checkbox("Child").isChecked(), false);
     await page.getByRole("button", { name: "Select all", exact: true }).click();
     await page.getByText("3 files selected", { exact: true }).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     await strip.getByRole("button", { name: "Compare samples", exact: true }).click();
@@ -433,9 +435,9 @@ test(
 );
 
 const coverage = "info/coverage-sample";
-const coverageUrl = "#tools/coverage-sample?person=example&file=reads";
+const coverageUrl = `/next/tools/coverage-sample/${slugFor("example")}/${slugFor("reads")}`;
 const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
-async function coverageFixture(page) {
+async function coverageFixture(page, { status = "ready" } = {}) {
   await page.route("**/v1/library", (route) =>
     route.fulfill({
       json: {
@@ -449,7 +451,7 @@ async function coverageFixture(page) {
                 name: "reads.bam",
                 kind: "BAM",
                 location: "/allowed/reads.bam",
-                status: "ready",
+                status,
                 size_bytes: 4096,
                 y_sex_evidence: { value: "Female", method: "declared", confidence: "high", declared: true },
               },
@@ -521,7 +523,7 @@ test(
         json: { ...ready, memory_bytes: params.input.endsWith("/reads.bam") ? 524288 : 1048576 },
       });
     });
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const input = page.getByRole("textbox", { name: "Input file" });
     try {
@@ -555,7 +557,7 @@ test(
     assert.equal(estimateCalls.length, 3);
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
-    await page.goto(`${url}/next/#tools/y-str?person=example&file=reads`);
+    await page.goto(`${url}/next/tools/y-str/${slugFor("example")}/${slugFor("reads")}`);
     await strip.getByText(/No Y chromosome detected/).waitFor();
     await page.clock.runFor(450);
     assert.equal(estimateCalls.length, 3);
@@ -576,15 +578,15 @@ test(
         json: {
           ops: [
             { op: coverage, kind: "query" },
-            { op: "bam/index", kind: "job" },
+            { op: "reads/index", kind: "job" },
           ],
         },
       })
     );
-    await page.route("**/v1/ops/bam/index", (route) =>
+    await page.route("**/v1/ops/reads/index", (route) =>
       route.fulfill({
         json: {
-          op: "bam/index",
+          op: "reads/index",
           kind: "job",
           params: {
             required: ["input"],
@@ -598,7 +600,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
         json:
-          route.request().postDataJSON().op === "bam/index"
+          route.request().postDataJSON().op === "reads/index"
             ? ready
             : {
                 ...ready,
@@ -609,7 +611,7 @@ test(
                     field: "input",
                     severity: "error",
                     message: "No usable index was found.",
-                    repair: { op: "bam/index", path: input, params: { input } },
+                    repair: { op: "reads/index", path: input, params: { input } },
                   },
                 ],
               },
@@ -619,13 +621,13 @@ test(
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/v1/ops/")) submissions.push(request.url());
     });
-    await page.goto(`${url}/next/#tools/coverage-sample`);
+    await page.goto(`${url}/next/tools/coverage-sample`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const field = page.getByRole("textbox", { name: /input/i });
     await field.fill(input);
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByRole("link", { name: "Open index repair" }).click();
-    await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex&repair=/);
+    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex&repair=/);
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
     assert.doesNotMatch(page.url(), /reads\.bam/);
@@ -653,7 +655,7 @@ test(
                   field: "input",
                   severity: "error",
                   message: "No usable index was found.",
-                  repair_op: "bam/index",
+                  repair_op: "reads/index",
                 },
               ],
             }
@@ -706,7 +708,7 @@ test(
       return route.fulfill({ json: job });
     });
 
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     const button = (name) => strip.getByRole("button", { name, exact: true });
@@ -761,7 +763,7 @@ test(
     const input = page.getByRole("textbox", { name: "Input file" });
     assert.equal(await input.inputValue(), "/allowed/reads.bam");
     await input.fill("/allowed/revised.bam");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     cannotRefresh = true;
@@ -791,7 +793,7 @@ test(
     }
 
     await button("Edit inputs").click();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await button("Stop…").click();
     const dialog = page.getByRole("dialog", { name: "Stop this job?" });
@@ -803,10 +805,1308 @@ test(
     assert.equal(stops, 1);
 
     await button("Edit inputs").click();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     jobs.get("sample-4").status = "interrupted";
     await status.getByText("Interrupted", { exact: true }).waitFor();
+  }
+);
+
+const microarrayOpFixture = {
+  op: "microarray",
+  kind: "job",
+  params: {
+    required: ["input"],
+    properties: {
+      input: { type: "string", format: "path" },
+      formats: { type: "string" },
+      download: { type: "boolean", default: false },
+      aadr_sample_id: { type: "string" },
+    },
+  },
+};
+
+function microarrayReferencesFixture(aadrState) {
+  return {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {},
+      managedResources: {
+        hg38: { "microarray-targets": "installed" },
+        hg19: { "microarray-targets": "installed" },
+        shared: { aadr: aadrState },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+}
+
+test(
+  "#2201: removing AADR 2M after preflight clears stale ToolForm parameters and disables Start until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    const jobList = [];
+    const estimates = [];
+    const submissions = [];
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({ json: microarrayReferencesFixture(aadrState) })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/microarray-run-1(?:\?.*)?$/, (route) =>
+      route.fulfill({
+        json: {
+          id: "microarray-run-1",
+          op: "microarray",
+          status: "succeeded",
+          created: "2026-01-01T00:03:00Z",
+          finished: "2026-01-01T00:03:05Z",
+        },
+      })
+    );
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() === "POST") {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { id: "microarray-run-1" } });
+      }
+      return route.fulfill({ json: microarrayOpFixture });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+
+    const start = page.getByRole("button", { name: "Make microarray files", exact: true });
+    await start.and(page.locator(":enabled")).waitFor();
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+
+    // Removing AADR 2M clears stale checked params, disables Start, and displays the resource error.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-uninstall-1",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor({ timeout: 12_000 });
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await aadr2m.isDisabled(), true);
+    assert.equal(await aadr2m.isChecked(), false);
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the error, runs a fresh preflight, and re-enables Start.
+    const countBeforeReinstall = estimates.length;
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+    await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    assert.equal(await aadr2m.isChecked(), true);
+    assert.ok(estimates.length > countBeforeReinstall);
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+
+    // Submitting a job and then uninstalling AADR 2M must prevent Run again from reusing stale params.
+    await start.click();
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip.getByRole("button", { name: "Run again", exact: true }).waitFor();
+    assert.equal(submissions.length, 1);
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-uninstall-3",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:04:00Z",
+      finished: "2026-01-01T00:04:05Z",
+    });
+    await formats.getByText(/AADR 2M is unavailable until/).waitFor({ timeout: 12_000 });
+    await strip.getByRole("button", { name: "Run again", exact: true }).click();
+    await formatsError.waitFor({ timeout: 12_000 });
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(submissions.length, 1);
+  }
+);
+
+test(
+  "#2192: All tools categories and items render finalized WGS Extract and Lucide icons",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
+    await page.goto(`${url}/next/tools/diploid-consensus`);
+
+    const catalogNav = page.getByRole("navigation", { name: "Tool catalog", exact: true });
+    await catalogNav.waitFor();
+
+    const expectedGroups = [
+      ["Align", "reference-genome"],
+      ["Call variants", "vcf"],
+      ["Quality", "coverage"],
+      ["Extract", "chromosome"],
+      ["Lineage", "haplogroup"],
+    ];
+    for (const [heading, icon] of expectedGroups) {
+      assert.equal(
+        await catalogNav
+          .getByRole("heading", { name: heading, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Category ${heading} should render ${icon}`
+      );
+    }
+
+    const expectedTools = [
+      ["Realign", "reference-genome"],
+      ["Variant calling", "vcf"],
+      ["Detailed Coverage", "coverage"],
+      ["Microarray files", "microarray"],
+      ["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"],
+      ["YFull upload", "yfull-upload"],
+      ["Y chromosome", "y-chromosome"],
+      ["Mitochondrial DNA", "mtdna"],
+      ["Y haplogroup", "haplogroup"],
+      ["Ancestral Roots (an Admixture calculator)", "ancestry"],
+      ["Relatedness", "relatives"],
+      ["Personal report", "person-genome"],
+    ];
+    for (const [label, icon] of expectedTools) {
+      assert.equal(
+        await catalogNav
+          .getByRole("link", { name: label, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Tool ${label} should render ${icon}`
+      );
+    }
+
+    const fastqLink = catalogNav.getByRole("link", { name: "Merge FASTQ files", exact: true });
+    assert.equal(await fastqLink.locator("svg[data-wgse-icon]").count(), 0);
+    assert.equal(await fastqLink.locator('svg.lucide-file[aria-hidden="true"]').count(), 1);
+
+    const commonTasks = page.locator("section.common-tasks");
+    for (const icon of ["microarray", "dfasta", "yfull-upload", "haplogroup", "ancestry"]) {
+      assert.ok(
+        (await commonTasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
+        `Common tasks should render ${icon}`
+      );
+    }
+
+    const activeHeading = page.locator("article h2.tool-heading");
+    const activeIcon = activeHeading.locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
+    await activeIcon.waitFor();
+    const iconState = await activeIcon.evaluate((svg) => {
+      const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];
+      const box = svg.getBoundingClientRect();
+      return {
+        ns: svg.namespaceURI,
+        stroke: svg.getAttribute("stroke"),
+        width: svg.getAttribute("width"),
+        childCount: children.length,
+        allSvgNs: children.every((node) => node.namespaceURI === "http://www.w3.org/2000/svg"),
+        boxWidth: box.width,
+        boxHeight: box.height,
+      };
+    });
+    assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
+    assert.equal(iconState.stroke, "currentColor");
+    assert.equal(iconState.width, "18");
+    assert.ok(iconState.childCount > 0);
+    assert.equal(iconState.allSvgNs, true);
+    assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);
+
+    await assertMainFits(page);
+  }
+);
+
+test("#2195: destructive ToolForm operations require explicit confirmation before submitting", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(12_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const samplePath = "/fixture/sample.bam";
+  const bamUnindex = {
+    op: "reads/unindex",
+    kind: "job",
+    destructive: true,
+    summary: "Delete the input's index files (`.bai`, `.crai`, `.csi`).",
+    params: {
+      properties: {
+        input: { type: "string", format: "path", "x-ui-path-kind": "file" },
+      },
+      required: ["input"],
+    },
+  };
+  const submissions = [];
+  const jobs = new Map();
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: "fixture",
+            name: "Fixture",
+            files: [{ id: "alignment", tag: "BAM", name: "sample.bam", location: samplePath, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [bamUnindex] } }));
+  await page.route("**/v1/ops/reads/unindex", (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: bamUnindex });
+    }
+    const id = route.request().headers()["x-wgse-job-id"] ?? `unindex-${submissions.length + 1}`;
+    const body = route.request().postDataJSON();
+    const now = new Date().toISOString();
+    submissions.push({ id, body });
+    jobs.set(id, {
+      id,
+      op: "reads/unindex",
+      status: "succeeded",
+      created: now,
+      started: now,
+      finished: now,
+      result: { metrics: { removed_indexes: 1 } },
+    });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.route("**/v1/estimate", (route) =>
+    route.fulfill({
+      json: {
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+        uncertainty: [],
+        // Server detects CRAM content inside sample.bam and returns the exact unindex targets.
+        removal_targets: ["sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"],
+      },
+    })
+  );
+  await page.route("**/v1/system", (route) =>
+    route.fulfill({ json: { architecture: "arm64", logical_cpus: 8, memory_bytes: 16e9, gpu: null } })
+  );
+  await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) =>
+    route.fulfill({ json: { jobs: [...jobs.values()] } })
+  );
+  await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    const job = jobs.get(id);
+    return job
+      ? route.fulfill({ json: job })
+      : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+  });
+
+  await page.goto(`${url}/next/tools/sort-index/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
+  await page.getByText(/Input checks passed/).waitFor();
+  const strip = page.getByRole("region", { name: "Tool actions" });
+  const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
+  await runButton.click();
+
+  const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" });
+  await dialog.waitFor();
+  assert.equal(submissions.length, 0);
+  const dialogText = await dialog.innerText();
+  for (const expected of [samplePath, "sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"]) {
+    assert.ok(
+      dialogText.includes(expected),
+      `Expected confirmation dialog to include "${expected}", got: ${dialogText}`
+    );
+  }
+  for (const unexpected of ["sample.bai", "sample.csi"]) {
+    assert.equal(
+      dialogText.includes(unexpected),
+      false,
+      `Confirmation dialog must not fabricate "${unexpected}" from the .bam extension: ${dialogText}`
+    );
+  }
+  const cancelButton = dialog.getByRole("button", { name: "Cancel", exact: true });
+  assert.equal(await cancelButton.evaluate((node) => node === document.activeElement), true);
+
+  // Cancelling closes the dialog without submitting any job.
+  await cancelButton.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(submissions.length, 0);
+
+  // Escape also dismisses without submitting any job.
+  await runButton.click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(submissions.length, 0);
+
+  // Confirming submits the job once with the selected input.
+  await runButton.click();
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: "Remove alignment index", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].body.input, samplePath);
+
+  // Run again on a destructive op also requires confirmation; cancelling submits nothing.
+  await strip.getByRole("button", { name: "Run again", exact: true }).click();
+  await dialog.waitFor();
+  assert.equal(submissions.length, 1);
+  await cancelButton.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(submissions.length, 1);
+  await assertMainFits(page);
+});
+
+test(
+  "#2282: compatibility strip and advanced options show humanised labels without raw identifiers",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    const operation = {
+      op: "reads/align",
+      kind: "job",
+      params: {
+        properties: {
+          r1: { type: "string", format: "path" },
+          platform: {
+            type: "string",
+            enum: ["illumina", "dnbseq", "ultima", "pacbio", "hifi", "clr", "ont", "nanopore"],
+            description: "Sequencing platform (default: illumina).",
+          },
+          future_flag: {
+            type: "boolean",
+            "x-ui-label": "Future flag",
+            "x-ui-help": "Raw CLI help with ``future_flag`` and None.",
+          },
+        },
+      },
+    };
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route("**/v1/ops/reads/align", (route) => route.fulfill({ json: operation }));
+    await page.goto(`${url}/next/tools/align`);
+
+    const compat = page.getByRole("region", { name: "Input compatibility" });
+    await compat
+      .getByText("Illumina, DNBSEQ, Ultima, PacBio HiFi, PacBio CLR, and Oxford Nanopore", { exact: true })
+      .waitFor();
+    assert.doesNotMatch(await compat.innerText(), /\b(?:illumina|dnbseq|ultima|pacbio|hifi|clr|ont|nanopore)\b/);
+
+    await page.getByText("Aligner and resources", { exact: true }).click();
+    const platformSelect = page.getByRole("combobox", { name: "Sequencing platform" });
+    await platformSelect.waitFor();
+    const optionLabels = await platformSelect.locator("option").allInnerTexts();
+    assert.ok(optionLabels.includes("Oxford Nanopore"));
+    assert.ok(optionLabels.includes("PacBio HiFi"));
+    assert.ok(optionLabels.includes("PacBio CLR"));
+    assert.ok(!optionLabels.includes("ont"));
+    assert.ok(!optionLabels.includes("nanopore"));
+    assert.equal(await page.getByText("Sequencing platform (default: illumina).").count(), 0);
+    assert.equal(await page.getByText(/Raw CLI help/).count(), 0);
+    await page.getByRole("combobox", { name: "Option", exact: true }).waitFor();
+    await assertMainFits(page);
+  }
+);
+
+test(
+  "#2238: removing AADR 2M after an uncertain ToolForm submission blocks replay with the readiness prompt until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let lookupStatus = 503;
+    const jobList = [];
+    const estimates = [];
+    const attempts = [];
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({ json: microarrayReferencesFixture(aadrState) })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return lookupStatus === 404
+        ? route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+        : route.fulfill({ status: 503, json: {} });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      jobList.push({
+        id,
+        op: "microarray",
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    const input = page.locator("#tool-field-input");
+    await input.fill("/allowed/sample.bam");
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    const start = strip.getByRole("button", { name: "Make microarray files", exact: true });
+    await start.and(page.locator(":enabled")).click();
+
+    const findJob = strip.getByRole("button", { name: "Find submitted job", exact: true });
+    await findJob.waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.formats, "23andme_v5,aadr_2m");
+
+    // Remove AADR 2M, then look up the job and receive unknown_job.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-delete-tool-2238",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await formats.getByText(/AADR 2M is unavailable until/).waitFor();
+    lookupStatus = 404;
+    await findJob.click();
+
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.waitFor();
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(await findJob.isDisabled(), false);
+    assert.equal(await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).isDisabled(), false);
+    assert.equal(await input.isDisabled(), true);
+    assert.equal(await input.inputValue(), "/allowed/sample.bam");
+    assert.equal(attempts.length, 1);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the error and re-enables replay.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-tool-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).waitFor();
+
+    // Silent panel removal right before clicking replay is still caught and blocked before launch.
+    aadrState = "missing";
+    await resend.click();
+    await formatsError.waitFor();
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+
+    // Restore AADR 2M and resend using the original job ID and saved settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-tool-2238-b",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:03:00Z",
+      finished: "2026-01-01T00:03:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).click();
+    await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  }
+);
+
+test(
+  "#2238: overlapping microarray inventory refresh blocks ToolForm replay when a slow read reports AADR 2M missing",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let holdSlowRead = false;
+    let slowReadStartedResolve;
+    const slowReadStarted = new Promise((resolve) => {
+      slowReadStartedResolve = resolve;
+    });
+    let releaseSlowRead;
+    let referencesCount = 0;
+    const jobList = [];
+    const attempts = [];
+    await page.route("**/api/next/references", async (route) => {
+      referencesCount += 1;
+      if (holdSlowRead) {
+        holdSlowRead = false;
+        slowReadStartedResolve();
+        await new Promise((resolve) => {
+          releaseSlowRead = resolve;
+        });
+      }
+      return route.fulfill({ json: microarrayReferencesFixture(aadrState) });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } })
+    );
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip
+      .getByRole("button", { name: "Make microarray files", exact: true })
+      .and(page.locator(":enabled"))
+      .click();
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Start a slow background inventory read that will report AADR 2M missing, then click Replay before it settles.
+    holdSlowRead = true;
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-delete-overlap-2238",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await slowReadStarted;
+    const countAtClick = referencesCount;
+    await resend.click();
+    assert.equal(attempts.length, 1);
+
+    // Releasing the slow read must block replay rather than launching against cached AADR availability.
+    releaseSlowRead();
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+    assert.ok(referencesCount >= countAtClick + 1);
+  }
+);
+
+test(
+  "#2238: failed microarray inventory refresh after AADR 2M removal blocks ToolForm replay with a retry action",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let failReferences = false;
+    const jobList = [];
+    const estimates = [];
+    const attempts = [];
+    await page.route("**/api/next/references", (route) => {
+      if (failReferences) return route.fulfill({ status: 503, json: { error: "inventory unavailable" } });
+      return route.fulfill({ json: microarrayReferencesFixture(aadrState) });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      jobList.push({
+        id,
+        op: "microarray",
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      estimates.push(route.request().postDataJSON()?.params?.formats);
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    const input = page.locator("#tool-field-input");
+    await input.fill("/allowed/sample.bam");
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip
+      .getByRole("button", { name: "Make microarray files", exact: true })
+      .and(page.locator(":enabled"))
+      .click();
+    const findJob = strip.getByRole("button", { name: "Find submitted job", exact: true });
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Panel is removed and the inventory read fails; replay must block with a retry action even though /v1/estimate passes.
+    aadrState = "missing";
+    failReferences = true;
+    const estimatesBeforeClick = estimates.length;
+    await resend.click();
+
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Couldn’t check installed data\. Try again\./);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(await findJob.isDisabled(), false);
+    assert.equal(await input.isDisabled(), true);
+    assert.equal(await input.inputValue(), "/allowed/sample.bam");
+    assert.equal(attempts.length, 1);
+    assert.equal(estimates.length, estimatesBeforeClick);
+
+    const retry = formats.getByRole("button", { name: "Try again", exact: true });
+    await retry.and(page.locator(":enabled")).waitFor();
+
+    // Retrying once inventory is reachable reveals the removed panel and keeps replay blocked.
+    failReferences = false;
+    await retry.click();
+    await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).and(page.locator(":enabled")).waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await retry.count(), 0);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+
+    // Restoring AADR 2M clears the error and replays the original saved job ID and settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-tool-after-fail-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).click();
+    await strip.getByRole("status").getByText("Done", { exact: true }).waitFor();
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  }
+);
+
+test(
+  "#2375: a tool whose online-only files changed after approval checks again and shows the new list",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page);
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    let files = ["/allowed/reads.bam"];
+    const offline = (path) => ({
+      code: "input_online_only",
+      field: "input",
+      severity: "warning",
+      message: `Make ${path.split("/").at(-1)} available on this device first.`,
+      path,
+    });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ...ready,
+          diagnostics: files.map(offline),
+          online_only_digest: files.length > 1 ? current : shown,
+          online_only_references: files.length > 1 ? ["manifest.json"] : [],
+        },
+      })
+    );
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      submissions.push(query.get("online_only_digest"));
+      if (query.get("online_only_digest") !== current) {
+        // The index went online-only, and a manifest left the reference unconfirmed (#2411),
+        // after the person approved the BAM alone.
+        files = ["/allowed/reads.bam", "/allowed/reads.bam.bai"];
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "file_online_only", message: "The online-only files changed since they were approved." },
+            online_only: { files: ["reads.bam", "reads.bam.bai"], references: ["manifest.json"], digest: current },
+          },
+        });
+      }
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
+    await strip.getByRole("button", { name: "Estimate coverage", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/reads\.bam/).waitFor();
+    assert.equal(await dialog.getByText(/reads\.bam\.bai/).count(), 0);
+    const changed = dialog.getByText(
+      "The online-only files or the unconfirmed reference changed since you approved them. Review them again."
+    );
+    assert.equal(await changed.count(), 0);
+    const reference = dialog.getByText(/couldn't be confirmed because of manifest\.json/);
+    assert.equal(await reference.count(), 0);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await dialog.getByText(/reads\.bam\.bai/).waitFor();
+    // #2411: the dialog shown again says why and names the reference it also approves.
+    await changed.waitFor();
+    await reference.waitFor();
+    assert.deepEqual(submissions, [shown]);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.deepEqual(submissions, [shown, current]);
+  }
+);
+
+test(
+  "#2376: after recovering an uncertain dry run, Start runs a fresh normal check and submits the real job",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = "vcf/chain-annotate";
+    const operation = {
+      op,
+      kind: "job",
+      params: {
+        required: ["vcf_input"],
+        properties: {
+          vcf_input: { type: "string", format: "path" },
+          annotations: { type: "string", default: "clinvar,revel" },
+          dry_run: { type: "boolean", default: false },
+        },
+      },
+    };
+    const jobList = [];
+    const estimates = [];
+    const attempts = [];
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route(`**/v1/ops/${op}`, (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: operation });
+      const id = route.request().headers()["x-wgse-job-id"];
+      const body = route.request().postDataJSON();
+      attempts.push({ id, body });
+      if (attempts.length === 1) return route.abort();
+      jobList.push({
+        id,
+        op,
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ afterAttempts: attempts.length, params: body?.params });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    const dryRun = strip.getByRole("button", { name: "Dry run", exact: true });
+    const start = strip.getByRole("button", { name: "Run chain", exact: true });
+    await dryRun.and(page.locator(":enabled")).click();
+
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.dry_run, true);
+    assert.equal(attempts[0].body.vcf_input, "/fixture/calls.vcf.gz");
+    assert.equal(attempts[0].body.annotations, "clinvar,revel,gtex");
+
+    await resend.click();
+    await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[1], attempts[0]);
+
+    const realSubmission = page.waitForRequest(
+      (request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST"
+    );
+    await start.and(page.locator(":enabled")).click();
+    await realSubmission;
+    assert.equal(attempts.length, 3);
+    assert.notEqual(attempts[2].id, attempts[0].id);
+    assert.notEqual(attempts[2].body.dry_run, true);
+    assert.equal(attempts[2].body.vcf_input, "/fixture/calls.vcf.gz");
+    assert.equal(attempts[2].body.annotations, "clinvar,revel,gtex");
+    assert.ok(
+      estimates.some((entry) => entry.afterAttempts === 2 && entry.params?.dry_run !== true),
+      `expected a fresh non-dry-run estimate after replay, got ${JSON.stringify(estimates)}`
+    );
+    await strip.getByRole("link", { name: "View result", exact: true }).waitFor();
+  }
+);
+
+test(
+  "#2376 + #2375: dry-run recovery and subsequent Start carry updated online-only approval digests",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = "vcf/chain-annotate";
+    const operation = {
+      op,
+      kind: "job",
+      params: {
+        required: ["vcf_input"],
+        properties: {
+          vcf_input: { type: "string", format: "path" },
+          annotations: { type: "string", default: "clinvar,revel" },
+          dry_run: { type: "boolean", default: false },
+        },
+      },
+    };
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    let files = ["/fixture/calls.vcf.gz"];
+    const offline = (path) => ({
+      code: "input_online_only",
+      field: "vcf_input",
+      severity: "warning",
+      message: `Make ${path.split("/").at(-1)} available on this device first.`,
+      path,
+    });
+    const jobList = [];
+    const attempts = [];
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const found = jobList.find((item) => item.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route(/\/v1\/ops\/vcf\/chain-annotate(?:\?.*)?$/, (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: operation });
+      const query = new URL(route.request().url()).searchParams;
+      const id = route.request().headers()["x-wgse-job-id"];
+      const body = route.request().postDataJSON();
+      const digest = query.get("online_only_digest");
+      attempts.push({ id, body, digest, allow: query.get("allow_online_only") });
+      if (attempts.length === 1) return route.abort();
+      if (digest !== current) {
+        files = ["/fixture/calls.vcf.gz", "/fixture/calls.vcf.gz.tbi"];
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "file_online_only", message: "The online-only files changed since they were approved." },
+            online_only: { files: ["calls.vcf.gz", "calls.vcf.gz.tbi"], digest: current },
+          },
+        });
+      }
+      jobList.push({
+        id,
+        op,
+        status: "succeeded",
+        created: "2026-01-01T00:05:00Z",
+        finished: "2026-01-01T00:05:05Z",
+      });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ready: true,
+          steps: [],
+          diagnostics: files.map(offline),
+          uncertainty: [],
+          online_only_digest: files.length > 1 ? current : shown,
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await page.getByRole("status").filter({ hasText: "Make calls.vcf.gz available on this device first." }).waitFor();
+
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    const dryRun = strip.getByRole("button", { name: "Dry run", exact: true });
+    const start = strip.getByRole("button", { name: "Run chain", exact: true });
+    await dryRun.and(page.locator(":enabled")).click();
+
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/calls\.vcf\.gz/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].digest, shown);
+    assert.equal(attempts[0].body.dry_run, true);
+
+    // Replay with the old digest gets 409 file_online_only, re-checks, and prompts with the new list.
+    await resend.click();
+    await dialog.getByText(/calls\.vcf\.gz\.tbi/).waitFor();
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1].id, attempts[0].id);
+    assert.equal(attempts[1].digest, shown);
+
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    assert.equal(attempts.length, 3);
+    assert.equal(attempts[2].id, attempts[0].id);
+    assert.equal(attempts[2].digest, current);
+    assert.equal(attempts[2].body.dry_run, true);
+
+    const realSubmission = page.waitForRequest(
+      (request) => request.url().includes(`/v1/ops/${op}`) && request.method() === "POST"
+    );
+    await start.and(page.locator(":enabled")).click();
+    await realSubmission;
+    assert.equal(attempts.length, 4);
+    assert.notEqual(attempts[3].id, attempts[0].id);
+    assert.notEqual(attempts[3].body.dry_run, true);
+    assert.equal(attempts[3].allow, "1");
+    assert.equal(attempts[3].digest, current);
+    await strip.getByRole("link", { name: "View result", exact: true }).waitFor();
+  }
+);
+
+test(
+  "#2411: a library file confirmed before the check asks again once the check adds an unconfirmed reference",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page, { status: "online_only" });
+    const digest = "c".repeat(64);
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({ json: { ...ready, online_only_digest: digest, online_only_references: ["manifest.json"] } })
+    );
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
+    // The library already marks the BAM online-only, so the person confirms it before any check names a reference.
+    await strip.getByRole("button", { name: "Check inputs", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/reads\.bam/).waitFor();
+    const reference = dialog.getByText(/couldn't be confirmed because of manifest\.json/);
+    assert.equal(await reference.count(), 0);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    const start = strip.getByRole("button", { name: "Estimate coverage", exact: true });
+    await start.and(page.locator(":enabled")).click();
+    // The check's digest also approves manifest.json, so Run asks again and names it before submitting.
+    await reference.waitFor();
+    assert.deepEqual(submissions, []);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.deepEqual(submissions, [digest]);
+  }
+);
+
+test(
+  "#2411: a recheck that swaps the unconfirmed reference behind the same name asks again before Run",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page);
+    // The first check found /one/manifest.json, the recheck /two/manifest.json: both show as manifest.json.
+    const digests = ["d".repeat(64), "e".repeat(64)];
+    let checks = 0;
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ...ready,
+          diagnostics: [
+            {
+              code: "input_online_only",
+              field: "input",
+              severity: "warning",
+              message: "Make reads.bam available on this device first.",
+              path: "/allowed/reads.bam",
+            },
+          ],
+          online_only_digest: digests[Math.min(checks++, 1)],
+          online_only_references: ["manifest.json"],
+        },
+      })
+    );
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await page.getByRole("status").filter({ hasText: "Make reads.bam available on this device first." }).waitFor();
+    await strip.getByRole("button", { name: "Recheck", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    const reference = dialog.getByText(/couldn't be confirmed because of manifest\.json/);
+    await reference.waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const start = strip.getByRole("button", { name: "Estimate coverage", exact: true });
+    await start.and(page.locator(":enabled")).click();
+    // The person approved the first manifest.json, not the one the recheck found.
+    await reference.waitFor();
+    assert.deepEqual(submissions, []);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.equal(checks, 2);
+    assert.deepEqual(submissions, [digests[1]]);
+  }
+);
+
+test(
+  "#2411: a file confirmed before the check runs once when the check names no unconfirmed reference",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await coverageFixture(page, { status: "online_only" });
+    const digest = "f".repeat(64);
+    await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ...ready, online_only_digest: digest } }));
+    const submissions = [];
+    const jobs = new Map();
+    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+      submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
+      const created = new Date().toISOString();
+      const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
+      jobs.set(job.id, job);
+      return route.fulfill({ status: 202, json: job });
+    });
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    await page.route(/\/v1\/jobs\/sample-1(?:\?.*)?$/, (route) => route.fulfill({ json: jobs.get("sample-1") }));
+
+    await page.goto(`${url}${coverageUrl}`);
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip.getByRole("button", { name: "Check inputs", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await strip.getByRole("button", { name: "Estimate coverage", exact: true }).and(page.locator(":enabled")).click();
+    // The digest binds only the file the person already confirmed, so Run doesn't ask again.
+    await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();
+    assert.deepEqual(submissions, [digest]);
+  }
+);
+
+test(
+  "#2411: replay recovery asks again when the recheck names a different unconfirmed reference set",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = "vcf/chain-annotate";
+    const operation = {
+      op,
+      kind: "job",
+      params: {
+        required: ["vcf_input"],
+        properties: {
+          vcf_input: { type: "string", format: "path" },
+          dry_run: { type: "boolean", default: false },
+        },
+      },
+    };
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    const jobList = [];
+    const attempts = [];
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+      const found = jobList.find((item) => item.id === new URL(route.request().url()).pathname.split("/").at(-1));
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route(/\/v1\/ops\/vcf\/chain-annotate(?:\?.*)?$/, (route) => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: operation });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, digest: new URL(route.request().url()).searchParams.get("online_only_digest") });
+      if (attempts.length === 1) return route.abort();
+      const created = "2026-01-01T00:05:00Z";
+      jobList.push({ id, op, status: "succeeded", created, finished: "2026-01-01T00:05:05Z" });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    // After the uncertain dry run, the replay check finds a second manifest that left the reference unconfirmed.
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ...ready,
+          diagnostics: [
+            {
+              code: "input_online_only",
+              field: "vcf_input",
+              severity: "warning",
+              message: "Make calls.vcf.gz available on this device first.",
+              path: "/fixture/calls.vcf.gz",
+            },
+          ],
+          online_only_digest: attempts.length ? current : shown,
+          online_only_references: attempts.length ? ["one.json", "two.json"] : ["one.json"],
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+    await page.getByRole("status").filter({ hasText: "Make calls.vcf.gz available on this device first." }).waitFor();
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip.getByRole("button", { name: "Dry run", exact: true }).and(page.locator(":enabled")).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/couldn't be confirmed because of one\.json/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+
+    const resend = strip.getByRole("button", { name: "Try again", exact: true });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.deepEqual(
+      attempts.map(({ digest }) => digest),
+      [shown]
+    );
+    // The person approved one.json alone, so the replay asks again and names two.json before resending.
+    await resend.click();
+    await dialog.getByText(/two\.json/).waitFor();
+    assert.equal(attempts.length, 1);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1].id, attempts[0].id);
+    assert.equal(attempts[1].digest, current);
   }
 );

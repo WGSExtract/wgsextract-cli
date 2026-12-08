@@ -1,0 +1,556 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { launchBrowser, slugFor } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const personId = "a".repeat(32);
+const cramId = "1".repeat(64);
+const bamId = "2".repeat(64);
+const vcfId = "3".repeat(64);
+const genVcfId = "4".repeat(64);
+const pairAR1Id = "5".repeat(64);
+const pairAR2Id = "6".repeat(64);
+const pairBR1Id = "7".repeat(64);
+const pairBR2Id = "8".repeat(64);
+const singleFqId = "9".repeat(64);
+const orphanR2Id = "c".repeat(64);
+const plainVcfId = "a".repeat(64);
+const copyVcfId = "b".repeat(64);
+const personRoute = `/next/people/alice-sample-${slugFor(personId)}`;
+
+async function startMetadataFixture(
+  t,
+  { destructiveAllowed = true, extraFiles = [], cramPrimary = true, bamOverrides = {}, catalogUnreadable = false } = {}
+) {
+  const token = randomBytes(16).toString("hex");
+  const password = randomBytes(32).toString("hex");
+  let generation = 1;
+  const version = () => generation.toString(16).padStart(64, "0");
+
+  const people = [
+    {
+      id: personId,
+      name: "Alice Sample",
+      note: "Initial note",
+      relationship: "Self",
+      first_tested: "2020",
+      ...(catalogUnreadable ? { catalog_unreadable: true } : {}),
+      files: [
+        {
+          id: cramId,
+          name: "alice.cram",
+          kind: "CRAM",
+          size_bytes: 2_000_000_000,
+          status: "ready",
+          location: "/data/Alice/alice.cram",
+          origin: "lab",
+          ...(cramPrimary ? { primary: true } : {}),
+        },
+        {
+          id: bamId,
+          name: "alice_realigned.bam",
+          kind: "BAM",
+          size_bytes: 1_500_000_000,
+          status: "ready",
+          location: "/data/Alice/alice_realigned.bam",
+          origin: "lab",
+          ...bamOverrides,
+        },
+        {
+          id: vcfId,
+          name: "alice_calls.vcf.gz",
+          kind: "VCF",
+          size_bytes: 40_000_000,
+          status: "ready",
+          location: "/data/Alice/alice_calls.vcf.gz",
+          origin: "lab",
+        },
+        {
+          id: genVcfId,
+          name: "alice_VarQC.vcf.gz",
+          kind: "VCF",
+          size_bytes: 12_000_000,
+          status: "ready",
+          location: "/data/Alice/wgse/alice_VarQC.vcf.gz",
+          origin: "generated",
+        },
+        ...extraFiles,
+      ],
+    },
+  ];
+  const unassigned = [];
+  const unlisted = [];
+  const requests = [];
+
+  const slotFor = (file) => {
+    if (file.kind === "BAM" || file.kind === "CRAM") return "alignment";
+    if (file.kind === "VCF" || file.kind === "gVCF") return "vcf";
+    return /_R2\./i.test(file.name) ? "fastq_r2" : "fastq_r1";
+  };
+
+  const fake = createServer(async (request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) {
+      response.writeHead(401).end();
+      return;
+    }
+    const pathOnly = request.url?.split("?")[0] ?? "";
+    if (request.method === "GET" && (pathOnly === "/v1/" || pathOnly === "/v1")) {
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ name: "wgsextract", version: "0.0.0-test" }));
+      return;
+    }
+    if (request.method === "GET" && pathOnly === "/v1/library") {
+      const includeUnlisted = request.url === "/v1/library?include_unlisted=1";
+      response.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          people,
+          unassigned,
+          unlisted: includeUnlisted ? unlisted : [],
+          truncated: false,
+          version: version(),
+        })
+      );
+      return;
+    }
+    if (request.method === "GET" && pathOnly === "/v1/disks") {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          disks: [
+            {
+              id: "d".repeat(64),
+              name: "Fixture disk",
+              free_bytes: 5e9,
+              total_bytes: 10e9,
+              reserved_bytes: 0,
+              known_reserved_bytes: 0,
+              unestimated_jobs: 0,
+            },
+          ],
+        })
+      );
+      return;
+    }
+    if (request.method === "GET" && pathOnly === "/v1/jobs") {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jobs: [] }));
+      return;
+    }
+    if (request.method === "GET" && pathOnly === `/v1/library/people/${personId}/removable-outputs`) {
+      const person = people[0];
+      if (!person) {
+        response.writeHead(404).end();
+        return;
+      }
+      const outputs = person.files
+        .filter((f) => f.origin === "generated")
+        .map((f) => ({
+          id: f.id,
+          name: f.name,
+          path: f.location,
+          size_bytes: f.size_bytes,
+          indexes: f.id === genVcfId ? [`${f.location}.tbi`] : [],
+        }));
+      response.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          version: version(),
+          destructive_allowed: destructiveAllowed,
+          files: outputs,
+        })
+      );
+      return;
+    }
+    if (request.method === "POST") {
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const data = JSON.parse(raw);
+      requests.push({ url: pathOnly, data });
+      if (data.version !== version()) {
+        response
+          .writeHead(409, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ error: { code: "library_changed", message: "Changed" } }));
+        return;
+      }
+      generation++;
+      const person = people[0];
+      if (pathOnly === `/v1/library/people/${personId}`) {
+        person.name = data.name;
+        person.note = data.note;
+        person.relationship = data.relationship;
+        person.first_tested = data.first_tested || undefined;
+        response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ version: version() }));
+        return;
+      }
+      if (pathOnly === `/v1/library/people/${personId}/primary`) {
+        const chosen = person.files.find((f) => f.id === data.file_id);
+        const slot = slotFor(chosen);
+        const mate = data.mate_file_id ? person.files.find((f) => f.id === data.mate_file_id) : undefined;
+        const slots = new Set([slot]);
+        if (mate) slots.add(slotFor(mate));
+        else if (slot === "fastq_r1") slots.add("fastq_r2");
+        for (const f of person.files) {
+          if (slots.has(slotFor(f))) delete f.primary;
+        }
+        chosen.primary = true;
+        if (mate) mate.primary = true;
+        response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ version: version() }));
+        return;
+      }
+      if (pathOnly === "/v1/library/files/origin") {
+        for (const f of person.files) {
+          if (data.file_ids.includes(f.id)) f.origin = data.origin;
+        }
+        response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ version: version() }));
+        return;
+      }
+      if (pathOnly === "/v1/library/files/visibility" && data.confirmed === true) {
+        const ids = new Set(data.file_ids);
+        if (!data.listed) {
+          const kept = [];
+          for (const f of person.files) {
+            if (ids.has(f.id)) unlisted.push(f);
+            else kept.push(f);
+          }
+          person.files = kept;
+        }
+        response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ version: version() }));
+        return;
+      }
+      if (pathOnly === `/v1/library/people/${personId}/remove` && data.confirmed === true) {
+        const removed = people.pop();
+        let deleted;
+        if (data.delete_outputs) {
+          const delIds = new Set(data.delete_file_ids ?? []);
+          deleted = [];
+          for (const f of removed.files) {
+            if (delIds.has(f.id)) {
+              deleted.push(f.location);
+              if (f.id === genVcfId) deleted.push(`${f.location}.tbi`);
+            } else {
+              unassigned.push(f);
+            }
+          }
+        } else {
+          unassigned.push(...removed.files);
+        }
+        response
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ version: version(), ...(deleted ? { deleted } : {}) }));
+        return;
+      }
+    }
+    response.writeHead(404).end();
+  });
+
+  fake.listen(0, "127.0.0.1");
+  await once(fake, "listening");
+  t.after(() => fake.close());
+
+  const privateDir = fileURLToPath(
+    new URL(`../../../out/2199/library-meta-test-${randomBytes(6).toString("hex")}`, import.meta.url)
+  );
+  await mkdir(privateDir, { recursive: true, mode: 0o700 });
+  t.after(() => rm(privateDir, { recursive: true, force: true }));
+  const discovery = `${privateDir}/server.json`;
+  const review = `${privateDir}/review.txt`;
+  await writeFile(
+    discovery,
+    JSON.stringify({ url: `http://127.0.0.1:${fake.address().port}/v1`, pid: process.pid, token }),
+    { mode: 0o600 }
+  );
+  await writeFile(review, password, { mode: 0o600 });
+  return { discovery, review, password, people, unassigned, unlisted, requests };
+}
+
+test(
+  "#2199: person metadata (first_tested), primary file selector, origin toggle, batch unlist, and confirmed output deletion",
+  { timeout: 60_000 },
+  async (t) => {
+    const { discovery, requests } = await startMetadataFixture(t, { destructiveAllowed: true });
+    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+
+    await page.goto(`${url}${personRoute}`);
+    await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+    await page.getByText("First tested 2020", { exact: false }).waitFor();
+
+    // 1. Edit first_tested metadata in LibraryDialog.
+    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await dialog.getByLabel("First tested").inputValue(), "2020");
+    await dialog.getByLabel("First tested").fill("2021-06");
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await page.getByText("First tested 2021-06", { exact: false }).waitFor();
+
+    // 2. Primary/default file selector via row overflow menu.
+    const bamRow = page.locator(".source-files > li").filter({ hasText: "alice_realigned.bam" });
+    await bamRow.getByLabel("Actions for alice_realigned.bam").click();
+    await bamRow.getByRole("button", { name: "Set as default" }).click();
+    await page.getByText("Default file updated.").waitFor();
+    await bamRow.getByText("Default", { exact: true }).waitFor();
+
+    // 3. Toggle lab vs generated origin via row overflow menu.
+    const vcfRow = page.locator(".source-files > li").filter({ hasText: "alice_calls.vcf.gz" });
+    await vcfRow.getByLabel("Actions for alice_calls.vcf.gz").click();
+    await vcfRow.getByRole("button", { name: "Mark as generated" }).click();
+    await page.getByText("Marked as generated output.").waitFor();
+    await vcfRow.getByText("Generated", { exact: true }).waitFor();
+
+    // 4. Multi-file selection toolbar: mark back to lab, then batch unlist 2 files.
+    await bamRow.getByLabel("Select alice_realigned.bam").check();
+    await vcfRow.getByLabel("Select alice_calls.vcf.gz").check();
+    await page.getByText("2 selected").waitFor();
+    await page.getByRole("button", { name: "Mark as lab original" }).click();
+    await page.getByText("Marked 2 files as lab.").waitFor();
+    await vcfRow.getByText("Lab original", { exact: true }).waitFor();
+
+    // Select two files and batch-unlist with confirmation.
+    await bamRow.getByLabel("Select alice_realigned.bam").check();
+    await vcfRow.getByLabel("Select alice_calls.vcf.gz").check();
+    await page.getByRole("button", { name: "Unlist 2 files…" }).click();
+    const batchDialog = page.getByRole("dialog");
+    await batchDialog.getByRole("heading", { name: "Unlist 2 files from the library?" }).waitFor();
+    await batchDialog.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Unlist 2 files…" }).click();
+    await batchDialog.getByRole("button", { name: "Unlist files" }).click();
+    await page.getByText("Unlisted 2 files.").waitFor();
+    await page.locator(".source-files > li").filter({ hasText: "alice_realigned.bam" }).waitFor({ state: "detached" });
+    await page.locator(".source-files > li").filter({ hasText: "alice_calls.vcf.gz" }).waitFor({ state: "detached" });
+
+    // 5. Remove person with separate explicit confirmed deletion of generated outputs.
+    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    const removeDialog = page.getByRole("dialog");
+    await removeDialog.getByRole("button", { name: "Remove from library…" }).click();
+    await removeDialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
+
+    const deleteToggle = removeDialog.getByLabel("Also delete 1 generated output file");
+    assert.equal(await deleteToggle.isChecked(), false);
+    await deleteToggle.check();
+
+    // Exact file list and index sidecar must be shown before confirming.
+    await removeDialog.getByText("Files that will be permanently deleted:").waitFor();
+    await removeDialog.getByText("/data/Alice/wgse/alice_VarQC.vcf.gz", { exact: true }).waitFor();
+    await removeDialog.getByText("Including index: /data/Alice/wgse/alice_VarQC.vcf.gz.tbi", { exact: true }).waitFor();
+
+    // Submit button must remain disabled until the separate permanent-deletion checkbox is checked.
+    const submitBtn = removeDialog.getByRole("button", { name: "Remove person and delete outputs" });
+    assert.equal(await submitBtn.isDisabled(), true);
+    await removeDialog.getByLabel("I confirm permanently deleting this 1 generated file").check();
+    assert.equal(await submitBtn.isDisabled(), false);
+
+    await submitBtn.click();
+    await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+    await page.getByText("Removed person and deleted 1 generated file.").waitFor();
+    // Lab file remains unassigned and untouched; generated file is gone.
+    const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
+    await unassignedRegion.getByText("alice.cram").waitFor();
+    await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor({ state: "detached" });
+
+    const removeReq = requests.find((r) => r.url === `/v1/library/people/${personId}/remove`);
+    assert.deepEqual(removeReq?.data.delete_outputs, true);
+    assert.deepEqual(removeReq?.data.delete_file_ids, [genVcfId]);
+  }
+);
+
+test(
+  "#2199: person removal disables output deletion when server destructive gate is off and LAN preview blocks new routes",
+  { timeout: 60_000 },
+  async (t) => {
+    const { discovery, review, password } = await startMetadataFixture(t, {
+      destructiveAllowed: false,
+      catalogUnreadable: true,
+    });
+    // Read-only LAN preview must block all new library metadata routes.
+    const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
+    const lanUrl = await startPreview(
+      t,
+      ["--api", "real", "--server-json", discovery, "--host", "0.0.0.0", "--review-password-file", review],
+      credentials
+    );
+    for (const [routePath, method] of [
+      [`library/people/${personId}/removable-outputs`, "GET"],
+      [`library/people/${personId}/primary`, "POST"],
+      ["library/files/origin", "POST"],
+      ["library/files/visibility", "POST"],
+    ]) {
+      assert.equal((await fetch(`${lanUrl}/v1/${routePath}`, { method, headers: credentials })).status, 404);
+    }
+
+    // Loopback editing with destructive_allowed=false keeps the checkbox disabled and preserves all files.
+    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.goto(`${url}${personRoute}`);
+    // A person whose shared genome-config.toml can't be read carries a warning.
+    await page.getByText("This person’s genome-config.toml can’t be read.", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Remove from library…" }).click();
+    const toggle = dialog.getByLabel("Also delete 1 generated output file");
+    assert.equal(await toggle.isDisabled(), true);
+    assert.equal(await toggle.isChecked(), false);
+    await dialog.getByText("Deleting generated outputs is turned off.", { exact: false }).waitFor();
+    await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
+    await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+    const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
+    await unassignedRegion.getByText("alice.cram").waitFor();
+    await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor();
+  }
+);
+
+test(
+  "#2199: paired FASTQ default updates both mates atomically and broken primary BAM does not override usable CRAM in PersonTasks",
+  { timeout: 60_000 },
+  async (t) => {
+    const { discovery, requests } = await startMetadataFixture(t, {
+      cramPrimary: false,
+      bamOverrides: { primary: true, status: "needs_fix", missing_index: true },
+      extraFiles: [
+        {
+          id: pairAR1Id,
+          name: "laneA_R1.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneA_R1.fastq.gz",
+          origin: "lab",
+          primary: true,
+        },
+        {
+          id: pairAR2Id,
+          name: "laneA_R2.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneA_R2.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: pairBR1Id,
+          name: "laneB_R1.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneB_R1.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: pairBR2Id,
+          name: "laneB_R2.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 500_000_000,
+          status: "ready",
+          location: "/data/Alice/laneB_R2.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: singleFqId,
+          name: "single.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 250_000_000,
+          status: "ready",
+          location: "/data/Alice/single.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: orphanR2Id,
+          name: "orphan_R2.fastq.gz",
+          kind: "FASTQ",
+          size_bytes: 250_000_000,
+          status: "ready",
+          location: "/data/Alice/orphan_R2.fastq.gz",
+          origin: "lab",
+        },
+        {
+          id: plainVcfId,
+          name: "plain_calls.vcf",
+          kind: "VCF",
+          size_bytes: 30_000_000,
+          status: "ready",
+          location: "/data/Alice/plain_calls.vcf",
+          origin: "lab",
+          compressed_copy_id: copyVcfId,
+        },
+        {
+          id: copyVcfId,
+          name: "plain_calls.vcf.gz",
+          kind: "VCF",
+          size_bytes: 10_000_000,
+          status: "ready",
+          location: "/data/Alice/plain_calls.vcf.gz",
+          origin: "generated",
+        },
+      ],
+    });
+    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+
+    await page.goto(`${url}${personRoute}`);
+    await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+
+    // PersonTasks must link to the usable CRAM, NOT the broken primary BAM missing its index.
+    const taskLinks = await page
+      .locator("aside.person-section a[href]")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("href") ?? ""));
+    assert.ok(
+      taskLinks.some((href) => href.includes(slugFor(cramId))),
+      `expected usable CRAM link in ${taskLinks.join(", ")}`
+    );
+    assert.ok(
+      taskLinks.every((href) => !href.includes(slugFor(bamId))),
+      `broken primary BAM must not appear in PersonTasks links: ${taskLinks.join(", ")}`
+    );
+
+    // Pair A has only R1 primary -> menu must still offer "Set as default" to fix the pair.
+    const pairARow = page.locator(".source-files > li").filter({ hasText: "laneA_R1/R2.fastq.gz" });
+    await pairARow.getByLabel("Actions for laneA_R1/R2.fastq.gz").click();
+    await pairARow.getByRole("button", { name: "Set as default" }).waitFor();
+    await pairARow.getByLabel("Actions for laneA_R1/R2.fastq.gz").click();
+
+    // Selecting Pair B sends BOTH R1 and R2 atomically.
+    const pairBRow = page.locator(".source-files > li").filter({ hasText: "laneB_R1/R2.fastq.gz" });
+    await pairBRow.getByLabel("Actions for laneB_R1/R2.fastq.gz").click();
+    await pairBRow.getByRole("button", { name: "Set as default" }).click();
+    await page.getByText("Default file updated.").waitFor();
+    await pairBRow.getByText("Default", { exact: true }).waitFor();
+    const pairBReq = requests.find((r) => r.url === `/v1/library/people/${personId}/primary`);
+    assert.equal(pairBReq?.data.file_id, pairBR1Id);
+    assert.equal(pairBReq?.data.mate_file_id, pairBR2Id);
+
+    // Selecting single-ended FASTQ sends only file_id (no mate_file_id), clearing old R2.
+    const singleRow = page.locator(".source-files > li").filter({ hasText: "single.fastq.gz" });
+    await singleRow.getByLabel("Actions for single.fastq.gz").click();
+    await singleRow.getByRole("button", { name: "Set as default" }).click();
+    await singleRow.getByText("Default", { exact: true }).waitFor();
+    await pairBRow.getByText("Default", { exact: true }).waitFor({ state: "detached" });
+    const singleReq = requests.filter((r) => r.url === `/v1/library/people/${personId}/primary`).at(-1);
+    assert.equal(singleReq?.data.file_id, singleFqId);
+    assert.equal(singleReq?.data.mate_file_id, undefined);
+
+    // Lone R2 (no active R1 mate) must NOT offer "Set as default" in the overflow menu.
+    const orphanRow = page.locator(".source-files > li").filter({ hasText: "orphan_R2.fastq.gz" });
+    await orphanRow.getByLabel("Actions for orphan_R2.fastq.gz").click();
+    await orphanRow.getByRole("button", { name: "Mark as generated" }).waitFor();
+    assert.equal(await orphanRow.getByRole("button", { name: "Set as default" }).count(), 0);
+    await orphanRow.getByLabel("Actions for orphan_R2.fastq.gz").click();
+
+    // Compressed-copy VCF row sends ONLY file_id (no mate_file_id) and hides Set as default once primary.
+    const copyVcfRow = page.locator(".source-files > li").filter({ hasText: "plain_calls.vcf" });
+    await copyVcfRow.getByLabel("Actions for plain_calls.vcf").click();
+    await copyVcfRow.getByRole("button", { name: "Set as default" }).click();
+    await copyVcfRow.getByText("Default", { exact: true }).waitFor();
+    const copyVcfReq = requests.filter((r) => r.url === `/v1/library/people/${personId}/primary`).at(-1);
+    assert.equal(copyVcfReq?.data.file_id, plainVcfId);
+    assert.equal(copyVcfReq?.data.mate_file_id, undefined);
+    await copyVcfRow.getByLabel("Actions for plain_calls.vcf").click();
+    await copyVcfRow.getByRole("button", { name: "Mark as generated" }).waitFor();
+    assert.equal(await copyVcfRow.getByRole("button", { name: "Set as default" }).count(), 0);
+  }
+);

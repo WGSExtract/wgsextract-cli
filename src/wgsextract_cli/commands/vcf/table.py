@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.api.vcf_specs.files import VcfTableParams
+from wgsextract_cli.commands.health.pharmcat import summarize
 from wgsextract_cli.core import _variant_table_protein as protein
 from wgsextract_cli.core import acmg
 from wgsextract_cli.core.atomic_output import atomic_output
@@ -62,7 +63,6 @@ from wgsextract_cli.core.vcf_samples import (
 
 from .basic import require_vcf_input, vcf_input_handler
 from .panel_slice import indexed_vcf, resolve_panel_slice
-from .pharmcat import summarize
 
 _VCF_SUFFIX = re.compile(r"\.(g?vcf(\.b?gz)?|bcf)$", re.IGNORECASE)
 _BATCH = 50_000

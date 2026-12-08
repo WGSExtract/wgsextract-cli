@@ -4,7 +4,7 @@ A BAM or CRAM can hold reads from more than one person: a mixed-up or
 contaminated sample at the lab, or two runs merged by mistake. Nothing fails,
 but another person's reads turn homozygous sites heterozygous, so genotypes,
 microarray exports, haplogroups and reports can be wrong without any sign.
-`lineage mt-haplogroup --contamination` (haplocheck) only sees mtDNA.
+`lineage mt --contamination` (haplocheck) only sees mtDNA.
 
 ```sh
 wgsextract qc contamination --input sample.cram

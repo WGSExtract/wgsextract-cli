@@ -241,7 +241,7 @@ function Invoke-Wgse {
 
 # Shared with the offline tiny-genome smoke runner: these are the real qualification commands.
 function Invoke-GenomeQualification([string]$Part, [string]$InputBam, [string]$Ref, [string]$Work) {
-    Invoke-Wgse "${Part}_realign" @('realign', '--input', $InputBam, '--ref', $Ref, '--aligner', 'bwa', '--format', 'BAM',
+    Invoke-Wgse "${Part}_realign" @('reads', 'realign', '--input', $InputBam, '--ref', $Ref, '--aligner', 'bwa', '--format', 'BAM',
         '--outdir', "$Work/realign", '--threads', "$Threads") -Outputs @("$Work/realign/*_aligned.bam")
     $Aligned = (Get-Item "$Work/realign/*_aligned.bam").FullName
     Invoke-Step "${Part}_aligned_records" @($Sam, 'idxstats', $Aligned) -CountKind bam

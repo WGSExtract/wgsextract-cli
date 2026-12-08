@@ -4,6 +4,7 @@
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile } from "./library.ts";
   import { message } from "./locale.ts";
+  import { jobHref } from "./jobs/format.ts";
   import { indexRepair } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
 
@@ -15,7 +16,8 @@
   let problem = $state.raw<Partial<Diagnostic>>();
   let report = $state.raw<Estimate>();
   const repair = $derived(indexRepair(file));
-  const copy = $derived(repair.kind === "eligible" && repair.op === "vcf/bgzf");
+  const sortCopy = $derived(repair.kind === "eligible" && repair.op === "vcf/sort");
+  const copy = $derived(repair.kind === "eligible" && (repair.op === "vcf/bgzf" || repair.op === "vcf/sort"));
 
   async function confirm() {
     if (repair.kind !== "eligible") return;
@@ -77,25 +79,43 @@
       ? copy
         ? message("next.library.repair.copyUncertain")
         : text.indexUncertain
-      : copy
-        ? message("next.library.repair.copyQueued")
-        : text.indexSubmitted}
-    <a href={`#jobs/${encodeURIComponent(job)}`}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
+      : sortCopy
+        ? message("next.library.repair.sortQueued")
+        : copy
+          ? message("next.library.repair.copyQueued")
+          : text.indexSubmitted}
+    <a href={jobHref(job)}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
   </p>
 {:else if file.readiness?.index === "missing" || copy}
   {#if repair.kind === "eligible"}
     <button class="ui-button" data-size="small" type="button" onclick={confirm}>
-      {copy ? message("next.library.repair.reviewCopy") : text.reviewIndex}
+      {sortCopy
+        ? message("next.library.repair.reviewSort")
+        : copy
+          ? message("next.library.repair.reviewCopy")
+          : text.reviewIndex}
     </button>
     <dialog
       bind:this={dialog}
       class="library-dialog"
-      aria-label={copy ? message("next.library.repair.confirmCopy") : text.indexConfirm}
+      aria-label={sortCopy
+        ? message("next.library.repair.confirmSort")
+        : copy
+          ? message("next.library.repair.confirmCopy")
+          : text.indexConfirm}
       oncancel={(event) => {
         if (busy) event.preventDefault();
       }}
     >
-      <header><h2>{copy ? message("next.library.repair.confirmCopy") : text.indexConfirm}</h2></header>
+      <header>
+        <h2>
+          {sortCopy
+            ? message("next.library.repair.confirmSort")
+            : copy
+              ? message("next.library.repair.confirmCopy")
+              : text.indexConfirm}
+        </h2>
+      </header>
       <div class="library-dialog-body">
         <p><strong>{file.name}</strong></p>
         <p>{copy ? message("next.library.repair.copyResult", { result: repair.creates }) : text.indexHelp}</p>
@@ -117,7 +137,13 @@
       <footer>
         <button class="quiet" type="button" disabled={busy} onclick={() => dialog?.close()}>{text.cancel}</button>
         <button class="ui-button" data-kind="primary" type="button" disabled={busy} onclick={submit}>
-          {busy ? text.indexChecking : copy ? message("next.library.repair.queueCopy") : text.indexRun}
+          {busy
+            ? text.indexChecking
+            : sortCopy
+              ? message("next.library.repair.queueSort")
+              : copy
+                ? message("next.library.repair.queueCopy")
+                : text.indexRun}
         </button>
       </footer>
     </dialog>

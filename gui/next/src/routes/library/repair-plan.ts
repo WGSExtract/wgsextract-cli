@@ -2,14 +2,23 @@ import type { BatchEligibility, BatchItem, BatchPlan } from "../../batch/plan.ts
 import type { GenomeFile, Person } from "../../library.ts";
 import { message } from "../../locale.ts";
 import { text } from "../../strings.ts";
-import { fileIssue, referenceIssue } from "./model.ts";
+import { fileIssue } from "./model.ts";
 
 const indexRecipes = {
-  BAM: { op: "bam/index", creates: "next.library.repair.bam", coordinate: true },
-  CRAM: { op: "bam/index", creates: "next.library.repair.cram", coordinate: true },
+  BAM: { op: "reads/index", creates: "next.library.repair.bam", coordinate: true },
+  CRAM: { op: "reads/index", creates: "next.library.repair.cram", coordinate: true },
   VCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
   gVCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
 } as const;
+
+function sortedCopyName(name: string) {
+  if (/\.g\.vcf(?:\.(?:gz|bgz))?$/i.test(name)) return name.replace(/\.g\.vcf(?:\.(?:gz|bgz))?$/i, "_sorted.g.vcf.gz");
+  if (/\.gvcf(?:\.(?:gz|bgz))?$/i.test(name)) return name.replace(/\.gvcf(?:\.(?:gz|bgz))?$/i, "_sorted.gvcf.gz");
+  if (/\.(?:vcf(?:\.(?:gz|bgz))?|bcf)$/i.test(name)) {
+    return name.replace(/\.(?:vcf(?:\.(?:gz|bgz))?|bcf)$/i, "_sorted.vcf.gz");
+  }
+  return `${name}_sorted.vcf.gz`;
+}
 
 export function indexRepair(file: GenomeFile): BatchEligibility {
   const facts = file.readiness;
@@ -17,8 +26,16 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   if (facts?.variant_problem) return { kind: "decision", reason: facts.variant_problem };
   if (facts?.index_blocker) return { kind: "decision", reason: facts.index_blocker };
   const hint = facts?.repairs?.find(
-    ({ op, path }) => path === file.location && (op === recipe?.op || op === "vcf/bgzf")
+    ({ op, path }) => path === file.location && (op === recipe?.op || op === "vcf/bgzf" || op === "vcf/sort")
   );
+  if (facts?.quick_sort && file.location) {
+    return {
+      kind: "eligible",
+      op: "vcf/sort",
+      params: hint?.op === "vcf/sort" ? hint.params : { input: file.location, new_copy: true },
+      creates: message("next.library.repair.sortVcf", { name: sortedCopyName(file.name) }),
+    };
+  }
   if (facts?.quick_compress && file.location) {
     return {
       kind: "eligible",
@@ -29,7 +46,7 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   }
   if (recipe?.coordinate && facts?.coordinate_sorted !== true)
     return { kind: "decision", reason: text.addIndexNeedsSort };
-  if (facts?.index !== "missing" || !file.location || !recipe) {
+  if ((facts?.index !== "missing" && facts?.index !== "stale") || !file.location || !recipe) {
     return { kind: "decision", reason: fileIssue(file) ?? text.needsFix };
   }
   return {
@@ -65,15 +82,7 @@ function repairItems(file: GenomeFile, failure?: string, person?: Person): Batch
       },
     ];
   const eligibility = failure ? ({ kind: "decision", reason: failure } as const) : indexRepair(file);
-  const fixes: BatchItem[] = [{ ...item, eligibility }];
-  if (eligibility.kind === "eligible" && referenceIssue(file) && file.ref) {
-    fixes.push({
-      ...item,
-      id: `${file.id}:reference`,
-      eligibility: { kind: "decision", reason: text.referenceNeeded(file.ref) },
-    });
-  }
-  return fixes;
+  return [{ ...item, eligibility }];
 }
 
 export function repairPlan(
@@ -85,7 +94,10 @@ export function repairPlan(
     ...people.flatMap((person) => person.files.flatMap((file) => repairItems(file, failure(file), person))),
     ...unassigned.flatMap((file) => repairItems(file, failure(file))),
   ];
-  const makesCopy = items.some(({ eligibility }) => eligibility.kind === "eligible" && eligibility.op === "vcf/bgzf");
+  const makesCopy = items.some(
+    ({ eligibility }) =>
+      eligibility.kind === "eligible" && (eligibility.op === "vcf/bgzf" || eligibility.op === "vcf/sort")
+  );
   return {
     title: makesCopy ? message("next.library.repair.fix") : message("next.library.repair.index"),
     activity: makesCopy ? message("next.library.repair.fixing") : message("next.library.repair.indexing"),

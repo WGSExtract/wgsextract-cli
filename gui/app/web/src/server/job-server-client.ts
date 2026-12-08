@@ -71,6 +71,7 @@ export type StartJobResult =
 const submissionTimeoutMs = 15_000;
 const jobPollIntervalMs = 500;
 const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+const terminalJobStatuses = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 // Explicit agent: do not inherit an environment proxy, or hold idle CLI connection slots.
 const bridgeAgent = new Agent({ keepAlive: false });
 
@@ -222,6 +223,31 @@ export async function jobLog(address: JobServerAddress, id: string, signal?: Abo
     return response.ok ? response.text() : "";
 }
 
+/** The running local CLI server's version from its loopback health endpoint, or undefined when unavailable. */
+export async function jobServerVersion(address: JobServerAddress, signal?: AbortSignal): Promise<string | undefined> {
+    const response = await request(address, "GET", "/health", undefined, signal);
+    if (!response.ok) return undefined;
+    const body = await response.json().catch(() => undefined) as LooseRecord | undefined;
+    const version = typeof body?.version === "string" ? body.version.trim() : "";
+    return version || undefined;
+}
+
+/** True when any listed job is not in a terminal status. Throws if job state cannot be read. */
+export async function hasActiveJobs(address: JobServerAddress, signal?: AbortSignal): Promise<boolean> {
+    const response = await request(address, "GET", "/jobs", undefined, signal);
+    if (!response.ok) {
+        throw new Error(`Listing jobs: HTTP ${response.status}`);
+    }
+    const body = await response.json() as unknown;
+    if (!body || typeof body !== "object" || !("jobs" in body) || !Array.isArray(body.jobs)) {
+        throw new Error("Invalid jobs listing response.");
+    }
+    return body.jobs.some((job: unknown) => {
+        if (!job || typeof job !== "object" || !("status" in job) || typeof job.status !== "string") return true;
+        return !terminalJobStatuses.has(job.status);
+    });
+}
+
 function request(address: JobServerAddress, method: string, path: string, body?: LooseRecord, signal?: AbortSignal, headers?: Record<string, string>): Promise<Response> {
     const local = localJobServerURL(address.url);
     if (!local) return Promise.reject(new Error("Local job server requires a numeric loopback URL."));
@@ -242,10 +268,13 @@ function jobServerAuthorization(address: JobServerAddress) {
     return { authorization: `Bearer ${address.token}` };
 }
 
-/** Open a raw HTTP response for the desktop bridge, without redirects or any browser credentials. */
+/** Open a raw HTTP response for the desktop bridge, without redirects or any browser credentials.
+ * If ``headerSignal`` is supplied, it aborts the request only until response headers arrive;
+ * ``signal`` governs the full request and body stream lifetime. */
 export async function openJobServerResponse(
     address: JobServerAddress, method: string, path: string, headers: Record<string, string>,
-    body: string | undefined, signal: AbortSignal,
+    body: string | Buffer | undefined, signal: AbortSignal,
+    headerSignal?: AbortSignal,
 ): Promise<IncomingMessage> {
     const local = localJobServerURL(address.url);
     if (!local) throw new Error("Local job server requires a numeric loopback URL.");
@@ -253,19 +282,42 @@ export async function openJobServerResponse(
     if (base.protocol !== "http:" || base.pathname !== "/v1") {
         throw new Error("Invalid local HTTP job-server address.");
     }
+    const bodyHeaders: Record<string, string | number> = body === undefined
+        ? {}
+        : {
+            ...("content-type" in headers ? {} : { "content-type": "application/json" }),
+            "content-length": Buffer.byteLength(body),
+        };
     return new Promise((resolve, reject) => {
+        if (headerSignal?.aborted) {
+            reject(headerSignal.reason instanceof Error
+                ? headerSignal.reason
+                : new Error("Local job server response header timed out."));
+            return;
+        }
+        const onHeaderAbort = () => {
+            upstream.destroy(headerSignal?.reason instanceof Error
+                ? headerSignal.reason
+                : new Error("Local job server response header timed out."));
+        };
+        const cleanup = () => headerSignal?.removeEventListener("abort", onHeaderAbort);
         const upstream = httpRequest(base, {
             agent: bridgeAgent, method, path, signal,
             headers: {
                 ...headers,
                 ...jobServerAuthorization(address),
-                ...(body === undefined ? {} : {
-                    "content-type": "application/json",
-                    "content-length": Buffer.byteLength(body),
-                }),
+                ...bodyHeaders,
             },
-        }, resolve);
-        upstream.once("error", reject);
+        }, (response) => {
+            cleanup();
+            resolve(response);
+        });
+        headerSignal?.addEventListener("abort", onHeaderAbort, { once: true });
+        upstream.once("close", cleanup);
+        upstream.once("error", (error) => {
+            cleanup();
+            reject(error);
+        });
         // The CLI's longest wait is 600 seconds. This is an idle limit, not a stream duration limit.
         upstream.setTimeout(610_000, () => upstream.destroy(new Error("Local job server timed out.")));
         upstream.end(body);

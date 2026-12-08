@@ -17,15 +17,22 @@ from wgsextract_cli.core.artifact_facts import (
     assembly_of,
     header_lengths,
     header_samples,
+    index_paths,
     index_state,
     read_header,
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.builds import build_from_path
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.paths import (
+    file_generation,
+    is_cloud_offline_path,
+    online_only_message,
+)
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
+    reference_dict_path,
     resolve_reference_library,
     sequence_signature,
 )
@@ -39,16 +46,30 @@ from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import (
     COPY_SUFFIXES,
     GZIP_CHECK_DEFERRED,
+    SORT_SUFFIXES,
+    UNSORTED_VCF,
     gzip_copy_problem,
     probe_vcf_header,
+    vcf_order_problem,
 )
 
 from .index_access import index_access_problem
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
-from .preflight_analysis_data import Asset, missing_analysis_data
-from .reference_probe import local_reference, reference_incompatible
+from .preflight_analysis_data import (
+    Asset,
+    analysis_data_diagnostics,
+    missing_analysis_data,
+)
+from .preflight_yfull import yfull_diagnostics
+from .reference_probe import (
+    cram_source_reference,
+    local_reference,
+    realign_source_reference,
+    reference_incompatible,
+    unconfirmed_message,
+)
 from .repair_hints import (
     bgzf_hint,
     fasta_index_hint,
@@ -56,8 +77,9 @@ from .repair_hints import (
     index_hint,
     repair_hint,
     sort_hint,
+    vcf_sort_hint,
 )
-from .transport import Diagnostic, PublicDownloadTarget, RepairHint
+from .transport import Diagnostic, RepairHint
 
 _CALLERS = frozenset(
     f"vcf/{name}"
@@ -73,12 +95,18 @@ _CALLERS = frozenset(
         "cnv",
     )
 )
-_INDEX_IF_REGION = _CALLERS | {"bam/sort", "bam/to-cram", "bam/to-bam", "vep/run"}
+_INDEX_IF_REGION = _CALLERS | {"reads/sort", "bam/to-cram", "bam/to-bam", "vep/run"}
 _ALIGNMENT_INDEX = frozenset(
-    {"info/coverage-sample", "extract/custom", "vcf/clair3", "vcf/impute"}
+    {
+        "info/coverage-sample",
+        "extract/custom",
+        "extract/y-mt-extract",
+        "vcf/clair3",
+        "vcf/impute",
+    }
 )
 _VARIANT_INDEX = frozenset({"vcf/annotate", "vcf/merge", "vep/run"})
-_COORDINATE = _ALIGNMENT_INDEX | _CALLERS | {"bam/index", "microarray", "vep/run"}
+_COORDINATE = _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray", "vep/run"}
 _REFERENCE = _CALLERS | {
     "bam/to-bam",
     "bam/to-cram",
@@ -101,7 +129,6 @@ def diagnostic(
     severity: Literal["error", "warning"] = "warning",
     path: Path | None = None,
     repair: RepairHint | None = None,
-    download: PublicDownloadTarget | None = None,
 ) -> Diagnostic:
     value: Diagnostic = {
         "code": code,
@@ -114,8 +141,6 @@ def diagnostic(
     if repair is not None:
         value["repair_op"] = repair["op"]
         value["repair"] = repair
-    if download is not None:
-        value["download"] = download
     return value
 
 
@@ -197,7 +222,7 @@ def check_inputs(
                 if missing:
                     prerequisites.update(missing)
                     result.extend(
-                        _analysis_data_diagnostics(name, input_field, missing, values)
+                        analysis_data_diagnostics(name, input_field, missing, values)
                     )
     return result
 
@@ -215,7 +240,7 @@ def _kind(path: Path) -> str | None:
 
 
 def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
-    from wgsextract_cli.commands.qc.relate import sketch_sample
+    from wgsextract_cli.commands.ancestry.relate import sketch_sample
 
     count = 0
     with read_scope.limited_to(guard.allows):
@@ -335,7 +360,7 @@ def _check_one(
             None,
             {},
         )
-    if name in {"bam/index", "vcf/index"} and (
+    if name in {"reads/index", "vcf/index"} and (
         blocker := index_access_problem(path, kind, guard)
     ):
         return (
@@ -351,7 +376,9 @@ def _check_one(
             None,
             {},
         )
-    elif name == "qc/relate" and field == "inputs" and header_declares_gvcf(header):
+    elif (
+        name == "ancestry/relate" and field == "inputs" and header_declares_gvcf(header)
+    ):
         return (
             [
                 diagnostic(
@@ -440,9 +467,9 @@ def _check_one(
     )
     analysis_reference = (
         name == "microarray"
-        or (name in {"qc/ancestry", "lineage/mt-haplogroup"} and alignment)
+        or (name in {"ancestry/admixture", "lineage/mt"} and alignment)
         or (
-            name == "lineage/y-haplogroup"
+            name == "lineage/y"
             and (
                 kind == "cram" or (not alignment and not values.get("no_ref_inference"))
             )
@@ -451,7 +478,7 @@ def _check_one(
     if (
         analysis_reference
         or needs_reference
-        or (kind == "cram" and name != "bam/index")
+        or (kind == "cram" and name != "reads/index")
     ):
         reference_rows = _reference_diagnostics(
             name,
@@ -466,7 +493,11 @@ def _check_one(
             required=analysis_reference,
         )
         rows.extend(reference_rows)
-        if any(row["code"] == "reference_unconfirmed" for row in reference_rows):
+        # A row naming a FASTA (its build needs the VCF's records) has one.
+        if any(
+            row["code"] == "reference_unconfirmed" and row.get("path") == str(path)
+            for row in reference_rows
+        ):
             match = (
                 match_catalog(sequence_signature(lengths), header)
                 if alignment
@@ -476,69 +507,27 @@ def _check_one(
             prerequisites.add(
                 Asset(genome.code, genome.urls) if genome else Asset("Reference FASTA")
             )
+    if name == "extract/y-mt-extract" and alignment:
+        rows.extend(
+            yfull_diagnostics(
+                path,
+                field,
+                kind,
+                header,
+                lengths,
+                build,
+                params,
+                values,
+                guard,
+                prerequisites,
+                rows,
+            )
+        )
     missing = missing_analysis_data(params, build)
     if missing:
         prerequisites.update(missing)
-        rows.extend(_analysis_data_diagnostics(name, field, missing, values))
+        rows.extend(analysis_data_diagnostics(name, field, missing, values))
     return rows, build, lengths
-
-
-def _analysis_data_diagnostics(
-    name: str,
-    field: str,
-    missing: list[Asset],
-    values: Mapping[str, Any],
-) -> list[Diagnostic]:
-    groups: dict[
-        tuple[str | None, str | None, tuple[tuple[str, str | bool], ...]],
-        list[Asset],
-    ] = {}
-    for asset in missing:
-        key = (asset.download_kind, asset.download_id, asset.download_options)
-        groups.setdefault(key, []).append(asset)
-    rows: list[Diagnostic] = []
-    can_download = values.get("download") and (
-        values.get("network") == "full"
-        or (values.get("network") == "low" and values.get("allow_large_download"))
-    )
-    skip_missing = name == "vcf/chain-annotate" and bool(
-        values.get("continue_on_error")
-    )
-    for assets in groups.values():
-        target = assets[0].download_target()
-        names = ", ".join(asset.describe() for asset in assets)
-        if target and target["kind"] == "resource":
-            hint = (
-                f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
-            )
-            if name == "vcf/chain-annotate":
-                from wgsextract_cli.commands.vcf.chain import MANDATORY_CHAIN_TRACKS
-
-                optional_track = target["id"] not in MANDATORY_CHAIN_TRACKS
-                severity: Literal["error", "warning"] = (
-                    "warning" if (optional_track or skip_missing) else "error"
-                )
-            else:
-                severity = "error"
-        else:
-            if values.get("download") and not can_download:
-                hint = "The effective network policy blocks bulk downloads."
-            else:
-                hint = (
-                    "Install it first, or explicitly allow public data downloads with "
-                    f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
-                )
-            severity = "warning" if can_download else "error"
-        rows.append(
-            diagnostic(
-                "analysis_data_missing",
-                field,
-                f"Missing local analysis data: {names}. {hint}",
-                severity=severity,
-                download=target,
-            )
-        )
-    return rows
 
 
 def alignment_sort_order(header: str) -> str | None:
@@ -585,7 +574,7 @@ def _index_diagnostics(
     *,
     plain_vcf: bool,
 ) -> list[Diagnostic]:
-    if name in {"bam/index", "bam/unindex", "vcf/unindex", "vcf/bgzf"}:
+    if name in {"reads/index", "reads/unindex", "vcf/unindex", "vcf/bgzf", "vcf/sort"}:
         return []
     alignment = kind in {"bam", "cram"}
     if kind == "vcf":
@@ -593,26 +582,55 @@ def _index_diagnostics(
             indexable = is_bgzf(str(path))
         except WGSExtractError:
             return []
-        if not indexable:
-            if name not in {"vcf/index", "vcf/merge"}:
-                return []
-            problem = None if plain_vcf else gzip_copy_problem(path)
-            return [
-                diagnostic(
-                    problem.code if problem else "variant_not_indexable",
-                    field,
-                    problem.message
-                    if problem
-                    else "Compress this VCF as BGZF before indexing.",
-                    path=path,
-                    severity="error",
-                    repair=None
-                    if problem and problem != GZIP_CHECK_DEFERRED
-                    else bgzf_hint(
-                        path, quick=path.name.lower().endswith(COPY_SUFFIXES)
-                    ),
-                )
-            ]
+        if name in {"vcf/index", "vcf/merge"}:
+            problem = None if (indexable or plain_vcf) else gzip_copy_problem(path)
+            order_problem = (
+                vcf_order_problem(path, file_generation(path), compressed=not plain_vcf)
+                if problem is None
+                else None
+            )
+            if order_problem == UNSORTED_VCF:
+                return [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        UNSORTED_VCF,
+                        path=path,
+                        severity="error",
+                        repair=vcf_sort_hint(
+                            path, quick=path.name.lower().endswith(SORT_SUFFIXES)
+                        ),
+                    )
+                ]
+            if order_problem:
+                return [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        order_problem,
+                        path=path,
+                        severity="error",
+                    )
+                ]
+            if not indexable:
+                return [
+                    diagnostic(
+                        problem.code if problem else "variant_not_indexable",
+                        field,
+                        problem.message
+                        if problem
+                        else "Compress this VCF as BGZF before indexing.",
+                        path=path,
+                        severity="error",
+                        repair=None
+                        if problem and problem != GZIP_CHECK_DEFERRED
+                        else bgzf_hint(
+                            path, quick=path.name.lower().endswith(COPY_SUFFIXES)
+                        ),
+                    )
+                ]
+        elif not indexable:
+            return []
     if name == "vcf/index":
         return []
     needed = alignment and (
@@ -623,6 +641,22 @@ def _index_diagnostics(
         )
     )
     needed |= kind == "bcf" and name == "vep/run" and bool(values.get("region"))
+    offline_indexes = [
+        Path(candidate)
+        for candidate in index_paths(path, kind)
+        if is_cloud_offline_path(candidate)
+    ]
+    if offline_indexes:
+        return [
+            diagnostic(
+                "input_online_only",
+                field,
+                online_only_message(index),
+                severity="warning",
+                path=index,
+            )
+            for index in offline_indexes
+        ]
     try:
         index = index_state(path, kind, header, max_bytes=_MAX_INDEX_BYTES)
     except IndexProbeLimit:
@@ -702,24 +736,34 @@ def _reference_diagnostics(
             )
         )
 
-    specified = getattr(params, "input_ref" if name == "realign" else "ref", None)
+    specified = getattr(params, "input_ref" if name == "reads/realign" else "ref", None)
     if (
         (kind == "bam" and name == "bam/to-bam")
-        or (name == "realign" and kind != "cram")
+        or (name == "reads/realign" and kind != "cram")
         or (not alignment and name in {"vcf/annotate", "vep/run", "vcf/impute"})
     ):
         return rows
     sequences = header_sequences(header) if alignment else []
-    mito_only = name == "lineage/mt-haplogroup" and alignment
+    mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
-    reference, reference_lengths, dictionary = local_reference(
-        specified,
-        path,
-        lengths,
-        sequences,
-        guard,
-        allow_subset=reference_subset,
-    )
+    if name == "extract/y-mt-extract" and kind == "cram":
+        probed = cram_source_reference(specified, header, guard)
+    elif name == "reads/realign":
+        probed = realign_source_reference(
+            specified, getattr(params, "ref", None), header, guard
+        )
+    else:
+        probed = local_reference(
+            specified, path, header, guard, operation=name, alignment=alignment
+        )
+    (
+        reference,
+        reference_lengths,
+        dictionary,
+        unconfirmed,
+        needs_records,
+        needs_checksums,
+    ) = probed
     if reference is None:
         if (
             required
@@ -727,11 +771,15 @@ def _reference_diagnostics(
             or name in _CALLERS | {"bam/to-cram", "microarray"}
             or (alignment and name == "vep/run")
         ):
-            message = (
-                "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
-                if kind == "cram"
-                else "No matching local FASTA was confirmed."
-            )
+            if unconfirmed is not None:
+                message = (
+                    f"{unconfirmed_message(unconfirmed)}; "
+                    "no matching local FASTA was confirmed."
+                )
+            elif kind == "cram":
+                message = "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
+            else:
+                message = "No matching local FASTA was confirmed."
             root = (
                 specified
                 if specified and specified.is_dir()
@@ -753,10 +801,82 @@ def _reference_diagnostics(
                     message,
                     path=path,
                     repair=repair or repair_hint("ref/library-list", path),
-                    severity="error" if required else "warning",
+                    severity="error"
+                    if (required or unconfirmed is not None)
+                    else "warning",
                 )
             )
         return rows
+    if needs_records is not None:
+        # Still checked below: a FASTA that can't fit the VCF is an error.
+        rows.append(
+            diagnostic(
+                "reference_unconfirmed",
+                field,
+                f"{unconfirmed_message(needs_records)}, so the job may use "
+                f"another FASTA than {reference.name}, which is checked here.",
+                path=reference,
+            )
+        )
+    if needs_checksums is not None:
+        rows.append(
+            diagnostic(
+                "reference_unconfirmed",
+                field,
+                f"{reference.name} has no local {needs_checksums.name}, so "
+                f"whether it encodes {path.name} needs the sequence checksums "
+                "the job computes by reading it; if they differ, the job "
+                "decodes with a reference library FASTA instead.",
+                path=reference,
+            )
+        )
+    ref_field = "input_ref" if name == "reads/realign" else "ref"
+    if guard.allows(reference) and is_cloud_offline_path(reference):
+        rows.append(
+            diagnostic(
+                "input_online_only",
+                ref_field,
+                online_only_message(reference),
+                severity="warning",
+                path=reference,
+            )
+        )
+        compressed = reference.name.lower().endswith((".gz", ".bgz", ".bgzf"))
+        candidate_sidecars = (
+            Path(f"{reference}.fai"),
+            Path(reference_dict_path(reference)),
+            *((Path(f"{reference}.gzi"),) if compressed else ()),
+        )
+        rows.extend(
+            diagnostic(
+                "input_online_only",
+                ref_field,
+                online_only_message(item),
+                severity="warning",
+                path=item,
+            )
+            for item in candidate_sidecars
+            if guard.allows(item) and is_cloud_offline_path(item)
+        )
+        return rows
+    offline_sidecars = [
+        item
+        for item in fasta_sidecars(reference)
+        if guard.allows(item) and is_cloud_offline_path(item)
+    ]
+    if offline_sidecars:
+        rows.extend(
+            diagnostic(
+                "input_online_only",
+                field,
+                online_only_message(item),
+                severity="warning",
+                path=item,
+            )
+            for item in offline_sidecars
+        )
+        if not reference_lengths:
+            return rows
     missing = [
         item.name
         for item in fasta_sidecars(reference)

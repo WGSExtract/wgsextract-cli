@@ -31,7 +31,7 @@ from wgsextract_cli.commands._certification import (
     command_certification,
     tested,
 )
-from wgsextract_cli.core.folder_scope import FolderScope
+from wgsextract_cli.core.folder_scope import FolderScope, PathRefusal
 from wgsextract_cli.core.folder_scope import is_network_path as is_network_path
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.results import CommandResult
@@ -250,6 +250,26 @@ def find(name: str) -> Operation:
     return op
 
 
+def job_deletes_data(op_name: str, raw_params: Mapping[str, Any]) -> bool:
+    """Whether a recorded job's operation or parameters delete data it didn't
+    make. Fails closed when a ``may_delete`` op's saved params can't be parsed."""
+    if op_name in {REMOVE, REFERENCE_REMOVAL, "vep/delete"}:
+        return True
+    op = operations().get(op_name)
+    if op is None:
+        return False
+    if op.deletes:
+        return True
+    if not op.may_delete:
+        return False
+    if any(bool(raw_params.get(f.name)) for f in op.fields() if f.spec.deletes):
+        return True
+    try:
+        return params_from_json(op, dict(raw_params)).deletes_data()
+    except RequestError:
+        return True
+
+
 def find_tool(tool_name: str) -> Operation | None:
     return next((o for o in operations().values() if o.tool_name == tool_name), None)
 
@@ -383,11 +403,51 @@ class PathGuard(FolderScope):
         *,
         allow_destructive: bool = False,
         allow_reference_removal: bool = False,
+        catalog_root: Path | None = None,
         pathmod: Any = os.path,
     ) -> None:
         super().__init__(roots, pathmod=pathmod)
         self.allow_destructive = allow_destructive
         self.allow_reference_removal = allow_reference_removal
+        self.catalog_root = catalog_root
+
+    def refusal(self, path: str | os.PathLike[str]) -> PathRefusal | None:
+        refusal = super().refusal(path)
+        if (
+            refusal != "outside"
+            or self.catalog_root is None
+            or self.pathmod is not os.path
+        ):
+            return refusal
+        raw = os.fspath(path)
+        if "\0" in raw or is_network_path(raw):
+            return refusal
+        text = os.path.expanduser(raw)
+        if not os.path.isabs(text):
+            return refusal
+        from .library_mygenomes import catalogued_allowed_paths
+
+        allowed = catalogued_allowed_paths(self.catalog_root)
+        if not allowed:
+            return refusal
+        lexical = os.path.normcase(os.path.normpath(os.path.abspath(text)))
+        if lexical in {os.path.normcase(item) for item in allowed}:
+            return None
+        return refusal
+
+    def allows_in_roots(self, path: str | os.PathLike[str]) -> bool:
+        """Whether ``path`` is inside ``self.roots`` (ignoring catalogued external files)."""
+        return super().refusal(path) is None
+
+    def effective_allowed(self) -> list[str]:
+        """Allowed root directories plus exact catalogued external file paths."""
+        roots = [os.fspath(root) for root in self.roots]
+        if self.catalog_root is None:
+            return roots
+        from .library_mygenomes import catalogued_allowed_paths
+
+        extra = catalogued_allowed_paths(self.catalog_root)
+        return [*roots, *sorted(extra)] if extra else roots
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
@@ -447,7 +507,15 @@ class PathGuard(FolderScope):
 
     def check_effective_locations(self, params: Params) -> None:
         """Check the resolved public paths and those implied by the operation."""
+        self.check_explicit_locations(params)
+        self.check_implied_locations(params)
+
+    def check_explicit_locations(self, params: Params) -> None:
+        """Check explicit path fields without expanding implied paths."""
         self._check_paths(params)
+
+    def check_implied_locations(self, params: Params) -> None:
+        """Check paths implied by the operation beyond its explicit fields."""
         for name, path in params.implied_paths():
             self.check_path(name, path)
 

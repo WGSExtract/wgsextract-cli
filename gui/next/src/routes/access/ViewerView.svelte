@@ -1,13 +1,17 @@
 <script lang="ts">
   import { isRecord } from "../../json.ts";
   import { onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { TriangleAlert } from "@lucide/svelte";
   import { localViewerOverlays, type LocalTrack } from "../../../../app/shared/genome-viewer.js";
   import { escapeHTML } from "../../../../app/web/src/client/dom.js";
+  import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { text } from "../../strings.ts";
   import { learnHref } from "../learn/routes.ts";
   import { accessText } from "./text.ts";
+  import { remoteViewerProblemMessage } from "./remote-viewer.ts";
   import {
+    approveOnlineOnly,
     resolveViewer,
     viewerFileProblem,
     viewerFormat,
@@ -29,7 +33,7 @@
   } = $props();
   const t = accessText.viewer;
   const format = $derived(viewerFormat(entry.name));
-  const indexHref = $derived(`#tools/sort-index?op=${format === "VCF" ? "vcf" : "bam"}%2Findex`);
+  const indexHref = $derived(`/next/tools/sort-index?op=${format === "VCF" ? "vcf" : "reads"}%2Findex`);
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
   let result = $state.raw<ViewerResult>();
@@ -48,10 +52,19 @@
   let overlayProblem = $state("");
   let iframeVersion = $state(0);
   let reopenedPosition = $state("");
+  let onlineDialog = $state<HTMLDialogElement>();
+  // Online-only files approved in this view: only the ones a problem named.
+  let approvedOnlineOnly: readonly string[] = [];
   const session = $derived(result && "files" in result ? result : undefined);
   const problem = $derived(result && "problem" in result ? result.problem : undefined);
+  const problemFile = $derived(result && "fileName" in result ? result.fileName : undefined);
+  const problemOnlineOnly = $derived(result && "onlineOnlyPaths" in result ? (result.onlineOnlyPaths ?? []) : []);
+  const remoteSession = $derived(entry.source === "remote");
+  const revoked = new SvelteSet<string>();
 
   function revoke(id: string, keepalive = false) {
+    if (revoked.has(id)) return;
+    revoked.add(id);
     void viewerPost("close", { id }, keepalive).catch(() => {});
   }
 
@@ -64,13 +77,23 @@
     trackPending = false;
     busy = true;
     try {
+      if (entry.source === "remote" && revoked.has(entry.presentation.id)) {
+        result = { problem: "remoteGrantExpired" };
+        return;
+      }
       labels ??= await viewerLabels();
-      if (!current || attempt !== request) return;
-      const opened = await resolveViewer(entry);
+      if (!current || attempt !== request) {
+        if (entry.source === "remote") revoke(entry.presentation.id);
+        return;
+      }
+      const opened = await resolveViewer(approveOnlineOnly(entry, approvedOnlineOnly));
       if (current && attempt === request) result = opened;
       else if ("id" in opened && opened.id) revoke(opened.id);
     } catch {
-      if (current && attempt === request) result = { problem: "libraryUnavailable" };
+      if (current && attempt === request) {
+        if (entry.source === "remote") revoke(entry.presentation.id);
+        result = { problem: "libraryUnavailable" };
+      }
     } finally {
       if (current && attempt === request) busy = false;
     }
@@ -163,7 +186,8 @@
   onMount(() => {
     const unload = () => {
       current = false;
-      if (session?.id) revoke(session.id, true);
+      const activeId = session?.id ?? (entry.source === "remote" ? entry.presentation.id : undefined);
+      if (activeId) revoke(activeId, true);
     };
     const reload = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -250,7 +274,7 @@
       </form>
     {/if}
   </div>
-  {#if session && labels}
+  {#if session && labels && !remoteSession}
     <details class="viewer-options">
       <summary>{labels.strings.nextOverlays}</summary>
       <form
@@ -286,12 +310,18 @@
           <dd class="filename"><bdi>{entry.name}</bdi></dd>
         </div>
       {/if}
+      {#if entry.source === "remote"}
+        <div>
+          <dt>{t.remote.destinationLabel}</dt>
+          <dd class="filename"><bdi>{entry.destination}</bdi></dd>
+        </div>
+      {/if}
       {#if session}<div>
-          <dt>{t.reference}</dt>
+          <dt>{remoteSession ? t.remote.referenceLabel : t.reference}</dt>
           <dd class="filename"><bdi>{session.files.reference.name}</bdi></dd>
         </div>{/if}
     </dl>
-    {#if session}<p>{t.local}</p>{/if}
+    {#if session}<p>{entry.source === "remote" ? t.remote.notice(entry.destination) : t.local}</p>{/if}
   </div>
   {#if busy}
     <p class="sheet viewer-loading" role="status">{t.loading}</p>
@@ -300,27 +330,44 @@
       <TriangleAlert size={18} aria-hidden="true" />
       <div>
         <p role="alert">
-          {t.problems[problem as keyof typeof t.problems] ?? labels?.strings[problem] ?? t.problems.libraryUnavailable}
+          {t.problems[problem as keyof typeof t.problems] ??
+            (problem.startsWith("remote") ? remoteViewerProblemMessage(problem) : undefined) ??
+            labels?.strings[problem] ??
+            t.problems.libraryUnavailable}
         </p>
         <div class="viewer-recovery">
-          {#if problem === "indexMissing"}
+          {#if problem === "trackOnlineOnly" && problemOnlineOnly.length}
+            <button class="ui-button" data-size="small" type="button" onclick={() => onlineDialog?.showModal()}>
+              {text.downloadAndContinue}
+            </button>
+          {:else if problem === "indexMissing"}
             {#if repair}<button class="quiet" type="button" onclick={repair}>{t.repair}</button>{/if}
             <a class="ui-button" data-size="small" href={indexHref}>{t.indexTool}</a>
-          {:else if problem.startsWith("reference")}
-            <a class="ui-button" data-size="small" href="#references">{t.references}</a>
+          {:else if problem.startsWith("reference") || problem === "onlineOnlyTooMany"}
+            <a class="ui-button" data-size="small" href="/next/references/genomes">{t.references}</a>
           {:else if problem === "trackMissing"}
-            <a class="ui-button" data-size="small" href="#add">{t.add}</a>
+            <a class="ui-button" data-size="small" href="/next/add">{t.add}</a>
           {:else if problem === "trackDenied"}
-            <a class="ui-button" data-size="small" href="#settings">{text.settings}</a>
+            <a class="ui-button" data-size="small" href="/next/settings">{text.settings}</a>
           {:else if problem === "headerToolMissing"}
-            <a class="ui-button" data-size="small" href="#settings/tools">{t.setupTools}</a>
+            <a class="ui-button" data-size="small" href="/next/tools/programs">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
-            <a class="ui-button" data-size="small" href="#library">{t.library}</a>
+            <a class="ui-button" data-size="small" href="/next/">{t.library}</a>
           {/if}
-          <button class="quiet" type="button" onclick={load}>{t.retry}</button>
+          {#if !remoteSession}<button class="quiet" type="button" onclick={() => load()}>{t.retry}</button>{/if}
         </div>
       </div>
     </div>
+    {#if problem === "trackOnlineOnly" && problemOnlineOnly.length}
+      <OnlineOnlyDialog
+        bind:dialog={onlineDialog}
+        name={problemFile ?? entry.name}
+        confirm={() => {
+          approvedOnlineOnly = [...approvedOnlineOnly, ...problemOnlineOnly];
+          void load();
+        }}
+      />
+    {/if}
   {:else if session && labels}
     {#key iframeVersion}
       <iframe

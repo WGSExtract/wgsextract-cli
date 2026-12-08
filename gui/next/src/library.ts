@@ -1,5 +1,8 @@
 import { desktopFetch, desktopJson } from "./desktop-api.ts";
+import { HttpStatusError } from "./settings/api.ts";
+import type { Progress } from "./jobs/api.ts";
 import { isRecord } from "./json.ts";
+import { syncPersonPhotoCache } from "./person-photo.ts";
 import { watchServerEvents } from "./server-events.ts";
 import type { SexEvidence } from "./sample-sex.ts";
 import type { RepairHint } from "./repair.ts";
@@ -24,7 +27,7 @@ export interface GenomeFile {
   caller?: string;
   kit?: string;
   size_gb: number;
-  status: "ready" | "needs_fix" | "being_made";
+  status: "ready" | "needs_fix" | "being_made" | "online_only";
   job?: string;
   active_job?: string;
   location?: string;
@@ -33,11 +36,13 @@ export interface GenomeFile {
   folder?: string;
   readiness?: {
     repairs?: RepairHint[];
-    index?: "present" | "missing";
+    index?: "present" | "missing" | "stale";
     index_blocker?: string;
     variant_problem?: string;
     variant_check_pending?: boolean;
+    fastq_uncompressed?: boolean;
     quick_compress?: boolean;
+    quick_sort?: boolean;
     possible_source_names?: string[];
     coordinate_sorted?: boolean;
     catalog_reference?: "installed" | "missing" | "unindexed" | "incomplete";
@@ -48,6 +53,16 @@ export interface GenomeFile {
   sources_complete?: boolean;
   person_sources_complete?: boolean;
   result_ids?: string[];
+  origin?: "lab" | "generated";
+  primary?: boolean;
+}
+
+export interface PersonAvatar {
+  path: string;
+  mtime: number;
+  media_type: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif" | "image/heic" | "image/heif";
+  etag?: string;
+  removable?: boolean;
 }
 
 export interface Person {
@@ -55,10 +70,13 @@ export interface Person {
   name: string;
   note?: string;
   relationship?: string;
+  first_tested?: string;
   folder?: string;
   location?: string;
   removed?: boolean;
   sex_evidence?: SexEvidence;
+  avatar?: PersonAvatar;
+  catalog_unreadable?: boolean;
   files: GenomeFile[];
 }
 
@@ -98,11 +116,19 @@ function displayFile(file: WireFile): GenomeFile {
 }
 
 async function json<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error(`Library request returned ${response.status}`);
+  if (!response.ok) throw new HttpStatusError(response.status, `Library request returned ${response.status}`);
   return desktopJson<T>(response);
 }
 
+let latestLibraryRead = 0;
+const photoCleanupSignals = new WeakSet<AbortSignal>();
+
 export async function readLibrary(signal: AbortSignal, includeUnlisted = false, remote = false) {
+  if (!photoCleanupSignals.has(signal)) {
+    photoCleanupSignals.add(signal);
+    signal.addEventListener("abort", () => syncPersonPhotoCache([]), { once: true });
+  }
+  const readId = ++latestLibraryRead;
   const endpoint = remote ? "/api/next/library" : includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library";
   const libraryResponse = await desktopFetch(endpoint, { signal });
   if (libraryResponse.status === 404) {
@@ -110,14 +136,19 @@ export async function readLibrary(signal: AbortSignal, includeUnlisted = false, 
     return null;
   }
   const library = await json<WireLibrary>(libraryResponse);
+  const people = library.people
+    .filter((person) => !person.removed)
+    .map((person) => ({ ...person, files: person.files.map(displayFile) }));
+  const disks = remote ? [] : await readDisks(signal, true);
+  if (readId === latestLibraryRead && !signal.aborted) {
+    syncPersonPhotoCache(people);
+  }
   return {
-    people: library.people
-      .filter((person) => !person.removed)
-      .map((person) => ({ ...person, files: person.files.map(displayFile) })),
+    people,
     unassigned: library.unassigned.map(displayFile),
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
-    disks: remote ? [] : await readDisks(signal, true),
+    disks,
   } satisfies Library & { disks: Disk[] };
 }
 
@@ -148,25 +179,57 @@ export async function readDisks(signal: AbortSignal, optional = false): Promise<
   );
 }
 
-export interface JobUpdate {
-  stage?: string;
-  fraction?: number;
-}
+export type JobUpdate = Progress;
 
 export type TerminalJobStatus = "succeeded" | "failed" | "cancelled" | "interrupted";
 
+const stepStatuses = new Set<NonNullable<Progress["step_status"]>>([
+  "planned",
+  "running",
+  "skipped",
+  "succeeded",
+  "failed",
+]);
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function readStepStatus(value: unknown): Progress["step_status"] {
+  return typeof value === "string" && stepStatuses.has(value as NonNullable<Progress["step_status"]>)
+    ? (value as NonNullable<Progress["step_status"]>)
+    : undefined;
+}
+
+function readWorkingCopy(value: unknown): Progress["working_copy"] {
+  if (!isRecord(value)) return undefined;
+  const bytes = nonNegativeNumber(value.bytes);
+  const idleHours = nonNegativeNumber(value.idle_hours);
+  return bytes !== undefined && idleHours !== undefined ? { bytes, idle_hours: idleHours } : undefined;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export function readProgress(data: string): JobUpdate {
   const value: unknown = JSON.parse(data);
-  if (!value || typeof value !== "object") return {};
-  const fraction = "fraction" in value ? value.fraction : null;
-  const stage = "stage" in value && typeof value.stage === "string" ? value.stage : undefined;
-  return {
-    stage,
-    fraction:
-      typeof fraction === "number" && Number.isFinite(fraction) && fraction >= 0 && fraction <= 1
-        ? fraction
-        : undefined,
+  if (!isRecord(value)) return {};
+  const fraction = nonNegativeNumber(value.fraction);
+  const scope = value.fraction_scope;
+  const entries: Progress = {
+    stage: optionalString(value.stage),
+    step: optionalString(value.step),
+    step_status: readStepStatus(value.step_status),
+    message: optionalString(value.message),
+    fraction: fraction !== undefined && fraction <= 1 ? fraction : undefined,
+    fraction_scope: scope === "job" || scope === "step" ? scope : undefined,
+    bytes_done: nonNegativeNumber(value.bytes_done),
+    bytes_total: nonNegativeNumber(value.bytes_total),
+    eta_s: nonNegativeNumber(value.eta_s),
+    working_copy: readWorkingCopy(value.working_copy),
   };
+  return Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry !== undefined));
 }
 
 export function watchJob(

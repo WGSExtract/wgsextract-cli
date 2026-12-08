@@ -105,7 +105,7 @@
         disabled={revealing !== undefined}
         onclick={() => reveal(folderReceipt)}
       >
-        <FolderOpen size={15} aria-hidden="true" />
+        <FolderOpen size={16} aria-hidden="true" />
         {message("next.ui.jobs.resultFiles.show-in-folder")}
       </button>
     {/if}
@@ -189,7 +189,9 @@
       <p>
         {message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}
       </p>
-      <p><a href="#learn/files/kits">{message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}</a></p>
+      <p>
+        <a href="/next/learn/files/kits">{message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}</a>
+      </p>
     </details>
   {/if}
 </section>

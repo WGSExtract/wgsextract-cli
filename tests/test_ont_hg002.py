@@ -43,13 +43,13 @@ def _query(vcf: Path, fmt: str, *extra: str) -> list[list[str]]:
 
 @pytest.fixture(scope="module")
 def aligned(tmp_path_factory) -> tuple[Path, Path]:
-    """(BAM, reference): the fixture reads through `wgsextract align`."""
+    """(BAM, reference): the fixture reads through `wgsextract reads align`."""
     tmp = tmp_path_factory.mktemp("ont_hg002")
     ref = tmp / "ref.fa"
     shutil.copy(FIXTURE / "ref.fa", ref)
     out = tmp / "aligned"
     run_wgsextract(
-        "align", "--r1", str(FIXTURE / "reads.fastq.gz"), "--ref", str(ref),
+        "reads", "align", "--r1", str(FIXTURE / "reads.fastq.gz"), "--ref", str(ref),
         "--outdir", str(out), "--sample", "HG002", "--threads", "2",
     )  # fmt: skip
     (bam,) = out.glob("*.bam")

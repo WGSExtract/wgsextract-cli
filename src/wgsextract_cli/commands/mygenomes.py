@@ -10,13 +10,14 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesAddParams,
     MyGenomesImportParams,
     MyGenomesListParams,
+    MyGenomesMigrateParams,
     MyGenomesRemoveParams,
     MyGenomesScanParams,
     MyGenomesSetParams,
     MyGenomesShowParams,
 )
 from wgsextract_cli.cli.registration.mygenomes import register as register
-from wgsextract_cli.core.genome_library import fastq_mate
+from wgsextract_cli.core.genome_library import GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import (
     SINGLETS_FOLDER,
     Entry,
@@ -31,8 +32,12 @@ from wgsextract_cli.core.mygenomes.plan import (
     catalog_file,
     remove_entry,
     remove_files,
+    set_entry_metadata,
+    set_origin,
+    set_primary,
 )
 from wgsextract_cli.core.mygenomes.scan import scan
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_workspace import FACTS, SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -90,6 +95,8 @@ def _file_line(view: dict[str, Any]) -> str:
     notes = [view["origin"], view["role"]]
     if view["archive"]:
         notes.append("zipped")
+    if view.get("online_only"):
+        notes.append("online only")
     if not view["exists"]:
         notes.append("missing")
     return f"  {view['path']}  ({', '.join(notes)})"
@@ -104,6 +111,8 @@ def run_show(params: MyGenomesShowParams) -> None:
     details = {**summary(found, files), "file_list": [v.to_json() for v in files]}
     current_result().set_details(details)
     human_output(f"{found.name} ({found.id}): {found.folder}")
+    if photo := details.get("photo"):
+        human_output(f"  Photo: {photo['path']} ({photo['media_type']})")
     for view in details["file_list"]:
         human_output(_file_line(view))
 
@@ -131,7 +140,13 @@ def run_scan(params: MyGenomesScanParams) -> None:
     missing = [str(p) for p in params.paths if not p.exists()]
     if missing:
         raise WGSExtractError(f"Not found: {', '.join(missing)}")
-    plan = scan(list(params.paths), entries(params.library), params.library)
+    plan = scan(
+        list(params.paths),
+        entries(params.library),
+        params.library,
+        layout=params.layout,  # type: ignore[arg-type]
+        origin_mode=params.origin_mode,  # type: ignore[arg-type]
+    )
     current_result().set_details(plan)
     human_output(
         f"{len(plan['entries'])} entries and {len(plan['singlets'])} Microarray "
@@ -195,7 +210,16 @@ def run_add(params: MyGenomesAddParams) -> None:
             [{"id": made.id, "name": made.name, "created": True, "added": []}]
         )
         return
-    plan = scan(list(params.paths), entries(params.library), params.library)
+    for path in params.paths:
+        if path.is_file() and is_cloud_offline_path(path):
+            raise UsageError(online_only_message(path))
+    plan = scan(
+        list(params.paths),
+        entries(params.library),
+        params.library,
+        layout=params.layout,  # type: ignore[arg-type]
+        origin_mode=params.origin_mode,  # type: ignore[arg-type]
+    )
     proposals = [*plan["entries"], *plan["singlets"]]
     if params.only:
         unknown = set(params.only) - {p["key"] for p in proposals}
@@ -258,35 +282,10 @@ def run_remove(params: MyGenomesRemoveParams) -> None:
     )
 
 
-def _set_primary(target: Entry, path: Path) -> None:
-    f = target.find(path)
-    if f is None:
-        raise UsageError(f"{path} is not a file of {target.id}; add it first.")
-    if f.role == "alignment":
-        target.set_primary("alignment", f.path)
-    elif f.role == "vcf":
-        target.set_primary("vcf", f.path)
-    elif f.role == "fastq":
-        target.set_primary(
-            "fastq_r2" if fastq_mate(f.path) == 2 else "fastq_r1", f.path
-        )
-    else:
-        raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
-
-
-def _set_origin(target: Entry, path: Path, origin: Origin, library: Path) -> None:
-    f = target.find(path)
-    if f is None:
-        absolute = path.absolute()
-        # A file the entry's folder holds is listed without being catalogued.
-        if not absolute.is_relative_to(target.folder) or target.is_excluded(absolute):
-            raise UsageError(f"{path} is not a file of {target.id}; add it first.")
-        f = catalog_file(absolute, library)
-        target.files.append(f)
-    f.origin = origin
-
-
 def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
+    """Mark the files ``--lab`` and ``--generated`` name on the entries that
+    hold them, unsaved, so a single entry is saved once with its other
+    changes."""
     lab: Origin = "lab"
     generated: Origin = "generated"
     marks = [(Path(p), lab) for p in params.lab or ()] + [
@@ -301,31 +300,46 @@ def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
     ):
         for path in paths:
             origin = next(o for p, o in marks if p == path)
-            _set_origin(target, path, origin, library)
-        target.save()
+            set_origin(target, path, origin, library)
         changed.append(target)
     return changed
+
+
+def _save_testers(testers: list[Entry]) -> None:
+    """Save each Microarray Singlets tester's own catalog. One refused because
+    the app saved it meanwhile says which testers were already saved."""
+    saved: list[str] = []
+    for tester in testers:
+        try:
+            tester.save()
+        except GenomeConfigChanged as error:
+            if not saved:
+                raise
+            raise GenomeConfigChanged(
+                f"{error} The changes to {', '.join(saved)} were already saved; "
+                "running the same command again is safe."
+            ) from error
+        saved.append(tester.id)
 
 
 def run_set(params: MyGenomesSetParams) -> None:
     changed = _set_origins(params)
     if params.entry.strip("/") == SINGLETS_FOLDER:
+        _save_testers(changed)
         current_result().set_details(
             {"id": SINGLETS_FOLDER, "changed": [t.id for t in changed]}
         )
         human_output(f"Updated {len(changed)} Microarray Singlets tester(s).")
         return
     target = changed[0] if changed else entry(params.entry, params.library)
-    if params.name is not None:
-        if not params.name.strip():
-            raise UsageError("--name can't be empty.")
-        target.name = params.name.strip()
-    if params.sample_id is not None:
-        target.sample_id = params.sample_id.strip()
-    if params.first_tested is not None:
-        target.first_tested = params.first_tested.strip()
+    set_entry_metadata(
+        target,
+        name=params.name,
+        sample_id=params.sample_id,
+        first_tested=params.first_tested,
+    )
     for path in params.primary or ():
-        _set_primary(target, Path(path))
+        set_primary(target, Path(path))
     target.save()
     if params.sex is not None:
         sex = FACTS["sex"].normalize(params.sex)
@@ -335,11 +349,36 @@ def run_set(params: MyGenomesSetParams) -> None:
     human_output(f"Updated {target.id}: {details['name']}")
 
 
+def run_migrate(params: MyGenomesMigrateParams) -> None:
+    from wgsextract_cli.core.command_migration import migrate_workspace
+
+    summary_result = migrate_workspace(
+        params.paths,
+        library=params.mygenomes_library,
+    )
+    current_result().set_details(summary_result.to_dict())
+    message = (
+        f"Command-name migration (v{summary_result.version}): "
+        f"scanned {summary_result.scanned} JSON file(s), "
+        f"rewrote {summary_result.rewritten}, "
+        f"left {summary_result.unchanged} unchanged, "
+        f"skipped {summary_result.skipped}."
+    )
+    if summary_result.skipped_roots:
+        skipped_list = ", ".join(summary_result.skipped_roots)
+        message += (
+            f" Skipped {len(summary_result.skipped_roots)} locked folder(s): "
+            f"{skipped_list} (stop the running server and re-run to migrate it)."
+        )
+    human_output(message)
+
+
 __all__ = [
     "register",
     "run_add",
     "run_import",
     "run_list",
+    "run_migrate",
     "run_remove",
     "run_scan",
     "run_set",

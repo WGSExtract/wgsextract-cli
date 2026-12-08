@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import sys
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,7 +14,11 @@ from typing import Literal
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.paths import stat_identity_time_ns
+from wgsextract_cli.core.paths import (
+    is_cloud_offline,
+    is_reparse_link,
+    stat_identity_time_ns,
+)
 from wgsextract_cli.core.quick_sex import SexEvidence
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -31,7 +36,7 @@ from .library_people import (
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
-FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "unknown"]
 MAX_DEPTH = 8
 MAX_ENTRIES = 20_000
 MAX_FILES = 2_000
@@ -67,24 +72,48 @@ def _read_head(path: Path) -> bytes:
 
 
 def _kind(
-    path: Path, read_head: Callable[[Path], bytes] = _read_head
+    path: Path,
+    read_head: Callable[[Path], bytes] = _read_head,
+    *,
+    allow_read: bool = True,
 ) -> FileKind | None:
     name = path.name.lower()
     for kind, suffixes in _SUFFIXES:
         if name.endswith(suffixes):
             return kind
-    if path.suffix.lower() not in {".txt", ".csv", ".tsv", ".zip"}:
+    gz_raw = name.endswith((".txt.gz", ".csv.gz", ".tsv.gz"))
+    if not gz_raw and path.suffix.lower() not in {".txt", ".csv", ".tsv", ".zip"}:
         return None
+    if not allow_read:
+        return "unknown"
     if name.endswith(".zip"):
         return (
             "RAW"
             if name.startswith(
-                ("genome_", "23andme", "ancestrydna", "myheritage", "ftdna")
+                (
+                    "genome_",
+                    "23andme",
+                    "ancestrydna",
+                    "myheritage",
+                    "ftdna",
+                    "livingdna",
+                )
             )
             else None
         )
-    head = read_head(path).lower()
-    if any(vendor in head for vendor in (b"23andme", b"ancestrydna", b"myheritage")):
+    raw_head = read_head(path)
+    if gz_raw and raw_head[:2] == b"\x1f\x8b":
+        try:
+            raw_head = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(
+                raw_head, 4096
+            )
+        except zlib.error:
+            return None
+    head = raw_head.lower()
+    if any(
+        vendor in head
+        for vendor in (b"23andme", b"ancestrydna", b"myheritage", b"living dna")
+    ):
         return "RAW"
     for line in head.splitlines():
         columns = line.replace(b'"', b"").lstrip(b"# ").replace(b",", b"\t").split()
@@ -106,10 +135,29 @@ def _header_only(path: Path, size: int) -> bool:
     return True
 
 
-def _linked(info: os.stat_result) -> bool:
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
+def is_linked(info: os.stat_result) -> bool:
+    """Return True for symlinks and link or unknown Windows reparse points."""
+    return is_reparse_link(info)
+
+
+_linked = is_linked
+
+
+def _file_info(path: Path, entry_info: os.stat_result) -> os.stat_result | None:
+    """Resolve regular-file stat, tolerating Windows lstat zeroing cloud tags."""
+    # Windows DirEntry.stat omits inode and device numbers, while lstat may zero
+    # st_reparse_tag on verified non-link cloud reparse points.
+    entry_cloud_reparse = bool(
+        getattr(entry_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ) and not _linked(entry_info)
+    info = path.lstat() if sys.platform == "win32" else entry_info
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return None
+    if _linked(info) and not (
+        entry_cloud_reparse and getattr(info, "st_reparse_tag", 0) == 0
+    ):
+        return None
+    return info
 
 
 def _workspace(
@@ -124,6 +172,8 @@ def _workspace(
         return None
     if _linked(info) or not stat.S_ISREG(info.st_mode):
         return None
+    if is_cloud_offline(info):
+        return workspace, WorkspaceState({})
     doc = (
         read_workspace(workspace.path, max_bytes=MAX_WORKSPACE_BYTES)
         if read_facts and info.st_size <= MAX_WORKSPACE_BYTES
@@ -293,10 +343,8 @@ def scan_library(
                         truncated = True
                         continue
                     try:
-                        if entry.is_symlink() or (
-                            os.name == "nt"
-                            and _linked(entry.stat(follow_symlinks=False))
-                        ):
+                        entry_info = entry.stat(follow_symlinks=False)
+                        if entry.is_symlink() or _linked(entry_info):
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             if depth < MAX_DEPTH:
@@ -310,32 +358,31 @@ def scan_library(
                             continue
                         if preview and not path.name.lower().endswith(_SUFFIXES[3][1]):
                             continue
-                        # Windows DirEntry.stat omits inode and device numbers.
-                        info = (
-                            path.lstat()
-                            if os.name == "nt"
-                            else entry.stat(follow_symlinks=False)
-                        )
-                        if _linked(info) or not stat.S_ISREG(info.st_mode):
+                        info = _file_info(path, entry_info)
+                        if info is None:
                             continue
-                        kind = _kind(path)
+                        online_only = is_cloud_offline(entry_info) or is_cloud_offline(
+                            info
+                        )
+                        kind = _kind(path, allow_read=not online_only)
                         if kind is None or (
-                            kind == "RAW" and _header_only(path, info.st_size)
+                            not online_only
+                            and kind == "RAW"
+                            and _header_only(path, info.st_size)
                         ):
+                            continue
+                        if preview and (kind != "VCF" or online_only):
                             continue
                         file = LibraryFile(
                             id=_id(path),
                             name=entry.name,
                             kind=kind,
                             size_bytes=info.st_size,
-                            status="ready",
+                            status="online_only" if online_only else "ready",
                         )
                         if assign_owner and subfolder:
                             file["folder"] = subfolder
-                        if preview:
-                            if kind != "VCF":
-                                continue
-                        elif workspace:
+                        if not preview and not online_only and workspace:
                             _add_facts(file, path, *workspace)
                             workspaces[file["id"]] = workspace
                     except OSError:

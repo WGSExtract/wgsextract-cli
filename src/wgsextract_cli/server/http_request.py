@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 MAX_BODY_BYTES = 1 << 20
 BODY_TIMEOUT_SECONDS = 10.0
+ERROR_DRAIN_MAX_BYTES = 64 * 1024
+ERROR_DRAIN_TIMEOUT_SECONDS = 1.0
 
 
 def check_http_singletons(headers: Message[str, str]) -> None:
@@ -31,7 +33,12 @@ def check_http_singletons(headers: Message[str, str]) -> None:
     )
 
 
-def body_length(headers: Message[str, str], *, required: bool = True) -> int:
+def body_length(
+    headers: Message[str, str],
+    *,
+    required: bool = True,
+    max_bytes: int = MAX_BODY_BYTES,
+) -> int:
     if "Transfer-Encoding" in headers:
         raise RequestError(400, "bad_length", "Transfer-Encoding is not supported.")
     lengths = headers.get_all("Content-Length", [])
@@ -44,10 +51,10 @@ def body_length(headers: Message[str, str], *, required: bool = True) -> int:
         raise RequestError(400, "bad_length", "Invalid Content-Length.")
     # Strip leading zeros, then bound before int() on all Python versions.
     digits = value.lstrip("0")
-    if len(digits) > len(str(MAX_BODY_BYTES)):
+    if len(digits) > len(str(max_bytes)):
         raise RequestError(413, "too_large", "The request body is too large.")
     length = int(digits or "0")
-    if length > MAX_BODY_BYTES:
+    if length > max_bytes:
         raise RequestError(413, "too_large", "The request body is too large.")
     return length
 
@@ -68,9 +75,14 @@ def decode_body(raw: bytes, headers: Message[str, str]) -> object:
         raise RequestError(400, "bad_json", f"Invalid JSON: {error}") from None
 
 
-def read_request_body(handler: LimitedHandler) -> bytes:
-    length = body_length(handler.headers)
-    raw = handler.read_body(length, timeout=BODY_TIMEOUT_SECONDS) if length else b""
+def read_request_body(
+    handler: LimitedHandler,
+    *,
+    max_bytes: int = MAX_BODY_BYTES,
+    timeout: float = BODY_TIMEOUT_SECONDS,
+) -> bytes:
+    length = body_length(handler.headers, max_bytes=max_bytes)
+    raw = handler.read_body(length, timeout=timeout) if length else b""
     if len(raw) != length:
         raise RequestError(400, "bad_length", "Incomplete request body.")
     return raw
@@ -78,6 +90,30 @@ def read_request_body(handler: LimitedHandler) -> bytes:
 
 def read_json_body(handler: LimitedHandler) -> object:
     return decode_body(read_request_body(handler), handler.headers)
+
+
+def drain_unread_body(
+    handler: LimitedHandler,
+    *,
+    max_bytes: int | None = None,
+    timeout: float | None = None,
+) -> None:
+    """Drain a small unread fixed-length body before closing on an error.
+
+    Closing a socket while request bytes remain unread can trigger a TCP RST
+    on Windows before the client reads the error response. Never wait on
+    chunked, invalid, or oversized bodies.
+    """
+    if handler.body_read:
+        return
+    limit = ERROR_DRAIN_MAX_BYTES if max_bytes is None else max_bytes
+    drain_timeout = ERROR_DRAIN_TIMEOUT_SECONDS if timeout is None else timeout
+    try:
+        length = body_length(handler.headers, required=False, max_bytes=limit)
+    except RequestError:
+        return
+    if length:
+        handler.drain_body(length, timeout=drain_timeout)
 
 
 def check_request(handler: Handler, path: str, *, preflight: bool = False) -> None:

@@ -301,7 +301,7 @@ def _annotation_notices(vcf: str, annotations: Sequence[str], notices: Notices) 
         (("vep", "snpeff"), "consequence", "consequences", f"wgsextract vep run --vcf-input {path}"),
         (("clinvar",), "clinvar", "ClinVar significance", f"wgsextract vcf clinvar --vcf-input {path}"),
         (("gnomad",), "gnomad", "gnomAD frequencies", f"wgsextract vcf gnomad --vcf-input {path}"),
-        (("acmg",), "acmg", "research-only ACMG classes", f"wgsextract vcf acmg --vcf-input {path}"),
+        (("acmg",), "acmg", "research-only ACMG classes", f"wgsextract health acmg --vcf-input {path}"),
     )  # fmt: skip
     for names, key, label, command in needed:
         if not any(name in annotations for name in names):

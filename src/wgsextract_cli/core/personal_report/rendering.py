@@ -48,7 +48,7 @@ RenderedSection = (
 )
 
 NOT_DIAGNOSIS = "Technical result, not diagnosis."
-# The disclaimer of findings from automated ACMG classes (`vcf acmg`).
+# The disclaimer of findings from automated ACMG classes (`health acmg`).
 RESEARCH_ONLY = "Research use only; not a diagnosis."
 # Section warning: a newer attempt failed; the section shows an older result.
 NEWER_ATTEMPT_FAILED = "newer_attempt_failed"
@@ -98,6 +98,14 @@ def _h(value: object) -> str:
 
 def _link(text: object, href: str | None) -> str:
     return f'<a href="{_h(href)}">{_h(text)}</a>' if href else _h(text)
+
+
+def _external_link(text: object, href: str | None) -> str:
+    if not href:
+        return _h(text)
+    return (
+        f'<a href="{_h(href)}" target="_blank" rel="noopener noreferrer">{_h(text)}</a>'
+    )
 
 
 def _source_links(
@@ -497,7 +505,7 @@ def _html_findings(
         call = _h(_call_text(v))
         why = "; ".join(reasons.get(r, r) for r in f["confidence_reasons"])
         detail = _h(f["detail"]) + (f"<br><i>{_h(f['note'])}</i>" if f["note"] else "")
-        links = _finding_links(f["links"], _link)
+        links = _finding_links(f["links"], _external_link)
         evidence = f["evidence"]
         out.append(
             f"<tr><td>{_h(f['label'])}</td><td>{_h(f['value'])}"

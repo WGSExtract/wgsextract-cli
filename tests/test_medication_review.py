@@ -5,7 +5,7 @@ The CPIC database is the pinned release's rows for a few drugs
 (tests/fixtures/cpic_mini), served by a counted download: the network is the
 only boundary mocked. PharmCAT and Cyrius results are their manifests and
 outputs, as the earlier PGx safety fixes (#842, #843, #844) left them; the
-end-to-end case runs ``vcf pharmcat`` with real bcftools on a gVCF."""
+end-to-end case runs ``health pgx`` with real bcftools on a gVCF."""
 
 import gzip
 import hashlib
@@ -86,7 +86,7 @@ def _pharmcat(
     outside: tuple[str, ...] = (),
     truncated: bool = False,
 ) -> None:
-    """A `vcf pharmcat` run: each gene's alternatives and the confidence label
+    """A `health pgx` run: each gene's alternatives and the confidence label
     (and reasons) of its calls; ``truncated``: only a manifest listing part of
     them, without the confidence table."""
     reports = {
@@ -121,7 +121,7 @@ def _pharmcat(
     manifest = _manifest(
         folder,
         "HG002.phenotype.json",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((folder / "HG002.vcf.gz", "input"),),
         outputs=((phenotypes, "pharmcat_phenotypes"),)
         + (() if truncated else ((table, "confidence_table"),)),
@@ -142,7 +142,7 @@ def _cyrius(folder: Path, **metrics: Any) -> None:
     _manifest(
         folder,
         "HG002_cyp2d6",
-        "typing cyp2d6",
+        "health cyp2d6",
         inputs=((folder / "HG002.cram", "input"),),
         outputs=((_touch(folder / "HG002_cyp2d6.tsv"), "cyp2d6_calls"),),
         metrics={"median_depth": 31.0, **metrics},
@@ -223,8 +223,8 @@ def test_1176_only_confident_reference_evidence_gives_a_cpic_advisory(
                      f"END={end}\tGT:DP:GQ\t{value}\n")  # fmt: skip
     folder = _sample(tmp_path)
     vcf = _vcf(folder / "HG002.g.vcf.gz", "".join(lines), header=QUALITY_HEADER)
-    api.vcf.pharmcat(
-        api.VcfPharmcatParams(vcf_input=Path(vcf), pharmcat_dir=release, outdir=folder)
+    api.health.pgx(
+        api.HealthPgxParams(vcf_input=Path(vcf), pharmcat_dir=release, outdir=folder)
     )
     section = _review(folder, {"name": "clopidogrel", "population": "CVI ACS PCI"})
     finding = _advisories(section)["clopidogrel"]
@@ -550,7 +550,7 @@ def test_1176_hla_outside_call_must_match_the_t1k_call_it_rests_on(
     _manifest(
         folder,
         "HG002_hla",
-        "typing hla",
+        "health hla",
         inputs=((folder / "HG002.cram", "input"),),
         metrics={"HLA-A": "*02:01:01/*01:01:01", "HLA-B": "*57:01:01/*08:01:01"},
     )

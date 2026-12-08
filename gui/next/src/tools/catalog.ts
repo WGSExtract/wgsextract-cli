@@ -1,3 +1,4 @@
+import { jobLinkSlug } from "../router.ts";
 import { message } from "../locale.ts";
 // Navigation only. Operation availability, fields and defaults come from the server.
 import { fileTools } from "./file-catalog.ts";
@@ -16,7 +17,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.realign");
     },
-    ops: ["realign"],
+    ops: ["reads/realign"],
     group: "Align",
     keywords: "bwa bwa-mem2 bwa-mem3 minimap2 reference build",
   },
@@ -25,7 +26,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.align-fastq");
     },
-    ops: ["align"],
+    ops: ["reads/align"],
     group: "Align",
     keywords: "fastq bwa bwa-mem2 bwa-mem3 minimap2",
   },
@@ -34,9 +35,9 @@ const entries = [
     get label() {
       return message("next.data.catalog.ancestry-proportions");
     },
-    ops: ["qc/ancestry"],
+    ops: ["ancestry/admixture"],
     group: "Lineage",
-    keywords: "admixture ancestral roots ancestry proportions k7 k12 hgdp populations",
+    keywords: "admixture ancestral roots ancestry mixture k7 k12 hgdp populations",
   },
   {
     slug: "annotate-vcf",
@@ -59,7 +60,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.basecall-nanopore-signal");
     },
-    ops: ["basecall"],
+    ops: ["reads/basecall"],
     group: "Long reads",
   },
   {
@@ -84,7 +85,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.vcf-gene-callability");
     },
-    ops: ["vcf/callability"],
+    ops: ["health/callability"],
     group: "Quality",
   },
   {
@@ -101,8 +102,9 @@ const entries = [
     get label() {
       return message("next.data.catalog.chromosome-sets");
     },
-    ops: ["extract/region", "extract/y-mt-extract"],
+    ops: ["extract/region"],
     group: "Extract",
+    keywords: "extract & transform y mt autosomes region",
   },
   {
     slug: "clair3",
@@ -138,7 +140,7 @@ const entries = [
     },
     ops: ["analyze/comprehensive"],
     group: "Reports",
-    keywords: "comprehensive pipeline significant haplogroups",
+    keywords: "workflows workflow comprehensive pipeline significant haplogroups",
   },
   {
     slug: "consensus",
@@ -164,6 +166,7 @@ const entries = [
     },
     ops: ["bam/to-cram", "bam/to-bam", "bam/to-ubam", "bam/unalign"],
     group: "Files",
+    keywords: "extract & transform bam cram ubam fastq",
   },
   {
     slug: "coverage-sample",
@@ -199,6 +202,7 @@ const entries = [
     },
     ops: ["raw/to-fasta", "raw/from-fasta"],
     group: "Extract",
+    keywords: "generate dfasta dfna diploid consensus fasta raw to-fasta",
   },
   {
     slug: "file-info",
@@ -207,7 +211,7 @@ const entries = [
     },
     ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip"],
     group: "Quality",
-    keywords: "identify integrity header md5",
+    keywords: "analyze & report identify integrity header md5",
   },
   {
     slug: "filter-vcf",
@@ -257,7 +261,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.merge-read-files");
     },
-    ops: ["bam/merge"],
+    ops: ["reads/merge"],
     group: "Files",
   },
   {
@@ -284,13 +288,14 @@ const entries = [
     },
     ops: ["microarray"],
     group: "Extract",
+    keywords: "generate microarray files dna test raw kit 23andme ancestrydna ftdna gedmatch",
   },
   {
     slug: "mt-haplogroup",
     get label() {
       return message("next.data.catalog.mtdna-haplogroup");
     },
-    ops: ["lineage/mt-haplogroup"],
+    ops: ["lineage/mt"],
     group: "Lineage",
     keywords: "haplogrep phylotree mitotree maternal",
   },
@@ -316,7 +321,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.research-panel-audit");
     },
-    ops: ["panel/audit"],
+    ops: ["health/panel/audit"],
     group: "Reports",
   },
   {
@@ -324,7 +329,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gene-panel-bed");
     },
-    ops: ["panel/bed"],
+    ops: ["health/panel/bed"],
     group: "Long reads",
   },
   {
@@ -334,13 +339,14 @@ const entries = [
     },
     ops: ["pet-align"],
     group: "Align",
+    keywords: "pet fastq dog cat align",
   },
   {
     slug: "pgs",
     get label() {
       return message("next.data.catalog.polygenic-scores");
     },
-    ops: ["score/pgs"],
+    ops: ["health/pgs"],
     group: "Reports",
     keywords: "prs pgs catalog trait risk",
   },
@@ -349,7 +355,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.pharmacogenomics");
     },
-    ops: ["vcf/pharmcat"],
+    ops: ["health/pgx"],
     group: "Annotate",
     keywords: "pharmcat medicines drugs cpic cyp2c19",
   },
@@ -384,7 +390,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.random-read-subset");
     },
-    ops: ["extract/bam-subset"],
+    ops: ["reads/subset"],
     group: "Extract",
   },
   {
@@ -401,7 +407,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.relatedness");
     },
-    ops: ["qc/relate"],
+    ops: ["ancestry/relate"],
     group: "Quality",
     keywords: "somalier family sample swap kinship",
   },
@@ -410,7 +416,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.repair-familytreedna-files");
     },
-    ops: ["repair/ftdna-bam", "repair/ftdna-vcf"],
+    ops: ["reads/repair", "repair/ftdna-vcf"],
     group: "Files",
     keywords: "ftdna gatk filter",
   },
@@ -421,14 +427,14 @@ const entries = [
     },
     ops: ["report"],
     group: "Reports",
-    keywords: "summary findings acmg secondary",
+    keywords: "analyze & report summary findings acmg secondary",
   },
   {
     slug: "research-acmg",
     get label() {
       return message("next.data.catalog.research-acmg-classes");
     },
-    ops: ["vcf/acmg"],
+    ops: ["health/acmg"],
     group: "Annotate",
   },
   {
@@ -462,7 +468,16 @@ const entries = [
     get label() {
       return message("next.data.catalog.sort-index");
     },
-    ops: ["bam/sort", "bam/index", "bam/unsort", "bam/unindex", "vcf/index", "vcf/bgzf", "ref/index"],
+    ops: [
+      "reads/sort",
+      "reads/index",
+      "reads/unsort",
+      "reads/unindex",
+      "vcf/sort",
+      "vcf/index",
+      "vcf/bgzf",
+      "ref/index",
+    ],
     group: "Files",
   },
   {
@@ -496,7 +511,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gene-typing");
     },
-    ops: ["typing/hla", "typing/cyp2d6", "typing/smn", "typing/str"],
+    ops: ["health/hla", "health/cyp2d6", "health/smn", "health/repeats"],
     group: "Annotate",
   },
   {
@@ -549,7 +564,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.y-haplogroup");
     },
-    ops: ["lineage/y-haplogroup"],
+    ops: ["lineage/y"],
     group: "Lineage",
     keywords: "yleaf yfull ftdna isogg paternal",
   },
@@ -561,6 +576,15 @@ const entries = [
     ops: ["lineage/y-str"],
     group: "Lineage",
     keywords: "ftdna yseq y-111 surname",
+  },
+  {
+    slug: "yfull",
+    get label() {
+      return message("next.data.catalog.yfull-upload");
+    },
+    ops: ["extract/y-mt-extract"],
+    group: "Extract",
+    keywords: "yfull y-mt t2t chm13 y chromosome mtdna bam upload",
   },
 ] as const satisfies readonly ToolLink[];
 
@@ -651,15 +675,16 @@ const pageOrder: Record<string, string[]> = {
   ],
   Reports: ["report", "pgs", "methylation", "comprehensive", "batch-file", "panel-audit"],
   Extract: [
-    "region",
+    "microarray",
+    "diploid-consensus",
+    "yfull",
     "mtdna",
     "y-chromosome",
+    "region",
     "unmapped",
-    "microarray",
     "read-subset",
     "chromosome-set",
     "consensus",
-    "diploid-consensus",
   ],
   Lineage: ["y-haplogroup", "mt-haplogroup", "y-str", "ancestry-proportions"],
 };
@@ -679,7 +704,7 @@ export function recipeReceiptHref(op: string, receipt: string, slug?: string) {
     slug === "scores" && op === "vcf/chain-annotate"
       ? catalog.find((item) => item.slug === slug)
       : catalog.find(({ ops }) => ops.includes(op));
-  if (tool) return `#tools/${tool.slug}?${new URLSearchParams({ op, receipt })}`;
+  if (tool) return `/next/tools/${tool.slug}?${new URLSearchParams({ op, receipt: jobLinkSlug(receipt) })}`;
 }
 
 export const operationLabels: Record<string, string> = {
@@ -698,17 +723,20 @@ export const operationLabels: Record<string, string> = {
   get "info/chip"() {
     return message("next.data.catalog.dna-test-chip-facts");
   },
-  get "bam/sort"() {
+  get "reads/sort"() {
     return message("next.data.catalog.coordinate-sort-and-index");
   },
-  get "bam/index"() {
+  get "reads/index"() {
     return message("next.data.catalog.index-bam-or-cram");
   },
-  get "bam/unsort"() {
+  get "reads/unsort"() {
     return message("next.data.catalog.make-an-unsorted-copy");
   },
-  get "bam/unindex"() {
+  get "reads/unindex"() {
     return message("next.data.catalog.remove-alignment-index");
+  },
+  get "vcf/sort"() {
+    return message("next.data.catalog.sort-vcf");
   },
   get "vcf/index"() {
     return message("next.data.catalog.index-vcf-or-bcf");

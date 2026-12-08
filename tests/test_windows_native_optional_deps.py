@@ -61,8 +61,8 @@ def test_1356_blocked_samblaster_uses_samtools_markdup(tmp_path, monkeypatch):
     # (subprocess.Popen[str]), which a replacement function can't take.
     monkeypatch.setattr(proc_registry, "spawn", launch)
     out = tmp_path / "aligned"
-    api.align.align(
-        api.AlignParams(
+    api.reads.align(
+        api.ReadsAlignParams(
             r1=reads.r1,
             r2=reads.r2,
             ref=reads.ref,

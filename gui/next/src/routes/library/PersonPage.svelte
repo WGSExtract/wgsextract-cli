@@ -1,13 +1,19 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
+  import Avatar from "../../components/Avatar.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
   import { useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
-  import { initials, type GenomeFile, type Person } from "../../library.ts";
+  import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import type { GenomeFile, Person } from "../../library.ts";
+  import { isHeicMediaType, PHOTO_ACCEPT, removePersonPhoto, uploadPersonPhoto } from "../../person-photo.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
@@ -19,9 +25,8 @@
     derivedFiles,
     fileIssue,
     isAlignment,
+    isGeneratedFile,
     isVariant,
-    referenceHref,
-    referenceIssue,
     toolFileHref,
   } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
@@ -31,6 +36,7 @@
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
+  import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -39,27 +45,37 @@
     jobs: store,
     work,
     api,
-    unlist,
+    libraryEdit,
     review,
-    edit,
+    refreshLibrary,
     installed,
     historyRevision,
     openViewer,
     quickFix,
+    libraryManage,
   }: {
     person: Person;
     inventory: GenomeFile[];
     jobs: JobsStore;
     work?: Job;
     api?: JobsApi;
-    unlist?: (file: GenomeFile) => void;
+    libraryEdit?: { version?: string; open: (action: LibraryAction) => void; changed: (feedback: string) => void };
     review: (files: GenomeFile[]) => void;
-    edit?: () => void;
+    refreshLibrary?: () => void;
     openViewer?: OpenViewer;
     installed: boolean;
     historyRevision: string;
     quickFix?: QuickFix;
+    libraryManage?: LibraryManage;
   } = $props();
+  const { remote } = desktopLocation();
+  const edit = $derived(libraryEdit ? () => libraryEdit.open({ kind: "person", person }) : undefined);
+  const unlist = $derived(
+    libraryEdit ? (file: GenomeFile) => libraryEdit.open({ kind: "file", file, listed: false }) : undefined
+  );
+  const moveFile = $derived(
+    libraryEdit ? (file: GenomeFile) => libraryEdit.open({ kind: "move", file, currentPersonId: person.id }) : undefined
+  );
   const jobs = $derived(store.jobs);
   const copies = $derived(copyIds(person.files));
   const outputs = $derived(
@@ -75,9 +91,42 @@
       .filter((file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file))
       .sort(
         (left, right) =>
+          Number(isGeneratedFile(left)) - Number(isGeneratedFile(right)) ||
           Number(right.tag === "RAW" && !fileIssue(right)) - Number(left.tag === "RAW" && !fileIssue(left))
       )
   );
+  let hideGenerated = $state(false);
+  let originBusy = $state(false);
+  let originError = $state("");
+  const generatedCount = $derived(files.filter(isGeneratedFile).length);
+  const visibleFiles = $derived(hideGenerated ? files.filter((file) => !isGeneratedFile(file)) : files);
+  $effect(() => {
+    void person.id;
+    originError = "";
+  });
+  async function handleToggleOrigin(file: GenomeFile) {
+    if (!libraryEdit?.version || originBusy) return;
+    originBusy = true;
+    originError = "";
+    try {
+      await setFileOrigin(
+        file.id,
+        isGeneratedFile(file) ? "lab" : "generated",
+        libraryEdit.version,
+        AbortSignal.timeout(10_000)
+      );
+      libraryEdit.changed(message("next.files.originUpdated"));
+    } catch (reason) {
+      if (reason instanceof LibraryError && reason.code === "library_changed") {
+        originError = text.libraryChanged;
+        libraryEdit.changed(text.libraryChanged);
+      } else {
+        originError = text.libraryEditFailed;
+      }
+    } finally {
+      originBusy = false;
+    }
+  }
   const savedSources = $derived(
     person.files.filter(
       (file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)
@@ -107,8 +156,7 @@
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);
   const fixes = $derived(files.filter(fileIssue));
-  const reference = $derived(fixes.find((file) => file.ref && referenceIssue(file))?.ref);
-  const realign = $derived(work?.op === "realign" && active(work) ? work : undefined);
+  const realign = $derived(work?.op === "reads/realign" && active(work) ? work : undefined);
   const realignSource = $derived(realign && files.find((file) => file.active_job === realign.id));
   const verifiedOutputs = $derived(new Set(derivedFiles(person, person.files).map(({ id }) => id)));
   const alignments = $derived(
@@ -117,12 +165,14 @@
         isAlignment(file) &&
         verifiedOutputs.has(file.id) &&
         file.job &&
-        jobs.get(file.job)?.op === "realign" &&
+        jobs.get(file.job)?.op === "reads/realign" &&
         jobs.get(file.job)?.status === "succeeded"
     )
   );
-  const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
-  const coverageFiles = $derived(files.filter((file) => isAlignment(file) && file.status !== "being_made"));
+  const alignment = $derived(preferredAlignment(sources, alignments));
+  const coverageFiles = $derived(
+    files.filter((file) => isAlignment(file) && file.status !== "being_made" && file.status !== "online_only")
+  );
   let coverageSelection = $state<{ person: string; file: string }>();
   let coverageHeading = $state<HTMLHeadingElement>();
   const usableCoverageFiles = $derived(coverageFiles.filter((file) => !fileIssue(file)));
@@ -147,15 +197,114 @@
   );
   const realignHelp = $derived(!realign && !alignment && olderAlignments.length > 0);
   const readsOnly = $derived(files.length > 0 && files.every((file) => file.tag === "FASTQ"));
+  let photoInput = $state<HTMLInputElement>();
+  const photoBusyByPerson = new SvelteMap<string, "upload" | "remove">();
+  const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
+  let photoError = $state("");
+  let photoDecodeFailed = $state(false);
+  let mounted = true;
+  const heicUndisplayable = $derived(photoDecodeFailed && isHeicMediaType(person.avatar?.media_type));
+
+  onDestroy(() => {
+    mounted = false;
+  });
+
+  $effect(() => {
+    void person.id;
+    photoError = "";
+  });
+
+  function photoErrorMessage(error: unknown, action: "upload" | "remove"): string {
+    if (error instanceof LibraryError) {
+      if (error.status === 413 || error.code === "too_large") return message("next.personPhoto.tooLarge");
+      if (error.status === 415 || error.code === "unsupported_media_type") {
+        return message("next.personPhoto.unsupportedFormat");
+      }
+      if (error.status === 409 && error.code === "no_person_folder") return message("next.personPhoto.noFolder");
+    }
+    return action === "upload" ? message("next.personPhoto.saveFailed") : message("next.personPhoto.removeFailed");
+  }
+
+  async function onPhotoChosen(event: Event & { currentTarget: HTMLInputElement }) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    const personId = person.id;
+    if (!file || photoBusyByPerson.has(personId)) return;
+    photoBusyByPerson.set(personId, "upload");
+    photoError = "";
+    try {
+      await uploadPersonPhoto(personId, file, AbortSignal.timeout(30_000));
+      refreshLibrary?.();
+    } catch (error) {
+      if (mounted && person.id === personId) photoError = photoErrorMessage(error, "upload");
+    } finally {
+      photoBusyByPerson.delete(personId);
+    }
+  }
+
+  async function onRemovePhoto() {
+    const personId = person.id;
+    if (photoBusyByPerson.has(personId)) return;
+    photoBusyByPerson.set(personId, "remove");
+    photoError = "";
+    try {
+      await removePersonPhoto(personId, AbortSignal.timeout(15_000));
+      refreshLibrary?.();
+    } catch (error) {
+      if (mounted && person.id === personId) photoError = photoErrorMessage(error, "remove");
+    } finally {
+      photoBusyByPerson.delete(personId);
+    }
+  }
 </script>
 
 <header class="person-heading">
-  <span class="avatar person-avatar" aria-hidden="true">{initials(person.name)}</span>
+  <Avatar
+    {person}
+    size={256}
+    class="person-avatar"
+    onDecodeError={(failed: boolean) => {
+      photoDecodeFailed = failed;
+    }}
+  />
   <div class="person-summary">
     <h1>{person.name}</h1>
-    <p>{[person.relationship, text.fileCount(files.length), ...sourceTypes].filter(Boolean).join(" · ")}</p>
+    <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
+    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
     <PersonSex {person} editable={Boolean(edit)} />
+    {#if edit}
+      <div class="person-photo-actions">
+        <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          disabled={photoBusy !== null}
+          onclick={() => photoInput?.click()}
+        >
+          {photoBusy === "upload" ? message("next.personPhoto.uploading") : message("next.personPhoto.choose")}
+        </button>
+        {#if person.avatar?.removable}
+          <button
+            type="button"
+            class="ui-button"
+            data-kind="quiet"
+            data-size="small"
+            disabled={photoBusy !== null}
+            onclick={onRemovePhoto}
+          >
+            {photoBusy === "remove" ? message("next.personPhoto.removing") : message("next.personPhoto.remove")}
+          </button>
+        {/if}
+      </div>
+    {/if}
+    {#if heicUndisplayable}
+      <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
+    {/if}
+    {#if photoError}
+      <p class="person-photo-error" role="alert">{photoError}</p>
+    {/if}
   </div>
   {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}>
       <Ellipsis size={18} aria-hidden="true" />
@@ -184,7 +333,7 @@
 {/if}
 {#if fixes.length}
   <aside class="notice library-notice person-notice">
-    <Wrench size={19} aria-hidden="true" />
+    <Wrench size={18} aria-hidden="true" />
     <div>
       <strong>{text.reviewCount(fixes.length)}</strong>
       <span>
@@ -205,11 +354,10 @@
       </button>
     {/if}
     <button class="ui-button" type="button" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
-    {#if reference}<a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>{/if}
   </aside>
 {/if}
 
-<div class="person-body" class:with-tasks={files.length > 0 && !readsOnly}>
+<div class="person-body" class:with-tasks={!remote() && files.length > 0 && !readsOnly}>
   <div class="person-content">
     {#if installed && savedSources.length}
       <PersonAncestry
@@ -233,26 +381,36 @@
     <section class="person-section">
       <div class="person-section-head">
         <h2>{text.filesHeading}</h2>
-        {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person.id)}>
-            <Plus size={15} aria-hidden="true" />{text.addFor(person.name)}
+        {#if generatedCount > 0}
+          <label class="hide-generated-toggle">
+            <input type="checkbox" bind:checked={hideGenerated} />
+            <span>{message("next.files.hideGenerated", { count: String(generatedCount) })}</span>
+          </label>
+        {/if}
+        {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person)}>
+            <Plus size={16} aria-hidden="true" />{text.addFor(person.name)}
           </a>{/if}
       </div>
-      {#if files.length}
+      {#if originError}<p class="library-edit-error" role="alert">{originError}</p>{/if}
+      {#if visibleFiles.length}
         <PersonSources
           {person}
-          {files}
+          files={visibleFiles}
           {review}
           {unlist}
+          toggleOrigin={libraryEdit?.version ? handleToggleOrigin : undefined}
+          {moveFile}
           {openViewer}
           {jobs}
           {work}
           {showCoverage}
+          manage={libraryManage}
           preferred={alignment}
         />
       {:else}
         <div class="sheet sheet-pad person-empty">
           <p>{text.personNoFiles}</p>
-          {#if edit}<a class="ui-button" href={addHref(person.id)}>
+          {#if edit}<a class="ui-button" href={addHref(person)}>
               <Plus size={16} aria-hidden="true" />{text.add}
             </a>{/if}
         </div>
@@ -293,15 +451,17 @@
       <PersonResults {person} {outputs} {jobs} {saved} {api} {openViewer} />
     {/if}
   </div>
-  {#if files.length}
-    <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />
-  {:else}
-    <section class="person-section">
-      <div class="person-section-head">
-        <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-        <a class="ui-button" data-size="small" href="#tools">{text.allTools}</a>
-      </div>
-    </section>
+  {#if !remote()}
+    {#if files.length}
+      <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />
+    {:else}
+      <section class="person-section">
+        <div class="person-section-head">
+          <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
+          <a class="ui-button" data-size="small" href="/next/tools">{text.allTools}</a>
+        </div>
+      </section>
+    {/if}
   {/if}
 </div>
 
@@ -317,15 +477,34 @@
     min-inline-size: 14ch;
     overflow-wrap: anywhere;
   }
-  .person-avatar {
+  .person-summary :global(.person-avatar),
+  .person-heading > :global(.person-avatar) {
     inline-size: 44px;
     block-size: 44px;
     font-size: 15px;
     margin-block-start: 5px;
   }
+  .person-photo-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-block-start: 8px;
+  }
+  .person-photo-note {
+    color: var(--c-text-2);
+    font-size: var(--fs-sm, 13px);
+  }
+  .person-photo-error {
+    color: var(--c-danger);
+    font-size: var(--fs-sm, 13px);
+  }
   .person-summary p {
     margin: 3px 0 0;
     max-width: 62ch;
+  }
+  .person-summary .person-warning {
+    color: var(--c-warn);
   }
   .person-body {
     display: grid;
@@ -379,5 +558,14 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 14px;
+  }
+  .hide-generated-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: var(--fs-sm, 13px);
+    color: var(--c-text-2);
+    margin-inline-start: auto;
+    cursor: pointer;
   }
 </style>

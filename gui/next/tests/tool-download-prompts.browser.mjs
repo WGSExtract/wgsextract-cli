@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const vcfLibrary = {
@@ -17,7 +17,7 @@ const vcfLibrary = {
 async function routePgsMissing(page, op) {
   await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
-  await page.route("**/v1/ops/score/pgs", (route) => route.fulfill({ json: op }));
+  await page.route("**/v1/ops/health/pgs", (route) => route.fulfill({ json: op }));
   await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
   await page.route("**/v1/estimate*", (route) =>
     route.fulfill({
@@ -29,7 +29,7 @@ async function routePgsMissing(page, op) {
             field: "input",
             severity: "error",
             message: "Missing local analysis data: PGS Catalog metadata PGS000297.",
-            download: { kind: "analysis", id: "score/pgs", label: "Polygenic score data" },
+            download: { kind: "analysis", id: "health/pgs", label: "Polygenic score data" },
           },
         ],
         steps: [],
@@ -115,7 +115,7 @@ test(
       route.fulfill({ json: { id: "clinvar-dl-1", op: "ref/clinvar", status: "succeeded", created: "2026-01-01" } })
     );
 
-    await page.goto(`${url}/next/#tools/clinvar?person=fixture&file=calls`);
+    await page.goto(`${url}/next/tools/clinvar/${slugFor("fixture")}/${slugFor("calls")}`);
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download…" });
     await review.waitFor();
@@ -168,7 +168,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
-      op: "score/pgs",
+      op: "health/pgs",
       kind: "job",
       params: {
         properties: {
@@ -215,7 +215,7 @@ test(
       route.fulfill({
         json: {
           id: "pgs-first-run-1",
-          op: "score/pgs",
+          op: "health/pgs",
           status: "succeeded",
           created: "2026-01-01",
           finished: "2026-01-01",
@@ -224,7 +224,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/#tools/pgs?person=fixture&file=calls`);
+    await page.goto(`${url}/next/tools/pgs/${slugFor("fixture")}/${slugFor("calls")}`);
     await page.getByLabel("Trait", { exact: true }).selectOption("height");
     await page.getByText("GRCh37", { exact: true }).click();
 
@@ -243,7 +243,7 @@ test(
     await dialog.getByText("Public files (2)").click();
     await dialog.getByText("PGS000297.json", { exact: true }).waitFor();
     assert.equal(downloadCalls[0].kind, "analysis");
-    assert.equal(downloadCalls[0].id, "score/pgs");
+    assert.equal(downloadCalls[0].id, "health/pgs");
     assert.equal(downloadCalls[0].options.network, undefined);
     assert.equal(downloadCalls[0].options.download, undefined);
     await page.keyboard.press("Escape");
@@ -255,7 +255,7 @@ test(
     await review.click();
     const settingsLink = dialog.getByRole("link", { name: "Open Settings" });
     await settingsLink.waitFor();
-    assert.equal(await settingsLink.getAttribute("href"), "#settings/network");
+    assert.equal(await settingsLink.getAttribute("href"), "/next/settings/network");
     assert.equal(await dialog.getByRole("button", { name: "Allow download and run" }).count(), 0);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -282,8 +282,8 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const ops = {
-      "lineage/y-haplogroup": {
-        op: "lineage/y-haplogroup",
+      "lineage/y": {
+        op: "lineage/y",
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, tree: { type: "string" } } },
       },
@@ -349,15 +349,15 @@ test(
     });
     await page.route("**/api/next/jobs/job-*", (route) => {
       const id = route.request().url().split("/api/next/jobs/")[1].split("?")[0];
-      const op = id.includes("microarray") ? "microarray" : "lineage/y-haplogroup";
+      const op = id.includes("microarray") ? "microarray" : "lineage/y";
       return route.fulfill({ json: { id, op, status: "succeeded", created: "2026-01-01", finished: "2026-01-01" } });
     });
 
     for (const [slug, opId, host, licence] of [
-      ["y-haplogroup", "lineage/y-haplogroup", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
+      ["y-haplogroup", "lineage/y", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
       ["microarray", "microarray", "https://hgdownload.soe.ucsc.edu", "UCSC Chain Files: free for non-commercial use"],
     ]) {
-      await page.goto(`${url}/next/#tools/${slug}?person=fixture&file=calls`);
+      await page.goto(`${url}/next/tools/${slug}/${slugFor("fixture")}/${slugFor("calls")}`);
       const actions = page.getByRole("region", { name: "Tool actions" });
       await actions.getByRole("button", { name: "Review download and run…" }).click();
       const dialog = page.getByRole("dialog", { name: "Review download and run" });
@@ -382,7 +382,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
-      op: "score/pgs",
+      op: "health/pgs",
       kind: "job",
       params: {
         properties: {
@@ -438,7 +438,7 @@ test(
       await route.fulfill({
         json: {
           id,
-          op: "score/pgs",
+          op: "health/pgs",
           status: "succeeded",
           created: "2026-01-01",
           finished: "2026-01-01",
@@ -447,7 +447,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/#tools/pgs?person=fixture&file=calls`);
+    await page.goto(`${url}/next/tools/pgs/${slugFor("fixture")}/${slugFor("calls")}`);
     await page.getByLabel("Trait", { exact: true }).selectOption("height");
     await page.getByText("GRCh37", { exact: true }).click();
 

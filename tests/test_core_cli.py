@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 import tomllib
 
+from tests.home_isolation import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
 from wgsextract_cli.commands import (
@@ -685,7 +686,10 @@ def test_config_flag_reads_and_saves_only_that_file(tmp_path):
 def test_config_flag_reaches_the_cli(tmp_path):
     own = tmp_path / "own.toml"
     outdir = tmp_path / "from-own-config"
-    own.write_text(f"output_directory = '{outdir}'\n", encoding="utf-8")
+    own.write_text(
+        state_directory_setting(tmp_path) + f"output_directory = '{outdir}'\n",
+        encoding="utf-8",
+    )
     result = subprocess.run(
         [sys.executable, "-m", "wgsextract_cli.main", "--config", str(own), "config"],
         capture_output=True,

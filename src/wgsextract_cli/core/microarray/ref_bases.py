@@ -17,6 +17,7 @@ from __future__ import annotations
 import functools
 import gzip
 import logging
+import os
 import re
 import struct
 import subprocess
@@ -24,13 +25,17 @@ from array import array
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.builds import CHR1_LENGTH_BUILDS, canonical_build
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.paths import online_only_message
 from wgsextract_cli.core.ref_library.assets import (
     FASTA_EXTENSIONS,
+    ReferenceProbe,
     build_hint,
     is_fasta_path,
     reference_genomes_dir,
@@ -304,10 +309,40 @@ def _fasta_detected_build(fasta_path: Path) -> str:
     return build_hint(fasta_path)
 
 
+def _readable_without_download(fasta: Path) -> bool:
+    """Whether reading ``fasta`` and its indexes reads no online-only file
+    this job wasn't approved to read (discovery never widens an approval)."""
+    files = [fasta, Path(f"{fasta}.fai")]
+    if fasta.name.lower().endswith((".gz", ".bgz", ".bgzf")):
+        files.append(Path(f"{fasta}.gzi"))
+    return not any(execution_context.is_unapproved_online_only(f) for f in files)
+
+
+def _indexed_fastas(directory: Path) -> list[Path] | None:
+    """The indexed FASTAs in ``directory``, sorted; None when it holds more
+    entries than a reference probe lists (``ReferenceProbe.max_entries``)."""
+    limit = ReferenceProbe().max_entries
+    with os.scandir(directory) as listing:
+        entries = [Path(entry.path) for entry in islice(listing, limit + 1)]
+    if len(entries) > limit:
+        return None
+    return sorted(
+        p
+        for p in entries
+        if p.is_file()
+        and p.name.lower().endswith(FASTA_EXTENSIONS)
+        and Path(f"{p}.fai").is_file()
+    )
+
+
 def find_local_fasta_for_build(
     build: str | None, ref_hint: str | Path | None = None
 ) -> Path | None:
-    """Locate an indexed local reference FASTA matching ``build``, if present."""
+    """Locate an indexed local reference FASTA matching ``build``, if present.
+
+    Skips a FASTA whose bytes or indexes are online-only, unless this job
+    was approved to read them, and a folder with more files than a reference
+    probe lists."""
     canon = _normalize_ref_build(build)
     if ref_hint is not None:
         hint_path = Path(ref_hint).expanduser()
@@ -316,6 +351,14 @@ def find_local_fasta_for_build(
                 logging.warning(
                     "Ignoring unindexed reference FASTA %s for microarray reference lookup.",
                     hint_path.name,
+                )
+                return None
+            if not _readable_without_download(hint_path):
+                logging.warning(
+                    "Ignoring online-only reference FASTA %s for microarray "
+                    "reference lookup. %s",
+                    hint_path.name,
+                    online_only_message(hint_path),
                 )
                 return None
             detected = _fasta_detected_build(hint_path)
@@ -347,15 +390,20 @@ def find_local_fasta_for_build(
         if resolved in seen:
             continue
         seen.add(resolved)
-        candidates = sorted(
-            p
-            for p in directory.iterdir()
-            if p.is_file()
-            and p.name.lower().endswith(FASTA_EXTENSIONS)
-            and Path(f"{p}.fai").is_file()
-        )
+        candidates = _indexed_fastas(directory)
+        if candidates is None:
+            logging.warning(
+                "Skipping reference folder %s for microarray reference lookup: "
+                "it has more than %d files. Pass --ref <FASTA> to use one.",
+                directory,
+                ReferenceProbe().max_entries,
+            )
+            continue
         for candidate in candidates:
-            if _fasta_detected_build(candidate) == canon:
+            if (
+                _readable_without_download(candidate)
+                and _fasta_detected_build(candidate) == canon
+            ):
                 return candidate
     return None
 

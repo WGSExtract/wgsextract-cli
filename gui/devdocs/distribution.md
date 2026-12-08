@@ -39,7 +39,7 @@ app_name = "WGSExtract"
 
 The branded name is used for the app bundle name, installer/DMG name, and native window title. If you omit `app_name`, packaging falls back to the bundle directory name. `TAURI_PRODUCT_SUFFIX` appends a suffix (for example `Ubuntu WebUI`) for side-by-side test builds.
 
-Packaging reads `version` from the bundle's `manifest.json` and uses it as the app version. For example, the bundled WGSExtract manifest currently sets `"version": "0.14.0"`, so installers are named with `0.14.0` instead of WGS Extract GUI's own version. Bundle-authored JSON files support `//` and `/* ... */` comments. Use SemVer-compatible values because Tauri/NSIS and macOS marketing versions reject arbitrary tags. Set `app_version` in `.devconfig.toml` or `PACKAGE_APP_VERSION` / `EMBEDDED_APP_VERSION` to override the manifest version.
+Packaging reads `version` from the bundle's `manifest.json` and uses it as the app version. For example, the bundled WGSExtract manifest currently sets `"version": "0.15.0"`, so installers are named with `0.15.0` instead of WGS Extract GUI's own version. Bundle-authored JSON files support `//` and `/* ... */` comments. Use SemVer-compatible values because Tauri/NSIS and macOS marketing versions reject arbitrary tags. Set `app_version` in `.devconfig.toml` or `PACKAGE_APP_VERSION` / `EMBEDDED_APP_VERSION` to override the manifest version.
 
 Embedded bundle scripts can be split by platform under `scripts/windows`, `scripts/macos`, `scripts/linux`, `scripts/linux/<distro>`, and `scripts/posix`. Runtime resolution chooses the most specific folder for the host and falls back to `posix` for POSIX platforms. Every platform folder present in a bundle must include the full referenced script set, otherwise bundle validation fails.
 
@@ -76,10 +76,19 @@ No signing is required to build the Linux packages or the Windows NSIS installer
 
 The repository's `.github/workflows/gui-tauri-installer.yml` builds the NSIS installer, silently
 installs it, launches the packaged app, runs bundle setup, runs bundle uninstall
-hooks, runs the native uninstaller, and checks cleanup. Run the same check
-locally on Windows with
-`pwsh -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin` after
-`powershell -ExecutionPolicy Bypass -File .\make.ps1 package`.
+hooks, runs the native uninstaller, and checks cleanup. It does this installed
+for every user (`%ProgramFiles%\WGSExtract`), for the current user
+(`%LOCALAPPDATA%\Programs\WGSExtract`), and for every user over the last 0.14
+release, which installed for the current user in `%LOCALAPPDATA%\WGSExtract`.
+That upgrade downloads the 0.14 installer with `gh release download` and runs
+the 0.14 app's setup, then runs the new installer with no scope flag and checks
+that the per-user copy, its registry keys and its Start-menu shortcut go while
+the user's app data and the runtime the 0.14 setup installed stay. Run the same check locally on Windows with
+`pwsh -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -InstallScope AllUsers`
+from an elevated shell, or `-InstallScope CurrentUser`, after
+`powershell -ExecutionPolicy Bypass -File .\make.ps1 package`. Add
+`-ReplaceCurrentUserInstall` to `AllUsers` for the upgrade from 0.14; it needs
+`gh` signed in.
 
 Window close must stop both the app and all matched app processes within
 `-ShutdownTimeoutSeconds` (30 seconds by default). The harness waits for

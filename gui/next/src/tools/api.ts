@@ -2,7 +2,7 @@ import type { InputSchema, Params } from "./schema.ts";
 import { desktopFetch, desktopJson, desktopProblem } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Person } from "../library.ts";
-import type { Progress } from "../jobs/api.ts";
+import type { OnlineOnlyApproval, Progress } from "../jobs/api.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 import type { RepairHint } from "../repair.ts";
 
@@ -56,6 +56,11 @@ export interface Estimate {
     components: Record<string, number>;
   }> | null;
   uncertainty: string[];
+  removal_targets?: string[];
+  /** Approves exactly the online-only files this check named (#2375) and its `online_only_references`. */
+  online_only_digest?: string;
+  /** The folders or manifests that left the job's reference FASTA unconfirmed (#2411); absent from older CLIs. */
+  online_only_references?: string[];
 }
 
 export interface Capabilities {
@@ -112,8 +117,16 @@ export const start = (
   params: Params,
   id: string,
   signal?: AbortSignal,
-  origin: SubmissionOrigin = { surface: "tools" }
-) => request<{ id: string }>(opPath(op), signal, params, id, origin);
+  origin: SubmissionOrigin = { surface: "tools" },
+  onlineOnly?: OnlineOnlyApproval
+) => request<{ id: string }>(`${opPath(op)}${onlineOnlyQuery(onlineOnly)}`, signal, params, id, origin);
+
+function onlineOnlyQuery(onlineOnly: OnlineOnlyApproval | undefined) {
+  if (!onlineOnly) return "";
+  const query = new URLSearchParams({ allow_online_only: "1" });
+  if (onlineOnly.digest) query.set("online_only_digest", onlineOnly.digest);
+  return `?${query}`;
+}
 
 export function toolOrigin(
   person: string | null,
@@ -155,8 +168,8 @@ export function toolStarter(
   library: Person[] | undefined,
   selection: { person?: { name: string } }[]
 ) {
-  return (params: Params, id: string) =>
-    start(op, params, id, undefined, toolOrigin(person, file, library, selection, params));
+  return (params: Params, id: string, onlineOnly?: OnlineOnlyApproval) =>
+    start(op, params, id, undefined, toolOrigin(person, file, library, selection, params), onlineOnly);
 }
 type BatchMemberRequest = { id: string; params: Params };
 type BatchRequest = { op: string; jobs: BatchMemberRequest[] } | { jobs: (BatchMemberRequest & { op: string })[] };

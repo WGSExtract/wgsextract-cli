@@ -75,6 +75,11 @@ chevron to open it):
   mode.
 - **Web Font:** Choose the default system font priority or prefer **SF Pro**
   when available.
+- **Use names in links** *(New UI, under Display)*: On by default. Includes
+  people and file names alongside short IDs in local page addresses (for
+  example, `/next/people/ada-lovelace-8dsaf2`). Turn it off when sharing
+  screens or links so new page addresses and browser titles only use short IDs
+  and generic person titles from that point on.
 
 See [Privacy and network access](privacy.md).
 

@@ -6,11 +6,24 @@
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
   import StateNotice from "../components/StateNotice.svelte";
+  import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import type { GenomeFile, Person } from "../library.ts";
-  import { groupJobs, jobMayHaveStarted, JobRequestError, userJobs, type Job, type JobsApi } from "./api.ts";
+  import {
+    groupJobs,
+    jobMayHaveStarted,
+    JobRequestError,
+    onlineOnlyName,
+    userJobs,
+    type HistoryRemovalRequest,
+    type Job,
+    type JobsApi,
+    type OnlineOnlyApproval,
+  } from "./api.ts";
   import { recoveryLink } from "./details.ts";
   import type { DownloadConsent as Consent } from "./consent.ts";
   import DownloadConsent from "./DownloadConsent.svelte";
+  import HistoryRemoveDialog from "./HistoryRemoveDialog.svelte";
   import { jobHref, time } from "./format.ts";
   import { plainFailure } from "./failure-advice.ts";
   import JobCard from "./JobCard.svelte";
@@ -47,9 +60,16 @@
     { title: text.attention, jobs: groups.attention, empty: text.nothingStopped },
   ]);
   const historyPreviewSize = 5;
+  const { installed, remote } = desktopLocation();
+  const canRemoveHistory = $derived(!demo && installed && !remote());
   let showHistory = $state(false);
   const openedRecovery = new SvelteSet<string>();
+  const selectedHistory = new SvelteSet<string>();
   const history = $derived(showHistory ? groups.history : groups.history.slice(0, historyPreviewSize));
+  const visibleHistoryIds = $derived(history.map((job) => job.id));
+  const selectedIds = $derived(visibleHistoryIds.filter((id) => selectedHistory.has(id)));
+  const allVisibleSelected = $derived(visibleHistoryIds.length > 0 && selectedIds.length === visibleHistoryIds.length);
+  const someVisibleSelected = $derived(selectedIds.length > 0 && selectedIds.length < visibleHistoryIds.length);
   const retries = $derived(new Map(listed.flatMap((job) => (job.rerun_of ? [[job.rerun_of, job.id] as const] : []))));
   const statusOnly = $derived(!demo && listed.length > 0 && listed.every((job) => job.output_count === undefined));
   let message = $state("");
@@ -59,9 +79,24 @@
   let busy = $state(false);
   let reconnecting = $state(false);
   let target = $state<Job>();
-  let download = $state<{ job: Job; details: Consent; review: boolean }>();
+  let download = $state<{ job: Job; details: Consent; review: boolean; onlineOnly?: OnlineOnlyApproval }>();
+  let onlineOnly = $state<{
+    job: Job;
+    resume: boolean;
+    approval?: string;
+    review: boolean;
+    name: string;
+    references: string[];
+    digest?: string;
+    changed: boolean;
+  }>();
+  let onlineDialog = $state<HTMLDialogElement>();
+  let historyRemoval = $state<HistoryRemovalRequest>();
   let confirmation: HTMLDialogElement;
   let keep: HTMLButtonElement;
+  let historyConfirmation = $state<HTMLDialogElement>();
+  let keepHistoryButton = $state<HTMLButtonElement>();
+  let historyOpener: HTMLButtonElement | undefined;
 
   async function askStop(job: Job) {
     target = job;
@@ -70,7 +105,12 @@
     keep.focus();
   }
 
-  async function act(run: () => Promise<unknown>, success = "", job?: Job, review = false) {
+  async function act(
+    run: () => Promise<unknown>,
+    success = "",
+    job?: Job,
+    options?: { resume: boolean; approval?: string; review: boolean; onlineOnly?: OnlineOnlyApproval }
+  ) {
     if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
     if (job && !demo && !reservation) return;
@@ -78,6 +118,7 @@
     actionFailed = false;
     actionCode = undefined;
     message = "";
+    onlineOnly = undefined;
     try {
       if (demo) {
         message = text.actionDemo;
@@ -99,7 +140,33 @@
       message = success;
     } catch (error) {
       if (job && error instanceof JobRequestError && error.consent) {
-        download = { job, details: error.consent, review };
+        download = {
+          job,
+          details: error.consent,
+          review: options?.review ?? false,
+          onlineOnly: options?.onlineOnly,
+        };
+        return;
+      }
+      if (
+        job &&
+        options &&
+        error instanceof JobRequestError &&
+        error.status === 409 &&
+        error.code === "file_online_only"
+      ) {
+        onlineOnly = {
+          job,
+          resume: options.resume,
+          approval: options.approval,
+          review: options.review,
+          name: onlineOnlyName(error.message, titleFor(job), error.onlineOnly?.files),
+          references: error.onlineOnly?.references ?? [],
+          digest: error.onlineOnly?.digest,
+          changed: Boolean(options.onlineOnly?.digest),
+        };
+        await tick();
+        onlineDialog?.showModal();
         return;
       }
       actionFailed = true;
@@ -115,7 +182,7 @@
               : text.actionError;
     } finally {
       reservation?.release();
-      if (!demo && !download) await store.refresh();
+      if (!demo && !download && !onlineOnly) await store.refresh();
       busy = false;
     }
   }
@@ -130,8 +197,30 @@
     const request = download;
     download = undefined;
     if (request) {
-      const { job, review } = request;
-      void act(() => api.rerun(job.id, !review, approval, review), text.queuedNew, job, review);
+      const { job, review, onlineOnly } = request;
+      const resume = !review;
+      void act(() => api.rerun(job.id, resume, approval, review, onlineOnly), text.queuedNew, job, {
+        resume,
+        approval,
+        review,
+        onlineOnly,
+      });
+    }
+  }
+
+  function confirmOnlineOnly() {
+    const request = onlineOnly;
+    onlineOnly = undefined;
+    if (request) {
+      const { job, resume, approval, review, digest } = request;
+      // Approves only the files the dialog listed; a changed list is refused and shown again.
+      const onlineOnly = { digest };
+      void act(() => api.rerun(job.id, resume, approval, review, onlineOnly), text.queuedNew, job, {
+        resume,
+        approval,
+        review,
+        onlineOnly,
+      });
     }
   }
 
@@ -164,6 +253,78 @@
     return jobLabel(titleFor(blocker), inputLabel(subjectFor(blocker).paths, blocker.batch_member, nameFor));
   }
 
+  function toggleHistorySelection(id: string, checked: boolean) {
+    if (checked) selectedHistory.add(id);
+    else selectedHistory.delete(id);
+  }
+
+  function toggleSelectAllHistory(checked: boolean) {
+    if (checked) {
+      for (const id of visibleHistoryIds) selectedHistory.add(id);
+    } else {
+      for (const id of visibleHistoryIds) selectedHistory.delete(id);
+    }
+  }
+
+  async function askRemoveHistory(
+    ids: string[],
+    mode: "single" | "selected" | "all",
+    event: MouseEvent,
+    title?: string
+  ) {
+    if (!canRemoveHistory || busy || store.disconnected || !ids.length) return;
+    historyOpener = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : undefined;
+    historyRemoval = { mode, ids: [...ids], title };
+    await tick();
+    historyConfirmation?.showModal();
+    keepHistoryButton?.focus();
+  }
+
+  function closeHistoryRemoval(restoreFocus = true) {
+    if (historyConfirmation?.open) historyConfirmation.close();
+    historyRemoval = undefined;
+    if (restoreFocus && historyOpener?.isConnected && !historyOpener.disabled) historyOpener.focus();
+    historyOpener = undefined;
+  }
+
+  async function confirmRemoveHistory() {
+    const request = historyRemoval;
+    if (!request || !canRemoveHistory || busy || store.disconnected) return;
+    const opener = historyOpener;
+    closeHistoryRemoval(false);
+    busy = true;
+    actionFailed = false;
+    actionCode = undefined;
+    message = "";
+    try {
+      const result =
+        request.mode === "single"
+          ? await api.removeHistoryEntry(request.ids[0])
+          : await api.removeHistoryEntries(request.ids);
+      for (const id of result.removed) {
+        selectedHistory.delete(id);
+        openedRecovery.delete(id);
+        store.dismissed.delete(id);
+      }
+      message = text.historyRemoved(result.removed.length);
+    } catch (error) {
+      actionFailed = true;
+      actionCode = error instanceof JobRequestError ? error.code : undefined;
+      message =
+        actionCode === "job_active"
+          ? text.removeHistoryActiveError
+          : error instanceof JobRequestError && error.status === 503 && actionCode === "job_server_unavailable"
+            ? text.actionUnavailable
+            : text.removeHistoryFailed;
+    } finally {
+      await store.refresh();
+      busy = false;
+      await tick();
+      if (opener?.isConnected && !opener.disabled) opener.focus();
+      else document.getElementById("job-history-heading")?.focus();
+    }
+  }
+
   async function reconnect() {
     reconnecting = true;
     try {
@@ -187,13 +348,13 @@
     {demo}
     {store}
     stale={store.disconnected}
-    locked={busy || store.disconnected}
-    rerunLocked={busy || store.disconnected || statusOnly}
+    locked={busy || store.disconnected || remote()}
+    rerunLocked={busy || store.disconnected || statusOnly || remote()}
     refresh={() => void store.refresh()}
     stop={() => void askStop(job)}
     dismiss={inAttention ? () => void dismiss(job) : undefined}
     rerun={(resume: boolean, review = false) =>
-      void act(() => api.rerun(job.id, resume, undefined, review), text.queuedNew, job, review)}
+      void act(() => api.rerun(job.id, resume, undefined, review), text.queuedNew, job, { resume, review })}
   />
 {/snippet}
 
@@ -260,7 +421,7 @@
                       title={titleFor(job)}
                       blocker={blockerFor(job)}
                       stale={store.disconnected}
-                      locked={busy || store.disconnected}
+                      locked={busy || store.disconnected || remote()}
                       stop={() => void askStop(job)}
                     />
                   {:else}
@@ -274,9 +435,48 @@
           </section>
         {/each}
         <section class="job-section" aria-label={text.history}>
-          <h2>{text.history}</h2>
+          <h2 id="job-history-heading" tabindex="-1">{text.history}</h2>
           <p class="job-muted">{text.historyHelp}</p>
           {#if groups.history.length}
+            {#if canRemoveHistory}
+              <div class="job-row history-toolbar">
+                <label class="history-select-all">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    indeterminate={someVisibleSelected}
+                    disabled={busy || store.disconnected}
+                    onchange={(event) => toggleSelectAllHistory(event.currentTarget.checked)}
+                  />
+                  <span>{text.selectAllHistory}</span>
+                </label>
+                <div class="job-row history-actions">
+                  {#if selectedIds.length}
+                    <button
+                      type="button"
+                      class="job-button"
+                      disabled={busy || store.disconnected}
+                      onclick={(event) => void askRemoveHistory(selectedIds, "selected", event)}
+                    >
+                      {text.removeSelected(selectedIds.length)}
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="job-button"
+                    disabled={busy || store.disconnected}
+                    onclick={(event) =>
+                      void askRemoveHistory(
+                        groups.history.map((job) => job.id),
+                        "all",
+                        event
+                      )}
+                  >
+                    {text.clearFinishedHistory}
+                  </button>
+                </div>
+              </div>
+            {/if}
             <ul id="job-history-list" class="sheet sheet-rows job-list">
               {#each history as job (job.id)}
                 {@const retry = retries.get(job.id)}
@@ -285,7 +485,17 @@
                 {@const inputs = inputLabel(subject.paths, job.batch_member, nameFor)}
                 {@const attentionJob = job.status === "failed" || job.status === "interrupted"}
                 <li class="sheet-row">
-                  <JobIdentity people={subject.people} download={job.lane === "download"} />
+                  {#if canRemoveHistory}
+                    <input
+                      type="checkbox"
+                      class="history-check"
+                      checked={selectedHistory.has(job.id)}
+                      disabled={busy || store.disconnected}
+                      aria-label={text.selectHistoryJob(titleFor(job))}
+                      onchange={(event) => toggleHistorySelection(job.id, event.currentTarget.checked)}
+                    />
+                  {/if}
+                  <JobIdentity people={subject.people} download={job.lane === "download"} op={job.op} />
                   <div class="sheet-row-main">
                     <strong>{titleFor(job)}</strong>
                     <JobSubline
@@ -315,13 +525,24 @@
                   {#if job.finished}<time class="job-muted" datetime={job.finished}>
                       {time(job.finished, true)}
                     </time>{/if}
+                  {#if canRemoveHistory}
+                    <button
+                      type="button"
+                      class="job-button history-remove"
+                      disabled={busy || store.disconnected}
+                      aria-label={text.removeHistoryJob(titleFor(job))}
+                      onclick={(event) => void askRemoveHistory([job.id], "single", event, titleFor(job))}
+                    >
+                      {text.removeFromHistory}
+                    </button>
+                  {/if}
                   <a
                     class="history-link"
                     href={jobHref(job.id)}
                     aria-label={`${action}: ${titleFor(job)}`}
                     title={action}
                   >
-                    <ChevronRight size={17} aria-hidden="true" />
+                    <ChevronRight size={16} aria-hidden="true" />
                   </a>
                   {#if job.status === "failed" || job.status === "interrupted" || canResumeDownload(job)}
                     <details
@@ -357,7 +578,7 @@
       {/if}
     {/if}
   {/if}
-  <footer class="job-section job-muted"><a href="#states">{statesText.link}</a></footer>
+  <footer class="job-section job-muted"><a href="/next/states">{statesText.link}</a></footer>
 </div>
 
 <dialog
@@ -380,6 +601,15 @@
   </div>
 </dialog>
 
+<HistoryRemoveDialog
+  request={historyRemoval}
+  bind:dialog={historyConfirmation}
+  bind:keepButton={keepHistoryButton}
+  disabled={busy || store.disconnected}
+  cancel={() => closeHistoryRemoval()}
+  confirm={() => void confirmRemoveHistory()}
+/>
+
 {#if download}
   <DownloadConsent
     consent={download.details}
@@ -391,7 +621,34 @@
   />
 {/if}
 
+<OnlineOnlyDialog
+  bind:dialog={onlineDialog}
+  name={onlineOnly?.name ?? ""}
+  references={onlineOnly?.references}
+  changed={onlineOnly?.changed}
+  confirm={confirmOnlineOnly}
+/>
+
 <style>
+  .history-toolbar {
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .history-select-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-sm);
+    color: var(--c-text-2);
+    cursor: pointer;
+  }
+  .history-actions {
+    margin-inline-start: auto;
+  }
+  .history-check {
+    margin: 0;
+    flex: 0 0 auto;
+  }
   .job-list li {
     flex-wrap: wrap;
     padding: 10px 16px;

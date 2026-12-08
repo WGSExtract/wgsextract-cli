@@ -3,10 +3,10 @@
 from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
-    "lineage y-haplogroup": _h(
+    "lineage y": _h(
         "yleaf/: hg_prediction.hg, the per-sample .out/.fmf/.info reports and "
         "run.json; prints the haplogroup and the tree's name and version.",
-        "wgsextract lineage y-haplogroup --input sample.cram",
+        "wgsextract lineage y --input sample.cram",
     ),
     "lineage y-private": _h(
         "y_private/: <sample>.y_private.tsv (candidates, with the marker sets, "
@@ -17,15 +17,16 @@ ENTRIES: dict[str, CommandHelp] = {
     ),
     "lineage y-str": _h(
         "ystr/: <sample>.ystr.tsv, <sample>.ftdna.csv (FTDNA marker order) and "
-        "run.json.",
+        "run.json; with --compare, also <sample>.ystr.concordance.tsv and .json.",
         "wgsextract lineage y-str --input sample.cram --panel Y-37",
+        "wgsextract lineage y-str --input sample.cram --compare ftdna.csv",
     ),
-    "lineage mt-haplogroup": _h(
+    "lineage mt": _h(
         "haplogrep_results.txt; prints the mtDNA haplogroup and Haplogrep 3 tree. "
         "With --contamination, also haplocheck_contamination.txt (+ .raw.txt, "
         ".html).",
-        "wgsextract lineage mt-haplogroup --input sample.cram",
-        "wgsextract lineage mt-haplogroup --input sample.cram --contamination",
-        "wgsextract lineage mt-haplogroup --input sample.vcf.gz --tree mitotree-rcrs",
+        "wgsextract lineage mt --input sample.cram",
+        "wgsextract lineage mt --input sample.cram --contamination",
+        "wgsextract lineage mt --input sample.vcf.gz --tree mitotree-rcrs",
     ),
 }

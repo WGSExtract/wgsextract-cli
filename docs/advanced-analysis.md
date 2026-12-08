@@ -65,8 +65,8 @@ See [inputs, setup and limits](imputation.md).
 
 **Question:** What allele, copy count or repeat length is supported at a particular locus?
 
-Use the tool for the locus and data type: `typing hla` for HLA, `typing str`
-for supported short tandem repeats, or `vcf pharmcat` for supported
+Use the tool for the locus and data type: `health hla` for HLA, `health repeats`
+for supported short tandem repeats, or `health pgx` for supported
 pharmacogenes. These commands do not all take the same inputs or support
 the same sequencing platforms. Check the tool's requirements and review
 no-calls separately from calls. Do not make health or medication decisions
@@ -78,15 +78,15 @@ See [pharmacogenomics and repeat typing](variants.md#pharmacogenomics-and-repeat
 
 **Question:** How can I apply the same set of genes, sites or rules to my sample?
 
-Use `panel check --panel my_panel.toml` to validate the panel and resolve its
-genes. Add `--json` to see the resolved gene spans. Use `panel audit` to apply
+Use `health panel check --panel my_panel.toml` to validate the panel and resolve its
+genes. Add `--json` to see the resolved gene spans. Use `health panel audit` to apply
 the panel to a sample. Check the reference build, units and any required
 annotations before interpreting a result. Use
 [reference evidence](reference-evidence.md) if the distinction between a
 reference call and no evidence matters. See the [panel guide](panel.md)
 for a worked example and interpretation limits.
 
-For adaptive sampling, `panel bed` makes padded intervals from a gene list or
+For adaptive sampling, `health panel bed` makes padded intervals from a gene list or
 preset. It does not read research panel definitions.
 
 ## Glossary

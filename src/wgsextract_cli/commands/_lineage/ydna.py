@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.lineage import YHaplogroupParams
+from wgsextract_cli.api._specs.lineage import LineageYParams
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
@@ -126,8 +126,8 @@ def _yleaf_build(build: str | None) -> str:
     return "hg38"
 
 
-def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> None:
-    """``lineage y-haplogroup``; ``tree_links`` prints tree links (CLI only)."""
+def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> None:
+    """``lineage y``; ``tree_links`` prints tree links (CLI only)."""
     from wgsextract_cli.ydna.yleaf_native.analysis import CREDIT, analyze
     from wgsextract_cli.ydna.yleaf_native.custom_trees import check_tree_id, file_tree
     from wgsextract_cli.ydna.yleaf_native.trees import (
@@ -145,7 +145,7 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     if not is_vcf and not input_lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
             "Native Yleaf accepts BAM, CRAM or single-sample VCF/BCF. "
-            "Align FASTQ with `wgsextract align` first."
+            "Align FASTQ with `wgsextract reads align` first."
         )
     lib = resolve_y_lineage_reference(params.input, params.ref)
     check_y_lineage(
@@ -290,13 +290,15 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     human_output("-" * 30)
     human_output(content)
     if tree_links:
+        from wgsextract_cli.core.lineage_links import link_target
+
         from .links import print_tree_links
 
         for row in rows:
             # The terminal SNP, rather than the long-form lineage, identifies
             # branches in the public trees.
-            print_tree_links(row.get("Hg_marker") or row.get("Hg") or "")
+            print_tree_links(link_target(row.get("Hg"), marker=row.get("Hg_marker")))
     human_output("-" * 30 + "\n")
 
 
-cmd_ydna = cli_handler(YHaplogroupParams, run_y_haplogroup, tree_links="tree_links")
+cmd_ydna = cli_handler(LineageYParams, run_y_haplogroup, tree_links="tree_links")

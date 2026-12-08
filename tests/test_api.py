@@ -682,13 +682,13 @@ def test_bam_merge_takes_its_inputs_as_a_tuple_of_paths(fake_data, tmp_path):
             ["samtools", "view", "-b", "-o", str(piece), str(bam), contig], check=True
         )
         pieces.append(str(piece))
-    params = api.BamMergeParams(inputs=pieces, output="merged.bam", outdir=tmp_path)  # type: ignore[arg-type]
+    params = api.ReadsMergeParams(inputs=pieces, output="merged.bam", outdir=tmp_path)  # type: ignore[arg-type]
     assert params.inputs == tuple(Path(p) for p in pieces)
-    assert api.json_schema(api.BamMergeParams)["properties"]["inputs"]["type"] == (
+    assert api.json_schema(api.ReadsMergeParams)["properties"]["inputs"]["type"] == (
         "array"
     )
 
-    result = api.bam.merge(params)
+    result = api.reads.merge(params)
     assert_valid(result)
     merged = tmp_path / "merged.bam"
     assert [o.role for o in result.outputs if o.path == str(merged)] == [
@@ -701,8 +701,8 @@ def test_bam_merge_takes_its_inputs_as_a_tuple_of_paths(fake_data, tmp_path):
 
 def test_bam_sort_region_and_to_ubam(fake_data, tmp_path):
     bam, ref = fake_data
-    sorted_result = api.bam.sort(
-        api.BamSortParams(input=bam, ref=ref, outdir=tmp_path, region="chrM")
+    sorted_result = api.reads.sort(
+        api.ReadsSortParams(input=bam, ref=ref, outdir=tmp_path, region="chrM")
     )
     assert_valid(sorted_result)
     sorted_bam = tmp_path / "fake_sorted.bam"
@@ -782,7 +782,7 @@ def test_vcf_confidence_thresholds_are_two_non_negative_numbers():
         api.VcfClinvarParams(input=vcf, confidence_gq=(10,))
     for bad in (-1, float("nan")):
         with pytest.raises(api.UsageError, match="at least 0"):
-            api.VcfPharmcatParams(input=vcf, confidence_depth=(bad, 20))
+            api.HealthPgxParams(input=vcf, confidence_depth=(bad, 20))
     # PR #452 review: crossed thresholds failed only after the annotation ran.
     with pytest.raises(api.UsageError, match="LOW <= HIGH"):
         api.VcfClinvarParams(input=vcf, confidence_gq=(30, 20))
@@ -799,8 +799,8 @@ def test_align_then_realign_to_renamed_contigs(tmp_path):
     r1, r2 = tmp_path / "s_R1.fastq", tmp_path / "s_R2.fastq"
     write_read_pairs(genome, r1, r2, rng.sample(range(len(genome) - 300), 100))
 
-    aligned = api.align.align(
-        api.AlignParams(
+    aligned = api.reads.align(
+        api.ReadsAlignParams(
             r1=r1, r2=r2, ref=ref, aligner="bwa", sample="Ann", outdir=tmp_path / "a"
         )
     )
@@ -814,10 +814,10 @@ def test_align_then_realign_to_renamed_contigs(tmp_path):
     assert "\tSM:Ann" in "".join(_samtools_view("-H", str(bam)))
     assert len(_samtools_view(str(bam))) == 200
 
-    params = api.RealignParams(
+    params = api.ReadsRealignParams(
         input=bam, ref=new_ref, aligner="bwa", outdir=tmp_path / "b", no_preflight=True
     )
-    realigned = api.align.realign(params)
+    realigned = api.reads.realign(params)
     assert_valid(realigned)
     out = _output(realigned, "alignment")
     assert out == tmp_path / "b" / "s_aligned_aligned.bam"
@@ -827,7 +827,7 @@ def test_align_then_realign_to_renamed_contigs(tmp_path):
 
     # A dry run of a finished realign changes nothing.
     before = out.stat().st_mtime_ns
-    dry = api.align.realign(dataclasses.replace(params, dry_run=True))
+    dry = api.reads.realign(dataclasses.replace(params, dry_run=True))
     assert dry.status == "ok" and out.stat().st_mtime_ns == before
 
 
@@ -884,13 +884,13 @@ def _output(result: api.Result, role: str) -> Path:
 
 def test_each_force_step_is_checked():
     with pytest.raises(api.UsageError, match="--force-step must be one of .*'sort'"):
-        api.RealignParams(input=Path("x.bam"), force_steps=("align", "sort"))
+        api.ReadsRealignParams(input=Path("x.bam"), force_steps=("align", "sort"))
 
 
 def test_align_without_reads_is_refused_before_it_runs():
     # PR #445 review: a server job without r1 was accepted and then failed late.
     with pytest.raises(api.UsageError, match="--r1 is required"):
-        api.AlignParams(ref=Path("ref.fa"))
+        api.ReadsAlignParams(ref=Path("ref.fa"))
 
 
 def assert_valid(result: api.Result) -> None:

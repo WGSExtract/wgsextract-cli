@@ -15,7 +15,11 @@ from wgsextract_cli.api.vcf_specs.calling import (
     VcfGatkParams,
     call_types,
 )
-from wgsextract_cli.api.vcf_specs.files import VcfBgzfParams, VcfImputeParams
+from wgsextract_cli.api.vcf_specs.files import (
+    VcfBgzfParams,
+    VcfImputeParams,
+    VcfSortParams,
+)
 from wgsextract_cli.core._resource_inputs import _disk_space
 from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import sort_memory
@@ -32,6 +36,7 @@ from wgsextract_cli.core.resource_estimates import (
     Operation,
     PreflightEstimate,
     ResourceEstimate,
+    _available_memory,
     calling_hours,
     clair3_hours,
     dv_calling_regions,
@@ -44,21 +49,31 @@ from wgsextract_cli.core.resource_estimates import (
 from wgsextract_cli.core.resource_policy import get_resource_defaults, stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
-from wgsextract_cli.core.vcf_repair import new_copy_disk_components
+from wgsextract_cli.core.vcf_repair import (
+    new_copy_disk_components,
+    sort_disk_components,
+    vcf_sort_memory_bytes,
+)
 from wgsextract_cli.core.warnings import expected_seconds
 
 from .operations import PathGuard
 from .transport import DiskEstimate, Estimate
 
 _STEPS = {
-    "align": ["Align reads", "Sort alignment", "Index alignment"],
-    "realign": ["Prepare reads", "Align reads", "Sort alignment", "Index alignment"],
-    "bam/sort": ["Sort reads", "Write sorted alignment", "Index alignment"],
+    "reads/align": ["Align reads", "Sort alignment", "Index alignment"],
+    "reads/realign": [
+        "Prepare reads",
+        "Align reads",
+        "Sort alignment",
+        "Index alignment",
+    ],
+    "reads/sort": ["Sort reads", "Write sorted alignment", "Index alignment"],
     "bam/to-bam": ["Convert alignment to BAM", "Index alignment"],
     "bam/to-cram": ["Convert alignment to CRAM", "Index alignment"],
-    "bam/index": ["Index alignment"],
+    "reads/index": ["Index alignment"],
     "vcf/index": ["Index variants"],
     "vcf/bgzf": ["Compress variants", "Index variants"],
+    "vcf/sort": ["Sort variants", "Index variants"],
     "vcf/annotate": ["Annotate variants"],
     "vcf/chain-annotate": ["Annotate variants"],
     "vcf/snp": ["Call SNPs", "Index variants"],
@@ -74,9 +89,9 @@ _STEPS = {
     "vcf/impute": ["Impute genotypes", "Write and index variants"],
 }
 _MODELED: dict[str, Operation] = {
-    "align": "align",
-    "realign": "realign",
-    "bam/sort": "sort",
+    "reads/align": "align",
+    "reads/realign": "realign",
+    "reads/sort": "sort",
     "bam/to-bam": "to-bam",
     "bam/to-cram": "to-cram",
     "vcf/snp": "snp",
@@ -85,11 +100,11 @@ _MODELED: dict[str, Operation] = {
     "vcf/deepvariant": "deepvariant",
 }
 _DURATIONS = {
-    "align": "ButtonAlignBAM",
-    "bam/sort": "GenSortedBAM",
+    "reads/align": "ButtonAlignBAM",
+    "reads/sort": "GenSortedBAM",
     "bam/to-bam": "CRAMtoBAM",
     "bam/to-cram": "BAMtoCRAM",
-    "bam/index": "GenBAMIndex",
+    "reads/index": "GenBAMIndex",
     "microarray": "ButtonMicroarrayDNA",
     "vcf/snp": "ButtonSNPVCF",
     "vcf/indel": "ButtonInDelVCF",
@@ -97,12 +112,13 @@ _DURATIONS = {
 _MAX_FAI_BYTES = 8 << 20
 _NO_DOWNLOADS = frozenset(
     {
-        "bam/sort",
+        "reads/sort",
         "bam/to-bam",
         "bam/to-cram",
-        "bam/index",
+        "reads/index",
         "vcf/index",
         "vcf/bgzf",
+        "vcf/sort",
         "vcf/snp",
         "vcf/indel",
         "vcf/annotate",
@@ -149,6 +165,9 @@ def plan_resources(
             _publish(result, [PreflightEstimate("index", (row,), notes)], guard)
             result["threads"] = 1
         return
+    if isinstance(params, VcfSortParams):
+        _plan_vcf_sort(result, params, path, outdir, thread_plan.sort, guard)
+        return
     reference = _reference(getattr(params, "ref", None), guard)
     temp = configured_temp_directory()
     if temp and is_network_path(temp):
@@ -161,11 +180,11 @@ def plan_resources(
         if name in {"bam/to-bam", "bam/to-cram"}
         else thread_plan.sort
     )
-    if name in {"bam/index", "vcf/index", "vcf/annotate", "vcf/chain-annotate"}:
+    if name in {"reads/index", "vcf/index", "vcf/annotate", "vcf/chain-annotate"}:
         # A wrapper need not use the caller's general-purpose thread setting.
-        if name in {"bam/index", "vcf/index"}:
+        if name in {"reads/index", "vcf/index"}:
             result["threads"] = 1
-    elif name in {"align", "realign"}:
+    elif name in {"reads/align", "reads/realign"}:
         # With more than one stage, automatic tuning can use different counts.
         result["threads"] = getattr(params, "threads", None)
     else:
@@ -179,7 +198,7 @@ def plan_resources(
 
     if not outdir or is_network_path(outdir):
         return
-    if name == "bam/index" and path is not None and _is_alignment(path):
+    if name == "reads/index" and path is not None and _is_alignment(path):
         _publish(result, [estimate_alignment_index(path)], guard)
     elif isinstance(params, VcfCallParams) and path is not None:
         _multi_call(result, params, path, outdir, temp, reference, threads, guard)
@@ -204,7 +223,7 @@ def plan_resources(
                 "VEP's effective engine and any upstream variant calling are not sized."
             )
     elif (operation := _MODELED.get(name)) and (
-        _is_alignment(path) or name in {"align", "realign"}
+        _is_alignment(path) or name in {"reads/align", "reads/realign"}
     ):
         plan = _single(
             result, operation, params, values, path, checked, outdir, temp,
@@ -226,6 +245,82 @@ def plan_resources(
         result["uncertainty"].append(
             "Targeted microarray calling does not have a disk or peak RAM model."
         )
+
+
+def _vcf_sort_disk_rows(
+    out_dir: str, temp_dir: str, components: Mapping[str, int] | None
+) -> list[ResourceEstimate]:
+    out_dev, out_free = _disk_space(out_dir)
+    temp_dev, temp_free = _disk_space(temp_dir)
+    if out_dev == temp_dev:
+        paths = (out_dir,) if temp_dir == out_dir else (out_dir, temp_dir)
+        return [
+            ResourceEstimate(
+                "disk",
+                sum(components.values()) if components is not None else None,
+                out_free,
+                dict(components) if components is not None else {},
+                paths,
+            )
+        ]
+    if components is None:
+        return [
+            ResourceEstimate("disk", None, out_free, {}, (out_dir,)),
+            ResourceEstimate("disk", None, temp_free, {}, (temp_dir,)),
+        ]
+    out_comp = {"output": components["output"], "indexes": components["indexes"]}
+    temp_size = components["temporary"]
+    return [
+        ResourceEstimate(
+            "disk", sum(out_comp.values()), out_free, out_comp, (out_dir,)
+        ),
+        ResourceEstimate(
+            "disk", temp_size, temp_free, {"temporary": temp_size}, (temp_dir,)
+        ),
+    ]
+
+
+def _plan_vcf_sort(
+    result: Estimate,
+    params: VcfSortParams,
+    path: Path | None,
+    outdir: str,
+    threads: int,
+    guard: PathGuard,
+) -> None:
+    result["threads"] = threads
+    temp = configured_temp_directory()
+    if temp and is_network_path(temp):
+        result["uncertainty"].append("Network temporary storage is not inspected.")
+        return
+    sort_mem = vcf_sort_memory_bytes(params.memory)
+    resources: list[ResourceEstimate] = [
+        ResourceEstimate("memory", sort_mem, _available_memory(), {"sort": sort_mem})
+    ]
+    notes: tuple[str, ...] = ()
+    dest_folder = (
+        path.parent
+        if params.new_copy and path is not None
+        else params.output.parent
+        if params.output is not None
+        else Path(outdir)
+        if outdir
+        else path.parent
+        if path is not None
+        else None
+    )
+    if (
+        path is not None
+        and dest_folder is not None
+        and not is_network_path(str(dest_folder))
+        and guard.allows(dest_folder)
+    ):
+        out_dir = str(dest_folder)
+        components = sort_disk_components(path)
+        if components is None:
+            notes = ("The expanded size of this compressed VCF is unknown.",)
+        resources.extend(_vcf_sort_disk_rows(out_dir, temp or out_dir, components))
+    _publish(result, [PreflightEstimate("sort", tuple(resources), notes)], guard)
 
 
 def _is_alignment(path: Path | None) -> bool:

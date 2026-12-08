@@ -9,8 +9,11 @@ import pytest
 from wgsextract_cli.api import ExtractRegionParams
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.api.analyze import AnalyzeComprehensiveParams
-from wgsextract_cli.api.panel import PanelBedParams
-from wgsextract_cli.api.qc import QcAncestryParams, RelateParams
+from wgsextract_cli.api.ancestry import (
+    AncestryAdmixtureParams,
+    AncestryRelateParams,
+)
+from wgsextract_cli.api.health import HealthPanelBedParams
 from wgsextract_cli.api.vcf import VcfPhaseParams, VcfTableParams
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.output_location import (
@@ -72,8 +75,8 @@ def test_writing_a_primary_kind_into_the_lab_folder_warns(tmp_path):
 
 
 def test_1087_auxiliary_text_and_sites_vcf_do_not_choose_output_folder(tmp_path):
-    gene_list = PanelBedParams(gene_file=tmp_path / "lists" / "genes.txt")
-    sketches = RelateParams(
+    gene_list = HealthPanelBedParams(gene_file=tmp_path / "lists" / "genes.txt")
+    sketches = AncestryRelateParams(
         inputs=(tmp_path / "sample.somalier",),
         sites=tmp_path / "reference" / "sites.vcf.gz",
     )
@@ -105,7 +108,7 @@ def test_1087_zipped_microarray_outputs_do_not_land_in_lab_folder(tmp_path):
     with ZipFile(archive, "w") as zipped:
         zipped.writestr("genome.txt", "# rsid\tchromosome\tposition\tgenotype\n")
     assert (
-        with_config_defaults(QcAncestryParams(input=archive)).outdir
+        with_config_defaults(AncestryAdmixtureParams(input=archive)).outdir
         == tmp_path / "WGSEv6"
     )
     resource = tmp_path / "reference.zip"
@@ -120,13 +123,13 @@ def test_1087_zipped_microarray_outputs_do_not_land_in_lab_folder(tmp_path):
 
 
 def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
-    """Even when `bam index` writes .bai beside the source BAM in the lab folder,
+    """Even when `reads index` writes .bai beside the source BAM in the lab folder,
     its manifest goes into WGSEv6/manifests/ — never into the lab folder."""
     import shutil
 
     from tests.htslib_helpers import sam_to_bam
     from wgsextract_cli import api
-    from wgsextract_cli.api import BamIndexParams, InfoParams
+    from wgsextract_cli.api import InfoParams, ReadsIndexParams
 
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
@@ -141,7 +144,7 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
     )
     Path(f"{bam}.bai").unlink(missing_ok=True)
     (lab / "sample.sam").unlink(missing_ok=True)
-    api.bam.index(BamIndexParams(input=bam))
+    api.reads.index(ReadsIndexParams(input=bam))
     assert (lab / "sample.bam.bai").is_file()
     assert sorted(
         p.name for p in lab.iterdir() if not p.match(".wgse_publish-*.guard")

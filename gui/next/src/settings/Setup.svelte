@@ -71,14 +71,14 @@
         revision={settings.workspaceRevision}
         class="setup-tool-check"
       >
-        <a class="ui-button" data-size="small" href="#settings/tools">{t.manageOptionalTools}</a>
+        <a class="ui-button" data-size="small" href="/next/tools/programs">{t.manageOptionalTools}</a>
       </ToolCheck>
     </li>
     <li>
       <h2>{t.references}</h2>
       <p>{t.reference}</p>
       <p>{t.referenceHelp}</p>
-      <a class="ui-button" data-size="small" href="#references">{t.reviewReferences}</a>
+      <a class="ui-button" data-size="small" href="/next/references/genomes">{t.reviewReferences}</a>
     </li>
   </ol>
   {#if settings.network.consent !== "pending"}
@@ -87,12 +87,12 @@
         bind:this={continueLink}
         class="ui-button"
         data-kind="primary"
-        href={hasAlignment ? "#tools/file-info" : "#library"}
+        href={hasAlignment ? "/next/tools/file-info" : "/next/"}
       >
         {#if hasAlignment}<File size={16} aria-hidden="true" />{t.continueAlignment}{:else}{t.library}{/if}
       </a>
-      {#if canAdd}<a class="ui-button" data-kind="quiet" href="#add">{t.addFirst}</a>{/if}
-      <a class="ui-button" data-kind="quiet" href="#settings">{t.networkSettings}</a>
+      {#if canAdd}<a class="ui-button" data-kind="quiet" href="/next/add">{t.addFirst}</a>{/if}
+      <a class="ui-button" data-kind="quiet" href="/next/settings">{t.networkSettings}</a>
     </div>
   {/if}
 </div>

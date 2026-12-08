@@ -16,6 +16,7 @@ export interface BundleStatePatch {
     setupRun?: LooseRecord | null;
     iconSet?: string;
     colorTheme?: string;
+    useNamesInLinks?: boolean;
     webUIFont?: string;
     uiMode?: string;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
@@ -45,6 +46,14 @@ export function optionalString(record: LooseRecord, key: string): string | undef
     }
     if (typeof value !== "string") {
         throw invalid(`${key} must be a string`);
+    }
+    return value;
+}
+
+export function requiredNonNegativeInteger(record: LooseRecord, key: string): number {
+    const value = record[key];
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+        throw invalid(`${key} must be a non-negative integer`);
     }
     return value;
 }
@@ -106,6 +115,12 @@ export function parseBundleStatePatch(value: unknown): BundleStatePatch {
         if (text != null) {
             patch[key] = text;
         }
+    }
+    if (Object.hasOwn(record, "useNamesInLinks")) {
+        if (typeof record.useNamesInLinks !== "boolean") {
+            throw invalid("useNamesInLinks must be a boolean");
+        }
+        patch.useNamesInLinks = record.useNamesInLinks;
     }
     if (record.configFilePaths != null) {
         patch.configFilePaths = stringMap(record.configFilePaths, "configFilePaths");

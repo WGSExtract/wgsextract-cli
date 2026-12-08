@@ -87,6 +87,49 @@ export const jobsText = {
   get historyHelp() {
     return message("next.jobs.historyHelp");
   },
+  get removeFromHistory() {
+    return message("next.jobs.removeFromHistory");
+  },
+  removeHistoryJob: (job: string) => message("next.jobs.removeHistoryJob", { job }),
+  selectHistoryJob: (job: string) => message("next.jobs.selectHistoryJob", { job }),
+  get selectAllHistory() {
+    return message("next.jobs.selectAllHistory");
+  },
+  removeSelected: (count: number) => message("next.jobs.removeSelected", { count }),
+  get clearFinishedHistory() {
+    return message("next.jobs.clearFinishedHistory");
+  },
+  removeHistorySingleTitle: (job: string) => message("next.jobs.removeHistorySingleTitle", { job }),
+  removeHistorySelectedTitle: (count: number) =>
+    plural(
+      { one: "next.jobs.removeHistorySelectedTitle.one", other: "next.jobs.removeHistorySelectedTitle.other" },
+      count
+    ),
+  clearHistoryTitle: (count: number) =>
+    plural({ one: "next.jobs.clearHistoryTitle.one", other: "next.jobs.clearHistoryTitle.other" }, count),
+  get removeHistoryCopy() {
+    return message("next.jobs.removeHistoryCopy");
+  },
+  get removeHistoryBulkCopy() {
+    return message("next.jobs.removeHistoryBulkCopy");
+  },
+  get clearHistoryCopy() {
+    return message("next.jobs.clearHistoryCopy");
+  },
+  get keepHistory() {
+    return message("next.jobs.keepHistory");
+  },
+  get confirmRemoveHistory() {
+    return message("next.jobs.confirmRemoveHistory");
+  },
+  historyRemoved: (count: number) =>
+    plural({ one: "next.jobs.historyRemoved.one", other: "next.jobs.historyRemoved.other" }, count),
+  get removeHistoryActiveError() {
+    return message("next.jobs.removeHistoryActiveError");
+  },
+  get removeHistoryFailed() {
+    return message("next.jobs.removeHistoryFailed");
+  },
   get downloadsHelp() {
     return message("next.jobs.downloadsHelp");
   },

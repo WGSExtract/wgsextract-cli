@@ -2,7 +2,8 @@
   import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import { ChevronRight, FolderOpen } from "@lucide/svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { onDestroy } from "svelte";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { conversions } from "../../guided/convert.ts";
   import { ancestryRows, lineageOptions, percent } from "../../guided/ancestry.ts";
   import { outputName, type SavedResult } from "../../guided/saved-results.svelte.ts";
@@ -50,7 +51,7 @@
         metrics,
       };
     }
-    if (job.op === "qc/ancestry") {
+    if (job.op === "ancestry/admixture") {
       const shares = ancestryRows(metrics ?? {}, 7)
         .filter(({ share }) => share > 0)
         .slice(0, 3);
@@ -78,7 +79,7 @@
   const relatedness = $derived.by(() => {
     const files = new Map(person.files.flatMap(({ path, name }) => (path ? [[pathKey(path), name]] : [])));
     return [...jobs.values()]
-      .filter(({ op, status }) => op === "qc/relate" && status === "succeeded")
+      .filter(({ op, status }) => op === "ancestry/relate" && status === "succeeded")
       .flatMap((job) => {
         const inputs = job.inputs?.paths ?? [];
         const sources = inputs.flatMap((path) => {
@@ -102,7 +103,7 @@
         paths: new Set(),
       };
       row.historic ??= historicYResultNotice(job, person, file);
-      row.paternal = job.op === "lineage/y-haplogroup";
+      row.paternal = job.op === "lineage/y";
       row.note ??= yResultForceNote(job);
       if (!row.historic) row.summary ??= summary(job);
       row.sources.add(file.name);
@@ -145,19 +146,32 @@
     const folders = new Set(rows.flatMap(({ paths }) => [...paths].map(parentPath)));
     if (folders.size === 1) return rows.find(({ id, paths }) => id && paths.size);
   });
-  let opening = $state(false);
+  const openingPeople = new SvelteSet<string>();
+  const opening = $derived(openingPeople.has(person.id));
   let problem = $state("");
+  let mounted = true;
+
+  onDestroy(() => {
+    mounted = false;
+  });
+
+  $effect(() => {
+    void person.id;
+    problem = "";
+  });
 
   async function openFolder() {
-    if (!api || !sharedFolder?.id || opening) return;
+    const personId = person.id;
+    if (!api || !sharedFolder?.id || openingPeople.has(personId)) return;
     const row = sharedFolder;
     const id = sharedFolder.id;
     const signal = AbortSignal.timeout(15_000);
-    opening = true;
+    openingPeople.add(personId);
     problem = "";
     try {
       const detail = await api.get(id, signal);
       const { files } = await api.outputs(id, signal);
+      if (!mounted || person.id !== personId) return;
       const selected = files.find(
         ({ receipt, state, outputIndex }) =>
           receipt &&
@@ -165,12 +179,15 @@
           outputIndex !== undefined &&
           row.paths.has(detail.result?.outputs?.[outputIndex]?.path ?? "")
       );
-      if (!selected?.receipt) problem = "No saved file is available to reveal.";
-      else await api.reveal(id, selected.receipt, signal);
+      if (!selected?.receipt) {
+        if (mounted && person.id === personId) problem = "No saved file is available to reveal.";
+      } else {
+        await api.reveal(id, selected.receipt, signal);
+      }
     } catch {
-      problem = resultError();
+      if (mounted && person.id === personId) problem = resultError();
     } finally {
-      opening = false;
+      openingPeople.delete(personId);
     }
   }
 </script>
@@ -187,7 +204,7 @@
         disabled={opening}
         onclick={openFolder}
       >
-        <FolderOpen size={15} aria-hidden="true" />{message("next.ui.routes.personResults.open-folder")}
+        <FolderOpen size={16} aria-hidden="true" />{message("next.ui.routes.personResults.open-folder")}
       </button>
     {/if}
   </div>
@@ -204,7 +221,7 @@
             <small>{text.derivedFrom(sources.join(", "))}</small>
           </div>
           <a href={jobHref(job.id)}>
-            {text.viewResult}<ChevronRight size={14} aria-hidden="true" />
+            {text.viewResult}<ChevronRight size={16} aria-hidden="true" />
           </a>
         </li>
       {/each}
@@ -244,7 +261,7 @@
                 {#if row.sources.size}<small>{text.derivedFrom([...row.sources].join(", "))}</small>{/if}
                 <div class="result-actions">
                   {#if row.id}<a href={jobHref(row.id)}>
-                      {row.historic ? "View anyway" : text.viewResult}<ChevronRight size={14} aria-hidden="true" />
+                      {row.historic ? "View anyway" : text.viewResult}<ChevronRight size={16} aria-hidden="true" />
                     </a>{/if}
                   {#if openViewer && row.id && !row.historic}
                     {#each outputs.filter((file) => file.job === row.id && viewerFormat(file.name) && file.path && row.paths.has(file.path)) as output (output.id)}

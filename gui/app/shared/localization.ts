@@ -140,7 +140,7 @@ export function localizationLabels(table: StringMap = {}) {
         networkMode: table["app.network.mode"] ?? "Network mode",
         nextUIClassicLabel: table["app.next.classic"] ?? "Classic",
         nextUIPreferenceLabel: table["app.next.interface"] ?? "Interface",
-        nextUIPreviewLabel: table["app.next.preview"] ?? "New UI (preview)",
+        nextUIPreviewLabel: table["app.next.preview"] ?? "New UI",
         uiSwitchBusyLabel: table["app.next.switchBusy"] ?? "Finish the current setup or wait for jobs to start before switching.",
         uiSwitchDetachError: table["app.next.switchDetachError"] ?? "Could not switch without interrupting running jobs. Try again.",
         uiSwitchHelp: table["app.next.switchHelp"] ?? "Running jobs keep going.",
@@ -247,6 +247,7 @@ export function localizationLabels(table: StringMap = {}) {
         terminalCopiedTextLabel: table["app.terminal.copiedText.label"] ?? "Copied!",
         setupTitle: table["app.setup.status.title"] ?? "Setup",
         setupBundleChanged: table["app.setup.bundleChanged"] ?? "The active app changed. Open Setup again.",
+        bundleStateStale: table["app.bundle.stateStale"] ?? "The app changed in another window — reload to continue.",
         setupRunButtonTitle: table["app.setup.runButton.title"] ?? "Run Setup",
         setupRerunButtonTitle: table["app.setup.rerunButton.title"] ?? "Rerun Setup",
         setupPromptBodyFormat: table["app.setup.prompt.bodyFormat"] ??

@@ -34,11 +34,12 @@ from wgsextract_cli.core.utils import UsageError
 # run, which isn't checked yet: their readiness stays unverified.
 DATA_CHECKED = frozenset(
     {
-        "bam identify", "bam index", "bam merge", "bam sort", "bam to-bam",
-        "bam to-cram", "bam to-ubam", "bam unalign", "bam unindex", "bam unsort",
-        "extract bam-subset", "extract custom", "extract mt-bam",
+        "bam identify", "bam to-bam", "bam to-cram", "bam to-ubam", "bam unalign",
+        "extract custom", "extract mt-bam",
         "extract unmapped", "extract y-mt-extract", "extract ydna-bam",
         "qc fastp", "qc fastqc", "qc vcf",
+        "reads index", "reads merge", "reads sort", "reads subset",
+        "reads unindex", "reads unsort",
         "vcf alphamissense", "vcf cadd", "vcf call", "vcf clair3", "vcf clinvar",
         "vcf deepvariant", "vcf filter", "vcf freebayes", "vcf gerp",
         "vcf gnomad", "vcf indel", "vcf pharmgkb", "vcf phylop", "vcf revel",

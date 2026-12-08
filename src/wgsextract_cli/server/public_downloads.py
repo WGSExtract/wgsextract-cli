@@ -10,7 +10,7 @@ from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
 from .analysis_downloads import REVIEWABLE_ANALYSIS_OPS, can_review
-from .job_origin import ORIGIN_HEADER
+from .job_origin import ORIGIN_HEADER, submitted_origin
 from .job_rerun_plan import public_download_plan
 from .jobs import JobManager
 from .operations import PathGuard, RequestError, find
@@ -135,6 +135,20 @@ def review_or_launch(
                 origin=origin if kind == "analysis" else None,
                 reserved=True,
             ).view()
+
+
+def analysis_origin(
+    body: object, header: str | None, *, local: bool
+) -> JobOrigin | None:
+    """The submitted origin of a reviewed analysis run; other downloads have none."""
+    if not isinstance(body, dict) or body.get("kind") != "analysis":
+        return None
+    op_id = body.get("id")
+    return (
+        submitted_origin(header, local=local, op=op_id)
+        if isinstance(op_id, str)
+        else None
+    )
 
 
 def _selection(

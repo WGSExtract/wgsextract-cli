@@ -3,7 +3,7 @@
 ``phase1`` checks that the reference sums are Phase 1's: a few panel
 samples are exported as single-sample VCFs (with the indels and deletions
 overlapping the scored SNVs, and without non-SNV records they don't carry, as
-a caller would write them) and scored by `score pgs`'s own scorer.
+a caller would write them) and scored by `health pgs`'s own scorer.
 
     PYTHONPATH=src pixi run -m scripts/pgs_reference/pixi.toml python \
         scripts/pgs_reference/validate.py phase1 --work DIR --scores DIR [--sample ID ...]
@@ -15,9 +15,9 @@ Then two steps, in two environments (pgscatalog.calc pins NumPy 1.x):
     pixi run -m scripts/pgs_reference/pixi.toml -e validate python \
         scripts/pgs_reference/validate.py theirs --work DIR
 
-``ours`` applies `score pgs`'s adjustment (core/pgs_reference.py) to every
+``ours`` applies `health pgs`'s adjustment (core/pgs_reference.py) to every
 panel sample outside the training set and to the targets (the JSON results of
-`score pgs` runs), and writes DIR/validate/ours.tsv. ``theirs`` gives
+`health pgs` runs), and writes DIR/validate/ours.tsv. ``theirs`` gives
 pgscatalog.calc 0.3.1's ``compare_ancestry`` (Mahalanobis, and its default
 RandomForest) and ``pgs_adjust`` (empirical, mean, mean+var) the same
 reference and targets, and reports the differences and how well calibrated
@@ -300,7 +300,7 @@ def main() -> None:
         "--sample", action="append", default=[], help="phase1: panel sample ID"
     )
     parser.add_argument(
-        "--target", action="append", default=[], help="NAME=score pgs result JSON"
+        "--target", action="append", default=[], help="NAME=health pgs result JSON"
     )
     args = parser.parse_args()
     if args.step == "phase1":

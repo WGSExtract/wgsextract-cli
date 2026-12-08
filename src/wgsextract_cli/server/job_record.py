@@ -26,6 +26,7 @@ from .download_jobs import is_download
 from .job_failure import advice_for, closing_notes
 from .job_identity import analysis_key
 from .job_paths import display_inputs
+from .operations import job_deletes_data
 from .transport import Job as JobView
 from .transport import (
     JobDetail,
@@ -102,6 +103,9 @@ class Job:
     conversion_signature: str | None = None
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     approved_download_plan: str | None = field(default=None, repr=False)
+    # The disclosed online-only files the user approved: the worker's
+    # execution_context.approved_online_only.
+    approved_online_only: tuple[str, ...] = field(default=(), repr=False)
     batch: AnalysisBatch | None = field(default=None, repr=False)
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
@@ -150,6 +154,7 @@ class Job:
             "params": self.params,
             "conversion_evidence": self.conversion_evidence,
             "approved_download_plan": self.approved_download_plan,
+            "approved_online_only": list(self.approved_online_only),
             "config": str(config) if config else None,
             "working_copy_overrides": working_copy_overrides,
             "debug": debug,
@@ -173,6 +178,7 @@ class Job:
                 "events",
                 "conversion_evidence",
                 "approved_download_plan",
+                "approved_online_only",
                 "batch",
                 "_reference_identity",
             }
@@ -213,6 +219,8 @@ class Job:
             "created": self.created,
         }
         data["params"] = self.params
+        if job_deletes_data(self.op, self.params):
+            data["destructive"] = True
         if not self.is_download and can_review(self.op, self.params):
             data["review_download"] = True
         if self.is_download:
@@ -290,6 +298,8 @@ class Job:
             data["batch_member"] = True
         if self.origin is not None:
             data["origin"] = deepcopy(self.origin)
+        if job_deletes_data(self.op, self.params):
+            data["destructive"] = True
         if advice := advice_for(self.status, self.error, self.exit_code, self.op):
             data["failure"] = advice
         return data

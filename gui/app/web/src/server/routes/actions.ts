@@ -15,7 +15,7 @@ import { optionalString, parseActionReference, parseCommandContext, parseLabels,
 import { readResultCard } from "../result-card.js";
 import { openResultPath, type ResultPaths } from "../result-paths.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
-import { jsonRoute, readBody } from "./json.js";
+import { assertCurrentBundleGeneration, jsonRoute, readBody } from "./json.js";
 
 export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
     type ActiveRun = { stop?: () => void | Promise<void>; detached?: boolean };
@@ -24,8 +24,17 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
     return {
         "/api/datasource": jsonRoute(context, async (body) => {
             const location = parseManifestLocation(body.source);
-            const payload = await runDataSource(resolveDataSource(context.manifest, location), commandContext(body, context), context.bundleRoot, context.runProcess);
-            rememberDynamicActions(context, location, payload);
+            const { bundleRoot, dynamicActions, manifest } = context;
+            const bundleGeneration = context.bundleGeneration ?? 0;
+            const payload = await runDataSource(resolveDataSource(manifest, location), commandContext(body, context), bundleRoot, context.runProcess);
+            if (
+                !context.setupContextChanging &&
+                context.dynamicActions === dynamicActions &&
+                context.bundleRoot === bundleRoot &&
+                (context.bundleGeneration ?? 0) === bundleGeneration
+            ) {
+                rememberDynamicActions(context, location, payload);
+            }
             return payload;
         }),
         "/api/existing-output": jsonRoute(context, async (body) => {
@@ -38,6 +47,10 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             const { bundleRoot, manifest } = context;
             const actionContext = { ...commandContext(body, context), lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) };
             const action = body.force === true ? await actionWithForce(resolvedAction, actionContext, bundleRoot) : resolvedAction;
+            assertCurrentBundleGeneration(context, request);
+            if (context.bundleRoot !== bundleRoot) {
+                throw new HttpError(412, "bundleStateStale", "stale_bundle_generation");
+            }
             const resultSpec = resultDocumentSpecFor(manifest, action);
             const runID = optionalString(body, "runID");
             if (runID && activeRuns.has(runID)) throw new HttpError(409, "Run ID is already in use.");
@@ -54,21 +67,24 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                             if (!active.detached) interrupted.abort();
                         }, { once: true });
                         const signal = AbortSignal.any([interrupted.signal, stop.signal]);
-                        const job = newJobSummary(action, actionContext, manifest);
-                        liveCards.start(bundleRoot, job.id);
+                        // A quiet action (a small edit) keeps no Run history entry.
+                        const job = action.quiet === true ? null : newJobSummary(action, actionContext, manifest);
+                        if (job) liveCards.start(bundleRoot, job.id);
                         let completed = false;
                         try {
                             await runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
                                 if (runID && event.type === "start") {
                                     active.stop ??= () => stop.abort();
-                                    await emit({ ...event, historyJobID: job.id });
+                                    await emit(job ? { ...event, historyJobID: job.id } : event);
                                     return emit({ type: "stop-available" });
                                 }
                                 // The run's saved Run history entry, so deleting the job from the Jobs list removes both.
-                                if (event.type === "start") return emit({ ...event, historyJobID: job.id });
+                                if (event.type === "start") return emit(job ? { ...event, historyJobID: job.id } : event);
                                 if (event.type !== "complete") return emit(event);
                                 completed = true;
-                                const historyCardID = await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards);
+                                const historyCardID = job
+                                    ? await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards)
+                                    : undefined;
                                 resultPaths.remember(event.result.resultDocument, bundleRoot);
                                 await rememberLastResultDocument(bundleRoot, action, event.result);
                                 return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
@@ -79,7 +95,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                                 const failure = actionFailureEvent(errorMessage(error), error, stop.signal.aborted);
                                 const outcome = failure.type === "cancelled" ? "cancelled"
                                     : disconnect.aborted || failure.type === "status-unknown" ? "unknown" : "error";
-                                await rememberJob(bundleRoot, job, outcome, manifest, liveCards);
+                                if (job) await rememberJob(bundleRoot, job, outcome, manifest, liveCards);
                             }
                             throw error;
                         }

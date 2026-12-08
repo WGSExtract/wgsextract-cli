@@ -46,7 +46,7 @@
                   <div class="depth-column" role="img" aria-label={label} title={label}>
                     <div class="track">
                       <span class="depth-bar" style:height={`${row.fraction * 100}%`}></span>
-                      {#if row.clipped}<ChevronUp class="clip-mark" size={14} aria-hidden="true" />{/if}
+                      {#if row.clipped}<ChevronUp class="clip-mark" size={16} aria-hidden="true" />{/if}
                     </div>
                     <span class="chromosome" aria-hidden="true">{row.name.replace(/^chr/i, "")}</span>
                   </div>
@@ -60,7 +60,7 @@
                     {message("next.coverage.genomeMean", { depth: formatDepth(mean, sampledDepth) ?? "" })}
                   </span>{/if}
                 {#if hasClipped}<span>
-                    <ChevronUp size={14} aria-hidden="true" />
+                    <ChevronUp size={16} aria-hidden="true" />
                     {message("next.coverage.clippedKey")}
                   </span>{/if}
               </div>

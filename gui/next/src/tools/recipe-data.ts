@@ -1,7 +1,8 @@
-import { chips, destinations } from "../guided/dna-test.ts";
+import { microarrayFormatChoices } from "../guided/microarray-formats.ts";
 import type { MockupOperation } from "./catalog.ts";
 import { message } from "../locale.ts";
 import { pgsRecipe } from "./pgs-recipe.ts";
+import { sortIndexRecipes } from "./sort-index-recipes.ts";
 import { yHaplogroupRecipe } from "./lineage-recipes.ts";
 
 import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts";
@@ -11,6 +12,7 @@ import {
   alignmentFormat,
   tableFormat,
   region,
+  svRegion,
   panelRegion,
   ref,
   targetReference,
@@ -26,7 +28,7 @@ import {
 
 // Layout and explanation only. The live operation remains the authority for accepted values and defaults.
 export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
-  realign: {
+  "reads/realign": {
     action: "next.data.recipe.start-realign",
     output: "next.data.recipe.realigned-bam-or-cram",
     topic: "reference",
@@ -36,7 +38,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     lesson: "next.data.recipe.realigning-once-to-the-build-your",
     rows: [targetReference, alignmentFormat, aligner, faster],
   },
-  align: {
+  "reads/align": {
     action: "next.data.recipe.start-aligning",
     output: "next.data.recipe.aligned-bam-or-cram",
     topic: "sequencing",
@@ -75,7 +77,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
           ),
         ],
       },
-      region,
+      svRegion,
       segments(
         "reference_evidence",
         "next.data.recipe.small-variant-output",
@@ -241,7 +243,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       ...chainOptions.slice(1),
     ],
   },
-  "vcf/acmg": {
+  "health/acmg": {
     action: "next.data.recipe.classify-for-research",
     output: "next.data.recipe.research-classifications",
     topic: "health",
@@ -263,7 +265,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ],
   },
 
-  "qc/ancestry": recipe(
+  "ancestry/admixture": recipe(
     "next.data.run.qc-ancestry.action",
     "next.data.run.qc-ancestry.output",
     "next.data.run.qc-ancestry.lesson",
@@ -278,7 +280,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     field("ann_vcf", "next.data.recipe.annotation-source"),
     field("cols", "next.data.recipe.columns-to-copy")
   ),
-  basecall: recipe(
+  "reads/basecall": recipe(
     "next.data.run.basecall.action",
     "next.data.run.basecall.output",
     "next.data.run.basecall.lesson",
@@ -294,7 +296,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "directory",
     "output"
   ),
-  "vcf/callability": recipe(
+  "health/callability": recipe(
     "next.data.run.vcf-callability.action",
     "next.data.run.vcf-callability.output",
     "next.data.run.vcf-callability.lesson",
@@ -555,7 +557,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "min_gp",
     "min_info"
   ),
-  "bam/merge": recipe(
+  "reads/merge": recipe(
     "next.data.run.bam-merge.action",
     "next.data.run.bam-merge.output",
     "next.data.run.bam-merge.lesson",
@@ -594,19 +596,10 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
         name: "formats",
         label: "next.data.recipe.which-files",
         control: "checklist",
+        matrix: "microarray",
         editList: "next.data.recipe.other-format-ids",
         help: "next.data.recipe.these-files-are-written-locally-wgs",
-        choices: [
-          ...destinations
-            .filter(({ key }) => key !== "myheritage")
-            .map(({ key, name, description }) => choice(key, name, description)),
-          ...chips.map(({ value, name }) => choice(value, name)),
-          choice(
-            "aadr_1240k",
-            "next.data.recipe.aadr-k-research",
-            "next.data.recipe.research-panel-in-plink-and-eigenstrat"
-          ),
-        ],
+        choices: microarrayFormatChoices,
       },
       "strand_ambiguous",
       {
@@ -626,7 +619,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     summary: "next.data.recipe.export-selected-markers-in-formats-used",
   },
-  "lineage/mt-haplogroup": recipe(
+  "lineage/mt": recipe(
     "next.data.run.lineage-mt-haplogroup.action",
     "next.data.run.lineage-mt-haplogroup.output",
     "next.data.run.lineage-mt-haplogroup.lesson",
@@ -662,7 +655,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.qc-multiqc-metrics.lesson",
     field("input", "next.data.recipe.result-manifest-or-folder")
   ),
-  "panel/audit": recipe(
+  "health/panel/audit": recipe(
     "next.data.run.panel-audit.action",
     "next.data.run.panel-audit.output",
     "next.data.run.panel-audit.lesson",
@@ -673,7 +666,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "research_panel",
     tableFormat
   ),
-  "panel/bed": recipe(
+  "health/panel/bed": recipe(
     "next.data.run.panel-bed.action",
     "next.data.run.panel-bed.output",
     "next.data.run.panel-bed.lesson",
@@ -693,8 +686,8 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "r2",
     alignmentFormat
   ),
-  "score/pgs": pgsRecipe,
-  "vcf/pharmcat": recipe(
+  "health/pgs": pgsRecipe,
+  "health/pgx": recipe(
     "next.data.run.vcf-pharmcat.action",
     "next.data.run.vcf-pharmcat.output",
     "next.data.run.vcf-pharmcat.lesson",
@@ -732,7 +725,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "r1",
     "r2"
   ),
-  "extract/bam-subset": recipe(
+  "reads/subset": recipe(
     "next.data.run.extract-bam-subset.action",
     "next.data.run.extract-bam-subset.output",
     "next.data.run.extract-bam-subset.lesson",
@@ -750,7 +743,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     wholeRegion: false,
   },
-  "qc/relate": {
+  "ancestry/relate": {
     ...recipe(
       "next.data.run.qc-relate.action",
       "next.data.run.qc-relate.output",
@@ -762,7 +755,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     summary: "next.data.recipe.compare-local-dna-files-to-estimate",
   },
-  "repair/ftdna-bam": recipe(
+  "reads/repair": recipe(
     "next.data.run.repair-ftdna-bam.action",
     "next.data.run.repair-ftdna-bam.output",
     "next.data.run.repair-ftdna-bam.lesson",
@@ -811,51 +804,13 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "public_key",
     "allowed_signers"
   ),
-  "bam/sort": recipe(
-    "next.data.run.bam-sort.action",
-    "next.data.run.bam-sort.output",
-    "next.data.run.bam-sort.lesson",
-    region,
-    "gene"
-  ),
-  "bam/index": recipe(
-    "next.data.run.bam-index.action",
-    "next.data.run.bam-index.output",
-    "next.data.run.bam-index.lesson"
-  ),
-  "bam/unsort": recipe(
-    "next.data.run.bam-unsort.action",
-    "next.data.run.bam-unsort.output",
-    "next.data.run.bam-unsort.lesson"
-  ),
-  "bam/unindex": recipe(
-    "next.data.run.bam-unindex.action",
-    "next.data.run.bam-unindex.output",
-    "next.data.run.bam-unindex.lesson"
-  ),
-  "vcf/index": recipe(
-    "next.data.run.vcf-index.action",
-    "next.data.run.vcf-index.output",
-    "next.data.run.vcf-index.lesson"
-  ),
-  "vcf/bgzf": recipe(
-    "next.data.run.vcf-bgzf.action",
-    "next.data.run.vcf-bgzf.output",
-    "next.data.run.vcf-bgzf.lesson",
-    "output"
-  ),
-  "ref/index": recipe(
-    "next.data.run.ref-index.action",
-    "next.data.run.ref-index.output",
-    "next.data.run.ref-index.lesson",
-    "ref"
-  ),
+  ...sortIndexRecipes,
   "vcf/sv": recipe(
     "next.data.run.vcf-sv.action",
     "next.data.run.vcf-sv.output",
     "next.data.run.vcf-sv.lesson",
     "caller",
-    region,
+    svRegion,
     "tandem_repeats"
   ),
   "vcf/sv-freq": recipe(
@@ -868,23 +823,23 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "max_distance",
     "min_size_similarity"
   ),
-  "typing/hla": recipe(
+  "health/hla": recipe(
     "next.data.run.typing-hla.action",
     "next.data.run.typing-hla.output",
     "next.data.run.typing-hla.lesson",
     "hla_index"
   ),
-  "typing/cyp2d6": recipe(
+  "health/cyp2d6": recipe(
     "next.data.run.typing-cyp2d6.action",
     "next.data.run.typing-cyp2d6.output",
     "next.data.run.typing-cyp2d6.lesson"
   ),
-  "typing/smn": recipe(
+  "health/smn": recipe(
     "next.data.run.typing-smn.action",
     "next.data.run.typing-smn.output",
     "next.data.run.typing-smn.lesson"
   ),
-  "typing/str": recipe(
+  "health/repeats": recipe(
     "next.data.run.typing-str.action",
     "next.data.run.typing-str.output",
     "next.data.run.typing-str.lesson",
@@ -915,7 +870,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     yScope,
     "ybrowse"
   ),
-  "lineage/y-haplogroup": yHaplogroupRecipe,
+  "lineage/y": yHaplogroupRecipe,
   "lineage/y-str": recipe(
     "next.data.run.lineage-y-str.action",
     "next.data.run.lineage-y-str.output",

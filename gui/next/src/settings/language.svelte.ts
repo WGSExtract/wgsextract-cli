@@ -1,11 +1,12 @@
 import { onMount } from "svelte";
 import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { isLocale, setLocale, systemLocale, type Locale } from "../locale.ts";
-import { desktop } from "./api.ts";
+import { saveDesktopState } from "./api.ts";
 
 type LanguageChoice = Locale | null;
 type ManifestLanguage = {
   localizationCode?: string;
+  bundleGeneration?: number;
   bundleState?: { localizationCode?: string | null };
 };
 
@@ -17,6 +18,11 @@ function applyLocale(locale: Locale) {
   document.documentElement.lang = locale;
 }
 
+/** Shows the browser's preferred language before the app (and its saved language choice) loads. */
+export function applyBrowserLocale() {
+  applyLocale(systemLocale(navigator.languages));
+}
+
 export function changeLanguage(choice: LanguageChoice) {
   return saveChoice?.(choice);
 }
@@ -24,6 +30,7 @@ export function changeLanguage(choice: LanguageChoice) {
 export function useLanguage(installed: boolean, refreshSharedLabels: () => void) {
   onMount(() => {
     const controller = new AbortController();
+    let bundleGeneration: number | undefined;
     const system = () => systemLocale(navigator.languages);
     applyLocale(system());
 
@@ -32,7 +39,9 @@ export function useLanguage(installed: boolean, refreshSharedLabels: () => void)
         const response = await desktopFetch("/api/manifest", { signal: controller.signal });
         if (!response.ok) return;
         const manifest = await desktopJson<ManifestLanguage>(response);
-        if (controller.signal.aborted || !isLocale(manifest.localizationCode)) return;
+        if (controller.signal.aborted) return;
+        if (typeof manifest.bundleGeneration === "number") bundleGeneration = manifest.bundleGeneration;
+        if (!isLocale(manifest.localizationCode)) return;
         const saved = manifest.bundleState?.localizationCode;
         language.choice = isLocale(saved) ? saved : null;
         applyLocale(manifest.localizationCode);
@@ -55,7 +64,7 @@ export function useLanguage(installed: boolean, refreshSharedLabels: () => void)
       language.failed = false;
       try {
         if (installed) {
-          await desktop("state/save", { state: { localizationCode: choice } }, controller.signal);
+          await saveDesktopState({ localizationCode: choice }, bundleGeneration, controller.signal);
         }
         if (controller.signal.aborted) return;
         language.choice = choice;

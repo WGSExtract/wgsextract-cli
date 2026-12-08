@@ -125,7 +125,7 @@
         },
         "acmg_research": {
           "$ref": "#/$defs/reportAcmg",
-          "description": "fastVEP's automated ACMG/AMP classes (vcf acmg), research use only and not a diagnosis. Present only when vcf acmg ran."
+          "description": "fastVEP's automated ACMG/AMP classes (health acmg), research use only and not a diagnosis. Present only when health acmg ran."
         },
         "panel_audit": {
           "$ref": "#/$defs/reportPanelAudit",
@@ -143,14 +143,14 @@
         },
         "mitochondrial": {
           "$ref": "#/$defs/reportMitochondrial",
-          "description": "mtDNA heteroplasmy evidence (lineage mt-haplogroup --contamination) at reviewed disease and MT-RNR1 aminoglycoside-risk variants."
+          "description": "mtDNA heteroplasmy evidence (lineage mt --contamination) at reviewed disease and MT-RNR1 aminoglycoside-risk variants."
         },
         "repeat_expansions": {
           "$ref": "#/$defs/section"
         },
         "exon_callability": {
           "$ref": "#/$defs/reportCallability",
-          "description": "Which coding exons of the gene list the sample's gVCF could read (vcf callability), and what the ClinVar section's silence means per gene."
+          "description": "Which coding exons of the gene list the sample's gVCF could read (health callability), and what the ClinVar section's silence means per gene."
         }
       },
       "required": [

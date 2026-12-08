@@ -37,7 +37,7 @@
       },
       (missing) => {
         error = missing
-          ? "This job isn’t available in this preview or on this server."
+          ? message("next.ui.guided.convertJob.this-job-isn-t-available-here")
           : "Couldn’t read this job’s status.";
       }
     );
@@ -98,7 +98,7 @@
 {:else}
   <p>{message("next.ui.guided.convertJob.full-job-details-aren-t-available")}</p>
 {/if}
-<a class="back" href="#convert">{text.convert}</a>
+<a class="back" href="/next/convert">{text.convert}</a>
 
 <style>
   pre {

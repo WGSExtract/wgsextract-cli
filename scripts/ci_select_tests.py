@@ -14,9 +14,15 @@ from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
     ROOT,
+    SCHEMA_SCRIPT_READERS,
     SITE_SOURCE_VALIDATORS,
+    TOOL_CONFIG_READERS,
     docs_test_targets,
+    gui_python_readers,
     is_test_filename,
+    repository_guard_targets,
+    schema_path,
+    target_exists,
     test_inputs,
 )
 
@@ -64,15 +70,6 @@ CI_TESTS = (
 )
 CI_TEST_HELPERS = frozenset({"tests/ci_certify_helpers.py"})
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
-# These helpers replaced imports from test_server.py. Their consumers still
-# import them explicitly, so the import graph can select the affected tests.
-SERVER_TEST_HELPERS = frozenset(
-    {
-        "tests/server_data.py",
-        "tests/server_helpers.py",
-        "tests/server_path_cases.py",
-    }
-)
 REMOTE_CERTIFICATION_TEST = "tests/test_ci_certify_remote.py"
 REMOTE_CERTIFICATION_INPUTS = {
     REMOTE_CERTIFICATION_TEST,
@@ -98,6 +95,22 @@ CLI_PARSER = APP_PREFIX + "cli.parser"
 LAZY_LOADER = APP_PREFIX + "cli._lazy"
 COMMAND_REGISTRY = APP_PREFIX + "commands.registry"
 REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
+HELP_INDEX = APP_PREFIX + "cli.help_index"
+PACKAGE_SMOKE_FILES = frozenset(
+    {
+        "pyproject.toml",
+        "scripts/build_package_artifacts.py",
+        "scripts/gen_server_openapi.py",
+        "scripts/package_smoke.py",
+    }
+)
+PACKAGE_SMOKE_ROOT_MODULES = (
+    "scripts.build_package_artifacts",
+    "scripts.gen_server_openapi",
+    HELP_INDEX,
+    CLI_MAIN,
+)
+PACKAGE_SMOKE_PREFIXES = ("src/wgsextract_cli/", "scripts/")
 
 
 def ci_path(path: str) -> bool:
@@ -171,10 +184,10 @@ class ImportGraph:
         return files
 
     def module(self, name: str) -> set[str]:
-        if (
-            is_test_filename(f"{name.split('.', 1)[0]}.py")
-            and f"tests.{name}" in self.files
-        ):
+        # pytest's pythonpath includes tests/, so `import smoke_utils` loads
+        # tests/smoke_utils.py just as `import test_reader` loads a test module.
+        first = name.split(".", 1)[0]
+        if first not in self.files and f"tests.{first}" in self.files:
             name = f"tests.{name}"
         parts = name.split(".")
         return {
@@ -459,6 +472,11 @@ def select_tests(
         for target in docs_test_targets(paths, repository=root)
         if target.split("::")[0] in tests
     }
+    selected.update(
+        test
+        for test in repository_guard_targets(paths, repository=root)
+        if test in tests
+    )
     changed_modules: set[str] = set()
     ci_modules: set[str] = set()
     inputs = test_inputs(root)
@@ -470,19 +488,22 @@ def select_tests(
             continue
         if ci_path(path):
             selected.update(test for test in CI_TESTS if test in tests)
+        schema = schema_path(path)
         if not known_only and (
             path in {"pyproject.toml", "pixi.toml", "pixi.lock"}
-            or (path.startswith("src/wgsextract_cli/") and not path.endswith(".py"))
+            or (
+                path.startswith("src/wgsextract_cli/")
+                and not path.endswith(".py")
+                and not schema
+            )
+            # Shared test modules select their importers through the graph.
             or (
                 path.startswith("tests/")
                 and path not in CI_TEST_HELPERS
-                and path not in SERVER_TEST_HELPERS
-                and not (path.startswith("tests/fakes/") and path in by_path)
                 and (
                     Path(path).name == "conftest.py"
-                    or "helper" in path
                     or path.startswith(("tests/fixtures/", "tests/data/"))
-                    or path not in tests
+                    or path not in by_path
                 )
             )
         ):
@@ -495,7 +516,16 @@ def select_tests(
             if ci_path(path)
             or test not in CI_TESTS
             or test in EXPLICIT_TEST_INPUTS.get(path, ())
+            or test in TOOL_CONFIG_READERS.get(path, ())
         }
+        if path.startswith("gui/") and path.endswith(".py"):
+            readers.update(
+                test
+                for test in gui_python_readers(path, inputs)
+                if test not in CI_TESTS or ci_path(path)
+            )
+        if schema:
+            readers.update(SCHEMA_SCRIPT_READERS)
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
         reader_closures = direct_closures if ci_path(path) else closures
@@ -508,12 +538,12 @@ def select_tests(
             selected.add(path)
         if path in by_path:
             (ci_modules if ci_path(path) else changed_modules).add(by_path[path])
-        elif not known_only:
+        elif not known_only and not schema and path not in TOOL_CONFIG_READERS:
             if path.startswith("src/wgsextract_cli/") or (
                 not readers
                 and not ci_path(path)
                 and (
-                    path.endswith(".py")
+                    (path.endswith(".py") and not path.startswith("gui/"))
                     or not path.startswith(("gui/", "native/", "site/", "site_src/"))
                 )
             ):
@@ -540,16 +570,20 @@ def ready_test_selection(
         return selection
     from scripts.ci_test_tiers import fast_test
 
-    known = select_tests(paths, repository=repository, known_only=True)
+    root = repository.resolve()
+    known = select_tests(paths, repository=root, known_only=True)
     assert isinstance(known, list)
     return sorted(
-        set(known)
-        | {test for test in selection_context(repository).tests if fast_test(test)}
+        set(known) | {test for test in selection_context(root).tests if fast_test(test)}
     )
 
 
 def os_selection(
-    paths: list[str], selection: list[str] | str, *, cli: bool
+    paths: list[str],
+    selection: list[str] | str,
+    *,
+    cli: bool,
+    repository: Path = ROOT,
 ) -> dict[str, list[str] | str]:
     if cli:
         return dict.fromkeys(OS_WORKFLOWS, selection)
@@ -558,11 +592,41 @@ def os_selection(
     for os, workflow in OS_WORKFLOWS.items():
         smoke = workflow in paths or ".github/workflows/os_tests.yml" in paths
         # The supervisor exercises native Windows jobs and POSIX process groups.
-        result[os] = [
+        candidates = [
             *(SMOKE_TESTS if smoke else ()),
             *([REMOTE_CERTIFICATION_TEST] if remote else []),
         ]
+        result[os] = [test for test in candidates if target_exists(test, repository)]
     return result
+
+
+def package_smoke_required(paths: list[str], *, repository: Path = ROOT) -> bool:
+    """True when build config, build hooks, CLI entry point, or reached modules changed."""
+    if any(path in PACKAGE_SMOKE_FILES for path in paths):
+        return True
+    python_paths = [path for path in paths if path.endswith(".py")]
+    if not python_paths:
+        return False
+    root = repository.resolve()
+    graph = import_graph(root)
+    by_path = selection_context(root).by_path
+    reached: set[str] = set()
+    for root_module in PACKAGE_SMOKE_ROOT_MODULES:
+        if root_module in graph.files:
+            reached.update(graph.reaches(root_module, imports_only=True))
+    unsafe_hook = bool(reached & graph.unsafe)
+    for path in python_paths:
+        module = by_path.get(path)
+        if module is not None:
+            if module in reached:
+                return True
+            if unsafe_hook and path.startswith(PACKAGE_SMOKE_PREFIXES):
+                return True
+        elif path.startswith(PACKAGE_SMOKE_PREFIXES):
+            # Deleted or moved package/script modules fail open so broken
+            # hook or entry-point imports are caught before release.
+            return True
+    return False
 
 
 def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
@@ -571,18 +635,14 @@ def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
         [path for path in paths if ci_path(path)], repository=repository
     )
     if isinstance(selected, str):
-        return list(CI_TESTS)
-    if (
-        any(
-            path.startswith(("native/", "packaging/")) and not path.endswith(".md")
-            for path in paths
-        )
-        and (repository / NATIVE_UPSTREAM_TEST).is_file()
-    ):
+        return [test for test in CI_TESTS if target_exists(test, repository)]
+    if any(
+        path.startswith(("native/", "packaging/")) and not path.endswith(".md")
+        for path in paths
+    ) and target_exists(NATIVE_UPSTREAM_TEST, repository):
         selected = sorted({*selected, NATIVE_UPSTREAM_TEST})
-    if (
-        SITE_SOURCE_VALIDATORS.intersection(paths)
-        and (repository / SITE_SOURCE_TEST).is_file()
+    if SITE_SOURCE_VALIDATORS.intersection(paths) and target_exists(
+        SITE_SOURCE_TEST, repository
     ):
         return sorted({*selected, SITE_SOURCE_TEST})
     return selected

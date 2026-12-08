@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { Check, ChevronLeft, File, Folder } from "@lucide/svelte";
   import { browse, sameBrowseFile, type BrowseEntry, type FolderListing } from "./library-edit.ts";
+  import AllowFolderShortcut from "./settings/AllowFolderShortcut.svelte";
   import { text } from "./strings.ts";
 
   let {
@@ -85,18 +86,21 @@
         <li>
           {#if entry.kind === "directory"}
             <button type="button" disabled={pending || locked} onclick={() => open([...trail, entry])}>
-              <Folder size={17} aria-hidden="true" /><span>{entry.name}</span>
+              <Folder size={16} aria-hidden="true" /><span>{entry.name}</span>
             </button>
           {:else}
             {@const checked = alreadySelected(entry)}
             <button
               type="button"
               aria-pressed={checked}
+              title={entry.online_only ? text.makeAvailableFirst(entry.name) : undefined}
               disabled={pending || locked || !entry.file_version || (!checked && selected.length >= limit)}
               onclick={() => choose(entry)}
             >
-              {#if checked}<Check size={17} aria-hidden="true" />{:else}<File size={17} aria-hidden="true" />{/if}
-              <span>{entry.name}</span><small>{entry.kind}</small>
+              {#if checked}<Check size={16} aria-hidden="true" />{:else}<File size={16} aria-hidden="true" />{/if}
+              <span>{entry.name}</span><small>
+                {entry.kind === "unknown" ? text.unknown : entry.kind}{entry.online_only ? ` · ${text.onlineOnly}` : ""}
+              </small>
             </button>
           {/if}
         </li>
@@ -105,6 +109,7 @@
   {:else if !pending && !error}<p>{trail.length ? text.noBrowseEntries : text.noBrowseRoots}</p>{/if}
   {#if listing?.truncated}<p role="status">{text.browseTruncated}</p>{/if}
   {#if !folderMode || !trail.length}<p role="status">{text.addSelected(selected.length, limit)}</p>{/if}
+  <AllowFolderShortcut disabled={pending || locked} {signal} onAllowed={() => open([], true)} />
   <div class="library-actions">
     {#if selectable.length > (folderMode ? 0 : 1)}
       <button

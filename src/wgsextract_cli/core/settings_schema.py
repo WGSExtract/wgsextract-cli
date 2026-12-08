@@ -104,6 +104,12 @@ class ServerSettings:
     allow_reference_removal: bool = setting(
         False, "Allow authenticated catalog reference removal on loopback HTTP only"
     )
+    allow_removals: bool = setting(
+        False,
+        "Desktop opt-in to launch the local loopback job server with --allow-destructive "
+        "for confirmed removals (indexes, sample overrides, reference genomes and data, "
+        "VEP caches, test genome); standalone CLI serve still requires --allow-destructive",
+    )
     public_url: str | None = setting(
         None,
         "Advertised HTTP/HTTPS client origin; required for non-loopback listening, with its authority in allowed_hosts",
@@ -120,11 +126,31 @@ class ServerSettings:
         minimum=0.1,
         maximum=60,
     )
+    remote_port: int = setting(
+        0,
+        "Port for the optional remote web UI listener when [remote_access] is enabled "
+        "(0: automatically choose the next free port after the desktop port)",
+        minimum=0,
+        maximum=65535,
+    )
 
 
 DEFAULT_JOB_HISTORY_MIN_JOBS = 100
 DEFAULT_JOB_HISTORY_MAX_BYTES = 64 * 1024**2
 MAX_JOB_HISTORY_VALUE = 2**53 - 1
+
+
+@dataclass(frozen=True)
+class RemoteAccessSettings:
+    """Desktop web UI remote sign-in settings."""
+
+    enabled: bool = setting(
+        False,
+        "Allow signing in to the desktop web UI from other devices on the network",
+    )
+    password_hash: str | None = setting(
+        None, "Salted password hash for remote web UI sign-in"
+    )
 
 
 @dataclass(frozen=True)
@@ -180,7 +206,7 @@ class Settings:
     )
     cohort_min_relatedness: float = setting(
         0.09,
-        "Cohort warning cutoff on the qc relate scale (twice kinship)",
+        "Cohort warning cutoff on the ancestry relate scale (twice kinship)",
         minimum=0.0,
         maximum=1.0,
     )
@@ -398,7 +424,7 @@ class Settings:
     )
     y_tree: str | None = setting(
         None,
-        "Y haplogroup tree for `lineage y-haplogroup`: yfull (default), "
+        "Y haplogroup tree for `lineage y`: yfull (default), "
         "yfull_v10, ftdna, isogg or a [y_trees] id",
     )
     # Each tree's own fields are checked when the tree is used.
@@ -596,10 +622,10 @@ class Settings:
     )
     gnomad_vcf_path: str | None = setting(None, "Path to gnomAD VCF data", path=True)
     acmg_sa_dir: str | None = setting(
-        None, "Folder of fastVEP annotation databases for vcf acmg", path=True
+        None, "Folder of fastVEP annotation databases for health acmg", path=True
     )
     acmg_gff3: str | None = setting(
-        None, "Ensembl GFF3 of transcript models for vcf acmg", path=True
+        None, "Ensembl GFF3 of transcript models for health acmg", path=True
     )
     gnomad_sv_path: str | None = setting(
         None, "Path to a gnomAD-SV sites table (ref gnomad-sv)", path=True
@@ -635,6 +661,7 @@ class Settings:
     dev: DevSettings = field(default_factory=DevSettings)
     server: ServerSettings = field(default_factory=ServerSettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
+    remote_access: RemoteAccessSettings = field(default_factory=RemoteAccessSettings)
 
 
 @dataclass(frozen=True)
@@ -774,6 +801,7 @@ SETTINGS: Final = _schema(Settings)
 DEV_SETTINGS: Final = _schema(DevSettings)
 SERVER_SETTINGS: Final = _schema(ServerSettings)
 STORAGE_SETTINGS: Final = _schema(StorageSettings)
+REMOTE_ACCESS_SETTINGS: Final = _schema(RemoteAccessSettings)
 STORAGE_PATH_SETTINGS: Final = frozenset(
     name for name, item in STORAGE_SETTINGS.items() if item.info.path
 )

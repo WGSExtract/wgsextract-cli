@@ -40,7 +40,7 @@
 </script>
 
 <details bind:this={disclosure} open={focused || undefined} class="tool-action">
-  <summary>{licensed ? t.reviewToolLicense(tool.name) : label}</summary>
+  <summary class="utility-button">{licensed ? t.reviewToolLicense(tool.name) : label}</summary>
   <div class="tool-disclosure">
     {#if install}
       {#if source}<p>{t.toolDownload(source.what, source.from)}</p>{/if}
@@ -55,7 +55,7 @@
       {/if}
       {#if !canDownload}
         <p>{t.installOffline}</p>
-        <a class="ui-button" data-size="small" href="#settings/network">{t.networkSettings}</a>
+        <a class="ui-button" data-size="small" href="/next/settings/network">{t.networkSettings}</a>
       {/if}
     {:else}
       {#if members}<p>{t.removeEnvironmentTools((tool.environmentTools ?? members).join(", "))}</p>
@@ -94,19 +94,32 @@
 </details>
 
 <style>
-  summary {
-    color: var(--c-primary);
-    cursor: pointer;
-    font-weight: 600;
+  .tool-action {
+    display: inline-block;
+    max-inline-size: 100%;
   }
-  summary:hover {
-    text-decoration: underline;
+  .tool-action[open] {
+    display: block;
+    inline-size: 100%;
+  }
+  .tool-action > summary {
+    list-style: none;
+  }
+  .tool-action > summary::-webkit-details-marker {
+    display: none;
+  }
+  .tool-action[open] > summary {
+    background: var(--c-surface-2);
   }
   p {
     margin: 4px 0;
     overflow-wrap: anywhere;
   }
   .tool-disclosure {
-    padding-block: 4px;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--v2-r);
+    background: var(--c-surface-2);
   }
 </style>

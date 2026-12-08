@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync, rmSync, statSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import path from "node:path";
 import test from "node:test";
-import { startPreview } from "./preview.mjs";
+import { fileURLToPath } from "node:url";
+import { instrumentPage } from "./browser.mjs";
+import { describePreviewForUrl, startPreview } from "./preview.mjs";
+import { preparePreviewCache } from "./vite-cache.mjs";
+
+const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 
 async function stopsAnswering(url) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -120,5 +128,311 @@ test(
     assert.equal(signal, null, stderr);
     assert.equal(code, 0, stderr);
     assert.equal(stdout.trim(), "cleaned");
+  }
+);
+
+test("exit hooks stop child previews before removing Vite cache run dirs (#2156)", () => {
+  const names = process.listeners("exit").map((fn) => fn.name);
+  const stopIndex = names.indexOf("stopLivePreviewsOnExit");
+  const cleanupIndex = names.indexOf("cleanupActiveCachesOnExit");
+  assert.ok(stopIndex >= 0, `Expected stopLivePreviewsOnExit listener in ${JSON.stringify(names)}`);
+  assert.ok(cleanupIndex >= 0, `Expected cleanupActiveCachesOnExit listener in ${JSON.stringify(names)}`);
+  assert.ok(
+    stopIndex < cleanupIndex,
+    `Expected stopLivePreviewsOnExit (${stopIndex}) before cleanupActiveCachesOnExit (${cleanupIndex})`
+  );
+});
+
+test(
+  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const [urlA, urlB] = await Promise.all([startPreview(t), startPreview(t)]);
+    const fetchOptimizedSvelte = async (baseUrl) => {
+      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
+      assert.equal(mainRes.status, 200);
+      const mainCode = await mainRes.text();
+      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
+      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
+      const depRes = await fetch(`${baseUrl}${match[1]}`);
+      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
+      return match[1];
+    };
+    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
+    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    assert.ok(cacheDirA && cacheDirB);
+    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
+  }
+);
+
+test(
+  "preview reuses the warmed Vite seed without re-optimizing dependencies (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const nodeModules = path.join(nextRoot, "node_modules");
+    const seedName = `.vite-test-reuse-seed-${process.pid}-${Date.now()}`;
+    const seedDir = path.join(nodeModules, seedName);
+    t.after(() => {
+      rmSync(seedDir, { recursive: true, force: true });
+    });
+
+    const clone = await preparePreviewCache(nextRoot, t.signal, { seedDir });
+    t.after(() => clone.cleanup());
+
+    const seedMetaPath = path.join(seedDir, "deps", "_metadata.json");
+    const seedSveltePath = path.join(seedDir, "_svelte_metadata.json");
+    const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
+    const runSveltePath = path.join(clone.dir, "_svelte_metadata.json");
+    const seedIno = statSync(seedMetaPath).ino;
+    const seedSvelteIno = statSync(seedSveltePath).ino;
+    const preStartRunMetaIno = statSync(runMetaPath).ino;
+    if (!clone.usedCopyFallback) {
+      assert.equal(preStartRunMetaIno, seedIno, "Hardlinked clone deps/_metadata.json must share the seed inode");
+    }
+    const seedMeta = JSON.parse(readFileSync(seedMetaPath, "utf8"));
+    const seedSvelte = JSON.parse(readFileSync(seedSveltePath, "utf8"));
+
+    const baseUrl = await startPreview(t, ["--cache-dir", clone.dir, "--mock-speed", "10"]);
+    const getLogs = async () => (await describePreviewForUrl(baseUrl, { waitMs: 0 })) ?? "";
+
+    const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
+    assert.equal(mainRes.status, 200, await getLogs());
+    const mainCode = await mainRes.text();
+    const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
+    assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
+    const depRes = await fetch(`${baseUrl}${match[1]}`);
+    assert.equal(depRes.status, 200, await getLogs());
+
+    const runMeta = JSON.parse(readFileSync(runMetaPath, "utf8"));
+    const runSvelte = JSON.parse(readFileSync(runSveltePath, "utf8"));
+    const logs = await getLogs();
+
+    assert.equal(
+      statSync(runMetaPath).ino,
+      preStartRunMetaIno,
+      `Preview replaced deps/_metadata.json instead of reusing the cloned seed:\n${logs}`
+    );
+    assert.notEqual(
+      statSync(runSveltePath).ino,
+      seedSvelteIno,
+      "_svelte_metadata.json must remain a separate copy, not a hardlink to the seed"
+    );
+    assert.equal(runMeta.configHash, seedMeta.configHash);
+    assert.equal(runMeta.lockfileHash, seedMeta.lockfileHash);
+    assert.equal(runMeta.hash, seedMeta.hash);
+    assert.deepEqual(runSvelte, seedSvelte);
+    assert.equal(logs.includes("Forced re-optimization"), false, `Unexpected forced re-optimization:\n${logs}`);
+    assert.equal(logs.includes("Re-optimizing dependencies"), false, `Unexpected dependency re-optimization:\n${logs}`);
+  }
+);
+
+test(
+  "ERR_CONNECTION_REFUSED on page.goto logs preview stderr and exit status (#2344)",
+  { timeout: 30_000 },
+  async (t) => {
+    const controller = new AbortController();
+    const hooks = [];
+    const logged = [];
+    t.mock.method(console, "error", (...args) => {
+      logged.push(args.join(" "));
+    });
+    try {
+      const url = await startPreview({ signal: controller.signal, after: (hook) => hooks.push(hook) });
+      controller.abort();
+      assert.equal(await stopsAnswering(url), true);
+
+      const page = instrumentPage({
+        url: () => `${url}/next/jobs`,
+        async goto(target) {
+          throw new Error(`page.goto: net::ERR_CONNECTION_REFUSED at ${target}`);
+        },
+        async reload() {
+          throw new Error("page.reload: net::ERR_CONNECTION_REFUSED");
+        },
+      });
+      await assert.rejects(
+        () => page.goto(`${url}/next/jobs`),
+        (error) => {
+          assert.match(error.message, /ERR_CONNECTION_REFUSED/);
+          assert.match(error.message, /Preview server diagnostics for http:\/\/127\.0\.0\.1:\d+/);
+          assert.match(error.message, /exited \(code=(?:\d+|null), signal=(?:null|\w+)\)/);
+          assert.match(error.message, /stderr:/);
+          return true;
+        }
+      );
+      assert.equal(logged.length, 1);
+      assert.match(logged[0], /exited \(code=(?:\d+|null), signal=(?:null|\w+)\)/);
+      assert.match(logged[0], /stderr:/);
+
+      // Non-connection-refused failures do not emit preview server diagnostics.
+      const otherPage = instrumentPage(
+        {
+          url: () => `${url}/next/jobs`,
+          async goto() {
+            throw new Error("page.goto: Timeout 30000ms exceeded");
+          },
+          async reload() {},
+        },
+        async () => {
+          throw new Error("describePreview should not be called for non-connection-refused errors");
+        }
+      );
+      await assert.rejects(() => otherPage.goto(`${url}/next/jobs`), /Timeout 30000ms exceeded/);
+      assert.equal(logged.length, 1);
+    } finally {
+      controller.abort();
+      await Promise.all(hooks.map((hook) => hook()));
+    }
+    assert.equal(await describePreviewForUrl("http://127.0.0.1:1"), null);
+  }
+);
+
+test("instrumentPage is idempotent and logs diagnostics once per refused navigation (#2344)", async (t) => {
+  const logged = [];
+  t.mock.method(console, "error", (...args) => {
+    logged.push(args.join(" "));
+  });
+  const diagnostics =
+    "Preview server diagnostics for http://127.0.0.1:43210: exited (code=1, signal=null)\nstderr:\nboom";
+  let describeCalls = 0;
+  const describePreview = async () => {
+    describeCalls += 1;
+    return diagnostics;
+  };
+  const page = {
+    url: () => "http://127.0.0.1:43210/next/jobs",
+    async goto(target) {
+      throw new Error(`page.goto: net::ERR_CONNECTION_REFUSED at ${target}`);
+    },
+    async reload() {
+      throw new Error("page.reload: net::ERR_CONNECTION_REFUSED");
+    },
+  };
+
+  assert.equal(instrumentPage(page, describePreview), page);
+  assert.equal(instrumentPage(page, describePreview), page);
+
+  await assert.rejects(
+    () => page.goto("http://127.0.0.1:43210/next/jobs"),
+    (error) => {
+      assert.equal(error.message.split(diagnostics).length - 1, 1);
+      return true;
+    }
+  );
+  assert.equal(describeCalls, 1);
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0], diagnostics);
+
+  await assert.rejects(
+    () => page.reload(),
+    (error) => {
+      assert.equal(error.message.split(diagnostics).length - 1, 1);
+      return true;
+    }
+  );
+  assert.equal(describeCalls, 2);
+  assert.equal(logged.length, 2);
+  assert.equal(logged[1], diagnostics);
+});
+
+test(
+  "startPreview retries on port collision and ignores an imposter answering /v1/library (#2344)",
+  { timeout: 30_000 },
+  async (t) => {
+    let imposterHits = 0;
+    const imposter = createHttpServer((request, response) => {
+      imposterHits += 1;
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ people: [], unassigned: [] }));
+    });
+    imposter.listen(0, "127.0.0.1");
+    await once(imposter, "listening");
+    t.after(
+      () =>
+        new Promise((resolve) => {
+          imposter.closeAllConnections?.();
+          imposter.close(resolve);
+        })
+    );
+    const occupiedPort = imposter.address().port;
+    const chosenAttempts = [];
+
+    const url = await startPreview(
+      t,
+      ["--mock-speed", "10"],
+      {},
+      {
+        pickPort: async (attempt) => {
+          chosenAttempts.push(attempt);
+          return attempt === 0 ? occupiedPort : 0;
+        },
+      }
+    );
+
+    assert.deepEqual(chosenAttempts, [0, 1]);
+    assert.notEqual(url, `http://127.0.0.1:${occupiedPort}`);
+    assert.equal(imposterHits, 0, "startPreview must not poll a collided port before dev.mjs confirms it is listening");
+    const response = await fetch(`${url}/v1/library`);
+    assert.equal(response.status, 200);
+    const mainResponse = await fetch(`${url}/next/`);
+    assert.equal(mainResponse.status, 200);
+  }
+);
+
+test(
+  "startPreview fails fast with server stderr when port retries exhaust or startup fails (#2344)",
+  { timeout: 30_000 },
+  async (t) => {
+    const blocker = createHttpServer((_request, response) => {
+      response.writeHead(200).end("ok");
+    });
+    blocker.listen(0, "127.0.0.1");
+    await once(blocker, "listening");
+    t.after(
+      () =>
+        new Promise((resolve) => {
+          blocker.closeAllConnections?.();
+          blocker.close(resolve);
+        })
+    );
+    const occupiedPort = blocker.address().port;
+    const exhaustedAttempts = [];
+
+    await assert.rejects(
+      startPreview(
+        t,
+        ["--mock-speed", "10"],
+        {},
+        {
+          startRetries: 2,
+          pickPort: async (attempt) => {
+            exhaustedAttempts.push(attempt);
+            return occupiedPort;
+          },
+        }
+      ),
+      new RegExp(`Port ${occupiedPort} is already in use`)
+    );
+    assert.deepEqual(exhaustedAttempts, [0, 1]);
+
+    const nonCollisionAttempts = [];
+    await assert.rejects(
+      startPreview(
+        t,
+        ["--mock-guided", "--api", "real"],
+        {},
+        {
+          startRetries: 5,
+          pickPort: async (attempt) => {
+            nonCollisionAttempts.push(attempt);
+            return 0;
+          },
+        }
+      ),
+      /requires a loopback mock preview/
+    );
+    assert.deepEqual(nonCollisionAttempts, [0]);
   }
 );

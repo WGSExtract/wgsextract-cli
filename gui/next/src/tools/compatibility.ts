@@ -2,10 +2,11 @@ import { primaryInputs, sourceFormats } from "./context.ts";
 import { fieldType, type InputSchema } from "./schema.ts";
 import { catalog } from "./catalog.ts";
 import { sourceRule } from "./multi-sources.ts";
+import { choiceLabel } from "./recipe-copy.ts";
 
 const mainRecipes = new Set([
-  "align",
-  "realign",
+  "reads/align",
+  "reads/realign",
   "vcf/call",
   "vcf/deepvariant",
   "vcf/gatk",
@@ -14,7 +15,7 @@ const mainRecipes = new Set([
   "vcf/table",
   "report",
   "vcf/trio",
-  "score/pgs",
+  "health/pgs",
   "microarray",
   "vcf/chain-annotate",
   "vcf/gnomad",
@@ -26,11 +27,21 @@ const mainRecipes = new Set([
   "vcf/phylop",
 ]);
 
-function choices(schema: InputSchema, field: string) {
+function rawChoices(schema: InputSchema, field: string) {
   const property = schema.properties[field];
   return property && fieldType(property) === "string"
     ? (property.enum ?? []).filter((value): value is string => typeof value === "string" && Boolean(value))
     : [];
+}
+
+function humanisedChoices(values: readonly string[]) {
+  return [...new Set(values.map((value) => choiceLabel(value)))];
+}
+
+function platformChoices(schema: InputSchema) {
+  const raw = rawChoices(schema, "platform");
+  const hasPacbioVariant = raw.includes("hifi") || raw.includes("clr");
+  return humanisedChoices(hasPacbioVariant ? raw.filter((value) => value.toLowerCase() !== "pacbio") : raw);
 }
 
 const compactGroups = new Set(["Quality", "Files", "Extract", "Lineage"]);
@@ -48,7 +59,7 @@ export function recipeCompatibility(op: string, schema: InputSchema, roles: read
   const formats = multi ? (multi.anyFile ? [] : multi.formats) : fields.flatMap((name) => sourceFormats(op, name));
   return {
     formats: [...new Set(formats)],
-    builds: choices(schema, schema.properties.vep_assembly ? "vep_assembly" : "build"),
-    platforms: choices(schema, "platform"),
+    builds: humanisedChoices(rawChoices(schema, schema.properties.vep_assembly ? "vep_assembly" : "build")),
+    platforms: platformChoices(schema),
   };
 }

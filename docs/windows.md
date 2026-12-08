@@ -272,7 +272,7 @@ download on demand into the configured reference library, not the app bundle.
 The GATK environment also includes the native Windows GKL sidecar described
 below.
 haplocheck 1.3.3 can't load its HTML report template on Windows, so
-`lineage mt-haplogroup --contamination` writes only its text reports there
+`lineage mt --contamination` writes only its text reports there
 and warns `haplocheck_no_html`.
 `deps check` lists what isn't available on Windows (for example Ensembl VEP,
 DeepVariant, Delly and FreeBayes).
@@ -293,7 +293,7 @@ are preserved.
 Commands needing pyBigWig (bigWig-backed `vcf phylop`, `vcf gerp` and their
 reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), DeepVariant, Delly,
 FreeBayes, Cyrius, SMNCopyNumberCaller, T1K, ExpansionHunter, VerifyBamID2
-(`qc contamination`), somalier (`qc relate`) or PacBio tools are not supported
+(`qc contamination`), somalier (`ancestry relate`) or PacBio tools are not supported
 on Windows. They fail
 before processing inputs or creating output folders, naming the unavailable
 tool. PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
@@ -314,10 +314,10 @@ downloads checkpoints, or uploads sample data.
 
 ## PharmCAT on native Windows
 
-`vcf pharmcat` runs natively. The `pharmcat` Pixi environment supplies Python,
+`health pgx` runs natively. The `pharmcat` Pixi environment supplies Python,
 conda-forge's Java 17 and the same Windows Tools bcftools/htslib builds as the
 default environment; PharmCAT itself is its pipeline release, extracted as on
-the other platforms (see `vcf pharmcat`). The CLI runs the pipeline's Python
+the other platforms (see `health pgx`). The CLI runs the pipeline's Python
 script and PharmCAT's `java -jar` through that environment, with no shell
 wrappers, so paths with spaces work. Install the runtime and check it with:
 
@@ -326,7 +326,7 @@ pixi install --locked -e pharmcat
 pixi run wgsextract deps check --tool pharmcat_python
 ```
 
-`typing cyp2d6` and `typing hla` don't run on Windows, so without
+`health cyp2d6` and `health hla` don't run on Windows, so without
 `--outside-call` files made elsewhere the run logs "CYP2D6 not called" and the
 report has no CYP2D6 or HLA-A/HLA-B calls. The
 [PharmCAT parity CI](../.github/workflows/pharmcat_e2e.yml) checks that a GIAB
@@ -426,7 +426,7 @@ estimate before choosing it. `--aligner bwa` selects the lower-memory option;
 
 The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
 [`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
-When BWA is selected, `align` and `realign` use the validated `wgse-bwa.exe`
+When BWA is selected, `reads align` and `reads realign` use the validated `wgse-bwa.exe`
 from the environment. No manual PATH or configuration changes are needed.
 Run `pixi run wgsextract deps check --tool wgse-bwa` to see the installed path.
 To use a different build, set an explicit path in `config.toml`:
@@ -439,7 +439,7 @@ An explicit path takes precedence over `PATH`. If it is unusable, the CLI
 warns and continues with stock BWA. Stock BWA is also used when no native
 build is found or with `--native-aligners off`.
 
-On Windows x86-64, `align` and `realign` use CUDA automatically when
+On Windows x86-64, `reads align` and `reads realign` use CUDA automatically when
 `wgse-bwa` reports CUDA available and the alignment fits.
 CUDA needs a supported NVIDIA GPU and driver, not Docker, WSL or a CUDA
 Toolkit installation. It is distinct from the Linux-only `--gpu` Parabricks
@@ -452,12 +452,12 @@ Pass `--no-prefer-native-gpu` to force CPU, or set `prefer_native_gpu = false`
 in `config.toml` for future runs. `--prefer-native-gpu` overrides that setting
 for one run, but never bypasses either Windows memory check.
 
-With `windows-tools-12` and Segment Heap enabled, `wgsextract align` on
+With `windows-tools-12` and Segment Heap enabled, `wgsextract reads align` on
 5 million HG002 read pairs took 100 s with automatic CUDA versus 189 s with
 forced CPU (Ryzen 9 9900X3D, RTX 5080, 16 threads). Both runs produced
 identical decoded BAM records: 99.73% mapped and 97.85% properly paired.
 
-On the same host, `wgsextract realign` on a local HG002 BAM subset
+On the same host, `wgsextract reads realign` on a local HG002 BAM subset
 (19.47 million input records, below full-genome 30× coverage) took 154 s
 with automatic CUDA and 344 s with forced CPU. Both runs used
 `windows-tools-12`, 16 threads, and fresh output directories. Both produced
@@ -467,7 +467,7 @@ identical decoded BAM records: 99.81% mapped and 99.12% properly paired.
 
 The default Pixi environment on Windows x86-64 includes `wgse-minimap2` from
 [`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
-With `native_aligners = "auto"`, `align` and `realign` use it instead of
+With `native_aligners = "auto"`, `reads align` and `reads realign` use it instead of
 stock minimap2 for long reads. No manual PATH or configuration changes are
 needed. Run `pixi run wgsextract deps check --tool wgse-minimap2` to see the
 installed path.
@@ -481,7 +481,7 @@ memory checks fail, or you pass `--no-prefer-native-gpu` (or set
 on the CPU. `--native-aligners off` uses stock minimap2. Short reads stay on
 the CPU. The CPU backend does not need the NVIDIA driver or CUDA Toolkit.
 
-On a Windows host with a Ryzen 9 9900X3D and RTX 5080, eight-thread `realign` to hs38
+On a Windows host with a Ryzen 9 9900X3D and RTX 5080, eight-thread `reads realign` to hs38
 produced the same 118,687 decoded records with upstream minimap2 2.31 and
 automatic CUDA; both retained all 86,935 primary read payloads including
 MM/ML. The test read 23 windows of 1.5 Mb from the public HG002 ONT CRAM
@@ -531,10 +531,10 @@ user with no tools preinstalled.
   and exited 0.
 - **CLI smoke test.** 49 steps covering every command family on the small
   `hg19-mini` HG00096 data: `info`, `extract`, `microarray`, `lineage`, `bam`,
-  `qc`, `align`, `realign`, `vcf snp`/`indel`/`gatk`/`annotate`/`filter`/`table`,
+  `qc`, `reads align`, `reads realign`, `vcf snp`/`indel`/`gatk`/`annotate`/`filter`/`table`,
   `report` and `report-issue`. All behaved as expected, including the documented
   refusals of DeepVariant, FreeBayes and VEP on native Windows. Only
-  `lineage y-haplogroup` and `lineage y-str` failed, as they do on Linux: the
+  `lineage y` and `lineage y-str` failed, as they do on Linux: the
   mini reference's chrY is a 500 kb slice renumbered from position 1, so the
   hg19 positions these tools look up don't line up with it.
 - **Server mode.** `wgsextract serve` answered `/v1/health`, refused requests
@@ -544,7 +544,7 @@ user with no tools preinstalled.
   by itself (87 s) and passed all 15 planned actions on the mini genome: mtDNA
   haplogroup H16a1 as published, 88.3% recall of the published SNPs in its 1 Mb
   chr20 slice, 93.6% GATK precision in the first 200 kb of that slice and 99.81%
-  of reads mapped by `align`. The *Report a problem* preview was redacted.
+  of reads mapped by `reads align`. The *Report a problem* preview was redacted.
   Uninstalling asked whether to delete the workspace: answering Yes removed it,
   answering No kept it, and both removed the runtime and app data. The installer
   is unsigned, as documented. Each run passed 24 of 26 checks. In both runs one
@@ -563,18 +563,18 @@ user with no tools preinstalled.
   | --- | --- |
   | download the 30x BAM (curl) | 5 min |
   | `ref library --install hs38` | 44 s |
-  | `realign` (builds the BWA index first: none ships for hs38) | 8 h 31 min |
+  | `reads realign` (builds the BWA index first: none ships for hs38) | 8 h 31 min |
   | `info` on the realigned BAM | 2 s |
   | `vcf snp` | 2 h 48 min |
   | `vcf indel` | 3 h 3 min |
 
-  `realign` used `bwa`, because there is no bwa-mem2 index for hs38. Unpacking
+  `reads realign` used `bwa`, because there is no bwa-mem2 index for hs38. Unpacking
   the reads took 23 min and building the BWA index 58 min; aligning and sorting
   took the remaining 7 h 10 min. 99.70% of the reads mapped and 97.76% were
   properly paired.
 
   Memory peaked at 35.8 GiB in use (the preflight estimate was 40.0 GiB), with
-  `samtools` the largest process at 23.2 GiB. `realign` used at most 157 GiB of
+  `samtools` the largest process at 23.2 GiB. `reads realign` used at most 157 GiB of
   disk on top of its 40.7 GiB input BAM; its preflight, which leaves out
   existing inputs, had estimated 210 GiB. The realigned BAM is 37.2 GiB.
   The calling steps used under 6 GiB of memory.
@@ -621,13 +621,13 @@ was a Windows 11 Pro desktop (Intel Core i9-9900, 8 cores / 16 threads,
 | step | v0.8.8, windows-tools-9 | v0.8.5 ([#554](https://github.com/WGSExtract/wgsextract-cli/issues/554)) |
 | --- | --- | --- |
 | build the BWA index for hs38 | 40 min | 58 min |
-| `realign`: unpack the reads | 22 min | 23 min |
-| `realign`: align, mark duplicates and sort | 7 h 13 min | 7 h 10 min |
+| `reads realign`: unpack the reads | 22 min | 23 min |
+| `reads realign`: align, mark duplicates and sort | 7 h 13 min | 7 h 10 min |
 | `info` on the realigned BAM | 2 s | 2 s |
 | `vcf snp` | 25 min | 2 h 48 min |
 | `vcf indel` | 26 min | 3 h 3 min |
 
-The index was built by a chr22 sizing run just before, so the full `realign`
+The index was built by a chr22 sizing run just before, so the full `reads realign`
 took 7 h 36 min without it. Alignment took about as long as v0.8.5 did on
 #554's Azure D16ads_v5. The CPUs differ, so this is not a controlled
 comparison of the bwa kernel. The calling steps were about 7× faster because they now call
@@ -636,7 +636,7 @@ the "Expected Wait" of 21 minutes for each was close.
 
 Memory peaked at 28.8 GiB above the desktop's idle use (44.7 GiB in use in
 total; the preflight estimate was 40.0 GiB), with `samtools` the largest
-process at 24.4 GiB. `realign` used at most 144 GiB of disk beyond its input,
+process at 24.4 GiB. `reads realign` used at most 144 GiB of disk beyond its input,
 and the calling steps used under 4 GiB of memory.
 
 The results agree with v0.8.5 to the precision it published: 99.70% of reads

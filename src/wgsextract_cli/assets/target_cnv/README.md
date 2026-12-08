@@ -4,12 +4,12 @@ Source: [NIST Genome in a Bottle v3.5](https://ftp-trace.ncbi.nlm.nih.gov/Refere
 The GRCh37, GRCh38 and CHM13 tracks are the `segdups` and
 `lowmappabilityall` BEDs in each assembly's `SegmentalDuplications` and
 `Mappability` folders. The exact URLs and compressed SHA-256 digests are
-in `commands/genotyping/target_cnv_data.py`.
+in `commands/health/target_cnv_data.py`.
 
 Run `pixi run python scripts/build_target_cnv_baseline.py TRACKS src/wgsextract_cli/assets/target_cnv`
 from the repository root with the six original BEDs in `TRACKS`. The
 script checks their digests and uses the primary chromosome lengths from
-the bundled RefSeq `panel bed` annotations. It rounds intervals outward
+the bundled RefSeq `health panel bed` annotations. It rounds intervals outward
 to 1 kb (clipped at chromosome ends), unions both masks and compresses the
 result. The compact mask may flag some nearby unmapped-by-mask bases;
 it never removes an upstream interval on a primary chromosome.

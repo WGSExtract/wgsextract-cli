@@ -23,6 +23,8 @@ from wgsextract_cli.api._specs._examples_catalog import _select_examples
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import (
     RefAadrParams,
+    RefAncestryParams,
+    RefBootstrapParams,
     RefCytobandsParams,
     RefGeneMapParams,
     RefMicroarrayTargetsParams,
@@ -35,29 +37,31 @@ from wgsextract_cli.core.resource_mirrors import resources
 from .catalog_sizes import transfer_bytes
 
 RESOURCE_INSTALLS = {
+    "bootstrap": ("ref/bootstrap", {}, set()),
     "gene-map": ("ref/gene-map", {}, {"ref"}),
     "dbsnp": ("ref/dbsnp", {}, {"build", "ref"}),
     "cytobands": ("ref/cytobands", {"download": True}, {"build", "ref"}),
     "microarray-targets": ("ref/microarray-targets", {"download": True}, {"ref"}),
     "aadr": ("ref/aadr", {}, {"ref"}),
+    "ancestry": ("ref/ancestry", {}, set()),
     "ybrowse": ("ref/ybrowse", {}, {"ref"}),
     "test-genome": ("ref/test-genome", {"install": True}, set()),
+    "clinvar": ("ref/clinvar", {}, {"ref"}),
+    "revel": ("ref/revel", {}, {"ref"}),
+    "gnomad": ("ref/gnomad", {"download": True}, {"release", "ref"}),
+    "cadd": ("ref/cadd", {}, {"build", "ref"}),
+    "gerp": ("ref/gerp", {}, {"build", "ref"}),
+    "phylop": ("ref/phylop", {}, {"build", "ref"}),
+    "spliceai": ("ref/spliceai", {}, {"ref"}),
+    "alphamissense": ("ref/alphamissense", {}, {"ref"}),
+    "pharmgkb": ("ref/pharmgkb", {}, {"ref"}),
+    "gtex": ("ref/gtex", {"download": True}, {"pairs", "ref"}),
+    "regulatory": ("ref/regulatory", {"download": True}, {"ref"}),
     "vep": (
         "vep/download",
         {},
         {"species", "assembly", "vep_version", "mirror", "engine", "variations"},
     ),
-    "clinvar": ("ref/clinvar", {}, {"ref"}),
-    "revel": ("ref/revel", {}, {"ref"}),
-    "alphamissense": ("ref/alphamissense", {}, {"ref"}),
-    "spliceai": ("ref/spliceai", {}, {"ref"}),
-    "phylop": ("ref/phylop", {}, {"build", "ref"}),
-    "gerp": ("ref/gerp", {}, {"build", "ref"}),
-    "cadd": ("ref/cadd", {}, {"build", "ref"}),
-    "gnomad": ("ref/gnomad", {"download": True}, {"release", "ref"}),
-    "pharmgkb": ("ref/pharmgkb", {}, {"ref"}),
-    "gtex": ("ref/gtex", {"download": True}, {"pairs", "ref"}),
-    "regulatory": ("ref/regulatory", {"download": True}, {"ref"}),
 }
 
 
@@ -111,6 +115,22 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
         if isinstance(params, RefAadrParams):
             files.append((AADR_2M_URL, aadr_2m_path(str(root))))
         return files
+    if isinstance(params, RefBootstrapParams):
+        from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_URL
+        from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
+
+        root = params.library()
+        chain = HG19_TO_HG38_CHAIN
+        return [
+            (BOOTSTRAP_URL, root / BOOTSTRAP_FILENAME),
+            *((url, root / chain.name) for url in chain.urls),
+        ]
+    if isinstance(params, RefAncestryParams) and not params.delete:
+        from wgsextract_cli.core import ancestry_reference
+
+        return [
+            (ancestry_reference.URL, ancestry_reference.path(str(params.library())))
+        ]
     if isinstance(params, RefYbrowseParams) and not (
         params.delete or params.snapshot or params.grch37
     ):
@@ -121,10 +141,12 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
         ]
     if isinstance(params, VepDownloadParams):
         return _vep_files(params)
-    return _annotation_resource_files(params)
+    return _annotation_download_files(params)
 
 
-def _annotation_resource_files(params: Params) -> list[tuple[str, Path]]:
+def _annotation_download_files(params: Params) -> list[tuple[str, Path]]:
+    if getattr(params, "delete", False):
+        return []
     if isinstance(params, RefClinvarParams):
         from wgsextract_cli.core.annotation_resources import CLINVAR_URLS
 
@@ -139,38 +161,24 @@ def _annotation_resource_files(params: Params) -> list[tuple[str, Path]]:
             (url, download_path(params.library(), f"revel_{build}.tsv.gz"))
             for build, url in REVEL_URLS.items()
         ]
-    if isinstance(params, RefAlphamissenseParams) and not params.delete:
-        from wgsextract_cli.core.annotation_resources import ALPHAMISSENSE_URLS
-
-        return [
-            (url, download_path(params.library(), f"alphamissense_{build}.tsv.gz"))
-            for build, url in ALPHAMISSENSE_URLS.items()
-        ]
-    if isinstance(params, RefSpliceaiParams) and not params.delete:
-        from wgsextract_cli.core.annotation_resources import SPLICEAI_URLS
-
-        url = SPLICEAI_URLS.get("hg38")
-        if not url:
-            return []
-        dest = download_path(params.library(), "spliceai_hg38.vcf.gz")
-        return [(url, dest), (f"{url}.tbi", Path(f"{dest}.tbi"))]
-    if isinstance(params, RefPhylopParams):
-        from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
-
-        return [
-            (
-                PHYLOP_URLS[params.build],
-                download_path(params.library(), f"phylop_{params.build}.bw"),
+    if isinstance(params, RefGnomadParams) and params.download:
+        if params.release == "4.1":
+            from wgsextract_cli.core.gnomad_af import (
+                GNOMAD_V4_CONTIGS,
+                GNOMAD_V4_URL,
+                gnomad_v4_parts_dir,
             )
-        ]
-    if isinstance(params, RefGerpParams):
-        from wgsextract_cli.core.bigwig_resources import GERP_URLS
+
+            parts = gnomad_v4_parts_dir(params.library())
+            return [
+                (GNOMAD_V4_URL.format(contig=contig), parts / f"{contig}.tsv.gz")
+                for contig in GNOMAD_V4_CONTIGS
+            ]
+        from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
 
         return [
-            (
-                GERP_URLS[params.build],
-                download_path(params.library(), f"gerp_{params.build}.bw"),
-            )
+            (url, download_path(params.library(), f"gnomad_{build}.vcf.bgz"))
+            for build, url in GNOMAD_URLS.items()
         ]
     if isinstance(params, RefCaddParams):
         from wgsextract_cli.core.annotation_resources import (
@@ -180,38 +188,49 @@ def _annotation_resource_files(params: Params) -> list[tuple[str, Path]]:
         )
 
         remote_dir, indel_name = CADD_FILES[params.build]
-        snv_url = f"{CADD_BASE_URL}/{remote_dir}/{CADD_SNV_FILE}"
-        indel_url = f"{CADD_BASE_URL}/{remote_dir}/{indel_name}"
-        snv_dest = download_path(params.library(), f"cadd_{params.build}.tsv.gz")
-        indel_dest = download_path(
-            params.library(), f"cadd_indel_{params.build}.tsv.gz"
-        )
+        files: list[tuple[str, Path]] = []
+        for remote_name, local_name in (
+            (indel_name, f"cadd_indel_{params.build}.tsv.gz"),
+            (CADD_SNV_FILE, f"cadd_{params.build}.tsv.gz"),
+        ):
+            url = f"{CADD_BASE_URL}/{remote_dir}/{remote_name}"
+            dest = download_path(params.library(), local_name)
+            files.extend([(url, dest), (f"{url}.tbi", Path(f"{dest}.tbi"))])
+        return files
+    if isinstance(params, RefGerpParams):
+        from wgsextract_cli.core.bigwig_resources import GERP_URLS
+
         return [
-            (snv_url, snv_dest),
-            (f"{snv_url}.tbi", Path(f"{snv_dest}.tbi")),
-            (indel_url, indel_dest),
-            (f"{indel_url}.tbi", Path(f"{indel_dest}.tbi")),
-        ]
-    if isinstance(params, RefGnomadParams) and params.download:
-        if params.release == "4.1":
-            from wgsextract_cli.core.gnomad_af import (
-                GNOMAD_AF_TABLE,
-                GNOMAD_V4_CONTIGS,
-                GNOMAD_V4_URL,
+            (
+                GERP_URLS[params.build],
+                download_path(params.library(), f"gerp_{params.build}.bw"),
             )
-
-            dest = download_path(params.library(), GNOMAD_AF_TABLE)
-            return [
-                (GNOMAD_V4_URL.format(contig=contig), dest)
-                for contig in GNOMAD_V4_CONTIGS
-            ]
-        from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
+        ]
+    if isinstance(params, RefPhylopParams):
+        from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
 
         return [
-            (url, download_path(params.library(), f"gnomad_{build}.vcf.bgz"))
-            for build, url in GNOMAD_URLS.items()
+            (
+                PHYLOP_URLS[params.build],
+                download_path(params.library(), f"phylop_{params.build}.bw"),
+            )
         ]
-    if isinstance(params, RefPharmgkbParams) and not params.delete:
+    if isinstance(params, RefSpliceaiParams):
+        from wgsextract_cli.core.annotation_resources import SPLICEAI_URLS
+
+        spliceai_url = SPLICEAI_URLS["hg38"]
+        if spliceai_url is None:
+            return []
+        dest = download_path(params.library(), "spliceai_hg38.vcf.gz")
+        return [(spliceai_url, dest), (f"{spliceai_url}.tbi", Path(f"{dest}.tbi"))]
+    if isinstance(params, RefAlphamissenseParams):
+        from wgsextract_cli.core.annotation_resources import ALPHAMISSENSE_URLS
+
+        return [
+            (url, download_path(params.library(), f"alphamissense_{build}.tsv.gz"))
+            for build, url in ALPHAMISSENSE_URLS.items()
+        ]
+    if isinstance(params, RefPharmgkbParams):
         from wgsextract_cli.core.pharmgkb import (
             CLINICAL_URL,
             VARIANTS_URL,
@@ -258,7 +277,9 @@ def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str
         from wgsextract_cli.core.regulatory_data import TERMS
 
         found.append(f"ENCODE data use policy ({TERMS})")
-    elif isinstance(params, (RefAadrParams, RefMicroarrayTargetsParams)):
+    elif isinstance(
+        params, (RefAadrParams, RefBootstrapParams, RefMicroarrayTargetsParams)
+    ):
         found.append(
             "UCSC Chain Files: free for non-commercial use by independent researchers "
             "and nonprofit organizations; any other use needs a commercial licence from UCSC"
@@ -288,10 +309,32 @@ def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
     ]
 
 
+def resource_extra_folders(params: Params) -> list[Path]:
+    """Output folders written by an installer outside direct download targets."""
+    if (
+        isinstance(params, RefGnomadParams)
+        and params.download
+        and params.release == "4.1"
+    ):
+        from wgsextract_cli.core.gnomad_af import gnomad_v4_table_path
+
+        return [gnomad_v4_table_path(params.library()).parent]
+    return []
+
+
 def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int | None:
     if isinstance(params, RefTestGenomeParams):
         # Rounded archive size advertised by `ref test-genome --help`.
         return 84_000_000
+    if isinstance(params, RefBootstrapParams):
+        from wgsextract_cli.core.constants import BOOTSTRAP_URL
+
+        return transfer_bytes({BOOTSTRAP_URL}, {})
+    if isinstance(params, RefAncestryParams):
+        from wgsextract_cli.core import ancestry_reference
+
+        # Rounded release-asset size advertised by docs/reference-data.md (~16 MB).
+        return transfer_bytes({ancestry_reference.URL}, {}) or 16_000_000
     if isinstance(params, ExampleGenomeDownloadParams):
         sizes = []
         for example in _select_examples(params.example_ids, params.all, params.tag):
@@ -300,16 +343,6 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
                 return None
             sizes.append(round(float(match[1]) * 10**9))
         return sum(sizes) or None
-    if isinstance(params, RefGnomadParams) and params.release == "4.1":
-        # Each contig VCF is an independent upstream transfer streamed into one
-        # derived table, not an alternative mirror of the same file.
-        total = 0
-        for source in dict.fromkeys(url for url, _ in files):
-            size = transfer_bytes([source], {})
-            if size is None:
-                return None
-            total += size
-        return total or None
     # Count candidate mirrors for the same local download only once.
     candidates: dict[Path, set[str]] = {}
     for source, target in files:

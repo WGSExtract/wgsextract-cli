@@ -1,22 +1,25 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { active, fraction, type Job, type JobsApi } from "../jobs/api.ts";
-  import { numberReported } from "../jobs/details.ts";
+  import { jobTitle, numberReported } from "../jobs/details.ts";
   import { bytes, duration, jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j, statusLabel } from "../jobs/text.ts";
+  import type { ReferenceSection } from "./routes.ts";
   import { referenceText as t } from "./strings.ts";
 
   let {
     store,
     jobsApi,
-    examples,
+    section,
     library,
+    excludeIds,
   }: {
     store: JobsStore;
     jobsApi: JobsApi;
-    examples: boolean;
+    section: ReferenceSection;
     library?: string;
+    excludeIds?: ReadonlySet<string>;
   } = $props();
   let stopping = $state<string>();
   let requested = $state<Job>();
@@ -27,11 +30,14 @@
       (job) =>
         active(job) &&
         job.lane === "download" &&
-        (examples
+        !excludeIds?.has(job.id) &&
+        (section === "examples"
           ? ["example-genome/download", "ref/test-genome"].includes(job.op)
-          : job.reference_download
-            ? job.reference_download.library === library
-            : job.op !== "ref/test-genome" && (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
+          : section === "genomes"
+            ? job.reference_download?.library === library
+            : !job.reference_download &&
+              job.op !== "ref/test-genome" &&
+              (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
     )
   );
 
@@ -64,7 +70,7 @@
     <ul class="sheet sheet-rows">
       {#each jobs as job (job.id)}
         {@const progress = store.progress(job)}
-        {@const name = job.reference_download?.code ?? job.op}
+        {@const name = job.reference_download?.code ?? jobTitle(job)}
         <li class="sheet-row">
           <div class="sheet-row-main">
             <a href={jobHref(job.id)}><strong>{name}</strong></a>
@@ -102,7 +108,7 @@
   {#if requested}
     {@const job = requested}
     <h2>{t.stopTransfer}</h2>
-    <p>{job.reference_download?.code ?? job.op}</p>
+    <p>{job.reference_download?.code ?? jobTitle(job)}</p>
     <div class="job-row job-dialog-actions">
       <button type="button" class="job-button" onclick={() => confirmation?.close()}>{j.keepRunning}</button>
       <button type="button" class="job-button job-danger" disabled={store.disconnected} onclick={() => stop(job)}>

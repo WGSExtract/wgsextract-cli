@@ -86,7 +86,6 @@ def indel(
     )
 
 
-from .vcf_specs.annotations import VcfAcmgParams as VcfAcmgParams
 from .vcf_specs.annotations import VcfAlphamissenseParams as VcfAlphamissenseParams
 from .vcf_specs.annotations import VcfCaddParams as VcfCaddParams
 from .vcf_specs.annotations import VcfChainAnnotateParams as VcfChainAnnotateParams
@@ -94,7 +93,6 @@ from .vcf_specs.annotations import VcfClinvarParams as VcfClinvarParams
 from .vcf_specs.annotations import VcfGerpParams as VcfGerpParams
 from .vcf_specs.annotations import VcfGnomadParams as VcfGnomadParams
 from .vcf_specs.annotations import VcfGtexParams as VcfGtexParams
-from .vcf_specs.annotations import VcfPharmcatParams as VcfPharmcatParams
 from .vcf_specs.annotations import VcfPharmgkbParams as VcfPharmgkbParams
 from .vcf_specs.annotations import VcfPhylopParams as VcfPhylopParams
 from .vcf_specs.annotations import VcfRegulatoryParams as VcfRegulatoryParams
@@ -105,7 +103,6 @@ from .vcf_specs.compare import VcfCompareParams as VcfCompareParams
 from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
 from .vcf_specs.files import VcfAnnotateParams as VcfAnnotateParams
 from .vcf_specs.files import VcfBgzfParams as VcfBgzfParams
-from .vcf_specs.files import VcfCallabilityParams as VcfCallabilityParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
 from .vcf_specs.files import VcfGraniteQcParams as VcfGraniteQcParams
 from .vcf_specs.files import VcfGvcfToVcfParams as VcfGvcfToVcfParams
@@ -113,6 +110,7 @@ from .vcf_specs.files import VcfIndexParams as VcfIndexParams
 from .vcf_specs.files import VcfInfoParams as VcfInfoParams
 from .vcf_specs.files import VcfMergeParams as VcfMergeParams
 from .vcf_specs.files import VcfPrepareParams as VcfPrepareParams
+from .vcf_specs.files import VcfSortParams as VcfSortParams
 from .vcf_specs.files import VcfTableParams as VcfTableParams
 from .vcf_specs.files import VcfToFastaParams as VcfToFastaParams
 from .vcf_specs.files import VcfTrioParams as VcfTrioParams
@@ -153,25 +151,6 @@ def filter(
     from wgsextract_cli.commands.vcf.filter_trio import run_filter
 
     return execute(params, run_filter, progress=progress, cancel=cancel, check=check)
-
-
-def callability(
-    params: VcfCallabilityParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Classify the gene list's coding exons from the gVCF: outputs
-    ``exon_callability`` (the per-gene JSON document; ``details`` holds its
-    summary and provenance) and
-    ``exon_callability_table`` (one row per exon); genes per state are
-    metrics."""
-    from wgsextract_cli.commands.vcf.callability import run_callability
-
-    return execute(
-        params, run_callability, progress=progress, cancel=cancel, check=check
-    )
 
 
 def table(
@@ -357,20 +336,6 @@ def spliceai(
     return execute(params, run_spliceai, progress=progress, cancel=cancel, check=check)
 
 
-def acmg(
-    params: VcfAcmgParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Classify with fastVEP (research only); output roles ``annotated_vcf``
-    and ``acmg_summary``, with the class counts in the metrics."""
-    from wgsextract_cli.commands.vcf.acmg import run_acmg
-
-    return execute(params, run_acmg, progress=progress, cancel=cancel, check=check)
-
-
 def alphamissense(
     params: VcfAlphamissenseParams,
     *,
@@ -428,20 +393,6 @@ def pharmgkb(
     return execute(params, run_pharmgkb, progress=progress, cancel=cancel, check=check)
 
 
-def pharmcat(
-    params: VcfPharmcatParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Run PharmCAT; output roles ``pharmcat_report``, ``pharmcat_report_json`` and
-    ``pharmcat_phenotypes``."""
-    from wgsextract_cli.commands.vcf.pharmcat import run_pharmcat
-
-    return execute(params, run_pharmcat, progress=progress, cancel=cancel, check=check)
-
-
 def chain_annotate(
     params: VcfChainAnnotateParams,
     *,
@@ -460,7 +411,6 @@ def chain_annotate(
 
 __all__ = [
     "HAPLOTYPES",
-    "VcfAcmgParams",
     "VcfAlphamissenseParams",
     "VcfAnnotateParams",
     "VcfCaddParams",
@@ -471,7 +421,6 @@ __all__ = [
     "VcfGnomadParams",
     "VcfGtexParams",
     "VcfIndelParams",
-    "VcfPharmcatParams",
     "VcfPharmgkbParams",
     "VcfPhylopParams",
     "VcfPrepareParams",
@@ -484,6 +433,7 @@ __all__ = [
     "VcfIndexParams",
     "VcfUnindexParams",
     "VcfBgzfParams",
+    "VcfSortParams",
     "VcfGvcfToVcfParams",
     "VcfMergeParams",
     "VcfTableParams",
@@ -491,7 +441,6 @@ __all__ = [
     "VcfToFastaParams",
     "VcfVariantQcParams",
     "VcfTrioParams",
-    "acmg",
     "alphamissense",
     "annotate",
     "cadd",
@@ -507,9 +456,9 @@ __all__ = [
     "index",
     "unindex",
     "bgzf",
+    "sort",
     "gvcf_to_vcf",
     "merge",
-    "pharmcat",
     "pharmgkb",
     "phylop",
     "prepare",
@@ -733,6 +682,20 @@ def bgzf(
     from wgsextract_cli.commands.vcf.index_files import run_vcf_bgzf
 
     return execute(params, run_vcf_bgzf, progress=progress, cancel=cancel, check=check)
+
+
+def sort(
+    params: VcfSortParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Coordinate-sort the VCF into BGZF (role ``sorted_vcf``, with its
+    ``records``) and index it (``sorted_vcf_index``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_sort
+
+    return execute(params, run_vcf_sort, progress=progress, cancel=cancel, check=check)
 
 
 def gvcf_to_vcf(

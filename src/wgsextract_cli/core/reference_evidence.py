@@ -4,7 +4,7 @@ A variant-only VCF cannot tell a confident reference base from one nobody
 looked at. With ``--reference-evidence gvcf`` a caller also publishes a gVCF
 (role ``reference_evidence``, its index ``reference_evidence_index``) next to
 its unchanged variant VCF. ``spans`` reads one and classifies every requested
-base into one ``State`` (``site_states``: whole sites); ``score pgs``, ``vcf
+base into one ``State`` (``site_states``: whole sites); ``health pgs``, ``vcf
 pharmcat``, the confidence labels and the ancestry projection find a VCF's
 gVCF with ``companion``.
 docs/reference-evidence.md explains each state and the rules.

@@ -33,7 +33,7 @@
         <h2>Samples</h2>
         <div class="input-icon" style="width: 240px"><i data-icon="funnel" class="icon--sm"></i><input class="input input--sm" placeholder="Filter: build:GRCh38 type:cram" aria-label="Filter samples"></div>
       </div>
-      <div class="b-bulk" data-annot-id="bulk"><strong>2 selected</strong><span class="grow"></span><button class="btn btn--sm" type="button" data-toast="Queued 2 microarray jobs">Microarray</button><button class="btn btn--sm" type="button" data-toast="Queued 2 haplogroup jobs">Haplogroups</button><button class="btn btn--sm" type="button" data-toast="Queued qc/relate for 2 samples">Relate</button><button class="btn btn--sm" type="button" data-palette>More…</button></div>
+      <div class="b-bulk" data-annot-id="bulk"><strong>2 selected</strong><span class="grow"></span><button class="btn btn--sm" type="button" data-toast="Queued 2 microarray jobs">Microarray</button><button class="btn btn--sm" type="button" data-toast="Queued 2 haplogroup jobs">Haplogroups</button><button class="btn btn--sm" type="button" data-toast="Queued ancestry/relate for 2 samples">Relate</button><button class="btn btn--sm" type="button" data-palette>More…</button></div>
       <div data-render="library-table" data-select="1" data-picked="hg002,hg004"></div>
     </section>
 
@@ -43,9 +43,9 @@
         <table class="table table--compact table--stack" aria-label="Recent outputs">
           <thead><tr><th>Output</th><th>Operation</th><th>Sample</th><th class="num">Size</th><th>Finished</th><th class="actions"><span class="visually-hidden">Actions</span></th></tr></thead>
           <tbody>
-            <tr><td><code>HG002.ancestry.tsv</code></td><td data-label="Operation"><code>qc/ancestry</code></td><td data-label="Sample">HG002</td><td class="num" data-label="Size">2 KB</td><td data-label="Finished">06:22</td><td class="actions"><button class="btn btn--sm btn--ghost" type="button" data-toast="Opened the manifest">Manifest</button></td></tr>
-            <tr><td><code>yleaf/HG002.out</code></td><td data-label="Operation"><code>lineage/y-haplogroup</code></td><td data-label="Sample">HG002</td><td class="num" data-label="Size">48 KB</td><td data-label="Finished">06:15</td><td class="actions"><button class="btn btn--sm btn--ghost" type="button" data-toast="Opened the manifest">Manifest</button></td></tr>
-            <tr><td><code>haplogrep/HG002_chrM.txt</code></td><td data-label="Operation"><code>lineage/mt-haplogroup</code></td><td data-label="Sample">HG002</td><td class="num" data-label="Size">3 KB</td><td data-label="Finished">06:10</td><td class="actions"><button class="btn btn--sm btn--ghost" type="button" data-toast="Opened the manifest">Manifest</button></td></tr>
+            <tr><td><code>HG002.ancestry.tsv</code></td><td data-label="Operation"><code>ancestry/admixture</code></td><td data-label="Sample">HG002</td><td class="num" data-label="Size">2 KB</td><td data-label="Finished">06:22</td><td class="actions"><button class="btn btn--sm btn--ghost" type="button" data-toast="Opened the manifest">Manifest</button></td></tr>
+            <tr><td><code>yleaf/HG002.out</code></td><td data-label="Operation"><code>lineage/y</code></td><td data-label="Sample">HG002</td><td class="num" data-label="Size">48 KB</td><td data-label="Finished">06:15</td><td class="actions"><button class="btn btn--sm btn--ghost" type="button" data-toast="Opened the manifest">Manifest</button></td></tr>
+            <tr><td><code>haplogrep/HG002_chrM.txt</code></td><td data-label="Operation"><code>lineage/mt</code></td><td data-label="Sample">HG002</td><td class="num" data-label="Size">3 KB</td><td data-label="Finished">06:10</td><td class="actions"><button class="btn btn--sm btn--ghost" type="button" data-toast="Opened the manifest">Manifest</button></td></tr>
             <tr><td><code>HG004_CombinedKit.zip</code></td><td data-label="Operation"><code>microarray</code></td><td data-label="Sample">HG004</td><td class="num" data-label="Size">29 MB</td><td data-label="Finished">Nov 8</td><td class="actions"><button class="btn btn--sm btn--ghost" type="button" data-toast="Opened the manifest">Manifest</button></td></tr>
           </tbody>
         </table>

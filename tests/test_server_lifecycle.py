@@ -1,6 +1,7 @@
 """Focused server lifecycle regressions."""
 
 import contextlib
+import gzip
 import http.client
 import json
 import os
@@ -19,7 +20,7 @@ import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import (
@@ -189,7 +190,7 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
     existing.write_text("original data", encoding="utf-8")
     interrupted = Job(
         id="interrupted-sort",
-        op="bam/sort",
+        op="reads/sort",
         kind="job",
         params={
             "input": str(bam),
@@ -296,13 +297,13 @@ def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
         "native_aligners": "off",
     }
     with _serve(tmp_path, [work, data]) as client:
-        status, first = client.request("POST", "/ops/realign?wait=30", params)
+        status, first = client.request("POST", "/ops/reads/realign?wait=30", params)
         assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
     alignment = next(work.glob("*_aligned.bam"))
     modified = alignment.stat().st_mtime_ns
     interrupted = Job(
         id="interrupted-realign",
-        op="realign",
+        op="reads/realign",
         kind="job",
         params={**params, "restart": True, "force_steps": ["align"]},
         status="running",
@@ -466,7 +467,7 @@ def test_serve_command_publishes_its_address_and_cleans_up(
             assert fasta.is_file()
         status, result = client.request(
             "POST",
-            "/ops/bam/unindex",
+            "/ops/reads/unindex",
             {"input": str(work / "sample.bam")},
             token=info["token"],
         )
@@ -794,3 +795,205 @@ def test_serve_exits_with_its_parent_and_frees_the_state_folder(work):
         for proc in (first, parent):
             proc.kill()
             proc.wait(30)
+
+
+def test_2195_destructive_job_reruns_require_fresh_confirmation(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    bam = work / "sample.bam"
+    bam.write_bytes(gzip.compress(b"BAM\x01" + b"\x00" * 32))
+    bai = Path(f"{bam}.bai")
+    bai.write_bytes(b"BAI\x01")
+    vcf = work / "sample.vcf.gz"
+    vcf.write_bytes(gzip.compress(b"##fileformat=VCFv4.2\n"))
+    tbi = Path(f"{vcf}.tbi")
+    tbi.write_bytes(b"TBI\x01")
+    sample_ws = work / "sample-ws"
+    sample_ws.mkdir()
+
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    for job in (
+        Job(
+            id="ref-delete-done",
+            op="ref/gene-map",
+            kind="job",
+            status="succeeded",
+            params={"ref": str(work), "delete": True},
+        ),
+        Job(
+            id="ref-download-failed",
+            op="ref/gene-map",
+            kind="job",
+            status="failed",
+            started="2026-12-06T00:00:00Z",
+            params={"ref": str(work)},
+        ),
+        Job(
+            id="mygenomes-delete-outputs",
+            op="mygenomes/remove",
+            kind="job",
+            status="succeeded",
+            params={"entry": "alice", "delete_outputs": True},
+        ),
+    ):
+        save_record(saved, job.record())
+
+    with _serve(tmp_path, [work], allow_destructive=True) as client:
+        status, unindex = client.request(
+            "POST", "/ops/reads/unindex?wait=20", {"input": str(bam)}
+        )
+        assert status == 200 and unindex["status"] == "succeeded", unindex
+        assert unindex["destructive"] is True
+        assert not bai.exists()
+        # Recreate the index and prove a rerun cannot silently delete it.
+        bai.write_bytes(b"BAI\x01")
+        for method in ("GET", "POST"):
+            code, refusal = client.request(method, f"/jobs/{unindex['id']}/rerun")
+            assert (code, refusal["error"]["code"]) == (409, "confirmation_required")
+        assert bai.is_file()
+
+        status, unset = client.request(
+            "POST",
+            "/ops/sample/unset?wait=20",
+            {"workspace": str(sample_ws), "sex": True},
+        )
+        assert status == 200 and unset["status"] == "succeeded", unset
+        assert unset["destructive"] is True
+        code, refusal = client.request("POST", f"/jobs/{unset['id']}/rerun")
+        assert (code, refusal["error"]["code"]) == (409, "confirmation_required")
+
+        status, vcf_unindex = client.request(
+            "POST", "/ops/vcf/unindex?wait=20", {"vcf_input": str(vcf)}
+        )
+        assert status == 200 and vcf_unindex["status"] == "succeeded", vcf_unindex
+        assert vcf_unindex["destructive"] is True
+        assert not tbi.exists()
+        tbi.write_bytes(b"TBI\x01")
+        code, refusal = client.request("POST", f"/jobs/{vcf_unindex['id']}/rerun")
+        assert (code, refusal["error"]["code"]) == (409, "confirmation_required")
+        assert tbi.is_file()
+
+        for saved_id in ("ref-delete-done", "mygenomes-delete-outputs"):
+            code, refusal = client.request("POST", f"/jobs/{saved_id}/rerun")
+            assert (code, refusal["error"]["code"]) == (409, "confirmation_required")
+
+        # A failed non-delete ref/gene-map download stays resumable.
+        code, plan = client.request("GET", "/jobs/ref-download-failed/rerun")
+        assert code == 200 and plan["kind"] == "public-download"
+
+        _, listed = client.request("GET", "/jobs?detail=1")
+        by_id = {row["id"]: row for row in listed["jobs"]}
+        assert by_id[unindex["id"]].get("destructive") is True
+        assert by_id[unset["id"]].get("destructive") is True
+        assert by_id["ref-delete-done"].get("destructive") is True
+        assert by_id["mygenomes-delete-outputs"].get("destructive") is True
+        assert "destructive" not in by_id["ref-download-failed"]
+
+
+@needs_tools("samtools")
+def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    ref = write_fasta(work / "ref.fa", {"chr1": "A" * 200})
+    real_bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:200",
+                "read\t0\tchr1\t11\t60\t5M\t*\t0\t0\tAAAAA\tIIIII",
+            ],
+            work / "source.bam",
+        )
+    )
+    cram_as_bam = work / "sample.bam"
+    subprocess.run(
+        [
+            "samtools",
+            "view",
+            "-C",
+            "-T",
+            str(ref),
+            "-o",
+            str(cram_as_bam),
+            str(real_bam),
+        ],
+        check=True,
+    )
+    cram_as_aln = work / "renamed.aln"
+    cram_as_aln.write_bytes(cram_as_bam.read_bytes())
+    short_crai = work / "renamed.crai"
+    short_crai.write_bytes(b"crai")
+    unrelated_bai = work / "renamed.bai"
+    unrelated_bai.write_bytes(b"bai")
+
+    bam_as_cram = work / "other.cram"
+    bam_as_cram.write_bytes(real_bam.read_bytes())
+
+    vcf = work / "variants.vcf.gz"
+    vcf.write_bytes(
+        gzip.compress(
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+    )
+
+    with _serve(tmp_path, [work], allow_destructive=True) as client:
+        status, est = client.request(
+            "POST",
+            "/estimate",
+            {"op": "reads/unindex", "params": {"input": str(cram_as_bam)}},
+        )
+        assert status == 200 and est["ready"] is True
+        assert est["removal_targets"] == [
+            "sample.bam.crai",
+            "sample.crai",
+            "sample.bam.bai",
+            "sample.bam.csi",
+        ]
+
+        status, aln_est = client.request(
+            "POST",
+            "/estimate",
+            {"op": "reads/unindex", "params": {"input": str(cram_as_aln)}},
+        )
+        assert status == 200 and aln_est["ready"] is True
+        assert aln_est["removal_targets"] == [
+            "renamed.aln.crai",
+            "renamed.crai",
+            "renamed.aln.bai",
+            "renamed.aln.csi",
+        ]
+        # Executing reads/unindex removes the disclosed CRAM short index and leaves renamed.bai.
+        status, done = client.request(
+            "POST", "/ops/reads/unindex?wait=20", {"input": str(cram_as_aln)}
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+        assert not short_crai.exists()
+        assert unrelated_bai.is_file()
+
+        status, bam_est = client.request(
+            "POST",
+            "/estimate",
+            {"op": "reads/unindex", "params": {"input": str(bam_as_cram)}},
+        )
+        assert status == 200 and bam_est["ready"] is True
+        assert bam_est["removal_targets"] == [
+            "other.cram.csi",
+            "other.csi",
+            "other.cram.bai",
+            "other.bai",
+            "other.cram.crai",
+        ]
+
+        status, vcf_est = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/unindex", "params": {"vcf_input": str(vcf)}},
+        )
+        assert status == 200 and vcf_est["ready"] is True
+        assert vcf_est["removal_targets"] == [
+            "variants.vcf.gz.tbi",
+            "variants.vcf.gz.csi",
+            "variants.vcf.tbi",
+            "variants.vcf.csi",
+        ]

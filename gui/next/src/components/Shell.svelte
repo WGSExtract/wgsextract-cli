@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { ComponentProps, Snippet } from "svelte";
+  import { onMount } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
+  import { onRouteChange } from "../router.ts";
   import { text } from "../strings.ts";
   import NavigationDrawer from "./NavigationDrawer.svelte";
   import TopBar from "./TopBar.svelte";
@@ -25,9 +27,13 @@
   $effect(() => {
     if (!compact.current || bareSetup) menuOpen = false;
   });
+  onMount(() =>
+    onRouteChange(() => {
+      menuOpen = false;
+    })
+  );
 </script>
 
-<svelte:window onhashchange={() => (menuOpen = false)} />
 <a
   class="skip"
   href="#main"

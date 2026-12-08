@@ -38,8 +38,7 @@ JOURNEY = [
     "microarray",
     "lineage",
     "extract",
-    "realign",
-    "align",
+    "reads",
     "vcf",
     "vep",
     "report",
@@ -150,7 +149,9 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
     out = capsys.readouterr().out
     core = out.split("Start here, in this order:", 1)[1].split("\n\n", 1)[0]
     assert [line.split()[0] for line in core.splitlines() if line] == JOURNEY
-    assert "Advanced: bam, qc," in out and "wgsextract help --all" in out
+    assert (
+        "Advanced: bam, ancestry, health, qc," in out and "wgsextract help --all" in out
+    )
     assert max(len(line) for line in cli_help.command_map(False).splitlines()) <= 80
     assert not ANSI.search(out)
 
@@ -200,8 +201,8 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
         ["info", "--help"],
         ["serve", "--help"],
         ["help", "serve"],
-        ["qc", "ancestry", "--help"],
-        ["score", "pgs", "--help"],
+        ["ancestry", "admixture", "--help"],
+        ["health", "pgs", "--help"],
         ["vcf", "impute", "--help"],
     ],
 )
@@ -232,10 +233,10 @@ with contextlib.redirect_stdout(io.StringIO()):
             assert error.code == 0, error.code
 heavy = {{"numpy", "pandas", "polars", "scipy", "jsonschema", "pyarrow", "psutil"}}
 implementations = {{
-    "wgsextract_cli.commands.qc.ancestry",
+    "wgsextract_cli.commands.ancestry.admixture",
     "wgsextract_cli.core.ancestry",
     "wgsextract_cli.core.ancestry_reference",
-    "wgsextract_cli.commands.score",
+    "wgsextract_cli.commands.health.pgs",
     "wgsextract_cli.core.pgs",
     "wgsextract_cli.commands.vcf.imputation",
     "wgsextract_cli.server",
@@ -639,7 +640,7 @@ def test_typed_commands_embed_their_input_schema(capsys, root):
     main(["help", "--all", "--json", "--full"])
     doc = json.loads(capsys.readouterr().out)
     typed = {c["path"]: c for c in doc["commands"] if "input_schema" in c}
-    assert {"microarray", "vcf snp", "lineage y-haplogroup"} <= set(typed)
+    assert {"microarray", "vcf snp", "lineage y"} <= set(typed)
     kinds = {"integer": "integer", "number": "number", "boolean": "flag"}
     for path, command in typed.items():
         known = cli_help.resolve_command(root, path.split())._option_string_actions
@@ -728,7 +729,7 @@ def test_help_stays_token_efficient(capsys, record_property):
     pieces = re.findall(r"[^\W\d_]+|\d{1,3}|_|[^\w\s]", output)
     estimated_tokens = sum((len(piece) + 3) // 4 for piece in pieces)
     record_property("help_index_estimated_tokens", estimated_tokens)
-    assert estimated_tokens <= 20_500
+    assert estimated_tokens <= 20_600
     main(["help", "--all", "--json", "--full"])
     output = capsys.readouterr().out
     record_property("help_total_characters", len(output))
@@ -795,7 +796,7 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
 
 def test_next_step_hints_skip_what_the_run_cannot_fill():
     args = parser.argparse.Namespace(input=None, genome="family/joe")
-    assert hints.next_steps("realign", args, []) == []
+    assert hints.next_steps("reads realign", args, []) == []
     assert hints.next_steps("microarray", args, [])[0].endswith("--genome family/joe")
 
 

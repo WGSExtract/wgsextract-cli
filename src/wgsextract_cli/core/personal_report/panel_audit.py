@@ -75,7 +75,7 @@ def _panel_key(source: Source) -> tuple[object, ...]:
 
 
 def panel_audit(ctx: _Context) -> ReportPanelAuditDocument | None:
-    match = _command("panel audit")
+    match = _command("health panel audit")
 
     def binding(run: Source) -> object:
         return run.metrics.get("sample")

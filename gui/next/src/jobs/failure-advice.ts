@@ -23,7 +23,6 @@ const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
   reference_missing: "reference_missing",
   reference_unconfirmed: "reference_missing",
   reference_metadata_unavailable: "reference_missing",
-  vep_cache_missing: "reference_missing",
   reference_mismatch: "reference_mismatch",
   input_unavailable: "input_unreadable",
   fastq_input_missing: "input_unreadable",
@@ -49,7 +48,7 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
   if (code === "path_not_allowed" || code === "index_destination_unavailable") {
     return {
       title: message("next.jobs.failure.destination"),
-      href: "#settings",
+      href: "/next/settings",
       label: message("next.jobs.failure.allowedFolders"),
     };
   }
@@ -71,12 +70,22 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
     return { title: message("next.jobs.failure.sort") };
   }
   if (code === "variant_not_indexable" && diagnostic?.repair) {
-    return { title: message("next.jobs.failure.compress") };
+    return {
+      title: message(diagnostic.repair.op === "vcf/sort" ? "next.jobs.failure.sortVcf" : "next.jobs.failure.compress"),
+    };
   }
   if (code === "variant_truncated" || code === "variant_eof_missing") {
     return {
       title: message("next.jobs.failure.variantDamaged"),
       help: message("next.jobs.failure.variantDamagedHelp"),
+    };
+  }
+  if (code === "vep_cache_missing") {
+    return {
+      title: message("next.jobs.failure.referenceMissing"),
+      help: message("next.jobs.failure.referenceHelp"),
+      href: "/next/references/data",
+      label: message("next.settings.reviewReferences"),
     };
   }
   const reason =
@@ -107,7 +116,7 @@ export function explainFailure(advice?: FailureAdvice) {
           ? message("next.jobs.failure.toolsNamed", { tools: formatList(advice.tools) })
           : message("next.jobs.failure.tools"),
         help: message("next.jobs.failure.toolsHelp"),
-        href: "#settings/tools",
+        href: "/next/tools/programs",
         label: message("next.jobs.failure.analysisTools"),
       };
     case "reference_missing":
@@ -119,14 +128,14 @@ export function explainFailure(advice?: FailureAdvice) {
             : "next.jobs.failure.referenceMismatch"
         ),
         help: message("next.jobs.failure.referenceHelp"),
-        href: "#references",
+        href: "/next/references/genomes",
         label: message("next.settings.reviewReferences"),
       };
     case "input_unreadable":
       return {
         title: message("next.jobs.failure.input"),
         help: message("next.jobs.failure.inputHelp"),
-        href: "#library",
+        href: "/next/",
         label: message("next.jobs.failure.openLibrary"),
       };
     case "no_y_markers":
@@ -148,7 +157,7 @@ export function explainFailure(advice?: FailureAdvice) {
       return {
         title: message("next.jobs.failure.offline"),
         help: message("next.jobs.failure.offlineHelp"),
-        href: "#settings/network",
+        href: "/next/settings/network",
         label: message("next.settings.networkSettings"),
       };
   }

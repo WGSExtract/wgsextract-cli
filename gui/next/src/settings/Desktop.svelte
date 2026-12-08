@@ -4,10 +4,13 @@
   import { bytesPerMiB, desktop, saveUIPreference, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import { text } from "../strings.ts";
+  import AllowRemovals from "./AllowRemovals.svelte";
   import JobHistory from "./JobHistory.svelte";
   import LanguageControl from "./LanguageControl.svelte";
+  import LinkNamesControl from "./LinkNamesControl.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
+  import RemoteAccess from "./RemoteAccess.svelte";
   import { parityText } from "./parity-text.ts";
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
@@ -18,6 +21,8 @@
     changed,
     theme,
     changeTheme,
+    linkNames,
+    changeLinkNames,
     showAbout,
     focusNetwork,
   }: {
@@ -25,6 +30,8 @@
     changed: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     changeTheme: (theme: Theme) => void;
+    linkNames: boolean;
+    changeLinkNames: (next: boolean) => void;
     showAbout: () => void;
     focusNetwork?: boolean;
   } = $props();
@@ -48,6 +55,7 @@
   const configDisplayPath = $derived(resolveWorkspaceDisplayPath(settings.displayPath ?? "", roots));
   const savedAtomic = $derived(settings.values.atomic_outputs);
   const savedAwake = $derived(settings.values.keep_awake);
+  const savedAllowRemovals = $derived(settings.values.allow_removals);
   const savedMaximum = $derived(settings.values.server_max_jobs);
   const savedHistoryJobs = $derived(settings.values.server_job_history_min_jobs);
   const savedHistoryBytes = $derived(settings.values.server_job_history_max_bytes);
@@ -66,6 +74,7 @@
   });
   let atomic = $derived(savedAtomic);
   let awake = $derived(savedAwake);
+  let allowRemovals = $derived(savedAllowRemovals ?? false);
   let maximum = $derived(savedMaximum);
   let historyJobs = $derived(savedHistoryJobs);
   let historyMib = $derived(savedHistoryBytes === undefined ? undefined : savedHistoryBytes / bytesPerMiB);
@@ -73,6 +82,9 @@
   const patch = $derived({
     ...(atomic !== savedAtomic && { atomic_outputs: atomic }),
     ...(awake !== savedAwake && { keep_awake: awake }),
+    ...(savedAllowRemovals !== undefined &&
+      !settings.remote &&
+      allowRemovals !== savedAllowRemovals && { allow_removals: allowRemovals }),
     ...(maximum !== undefined && maximum !== savedMaximum && { server_max_jobs: maximum }),
     ...(historyJobs !== undefined && historyJobs !== savedHistoryJobs && { server_job_history_min_jobs: historyJobs }),
     ...(historyBytes !== undefined &&
@@ -88,15 +100,21 @@
     saved = error = false;
     const requiresRestart = Object.keys(patch).some((key) => !Object.hasOwn(storagePatch, key));
     try {
-      const { values: persisted } = await desktop<Pick<DesktopSettings, "values">>(
+      const { values: persisted, removalsRestartRequired } = await desktop<
+        Pick<DesktopSettings, "values" | "removalsRestartRequired">
+      >(
         "next/settings/save",
         { path: settings.path, target: settings.target, values: patch },
         undefined,
         settings.workspaceRevision
       );
-      changed({ values: persisted });
+      changed({
+        values: persisted,
+        ...(removalsRestartRequired !== undefined ? { removalsRestartRequired } : {}),
+      });
       atomic = persisted.atomic_outputs;
       awake = persisted.keep_awake;
+      allowRemovals = persisted.allow_removals ?? false;
       maximum = persisted.server_max_jobs;
       historyJobs = persisted.server_job_history_min_jobs;
       historyMib =
@@ -143,7 +161,7 @@
   <section class="utility-section" aria-labelledby="analysis-tools-title">
     <h2 id="analysis-tools-title">{t.analysisTools}</h2>
     <ToolCheck revision={settings.workspaceRevision} class="utility-sheet utility-pad">
-      <a class="ui-button" data-size="small" data-kind="primary" href="#settings/tools">{t.reviewTools}</a>
+      <a class="ui-button" data-size="small" data-kind="primary" href="/next/tools/programs">{t.reviewTools}</a>
     </ToolCheck>
   </section>
   <form onsubmit={save}>
@@ -217,6 +235,9 @@
             maxMib={Number.MAX_SAFE_INTEGER / bytesPerMiB}
             disabled={saving || movePending}
           />
+        {/if}
+        {#if savedAllowRemovals !== undefined}
+          <AllowRemovals {settings} bind:checked={allowRemovals} disabled={saving || movePending} />
         {/if}
       </div>
     </section>
@@ -302,6 +323,7 @@
     <div class="utility-sheet utility-pad">
       <ThemeControl {theme} change={changeTheme} />
       <LanguageControl />
+      <LinkNamesControl enabled={linkNames} change={changeLinkNames} />
       <label class="utility-field" for="startup-ui">
         <span>{t.startup}</span>
         <select
@@ -321,11 +343,14 @@
     </div>
   </section>
   <Network network={settings.network} changed={(network: DesktopSettings["network"]) => changed({ network })} />
+  {#if !settings.remote}
+    <RemoteAccess />
+  {/if}
   <section class="utility-section" aria-labelledby="diagnostics-title">
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
     <div class="utility-sheet utility-pad">
       <ProblemReport {settings} />
-      <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
+      <a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a>
     </div>
   </section>
   <section class="utility-section" aria-labelledby="settings-about">

@@ -8,7 +8,7 @@
   <SectionHeading anchor="reference" title={message("next.ui.routes.reference.a-shared-coordinate-grid-for-human")} />
   <p>
     {message("next.ui.routes.reference.a")}
-    <a class="v2-term" href="#learn/glossary/reference">{message("next.ui.routes.reference.reference-genome")}</a>
+    <a class="v2-term" href="/next/learn/glossary/reference">{message("next.ui.routes.reference.reference-genome")}</a>
     {message("next.ui.routes.reference.stores-standard-chromosome-sequences-in-a")}
   </p>
 </section>
@@ -19,18 +19,18 @@
   />
   <ul>
     <li>
-      <a class="v2-term" href="#learn/glossary/grch37">{message("next.ui.routes.reference.grch37")}</a>
+      <a class="v2-term" href="/next/learn/glossary/grch37">{message("next.ui.routes.reference.grch37")}</a>
       {message("next.ui.routes.reference.genome-reference-consortium-human-build-is")} <code>hg19</code>
       {message("next.ui.routes.reference.build-uses-the-same-autosomal-coordinates")}
       <code>chr</code>
       {message("next.ui.routes.reference.prefixes-and-uses-a-different-mitochondrial")}
     </li>
     <li>
-      <a class="v2-term" href="#learn/glossary/grch38">{message("next.ui.routes.reference.grch38")}</a>
+      <a class="v2-term" href="/next/learn/glossary/grch38">{message("next.ui.routes.reference.grch38")}</a>
       {message("next.ui.routes.reference.build-closed-hundreds-of-gaps-added")}
     </li>
     <li>
-      <a class="v2-term" href="#learn/glossary/t2t">{message("next.ui.routes.reference.t2t-chm13")}</a>
+      <a class="v2-term" href="/next/learn/glossary/t2t">{message("next.ui.routes.reference.t2t-chm13")}</a>
       {message("next.ui.routes.reference.telomere-to-telomere-chm13-finished-centromeres")}
     </li>
   </ul>
@@ -52,7 +52,7 @@
   <p>
     {message("next.ui.routes.reference.formats-also-count-differently-inside-one")}<a
       class="v2-term"
-      href="#learn/glossary/bed"
+      href="/next/learn/glossary/bed"
     >
       {message("next.ui.routes.reference.bed")}
     </a>{message("next.ui.routes.reference.starts-at-and-stops-before-the")} <code>0 100</code>
@@ -161,35 +161,35 @@
     title={message("next.ui.routes.reference.coordinate-liftover-versus-realigning-the-reads")}
   />
   <p>
-    <a class="v2-term" href="#learn/glossary/liftover">{message("next.ui.routes.reference.liftover")}</a>
+    <a class="v2-term" href="/next/learn/glossary/liftover">{message("next.ui.routes.reference.liftover")}</a>
     {message("next.ui.routes.reference.translates-vcf-or-chip-coordinates-between")}
-    <a class="v2-term" href="#learn/glossary/chain">{message("next.ui.routes.reference.chain-file")}</a>{message(
+    <a class="v2-term" href="/next/learn/glossary/chain">{message("next.ui.routes.reference.chain-file")}</a>{message(
       "next.ui.routes.reference.but-sites-in-reworked-patches-can"
     )}
   </p>
   <p>
     <strong>{message("next.ui.routes.reference.try-it")}</strong>
     {message("next.ui.routes.reference.open")}
-    <a class="v2-link" href="#tools/realign">{message("next.ui.routes.reference.realign")}</a>
+    <a class="v2-link" href="/next/tools/realign">{message("next.ui.routes.reference.realign")}</a>
     {message("next.ui.routes.reference.to-see-which-target-builds-you")}
   </p>
 </section>
 <section class="v2-section" id="cram" tabindex="-1">
   <SectionHeading anchor="cram" title={message("next.ui.routes.reference.why-cram-needs-the-exact-reference")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/cram">{message("next.ui.routes.reference.cram")}</a>
+    <a class="v2-term" href="/next/learn/glossary/cram">{message("next.ui.routes.reference.cram")}</a>
     {message("next.ui.routes.reference.omits-bases-matching-the-reference-and")}
   </p>
   <p>
     {message("next.ui.routes.reference.several-distinct-bundles-share-the-grch38")}
-    <a class="v2-term" href="#learn/glossary/hs38">{message("next.ui.routes.reference.hs38")}</a>,
+    <a class="v2-term" href="/next/learn/glossary/hs38">{message("next.ui.routes.reference.hs38")}</a>,
     <code>hs38d1</code>
     {message("next.ui.routes.reference.needed-by-alex-s-bam-and")} <code>hs38DH</code>{message(
       "next.ui.routes.reference.just-as-grch37-pipelines-use"
     )}
-    <a class="v2-term" href="#learn/glossary/hs37d5">{message("next.ui.routes.reference.hs37d5")}</a>
+    <a class="v2-term" href="/next/learn/glossary/hs37d5">{message("next.ui.routes.reference.hs37d5")}</a>
     {message("next.ui.routes.reference.gordon-s-bam-each-bundle-adds")}
-    <a class="v2-term" href="#learn/glossary/decoy">{message("next.ui.routes.reference.decoy")}</a>
+    <a class="v2-term" href="/next/learn/glossary/decoy">{message("next.ui.routes.reference.decoy")}</a>
     {message("next.ui.routes.reference.contigs-to-catch-stray-reads-record")}
   </p>
 </section>
@@ -197,23 +197,25 @@
   <SectionHeading anchor="try-it" title={message("next.ui.routes.reference.try-it-2")} />
   <p>
     {message("next.ui.routes.reference.browse")}
-    <a class="v2-link" href="#references?genome=hs38">{message("next.ui.routes.reference.reference-data")}</a>
+    <a class="v2-link" href="/next/references/genomes?genome=hs38">
+      {message("next.ui.routes.reference.reference-data")}
+    </a>
     {message("next.ui.routes.reference.to-compare")} <code>hs37d5</code>,
     <code>hs38</code>
     {message("next.ui.routes.reference.and")} <code>hs38d1</code>{message(
       "next.ui.routes.reference.or-see-what-is-needed-to"
-    )} <a class="v2-link" href="#tools/align">{message("next.ui.routes.reference.align-fastq-reads")}</a>.
+    )} <a class="v2-link" href="/next/tools/align">{message("next.ui.routes.reference.align-fastq-reads")}</a>.
   </p>
   <h2>{message("next.ui.routes.reference.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="#learn/glossary/build">{message("next.ui.routes.reference.build")}</a><a
+    <a class="v2-link" href="/next/learn/glossary/build">{message("next.ui.routes.reference.build")}</a><a
       class="v2-link"
-      href="#learn/glossary/t2t"
+      href="/next/learn/glossary/t2t"
     >
       {message("next.ui.routes.reference.t2t")}
-    </a><a class="v2-link" href="#learn/glossary/liftover">
+    </a><a class="v2-link" href="/next/learn/glossary/liftover">
       {message("next.ui.routes.reference.liftover")}
-    </a><a class="v2-link" href="#learn/glossary/chain">{message("next.ui.routes.reference.chain-file-2")}</a>
+    </a><a class="v2-link" href="/next/learn/glossary/chain">{message("next.ui.routes.reference.chain-file-2")}</a>
   </div>
   <h2>{message("next.ui.routes.reference.further-reading")}</h2>
   <p>

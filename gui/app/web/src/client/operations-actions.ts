@@ -16,6 +16,7 @@ import { checkExistingOutput, holdBackAlreadyRun } from "./operations-already-ru
 import { clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
 import { invalidateAfterAction } from "./list-cache.js";
 import { prerequisitesInstalled } from "./operations-prerequisites.js";
+import { captureBundleToken, isBundleTokenCurrent, type BundleToken } from "./operations-state.js";
 import type { ActionReference, ActionSpec, CommandContext, CommandSpec, LastResultDocumentPaths, TerminalEntry, ValueMap } from "../../../shared/types.js";
 
 interface NoticeRun {
@@ -40,6 +41,10 @@ export async function runAction(
     reference: ActionReference,
     options: { prerequisitesChecked?: boolean; skipExistingCheck?: boolean; forceRerun?: boolean; opener?: HTMLElement | null } = {},
 ) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     const { confirm } = action;
     if (confirm) {
         const { confirm: _confirm, ...confirmedAction } = action;
@@ -55,13 +60,13 @@ export async function runAction(
             destructive: action.role === "destructive",
             invocation: { action, reference, context },
             input: "",
-            onConfirm: () => runAction(confirmedAction, context, reference, options),
+            onConfirm: () => (isBundleTokenCurrent(bundle) ? runAction(confirmedAction, context, reference, options) : Promise.resolve()),
         };
         scheduleRender();
         return;
     }
     if (action.setFields) {
-        await runSetFieldsAction(action, context);
+        await runSetFieldsAction(action, context, bundle);
         return;
     }
     if (!action.command && !action.viewerInput) {
@@ -70,17 +75,22 @@ export async function runAction(
     // Reuse fresh permanent outputs on disk: show the existing card/HTML directly, or ask before re-running.
     if (action.command && !options.skipExistingCheck && state.manifest?.resultDocument) {
         const existing = await checkExistingOutput(context, reference);
-        if (!existing) {
+        if (!existing || !isBundleTokenCurrent(bundle)) {
             return;
         }
         if (existing.kind === "display") {
             if (existing.cardPath) {
                 void openResultCard(existing.cardPath, state.labels, {
-                    onRerun: () => void runAction(action, context, reference, { skipExistingCheck: true, forceRerun: true }),
+                    onRerun: () => {
+                        if (isBundleTokenCurrent(bundle)) {
+                            void runAction(action, context, reference, { skipExistingCheck: true, forceRerun: true });
+                        }
+                    },
                 });
             }
             if (existing.openPath) {
-                void api<void>("/api/result/open", { method: "POST", body: { path: existing.openPath, reveal: false } }).catch((error: unknown) => {
+                void api<void>("/api/result/open", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: { path: existing.openPath, reveal: false } }).catch((error: unknown) => {
+                    if (!isBundleTokenCurrent(bundle)) return;
                     appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
                     scheduleRender();
                 });
@@ -103,6 +113,9 @@ export async function runAction(
     }))) {
         return;
     }
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     if (action.viewerInput) {
         const key = action.viewerInput;
         const fieldEl = typeof document !== "undefined" && typeof CSS !== "undefined" && typeof CSS.escape === "function"
@@ -120,6 +133,10 @@ export async function runAction(
         }
         return;
     }
+    if (action.quiet === true) {
+        await runQuietly(action, context, reference, bundle);
+        return;
+    }
     // Only the latest run of an action (or row action) may set its notice; an older run can finish later.
     const noticeRun = { key: actionNoticeKey(reference, context) };
     latestNoticeRuns.set(noticeRun.key, noticeRun);
@@ -130,7 +147,52 @@ export async function runAction(
         "/api/run/stream",
         { action: reference, context, ...(options.forceRerun ? { force: true } : {}) },
         noticeRun,
+        { bundleToken: bundle },
     );
+}
+
+/**
+ * Runs a `quiet` action, a small edit such as removing a file from a list: no Jobs entry or Run history, only the
+ * refreshed page. A failure still opens an error tab (outside the Jobs list) with the command's output.
+ */
+async function runQuietly(action: ActionSpec, context: CommandContext, reference: ActionReference, bundle: BundleToken) {
+    const pageID = state.activePageID;
+    let output = "";
+    const run: { result?: { exitCode: number | null; command: string } } = {};
+    try {
+        await apiStream<ActionStreamEvent>(
+            "/api/run/stream",
+            { action: reference, context },
+            (event) => {
+                if (event.type === "output" && event.text) output += event.text;
+                if (event.type === "complete") run.result = event.result;
+                if (event.type === "error") throw new Error(event.error ?? "Action failed.");
+            },
+            { label: "Action stream", bundleGeneration: bundle.bundleGeneration },
+        );
+        const finished = run.result;
+        if (isBundleTokenCurrent(bundle) && finished && finished.exitCode !== 0) {
+            const id = appendTerminal("error", action.title, [output.trimEnd(), `exit ${finished.exitCode}`].filter(Boolean).join("\n"), finished.command);
+            const tab = findTerminalEntry(id);
+            if (tab) tab.status = terminalExitStatus(finished.exitCode, finished.command);
+        }
+    }
+    catch (error) {
+        if (isBundleTokenCurrent(bundle)) {
+            const message = errorMessage(error);
+            const id = appendTerminal("error", action.title, [output.trimEnd(), message].filter(Boolean).join("\n"));
+            const tab = findTerminalEntry(id);
+            if (tab) tab.status = terminalProcessErrorStatus(action.command ? displayCommand(action.command, context) : "", message);
+        }
+    }
+    finally {
+        if (isBundleTokenCurrent(bundle)) {
+            invalidateAfterAction(action, pageID, context);
+            clearFileStateCache();
+            clearStorageSummaryCache();
+            scheduleRender();
+        }
+    }
 }
 
 /**
@@ -143,8 +205,12 @@ export async function streamCommand(
     endpoint: string,
     body: Record<string, unknown>,
     noticeRun: NoticeRun | null = null,
-    options: { onOutput?: (text: string) => void; signal?: AbortSignal } = {},
+    options: { onOutput?: (text: string) => void; signal?: AbortSignal; bundleToken?: BundleToken } = {},
 ): Promise<number | null> {
+    const bundle = options.bundleToken ?? captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return null;
+    }
     const command = action.command ? displayCommand(action.command, context) : "";
     const pageID = state.activePageID;
     const primaryFile = jobPrimaryFile(action, context, state.manifest);
@@ -174,6 +240,7 @@ export async function streamCommand(
             endpoint,
             actionRun ? { ...body, runID: runningID } : body,
             (event) => {
+                if (!isBundleTokenCurrent(bundle)) return;
                 if (event.type === "stop-available") runControl.canDetach = true;
                 if (event.type === "complete") {
                     exitCode = event.result.exitCode;
@@ -181,12 +248,14 @@ export async function streamCommand(
                 if (event.type === "output" && event.text) {
                     options.onOutput?.(event.text);
                 }
-                applyActionEvent(event, action, context, runningID, noticeRun);
+                applyActionEvent(event, action, context, runningID, noticeRun, bundle);
             },
             {
                 signal: controller.signal,
                 label: "Action stream",
+                bundleGeneration: bundle.bundleGeneration,
                 onRequest: () => {
+                    if (!isBundleTokenCurrent(bundle)) return;
                     if (actionRun) delete runControl.stop;
                     const tab = findTerminalEntry(runningID);
                     if (!tab) return;
@@ -199,6 +268,9 @@ export async function streamCommand(
         return exitCode;
     }
     catch (error) {
+        if (!isBundleTokenCurrent(bundle)) {
+            return null;
+        }
         const existing = findTerminalEntry(runningID);
         if (existing?.kind !== "command") {
             return exitCode;
@@ -230,14 +302,19 @@ export async function streamCommand(
     finally {
         options.signal?.removeEventListener("abort", forwardAbort);
         runningJobControls.delete(runningID);
-        invalidateAfterAction(action, pageID, context);
-        clearFileStateCache();
-        clearStorageSummaryCache();
-        scheduleRender();
+        if (isBundleTokenCurrent(bundle)) {
+            invalidateAfterAction(action, pageID, context);
+            clearFileStateCache();
+            clearStorageSummaryCache();
+            scheduleRender();
+        }
     }
 }
 
-function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context: CommandContext, runningID: string, noticeRun: NoticeRun | null) {
+function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context: CommandContext, runningID: string, noticeRun: NoticeRun | null, bundle: BundleToken) {
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
     const tab = findTerminalEntry(runningID);
     if (!tab) {
         return;
@@ -280,7 +357,7 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
             tab.body = [tab.body, `exit ${result.exitCode}`].filter(Boolean).join("\n");
             if (result.resultDocument !== undefined) {
                 applyResultDocument(tab, result.resultDocument, result.exitCode, result.stderr ?? "", noticeRun);
-                showResult(action, result.resultDocument);
+                showResult(action, result.resultDocument, bundle);
             }
             if (result.lastResultDocumentPaths) {
                 state.lastResultDocumentPaths = result.lastResultDocumentPaths;
@@ -307,14 +384,15 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
  * What an analysis action shows when its run ends, even while the terminal is collapsed: its result card
  * (`resultCard`) in the app, or a report the tool wrote (`openOutput`) in the system's default app.
  */
-function showResult(action: ActionSpec, document: ResultDocument | null) {
+function showResult(action: ActionSpec, document: ResultDocument | null, bundle: BundleToken) {
     const card = action.resultCard ? resultCardOutput(document) : undefined;
     if (card) {
         void openResultCard(card.path, state.labels);
     }
     const report = preferredOutput(document, action.openOutput);
     if (report) {
-        void api<void>("/api/result/open", { method: "POST", body: { path: report.path, reveal: false } }).catch((error: unknown) => {
+        void api<void>("/api/result/open", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: { path: report.path, reveal: false } }).catch((error: unknown) => {
+            if (!isBundleTokenCurrent(bundle)) return;
             appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
             scheduleRender();
         });

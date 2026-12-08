@@ -179,9 +179,12 @@ def _legacy_assignments(
 
 
 def _compare(
-    request: ComparisonRequest, result: LibrarySuggestion
+    request: ComparisonRequest,
+    result: LibrarySuggestion,
+    *,
+    storage: StorageInspector | None = None,
 ) -> EvidenceCache | None:
-    storage = StorageInspector()
+    storage = storage or StorageInspector()
 
     def local(path: Path) -> bool:
         return not is_network_path(str(path)) and storage.classify(path) is None
@@ -191,7 +194,10 @@ def _compare(
     browse = _guard([root for root in request["browse_roots"] if local(Path(root))])
     canonical_browse = canonical_library_scope(browse)
     registry = LibraryRegistry(Path(request["registry_path"]))
-    records = registry.preview_registry() if local(registry.path) else None
+    try:
+        records = registry.preview_registry() if local(registry.path) else None
+    finally:
+        registry.close()
     if records is None:
         result["incomplete"] = True
         return None
@@ -364,26 +370,34 @@ def _rank(evidence: LibrarySuggestionEvidence) -> tuple[float, int, str]:
 
 
 def main(source: BinaryIO = sys.stdin.buffer) -> None:
+    # Read the cached mount table before tightening RLIMIT_AS: on macOS
+    # StorageInspector invokes /sbin/mount, which should not run under the
+    # worker's virtual-address cap.
+    storage = StorageInspector()
     if sys.platform != "win32":
         import resource
 
         # The parser and state limits also apply on Windows, where RLIMIT_AS
-        # is not available. No subprocesses or external tool downloads run.
+        # is not available. No subprocesses or external tool downloads run
+        # after this point.
         soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        limit = 256 << 20
+        limit = 512 << 20 if sys.platform == "darwin" else 256 << 20
         if sys.platform == "darwin":
             import psutil
 
-            # Darwin counts large system mappings already present at startup.
-            # Allow only the same amount of additional address space.
+            # Darwin counts large system mappings already present at startup
+            # and reserves large virtual malloc magazines. Allow bounded
+            # additional virtual address space above the startup baseline.
             limit += psutil.Process().memory_info().vms
         if soft != resource.RLIM_INFINITY:
             limit = min(limit, soft)
+        if hard != resource.RLIM_INFINITY:
+            limit = min(limit, hard)
         resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
     request: ComparisonRequest = json.load(source)
     result = empty_suggestion()
     try:
-        cache = _compare(request, result)
+        cache = _compare(request, result, storage=storage)
         if cache is not None:
             cache.save()
     except RequestError as error:

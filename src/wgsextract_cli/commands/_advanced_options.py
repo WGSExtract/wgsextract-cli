@@ -29,6 +29,12 @@ _ALIGNERS = (
 _VEP = ("--vep-cache-version", "--vcf-type", "--add-chr", "--vep-args")
 
 ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
+    # Removing a downloaded resource is rare; keep it out of default help.
+    **{
+        f"ref {name}": ("--delete",)
+        for name in ("cadd", "clinvar", "gerp", "gnomad", "phylop", "revel")
+    },
+    "ref status": ("--resource-release",),
     "microarray": (
         "--indel-manifest",
         "--strand-ambiguous",
@@ -43,9 +49,9 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--aadr-sex",
         "--parallel",
     ),
-    "realign": (*_ALIGNERS, "--input-ref", "--keep-fastq", "--force-extract"),
-    "align": _ALIGNERS,
-    "lineage y-haplogroup": (
+    "reads realign": (*_ALIGNERS, "--input-ref", "--keep-fastq", "--force-extract"),
+    "reads align": _ALIGNERS,
+    "lineage y": (
         "--pos-file",
         "--tree-file",
         "--min-reads",
@@ -92,7 +98,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
     ),
     "example-genome download": ("--aspera-key", "--target-root"),
     "report-issue": ("--log-lines", "--max-url-length"),
-    "qc roh": (
+    "ancestry roh": (
         "--imprinted-regions",
         "--min-gq",
         "--flag-terminal-mb",

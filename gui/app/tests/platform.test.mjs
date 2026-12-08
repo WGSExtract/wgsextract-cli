@@ -48,33 +48,11 @@ test("resolves nested compiled WebUI modules safely", () => {
 });
 
 test("dev reload watches nested compiled source directories", async () => {
-  const tempRoot = await mkdtemp(nodePath.join(tmpdir(), "wgsextract-gui-dev-reload-"));
-  let closeWatcher = () => {};
-  try {
-    const distRoot = nodePath.join(tempRoot, "dist");
-    const webRoot = nodePath.join(tempRoot, "web");
-    const nestedClientRoot = nodePath.join(distRoot, "web", "src", "client", "view");
-    await mkdir(nestedClientRoot, { recursive: true });
-    await mkdir(nodePath.join(distRoot, "shared"), { recursive: true });
-    await mkdir(webRoot, { recursive: true });
+  await assertDevReloadWatchesNestedDirectory();
+});
 
-    const response = new MockSseResponse();
-    const devReload = createDevReload({ enabled: true, distRoot, webRoot });
-    const readyEvent = response.nextWriteContaining("event: ready");
-    devReload.addClient(response);
-    assert.ok(devReload.instanceId);
-    assert.equal(await readyEvent, `event: ready\ndata: ${devReload.instanceId}\n\n`);
-    closeWatcher = devReload.installWatcher();
-
-    const reloadEvent = response.nextWriteContaining("event: reload");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await writeFile(nodePath.join(nestedClientRoot, "actions.js"), "changed\n");
-
-    assert.match(await reloadEvent, /data: changed/);
-  } finally {
-    closeWatcher();
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+test("dev reload polling watcher watches nested compiled source directories", async () => {
+  await assertDevReloadWatchesNestedDirectory({ platform: "win32", pollIntervalMs: 50 });
 });
 
 test("loads bundle distribution metadata", async () => {
@@ -386,6 +364,34 @@ test("Tauri NSIS installs for every user or for one, and an install for every us
   assert.match(migration, /SetShellVarContext current[\s\S]*Delete "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"[\s\S]*SetShellVarContext all/);
 });
 
+test("Windows installer lifecycle runs installed for every user, for the current user, and over a per-user copy", async () => {
+  const lifecycle = await readFile(new URL("../../scripts/validate-windows-tauri-lifecycle.ps1", import.meta.url), "utf8");
+  const workflow = await readFile(new URL("../../../.github/workflows/gui-tauri-installer.yml", import.meta.url), "utf8");
+
+  // installMode "both": the installer takes MultiUser.nsh's scope flags, and its folder depends on the scope.
+  // The AllUsers runs pass none, so an elevated administrator's default must be an install for every user,
+  // over a 0.14 copy too.
+  assert.match(lifecycle, /\$arguments = if \(\$DefaultScope\) \{ "\/S" \} else \{ "\/S \/\$Scope" \}/);
+  assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers"\r?\n/);
+  // The upgrade starts from the last published 0.14 installer, and keeps the user's app data and runtime.
+  assert.match(lifecycle, /\$LegacyReleaseLine = "0\.14"/);
+  assert.match(lifecycle, /& gh release download \$tags\[0\]/);
+  // The 0.14 copy's setup runs first, so its uninstall would remove the runtime if the upgrade didn't pass /UPDATE.
+  assert.match(lifecycle, /Invoke-Stage -Name "install-legacy-release"[\s\S]*Invoke-Stage -Name "legacy-setup"[\s\S]*Invoke-Stage -Name "write-user-data-markers"[\s\S]*Invoke-Stage -Name "install"[\s\S]*Invoke-Stage -Name "current-user-copy-replaced"/);
+  assert.match(lifecycle, /function Assert-CurrentUserCopyReplaced \{[\s\S]*Assert-RuntimeInstalled[\s\S]*\n\}/);
+  assert.match(lifecycle, /\(Join-Path \$AppDataDirectory "lifecycle-marker\.txt"\),\s*\(Join-Path \$Runtime "lifecycle-marker\.txt"\)/);
+  assert.match(lifecycle, /Install-App -Scope \$InstallScope -Directory \$InstallDirectory -DefaultScope:\$InstallWithDefaultScope/);
+  // Run in place of the self-copying uninstaller, so the lifecycle waits for the uninstall to finish.
+  assert.match(lifecycle, /-ArgumentString "\/S \/\$Scope _\?=\$Directory"/);
+  assert.match(lifecycle, /\$AllUsersInstallDirectory = Join-Path \$env:ProgramFiles \$ProductName/);
+  assert.match(lifecycle, /\$CurrentUserInstallDirectory = Join-Path \$env:LOCALAPPDATA "Programs\\\$ProductName"/);
+  const runs = [...workflow.matchAll(/validate-windows-tauri-lifecycle\.ps1 (.*)/g)].map((match) => match[1]);
+  // An administrator's default first, as the release preflight's runner is one.
+  assert.match(runs[0], /-InstallScope AllUsers(?! -ReplaceCurrentUserInstall)/);
+  assert.ok(runs.some((args) => /-InstallScope CurrentUser/.test(args)));
+  assert.ok(runs.some((args) => /-InstallScope AllUsers -ReplaceCurrentUserInstall/.test(args)));
+});
+
 test("Tauri NSIS asks before turning on long paths, only on a new install for every user", async () => {
   const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
   const postInstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTINSTALL"), hooks.indexOf("!macro NSIS_HOOK_PREUNINSTALL"));
@@ -454,6 +460,96 @@ function memoryStorage() {
   };
 }
 
+async function assertDevReloadWatchesNestedDirectory(options = {}) {
+  const tempRoot = await mkdtemp(nodePath.join(tmpdir(), "wgsextract-gui-dev-reload-"));
+  let closeWatcher = () => {};
+  try {
+    const distRoot = nodePath.join(tempRoot, "dist");
+    const webRoot = nodePath.join(tempRoot, "web");
+    const nestedClientRoot = nodePath.join(distRoot, "web", "src", "client", "view");
+    await mkdir(nestedClientRoot, { recursive: true });
+    await mkdir(nodePath.join(distRoot, "shared"), { recursive: true });
+    await mkdir(webRoot, { recursive: true });
+
+    const response = new MockSseResponse();
+    const devReload = createDevReload({ enabled: true, distRoot, webRoot, ...options });
+    const readyEvent = response.nextWriteContaining("event: ready");
+    devReload.addClient(response);
+    assert.ok(devReload.instanceId);
+    assert.equal(await readyEvent, `event: ready\ndata: ${devReload.instanceId}\n\n`);
+    let watcherRegistered = false;
+    devReload.watcherReady.then(() => {
+      watcherRegistered = true;
+    });
+    await Promise.resolve();
+    assert.equal(watcherRegistered, false);
+
+    closeWatcher = devReload.installWatcher();
+    await devReload.watcherReady;
+    assert.equal(watcherRegistered, true);
+
+    const reloadEvent = await triggerReloadUntilReceived(
+      response,
+      nodePath.join(nestedClientRoot, "actions.js"),
+      { timeoutMs: 10_000, retryIntervalMs: 150 },
+    );
+
+    assert.match(reloadEvent, /data: changed/);
+  } finally {
+    closeWatcher();
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+async function triggerReloadUntilReceived(response, targetPath, { timeoutMs = 10_000, retryIntervalMs = 150 } = {}) {
+  const controller = new AbortController();
+  let settled = false;
+  let wakeLoop = () => {};
+  const reloadEvent = response.nextWriteContaining("event: reload", timeoutMs, controller.signal);
+  const onSettled = () => {
+    settled = true;
+    wakeLoop();
+  };
+  reloadEvent.then(onSettled, onSettled);
+
+  let attempt = 0;
+  try {
+    while (!settled) {
+      attempt += 1;
+      // Vary length on every write so both fs.watch and mtime/size polling detect a change.
+      try {
+        await writeFile(targetPath, `changed-${attempt}-${"x".repeat(attempt)}\n`);
+      } catch (error) {
+        if (!isTransientWindowsWriteError(error)) {
+          throw error;
+        }
+      }
+      if (settled) {
+        break;
+      }
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          wakeLoop = () => {};
+          resolve();
+        }, retryIntervalMs);
+        wakeLoop = () => {
+          clearTimeout(timer);
+          wakeLoop = () => {};
+          resolve();
+        };
+      });
+    }
+    return await reloadEvent;
+  } finally {
+    controller.abort();
+  }
+}
+
+function isTransientWindowsWriteError(error) {
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+  return code === "EBUSY" || code === "EPERM" || code === "EACCES";
+}
+
 class MockSseResponse extends EventEmitter {
   writeHead() {}
 
@@ -462,21 +558,34 @@ class MockSseResponse extends EventEmitter {
     return true;
   }
 
-  nextWriteContaining(fragment) {
+  nextWriteContaining(fragment, timeoutMs = 1_000, signal = undefined) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      if (signal?.aborted) {
+        reject(signal.reason ?? new Error(`Aborted waiting for ${fragment}`));
+        return;
+      }
+      const cleanup = () => {
+        clearTimeout(timer);
         this.off("write", onWrite);
-        reject(new Error(`Timed out waiting for ${fragment}`));
-      }, 1_000);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(signal?.reason ?? new Error(`Aborted waiting for ${fragment}`));
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`Timed out waiting for ${fragment} after ${timeoutMs}ms`));
+      }, timeoutMs);
       const onWrite = (chunk) => {
         if (!chunk.includes(fragment)) {
           return;
         }
-        clearTimeout(timer);
-        this.off("write", onWrite);
+        cleanup();
         resolve(chunk);
       };
       this.on("write", onWrite);
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 }

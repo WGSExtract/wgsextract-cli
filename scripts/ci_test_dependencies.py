@@ -26,6 +26,7 @@ DOCS_TEST_TARGETS = (
     # Real Git/generator checks need only the same Python deps as freshness tests.
     "tests/test_regen.py",
     "tests/test_text_newlines.py",
+    "tests/test_load_schema_guard.py",
     "tests/test_bump_version.py",
     "tests/test_release_notes.py",
     "tests/test_build_mockup_previews.py",
@@ -91,6 +92,7 @@ DOCS_TARGET_INPUTS = {
         "scripts/gen_server_contracts.py",
         "scripts/gen_server_openapi.py",
     ),
+    "tests/test_load_schema_guard.py": (),
     "tests/test_bump_version.py": (
         "scripts/bump_version*",
         "gui/scripts/bump-wgsextract-cli.py",
@@ -163,6 +165,60 @@ EXPLICIT_TEST_INPUTS = {
     ),
 }
 
+# Packaged JSON Schemas are generated data. Their committed copies are read by
+# these scripts (generator --check and the output-contract check) and, at run
+# time, only by the load_schema() helpers, which only tests call. test_inputs
+# adds the tests that call load_schema() or name a schema file.
+SCHEMA_INPUTS = "src/wgsextract_cli/assets/schemas/*.json"
+SCHEMA_SCRIPT_READERS = (
+    "scripts/gen_output_schemas.py",
+    "scripts/gen_report_schema.py",
+    "scripts/gen_server_contracts.py",
+    "scripts/output_contracts.py",
+    "scripts/regen.py",
+)
+SCHEMA_LOADER = "load_schema"
+
+# Repository-root tool configuration that pytest neither imports nor loads;
+# dev_setup.yml exercises the justfile and pre-commit setup. The CLI suite
+# needs only the root tests that read these files.
+TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
+    ".git-blame-ignore-revs": (),
+    # The agent-text hook test reads the pre-commit config via an imported ROOT.
+    ".pre-commit-config.yaml": ("tests/test_check_agent_text.py",),
+    # The retired-command scan parses the justfile as a CLI caller.
+    "justfile": ("tests/test_command_renames.py",),
+}
+
+# Tests that scan every repository text file, Markdown included. #2386's
+# gui/next/tests/*.ts-only change merged red main because no import or literal
+# input selected the retired-command scan (#2425). The selector must not import
+# their skip rules, so every changed path selects them; without a CLI lane
+# they run in the documentation lane.
+REPOSITORY_GUARD_TESTS = ("tests/test_command_renames.py",)
+
+
+def schema_path(path: str) -> bool:
+    return fnmatch.fnmatchcase(path, SCHEMA_INPUTS)
+
+
+def gui_python_readers(path: str, inputs: dict[str, frozenset[str]]) -> set[str]:
+    """Root tests that load Python from the changed file's gui/ area.
+
+    Root tests load gui scripts by path, and a script imports neighbours from
+    its own directory tree, so a change selects the readers of every Python
+    file or wildcard path recorded in the same top-level gui/ directory.
+    """
+    parts = path.split("/")
+    area = "/".join(parts[:2]) + "/" if len(parts) > 2 else "gui/"
+    return {
+        test
+        for key, tests in inputs.items()
+        if key.startswith(area) and key.endswith((".py", "*"))
+        for test in tests
+    }
+
+
 # These tests scan source trees, including modules that nothing imports.
 # fnmatchcase's * also matches /, so these patterns cover nested modules.
 STRUCTURAL_TEST_INPUTS = {
@@ -170,8 +226,23 @@ STRUCTURAL_TEST_INPUTS = {
     "src/wgsextract_cli/cli/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/commands/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/core/*.py": ("tests/test_import_layers.py",),
-    "src/wgsextract_cli/*.py": ("tests/test_text_newlines.py",),
+    "src/wgsextract_cli/*.py": (
+        "tests/test_text_newlines.py",
+        "tests/test_load_schema_guard.py",
+    ),
+    "scripts/*.py": ("tests/test_load_schema_guard.py",),
 }
+
+
+def target_exists(target: str, repository: Path) -> bool:
+    return (repository / target.split("::", 1)[0]).is_file()
+
+
+def repository_guard_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
+    """Repository-wide scans run for any change."""
+    if not paths:
+        return []
+    return [test for test in REPOSITORY_GUARD_TESTS if target_exists(test, repository)]
 
 
 def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set[str]:
@@ -180,7 +251,7 @@ def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set
         test
         for pattern, tests in STRUCTURAL_TEST_INPUTS.items()
         for test in tests
-        if (repository / test).is_file()
+        if target_exists(test, repository)
         and (test in paths or any(fnmatch.fnmatchcase(path, pattern) for path in paths))
     }
 
@@ -205,6 +276,12 @@ def docs_test_targets(
     """Select light checks; a full CLI lane already collects all these tests."""
     if cli:
         return []
+    guards = repository_guard_targets(paths, repository=repository)
+    present = [
+        target for target in DOCS_TEST_TARGETS if target_exists(target, repository)
+    ]
+    if not present:
+        return guards
     selected = set()
     inputs = test_inputs(repository)
     for path in paths:
@@ -214,7 +291,7 @@ def docs_test_targets(
         # Literal reads complement the declared transitive inputs. Inferred
         # fixture globs (e.g. f"scripts/{generator}") are too broad for this lane.
         readers = inputs.get(path, frozenset())
-        for target in DOCS_TEST_TARGETS:
+        for target in present:
             module = target.split("::")[0]
             # Routing/policy fixtures mention arbitrary paths rather than reading them.
             discovered = (
@@ -241,7 +318,7 @@ def docs_test_targets(
                 )
             ):
                 selected.add(target)
-    return [target for target in DOCS_TEST_TARGETS if target in selected]
+    return [target for target in present if target in selected] + guards
 
 
 class TestInputs:
@@ -357,7 +434,11 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     """Map repository paths/globs to the test modules that reference them."""
     root = root.resolve()
     references: defaultdict[str, set[str]] = defaultdict(set)
-    for declarations in (EXPLICIT_TEST_INPUTS, STRUCTURAL_TEST_INPUTS):
+    for declarations in (
+        EXPLICIT_TEST_INPUTS,
+        STRUCTURAL_TEST_INPUTS,
+        TOOL_CONFIG_READERS,
+    ):
         for relative, readers in declarations.items():
             for reader in readers:
                 if (root / reader).is_file():
@@ -410,6 +491,11 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
                 first = literal.removeprefix("./").split("/")[0]
                 if first in top_directories:
                     record(root / literal.removeprefix("./"), reader)
+            # Package-relative resource paths and composed file names.
+            if literal and (
+                "assets/schemas/" in literal or literal.endswith(".schema.json")
+            ):
+                references[SCHEMA_INPUTS].add(reader)
 
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
                 parent = parents.get(node)
@@ -419,6 +505,14 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
                 if isinstance(value, Path):
                     record(value, reader, files_only=True)
             elif isinstance(node, ast.Call):
+                function = node.func
+                if (
+                    isinstance(function, ast.Name) and function.id == SCHEMA_LOADER
+                ) or (
+                    isinstance(function, ast.Attribute)
+                    and function.attr == SCHEMA_LOADER
+                ):
+                    references[SCHEMA_INPUTS].add(reader)
                 value = resolver.value(node)
                 if isinstance(value, Path):
                     record(value, reader, files_only=True)

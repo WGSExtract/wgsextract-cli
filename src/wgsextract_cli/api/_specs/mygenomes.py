@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.mygenomes.catalog import KINDS, SINGLETS_FOLDER
-from wgsextract_cli.core.mygenomes.files import ROLES
+from wgsextract_cli.core.mygenomes.files import LAYOUT_MODES, ORIGIN_MODES, ROLES
 from wgsextract_cli.core.sample_workspace import SEXES
 from wgsextract_cli.core.utils import UsageError
 
@@ -90,6 +90,18 @@ class MyGenomesScanParams(_LibraryParams):
         path="file_or_directory",
         positional=True,
     )
+    layout: str = param(
+        "auto",
+        help="How testers are organized in the scanned folder: auto, single-tester, "
+        "multi-tester, or subfolders-per-tester.",
+        choices=LAYOUT_MODES,
+    )
+    origin_mode: str = param(
+        "auto",
+        help="How original lab files vs generated outputs are distinguished: auto, "
+        "top-lab-subfolders-generated, or mixed.",
+        choices=ORIGIN_MODES,
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -152,6 +164,18 @@ class MyGenomesAddParams(_LibraryWriteParams):
         "them. May be repeated.",
         action="extend",
         metavar="KEY",
+    )
+    layout: str = param(
+        "auto",
+        help="How testers are organized when scanning folders: auto, single-tester, "
+        "multi-tester, or subfolders-per-tester.",
+        choices=LAYOUT_MODES,
+    )
+    origin_mode: str = param(
+        "auto",
+        help="How original lab files vs generated outputs are distinguished when "
+        "scanning folders: auto, top-lab-subfolders-generated, or mixed.",
+        choices=ORIGIN_MODES,
     )
 
     def __post_init__(self) -> None:
@@ -262,3 +286,22 @@ class MyGenomesSetParams(_LibraryWriteParams):
             raise UsageError(
                 "Only --lab and --generated apply to the Microarray Singlets; change a tester by their entry."
             )
+
+
+@dataclass(frozen=True, kw_only=True)
+class MyGenomesMigrateParams(_LibraryParams):
+    """Rewrite retired CLI command names and server op names in existing result
+    manifests, personal reports and saved job records on disk. Safe to run
+    repeatedly; foreign files and already-migrated manifests are left untouched."""
+
+    COMMAND = "mygenomes migrate"
+    LOCAL_ONLY = True
+
+    paths: tuple[Path, ...] = param(
+        (),
+        help="Additional result folders or JSON files to migrate alongside the "
+        "configured library, output folder, workspace and server job history.",
+        metavar="PATH",
+        path="file_or_directory",
+        positional=True,
+    )

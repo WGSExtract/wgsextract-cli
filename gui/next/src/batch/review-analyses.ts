@@ -241,9 +241,7 @@ export async function reviewAnalyses(
     explanation: t.explanation,
     items,
     notes,
-    durableAnalysis: ["lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray"].includes(analysis.op)
-      ? analysis.op
-      : undefined,
+    durableAnalysis: ["lineage/mt", "lineage/y", "microarray"].includes(analysis.op) ? analysis.op : undefined,
     staleReason: t.sourceChanged,
     skippedLabel: t.skipped(skipped),
     estimates: items.some(({ eligibility }) => eligibility.kind === "eligible")

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chromium, webkit } from "playwright";
+import { describePreviewForUrl } from "./preview.mjs";
+
+/** Derives the default 6-char base36 URL suffix for a test fixture person or file ID. */
+export function slugFor(id) {
+  return BigInt(`0x${createHash("sha256").update(id).digest("hex")}`)
+    .toString(36)
+    .padStart(50, "0")
+    .slice(0, 6);
+}
 
 let engine = chromium;
 
@@ -8,16 +18,8 @@ export function useWebKit() {
   engine = webkit;
 }
 
-export async function assertMainFits(page) {
-  const { scrollWidth, clientWidth } = await page.getByRole("main").evaluate((main) => ({
-    scrollWidth: main.scrollWidth,
-    clientWidth: main.clientWidth,
-  }));
-  assert.ok(scrollWidth <= clientWidth, `Main scrolls horizontally: ${scrollWidth}px of content in ${clientWidth}px`);
-}
-
 // Wait across animation frames until every locator reports identical non-empty geometry twice in a row.
-export async function settledBoundingBoxes(page, locators) {
+async function settledMetrics(page, locators) {
   const handles = await Promise.all(locators.map((locator) => locator.elementHandle()));
   let state;
   try {
@@ -26,23 +28,34 @@ export async function settledBoundingBoxes(page, locators) {
       (tracker) => {
         // Skip the initial synchronous poll so ResizeObserver and MediaQuery updates apply first.
         if (tracker.frames++ === 0) return false;
-        const boxes = tracker.elements.map((element) => {
+        const metrics = tracker.elements.map((element) => {
           if (!element?.isConnected) return null;
           const { x, y, width, height } = element.getBoundingClientRect();
-          return width > 0 && height > 0 ? { x, y, width, height } : null;
+          return width > 0 && height > 0
+            ? {
+                x,
+                y,
+                width,
+                height,
+                scrollWidth: element.scrollWidth,
+                clientWidth: element.clientWidth,
+                scrollHeight: element.scrollHeight,
+                clientHeight: element.clientHeight,
+              }
+            : null;
         });
-        if (boxes.some((box) => box === null)) {
+        if (metrics.some((metric) => metric === null)) {
           tracker.previous = null;
           return false;
         }
         const same =
           tracker.previous !== null &&
-          boxes.every((box, index) => {
+          metrics.every((metric, index) => {
             const prior = tracker.previous[index];
-            return box.x === prior.x && box.y === prior.y && box.width === prior.width && box.height === prior.height;
+            return Object.keys(metric).every((key) => metric[key] === prior[key]);
           });
-        tracker.previous = boxes;
-        return same ? boxes : false;
+        tracker.previous = metrics;
+        return same ? metrics : false;
       },
       state,
       { polling: "raf" }
@@ -58,6 +71,56 @@ export async function settledBoundingBoxes(page, locators) {
   }
 }
 
+// Wait across animation frames until main's layout geometry and scroll extents settle.
+export async function waitForLayoutSettled(page) {
+  const [main] = await settledMetrics(page, [page.getByRole("main")]);
+  return main;
+}
+
+export async function assertMainFits(page) {
+  const { scrollWidth, clientWidth } = await waitForLayoutSettled(page);
+  assert.ok(scrollWidth <= clientWidth, `Main scrolls horizontally: ${scrollWidth}px of content in ${clientWidth}px`);
+}
+
+// Wait across animation frames until every locator reports identical non-empty geometry twice in a row.
+export async function settledBoundingBoxes(page, locators) {
+  const metrics = await settledMetrics(page, locators);
+  return metrics.map(({ x, y, width, height }) => ({ x, y, width, height }));
+}
+
+function isConnectionRefused(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /ERR_CONNECTION_REFUSED|ECONNREFUSED|Connection refused|Could not connect to the server/i.test(message);
+}
+
+const instrumentedPages = new WeakSet();
+
+/** Attach preview exit/stderr diagnostics when a page navigation fails with ERR_CONNECTION_REFUSED (#2344). */
+export function instrumentPage(page, describePreview = describePreviewForUrl) {
+  if (instrumentedPages.has(page)) return page;
+  instrumentedPages.add(page);
+  const wrapNavigation = (method, targetFor) => {
+    const original = page[method].bind(page);
+    page[method] = async (...args) => {
+      try {
+        return await original(...args);
+      } catch (error) {
+        if (isConnectionRefused(error)) {
+          const diagnostics = await describePreview(targetFor(...args));
+          if (diagnostics) {
+            console.error(diagnostics);
+            if (error instanceof Error) error.message = `${error.message}\n${diagnostics}`;
+          }
+        }
+        throw error;
+      }
+    };
+  };
+  wrapNavigation("goto", (url) => url);
+  wrapNavigation("reload", () => page.url());
+  return page;
+}
+
 export async function launchBrowser(t) {
   const systemChromium = "/usr/bin/chromium";
   const executablePath =
@@ -65,6 +128,15 @@ export async function launchBrowser(t) {
       ? systemChromium
       : undefined;
   const browser = await engine.launch({ executablePath });
+  const originalNewPage = browser.newPage.bind(browser);
+  browser.newPage = async (...args) => instrumentPage(await originalNewPage(...args));
+  const originalNewContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const context = await originalNewContext(...args);
+    const originalContextNewPage = context.newPage.bind(context);
+    context.newPage = async (...pageArgs) => instrumentPage(await originalContextNewPage(...pageArgs));
+    return context;
+  };
   t.after(() => browser.close());
   return browser;
 }

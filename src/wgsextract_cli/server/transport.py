@@ -21,8 +21,23 @@ class ErrorDetail(TypedDict):
     message: str
 
 
-class Error(TypedDict):
+class ErrorRequired(TypedDict):
     error: ErrorDetail
+
+
+class OnlineOnlyDisclosure(TypedDict):
+    """The online-only files a 409 ``file_online_only`` or
+    ``reference_unconfirmed`` names, the folders or manifests that left a
+    reference FASTA unconfirmed, and the digest to send back as
+    ``online_only_digest`` to approve exactly them."""
+
+    files: list[str]
+    references: list[str]
+    digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+
+
+class Error(ErrorRequired, total=False):
+    online_only: OnlineOnlyDisclosure
 
 
 class OfflineRerun(TypedDict):
@@ -57,10 +72,11 @@ class DiagnosticRequired(TypedDict):
 
 
 ReadinessRepair = Literal[
-    "bam/index",
-    "bam/sort",
+    "reads/index",
+    "reads/sort",
     "vcf/index",
     "vcf/bgzf",
+    "vcf/sort",
     "ref/index",
     "ref/library-list",
     "ref/library",
@@ -103,7 +119,7 @@ class DiskEstimate(TypedDict):
     components: dict[str, int]
 
 
-class Estimate(TypedDict):
+class EstimateRequired(TypedDict):
     ready: bool
     params: dict[str, object]
     working_copy_mode: str
@@ -132,12 +148,20 @@ class Estimate(TypedDict):
     ]
 
 
+class Estimate(EstimateRequired, total=False):
+    removal_targets: list[str]
+    # Approves exactly the online-only files this check named (#2375) and
+    # the unconfirmed references in online_only_references (#2411).
+    online_only_digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+    online_only_references: list[str]
+
+
 class Health(TypedDict):
     ok: bool
     version: str
 
 
-GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "unknown"]
 
 
 class LibraryFileRequired(TypedDict):
@@ -145,17 +169,19 @@ class LibraryFileRequired(TypedDict):
     name: str
     kind: GenomeKind
     size_bytes: int
-    status: Literal["ready", "needs_fix"]
+    status: Literal["ready", "needs_fix", "online_only"]
 
 
 class LibraryReadiness(TypedDict, total=False):
     repairs: list[RepairHint]
-    index: Literal["present", "missing"]
+    index: Literal["present", "missing", "stale"]
     index_blocker: str
     variant_problem: str
     variant_check_pending: bool
     plain_vcf: bool
+    fastq_uncompressed: bool
     quick_compress: bool
+    quick_sort: bool
     possible_source_names: list[str]
     coordinate_sorted: bool
     catalog_reference: Literal["installed", "unindexed", "incomplete", "missing"]
@@ -247,6 +273,36 @@ class LibraryFile(LibraryFileRequired, total=False):
     job: str
     active_job: str
     compressed_copy_id: str
+    origin: Literal["lab", "generated"]
+    primary: bool
+
+
+AvatarMediaType = Literal[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/heic",
+    "image/heif",
+]
+
+
+class LibraryAvatar(TypedDict):
+    path: str
+    mtime: int
+    media_type: AvatarMediaType
+    etag: str
+    removable: bool
+
+
+class LibraryAvatarUpdate(TypedDict):
+    avatar: LibraryAvatar
+
+
+class LibraryAvatarRemoval(TypedDict):
+    removed: bool
+    avatar: LibraryAvatar | None
 
 
 class LibraryPersonRequired(TypedDict):
@@ -258,9 +314,12 @@ class LibraryPersonRequired(TypedDict):
 class LibraryPerson(LibraryPersonRequired, total=False):
     note: str
     relationship: str
+    first_tested: str
     folder: str
     location: str
     sex_evidence: LibrarySex
+    avatar: LibraryAvatar
+    catalog_unreadable: bool
 
 
 class Library(TypedDict):
@@ -294,6 +353,7 @@ class BrowseEntryRequired(TypedDict):
 
 class BrowseEntry(BrowseEntryRequired, total=False):
     file_version: LibraryVersion
+    online_only: bool
 
 
 class LibraryBrowse(TypedDict):
@@ -340,6 +400,19 @@ class LibraryRevision(TypedDict):
     version: LibraryVersion
 
 
+class LibraryPersonCreateRequired(LibraryRevision):
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+
+
+class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
+    note: Annotated[str, Constraints(pattern="^.{0,500}$")]
+    relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+
+
+class LibraryPersonCreated(LibraryRevision):
+    person_id: str
+
+
 class LibraryPersonUpdateRequired(LibraryRevision):
     name: Annotated[str, Constraints(pattern="^.{1,120}$")]
     note: Annotated[str, Constraints(pattern="^.{0,500}$")]
@@ -347,14 +420,182 @@ class LibraryPersonUpdateRequired(LibraryRevision):
 
 class LibraryPersonUpdate(LibraryPersonUpdateRequired, total=False):
     relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+    first_tested: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
 class LibraryConfirmation(LibraryRevision):
     confirmed: Literal[True]
 
 
+class LibraryPersonRemove(LibraryConfirmation, total=False):
+    delete_outputs: bool
+    delete_file_ids: Annotated[
+        list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)
+    ]
+
+
+class LibraryPersonRemoved(LibraryRevision, total=False):
+    deleted: list[str]
+
+
+class LibraryRemovableFile(TypedDict):
+    id: LibraryVersion
+    name: str
+    path: str
+    size_bytes: int
+    indexes: list[str]
+
+
+class LibraryRemovableOutputs(TypedDict):
+    version: LibraryVersion
+    destructive_allowed: bool
+    files: list[LibraryRemovableFile]
+
+
+class LibraryPrimaryUpdateRequired(LibraryRevision):
+    file_id: LibraryVersion
+
+
+class LibraryPrimaryUpdate(LibraryPrimaryUpdateRequired, total=False):
+    mate_file_id: LibraryVersion
+
+
+class LibraryFileOriginUpdate(LibraryRevision):
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
+    origin: Literal["lab", "generated"]
+
+
 class LibraryVisibility(LibraryConfirmation):
     listed: bool
+
+
+class LibraryBatchVisibility(LibraryConfirmation):
+    listed: bool
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
+
+
+class LibraryFolderScanRequest(TypedDict):
+    root: Annotated[str, Constraints(minLength=1)]
+    path: str
+
+
+class LibraryFolderScanFileRequired(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind
+    size_bytes: int
+    in_library: bool
+
+
+class LibraryFolderScanFile(LibraryFolderScanFileRequired, total=False):
+    file_version: LibraryVersion
+    online_only: bool
+    build: str
+    vendor: str
+    origin: Literal["lab", "generated"]
+    unlisted: bool
+    existing_person_id: str
+
+
+class LibraryOriginUpdate(LibraryRevision):
+    origin: Literal["lab", "generated"]
+
+
+class LibraryFileMoveRequired(LibraryRevision):
+    pass
+
+
+class LibraryFileMove(LibraryFileMoveRequired, total=False):
+    person_id: str
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+
+
+class LibraryFileMoved(LibraryRevision):
+    person_id: str
+
+
+class LibraryScanRequestRequired(TypedDict):
+    path: str
+
+
+class LibraryScanRequest(LibraryScanRequestRequired, total=False):
+    layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
+    origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
+
+
+class LibraryScanFile(TypedDict):
+    path: str
+    name: str
+    role: str
+    origin: Literal["lab", "generated"]
+    size: int
+    folder: str
+    include: bool
+
+
+class LibraryScanProposalRequired(TypedDict):
+    key: str
+    kind: Literal["genome", "microarray"]
+    name: str
+    sample_id: str
+    folder: str
+    include: bool
+    lab_count: int
+    generated_count: int
+    files: list[LibraryScanFile]
+
+
+class LibraryScanProposal(LibraryScanProposalRequired, total=False):
+    existing: str
+    existing_person_id: str
+
+
+class LibraryScanResult(TypedDict):
+    schema: str
+    scanned: list[str]
+    layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
+    origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
+    entries: list[LibraryScanProposal]
+    singlets: list[LibraryScanProposal]
+
+
+class LibraryImportItem(TypedDict):
+    id: str
+    name: str
+    created: bool
+    added: list[str]
+
+
+class LibraryImportRequest(LibraryRevision):
+    plan: dict[str, object]
+
+
+class LibraryImportResult(LibraryRevision):
+    imported: list[LibraryImportItem]
+
+
+class LibraryFolderScanProposalRequired(TypedDict):
+    key: str
+    kind: Literal["genome", "microarray"]
+    name: str
+    folder: str
+    files: list[LibraryFolderScanFile]
+
+
+class LibraryFolderScanProposal(LibraryFolderScanProposalRequired, total=False):
+    sample_id: str
+    existing_person_id: str
+    other_names: list[str]
+
+
+class LibraryFolderScanResult(TypedDict):
+    root: str
+    path: str
+    folder_name: str
+    proposals: list[LibraryFolderScanProposal]
+    file_count: int
+    truncated: bool
 
 
 class Index(TypedDict):
@@ -412,6 +653,10 @@ class JobHistoryUsage(TypedDict):
     bytes: int
     min_jobs: int
     max_bytes: int
+
+
+class JobHistoryRemoved(TypedDict):
+    removed: list[str]
 
 
 class WorkingCopyView(TypedDict):
@@ -554,6 +799,7 @@ class JobDetail(JobDetailRequired, total=False):
     origin: JobOrigin
     failure: FailureAdvice
     review_download: Literal[True]
+    destructive: Literal[True]
     analysis_key: str
 
 
@@ -587,6 +833,7 @@ class Job(JobRequired, total=False):
     origin: JobOrigin
     failure: FailureAdvice
     review_download: Literal[True]
+    destructive: Literal[True]
 
 
 class VariantPageRequired(TypedDict):

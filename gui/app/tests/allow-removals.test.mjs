@@ -1,0 +1,367 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { parse as parseToml } from "smol-toml";
+import { dataEnvironment } from "./workspace-fixture.mjs";
+
+const { cliRemovalArguments, readAllowRemovals } = await import("../dist/web/src/server/allow-removals.js");
+const { createJobServer } = await import("../dist/web/src/server/job-server.js");
+const { createProcessManager } = await import("../dist/web/src/server/process-runner.js");
+const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
+const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
+const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
+
+const token = "allow-removals-test-token-0123456789abcdefgh";
+
+function wgsManifest() {
+  return {
+    id: "wgs-extract",
+    displayName: "WGS Extract",
+    pages: [{
+      id: "settings",
+      title: "Settings",
+      sections: [{
+        id: "paths",
+        controls: [{
+          id: "wgs_settings",
+          kind: "configEditor",
+          label: "Settings",
+          configFile: { path: "{{usersWorkspace}}/config.toml" },
+          settings: [{ id: "keep_awake", key: "keep_awake", kind: "toggle", value: false }],
+        }],
+      }],
+    }],
+  };
+}
+
+async function startSettingsServer(t, { activeAddress, hostnames = [] } = {}) {
+  t.mock.method(systemNetworkCost, "detect", async () => "unconstrained");
+  const root = await mkdtemp(path.join(tmpdir(), "wgse-allow-removals-"));
+  for (const [key, value] of Object.entries(dataEnvironment(root))) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  t.after(() => rm(root, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 }));
+  await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+  await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred" }));
+
+  const manifest = wgsManifest();
+  let currentActive = activeAddress;
+  const context = {
+    addDevReloadClient() {},
+    apiToken: token,
+    bundleRoot: root,
+    defaultLocale: "en",
+    distRoot: root,
+    dynamicActions: new Map(),
+    enableDevReload: false,
+    hostnames,
+    jobServer: { activeAddress: () => currentActive, address: async () => currentActive, stop() {} },
+    localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+    manifest,
+    maxBodyBytes: 65_536,
+    repoRoot: root,
+    runProcess: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+    shutdown() {},
+    sourceBundleRoot: root,
+    webRoot: root,
+  };
+  const server = createServer(createRequestHandler(context)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  const port = server.address().port;
+  const post = (pathname, body, host = `127.0.0.1:${port}`) => new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const req = httpRequest({
+      hostname: "127.0.0.1",
+      port,
+      path: pathname,
+      method: "POST",
+      headers: {
+        host,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(payload),
+        "x-gfc-token": token,
+      },
+    }, async (res) => {
+      try {
+        const chunks = [];
+        for await (const chunk of res) chunks.push(chunk);
+        resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+    req.end(payload);
+  });
+  return {
+    root,
+    port,
+    context,
+    post,
+    setActive(next) { currentActive = next; },
+  };
+}
+
+test("#2195: allow_removals defaults false, persists under [server] in config.toml, and tracks restart state", async (t) => {
+  const initialAddress = { url: "http://127.0.0.1:4100/v1", token: "cli", destructiveAllowed: false };
+  const app = await startSettingsServer(t, { activeAddress: initialAddress });
+  const config = path.join(app.root, "config.toml");
+  await writeFile(config, "threads = 8\n\n[server]\nmax_connections = 16\n");
+
+  const initial = await app.post("/api/next/settings", {});
+  assert.equal(initial.status, 200);
+  assert.equal(initial.json.values.allow_removals, false);
+  assert.equal(initial.json.removalsRestartRequired, false);
+  assert.equal(initial.json.remote, false);
+
+  const save = (values) => app.post("/api/next/settings/save", {
+    path: initial.json.path,
+    target: initial.json.target,
+    values,
+  });
+
+  // Non-boolean values are rejected without modifying config.toml.
+  for (const invalid of ["true", 1, null]) {
+    assert.equal((await save({ allow_removals: invalid })).status, 400);
+  }
+  assert.equal(await readAllowRemovals(config), false);
+
+  // Enabling persists [server].allow_removals = true while preserving unrelated keys.
+  const enabled = await save({ allow_removals: true });
+  assert.equal(enabled.status, 200);
+  assert.equal(enabled.json.values.allow_removals, true);
+  assert.equal(enabled.json.removalsRestartRequired, true);
+
+  const parsed = parseToml(await readFile(config, "utf8"));
+  assert.equal(parsed.threads, 8);
+  assert.equal(parsed.server.max_connections, 16);
+  assert.equal(parsed.server.allow_removals, true);
+  assert.equal(await readAllowRemovals(config), true);
+
+  // Subsequent reads continue to report restart needed until the running server matches.
+  const afterEnable = await app.post("/api/next/settings", {});
+  assert.equal(afterEnable.json.values.allow_removals, true);
+  assert.equal(afterEnable.json.removalsRestartRequired, true);
+
+  // Toggling back to match the running server clears the restart notice.
+  const disabled = await save({ allow_removals: false });
+  assert.equal(disabled.status, 200);
+  assert.equal(disabled.json.values.allow_removals, false);
+  assert.equal(disabled.json.removalsRestartRequired, false);
+  assert.equal(await readAllowRemovals(config), false);
+
+  // Re-enabling and restarting the job server with destructiveAllowed clears restart notice.
+  assert.equal((await save({ allow_removals: true })).json.removalsRestartRequired, true);
+  app.setActive({ url: "http://127.0.0.1:4101/v1", token: "cli-2", destructiveAllowed: true });
+  const afterRestart = await app.post("/api/next/settings", {});
+  assert.equal(afterRestart.json.values.allow_removals, true);
+  assert.equal(afterRestart.json.removalsRestartRequired, false);
+});
+
+test("#2195: remote/phone sessions are refused (403) when trying to change allow_removals", async (t) => {
+  const app = await startSettingsServer(t, { hostnames: ["review.test"] });
+  const config = path.join(app.root, "config.toml");
+  await writeFile(config, "threads = 4\n");
+
+  const remoteHost = `review.test:${app.port}`;
+  const read = await app.post("/api/next/settings", {}, remoteHost);
+  assert.equal(read.status, 200);
+  assert.equal(read.json.remote, true);
+  assert.equal(read.json.values.allow_removals, false);
+
+  const enableAttempt = await app.post("/api/next/settings/save", {
+    path: read.json.path,
+    target: read.json.target,
+    values: { allow_removals: true },
+  }, remoteHost);
+  assert.equal(enableAttempt.status, 403);
+  assert.equal(await readAllowRemovals(config), false);
+  assert.equal(await readFile(config, "utf8"), "threads = 4\n");
+
+  // Also refused when trying to turn it off remotely after local enablement.
+  await writeFile(config, "threads = 4\n\n[server]\nallow_removals = true\n");
+  const disableAttempt = await app.post("/api/next/settings/save", {
+    path: read.json.path,
+    target: read.json.target,
+    values: { allow_removals: false },
+  }, remoteHost);
+  assert.equal(disableAttempt.status, 403);
+  assert.equal(await readAllowRemovals(config), true);
+});
+
+test("#2195: cliRemovalArguments and readAllowRemovals fail closed and preserve -- separators", async (t) => {
+  assert.deepEqual(cliRemovalArguments(["serve", "--ready-json"], false), ["serve", "--ready-json"]);
+  assert.deepEqual(cliRemovalArguments(["serve", "--ready-json"], true), ["serve", "--ready-json", "--allow-destructive"]);
+  assert.deepEqual(
+    cliRemovalArguments(["serve", "--allow-destructive", "--ready-json"], true),
+    ["serve", "--allow-destructive", "--ready-json"],
+  );
+  assert.deepEqual(
+    cliRemovalArguments(["serve", "--ready-json", "--", "tail"], true),
+    ["serve", "--ready-json", "--allow-destructive", "--", "tail"],
+  );
+
+  const dir = await mkdtemp(path.join(tmpdir(), "wgse-read-removals-"));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  assert.equal(await readAllowRemovals(path.join(dir, "missing.toml")), false);
+  const badType = path.join(dir, "bad-type.toml");
+  await writeFile(badType, '[server]\nallow_removals = "true"\n');
+  assert.equal(await readAllowRemovals(badType), false);
+  const corrupt = path.join(dir, "corrupt.toml");
+  await writeFile(corrupt, "[server\nallow_removals = true\n");
+  assert.equal(await readAllowRemovals(corrupt), false);
+});
+
+test("#2195: createJobServer passes --allow-destructive only when config.toml opts in", async (t) => {
+  const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgse-job-server-removals-"));
+  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
+  t.after(async () => {
+    await manager.terminateAllProcesses();
+    await rm(bundleRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  const fakeCliServer = `
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+const destructive = process.argv.includes("--allow-destructive");
+writeFileSync(path.join(${JSON.stringify(bundleRoot)}, "last-argv.json"), JSON.stringify(process.argv.slice(2)));
+console.log(JSON.stringify({
+  url: "http://127.0.0.1:45678/v1",
+  token: "synthetic-token",
+  ...(destructive ? { destructive_allowed: true, reference_removal: true } : {}),
+}));
+setInterval(() => {}, 60_000);
+`;
+  await writeFile(path.join(bundleRoot, "server.mjs"), fakeCliServer);
+  const wrapper = path.join(bundleRoot, "run-wgsextract.sh");
+  await writeFile(wrapper, '#!/bin/sh\nexec "$@"\n');
+  await chmod(wrapper, 0o755);
+  await writeFile(path.join(bundleRoot, "run-wgsextract.ps1"), "$node, $rest = $args\n& $node @rest\nexit $LASTEXITCODE\n");
+
+  const configPath = path.join(bundleRoot, "config.toml");
+  const spec = {
+    command: { executable: wrapper, arguments: [process.execPath, "{{bundleRoot}}/server.mjs", "serve", "--ready-json"] },
+    startupTimeoutSeconds: 10,
+  };
+
+  // Default (no config.toml): no --allow-destructive.
+  const jobServer = createJobServer(
+    spec,
+    bundleRoot,
+    manager.runProcess,
+    async () => "off",
+    { readAllowRemovals: () => readAllowRemovals(configPath) },
+  );
+  const defaultAddress = await jobServer.address();
+  assert.ok(defaultAddress);
+  assert.equal(defaultAddress.destructiveAllowed, false);
+  assert.equal(defaultAddress.referenceRemoval, undefined);
+  assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
+
+  // Stop, enable in config.toml, start again: passes --allow-destructive and reports destructiveAllowed: true.
+  await jobServer.stop();
+  await writeFile(configPath, "[server]\nallow_removals = true\n");
+  const optedInAddress = await jobServer.address();
+  assert.ok(optedInAddress);
+  assert.equal(optedInAddress.destructiveAllowed, true);
+  assert.equal(optedInAddress.referenceRemoval, true);
+  const optedInArgv = JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8"));
+  assert.equal(optedInArgv.includes("--allow-destructive"), true);
+  assert.equal(optedInArgv.includes("--network"), true);
+
+  // Stop, disable again: returns to no --allow-destructive.
+  await jobServer.stop();
+  await writeFile(configPath, "[server]\nallow_removals = false\n");
+  const disabledAgain = await jobServer.address();
+  assert.ok(disabledAgain);
+  assert.equal(disabledAgain.destructiveAllowed, false);
+  assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
+});
+
+test("#2195: remote/phone sessions cannot remove catalog reference genomes even when allow_removals is enabled", async (t) => {
+  const cliToken = "cli-ref-remove-token";
+  const expected = "a".repeat(64);
+  const library = "/allowed/references";
+  const deleted = [];
+  const details = new Map([
+    ["ref/status", {
+      referenceLibrary: { path: library, exists: true },
+      referenceGenomeLibrary: { path: `${library}/genomes`, available: true },
+      genomes: [],
+    }],
+    ["ref/library-list", { genomes: [{ code: "hs38", removal_token: expected }] }],
+    ["ref/library-delete", { bytes_freed: 42 }],
+  ]);
+  const cli = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "POST" && url.pathname.startsWith("/v1/ops/")) {
+      const op = url.pathname.slice("/v1/ops/".length);
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        if (op === "ref/library-delete") deleted.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        const id = op.split("/").at(-1);
+        res.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
+      });
+      return;
+    }
+    if (url.pathname.endsWith("/events")) {
+      res.writeHead(200, { "content-type": "text/event-stream" }).end('data: {"status":"succeeded"}\n\n');
+      return;
+    }
+    const id = url.pathname.split("/").at(-1);
+    const result = details.get(id === "library-delete" ? "ref/library-delete" : `ref/${id}`);
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({ id, status: "succeeded", result: { details: result } }),
+    );
+  }).listen(0, "127.0.0.1");
+  await once(cli, "listening");
+  t.after(() => {
+    cli.closeAllConnections();
+    return new Promise((resolve) => cli.close(resolve));
+  });
+
+  const activeAddress = {
+    url: `http://127.0.0.1:${cli.address().port}/v1`,
+    token: cliToken,
+    referenceRemoval: true,
+    destructiveAllowed: true,
+  };
+  const app = await startSettingsServer(t, { activeAddress, hostnames: ["phone.test"] });
+  const remoteHost = `phone.test:${app.port}`;
+  const payload = { confirmed: true, genome: "hs38", library, expected };
+
+  // Phone/remote session sees removalAllowed/resourceRemovalAllowed as false and gets 403 on remove.
+  const remoteList = await app.post("/api/next/references", {}, remoteHost);
+  assert.equal(remoteList.status, 200);
+  assert.equal(remoteList.json.removalAllowed, false);
+  assert.equal(remoteList.json.resourceRemovalAllowed, false);
+
+  const remoteRemove = await app.post("/api/next/references/remove", payload, remoteHost);
+  assert.equal(remoteRemove.status, 403);
+  assert.equal(deleted.length, 0);
+
+  // Local desktop session still sees removalAllowed: true and succeeds.
+  const localList = await app.post("/api/next/references", {});
+  assert.equal(localList.status, 200);
+  assert.equal(localList.json.removalAllowed, true);
+  assert.equal(localList.json.resourceRemovalAllowed, true);
+
+  const localRemove = await app.post("/api/next/references/remove", payload);
+  assert.equal(localRemove.status, 200);
+  assert.equal(localRemove.json.bytes_freed, 42);
+  assert.equal(deleted.length, 1);
+});

@@ -1,4 +1,8 @@
-import { ViewerFileError, type ViewerPresentation } from "../../../../app/shared/genome-viewer.js";
+import {
+  ViewerFileError,
+  type LibraryViewerSession,
+  type ViewerPresentation,
+} from "../../../../app/shared/genome-viewer.js";
 import type { ViewerBuild } from "../../../../app/shared/viewer-rows.js";
 import { desktopFetch } from "../../desktop-api.ts";
 import type { GenomeFile } from "../../library.ts";
@@ -8,16 +12,22 @@ type Selection =
   | { source: "library"; fileId: string }
   | { source: "result"; jobId: string; outputIndex: number }
   | { source: "job-input"; jobId: string };
-export type ViewerEntry = (Selection | { source: "manual"; presentation: ViewerPresentation }) & {
+export type ViewerEntry = (
+  | Selection
+  | { source: "manual"; presentation: ViewerPresentation }
+  | { source: "remote"; presentation: LibraryViewerSession; destination: string }
+) & {
   name: string;
   context?: string;
   file?: GenomeFile;
   locus?: string;
   build?: ViewerBuild;
   backLabel?: string;
+  /** The online-only files the person approved after the viewer named them. */
+  approvedOnlineOnly?: readonly string[];
 };
-export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => void;
-export type ViewerResult = ViewerPresentation | { problem: string };
+export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => boolean;
+export type ViewerResult = ViewerPresentation | { problem: string; fileName?: string; onlineOnlyPaths?: string[] };
 export type ViewerLabels = {
   locale: string;
   direction: string;
@@ -33,6 +43,16 @@ export function viewerFormat(name: string) {
 
 export function libraryViewerEntry(file: GenomeFile, context?: string): ViewerEntry {
   return { source: "library", fileId: file.id, name: file.name, context, file };
+}
+
+/** The entry with more approved online-only files; the viewer reads no other online-only file. */
+export function approveOnlineOnly(entry: ViewerEntry, files: readonly string[]): ViewerEntry {
+  return { ...entry, approvedOnlineOnly: [...new Set([...(entry.approvedOnlineOnly ?? []), ...files])] };
+}
+
+/** The Library entry with its own online-only file approved, as the Library names it. */
+export function approveOnlineOnlyTrack(entry: ViewerEntry): ViewerEntry {
+  return approveOnlineOnly(entry, entry.file?.location ? [entry.file.location] : []);
 }
 
 export function viewerReturnLabel(entry: ViewerEntry, person?: string) {
@@ -54,14 +74,19 @@ export async function viewerPost<T>(action: "open-context" | "close" | "rsid", b
 }
 
 export function resolveViewer(entry: ViewerEntry) {
-  if (entry.source === "manual") return Promise.resolve(entry.presentation);
+  if (entry.source === "manual" || entry.source === "remote") return Promise.resolve(entry.presentation);
   const selection: Selection =
     entry.source === "library"
       ? { source: "library", fileId: entry.fileId }
       : entry.source === "result"
         ? { source: "result", jobId: entry.jobId, outputIndex: entry.outputIndex }
         : { source: "job-input", jobId: entry.jobId };
-  return viewerPost<ViewerResult>("open-context", { ...selection, locus: entry.locus, build: entry.build });
+  return viewerPost<ViewerResult>("open-context", {
+    ...selection,
+    locus: entry.locus,
+    build: entry.build,
+    ...(entry.approvedOnlineOnly?.length ? { approvedOnlineOnly: entry.approvedOnlineOnly } : {}),
+  });
 }
 
 export function viewerFileProblem(error: unknown, strings: Record<string, string> | undefined) {

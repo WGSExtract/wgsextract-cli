@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import Status from "../components/Status.svelte";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
+  import { jobTitle } from "../jobs/details.ts";
   import type { DownloadConsent as Disclosure } from "../jobs/consent.ts";
   import { jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
+  import { jobsText as j } from "../jobs/text.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { text } from "../strings.ts";
   import {
@@ -23,26 +24,20 @@
     type ReferenceAligner,
     type ReferenceCheck,
   } from "./api.ts";
+  import { buildDataRows } from "./data-rows.ts";
   import Datasets from "./Datasets.svelte";
-  import NeededReferences from "./NeededReferences.svelte";
-  import OfflineViewerData from "./OfflineViewerData.svelte";
-  import ReferenceChecks from "./ReferenceChecks.svelte";
-  import ReferenceLocations from "./ReferenceLocations.svelte";
-  import ReferenceResources from "./ReferenceResources.svelte";
+  import { buildGenomeRows } from "./genome-rows.ts";
+  import { namedReference, referenceAttempt, referenceCatalog, referenceUsage, unmatchedReferences } from "./model.ts";
+  import ReferenceDataTable from "./ReferenceDataTable.svelte";
+  import ReferenceGenomesTable from "./ReferenceGenomesTable.svelte";
+  import ReferenceHeader from "./ReferenceHeader.svelte";
   import ReferenceTransfers from "./ReferenceTransfers.svelte";
-  import {
-    namedReference,
-    referenceAttempt,
-    referenceBuild,
-    referenceCatalog,
-    referenceUsage,
-    transferSizes,
-    unmatchedReferences,
-  } from "./model.ts";
-  import { referenceSize, referenceText as t } from "./strings.ts";
+  import type { ReferenceSection } from "./routes.ts";
+  import { referenceText as t } from "./strings.ts";
+
   let {
     demo,
-    examples,
+    section,
     people,
     unassigned,
     downloadsActive,
@@ -52,7 +47,7 @@
     jobsApi,
   }: {
     demo: boolean;
-    examples: boolean;
+    section: ReferenceSection;
     people: Person[];
     unassigned: GenomeFile[];
     downloadsActive: boolean;
@@ -61,6 +56,7 @@
     store: JobsStore;
     jobsApi: JobsApi;
   } = $props();
+
   const controller = new AbortController();
   let reloadQueued = false;
   let inventory = $state<Inventory>();
@@ -83,50 +79,34 @@
   let folderStatus = $state("");
   let folderError = $state(false);
   let creating = $state(false);
-  let catalogExpanded = $state(false);
-  let annotationsExpanded = $state(false);
+  let stopping = $state<string>();
+  let stopTarget = $state<Job>();
+  let stopError = $state(false);
   let confirmDialog: HTMLDialogElement;
+  let stopDialog = $state<HTMLDialogElement>();
+
+  const examples = $derived(section === "examples");
   const byFile = $derived(referenceCatalog(inventory?.listing.genomes ?? []));
-  const catalog = $derived([...byFile.values()]);
   const local = $derived(new Map(inventory?.status.genomes.map((row) => [row.name, row]) ?? []));
   const needed = $derived(referenceUsage(people, unassigned, inventory?.listing.genomes ?? [], local));
   const unmatched = $derived(unmatchedReferences(people, unassigned, needed));
-  const neededFiles = $derived(new Set(needed.map(({ file }) => file)));
-  const missing = $derived(
-    catalog
-      .filter(
-        (row) =>
-          !neededFiles.has(row.file) && !local.has(row.file) && (row.status === "missing" || row.status === "unknown")
-      )
-      .sort((a, b) => catalogPriority(a.code) - catalogPriority(b.code))
+  const genomeRows = $derived(inventory ? buildGenomeRows(inventory, needed, store.snapshot, requested) : []);
+  const dataRows = $derived(inventory ? buildDataRows(inventory, store.snapshot) : []);
+  const inlineTransferIds = $derived(
+    new Set(
+      (section === "genomes" ? genomeRows : section === "data" ? dataRows : [])
+        .map((row) => row.activeJob?.id)
+        .filter((id): id is string => Boolean(id))
+    )
   );
-  const featuredCount = 5;
-  const estimates = $derived(transferSizes(inventory?.listing.genomes ?? []));
   const canDownload = $derived(
-    inventory?.downloadsAvailable &&
+    Boolean(
+      inventory?.downloadsAvailable &&
       inventory.status.referenceLibrary.exists &&
       inventory.status.referenceGenomeLibrary.available &&
       (inventory.folders?.state ?? "ready") === "ready"
-  );
-  const unsupportedSources = $derived(
-    new Set(
-      inventory?.listing.genomes
-        .filter((row) => row.url && !/^https?:\/\//i.test(row.url))
-        .map((row) => row.code.toUpperCase())
     )
   );
-  const annotations = $derived(
-    Object.entries(inventory?.status.annotations ?? {}).map(([resource, builds]) => ({
-      id: resource,
-      name: t.labels[resource] ?? resource,
-      builds: Object.entries(builds).map(([build, item]) => ({
-        build: t.buildLabel[build] ?? build,
-        state: item.installed ? ("installed" as const) : item.file ? ("unindexed" as const) : ("missing" as const),
-      })),
-    }))
-  );
-  const primaryAnnotations = $derived(annotations.filter(({ id }) => id === "clinvar" || id === "gnomad"));
-  const extraAnnotations = $derived(annotations.filter(({ id }) => id !== "clinvar" && id !== "gnomad"));
   const resourceRevision = $derived(
     store.snapshot
       .filter(
@@ -138,19 +118,21 @@
       .sort()
       .join(",")
   );
-  function catalogPriority(code: string) {
-    if (code.toUpperCase() === requested?.toUpperCase()) return -1;
-    const position = ["T2Tv20", "hs38DH", "hg38", "hg19", "hs37"].indexOf(code);
-    return position < 0 ? featuredCount : position;
-  }
+  const pageTitle = $derived(
+    section === "genomes" ? text.referenceGenomes : section === "data" ? text.references : t.examples
+  );
+  const pageIntro = $derived(
+    section === "genomes" ? t.genomesIntro : section === "data" ? t.dataIntro : t.examplesIntro
+  );
 
   onMount(() => {
     return () => controller.abort();
   });
+
   $effect(() => {
-    // Successful jobs drive a fresh local inventory, including Jobs resumes.
     void revision;
     void resourceRevision;
+    void section;
     if (!demo && !examples) untrack(() => void load());
     if (examples && !demo) untrack(() => void loadExamples());
   });
@@ -228,7 +210,7 @@
       } else {
         disclosure = undefined;
         if (result.kind === "started") actionStatus = t.started;
-        else actionError = t.startUncertain;
+        else if (result.kind === "uncertain") actionError = t.startUncertain;
         void store.refresh();
       }
     } catch (error) {
@@ -285,9 +267,6 @@
     return review(item, undefined, previous?.started && previous.status !== "succeeded" ? previous : undefined);
   }
 
-  function transferSupported(row: CatalogGenome) {
-    return !unsupportedSources.has(row.code.toUpperCase());
-  }
   async function createFolders() {
     if (!inventory?.folders?.canCreate || creating) return;
     creating = true;
@@ -344,80 +323,55 @@
       removing = false;
     }
   }
+
+  async function askStop(job: Job) {
+    stopTarget = job;
+    stopError = false;
+    await tick();
+    stopDialog?.showModal();
+  }
+
+  async function confirmStop(job: Job) {
+    stopDialog?.close();
+    if (store.disconnected || job.cancel_requested) return;
+    stopping = job.id;
+    stopError = false;
+    try {
+      await jobsApi.cancel(job.id);
+      await store.refresh();
+    } catch {
+      stopError = true;
+    } finally {
+      stopping = undefined;
+    }
+  }
 </script>
 
-{#snippet downloadAction(row: CatalogGenome, partial: boolean, sizeShown = false)}
-  {@const bytes = estimates.get(row.code.toUpperCase())}
-  {@const label = partial ? t.resume : bytes ? t.downloadSize(referenceSize(bytes)) : t.download}
-  {#if canDownload && transferSupported(row)}
-    {#if partial && downloadsActive}
-      <a class="utility-button" href="#jobs" title={t.partialActive}>{t.jobs}</a>
+<ReferenceHeader
+  {section}
+  title={pageTitle}
+  intro={pageIntro}
+  {demo}
+  {inventory}
+  {folderStatus}
+  {folderError}
+  {creating}
+  {loading}
+  {createFolders}
+>
+  {#snippet actions()}
+    {#if examples}
+      <a class="ui-button" href="/next/references/data">{t.backToReferences}</a>
     {:else}
-      <button
-        class="utility-button"
-        type="button"
-        disabled={reviewing || loadError}
-        aria-label={t.downloadFor(label, namedReference(row))}
-        onclick={() => reviewGenome(row, partial)}
-      >
-        {sizeShown ? t.download : label}
+      {#if section === "data"}
+        <a class="ui-button" href="/next/references/examples">{t.examplesLink}</a>
+      {/if}
+      <button type="button" class="ui-button" disabled={loading || removing} onclick={load}>
+        {t.refresh}
       </button>
     {/if}
-  {:else if inventory?.downloadsAvailable && !transferSupported(row)}
-    <small>{t.nonHttp}</small>
-  {/if}
-{/snippet}
-
-{#snippet catalogIdentity(row: CatalogGenome)}
-  <small class="catalog-fact">{row.file}</small>
-  <small class="catalog-fact">{[row.code, row.tag, row.source].filter(Boolean).join(" · ")}</small>
-  {#if row.sn_count != null}<small class="catalog-fact">{t.contigs(row.sn_count)}</small>{/if}
-{/snippet}
-
-{#snippet annotationRow(row: (typeof annotations)[number])}
-  {@const state = row.builds[0]?.state}
-  {@const shared = state && row.builds.every((item) => item.state === state)}
-  <li class="sheet-row">
-    <div class="sheet-row-main">
-      <strong>{row.name}</strong>
-      <div class="annotation-builds">
-        {#each row.builds as item (item.build)}
-          <span>{item.build}{shared ? "" : ` · ${t.status[item.state]}`}</span>
-        {/each}
-      </div>
-    </div>
-    {#if shared}<Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>
-        {t.status[state]}
-      </Status>{/if}
-  </li>
-{/snippet}
-
-<div class="heading">
-  <div>
-    <h1>{examples ? t.examples : text.references}</h1>
-    <p>{examples ? t.examplesIntro : t.intro}</p>
-    {#if !demo}<p class="utility-caption">{t.offline}</p>{/if}
-  </div>
-  {#if !demo}
-    <div class="ref-actions">
-      {#if examples}
-        <a class="ui-button" href="#references">{t.backToReferences}</a>
-      {:else}
-        <a class="ui-button" href="#references/examples">{t.examplesLink}</a>
-        <button type="button" class="ui-button" data-kind="quiet" disabled={loading || removing} onclick={load}>
-          {t.refresh}
-        </button>
-      {/if}
-    </div>
-  {/if}
-</div>
-{#if !examples}
-  <details class="ref-basics">
-    <summary>{t.basics}</summary>
-    <p>{t.coordinateMap}</p>
-    <p>{t.builds} <a href="#learn/reference">{t.learnReference}</a></p>
-  </details>
-{/if}
+  {/snippet}
+</ReferenceHeader>
 
 {#if demo}
   <p>{t.demo}</p>
@@ -427,161 +381,64 @@
   {#if removing}<p role="status">{t.removing}</p>{/if}
   {#if removalStatus}<p role="status">{removalStatus}</p>{/if}
   {#if removalError}<p role="alert">{removalError}</p>{/if}
-  {#if actionStatus}<p role="status" class="note">
+  {#if stopError}<p role="alert">{t.stopFailed}</p>{/if}
+  {#if actionStatus}
+    <p role="status" class="note">
       {actionStatus}
-      <a href={checkJob ? jobHref(checkJob) : "#jobs"}>{checkJob ? t.result : t.jobs}</a>
-    </p>{/if}
-  {#if actionError}<p role="alert" class="note">{actionError} <a href="#jobs">{t.jobs}</a></p>{/if}
-  <ReferenceTransfers {store} {jobsApi} {examples} library={inventory?.status.referenceLibrary.path} />
+      <a href={checkJob ? jobHref(checkJob) : "/next/jobs"}>{checkJob ? t.result : t.jobs}</a>
+    </p>
+  {/if}
+  {#if actionError}<p role="alert" class="note">{actionError} <a href="/next/jobs">{t.jobs}</a></p>{/if}
+
+  <ReferenceTransfers
+    {store}
+    {jobsApi}
+    {section}
+    library={inventory?.status.referenceLibrary.path}
+    excludeIds={inlineTransferIds}
+  />
+
   {#if examples}
     {#if examplesError}
       <p role="alert" class="note">{t.examplesUnavailable}</p>
       <button class="utility-button" type="button" onclick={loadExamples}>{t.refresh}</button>
     {:else if exampleCatalog}
       <Datasets catalog={exampleCatalog} busy={reviewing} {review} changed={resourceChanged} />
-    {:else}<p role="status">{t.loadingExamples}</p>{/if}
-  {:else if inventory}
-    {#if folderStatus}<p role="status">{folderStatus}</p>{/if}
-    {#if folderError}<p role="alert">{t.folderError}</p>{/if}
-    {#if inventory.folders && inventory.folders.state !== "ready"}
-      <div class="sheet folder-notice">
-        <strong>{inventory.folders.state === "setup" ? t.notSetUp : t.disconnected}</strong>
-        {#if inventory.folders.canCreate}<p>{t.setupHelp}</p>{/if}
-        <ul>
-          {#each inventory.folders.missingLabels ?? inventory.folders.missing as folder (folder)}<li>
-              <code>{folder}</code>
-            </li>{/each}
-        </ul>
-        <div class="ref-actions">
-          {#if inventory.folders.canCreate}<button
-              class="utility-button"
-              type="button"
-              disabled={creating || loading}
-              onclick={createFolders}
-            >
-              {t.createFolders}
-            </button>{/if}
-        </div>
-      </div>
-    {:else if !inventory.status.referenceGenomeLibrary.available}
-      <p class="notice">{t.disconnected}</p>
-    {:else if !inventory.status.referenceLibrary.exists}
-      <p class="notice">{t.annotationsDisconnected}</p>
+    {:else}
+      <p role="status">{t.loadingExamples}</p>
     {/if}
-    <NeededReferences {needed} {unmatched} {local} action={downloadAction} />
-    {#if inventory.status.referenceGenomeLibrary.available}
-      <ReferenceChecks
+  {:else if inventory}
+    {#if section === "genomes"}
+      <ReferenceGenomesTable
         {inventory}
-        catalog={byFile}
-        {local}
-        {neededFiles}
+        rows={genomeRows}
+        {unmatched}
+        {store}
+        {canDownload}
+        {downloadsActive}
+        {reviewing}
+        {loadError}
         checkDisabled={working || loadError}
         removeDisabled={loading || removing || loadError}
+        {stopping}
+        {requested}
+        {reviewGenome}
         {check}
         {confirm}
-        identity={catalogIdentity}
-        resume={downloadAction}
+        stopTransfer={askStop}
+      />
+    {:else if inventory.status.referenceLibrary.exists}
+      <ReferenceDataTable
+        {inventory}
+        rows={dataRows}
+        {store}
+        busy={reviewing}
+        {stopping}
+        {review}
+        changed={resourceChanged}
+        stopTransfer={askStop}
       />
     {/if}
-    {#if missing.length}
-      <section aria-labelledby="reference-catalog">
-        <h2 id="reference-catalog">{t.catalog}</h2>
-        <p class="utility-caption">{inventory.downloadsAvailable ? t.catalogNote : t.upgrade}</p>
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
-        <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="reference-catalog">
-          <table class="data-table" aria-labelledby="reference-catalog">
-            <thead>
-              <tr>
-                <th scope="col">{t.catalogName}</th><th scope="col">{t.build}</th><th scope="col">{t.goodFor}</th>
-                <th scope="col" class="num">{t.downloadColumn}</th><th scope="col">
-                  <span class="visually-hidden">{t.action}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody id="other-reference-rows">
-              {#each catalogExpanded ? missing : missing.slice(0, featuredCount) as row (row.file)}
-                {@const bytes = estimates.get(row.code.toUpperCase())}
-                <tr>
-                  <th scope="row" aria-label={namedReference(row)}>
-                    <details>
-                      <summary>{namedReference(row)}</summary>
-                      {@render catalogIdentity(row)}
-                    </details>
-                  </th>
-                  <td>
-                    {referenceBuild(row) || "—"}
-                  </td>
-                  <td class="catalog-use">{t.referenceUses[row.code] ?? row.description ?? t.noCatalogContext}</td>
-                  <td class="num">{bytes ? referenceSize(bytes) : t.sizeUnknown}</td>
-                  <td class="catalog-action">{@render downloadAction(row, false, true)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-        {#if missing.length > featuredCount}
-          <button
-            type="button"
-            class="ui-button inventory-more"
-            data-kind="quiet"
-            data-size="small"
-            aria-controls="other-reference-rows"
-            aria-expanded={catalogExpanded}
-            onclick={() => {
-              catalogExpanded = !catalogExpanded;
-            }}
-          >
-            {catalogExpanded ? t.fewerReferences : t.moreReferences(missing.length - featuredCount)}
-          </button>
-        {/if}
-      </section>
-    {/if}
-    {#if inventory.status.referenceLibrary.exists}
-      <section class:has-management={!!inventory.status.managedResources} aria-labelledby="reference-annotations">
-        <h2 id="reference-annotations">{t.annotations}</h2>
-        <p class="utility-caption">{t.annotationNote} {t.annotationManage}</p>
-        <ul class="sheet sheet-rows annotation-rows" id="annotation-inventory">
-          {#each primaryAnnotations as row (row.id)}
-            {@render annotationRow(row)}
-          {/each}
-          {#if !inventory.status.managedResources}<li class="sheet-row">
-              <div class="sheet-row-main">
-                <strong>{t.vep}</strong>
-                {#if inventory.status.vepCache.versions.length}<small>
-                    {inventory.status.vepCache.versions.join(" · ")}
-                  </small>{/if}
-              </div>
-              <Status tone={inventory.status.vepCache.versions.length ? "ready" : "neutral"}>
-                {inventory.status.vepCache.versions.length ? t.status.installed : t.status.missing}
-              </Status>
-            </li>{/if}
-          {#if annotationsExpanded}{#each extraAnnotations as row (row.id)}{@render annotationRow(row)}{/each}{/if}
-        </ul>
-        {#if extraAnnotations.length}
-          <button
-            type="button"
-            class="ui-button inventory-more"
-            data-kind="quiet"
-            data-size="small"
-            aria-controls="annotation-inventory"
-            aria-expanded={annotationsExpanded}
-            onclick={() => {
-              annotationsExpanded = !annotationsExpanded;
-            }}
-          >
-            {annotationsExpanded ? t.fewerAnnotations : t.moreAnnotations}
-          </button>
-        {/if}
-      </section>
-      {#if inventory.status.managedResources}
-        <ReferenceResources {inventory} busy={reviewing} {review} changed={resourceChanged} />
-      {/if}
-    {/if}
-    <OfflineViewerData />
-    <ReferenceLocations
-      data={inventory.status.referenceLibrary.path}
-      genomes={inventory.status.referenceGenomeLibrary.path}
-    />
   {/if}
 {/if}
 
@@ -611,53 +468,26 @@
   {/if}
 </dialog>
 
+<dialog class="job-dialog" bind:this={stopDialog} aria-label={t.stopTransfer}>
+  {#if stopTarget}
+    {@const job = stopTarget}
+    <h2>{t.stopTransfer}</h2>
+    <p>{job.reference_download?.code ?? jobTitle(job)}</p>
+    <div class="job-row job-dialog-actions">
+      <button type="button" class="job-button" onclick={() => stopDialog?.close()}>{j.keepRunning}</button>
+      <button
+        type="button"
+        class="job-button job-danger"
+        disabled={store.disconnected}
+        onclick={() => confirmStop(job)}
+      >
+        {j.confirmStop}
+      </button>
+    </div>
+  {/if}
+</dialog>
+
 <style>
-  section {
-    margin-block: var(--section-gap);
-  }
-  h2 {
-    margin: 0 0 var(--section-heading-gap);
-  }
-  .catalog-fact,
-  td small {
-    display: block;
-    color: var(--c-text-2);
-    margin-top: 2px;
-    font-weight: 400;
-  }
-  .ref-basics {
-    border-top: 1px solid var(--c-border);
-    padding-block: 9px;
-    color: var(--c-text-2);
-    font-size: var(--fs-sm);
-  }
-  .annotation-rows {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-  .has-management {
-    margin-block-end: var(--sp-3);
-  }
-  .annotation-builds,
-  .catalog-use {
-    color: var(--c-text-2);
-  }
-  .annotation-builds {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--sp-3);
-    font-size: var(--fs-sm);
-  }
-  .catalog-action {
-    text-align: end;
-  }
-  .inventory-more {
-    margin-block: var(--sp-1);
-  }
-  summary {
-    cursor: pointer;
-  }
   .note {
     margin-block: 8px;
   }
@@ -666,19 +496,6 @@
   }
   .danger {
     color: var(--c-danger);
-  }
-  .ref-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-1);
-  }
-  .folder-notice {
-    padding: 12px;
-    overflow-wrap: anywhere;
-  }
-  .folder-notice p,
-  .folder-notice ul {
-    margin-block: 6px;
   }
   dialog {
     max-width: min(460px, calc(100vw - 32px));
@@ -695,10 +512,5 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-  }
-  @media (max-width: 720px) {
-    .heading {
-      flex-wrap: wrap;
-    }
   }
 </style>

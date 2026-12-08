@@ -41,7 +41,7 @@ _SIMPLE_VCF = (
 @pytest.mark.parametrize(
     ("op", "tool", "environment", "input_name"),
     [
-        ("basecall", "dorado", "jartools", "reads.pod5"),
+        ("reads/basecall", "dorado", "jartools", "reads.pod5"),
         ("qc/multiqc", "multiqc", "multiqc", "qc-result.json"),
     ],
 )
@@ -235,25 +235,29 @@ def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
     endpoint = "/library?include_unlisted=1"
     with _serve(tmp_path, [folder]) as client:
         _, library = client.request("GET", endpoint)
-        [file] = library["people"][0]["files"]
-        assert "quick_compress" not in file["readiness"]
-        assert "isn't sorted by position" in file["readiness"]["index_blocker"]
-        status, response = client.request(
-            "POST",
-            "/estimate",
+        readiness = library["people"][0]["files"][0]["readiness"]
+        assert "quick_compress" not in readiness
+        assert readiness["coordinate_sorted"] is False and readiness["quick_sort"]
+        assert readiness["repairs"] == [
             {
-                "op": "vcf/bgzf",
+                "op": "vcf/sort",
+                "path": str(source),
                 "params": {"input": str(source), "new_copy": True},
-            },
-        )
+            }
+        ]
+        bgzf_req = {
+            "op": "vcf/bgzf",
+            "params": {"input": str(source), "new_copy": True},
+        }
+        status, response = client.request("POST", "/estimate", bgzf_req)
         assert status == 400
         assert "isn't sorted by position" in response["error"]["message"]
         assert not source.with_suffix(".vcf.gz").exists()
 
         source.write_text(_SIMPLE_VCF, encoding="utf-8")
         _, library = client.request("GET", endpoint)
-        [file] = library["people"][0]["files"]
-        assert file["readiness"]["quick_compress"]
+        readiness = library["people"][0]["files"][0]["readiness"]
+        assert readiness["quick_compress"] and "quick_sort" not in readiness
 
 
 @needs_tools("samtools")
@@ -269,7 +273,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
             "tree_file": str(assets / "tree.json"),
             "pos_file": str(assets / "hg38/new_positions.txt"),
         }
-        request = {"op": "lineage/y-haplogroup", "params": params}
+        request = {"op": "lineage/y", "params": params}
         status, blocked = client.request("POST", "/estimate", request)
         assert status == 200 and not blocked["ready"]
         row = next(
@@ -284,7 +288,7 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not (tmp_path / "output").exists()
 
-        status, refused = client.request("POST", "/ops/lineage/y-haplogroup", params)
+        status, refused = client.request("POST", "/ops/lineage/y", params)
         assert (status, refused["error"]["code"]) == (400, row["code"])
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not (tmp_path / "output" / "yleaf").exists()
@@ -305,7 +309,7 @@ def test_2102_y_preflight_does_not_measure_full_low_pass_depth(tmp_path: Path) -
             "POST",
             "/estimate",
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "params": params,
             },
         )
@@ -364,7 +368,7 @@ def test_1993_relatedness_preflight_counts_samples_in_a_joint_vcf(
                 "POST",
                 "/estimate",
                 {
-                    "op": "qc/relate",
+                    "op": "ancestry/relate",
                     "params": {
                         "inputs": [str(path) for path in paths],
                         "require_pair": required,
@@ -390,7 +394,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
             "POST",
             "/estimate",
             {
-                "op": "realign",
+                "op": "reads/realign",
                 "params": {"input": str(reads), "ref": str(tmp_path / "missing.fa")},
             },
         )
@@ -407,10 +411,10 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
         status, unindexed = client.request("POST", "/estimate", request)
         assert status == 200 and not unindexed["ready"]
         validate(unindexed, "Estimate")
-        assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
+        assert unindexed["diagnostics"][0]["repair_op"] == "reads/index"
         assert unindexed["diagnostics"][0]["code"] == "index_missing"
         repair = {
-            "op": "bam/index",
+            "op": "reads/index",
             "path": str(reads),
             "params": {"input": str(reads)},
         }
@@ -425,7 +429,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
             },
         )
         assert status == 200 and not vep["ready"]
-        assert vep["diagnostics"][0]["repair_op"] == "bam/index"
+        assert vep["diagnostics"][0]["repair_op"] == "reads/index"
 
         run_command(["samtools", "index", reads])
         os.utime(index, (1, 1))
@@ -438,7 +442,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
         status, stale = client.request("POST", "/estimate", request)
         assert status == 200 and not stale["ready"]
         assert stale["diagnostics"][0]["code"] == "index_stale"
-        assert stale["diagnostics"][0]["repair_op"] == "bam/index"
+        assert stale["diagnostics"][0]["repair_op"] == "reads/index"
         assert stale["diagnostics"][0]["repair"] == repair
         assert index.read_bytes() == original
         index.rename(reads.with_suffix(".bai"))
@@ -458,12 +462,11 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
     truncated.write_bytes(reads.read_bytes()[:-28])
     with _serve(tmp_path, [tmp_path]) as client:
         for path, code, repair in (
-            (reads, "alignment_not_coordinate_sorted", "bam/sort"),
+            (reads, "alignment_not_coordinate_sorted", "reads/sort"),
             (truncated, "alignment_quickcheck_failed", None),
         ):
-            status, body = client.request(
-                "POST", "/estimate", {"op": "bam/index", "params": {"input": str(path)}}
-            )
+            req = {"op": "reads/index", "params": {"input": str(path)}}
+            status, body = client.request("POST", "/estimate", req)
             assert status == 200 and not body["ready"]
             issue = body["diagnostics"][0]
             assert issue["code"] == code and issue.get("repair_op") == repair
@@ -480,7 +483,7 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
             "POST",
             "/estimate",
             {
-                "op": "bam/sort",
+                "op": "reads/sort",
                 "params": {"input": str(reads)},
             },
         )[1]["ready"]
@@ -488,7 +491,7 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
             "POST", "/estimate", {"op": "bam/to-bam", "params": {"input": str(reads)}}
         )
         assert any(
-            row.get("repair_op") == "bam/sort" for row in converted["diagnostics"]
+            row.get("repair_op") == "reads/sort" for row in converted["diagnostics"]
         )
 
 
@@ -578,7 +581,7 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
         assert status == 200 and not bad_index["ready"]
         assert bad_index["diagnostics"][0]["code"] == "index_mismatch"
         assert bad_index["diagnostics"][0]["repair"] == {
-            "op": "bam/index",
+            "op": "reads/index",
             "path": str(cram),
             "params": {"input": str(cram)},
         }
@@ -709,7 +712,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
         issue = next(
             row
             for row in local["diagnostics"]
-            if row["code"] == "reference_unconfirmed"
+            if row["code"] == "reference_metadata_unavailable"
         )
         assert issue["repair"] == {
             "op": "ref/index",
@@ -727,7 +730,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
         issue = next(
             row
             for row in rejected["diagnostics"]
-            if row["code"] == "reference_unconfirmed"
+            if row["code"] == "reference_mismatch"
         )
         assert issue["repair"]["op"] == "ref/library-list"
 
@@ -1063,7 +1066,7 @@ def test_1993_library_does_not_offer_index_writes_in_a_read_only_folder(
             status, body = client.request(
                 "POST",
                 "/estimate",
-                {"op": "bam/index", "params": {"input": str(reads)}},
+                {"op": "reads/index", "params": {"input": str(reads)}},
             )
             assert status == 200 and not body["ready"]
             assert body["diagnostics"][0]["code"] == "index_destination_unavailable"
@@ -1183,13 +1186,13 @@ def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -
     with _serve(tmp_path, [tmp_path]) as client:
         base = {"input": str(reads)}
         status, bam = client.request(
-            "POST", "/estimate", {"op": "realign", "params": base}
+            "POST", "/estimate", {"op": "reads/realign", "params": base}
         )
         assert status == 200 and bam["ready"] and bam["steps"]
         status, cram = client.request(
             "POST",
             "/estimate",
-            {"op": "realign", "params": {**base, "output_profile": "archive"}},
+            {"op": "reads/realign", "params": {**base, "output_profile": "archive"}},
         )
     assert status == 200 and cram["ready"]
     assert 0 < cram["output_bytes"] < bam["output_bytes"]

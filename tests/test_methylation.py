@@ -164,7 +164,7 @@ def test_reference_without_fai_is_indexed(tmp_path):
 @pytest.mark.parametrize(
     ("platform", "reason"),
     [
-        ("ont", "wgsextract realign` keeps them"),
+        ("ont", "wgsextract reads realign` keeps them"),
         ("pacbio", "Jasmine or primrose"),
         (None, "short reads never do"),
     ],

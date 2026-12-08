@@ -1,11 +1,11 @@
-"""Ancestry-adjusted percentiles for `score pgs` (issue #617, Phase 2).
+"""Ancestry-adjusted percentiles for `health pgs` (issue #617, Phase 2).
 
 The reference file ``wgsextract-pgs-hgdp1kg-v2.npz`` (built by
 scripts/pgs_reference/, published as the GitHub release ``pgs-ref-2``) holds,
 for each curated score: which rows of the pinned Catalog scoring file the
 HGDP+1KG reference panel was scored on (the calibration set), those rows'
 effect-allele frequencies in the panel, the scores of the 3,129 training
-samples of the `qc ancestry` PCA, and the fitted adjustment models.
+samples of the `ancestry admixture` PCA, and the fitted adjustment models.
 
 The adjustments are pgscatalog.calc 0.3.1's (``_ancestry/tools.py``):
 

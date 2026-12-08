@@ -93,7 +93,7 @@ parser still treats external/compact documents as unvalidated input.
 | Field | Meaning |
 | --- | --- |
 | `schema` | Always `"wgsextract.result/1"`. |
-| `command` | The subcommand path, e.g. `"vcf snp"` or `"lineage y-haplogroup"`. |
+| `command` | The subcommand path, e.g. `"vcf snp"` or `"lineage y"`. |
 | `certification` | Command certification at the time of the run. Older manifests omit it. The Tested or Experimental run notice is logged separately, not listed in `warnings`. Set `certification_notices = false` in `config.toml` to hide it without changing the recorded level. See `wgsextract help <command>` for evidence and limits. |
 | `status`, `exit_code`, `error` | `ok`, `failed` or `cancelled`; the process exit code; and `null` or `{kind, message}`, where `kind` is one of `failure`, `usage`, `missing_dependency` or `cancelled`. An error may include a stable message `code` and a `doc_url`. |
 | `inputs`, `outputs` | File records: `path` (absolute), optional `canonical_path` (the resolved local path at recording time), `kind` (`bam`, `cram`, `vcf`, `fasta`, `fastq`, `tsv`, `json`, `directory`, ...), `role` (what the file is to this command, e.g. `input`, `snps`, `mt_bam`, `haplogroup_report`), `exists`, `size_bytes`, `mtime` (UTC ISO 8601), `fingerprint`, `index` (the `.bai`/`.crai`/`.csi`/`.tbi`/`.fai` beside it, if any) and per-file `metrics`. |
@@ -116,13 +116,13 @@ run actually launched.
 as `null`. `vcf trio --proband` reads the proband (role `proband`) instead of either. `vcf phase`
 reads both: its reads as `input` and its calls as `vcf_input`.
 
-`align` and `realign` report the effective lossless output profile
+`reads align` and `reads realign` report the effective lossless output profile
 (`default`, `archive` or `calling`) in `metrics.output_profile`; see
 [output profiles](ont.md#lossless-output-profiles).
 
 ### Y-haplogroup evidence
 
-Successful `lineage y-haplogroup` runs report these `metrics`:
+Successful `lineage y` runs report these `metrics`:
 
 | Metric | Meaning |
 | --- | --- |
@@ -142,7 +142,7 @@ in an older result, treat them as unknown, not zero.
 
 ### Repeat calls
 
-`typing str` records `details.repeat_calls` in the manifest and in `--json`
+`health repeats` records `details.repeat_calls` in the manifest and in `--json`
 output. These are the same locus-sorted rows as the `repeat_summary` output
 (`<stem>.str.tsv` or `<stem>.str.parquet`), not the caller's own JSON.
 `details.requested_loci` contains the sorted `--loci` IDs, or `[]` for a full
@@ -176,6 +176,16 @@ end) as its `locus` ID.
   clipped reads suggest an expansion. The personal report reads this
   manifest without running a caller.
 
+### Y-STR concordance
+
+When `lineage y-str` runs with `--compare FTDNA_CSV`, the manifest adds input
+role `ystr_compare_csv`, output roles `ystr_concordance_tsv` and
+`ystr_concordance_json`, headline metrics (`compare_lab_markers`,
+`compare_called`, `compare_matched`, `compare_off_by`, `compare_mismatched`,
+`compare_not_called`, `compare_agreement_called`, `compare_agreement_all_lab`,
+`compare_consistent_offsets`), and `details.comparison` (matching the
+concordance JSON's `source`, `lab_panel`, `summary` and `markers`).
+
 ### Fingerprints
 
 Inputs, outputs and the reference carry a `wgse-fp1:<sha256 hex>` fingerprint.
@@ -186,7 +196,7 @@ would take minutes. The mtime is not hashed, so a copied file keeps its
 fingerprint. Only regular files are read. A named pipe, `/dev/stdin` or a process
 substitution is recorded with `size_bytes` and `fingerprint` set to `null` and
 is never opened, so the command still gets its whole stream.
-`align` separately spools one-shot read streams before validating and mapping
+`reads align` separately spools one-shot read streams before validating and mapping
 them; fingerprint collection itself still never consumes stream input.
 
 A fingerprint identifies a file cheaply ("is this the same BAM as last time?").
@@ -264,11 +274,11 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 
 | Code | Raised by | Meaning |
 | --- | --- | --- |
-| `low_coverage` | `info --detailed`, variant calling, lineage, `microarray`, `methylation`, `typing smn` | Depth is below a threshold (`depth`, `threshold`). |
-| `aligner_not_calibrated` | `typing smn` | The @PG aligner isn't bwa-like (BWA, DRAGEN, Isaac), which SMNCopyNumberCaller is calibrated on (`aligner`). |
-| `possible_silent_carrier` | `typing smn` | Two SMN1 copies with g.27134T>G, associated with a 2+0 silent carrier (`g27134tg_copy_number`). |
-| `uneven_coverage`, `status_uncertain` | `typing smn` | Coverage MAD above 0.11 (`coverage_mad`); the caller couldn't settle carrier/affected status. |
-| `sex_unknown` | `info --detailed`, `typing repeats` | The sex could not be inferred from X/Y coverage. |
+| `low_coverage` | `info --detailed`, variant calling, lineage, `microarray`, `methylation`, `health smn` | Depth is below a threshold (`depth`, `threshold`). |
+| `aligner_not_calibrated` | `health smn` | The @PG aligner isn't bwa-like (BWA, DRAGEN, Isaac), which SMNCopyNumberCaller is calibrated on (`aligner`). |
+| `possible_silent_carrier` | `health smn` | Two SMN1 copies with g.27134T>G, associated with a 2+0 silent carrier (`g27134tg_copy_number`). |
+| `uneven_coverage`, `status_uncertain` | `health smn` | Coverage MAD above 0.11 (`coverage_mad`); the caller couldn't settle carrier/affected status. |
+| `sex_unknown` | `info --detailed`, `health repeats` | The sex could not be inferred from X/Y coverage. |
 | `long_reads` | `info --detailed` | Long-read data; the short-read tools give poor results. |
 | `short_read_n50` | `info` | Long reads' N50 is under 3 kb, which suggests degraded DNA or a failed library (`read_n50`, `exact`, `threshold`). |
 | `low_mapped_read_fraction` | `info --detailed` | Under 95% of long reads map: contamination, a failed library or the wrong reference (`mapped_read_pct`, `threshold`). |
@@ -276,21 +286,21 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `alt_unaware`, `duplicates_unmarked` | `info`, `vcf snp`/`indel`, `microarray` | The alignment has ALT contigs without ALT-aware mapping, or its duplicates are not marked. |
 | `high_homozygosity`, `low_homozygosity`, `high_no_call_rate` | `microarray` | Genotype statistics outside the expected range. |
 | `liftover_ambiguous` | `microarray` on hg38 | Sites the hg38-to-hg19 chain places more than once (`ambiguous`), or distinct sites that land on one hg19 position (`collision`), are exported as no-calls rather than placed arbitrarily. The run's `liftover_*` metrics count every outcome. |
-| `alignment_memory` | `align`, `realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
-| `aligner_stalled` | `align`, `realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
-| `dense_suffix_array_unused` | `align`, `realign` asked to use the dense suffix-array file; `ref dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
-| `native_aligner_unusable` | `align`, `realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
-| `bwa_mem3_fast` | `align`, `realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
+| `alignment_memory` | `reads align`, `reads realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
+| `aligner_stalled` | `reads align`, `reads realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
+| `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
+| `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
+| `bwa_mem3_fast` | `reads align`, `reads realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
 | `short_read_phasing`, `no_variants_phased` | `vcf phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
 | `high_depth_imputation` | `vcf impute` | The reads average more than 8x on the autosomes (`depth`): calling them directly is as accurate and keeps rare variants. |
 | `rare_imputed_not_listed` | `vcf clinvar`, `vcf gnomad --max-af`, `analyze` | Imputed alleles rarer than 1% in the panel (`count`) were left out of the findings. |
 | `imputed_vcf` | `qc vcf`, `microarray` | The VCF was written by `vcf impute` (`tool`, `panel`): its genotypes are predicted from a reference panel, not read from the sample. `microarray` exports its `ImpLowConf` genotypes as no-calls. |
-| `parabricks_low_memory` | `align`/`realign`/`vcf gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
+| `parabricks_low_memory` | `reads align`/`reads realign`/`vcf gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
 | `parabricks_host_memory` | `--gpu` commands | Less RAM is available than the Parabricks tool needs for a whole genome, though the computer has its minimum (`tool`, `needed_gib`, `available_gib`); the run continues and may be killed partway. |
 | `parabricks_memory` | `--gpu` commands with `--no-gpu-memory-check` | The GPU or host memory is below what the tool needs (`tool`); the run continues and may fail. |
 | `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. `vcf chain-annotate` still writes an indexed, header-only VCF. |
-| `low_confidence_findings` | `vcf clinvar`, `vcf gnomad --max-af`, `vcf pharmcat`, `analyze` | Some reported calls are low confidence (`count`, `total`, `output`, top `reasons`); see [variant-confidence.md](variant-confidence.md). |
-| `alignment_sample_unverified` | `vcf pharmcat --alignment` | The BAM/CRAM has no read-group sample names to compare with the VCF. Confirm the files are from the same sample. |
+| `low_confidence_findings` | `vcf clinvar`, `vcf gnomad --max-af`, `health pgx`, `analyze` | Some reported calls are low confidence (`count`, `total`, `output`, top `reasons`); see [variant-confidence.md](variant-confidence.md). |
+| `alignment_sample_unverified` | `health pgx --alignment` | The BAM/CRAM has no read-group sample names to compare with the VCF. Confirm the files are from the same sample. |
 | `unconfirmed_clinical_findings` | `vcf clinvar`, `analyze` | The sample carries ClinVar pathogenic/likely pathogenic calls (`count`): a technical screen to confirm with an accredited laboratory, not a diagnosis. |
 | `confidence_first_sample_only` | older confidence runs | A multi-sample VCF was judged by its first sample (`sample`). Current runs require a selected sample. |
 | `sample_female` | Y extraction | Female sample; Y outputs will be empty or noise. |
@@ -304,22 +314,22 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `gvcf_reference_missing`, `inconclusive_parent_genotypes` | `vcf trio` | A gVCF trio has no `--ref`, so reference blocks count only where they start at a variant; missing, partial or unassessed parental genotypes prevent inheritance classification. Inconclusive candidates are written separately (`count`, `mode`) and included in the personal report's overview warnings. |
 | `no_indel_scores` | `vcf cadd` | The CADD indel file is missing, so indels are not scored. |
 | `contigs_skipped` | `vcf to-fasta` | VCF contigs absent from the reference were left out (`count`). |
-| `mt_reference_unconfirmed` | `lineage mt-haplogroup` | Nothing confirms the chrM is the rCRS whose positions Haplogrep classifies: no rCRS header MD5, a reference chrM that isn't a recognisable rCRS, or VCF REF alleles that CHM13's rotated chrM fits too. CHM13's own chrM is mapped onto the rCRS instead (`details.mt_reference`). |
-| `mt_haplogroup_skipped` | `analyze comprehensive` | `lineage mt-haplogroup` would refuse the alignment's chrM (hg19's Yoruba, another rotation of the rCRS, or a CHM13 header without CHM13's chrM in the reference); the analysis went on without an mtDNA haplogroup. |
-| `y_haplogroup_failed` | `analyze comprehensive` | `lineage y-haplogroup` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
+| `mt_reference_unconfirmed` | `lineage mt` | Nothing confirms the chrM is the rCRS whose positions Haplogrep classifies: no rCRS header MD5, a reference chrM that isn't a recognisable rCRS, or VCF REF alleles that CHM13's rotated chrM fits too. CHM13's own chrM is mapped onto the rCRS instead (`details.mt_reference`). |
+| `mt_haplogroup_skipped` | `analyze comprehensive` | `lineage mt` would refuse the alignment's chrM (hg19's Yoruba, another rotation of the rCRS, or a CHM13 header without CHM13's chrM in the reference); the analysis went on without an mtDNA haplogroup. |
+| `y_haplogroup_failed` | `analyze comprehensive` | `lineage y` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
 | `annotation_skipped`, `annotation_failed` | `vcf chain-annotate`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
 | `stale_gtex_sidecar` | `vcf chain-annotate` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
-| `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `bam merge` | Read groups differ in a way that loses or merges information. |
-| `read_group_renamed` | `bam merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
-| `read_name_collision`, `sample_name_assumed` | `bam merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
-| `mod_tags_partial`, `mod_models_differ` | `bam merge` | Only some runs carry MM/ML tags (`inputs` lists those without), or the runs' basecalls name different modified-base models (`models`). |
+| `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `reads merge` | Read groups differ in a way that loses or merges information. |
+| `read_group_renamed` | `reads merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
+| `read_name_collision`, `sample_name_assumed` | `reads merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
+| `mod_tags_partial`, `mod_models_differ` | `reads merge` | Only some runs carry MM/ML tags (`inputs` lists those without), or the runs' basecalls name different modified-base models (`models`). |
 | `few_modification_tags`, `opposite_strand_modifications`, `pacbio_5hmc_limited`, `unknown_platform` | `methylation` | The input's MM/ML modification tags are sparse, strand-mixed, or from a platform with limited calls. |
-| `genotype_ambiguous`, `high_copy_number`, `no_call` | `typing` | A star-allele or HLA call is ambiguous, has extra copies, or failed (`gene`). For CYP2D6, an ambiguous call (`filter`, `call_info`, `candidates`) or Cyrius's `LowQ_high_CN` (about 6 or more CYP2D6 copies; `cyp2d6_cyp2d7_copies`) writes no PharmCAT outside call. |
-| `paraphase_ont_experimental` | `typing paraphase` | The input read groups are ONT; these calls are experimental and unvalidated. |
-| `paraphase_cyp2d6_outside_call_omitted` | `typing paraphase` | No CYP2D6 PharmCAT outside call was written: the HiFi star diplotype was inconsistent or unresolved, ONT was experimental, or another tool's file was in the way. |
-| `repeat_outside_normal_range` | `typing repeats` | A repeat length is outside its normal range (`locus`). |
-| `repeat_unconfirmed`, `repeat_unavailable` | `typing str` | A low-support allele alone changes the grade, all called alleles have low support, or missing expected copies leave the call unresolved; the build's catalog lacks the repeat (NOTCH2NLC on hg19) (`locus`). |
-| `repeat_clipped_reads` | `typing str` | Reads clipped at an unclassified locus may indicate an unsized expansion; the locus has no disease thresholds (`locus`). |
+| `genotype_ambiguous`, `high_copy_number`, `no_call` | `health` | A star-allele or HLA call is ambiguous, has extra copies, or failed (`gene`). For CYP2D6, an ambiguous call (`filter`, `call_info`, `candidates`) or Cyrius's `LowQ_high_CN` (about 6 or more CYP2D6 copies; `cyp2d6_cyp2d7_copies`) writes no PharmCAT outside call. |
+| `paraphase_ont_experimental` | `health paralogs` | The input read groups are ONT; these calls are experimental and unvalidated. |
+| `paraphase_cyp2d6_outside_call_omitted` | `health paralogs` | No CYP2D6 PharmCAT outside call was written: the HiFi star diplotype was inconsistent or unresolved, ONT was experimental, or another tool's file was in the way. |
+| `repeat_outside_normal_range` | `health repeats` | A repeat length is outside its normal range (`locus`). |
+| `repeat_unconfirmed`, `repeat_unavailable` | `health repeats` | A low-support allele alone changes the grade, all called alleles have low support, or missing expected copies leave the call unresolved; the build's catalog lacks the repeat (NOTCH2NLC on hg19) (`locus`). |
+| `repeat_clipped_reads` | `health repeats` | Reads clipped at an unclassified locus may indicate an unsized expansion; the locus has no disease thresholds (`locus`). |
 | `primary_overwrite` | any | An output of a lab primary kind (BAM, CRAM, FASTQ, VCF, microarray file) was written into the folder of an input, outside the output folder, where it could replace a file from the lab (`path`). |
 | `output_exists`, `input_failed` | `vep` | An input was skipped because its output exists (`path`), or failed while the batch went on. |
 | `vep_info_missing`, `chromosomes_missing` | `vep verify` | The VEP cache lacks its `info.txt` or chromosome directories (`chromosomes`). |
@@ -348,14 +358,14 @@ as generic warnings.
 How refusals are classified:
 
 - **Your option choice is unsupported → 2.** Conflicting flags (`vcf sv
-  --pacbio --ont`, `align --r2` with ONT, Ultima or pbmm2 reads, `vcf gatk
+  --pacbio --ont`, `reads align --r2` with ONT, Ultima or pbmm2 reads, `vcf gatk
   --scatter --gpu`, a `--batch-size` that is not positive), aligner, preset
-  and platform combinations that `align` and `realign` refuse (`--preset` with
+  and platform combinations that `reads align` and `reads realign` refuse (`--preset` with
   BWA, BWA for long reads, pbmm2 for ONT, `--gpu` with ONT, Ultima,
   `bwa-mem2`, PacBio CLR/subreads or a minimap2 preset Parabricks lacks, pbmm2
   with a temporary directory), `vcf deepvariant --gpu` with `--checkpoint` or
   a model Parabricks lacks, conflicting DeepVariant model selectors, a Clair3
-  `--model` for another platform, a malformed `vcf sv --region`, `bam merge`
+  `--model` for another platform, a malformed `vcf sv --region`, `reads merge`
   with fewer than two distinct inputs or an `--output` extension that
   contradicts `--cram`, `bam to-ubam` without exactly one of `--input` and
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
@@ -369,7 +379,7 @@ How refusals are classified:
   Linux x86-64, and `--aligner pbmm2` on Windows. Choosing different options
   fixes the run.
 - **The command or input is unsupported here → 1.** A command with no native
-  build on this platform (for example `vep`, `typing`, `vcf deepvariant` or
+  build on this platform (for example `vep`, `health` typing commands, `vcf deepvariant` or
   `vcf sv` on Windows), or an input that needs one (Ultima reads needing
   GATK, or `vcf deepvariant --gpu` on reads it detects as Ultima). No choice
   of options would help.
@@ -410,14 +420,14 @@ installed version is older than the available release. This lookup is offline.
 
 These commands record full manifests: `info` (including `--detailed`),
 `info chip`, `info calculate-coverage`, `info coverage-sample`, `ref status`,
-`align`, `realign`, every `vcf` subcommand, every `extract` subcommand,
-`lineage mt-haplogroup`, `lineage y-haplogroup`, `lineage y-str`,
+`reads align`, `reads realign`, every `vcf` subcommand, every `extract` subcommand,
+`lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,
-`microarray`, every `bam`, `qc`, `ref`, `vep` and `typing` subcommand,
+`microarray`, every `bam`, `qc`, `ref`, `vep` and `health` subcommand,
 `analyze`, `pet`, `methylation`, `repair`, `benchmark`, `example-genome
 download`, `sign` and `report`.
 
-`align` and `realign` record the `aligner` (bwa, bwa-mem2, bwa-mem3, minimap2
+`reads align` and `reads realign` record the `aligner` (bwa, bwa-mem2, bwa-mem3, minimap2
 or pbmm2) and the alignment's `records`. When bwa-mem3 ran, `bwa_mem3_mode`
 records its output: `compat=bwa-mem` (bwa's records), `compat=bwa-mem2`
 (bwa-mem2's) or `fast`. When one of WGS Extract's aligner builds ran in the
@@ -447,16 +457,16 @@ Other commands' metrics:
   `indexed` and `unaligned`. An unaligned BAM (uBAM) has no `@SQ` lines, or
   kept them but isn't coordinate-sorted and has no mapped record: all of its
   records when it has at most 1,000, else by its index's counts (a longer
-  unindexed file is taken as aligned). Its card says so, and `bam sort`,
-  `bam index`, `bam unsort`, `bam to-ubam` and the coverage commands refuse
+  unindexed file is taken as aligned). Its card says so, and `reads sort`,
+  `reads index`, `reads unsort`, `bam to-ubam` and the coverage commands refuse
   it.
-- `vcf pharmcat` records the source, callability thresholds, and counts of
+- `health pgx` records the source, callability thresholds, and counts of
   absent definitions filled or left missing in
   `details.pharmcat_reference_evidence`. The `pharmcat_reference_evidence`
   output also lists the definitions it couldn't fill.
-- `bam` subcommands that write a BAM/CRAM record its `records` as `align` does
+- `bam` subcommands that write a BAM/CRAM record its `records` as `reads align` does
   (an unsorted or unaligned BAM has no index to count from, so it has none);
-  `bam merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
+  `reads merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
   the combined `autosomal_depth` (each run's in `details.runs`); `bam unalign`
   its `read_groups`.
 - Y extractions (`extract ydna-bam`, `extract ydna-vcf`, `extract y-mt-extract`,
@@ -477,7 +487,7 @@ Other commands' metrics:
   `info --detailed`; plus `sex` and `significant_variants`.
 - `methylation` records sites, median coverage and weighted percent modified
   per modification (and, with `--format parquet`, the `rows` of the
-  `bedmethyl_table`); `typing` the called genotypes (`cyp2d6_genotype` with
+  `bedmethyl_table`); `health` subcommands record called genotypes (`cyp2d6_genotype` with
   `cyp2d6_call_status`, Cyrius's `cyp2d6_call_info` and candidate
   `cyp2d6_raw_star_alleles`, and `cyp2d6_cyp2d7_copy_number`, Cyrius's
   combined CYP2D6+CYP2D7 copy number; one diplotype per HLA gene, flagged repeats, SMN1/SMN2 copy numbers with

@@ -17,6 +17,7 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.microarray.revisions import raw_header_identity
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -29,12 +30,16 @@ from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import (
     COPY_SUFFIXES,
     GZIP_CHECK_DEFERRED,
+    SORT_SUFFIXES,
+    UNSORTED_VCF,
     copy_companions,
     copy_conflict,
     copy_destination,
-    copy_order_problem,
     gzip_copy_problem,
     probe_vcf_header,
+    sort_conflict,
+    sort_destination,
+    vcf_order_problem,
 )
 
 from .index_access import index_access_problem
@@ -49,7 +54,13 @@ from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, variant_header
 from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
-from .repair_hints import alignment_indexable, bgzf_hint, index_hint, sort_hint
+from .repair_hints import (
+    alignment_indexable,
+    bgzf_hint,
+    index_hint,
+    sort_hint,
+    vcf_sort_hint,
+)
 from .transport import LibraryFile, LibraryReadiness, RepairHint
 
 _HEADER_LIMIT = 256 << 10
@@ -80,6 +91,7 @@ class HeaderFacts(NamedTuple):
     variant_problem: str | None = None
     plain_vcf: bool = False
     has_contigs: bool = False
+    unaligned: bool = False
 
 
 def _caller(header: str) -> str | None:
@@ -165,8 +177,42 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
         catalog = None
         lengths = {}
     return HeaderFacts(
-        build, sorted_in_header, True, reference, catalog, has_contigs=bool(lengths)
+        build,
+        sorted_in_header,
+        True,
+        reference,
+        catalog,
+        has_contigs=bool(lengths),
+        unaligned=not lengths,
     )
+
+
+def _apply_vcf_sort_readiness(
+    readiness: LibraryReadiness, path: Path, guard: PathGuard
+) -> bool:
+    """Record unsorted VCF readiness; return True when only manual sort applies."""
+    readiness["coordinate_sorted"] = False
+    if path.name.lower().endswith(SORT_SUFFIXES):
+        destination = sort_destination(path)
+        if not guard.allows(path.parent):
+            readiness["index_blocker"] = UNSORTED_VCF
+            return True
+        if not all(
+            guard.allows(item) for item in (destination, *copy_companions(destination))
+        ):
+            readiness["index_blocker"] = (
+                "The sorted copy's location isn't allowed for writes by this app."
+            )
+        elif conflict := sort_conflict(destination):
+            readiness["index_blocker"] = conflict
+        elif not os.access(destination.parent, os.W_OK):
+            readiness["index_blocker"] = "The file's folder isn't writable."
+        else:
+            readiness.pop("index_blocker", None)
+            readiness["quick_sort"] = True
+        return False
+    readiness["index_blocker"] = UNSORTED_VCF
+    return True
 
 
 def add_readiness(
@@ -180,31 +226,70 @@ def add_readiness(
     ref_root: str | None = None,
     sizes: Mapping[str, int] | None = None,
 ) -> VariantHeader | None:
+    if file.get("status") == "online_only":
+        return None
     kind = file["kind"].lower()
     if kind == "gvcf":
         kind = "vcf"
-    if kind not in {"bam", "cram", "vcf", "raw"}:
+    if kind not in {"bam", "cram", "vcf", "raw", "fastq"}:
         return None
     scopes = (guard, browse_scope)
     allowed = [scope for scope in scopes if scope.allows(path)]
     try:
-        if not allowed or file_stamp(path.lstat()) != stamp:
+        info = path.lstat()
+        if is_cloud_offline(info):
+            file["status"] = "online_only"
+            return None
+        if not allowed or file_stamp(info) != stamp:
+            return None
+        # Explicit origin ("generated" vs "lab") governs validation; fall back to
+        # subfolder location only when no explicit origin is recorded.
+        origin = file.get("origin")
+        is_generated = origin == "generated" or (
+            origin is None and bool(file.get("folder"))
+        )
+        if kind == "fastq":
+            if is_generated:
+                return None
+            with path.open("rb") as stream:
+                magic = stream.read(2)
+            if magic != b"\x1f\x8b":
+                file["readiness"] = LibraryReadiness(fastq_uncompressed=True)
+                file["status"] = "needs_fix"
             return None
         facts = _header_facts(path, kind, stamp)
         reference = facts.reference
         readiness = LibraryReadiness()
+        is_unaligned = facts.unaligned
         bgzf_copy = False
+        vcf_sort_copy = False
         gzip_problem = None
-        if facts.indexable:
+        if facts.indexable and not is_unaligned:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in allowed)
             ):
-                readiness["index"] = "present" if index_paths(path, kind) else "missing"
-            if readiness["index"] == "missing" and (
-                blocker := index_access_problem(path, kind, guard)
+                found_indexes = index_paths(path, kind)
+            if not found_indexes:
+                readiness["index"] = "missing"
+            else:
+                stale = True
+                for idx in found_indexes:
+                    try:
+                        if Path(idx).lstat().st_mtime_ns >= info.st_mtime_ns:
+                            stale = False
+                            break
+                    except OSError:
+                        continue
+                readiness["index"] = "stale" if stale else "present"
+            if (
+                not is_generated
+                and readiness["index"] in {"missing", "stale"}
+                and (blocker := index_access_problem(path, kind, guard))
             ):
                 readiness["index_blocker"] = blocker
-        if facts.variant_problem:
+        if is_generated or is_unaligned:
+            pass
+        elif facts.variant_problem:
             readiness["variant_problem"] = facts.variant_problem
             file["status"] = "needs_fix"
         elif (
@@ -217,16 +302,40 @@ def add_readiness(
             if cached is None:
                 readiness["variant_check_pending"] = True
             file["status"] = "needs_fix"
+        elif (
+            kind == "vcf"
+            and facts.indexable
+            and readiness.get("index") in {"missing", "stale"}
+        ):
+            order_problem = vcf_order_problem(path, stamp, compressed=True)
+            if order_problem == UNSORTED_VCF:
+                vcf_sort_copy = _apply_vcf_sort_readiness(readiness, path, guard)
+            elif order_problem:
+                readiness["index_blocker"] = order_problem
         elif kind == "vcf" and not facts.indexable:
             gzip_problem = None if facts.plain_vcf else gzip_copy_problem(path, stamp)
             named_copy = path.name.lower().endswith(COPY_SUFFIXES)
             if facts.plain_vcf and path.name.lower().endswith(".vcf"):
                 readiness["plain_vcf"] = True
-            if named_copy and (
+            order_problem = (
+                vcf_order_problem(path, stamp, compressed=not facts.plain_vcf)
+                if gzip_problem is None
+                else None
+            )
+            if order_problem == UNSORTED_VCF:
+                vcf_sort_copy = _apply_vcf_sort_readiness(readiness, path, guard)
+            elif order_problem:
+                readiness["index_blocker"] = order_problem
+            elif named_copy and (
                 gzip_problem is None or gzip_problem == GZIP_CHECK_DEFERRED
             ):
                 destination = copy_destination(path)
-                if not all(
+                if not guard.allows(path.parent):
+                    bgzf_copy = True
+                    readiness["index_blocker"] = (
+                        "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."
+                    )
+                elif not all(
                     guard.allows(item)
                     for item in (destination, *copy_companions(destination))
                 ):
@@ -237,8 +346,6 @@ def add_readiness(
                     readiness["index_blocker"] = problem
                 elif not os.access(destination.parent, os.W_OK):
                     readiness["index_blocker"] = "The file's folder isn't writable."
-                elif facts.plain_vcf and (problem := copy_order_problem(path, stamp)):
-                    readiness["index_blocker"] = problem
                 else:
                     readiness["quick_compress"] = True
             elif gzip_problem is None:
@@ -261,10 +368,15 @@ def add_readiness(
             readiness.update(catalog_facts)
         if reference is not None:
             file["ref"] = reference
-        if facts.sorted is not None:
+        if facts.sorted is not None and not is_unaligned:
             readiness["coordinate_sorted"] = facts.sorted
         # Summary Library reads intentionally omit the absolute file location.
-        if "location" in file and guard.allows(path):
+        if (
+            "location" in file
+            and not is_generated
+            and not is_unaligned
+            and guard.allows(path)
+        ):
             repairs: list[RepairHint] = []
             if not readiness.get("variant_problem"):
                 if (
@@ -273,17 +385,26 @@ def add_readiness(
                     and alignment_indexable(path, kind)
                 ):
                     repairs.append(sort_hint(path))
+                elif readiness.get("quick_sort"):
+                    repairs.append(vcf_sort_hint(path, quick=True))
+                elif vcf_sort_copy:
+                    repairs.append(vcf_sort_hint(path))
                 elif readiness.get("quick_compress"):
                     repairs.append(bgzf_hint(path, quick=True))
                 elif bgzf_copy:
                     repairs.append(bgzf_hint(path))
                 elif (
-                    readiness.get("index") == "missing"
+                    readiness.get("index") in {"missing", "stale"}
                     and (kind == "vcf" or facts.sorted is True)
+                    and readiness.get("coordinate_sorted") is not False
                     and (index := index_hint(path, kind, guard))
                 ):
                     repairs.append(index)
-            if facts.catalog and ref_root:
+            if (
+                facts.catalog
+                and ref_root
+                and readiness.get("catalog_reference") == "unindexed"
+            ):
                 if reference_fix := catalog_repair(
                     path, facts.catalog, ref_root, guard, reference, readiness
                 ):

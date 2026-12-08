@@ -1,11 +1,20 @@
 <script lang="ts">
   import { ScanLine, Smartphone } from "@lucide/svelte";
+  import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import type { GenomeFile, Person } from "../../library.ts";
+  import { text } from "../../strings.ts";
   import { accessText, type DesktopAccessPage } from "./text.ts";
-  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
+  import {
+    approveOnlineOnlyTrack,
+    libraryViewerEntry,
+    viewerFormat,
+    type OpenViewer,
+    type ViewerEntry,
+  } from "./viewer.ts";
   import ManualViewer from "./ManualViewer.svelte";
+  import RemoteViewer from "./RemoteViewer.svelte";
 
   let {
     page,
@@ -20,12 +29,26 @@
   } = $props();
   const { viewer, phone } = accessText;
   const { remote } = desktopLocation();
+  let remoteOpening = $state(false);
+  const launchDisabled = $derived(remoteOpening && !remote());
   const tracks = $derived(
     [
       ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
       ...unassigned.map((file) => ({ file, person: undefined })),
     ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name))
   );
+  let onlineDialog = $state<HTMLDialogElement>();
+  let pendingTrack = $state<{ entry: ViewerEntry; opener: HTMLElement }>();
+
+  function chooseTrack(file: GenomeFile, person: string | undefined, button: HTMLElement) {
+    const entry = libraryViewerEntry(file, person);
+    if (file.status === "online_only") {
+      pendingTrack = { entry, opener: button };
+      onlineDialog?.showModal();
+      return;
+    }
+    open?.(entry, button);
+  }
 </script>
 
 <div class="access-page">
@@ -38,7 +61,10 @@
     </header>
     <p>{open ? viewer.data : remote() ? message("next.access.viewer.onDesktop") : viewer.demo}</p>
     {#if open}
-      <ManualViewer {open} />
+      <ManualViewer {open} disabled={launchDisabled} />
+      {#if !remote()}
+        <RemoteViewer {open} bind:connecting={remoteOpening} />
+      {/if}
       <section aria-labelledby="viewer-tracks">
         <h2 id="viewer-tracks">{viewer.tracks}</h2>
         {#if tracks.length}
@@ -48,16 +74,30 @@
                 <button
                   type="button"
                   class="track-choice"
+                  disabled={launchDisabled}
                   aria-label={viewer.viewFile(file.name)}
-                  onclick={(event) => open?.(libraryViewerEntry(file, person), event.currentTarget)}
+                  onclick={(event) => chooseTrack(file, person, event.currentTarget)}
                 >
                   <ScanLine size={16} aria-hidden="true" />
                   <span class="filename">{file.name}</span>
-                  {#if person}<small>{person}</small>{/if}
+                  {#if person || file.status === "online_only"}
+                    <small>
+                      {[person, file.status === "online_only" ? text.onlineOnly : ""].filter(Boolean).join(" · ")}
+                    </small>
+                  {/if}
                 </button>
               </li>
             {/each}
           </ul>
+          <OnlineOnlyDialog
+            bind:dialog={onlineDialog}
+            name={pendingTrack?.entry.name ?? ""}
+            confirm={() => {
+              const target = pendingTrack;
+              pendingTrack = undefined;
+              if (target) open?.(approveOnlineOnlyTrack(target.entry), target.opener);
+            }}
+          />
         {:else}<p>{viewer.noTracks}</p>{/if}
       </section>
     {/if}
@@ -69,12 +109,12 @@
   {:else}
     <header class="heading">
       <div>
-        <h1>{phone.title}</h1>
+        <h1 class="heading-title"><Smartphone size={18} aria-hidden="true" />{phone.title}</h1>
         <p>{phone.intro}</p>
       </div>
     </header>
     <aside class="notice">
-      <Smartphone size={17} aria-hidden="true" />
+      <Smartphone size={18} aria-hidden="true" />
       <div><strong>{phone.unavailable}</strong><span>{phone.explanation}</span></div>
     </aside>
     <section class="sheet access-notes" aria-labelledby="phone-safeguards">
@@ -95,6 +135,14 @@
   }
   .heading {
     flex-wrap: wrap;
+  }
+  .heading-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .heading-title :global(svg) {
+    flex: none;
   }
   .access-notes {
     padding: 16px;
@@ -149,8 +197,12 @@
     align-self: center;
     flex: none;
   }
-  .track-choice:hover {
+  .track-choice:hover:not(:disabled) {
     background: var(--c-surface-2);
+  }
+  .track-choice:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .track-choice:focus-visible {
     outline-offset: -2px;

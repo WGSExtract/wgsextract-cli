@@ -51,12 +51,12 @@ from .rendering import (
 
 
 def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
-    """fastVEP's automated ACMG/AMP classes (`vcf acmg`, issue 629): the
+    """fastVEP's automated ACMG/AMP classes (`health acmg`, issue 629): the
     carried alleles' classes, and the P/LP calls in the gene list's genes
-    under its reporting rules. Research only; None when `vcf acmg` never ran."""
+    under its reporting rules. Research only; None when `health acmg` never ran."""
     from .subject import vcf_names
 
-    matches = _command_or_role("vcf acmg", "acmg_summary")
+    matches = _command_or_role("health acmg", "acmg_summary")
 
     def compatible(candidate: Source) -> bool:
         if not matches(candidate) or ctx.sample is None:
@@ -104,8 +104,8 @@ def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
         section["warnings"].append(
             {
                 "code": "evidence_missing",
-                "message": "The classified VCF of the vcf acmg run is missing; "
-                "rerun vcf acmg.",
+                "message": "The classified VCF of the health acmg run is missing; "
+                "rerun health acmg.",
             }
         )
         section["summary"] = "The classified VCF is missing."
@@ -125,7 +125,7 @@ def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
             ReportWarningDocument(
                 code="unreadable_evidence",
                 message=f"The classified VCF {vcf.name} can't be read ({e}); "
-                "rerun vcf acmg.",
+                "rerun health acmg.",
             )
         )
         section["summary"] = "The classified VCF can't be read."
@@ -135,7 +135,7 @@ def _acmg_research(ctx: _Context) -> ReportAcmgDocument | None:
         _missing(
             section,
             "ACMG findings for the selected sample",
-            ctx.command_for("vcf acmg", ctx.vcf, "vcf.gz"),
+            ctx.command_for("health acmg", ctx.vcf, "vcf.gz"),
         )
         return section
     if found.rare_imputed:

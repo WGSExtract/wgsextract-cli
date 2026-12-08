@@ -43,7 +43,7 @@ def _build_param() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class MtHaplogroupParams(DownloadParams):
+class LineageMtParams(DownloadParams):
     """Predict the mtDNA haplogroup with Haplogrep 3 from a BAM/CRAM (chrM
     called first; needs the reference) or a VCF, into
     ``haplogrep_results.txt``; a missing tree needs ``download`` permission.
@@ -59,7 +59,7 @@ class MtHaplogroupParams(DownloadParams):
     rotation. One the header MD5, the reference or a VCF's REF alleles can't
     confirm as the rCRS is warned of (``mt_reference_unconfirmed``)."""
 
-    COMMAND = "lineage mt-haplogroup"
+    COMMAND = "lineage mt"
 
     input: Path = input_param("BAM, CRAM or VCF with chrM/MT.", _REQUIRED)
     sample: str | None = param(
@@ -99,11 +99,11 @@ class MtHaplogroupParams(DownloadParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class YHaplogroupParams(DownloadParams):
+class LineageYParams(DownloadParams):
     """Predict the Y haplogroup with the bundled native Yleaf from a BAM, CRAM
     or VCF/BCF. Outputs go to ``yleaf/`` in the output folder."""
 
-    COMMAND = "lineage y-haplogroup"
+    COMMAND = "lineage y"
 
     input: Path = input_param("BAM, CRAM or VCF/BCF.", _REQUIRED)
     sample: str | None = param(
@@ -169,7 +169,7 @@ class YHaplogroupParams(DownloadParams):
 @dataclass(frozen=True, kw_only=True)
 class YStrParams(Params):
     """Call Y-STR repeat counts from a BAM/CRAM into ``ystr/`` (a table and a
-    FamilyTreeDNA-order CSV)."""
+    FamilyTreeDNA-order CSV), optionally comparing against a local FTDNA CSV."""
 
     COMMAND = "lineage y-str"
 
@@ -184,6 +184,13 @@ class YStrParams(Params):
         choices=PANELS,
     )
     build: str | None = _build_param()
+    compare: Path | None = param(
+        None,
+        help="Local FamilyTreeDNA Y-STR CSV export to compare calls against "
+        "(writes concordance TSV and JSON beside the usual outputs).",
+        metavar="FTDNA_CSV",
+        path="file",
+    )
     min_reads: int = param(
         2, help="Spanning reads needed to support a repeat count (default: 2)."
     )
