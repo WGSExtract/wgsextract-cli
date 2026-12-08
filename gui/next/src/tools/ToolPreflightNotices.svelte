@@ -41,6 +41,12 @@
     dialog?.showModal();
   }
 
+  /** Asks again even for the same files: the server refused the approved list. */
+  export function confirmAgain(action: () => void) {
+    confirmedKey = "";
+    if (needsConfirm) confirmOrRun(action);
+  }
+
   function proceed() {
     confirmedKey = key;
     const action = pending;

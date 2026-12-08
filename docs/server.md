@@ -316,8 +316,19 @@ folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
 file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
 files are allowed.
 
-Allowing online-only files (`allow_online_only=1`) approves the files
-admission named. Reference discovery during the job skips other online-only
+A job that would read online-only files is refused with 409
+`file_online_only`. Its body adds `online_only`, with the file names in
+`files` and a `digest` of the list; `POST /v1/estimate` returns the same
+digest as `online_only_digest`. To approve, send `allow_online_only=1` with
+`online_only_digest` set to that digest. Admission lists the files again for
+the approving request and refuses it with the new list and digest unless the
+list is unchanged, so a file that went online-only in between, a different
+FASTA or a moved file is never approved without being shown
+([#2375](https://github.com/WGSExtract/wgsextract-cli/issues/2375)). Reruns,
+alternate output folders and analysis batches take the same parameters; a
+batch's digest covers the online-only files of all its jobs.
+
+The approval covers only the files admission named. Reference discovery during the job skips other online-only
 FASTAs and indexes and doesn't check their download checksums. When admission
 couldn't confirm the FASTA (`reference_unconfirmed`) and the user allowed
 online-only files anyway, a tool may still read the FASTA the job selects
@@ -329,9 +340,7 @@ that FASTA as `ref` instead.
 
 The approval doesn't yet cover other files a job reads from the reference
 library, such as annotation files or a VEP cache: an online-only one is
-downloaded when the job reads it. Admission also lists the files again when
-the approving request arrives, so a file that went online-only after the
-first list is approved without having been shown.
+downloaded when the job reads it.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An

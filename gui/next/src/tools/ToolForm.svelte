@@ -109,7 +109,10 @@
   let preflightError = $state<ApiError>();
   let selectedMode = $state("");
   let paired = $state(false);
-  let onlineNotices = $state<{ confirmOrRun: (action: () => void) => void }>();
+  let onlineNotices = $state<{
+    confirmOrRun: (action: () => void) => void;
+    confirmAgain: (action: () => void) => void;
+  }>();
   let confirmedOnlineKey = $state("");
   const controller = new AbortController();
   const microarray = provideMicroarrayResources({
@@ -212,7 +215,7 @@
   );
   const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
   const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
-  const allowOnline = $derived(Boolean(onlineOnlyKey) && !onlineOnlyNeedsConfirm);
+  const allowOnline = $derived(toolSubmission.onlineOnlyApproval(submission, onlineOnlyKey, confirmedOnlineKey));
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -534,6 +537,15 @@
     }
   }
 
+  async function retryAfterOnlineOnlyChange(recheck: () => Promise<boolean>, retry: () => Promise<void>) {
+    // The online-only files changed after they were approved: check again and show the new list.
+    phase = "idle";
+    if (await recheck()) {
+      await tick();
+      onlineNotices?.confirmAgain(() => void retry());
+    }
+  }
+
   async function replay() {
     if (!toolSubmission.canReplayPending(submission) || phase !== "idle" || checking || blocked) return;
     if (!(await validatePendingReadiness(true))) return;
@@ -547,8 +559,13 @@
     submission = { ...submission, canReplay: false };
     try {
       submitted((await launch(savedParams, pendingId, allowOnline)).id, savedParams.dry_run === true);
-    } catch {
-      await recover();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "file_online_only") {
+        submission = toolSubmission.markLookupFailed(submission, true);
+        await retryAfterOnlineOnlyChange(() => validatePendingReadiness(true), replay);
+      } else {
+        await recover();
+      }
     } finally {
       phase = "idle";
     }
@@ -572,7 +589,13 @@
     try {
       submitted((await launch(params, id, allowOnline)).id, params.dry_run === true);
     } catch (error) {
-      if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
+      if (error instanceof ApiError && error.code === "file_online_only" && validation) {
+        const candidate = validation;
+        await retryAfterOnlineOnlyChange(
+          () => checkInputs(candidate, true),
+          () => run(dryRun, confirmed)
+        );
+      } else if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         preflightError = error;
         submission = toolSubmission.markSubmissionRejected(submission, params.dry_run === true);
       } else {
@@ -592,7 +615,8 @@
     message = "";
     preflightError = undefined;
     onSubmitted?.(id);
-    if (result.needsFreshCheck && validation && !blocked && !onlineOnlyNeedsConfirm && !controller.signal.aborted) {
+    const unconfirmedOnline = toolSubmission.hasUnconfirmedOnlineInput(onlineOnlyFiles, confirmedOnlineKey);
+    if (result.needsFreshCheck && validation && !blocked && !unconfirmedOnline && !controller.signal.aborted) {
       void checkInputs(validation, false);
     }
   }

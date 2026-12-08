@@ -1,3 +1,4 @@
+import type { OnlineOnlyApproval } from "../jobs/api.ts";
 import type { Estimate } from "./api.ts";
 import type { Params } from "./schema.ts";
 
@@ -28,6 +29,21 @@ export function activeToolPlan(
   state: Pick<ToolSubmissionState, "pending" | "plan" | "replayPlan">
 ): Estimate | undefined {
   return state.pending ? state.replayPlan : state.plan;
+}
+
+export function onlineOnlyApproval(
+  state: Pick<ToolSubmissionState, "pending" | "plan" | "replayPlan">,
+  onlineOnlyKey: string,
+  confirmedKey: string
+): OnlineOnlyApproval | undefined {
+  if (!onlineOnlyKey || confirmedKey !== onlineOnlyKey) return undefined;
+  return { digest: activeToolPlan(state)?.online_only_digest };
+}
+
+export function hasUnconfirmedOnlineInput(files: readonly { id: string }[], confirmedKey: string): boolean {
+  if (!files.length) return false;
+  const confirmed = new Set(confirmedKey.split(",").filter(Boolean));
+  return files.some(({ id }) => !confirmed.has(id));
 }
 
 export function isReplayBlocked(

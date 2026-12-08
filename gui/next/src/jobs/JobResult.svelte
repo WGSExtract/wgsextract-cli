@@ -17,6 +17,7 @@
     onlineOnlyName,
     type Job,
     type JobsApi,
+    type OnlineOnlyApproval,
     type SavedSource,
   } from "./api.ts";
   import { jobHref, time } from "./format.ts";
@@ -107,8 +108,8 @@
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
-  let download = $state<{ id: string; details: Consent; allowOnlineOnly: boolean }>();
-  let onlineOnly = $state<{ review: boolean; approval?: string; name: string }>();
+  let download = $state<{ id: string; details: Consent; onlineOnly?: OnlineOnlyApproval }>();
+  let onlineOnly = $state<{ review: boolean; approval?: string; name: string; digest?: string }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let rerunError = $state("");
   let reusePending = $state(false);
@@ -174,7 +175,7 @@
     }
   }
 
-  async function rerun(review = false, approval?: string, allowOnlineOnly = false) {
+  async function rerun(review = false, approval?: string, approvedOnlineOnly?: OnlineOnlyApproval) {
     if (!job || active(job) || alternatePending || demo) return;
     const target = job.id;
     const reservation = store.reserveRerun(target);
@@ -184,13 +185,13 @@
     recovery = undefined;
     onlineOnly = undefined;
     try {
-      const next = await api.rerun(target, false, approval, review, allowOnlineOnly);
+      const next = await api.rerun(target, false, approval, review, approvedOnlineOnly);
       if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
       reservation.markAccepted(next.id);
       if (!signal?.aborted) navigate(jobHref(next.id));
     } catch (failure) {
       if (review && !signal?.aborted && failure instanceof JobRequestError && failure.consent) {
-        download = { id: target, details: failure.consent, allowOnlineOnly };
+        download = { id: target, details: failure.consent, onlineOnly: approvedOnlineOnly };
         return;
       }
       if (
@@ -199,7 +200,12 @@
         failure.status === 409 &&
         failure.code === "file_online_only"
       ) {
-        onlineOnly = { review, approval, name: onlineOnlyName(failure.message, inputs || title) };
+        onlineOnly = {
+          review,
+          approval,
+          name: onlineOnlyName(failure.message, inputs || title, failure.onlineOnly?.files),
+          digest: failure.onlineOnly?.digest,
+        };
         await tick();
         onlineDialog?.showModal();
         return;
@@ -455,9 +461,9 @@
       download = undefined;
     }}
     accept={(approval: string) => {
-      const allowOnlineOnly = download?.allowOnlineOnly ?? false;
+      const approvedOnlineOnly = download?.onlineOnly;
       download = undefined;
-      void rerun(true, approval, allowOnlineOnly);
+      void rerun(true, approval, approvedOnlineOnly);
     }}
   />
 {/if}
@@ -468,7 +474,7 @@
   confirm={() => {
     const request = onlineOnly;
     onlineOnly = undefined;
-    if (request) void rerun(request.review, request.approval, true);
+    if (request) void rerun(request.review, request.approval, { digest: request.digest });
   }}
 />
 

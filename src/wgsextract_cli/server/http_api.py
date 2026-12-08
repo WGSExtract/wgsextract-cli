@@ -461,6 +461,7 @@ class Handler(LimitedHandler):
                 job_id=job_id,
                 origin=origin,
                 allow_online_only=_flag(query, "allow_online_only"),
+                online_only_digest=job_api.online_only_digest(query),
             )
             if wait:
                 job = self.server.manager.wait(job.id, wait) or job
@@ -581,6 +582,7 @@ class Handler(LimitedHandler):
             check=_flag(query, "check"),
             job_id=self.headers.get("X-WGSE-Job-ID"),
             allow_online_only=_flag(query, "allow_online_only"),
+            online_only_digest=job_api.online_only_digest(query),
         )
         self._send_json(status, response)
 
@@ -764,6 +766,7 @@ def openapi_document(
                     ORIGIN_HEADER,
                     job_api.CARD,
                     job_api.ALLOW_ONLINE_ONLY,
+                    job_api.ONLINE_ONLY_DIGEST,
                     {
                         "name": "X-WGSE-Job-ID",
                         "in": "header",
@@ -917,6 +920,7 @@ def openapi_document(
                         job_api.DOWNLOAD_PLAN,
                         job_api.NETWORK,
                         job_api.ALLOW_ONLINE_ONLY,
+                        job_api.ONLINE_ONLY_DIGEST,
                     ],
                     "responses": {
                         "202": _response("The new job", "Job"),

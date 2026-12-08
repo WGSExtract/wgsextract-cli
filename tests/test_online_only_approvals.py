@@ -93,7 +93,12 @@ def run_approved_job(
         op = find(op_name)
         submission = manager.prepare_submission(op, params, guard)
         monkeypatch.setattr(manager, "_pump", lambda: None)
-        snapshot = manager.submit_prepared(op, submission, allow_online_only=True)
+        snapshot = manager.submit_prepared(
+            op,
+            submission,
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
         request = manager._jobs[snapshot.id].worker_request(
             "lease",
             tmp_path / "config.toml",

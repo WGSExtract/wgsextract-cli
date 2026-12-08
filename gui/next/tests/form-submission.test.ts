@@ -8,12 +8,14 @@ import {
   canReplayPending,
   clearCheckedState,
   completeSubmission,
+  hasUnconfirmedOnlineInput,
   initialToolSubmissionState,
   invalidateToolCheck,
   isReplayBlocked,
   markLookupFailed,
   markSubmissionRejected,
   markSubmissionUncertain,
+  onlineOnlyApproval,
   recordCheckResult,
 } from "../src/tools/form-submission.ts";
 
@@ -165,4 +167,50 @@ test("#2376: recovered real jobs, 4xx rejections, and invalidation keep normal a
   assert.equal(invalidated.job, "");
   assert.equal(invalidated.checked, undefined);
   assert.equal(invalidated.plan, undefined);
+});
+
+test("#2376 + #2375: online-only approval digest tracks active normal vs replay plan across dry-run recovery and Start", () => {
+  const normalParams = { vcf_input: "/fixture/calls.vcf.gz", annotations: "clinvar,revel,gtex" };
+  const digestA = "a".repeat(64);
+  const digestB = "b".repeat(64);
+  const digestC = "c".repeat(64);
+  const keyA = "file-vcf";
+  const keyAB = "file-vcf,path:/fixture/calls.vcf.gz.tbi";
+
+  let state = recordCheckResult(beginCheck(initialToolSubmissionState(), "normal"), "normal", normalParams, {
+    ...readyEstimate,
+    online_only_digest: digestA,
+  });
+  assert.equal(onlineOnlyApproval(state, keyA, ""), undefined);
+  assert.deepEqual(onlineOnlyApproval(state, keyA, keyA), { digest: digestA });
+
+  // Uncertain dry run clears the normal plan; replay readiness supplies the replay digest without setting checked.
+  const dryRunParams = buildSubmissionParams(normalParams, true);
+  state = markSubmissionUncertain(state, "job-dry-online", dryRunParams);
+  assert.deepEqual(onlineOnlyApproval(state, keyA, keyA), { digest: undefined });
+
+  state = markLookupFailed(state, true);
+  state = recordCheckResult(beginCheck(state, "replay"), "replay", dryRunParams, {
+    ...readyEstimate,
+    online_only_digest: digestB,
+  });
+  assert.equal(state.checked, undefined);
+  assert.equal(onlineOnlyApproval(state, keyAB, keyA), undefined);
+  assert.deepEqual(onlineOnlyApproval(state, keyAB, keyAB), { digest: digestB });
+
+  // Completing the recovered dry run clears replayPlan; already-confirmed library files do not block the fresh check.
+  const completed = completeSubmission(state, "job-dry-online", true);
+  state = completed.state;
+  assert.equal(completed.needsFreshCheck, true);
+  assert.equal(hasUnconfirmedOnlineInput([{ id: "file-vcf" }], keyAB), false);
+  assert.equal(hasUnconfirmedOnlineInput([{ id: "file-vcf" }, { id: "file-new" }], keyAB), true);
+  assert.equal(hasUnconfirmedOnlineInput([], ""), false);
+
+  // Fresh normal check populates the normal plan digest used when Start submits the real job.
+  state = recordCheckResult(beginCheck(state, "normal"), "normal", normalParams, {
+    ...readyEstimate,
+    online_only_digest: digestC,
+  });
+  assert.deepEqual(state.checked, normalParams);
+  assert.deepEqual(onlineOnlyApproval(state, keyAB, keyAB), { digest: digestC });
 });
