@@ -135,16 +135,20 @@ test("#2289: New UI enforces fixed icon metaphors and two icon sizes (16 and 18)
   for (const file of svelteFiles) {
     const rel = file.slice(srcDir.length);
     const source = readFileSync(file, "utf8");
+    const lucideLocals = new Set<string>();
     for (const match of source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@lucide\/svelte["']/gs)) {
-      const imported = match[1]
+      const specs = match[1]
         .split(",")
-        .map((part) =>
-          part
-            .trim()
-            .split(/\s+as\s+/)[0]
-            ?.trim()
-        )
+        .map((part) => part.trim())
         .filter(Boolean);
+      const imported = specs.map((spec) => spec.split(/\s+as\s+/)[0]?.trim()).filter(Boolean);
+      for (const spec of specs) {
+        const local = spec
+          .split(/\s+as\s+/)
+          .pop()
+          ?.trim();
+        if (local) lucideLocals.add(local);
+      }
       for (const forbidden of ["Terminal", "Server"]) {
         if (imported.includes(forbidden)) badImports.push(`${rel}: ${forbidden}`);
       }
@@ -152,8 +156,10 @@ test("#2289: New UI enforces fixed icon metaphors and two icon sizes (16 and 18)
         badImports.push(`${rel}: Wrench (reserved for fix actions)`);
       }
     }
-    for (const match of source.matchAll(/<[A-Z][A-Za-z0-9_.]*[^>]*\bsize=\{(\d+)\}/g)) {
-      if (!allowedSizes.has(match[1])) badSizes.push(`${rel}: size={${match[1]}}`);
+    for (const match of source.matchAll(/<([A-Za-z][A-Za-z0-9_.]*)[^>]*\bsize=\{(\d+)\}/g)) {
+      const [, tag, size] = match;
+      const isIcon = lucideLocals.has(tag) || tag === "WgseIcon" || /icon$/i.test(tag);
+      if (isIcon && !allowedSizes.has(size)) badSizes.push(`${rel}: <${tag} size={${size}}>`);
     }
     for (const match of source.matchAll(/catalogIcon\([^)]*,\s*(\d+)\)/g)) {
       if (!allowedSizes.has(match[1])) badSizes.push(`${rel}: catalogIcon size ${match[1]}`);

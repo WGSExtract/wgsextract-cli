@@ -3764,7 +3764,6 @@
 "next.settings.loadError" = "Impossible de charger les paramètres du bureau."  # i18n-source-hash:4ae95ccd
 "next.settings.loading" = "Chargement des paramètres du bureau..."  # i18n-source-hash:00481c75
 "next.settings.manageOptionalTools" = "Gérer les outils facultatifs dans les paramètres"  # i18n-source-hash:7a14ec3c
-"next.settings.mandatory" = "Obligatoire"  # i18n-source-hash:4c2ea2d1
 "next.settings.mode" = "Mode réseau"  # i18n-source-hash:31348016
 "next.settings.modes.automatic" = "Automatique"  # i18n-source-hash:ac9041e7
 "next.settings.modes.full" = "Complet"  # i18n-source-hash:10b28a8c
@@ -4005,6 +4004,7 @@
 "next.shell.derivedFrom" = "Extrait de: %{names}"  # i18n-source-hash:137e0ec7
 "next.shell.derivedResults" = "Résultats: %{names}"  # i18n-source-hash:3f7f9de5
 "next.shell.details" = "Détails"  # i18n-source-hash:dc3decbb
+"next.shell.disconnected" = "Déconnecté"  # i18n-source-hash:771e05f2
 "next.shell.diskBudget" = "%{size} budgétisé pour la gestion d'emplois"  # i18n-source-hash:76feda98
 "next.shell.diskBudgetUnknown" = "Estimation du disque de travail non disponible"  # i18n-source-hash:f2d21398
 "next.shell.diskEstimateStale" = "Les informations sur le disque peuvent être périmées."  # i18n-source-hash:82a8a08e
@@ -4117,7 +4117,6 @@
 "next.shell.personUnavailable" = "Cette personne n'est pas disponible dans la bibliothèque."  # i18n-source-hash:f7f1c671
 "next.shell.possibleVariantSources.named" = "Ce fichier semble provenir de %{names}, dans la bibliothèque de %{person}. Ces fichiers sont marqués comme prêts. Utilisez-les à la place de cette copie."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Ce fichier semble provenir de %{names}, dans la bibliothèque de la même personne. Ces fichiers sont marqués comme prêts. Utilisez-les à la place de cette copie."  # i18n-source-hash:2a348181
-"next.shell.preview" = "Bibliothèque de démonstration"  # i18n-source-hash:e35c86a7
 "next.shell.programTools" = "Outils"  # i18n-source-hash:4fa8cc86
 "next.shell.progress" = "Progrès réalisés pour %{name}"  # i18n-source-hash:efb2aa8f
 "next.shell.progressUnknown" = "Progrès inconnus"  # i18n-source-hash:2b9b7fd1

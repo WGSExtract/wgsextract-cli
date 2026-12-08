@@ -44,10 +44,13 @@ else:
 
 
 @contextlib.contextmanager
-def try_local_lock(path: Path) -> Iterator[bool]:
-    """Try a local kernel lock; the caller must serialize inode creation/removal."""
+def try_local_lock(path: str | Path, *, dir_fd: int | None = None) -> Iterator[bool]:
+    """Try a local kernel lock; the caller must serialize inode creation/removal.
+
+    ``dir_fd`` opens ``path`` relative to that held directory.
+    """
     flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    fd = os.open(path, flags, dir_fd=dir_fd)
     try:
         try:
             _try_lock(fd)

@@ -143,8 +143,14 @@ button:disabled {
     animation: none;
   }
 }
-.job-count {
+.job-indicators {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-inline-start: auto;
+  flex: none;
+}
+.job-count {
   min-width: 20px;
   padding-inline: 5px;
   border-radius: var(--r-pill);
@@ -229,6 +235,9 @@ button:disabled {
   gap: 6px;
   padding: 4px 8px;
   color: var(--c-text-3);
+}
+.computer-status[data-disconnected] .status {
+  color: var(--c-warn);
 }
 select {
   padding: 4px 8px;
