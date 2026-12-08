@@ -21,7 +21,8 @@ if TYPE_CHECKING:
 from scripts.ci_impact_results import file_results
 from scripts.ci_impact_scopes import module_scopes
 
-SCHEMA = 2
+# Schema 3 adds excluded_tests/excluded_sources for maps from failed nightlies.
+SCHEMA = 3
 SOURCE = "src/wgsextract_cli/"
 PHASES = {"setup", "run", "teardown"}
 
@@ -116,6 +117,42 @@ def read_observations(
     }
 
 
+def exclude_failures(
+    observations: Observations, failing: set[str]
+) -> tuple[Observations, list[str]]:
+    """Drop failing tests and every source they reached; both become unobserved.
+
+    A failing test may stop before its usual calls, and code it reached may be
+    the broken code, so neither side of those observations is trusted.
+    """
+    excluded = sorted(
+        path
+        for path, tests in observations["modules"].items()
+        if failing.intersection(tests)
+    )
+    modules = {
+        path: tests
+        for path, tests in observations["modules"].items()
+        if path not in excluded
+    }
+    return {
+        "modules": modules,
+        "functions": {
+            path: functions
+            for path, functions in observations["functions"].items()
+            if path not in excluded
+        },
+        "observed_tests": sorted(
+            {test for tests in modules.values() for test in tests} - failing
+        ),
+        "symbol_reads": {
+            path: reads
+            for path, reads in observations["symbol_reads"].items()
+            if path not in excluded
+        },
+    }, excluded
+
+
 def observed_files(contexts: Iterable[str], tracked: set[str]) -> set[str]:
     return {test for context in contexts if (test := _context_file(context, tracked))}
 
@@ -129,6 +166,12 @@ def main() -> None:
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--attempt", type=int, required=True)
     parser.add_argument("--junit", type=Path)
+    parser.add_argument(
+        "--outcome",
+        choices=("success", "failure"),
+        default="success",
+        help="A failed run publishes a map without its failing test files.",
+    )
     args = parser.parse_args()
     root = Path.cwd().resolve()
     if not args.coverage_file.is_file():
@@ -141,6 +184,13 @@ def main() -> None:
         ).split("\0")
     )
     observations = read_observations(data, root, tracked)
+    results, unmapped = (
+        file_results(args.junit, tracked) if args.junit is not None else ({}, 0)
+    )
+    failing = {file for file, result in results.items() if result["failed"]}
+    if args.outcome == "failure" and (unmapped or not failing):
+        parser.error("a failed run needs every JUnit failure mapped to a test file")
+    observations, excluded_sources = exclude_failures(observations, failing)
     if not observations["observed_tests"]:
         parser.error("coverage database contains no attributed test contexts")
     sha = subprocess.check_output(
@@ -158,15 +208,14 @@ def main() -> None:
         "lock_sha256": lock_sha256,
         "profile": "ubuntu-x64/all/skip-independent=false",
         "recorded_at": datetime.now(timezone.utc).isoformat(),
+        "excluded_tests": sorted(failing),
+        "excluded_sources": excluded_sources,
     }
-    timings = {}
-    if args.junit is not None:
-        results, _ = file_results(args.junit, tracked)
-        timings = {
-            file: result["seconds"]
-            for file, result in results.items()
-            if result["passed"] or result["failed"]
-        }
+    timings = {
+        file: result["seconds"]
+        for file, result in results.items()
+        if result["passed"] and file not in failing
+    }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(args.output, "wt", encoding="utf-8") as stream:
         json.dump(

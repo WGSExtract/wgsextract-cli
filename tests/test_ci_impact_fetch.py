@@ -21,6 +21,8 @@ from scripts.ci_impact_observations import SCHEMA
     "newest",
     [
         "compatible",
+        "failed-nightly",
+        "cancelled",
         "older-rerun",
         "wrong-lock",
         "wrong-attempt",
@@ -119,7 +121,13 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
                             "head_repository": {"full_name": repository},
                             "path": ".github/workflows/ubuntu_ci.yml",
                             "event": event,
-                            "conclusion": "success",
+                            # #2292: a red nightly still publishes its map.
+                            "conclusion": {
+                                "failed-nightly": "failure",
+                                "cancelled": "cancelled",
+                            }.get(newest, "success")
+                            if run == 2
+                            else "success",
                             "created_at": original.strftime("%Y-%m-%dT%H:%M:%SZ"),
                             "updated_at": updated.strftime("%Y-%m-%dT%H:%M:%SZ"),
                         }
@@ -128,8 +136,8 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
             ).encode()
         if path.endswith("/artifacts"):
             run = int(path.split("/")[-2])
-            if run == 2 and newest == "untrusted":
-                pytest.fail("Untrusted branch must not be queried for artifacts")
+            if run == 2 and newest in {"untrusted", "cancelled"}:
+                pytest.fail("Untrusted runs must not be queried for artifacts")
             return json.dumps(
                 {
                     "artifacts": []
@@ -175,7 +183,7 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
     if newest == "no-trusted-runs":
         assert selected_run is None and not output.exists()
     else:
-        expected = 2 if newest == "compatible" else 1
+        expected = 2 if newest in {"compatible", "failed-nightly"} else 1
         assert selected_run == expected
         with gzip.open(output, "rt", encoding="utf-8") as stream:
             assert json.load(stream)["manifest"]["run_id"] == expected

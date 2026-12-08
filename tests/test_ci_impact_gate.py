@@ -240,10 +240,16 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
         if path.endswith("/writer.py"):
             git("switch", "--detach", base)
             newer_test = "tests/test_new_since_map.py"
+            unrelated_test = "tests/test_unrelated_since_map.py"
             Path(newer_test).write_text(
-                "def test_new_caller():\n    pass\n", encoding="utf-8"
+                "from wgsextract_cli.core.writer import write\n"
+                "def test_new_caller(tmp_path):\n    write(tmp_path / 'out')\n",
+                encoding="utf-8",
             )
-            git("add", newer_test)
+            Path(unrelated_test).write_text(
+                "def test_new_unrelated():\n    pass\n", encoding="utf-8"
+            )
+            git("add", newer_test, unrelated_test)
             git("commit", "-qm", "Add a new caller after the nightly map")
             newer_base = git("rev-parse", "HEAD")
             source.write_text(
@@ -259,6 +265,8 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
                 disabled=False,
             )
             assert newer_test in checked["selection"]
+            # #2292: main's drift since the map widens only where it reaches the PR.
+            assert unrelated_test not in checked["selection"]
     else:
         assert run_gate() == {"mode": "universal-full", "selection": "all"}
         assert run_gate(ready_tier=True) == {
@@ -271,6 +279,7 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
         }
 
 
+@pytest.mark.parametrize("reaches_pr", [True, False], ids=["reaches-pr", "unrelated"])
 @pytest.mark.parametrize(
     ("drift", "mode"),
     [
@@ -286,17 +295,25 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
         ("unparsed", "legacy-unobserved-source-drift"),
         ("initializer", "legacy-unobserved-source-drift"),
         ("asset", "legacy-unobserved-source-drift"),
-        ("harness", "legacy-test-harness-changed-since-map"),
+        ("harness", "symbol"),
         ("project-config", "legacy-test-harness-changed-since-map"),
-        ("run-45252205057", "legacy-test-harness-changed-since-map"),
+        ("pixi-tasks", "symbol"),
+        ("pixi-activation", "legacy-test-harness-changed-since-map"),
+        ("run-45252205057", "legacy-unobserved-source-drift"),
     ],
 )
 def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift: str, mode: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    drift: str,
+    mode: str,
+    reaches_pr: bool,
 ) -> None:
     # Run 45252205057 tested e69ea2587 (PR #1470) against 64c2c6924,
     # with a 7f81a036c map exported by nightly run 45233258080. Model its PR
     # and the intervening native-aligner, OpenAPI and test helper changes.
+    # #2292: drift that cannot reach the PR's own changes no longer widens or
+    # falls back.
     def git(*args: str) -> str:
         return subprocess.check_output(
             ["git", "-c", "core.hooksPath=", *args],
@@ -321,16 +338,21 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
     git("config", "commit.gpgsign", "false")
     source = "src/wgsextract_cli/core"
     module = f"{source}/native_aligners.py"
+    shared = f"{source}/shared.py"
     launcher = "tests/fake_tool_launchers.py"
+    launcher_user = "tests/test_fake_tool_launchers.py"
     schema = "src/wgsextract_cli/assets/schemas/wgsextract.server.openapi.json"
     workflow = ".github/workflows/install_lab.yml"
+    uses_shared = "from wgsextract_cli.core.shared import helper\n"
     write(workflow, "name: before\n")
+    write(shared, "def helper(): return 'old'\n")
     write("pixi.lock", "lock")
     write("tests/test_github_actions_policy.py", "def test_workflows(): pass\n")
     write("tests/test_legacy.py", "def test_unrelated(): pass\n")
+    write(launcher_user, "from fake_tool_launchers import launch\n")
     caller = "tests/test_native_aligners_minimap2.py"
     dynamic_caller = "tests/test_dynamic_importer.py"
-    write(caller, "from wgsextract_cli.core.backends import align\n")
+    write(caller, uses_shared + "from wgsextract_cli.core.backends import align\n")
     write(
         f"{source}/backends.py",
         "from .native_aligners import align\n"
@@ -338,7 +360,10 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
         else "def align(): pass\n",
     )
     if drift == "no-importer":
-        write(caller, 'EXPECTED_LOGGER = "wgsextract_cli.core.native_aligners"\n')
+        write(
+            caller,
+            uses_shared + 'EXPECTED_LOGGER = "wgsextract_cli.core.native_aligners"\n',
+        )
     if drift in {"relative-dynamic", "relative-dynamic-unknown"}:
         anchor = '"wgsextract_cli.core"' if drift == "relative-dynamic" else "package"
         write(
@@ -355,16 +380,18 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
             f'    return __import__("wgsextract_cli.core", fromlist={names})\n',
         )
     if drift not in {"added", "no-importer"}:
-        write(module, "def align(): return 'old'\n")
+        write(module, uses_shared + "def align(): return 'old'\n")
     if drift in {"asset", "run-45252205057"}:
         write(schema, "{}\n")
     if drift in {"harness", "run-45252205057"}:
-        write(launcher, "def launch(): return 'old'\n")
+        write(launcher, uses_shared + "def launch(): return 'old'\n")
+    if drift.startswith("pixi-"):
+        write("pixi.toml", '[tasks]\nlint = "ruff"\n[activation.env]\nMODE = "old"\n')
     map_sha = commit()
     if drift == "deleted":
         (tmp_path / module).unlink()
     else:
-        write(module, "def align(): return 'new'\n")
+        write(module, uses_shared + "def align(): return 'new'\n")
     if drift == "added":
         write(f"{source}/backends.py", "from .native_aligners import align\n")
     if drift == "dynamic":
@@ -380,11 +407,20 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
     if drift in {"asset", "run-45252205057"}:
         write(schema, '{"info": {}}\n')
     if drift in {"harness", "run-45252205057"}:
-        write(launcher, "def launch(): return 'new'\n")
+        write(launcher, uses_shared + "def launch(): return 'new'\n")
     if drift == "project-config":
         write("pyproject.toml", "[tool.pytest.ini_options]\naddopts = '-x'\n")
+    if drift == "pixi-tasks":
+        write(
+            "pixi.toml",
+            '# Lint\n[tasks]\nlint = "ruff check"\n[activation.env]\nMODE = "old"\n',
+        )
+    if drift == "pixi-activation":
+        write("pixi.toml", '[tasks]\nlint = "ruff"\n[activation.env]\nMODE = "new"\n')
     base = commit()
     write(workflow, "name: after\n")
+    if reaches_pr:
+        write(shared, "def helper(): return 'new'\n")
     commit()
     map_path = tmp_path / "map.json.gz"
     with gzip.open(map_path, "wt", encoding="utf-8") as stream:
@@ -418,9 +454,23 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
         legacy='["tests/test_legacy.py"]',
         disabled=False,
     )
-    selected = [caller, "tests/test_github_actions_policy.py"]
-    if drift in {"relative-dynamic", "builtin-fromlist"}:
-        selected.append(dynamic_caller)
+    selected = ["tests/test_github_actions_policy.py"]
+    if reaches_pr:
+        selected.append(caller)
+        if drift in {"relative-dynamic", "builtin-fromlist"}:
+            selected.append(dynamic_caller)
+        if drift == "harness":
+            selected.append(launcher_user)
+    elif drift not in {
+        "asset",
+        "dynamic",
+        "unparsed",
+        "project-config",
+        "pixi-activation",
+        "run-45252205057",
+    }:
+        # Unresolvable imports, unread assets and pytest settings still count.
+        mode = "symbol"
     assert result == {
         "mode": mode,
         "selection": sorted(selected) if mode == "symbol" else ["tests/test_legacy.py"],

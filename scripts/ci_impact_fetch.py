@@ -33,7 +33,7 @@ def _trusted_runs(api: ArtifactApi, repository: str) -> list[dict[str, Any]]:
         query = urlencode(
             {
                 "event": event,
-                "status": "success",
+                "status": "completed",
                 "branch": "main",
                 "per_page": 50,
             }
@@ -44,7 +44,8 @@ def _trusted_runs(api: ArtifactApi, repository: str) -> list[dict[str, Any]]:
             if run.get("event") == event
             and run.get("head_branch") == "main"
             and run.get("path") == f".github/workflows/{WORKFLOW}"
-            and run.get("conclusion") == "success"
+            # A red nightly still publishes a map without its failing tests.
+            and run.get("conclusion") in {"success", "failure"}
             and str(run.get("updated_at", "")) >= recent
             and (run.get("head_repository") or {}).get("full_name") == repository
         )

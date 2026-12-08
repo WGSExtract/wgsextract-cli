@@ -64,7 +64,9 @@ def parse_selection(value: object) -> Literal["all"] | list[str]:
     raise ValueError("selection must be 'all' or a JSON array of test paths")
 
 
-def fresh_observations(root: Path, manifest: dict[str, Any]) -> bool:
+def fresh_observations(
+    root: Path, manifest: dict[str, Any], now: datetime | None = None
+) -> bool:
     recorded = manifest.get("recorded_at")
     try:
         if recorded is None:
@@ -74,7 +76,7 @@ def fresh_observations(root: Path, manifest: dict[str, Any]) -> bool:
                 text=True,
                 encoding="utf-8",
             ).strip()
-        age = datetime.now(timezone.utc) - datetime.fromisoformat(recorded)
+        age = (now or datetime.now(timezone.utc)) - datetime.fromisoformat(recorded)
     except (ValueError, TypeError, subprocess.CalledProcessError):
         return False
     return timedelta(minutes=-5) <= age <= timedelta(hours=48)
@@ -91,7 +93,8 @@ def observation_map(
         meta = data["manifest"]
         sha = meta["source_sha"]
         if (
-            meta["schema"] != SCHEMA
+            # Schema 2 maps came only from passing runs: nothing was excluded.
+            meta["schema"] not in {2, SCHEMA}
             or meta["platform"] != "Linux"
             or meta["machine"] != "x86_64"
             or meta["profile"] != "ubuntu-x64/all/skip-independent=false"
@@ -99,6 +102,11 @@ def observation_map(
             or meta["run_id"] < 1
             or meta["attempt"] < 1
             or not data["observed_tests"]
+            or not all(
+                isinstance(paths := meta.get(key, []), list)
+                and all(isinstance(path, str) for path in paths)
+                for key in ("excluded_tests", "excluded_sources")
+            )
             or len(sha) != 40
             or any(c not in "0123456789abcdef" for c in sha)
         ):

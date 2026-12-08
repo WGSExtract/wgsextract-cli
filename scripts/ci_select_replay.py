@@ -110,6 +110,7 @@ def replay(
                 "pr": number,
                 "merged_at": pr["mergedAt"],
                 "head": pr["headRefOid"],
+                "merge_commit": (pr.get("mergeCommit") or {}).get("oid"),
                 "paths": paths,
                 "selection": selection,
                 "selected_percent": 100 * len(selected) / len(all_tests),
@@ -190,15 +191,32 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("out/914"))
     parser.add_argument("--baseline-minutes", type=float, default=125)
     parser.add_argument("--reuse-evidence", action="store_true")
-    args = parser.parse_args()
-    print(
-        json.dumps(
-            replay_cached(args.output, args.baseline_minutes)
-            if args.reuse_evidence
-            else replay(args.repo, args.limit, args.output, args.baseline_minutes),
-            indent=2,
-        )
+    parser.add_argument(
+        "--lane-maps",
+        type=Path,
+        help="Also replay each lane's observation-map selection with the trusted "
+        "Linux maps cached in this directory (downloaded when missing).",
     )
+    parser.add_argument("--jobs", type=int, default=1)
+    args = parser.parse_args()
+    summary = (
+        replay_cached(args.output, args.baseline_minutes)
+        if args.reuse_evidence
+        else replay(args.repo, args.limit, args.output, args.baseline_minutes)
+    )
+    if args.lane_maps is not None:
+        from scripts.ci_impact_replay import download_maps, replay_lanes
+
+        records = json.loads((args.output / "replay.json").read_text(encoding="utf-8"))
+        summary["lanes"] = replay_lanes(
+            ROOT,
+            records,
+            download_maps(args.repo, args.lane_maps),
+            args.lane_maps,
+            args.output,
+            jobs=args.jobs,
+        )
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":

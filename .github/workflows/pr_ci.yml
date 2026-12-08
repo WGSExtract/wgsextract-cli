@@ -49,9 +49,9 @@ jobs:
       ci: ${{ steps.diff.outputs.ci }}
       ci_tests: ${{ steps.diff.outputs.ci_tests }}
       ubuntu_tests: ${{ steps.diff.outputs.ubuntu_tests }}
-      macos_tests: ${{ steps.diff.outputs.macos_tests }}
-      windows_tests: ${{ steps.diff.outputs.windows_tests }}
-      arm64_tests: ${{ steps.diff.outputs.arm64_tests }}
+      macos_tests: ${{ steps.platform-gate.outputs.macos_tests || steps.diff.outputs.macos_tests }}
+      windows_tests: ${{ steps.platform-gate.outputs.windows_tests || steps.diff.outputs.windows_tests }}
+      arm64_tests: ${{ steps.platform-gate.outputs.arm64_tests || steps.diff.outputs.arm64_tests }}
       ubuntu_smoke: ${{ steps.diff.outputs.ubuntu_smoke }}
       macos_smoke: ${{ steps.diff.outputs.macos_smoke }}
       windows_smoke: ${{ steps.diff.outputs.windows_smoke }}
@@ -161,6 +161,44 @@ jobs:
             if [ "$CERT_ARM64" = true ]; then flags+=(linux-arm64); fi
           fi
           python3 scripts/ci_changes.py --base "$BASE" --head "$HEAD" "${flags[@]}" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+      # One trusted Linux map narrows every hosted pytest lane (#2292). Lanes
+      # with at most 100 routed files cost about their setup, so they skip it.
+      - name: Set up the locked Python for the selectors
+        id: selector-python
+        if: github.event_name == 'pull_request' && steps.diff.outputs.cli == 'true' && fromJSON(steps.diff.outputs.tests)[100] != null
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/setup-pixi
+        with:
+          environments: dev
+          writer: "false"
+      - name: Fetch trusted Linux observations for the selectors
+        if: steps.selector-python.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          pixi run -e dev --no-install python -m scripts.ci_impact_fetch
+          --repository "$GITHUB_REPOSITORY" --base HEAD^1
+          --output out/test-impact-map/linux.json.gz
+      - name: Narrow the macOS, Windows and ARM64 selections from the Linux map
+        id: platform-gate
+        if: steps.selector-python.outcome == 'success' && steps.diff.outputs.move_modules == '[]'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          TEST_SELECTION: ${{ steps.diff.outputs.tests }}
+          SYMBOL_DISABLED: ${{ vars.CI_DISABLE_SYMBOL_SELECTION }}
+        run: |
+          set -o pipefail
+          flags=()
+          if [ "$SYMBOL_DISABLED" = true ]; then flags+=(--disabled); fi
+          timeout 150 pixi run -e dev --no-install python -m scripts.ci_impact_gate \
+            --event pull_request --base HEAD^1 --legacy "$TEST_SELECTION" \
+            --observations out/test-impact-map/linux.json.gz \
+            --output out/test-selection-platforms.json \
+            --platform-lanes "$GITHUB_OUTPUT" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Size the hosted pytest matrices
         id: shards
         if: github.event_name == 'pull_request'
@@ -170,8 +208,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           UBUNTU: ${{ steps.diff.outputs.ubuntu_smoke != 'true' && steps.diff.outputs.ubuntu_tests || '[]' }}
           UBUNTU_CERTIFIED: *ubuntu-certified
-          MACOS: ${{ steps.diff.outputs.macos_smoke != 'true' && (steps.cert.outputs.macos_arm64 != 'true' || steps.diff.outputs.move_modules != '[]') && steps.diff.outputs.macos_tests || '[]' }}
-          WINDOWS: ${{ steps.diff.outputs.windows_smoke != 'true' && steps.diff.outputs.windows_tests || '[]' }}
+          MACOS: ${{ steps.diff.outputs.macos_smoke != 'true' && (steps.cert.outputs.macos_arm64 != 'true' || steps.diff.outputs.move_modules != '[]') && (steps.platform-gate.outputs.macos_tests || steps.diff.outputs.macos_tests) || '[]' }}
+          WINDOWS: ${{ steps.diff.outputs.windows_smoke != 'true' && (steps.platform-gate.outputs.windows_tests || steps.diff.outputs.windows_tests) || '[]' }}
           WINDOWS_CERTIFIED: *windows-certified
         run: |
           mkdir -p out/shard-timings
@@ -193,28 +231,9 @@ jobs:
           fi
           wait
           cat out/shard-timings/{ubuntu,macos,windows}.outputs >> "$GITHUB_OUTPUT"
-      - name: Set up the locked Python for the Linux shard selector
-        id: shard-selector-setup
-        if: fromJSON(steps.shards.outputs.ubuntu || '[]')[1].label == 'shard-2'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/setup-pixi
-        with:
-          environments: dev
-          writer: "false"
-      - name: Fetch trusted Linux observations for the shard planner
-        if: steps.shard-selector-setup.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          pixi run -e dev --no-install python -m scripts.ci_impact_fetch
-          --repository "$GITHUB_REPOSITORY" --base HEAD^1
-          --output out/test-impact-map/linux.json.gz
       - name: Finalize the Linux pytest plan from one selector decision
         id: linux-shards
-        if: steps.shard-selector-setup.outcome == 'success'
+        if: steps.selector-python.outcome == 'success' && fromJSON(steps.shards.outputs.ubuntu || '[]')[1].label == 'shard-2'
         continue-on-error: true
         timeout-minutes: 2
         env:

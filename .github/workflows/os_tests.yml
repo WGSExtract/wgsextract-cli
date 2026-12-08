@@ -445,14 +445,17 @@ jobs:
             out/test-scope.json
             out/shard-exit-status
             out/shard-count
+      # A red nightly still publishes a map without its failing tests (#2292).
       - name: Export Linux test observations
         id: impact-map
-        if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && (steps.regular-pytest.outcome == 'success' || steps.regular-pytest.outcome == 'failure') }}
         continue-on-error: true
         timeout-minutes: 3
+        env:
+          OUTCOME: ${{ steps.regular-pytest.outcome }}
         run: >-
           pixi run -e dev --no-install python -m scripts.ci_impact_observations
-          --coverage-file out/.coverage --junit out/pytest.xml
+          --coverage-file out/.coverage --junit out/pytest.xml --outcome "$OUTCOME"
           --output out/test-impact-map/linux.json.gz
           --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Publish main's Linux observation artifact

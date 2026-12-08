@@ -735,6 +735,9 @@ changes the selection policy in stages.
    stop hosted shadow comparisons. Record the decision that actually ran and
    the pytest evidence from that tree. Keep the legacy/fast fallback and
    nightly replay; advisory results cannot justify narrowing the enforced set.
+5. [Halving hosted CI minutes (#2292)](https://github.com/WGSExtract/wgsextract-cli/issues/2292)
+   extends the Linux decision to macOS, Windows and Linux ARM64 after the
+   owner approved it. See [other platforms](#other-platforms).
 
 The decisive rules cover the complete diff, including both sides of moves
 and the base tree for deletions:
@@ -880,6 +883,13 @@ Runner-minute savings are a linear estimate against the documented
 fixed jobs do not scale linearly. The replay uses the current graph and
 latest PR head, not historical imports or every earlier push. Main/nightly
 misses must become selector regressions rather than suppressed failures.
+Add `--lane-maps DIR --jobs N` (with `--reuse-evidence` to skip the GitHub
+downloads) to also replay every lane's observation-map decision on each PR's
+squash commit and parent, with the newest trusted Linux map that was
+published by merge time. Maps expire after seven days, so replay recent PRs.
+It writes `lanes.json` and `lanes-summary.json`: per-lane modes, routed and
+narrowed misses by the failing job's lane, and estimated runner-minutes from
+post-cutover lane medians scaled by the map's per-file test time.
 
 The lightweight documentation job installs the package and documentation test dependencies
 **only when its selected Python tests are nonempty**. Prose alone selects only
@@ -1599,15 +1609,40 @@ certificates, other OS lanes, or merged-tree checks. The repository Actions
 variable `CI_DISABLE_SYMBOL_SELECTION=true` restores legacy Linux selection
 for newly started runs; rerun a job to apply it to an in-flight PR. A missing,
 stale (over 48 hours), incompatible or unavailable map retains the existing
-input and emits a warning. With a usable ancestor map, the gate adds tests
-introduced or changed since recording and observed users of intervening
-source changes. For an unobserved Python module, it also follows the static
-import closure at the map commit and tested base, so tests of newly added
-and deleted modules can still be selected. If an intervening module has no
-resolvable test importers, or the drift includes an unobserved package
-initializer, non-Python source, unresolved dynamic imports, interpreter
-configuration changes or changed test harness inputs, the gate keeps the
-legacy selection. A universal scope on a ready PR exercises the routed fast
+input and emits a warning. A changed input the map cannot model keeps the
+static selector's tests for that input; the gate keeps the legacy selection
+only when the static selector also fails open for it.
+
+Main's changes between the map and the tested base (drift) count only where
+they can reach the PR's own changes ([#2292](https://github.com/WGSExtract/wgsextract-cli/issues/2292)).
+Each drifted file is judged as it is in the checked-out PR tree, and a
+deleted one as it was when the map was recorded:
+
+- A test added or edited since the map is selected when its static import
+  closure reaches a file the PR changes.
+- Other drifted Python files count when they import a PR-changed module
+  directly or through package initializers, or are themselves changed by the
+  PR. A package initializer counts when anything it imports reaches the PR.
+- For a counted, observed module, the gate adds the tests that ran its
+  drifted functions when the map was recorded, or all its observed users when
+  its initialization changed. For a counted module the map never observed and
+  the PR does not change, it follows the static import closure at the map
+  commit and tested base, so tests of newly added and deleted modules can
+  still be selected.
+- A counted test helper adds the tests that import it; a counted nested
+  `conftest.py` adds its directory's tests.
+- Drifted non-Python files under `tests/` or the package add their declared
+  or static readers that the legacy selection also chose.
+- Edits to `pixi.toml` or `pyproject.toml` that leave the lockfile, pytest
+  settings and environment definitions unchanged are treated as data; task,
+  tool-table, version and comment edits no longer invalidate the map.
+
+The gate keeps the legacy selection when counted drift has no resolvable test
+importers, includes unresolved dynamic imports or an unobserved package
+initializer, or changes a non-Python input with no known readers, pytest or
+environment settings or `pixi.lock`. It does the same when `tests/conftest.py`
+or a root `conftest.py` changed and imports the PR's changes.
+A universal scope on a ready PR exercises the routed fast
 fallback without cached passes (`universal-fast`); nightly still runs all tests.
 The planner still selects the newline scanner for changed package Python and
 the tool-contract scanner for changed command or CLI Python.
@@ -1616,15 +1651,38 @@ even if regular hosted pytest was certified. Normal single-job and sharded
 Linux PR runs use that same planner; publishing the receipt does not run the
 planner again.
 
+#### Other platforms
+
+The `changes` job derives the macOS, Windows and Linux ARM64 inputs from one
+Linux decision (`scripts/ci_impact_gate.py --platform-lanes`) before sizing
+their duration shards. It runs only when more than 100 test files are routed:
+smaller lanes cost about their setup, so narrowing them saves less than the
+selector costs. When the Linux decision is not `symbol`, those lanes
+keep their routed selection; they never run more than it. Otherwise they run
+the Linux selection plus every routed test that the Linux map did not observe
+(for example, tests skipped on Linux) or that names a platform: `sys.platform`,
+`os.name`, the `platform` module, Windows, macOS or ARM64 identifiers, or
+platform string values. A PR that changes package Python naming a platform
+keeps the routed selection on those lanes (`legacy-platform-sensitive-change`).
+The kill switch and an unavailable map keep the routed selection everywhere.
+These lanes publish no selection receipt; their full suites still run nightly.
+Pure-move PRs keep their routed import and collection selection.
+
 Main pushes do not run the OS pytest suite. If the cron run is delayed or missing, run
 `gh workflow run ubuntu_ci.yml --ref main` (leave `optional-tools-only` off).
 Both triggers run the full regular suite without skipping from either result
 cache. A passing run refreshes main's test cache and exports the Linux
 observation map as a seven-day workflow artifact, separate from the
 evictable Actions cache. Dispatches on other refs cannot publish that map.
+A run whose regular pytest fails still exports a map, so a red nightly does
+not leave PRs without one ([#2292](https://github.com/WGSExtract/wgsextract-cli/issues/2292)).
+That map drops the failing test files and every source file they reached,
+and lists both in its manifest (`excluded_tests`, `excluded_sources`). The
+selector then treats those sources as unobserved and keeps routed failing
+tests. A failure that JUnit cannot map to a test file publishes no map.
 The Ubuntu jobs and activation canary use a read-only Actions token to find
-the latest compatible artifact from a successful scheduled or full manual
-Ubuntu run on main. The artifact digest, run and attempt, source ancestry,
+the latest compatible artifact from a successful or failed scheduled or full
+manual Ubuntu run on main. The artifact digest, run and attempt, source ancestry,
 Pixi lock, Python version, and 48-hour freshness limit must all match.
 Absent or incompatible artifacts leave the legacy selection in force.
 The merge queue does not change its test selection based on this map.
