@@ -22,9 +22,12 @@ Steps (build.py):
 - ``dense --chip-sites FILE [--chrom N ...]``: per chromosome, the chip sites'
   biallelic SNVs, each region's alt and called allele counts over its
   training samples (``bcftools +fill-tags``), kept at a minor allele
-  frequency of at least MIN_MAF over all training samples; and the held-out
+  frequency of at least MIN_MAF over all training samples, with positions
+  that have more than one record dropped (split multi-allelic sites,
+  including a SNV beside an indel); and the held-out
   samples' phased haplotypes at the same sites, for validation by
-  simulation. Written to ``WORK/dense/chrN.npz``, with a site-count summary.
+  simulation. Written to ``WORK/dense/chrN.npz``, stamped with the inputs
+  that made it, and a site-count summary.
 - ``package-dense --regions FILE --config FILE [--chrom N ...]``: the
   reference file, with the sites on GRCh38, GRCh37 and T2T-CHM13 (lifted
   and allele-checked as the base reference is), the regions' frequencies as
@@ -38,6 +41,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
@@ -68,19 +72,29 @@ _CHROM = re.compile(r"chr(\d+|X|Y)(?![0-9A-Za-z])")
 
 
 def _list(prefix: str) -> list[dict[str, Any]]:
-    """The bucket's objects under ``prefix``: name, size and (when GCS has
-    one; composite objects don't) base64 MD5."""
+    """The bucket's objects under ``prefix``: name, size, generation and
+    (when GCS has one; composite objects don't) base64 MD5."""
     items: list[dict[str, Any]] = []
     token = None
     while True:
-        query = {"prefix": prefix, "fields": "items(name,size,md5Hash),nextPageToken"}
+        query = {
+            "prefix": prefix,
+            "fields": "items(name,size,generation,md5Hash),nextPageToken",
+        }
         if token:
             query["pageToken"] = token
         url = f"https://storage.googleapis.com/storage/v1/b/{BUCKET}/o?"
-        with urllib.request.urlopen(url + urllib.parse.urlencode(query)) as r:
+        with urllib.request.urlopen(
+            url + urllib.parse.urlencode(query), timeout=120
+        ) as r:
             page = json.load(r)
         items += [
-            {"name": i["name"], "size": int(i["size"]), "md5": i.get("md5Hash")}
+            {
+                "name": i["name"],
+                "size": int(i["size"]),
+                "generation": str(i["generation"]),
+                "md5": i.get("md5Hash"),
+            }
             for i in page.get("items", [])
         ]
         token = page.get("nextPageToken")
@@ -129,6 +143,10 @@ def select_phased(
 Opener = Callable[[str, int], BinaryIO]
 
 
+class RangeIgnored(OSError):
+    """The server sent the whole object for a request from a byte offset."""
+
+
 def _open_from(url: str, start: int) -> BinaryIO:
     """The object from byte ``start``; a response that ignored the Range
     header is refused so that resuming can't append the file to itself."""
@@ -138,7 +156,7 @@ def _open_from(url: str, start: int) -> BinaryIO:
     response = urllib.request.urlopen(request, timeout=120)
     if start and response.status != 206:
         response.close()
-        raise OSError(f"{url}: no partial content for bytes={start}-")
+        raise RangeIgnored(f"{url}: no partial content for bytes={start}-")
     stream: BinaryIO = response
     return stream
 
@@ -152,17 +170,31 @@ def _md5(path: Path) -> str:
 
 
 def download(
-    url: str, size: int, md5: str | None, dest: Path, opener: Opener = _open_from
+    url: str,
+    size: int,
+    md5: str | None,
+    dest: Path,
+    opener: Opener = _open_from,
+    *,
+    generation: str = "0",
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """``url`` to ``dest`` through ``dest.partial``, resuming a partial file
-    across attempts and runs, then checked against ``size`` and ``md5``. A
-    file that fails the check is deleted, so the next run starts over."""
+    """``url`` to ``dest`` through a partial file named for the object's
+    ``generation``, resuming it across attempts and runs, then checked
+    against ``size`` and ``md5``. ``url`` must name that generation too, so
+    a replaced object never resumes another one's bytes. A file that fails
+    the check is deleted, so the next run starts over."""
     if dest.is_file() and dest.stat().st_size == size:
         if md5 is None or _md5(dest) == md5:
             return
         dest.unlink()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    partial = dest.with_name(dest.name + ".partial")
+    partial = dest.with_name(f"{dest.name}.{generation}.partial")
+    for stale in dest.parent.glob(f"{dest.name}.*.partial"):
+        if stale != partial:
+            stale.unlink()
+    if md5 is None:
+        print(f"warning: {dest.name} has no MD5; checking its size only", flush=True)
     for attempt in range(_ATTEMPTS):
         start = partial.stat().st_size if partial.is_file() else 0
         if start > size:
@@ -174,9 +206,14 @@ def download(
             with opener(url, start) as r, partial.open("ab") as out:
                 for chunk in iter(lambda: r.read(_CHUNK), b""):
                     out.write(chunk)
+        except RangeIgnored:
+            # Start over from byte 0 rather than fail every later run too.
+            partial.unlink()
+            continue
         except OSError:
             if attempt == _ATTEMPTS - 1:
                 raise
+            sleep(min(60.0, 2.0**attempt))
             continue
         if partial.stat().st_size == size:
             break
@@ -197,7 +234,8 @@ def fetch_phased(work: Path, chromosomes: Iterable[int]) -> Path:
         for o in objects:
             dest = folder / o["name"].rsplit("/", 1)[-1]
             print(f"chr{c}: {dest.name} ({o['size'] / 1e9:.2f} GB)", flush=True)
-            download(_http(o["name"]), o["size"], o["md5"], dest)
+            url = f"{_http(o['name'])}?generation={o['generation']}"
+            download(url, o["size"], o["md5"], dest, generation=o["generation"])
             manifest.append({"chrom": c, "file": dest.name, **o})
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "manifest.json"
@@ -278,15 +316,17 @@ def _contig(bcf: Path, chrom: int) -> str:
 def _records(
     bcf: Path, sites: Path, groups: Path, holdout: list[str], regions: int
 ) -> Iterator[str]:
-    """The query lines of the chip sites' biallelic SNVs: POS, REF, ALT, each
-    region's AC and AN, then the held-out samples' GTs run together."""
+    """The query lines of the chip sites' biallelic records, SNVs and indels
+    alike (so that a SNV sharing its position with an indel can be dropped):
+    POS, REF, ALT, each region's AC and AN, then (with held-out samples)
+    their GTs run together, in the order of ``holdout``."""
     counts = "".join(f"\t%AC_g{j}\t%AN_g{j}" for j in range(regions))
-    query = ["bcftools", "query", "-f", f"%POS\t%REF\t%ALT{counts}\t[%GT]\n"]
+    genotypes = "\t[%GT]" if holdout else ""
+    query = ["bcftools", "query", "-f", f"%POS\t%REF\t%ALT{counts}{genotypes}\n"]
     if holdout:
         query[2:2] = ["-s", ",".join(holdout)]
     view = subprocess.Popen(
-        ["bcftools", "view", "-T", str(sites), "-v", "snps", "-m2", "-M2",
-         "-Ou", str(bcf)],
+        ["bcftools", "view", "-T", str(sites), "-m2", "-M2", "-Ou", str(bcf)],
         stdout=subprocess.PIPE,
     )  # fmt: skip
     fill = subprocess.Popen(
@@ -319,38 +359,53 @@ def _haplotypes(gt: str, samples: int) -> np.ndarray:
 
 def dense_chromosome(
     bcf: Path, chrom: int, positions: np.ndarray, groups: dict[str, int],
-    holdout: list[str], out: Path,
+    holdout: list[str], out: Path, identity: dict[str, Any],
 ) -> dict[str, int]:  # fmt: skip
     """One chromosome's counts and held-out haplotypes at the chip sites,
-    written to ``out``; returns its site counts."""
-    contig = _contig(bcf, chrom)
+    written to ``out`` with the ``identity`` of the inputs that made it;
+    returns its site counts."""
     regions = len(REGIONS)
     out.parent.mkdir(parents=True, exist_ok=True)
-    sites = out.with_suffix(".sites.tsv")
-    sites.write_text("".join(f"{contig}\t{p}\n" for p in positions), encoding="utf-8")
-    group_file = out.with_suffix(".groups.tsv")
-    group_file.write_text(
-        "".join(f"{s}\tg{j}\n" for s, j in groups.items()), encoding="utf-8"
-    )
-    pos, ref, alt, counts, haps = [], [], [], [], []
-    for line in _records(bcf, sites, group_file, holdout, regions):
-        fields = line.rstrip("\n").split("\t")
-        pos.append(int(fields[0]))
-        ref.append(fields[1])
-        alt.append(fields[2])
-        counts.append([int(x) for x in fields[3 : 3 + 2 * regions]])
-        if holdout:
-            haps.append(_haplotypes(fields[3 + 2 * regions], len(holdout)))
+    pos: list[int] = []
+    ref: list[str] = []
+    alt: list[str] = []
+    counts: list[list[int]] = []
+    haps: list[np.ndarray] = []
+    if len(positions):
+        contig = _contig(bcf, chrom)
+        sites = out.with_suffix(".sites.tsv")
+        sites.write_text(
+            "".join(f"{contig}\t{p}\n" for p in positions), encoding="utf-8"
+        )
+        group_file = out.with_suffix(".groups.tsv")
+        group_file.write_text(
+            "".join(f"{s}\tg{j}\n" for s, j in groups.items()), encoding="utf-8"
+        )
+        for line in _records(bcf, sites, group_file, holdout, regions):
+            fields = line.rstrip("\n").split("\t")
+            pos.append(int(fields[0]))
+            ref.append(fields[1])
+            alt.append(fields[2])
+            counts.append([int(x) for x in fields[3 : 3 + 2 * regions]])
+            if holdout:
+                haps.append(_haplotypes(fields[3 + 2 * regions], len(holdout)))
+        sites.unlink()
+        group_file.unlink()
     position = np.array(pos, dtype=np.int64)
     ac_an = np.array(counts, dtype=np.int64).reshape(len(pos), regions, 2)
     ac, an = ac_an[..., 0], ac_an[..., 1]
     total = ac.sum(axis=1) / np.maximum(an.sum(axis=1), 1)
-    # A position twice is a split multi-allelic site: which allele is "alt"
-    # depends on the record, so neither is kept.
+    snv = np.array(
+        [len(r) == 1 and len(a) == 1 for r, a in zip(ref, alt, strict=True)], dtype=bool
+    )
+    # A position twice is a split multi-allelic site (SNVs, or a SNV and an
+    # indel): which allele is "alt" depends on the record, so none is kept.
     _, first, seen = np.unique(position, return_index=True, return_counts=True)
     single = np.zeros(len(pos), dtype=bool)
     single[first[seen == 1]] = True
-    keep = single & (np.minimum(total, 1 - total) >= MIN_MAF) & (an.min(axis=1) > 0)
+    keep = (
+        snv & single & (np.minimum(total, 1 - total) >= MIN_MAF) & (an.min(axis=1) > 0)
+    )
     hap = (
         np.array(haps, dtype=np.uint8)[keep]
         if holdout
@@ -364,23 +419,36 @@ def dense_chromosome(
         ac=ac[keep].astype(np.uint16),
         an=an[keep].astype(np.uint16),
         holdout_haplotypes=hap,
-        holdout_samples=np.array(holdout),
+        holdout_samples=np.array(holdout, dtype=str),
+        identity=np.array(json.dumps(identity, sort_keys=True)),
     )
-    sites.unlink()
-    group_file.unlink()
     return {
         "chip_sites": len(positions),
-        "snv_records": len(pos),
-        "multiallelic_dropped": int((~single).sum()),
+        "snv_records": int(snv.sum()),
+        "multiallelic_dropped": int((snv & ~single).sum()),
         "kept": int(keep.sum()),
+    }
+
+
+def inputs_identity(work: Path, target: Path) -> dict[str, Any]:
+    """What a ``dense`` output depends on besides its BCF: the chip target,
+    the training/held-out split and the sample metadata. package-dense
+    refuses to combine chromosomes whose identities differ."""
+    return {
+        "chip_target": target.name,
+        "chip_target_sha256": _sha256(target),
+        "train_sha256": _sha256(work / "sets" / "train.txt"),
+        "holdout_sha256": _sha256(work / "sets" / "holdout.txt"),
+        "metadata_sha256": _sha256(work / "data" / "gnomad_meta_v1.tsv"),
+        "min_maf": MIN_MAF,
     }
 
 
 def build_dense(work: Path, target: Path, chromosomes: Iterable[int]) -> dict[str, Any]:
     sites = chip_sites(target)
+    identity = inputs_identity(work, target)
     folder = work / "phased"
-    summary: dict[str, Any] = {"chip_target": target.name, "chip_target_sha256": _sha256(target),
-                               "min_maf": MIN_MAF, "chromosomes": {}}  # fmt: skip
+    summary: dict[str, Any] = {**identity, "chromosomes": {}}
     groups: dict[str, int] | None = None
     holdout: list[str] = []
     for c in chromosomes:
@@ -398,25 +466,25 @@ def build_dense(work: Path, target: Path, chromosomes: Iterable[int]) -> dict[st
             summary["holdout_samples"] = len(holdout)
         counts = dense_chromosome(
             bcfs[0], c, sites.get(c, np.zeros(0, np.int64)), groups, holdout,
-            work / "dense" / f"chr{c}.npz",
+            work / "dense" / f"chr{c}.npz", identity,
         )  # fmt: skip
         summary["chromosomes"][str(c)] = counts
         print(f"chr{c}: {counts}", flush=True)
-    totals = {
+    out = work / "dense" / "summary.json"
+    known = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else {}
+    if all(known.get(k) == v for k, v in identity.items()):
+        summary["chromosomes"] = {
+            **known.get("chromosomes", {}),
+            **summary["chromosomes"],
+        }
+    summary["totals"] = {
         key: sum(v[key] for v in summary["chromosomes"].values())
         for key in ("chip_sites", "snv_records", "multiallelic_dropped", "kept")
     }
-    summary["totals"] = totals
-    out = work / "dense" / "summary.json"
-    known = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else {}
-    known_chroms = (
-        known.get("chromosomes", {})
-        if known.get("chip_target_sha256") == summary["chip_target_sha256"]
-        else {}
-    )
-    summary["chromosomes"] = {**known_chroms, **summary["chromosomes"]}
     out.write_text(json.dumps(summary, indent=1), encoding="utf-8")
-    print(f"totals: {totals}\n{out}")
+    print(
+        f"totals over {len(summary['chromosomes'])} chromosomes: {summary['totals']}\n{out}"
+    )
     return summary
 
 
@@ -444,11 +512,22 @@ def package_dense(
         raise SystemExit(f"{regions.name} holds other regions than regions.py")
     chroms, pos, ref, alt, ac, an = [], [], [], [], [], []
     included = []
-    for c in chromosomes:
+    identity: dict[str, Any] | None = None
+    for c in sorted(set(chromosomes)):
         path = work / "dense" / f"chr{c}.npz"
         if not path.is_file():
             raise SystemExit(f"{path} is missing; run the dense step first")
         with np.load(path, allow_pickle=False) as data:
+            made_from = (
+                json.loads(str(data["identity"])) if "identity" in data.files else None
+            )
+            if made_from is None or (identity is not None and made_from != identity):
+                raise SystemExit(
+                    f"{path.name} was built from other inputs (chip target, sample "
+                    "split or metadata) than the chromosomes before it; rerun the "
+                    "dense step for every chromosome"
+                )
+            identity = made_from
             chroms.append(np.full(len(data["pos"]), c, dtype=np.uint8))
             pos.append(data["pos"])
             ref.append(data["ref"])
@@ -481,6 +560,7 @@ def package_dense(
     alt_counts = np.concatenate(ac).astype(np.int64)
     called = np.concatenate(an).astype(np.int64)
     arrays["P"] = _quantise(frequency(alt_counts, called))
+    assert identity is not None
     summary_path = work / "dense" / "summary.json"
     summary = (
         json.loads(summary_path.read_text(encoding="utf-8"))
@@ -497,9 +577,7 @@ def package_dense(
         "chromosomes": included,
         "sites": len(position),
         "lifted": lifted,
-        "chip_target": summary.get("chip_target"),
-        "chip_target_sha256": summary.get("chip_target_sha256"),
-        "min_maf": MIN_MAF,
+        "inputs": identity,
         "training_samples": summary.get("training_samples"),
         "method": "supervised: each region's alt-allele frequency over its training "
         "samples (the base reference's split), (alt + 0.5) / (called + 1)",

@@ -345,6 +345,7 @@ def main() -> None:
     args = parser.parse_args()
     if any(not 1 <= c <= 22 for c in args.chrom):
         parser.error("--chrom takes autosomes, 1 to 22")
+    args.chrom = sorted(set(args.chrom))
     if args.step in ("fetch-phased", "dense", "package-dense"):
         _dense_step(parser, args)
     elif args.step == "fetch":
