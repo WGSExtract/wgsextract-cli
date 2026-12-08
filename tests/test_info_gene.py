@@ -229,7 +229,7 @@ def test_1166_missing_data_is_named_with_the_command_that_makes_it(
     assert commands["consequence"].startswith("wgsextract vep run --vcf-input")
     assert commands["clinvar"].startswith("wgsextract vcf clinvar")
     assert commands["gnomad"].startswith("wgsextract vcf gnomad")
-    assert commands["acmg"].startswith("wgsextract vcf acmg")
+    assert commands["acmg"].startswith("wgsextract health acmg")
     assert "alignment_missing" in commands
     assert result["details"]["coverage"] == {"status": "missing"}
     assert {w["code"] for w in result["warnings"]} >= {

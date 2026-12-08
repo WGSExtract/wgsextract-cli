@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
+import os
 import shutil
+import stat
 from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.utils import WGSExtractError
 
 MANIFEST = Path(__file__).parents[1] / "assets" / "resource_mirrors.json"
@@ -34,6 +39,123 @@ def mirror_for(url: str) -> dict[str, Any] | None:
 
 class MirrorError(OSError):
     """A mirror was unavailable or failed its integrity check."""
+
+
+def _part_staging(part: Path) -> tuple[Path, ...]:
+    """A mirror part and the files its resumable download keeps beside it."""
+    suffixes = (".partial", ".partial.source", ".partial.segments")
+    return (part, *(Path(f"{part}{suffix}") for suffix in suffixes))
+
+
+def mirror_staging_paths(entry: dict[str, Any], work: Path) -> tuple[Path, ...]:
+    """The staging folder, assembled file and part downloads a mirror reuses."""
+    paths = [work, work / "assembled"]
+    for index in range(len(entry["parts"])):
+        paths.extend(_part_staging(work / f"part{index:04d}"))
+    return tuple(paths)
+
+
+def is_staging_link(path: Path) -> bool:
+    """Whether a staging path is a symlink, junction or other link reparse point."""
+    try:
+        return is_reparse_link(os.lstat(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _staging_refusal(path: Path) -> str | None:
+    if is_staging_link(path):
+        return "must not be a symbolic link"
+    if not read_scope.may_follow(path):
+        return "is outside the allowed folders"
+    return None
+
+
+def require_mirror_staging(entry: dict[str, Any], work: Path) -> None:
+    """Refuse linked or out-of-scope staging before a mirror writes any of it.
+
+    Raised as a WGSExtractError, not a MirrorError, so it stops the download
+    instead of falling back to upstream.
+    """
+    for path in mirror_staging_paths(entry, work):
+        if refusal := _staging_refusal(path):
+            raise WGSExtractError(f"Mirror staging path ({path}) {refusal}.")
+
+
+def _check_staging(*paths: Path) -> None:
+    for path in paths:
+        if refusal := _staging_refusal(path):
+            raise MirrorError(f"mirror staging path ({path}) {refusal}")
+
+
+def _verify_folder(path: Path, folder: int) -> None:
+    """Confirm the opened folder is still the allowed one at ``path.parent``.
+
+    O_NOFOLLOW guards only the folder itself, so an ancestor swapped for a
+    link after the scope check would lead the open outside the allowed
+    folders. Checked before the file is opened, so O_CREAT can't create it
+    outside them.
+    """
+    changed = MirrorError(f"mirror staging path ({path}) changed when opened")
+    try:
+        named = os.stat(path.parent)
+    except OSError as exc:
+        raise changed from exc
+    if not read_scope.may_follow(path) or not os.path.samestat(named, os.fstat(folder)):
+        raise changed
+
+
+def _open_staged(path: Path, flags: int, mode: str) -> IO[bytes]:
+    """Open a staged file without following a link at it or its folder.
+
+    POSIX opens relative to the verified folder with O_NOFOLLOW; elsewhere the
+    opened file must still be the regular, unlinked file at ``path``. A file
+    opened for writing must have no other hard link, which could be a file
+    outside the allowed folders.
+    """
+    _check_staging(path)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    flags |= nofollow | getattr(os, "O_BINARY", 0)
+    relative = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
+    folder = None
+    try:
+        if relative:
+            folder = os.open(
+                path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow
+            )
+            _verify_folder(path, folder)
+            fd = os.open(path.name, flags, 0o666, dir_fd=folder)
+        else:
+            # Known residual risk on Windows: the open resolves the folders at
+            # that moment, and the lstat below resolves through them again, so
+            # a folder swapped for a junction between the scope check and the
+            # open isn't caught, and O_CREAT may first create an empty file
+            # outside the allowed folders. It needs a concurrent local writer
+            # in the library.
+            fd = os.open(path, flags, 0o666)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.EMLINK):
+            raise MirrorError(
+                f"mirror staging path ({path}) must not be a symbolic link"
+            ) from exc
+        raise
+    finally:
+        if folder is not None:
+            os.close(folder)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise MirrorError(f"mirror staging path ({path}) is not a regular file")
+        if flags & (os.O_WRONLY | os.O_RDWR) and opened.st_nlink != 1:
+            raise MirrorError(f"mirror staging path ({path}) has another hard link")
+        if not relative:
+            named = os.lstat(path)
+            if is_reparse_link(named) or not os.path.samestat(named, opened):
+                raise MirrorError(f"mirror staging path ({path}) changed when opened")
+        return os.fdopen(fd, mode)
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def mirror_chunks(
@@ -64,9 +186,10 @@ def mirror_chunks(
     digest = hashlib.sha256()
     size = 0
     start = 0
+    _check_staging(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if assembled is not None:
-        with assembled.open("r+b") as saved:
+        with _open_staged(assembled, os.O_RDWR, "r+b") as saved:
             for pinned in entry["parts"]:
                 checksum = hashlib.sha256()
                 candidate = digest.copy()
@@ -99,6 +222,7 @@ def mirror_chunks(
             if progress_callback:
                 progress_callback(offset + current, entry["size"], speed)
 
+        _check_staging(*_part_staging(part))
         complete = part.is_file() and verify_download_sha256(
             str(part), pinned["sha256"]
         )
@@ -113,16 +237,18 @@ def mirror_chunks(
             large=large,
         ):
             raise MirrorError(f"could not verify {pinned['url']}")
-        if part.stat().st_size != pinned["size"]:
-            part.unlink()
-            raise MirrorError(f"size mismatch for {pinned['url']}")
-        with part.open("rb") as source:
-            while chunk := source.read(1 << 20):
+        with _open_staged(part, os.O_RDONLY, "rb") as source:
+            matches = os.fstat(source.fileno()).st_size == pinned["size"]
+            while matches and (chunk := source.read(1 << 20)):
                 if cancel_event and cancel_event.is_set():
                     raise MirrorError("download cancelled")
                 digest.update(chunk)
                 size += len(chunk)
                 yield chunk
+        if not matches:
+            # Closed first: Windows can't delete an open file.
+            part.unlink()
+            raise MirrorError(f"size mismatch for {pinned['url']}")
         if not (keep_staged and complete):
             part.unlink()
     if digest.hexdigest() != entry["sha256"] or size != entry["size"]:
@@ -148,9 +274,11 @@ def download_mirror(
     if expected_sha256 and expected_sha256.lower() != entry["sha256"]:
         logging.warning("MIRROR_FALLBACK: mirror differs from requested SHA-256.")
         return False
+    require_mirror_staging(entry, work)
     try:
         work.mkdir(parents=True, exist_ok=True)
-        with staged.open("ab") as output:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        with _open_staged(staged, flags, "ab") as output:
             for chunk in mirror_chunks(
                 entry,
                 work,

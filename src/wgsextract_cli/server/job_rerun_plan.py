@@ -9,7 +9,11 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
-from wgsextract_cli.core.resource_mirrors import mirror_for
+from wgsextract_cli.core.resource_mirrors import (
+    is_staging_link,
+    mirror_for,
+    mirror_staging_paths,
+)
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .analysis_downloads import analysis_files, can_review
@@ -22,7 +26,11 @@ from .operations import (
     job_deletes_data,
     params_from_json,
 )
-from .reference_resources import resource_download_files, resource_transfer_size
+from .reference_resources import (
+    resource_download_files,
+    resource_extra_folders,
+    resource_transfer_size,
+)
 from .transport import DownloadRerun, OfflineRerun
 
 
@@ -56,11 +64,21 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
         files = analysis or catalog_files(params)
         if not files:
             raise _original_tool()
-        for _, destination in files:
+        for source, destination in files:
             guard.check_path("download destination", destination)
             for suffix in (".partial", ".partial.source", ".partial.segments"):
                 guard.check_path("download staging", Path(f"{destination}{suffix}"))
+            _check_mirror_staging(guard, source, destination)
+        extra_folders = [folder.resolve() for folder in resource_extra_folders(params)]
+        for folder in extra_folders:
+            guard.check_path("download destination", folder)
         destinations = [path.resolve() for _, path in files]
+        folders = sorted(
+            {
+                *(str(path.parent) for path in destinations),
+                *(str(folder) for folder in extra_folders),
+            }
+        )
         sources = [[source, *_mirror_sources(source)] for source, _ in files]
         origins = {_origin(source) for group in sources for source in group}
         github = any(
@@ -99,6 +117,7 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             selection,
             sources,
             [str(path) for path in destinations],
+            folders,
             sorted(origins),
             size,
         ]
@@ -108,9 +127,24 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
         plan=hashlib.sha256(signature.encode()).hexdigest(),
         origins=sorted(origins),
         files=sorted({path.name for _, path in files}),
-        folders=sorted({str(path.parent) for path in destinations}),
+        folders=folders,
         download_bytes=size,
     )
+
+
+def _check_mirror_staging(guard: PathGuard, source: str, destination: Path) -> None:
+    """A mirror resumes by truncating its staged files, so refuse links there."""
+    entry = mirror_for(source)
+    if entry is None:
+        return
+    for path in mirror_staging_paths(entry, Path(f"{destination}.mirror")):
+        guard.check_path("download staging", path)
+        if is_staging_link(path):
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                f"'download staging': {path} must not be a symbolic link.",
+            )
 
 
 def check_finished(job: JobSnapshot) -> None:

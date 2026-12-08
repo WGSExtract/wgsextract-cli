@@ -21,7 +21,7 @@ export function referenceSection(route: string): ReferenceSection | null {
 }
 
 export function referenceGenomeHref(code?: string): string {
-  return code ? `#${referenceGenomesRoute}?genome=${encodeURIComponent(code)}` : `#${referenceGenomesRoute}`;
+  return code ? `/next/${referenceGenomesRoute}?genome=${encodeURIComponent(code)}` : `/next/${referenceGenomesRoute}`;
 }
 
 export function referenceRevisionFromJobs(jobs: readonly Job[]): string {

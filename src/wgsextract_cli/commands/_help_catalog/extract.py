@@ -15,10 +15,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "<input stem>_mtDNA.bam (+ .bai).",
         "wgsextract extract mt-bam --input sample.cram",
     ),
-    "extract bam-subset": _h(
-        "<input stem>_subset.bam (+ .bai).",
-        "wgsextract extract bam-subset --input sample.cram --fraction 0.1",
-    ),
     "extract ydna-bam": _h(
         "<input stem>_Y.bam (+ .bai).",
         "wgsextract extract ydna-bam --input sample.cram",

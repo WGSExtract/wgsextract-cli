@@ -7,9 +7,10 @@ const shutdownDeadlineMs = 10_000;
 interface ShutdownControllerOptions {
     getServer: () => Server | undefined;
     terminateAllProcesses: () => Promise<void>;
+    onShutdown?: () => Promise<void>;
 }
 
-export function createShutdownController({ getServer, terminateAllProcesses }: ShutdownControllerOptions) {
+export function createShutdownController({ getServer, terminateAllProcesses, onShutdown }: ShutdownControllerOptions) {
     let isShuttingDown = false;
     const stopProcesses = () => terminateAllProcesses().catch((error: unknown) => console.warn(errorMessage(error)));
     const shutdown = (reason: string) => {
@@ -21,7 +22,8 @@ export function createShutdownController({ getServer, terminateAllProcesses }: S
         const exit = () => process.exit(exitCode);
         getServer()?.close();
         setTimeout(exit, shutdownDeadlineMs).unref();
-        void stopProcesses().finally(exit);
+        const closeExtras = onShutdown ? onShutdown().catch((error: unknown) => console.warn(errorMessage(error))) : Promise.resolve();
+        void Promise.all([stopProcesses(), closeExtras]).finally(exit);
     };
     return {
         shutdown,

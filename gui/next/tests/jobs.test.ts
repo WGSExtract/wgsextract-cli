@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
+import {
+  decodeEvent,
+  fraction,
+  groupJobs,
+  jobMayHaveStarted,
+  JobRequestError,
+  onlineOnlyName,
+  type Job,
+} from "../src/jobs/api.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
@@ -147,14 +155,14 @@ test("#2009: only later, matching successes resolve independent attempts", () =>
   const created = "2026-01-01T04:20:00Z";
   const later = "2026-01-01T04:25:00Z";
   const jobs: Job[] = [
-    { id: "resolved", op: "score/pgs", status: "failed", created, analysis_key: "height" },
-    { id: "different-score", op: "score/pgs", status: "failed", created, analysis_key: "bmi" },
-    { id: "newer-failure", op: "score/pgs", status: "failed", created: later, analysis_key: "height" },
-    { id: "success", op: "score/pgs", status: "succeeded", created: later, analysis_key: "height" },
-    { id: "dismissed", op: "bam/index", status: "failed", created },
-    { id: "ancestor", op: "bam/index", status: "failed", created },
-    { id: "retry", op: "bam/index", status: "failed", created, rerun_of: "ancestor" },
-    { id: "success-after-retry", op: "bam/index", status: "succeeded", created: later, rerun_of: "retry" },
+    { id: "resolved", op: "health/pgs", status: "failed", created, analysis_key: "height" },
+    { id: "different-score", op: "health/pgs", status: "failed", created, analysis_key: "bmi" },
+    { id: "newer-failure", op: "health/pgs", status: "failed", created: later, analysis_key: "height" },
+    { id: "success", op: "health/pgs", status: "succeeded", created: later, analysis_key: "height" },
+    { id: "dismissed", op: "reads/index", status: "failed", created },
+    { id: "ancestor", op: "reads/index", status: "failed", created },
+    { id: "retry", op: "reads/index", status: "failed", created, rerun_of: "ancestor" },
+    { id: "success-after-retry", op: "reads/index", status: "succeeded", created: later, rerun_of: "retry" },
   ];
   const { attention, history, resolved } = groupJobs(jobs, new Set(["dismissed"]));
   assert.deepEqual(
@@ -219,13 +227,13 @@ test("#2101: older retained job links are still available past the former 50-job
 
 test("#2180: diagnosticAdvice routes vep_cache_missing to Reference data and missing FASTAs to Reference genomes", () => {
   const vepOnly = diagnosticAdvice({ code: "vep_cache_missing" });
-  assert.equal(vepOnly?.href, "#references/data");
+  assert.equal(vepOnly?.href, "/next/references/data");
   const vepWithCollapsedAdvice = diagnosticAdvice({ code: "vep_cache_missing" }, { reason: "reference_missing" });
-  assert.equal(vepWithCollapsedAdvice?.href, "#references/data");
+  assert.equal(vepWithCollapsedAdvice?.href, "/next/references/data");
   const missingFasta = diagnosticAdvice({ code: "reference_missing" }, { reason: "reference_missing" });
-  assert.equal(missingFasta?.href, "#references/genomes");
+  assert.equal(missingFasta?.href, "/next/references/genomes");
   const mismatch = diagnosticAdvice({ code: "assembly_mismatch" }, { reason: "reference_mismatch" });
-  assert.equal(mismatch?.href, "#references/genomes");
+  assert.equal(mismatch?.href, "/next/references/genomes");
 });
 
 test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes", () => {
@@ -237,17 +245,24 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
     error: { code: "public_data_missing", message: "Cancelled because this batch needs Microarray targets." },
   };
   assert.equal(needsPublicData(cancelledMicroarray), true);
-  assert.equal(publicDataHref(cancelledMicroarray), "#references/data");
-  assert.equal(publicDataHref({ op: "score/pgs" }), "#references/data");
-  assert.equal(publicDataHref({ op: "ref/clinvar" }), "#references/data");
-  assert.equal(publicDataHref({ op: "ref/library" }), "#references/genomes");
+  assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
+  assert.equal(publicDataHref({ op: "health/pgs" }), "/next/references/data");
+  assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
+  assert.equal(publicDataHref({ op: "ref/library" }), "/next/references/genomes");
   assert.equal(
     publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
-    "#references/genomes"
+    "/next/references/genomes"
   );
-  assert.equal(offlineRefHref("align"), "#references/genomes");
-  assert.equal(offlineRefHref("realign"), "#references/genomes");
-  assert.equal(offlineRefHref("ref/index"), "#references/genomes");
-  assert.equal(offlineRefHref("vep/run"), "#references/data");
-  assert.equal(offlineRefHref("microarray"), "#references/data");
+  assert.equal(offlineRefHref("reads/align"), "/next/references/genomes");
+  assert.equal(offlineRefHref("reads/realign"), "/next/references/genomes");
+  assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
+  assert.equal(offlineRefHref("vep/run"), "/next/references/data");
+  assert.equal(offlineRefHref("microarray"), "/next/references/data");
+});
+
+test("#2223: onlineOnlyName extracts filename from server message and falls back cleanly", () => {
+  assert.equal(onlineOnlyName("Make cloud.bam available on this device first.", "fallback"), "cloud.bam");
+  assert.equal(onlineOnlyName("Make a.bam, a.bam.bai available on this device first.", "fallback"), "a.bam, a.bam.bai");
+  assert.equal(onlineOnlyName("Unexpected error", "fallback"), "fallback");
+  assert.equal(onlineOnlyName(undefined, "fallback"), "fallback");
 });

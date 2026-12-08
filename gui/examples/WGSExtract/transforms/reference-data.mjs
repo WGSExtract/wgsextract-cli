@@ -269,7 +269,7 @@ export async function items(document) {
             usedFor: "Ancestral Roots & polygenic score percentiles",
             downloadSize: "~16 MB",
             installedBytes: sumPaths([details.ancestry?.file]),
-            tooltip: "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (qc ancestry), needs.",
+            tooltip: "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (ancestry admixture), needs.",
         }),
         row({
             id: "ybrowse",

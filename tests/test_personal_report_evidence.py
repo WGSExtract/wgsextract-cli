@@ -4,6 +4,7 @@ import gzip
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -52,7 +53,7 @@ def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
     _manifest(  # on a file made from Alice's alignment
         folder,
         "Alice_pharmcat",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((vcf, "vcf_input"),),
         status="failed",
     )
@@ -95,7 +96,7 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
 
     first_bam = str(first / "sample.bam")
     sorted_run = run(
-        "bam",
+        "reads",
         "sort",
         "--input",
         first_bam,
@@ -141,7 +142,7 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
         _manifest(
             folder,
             "relatedness",
-            "qc relate",
+            "ancestry relate",
             inputs=tuple(
                 (directory / "sample.bam", "input") for directory in (first, second)
             ),
@@ -191,14 +192,14 @@ def test_1221_report_keeps_explicit_pharmcat_outside_call_lineage(tmp_path, sele
     cyrius = _manifest(
         tmp_path,
         "cyrius",
-        "typing cyp2d6",
+        "health cyp2d6",
         inputs=((bam, "input"),),
         outputs=((calls, "pharmcat_outside_call"),),
     )
     pharmcat = _manifest(
         tmp_path,
         "pharmcat",
-        "vcf pharmcat",
+        "health pgx",
         inputs=((vcf, "vcf_input"), (calls, "pharmcat_outside_call")),
         status="failed",
     )
@@ -230,7 +231,7 @@ def test_in_a_workspace_runs_on_another_alignment_stay_out(tmp_path):
 
 def test_failed_pharmcat_and_clinvar_runs_show_their_errors(sample):
     vcf = sample / "HG002.vcf.gz"
-    for name, command in (("pgx", "vcf pharmcat"), ("cv", "vcf clinvar")):
+    for name, command in (("pgx", "health pgx"), ("cv", "vcf clinvar")):
         _manifest(
             sample,
             name,
@@ -246,10 +247,10 @@ def test_failed_pharmcat_and_clinvar_runs_show_their_errors(sample):
     assert "vcf clinvar needs java" in sections["clinvar"]["error"]
     pgx = sections["pharmacogenomics"]
     assert pgx["status"] == "ok"  # Cyrius ran
-    assert "vcf pharmcat needs java" in pgx["error"]
+    assert "health pgx needs java" in pgx["error"]
     assert [m["command"].split()[1:3] for m in pgx["missing"]] == [
-        ["vcf", "pharmcat"],
-        ["typing", "hla"],
+        ["health", "pgx"],
+        ["health", "hla"],
     ]
 
 
@@ -355,20 +356,94 @@ def test_messages_from_runs_keep_paths_out_of_the_documents(sample, tmp_path):
         "microarray",
         inputs=((sample / "HG002.cram", "input"),),
         status="failed",
-        error=f"cannot read {elsewhere}: no such file",
+        error=(
+            f"cannot read {elsewhere} or "
+            r"C:\Users\secret-win\ref\chip.tsv or /Users/secret-mac/ref/chip.bed: no such file"
+        ),
     )
     report = pr.build_report(sample)
     clinvar = report["sections"]["clinvar"]
     assert clinvar["warnings"][0]["message"].endswith(
         "see clinvar_pathogenic.confidence.tsv"
     )
-    assert "cannot read clinvar.vcf.gz" in report["sections"]["microarray"]["error"]
+    error = report["sections"]["microarray"]["error"]
+    assert "cannot read clinvar.vcf.gz or chip.tsv or chip.bed: no such file" in error
     for text in (
         pr.render_html(report),
         pr.render_markdown(report),
         json.dumps(report),
     ):
-        assert str(tmp_path) not in text and "secret-home" not in text
+        assert str(tmp_path) not in text
+        assert "secret-home" not in text
+        assert "secret-win" not in text
+        assert "secret-mac" not in text
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # Windows paths (backslash, forward slash, mixed, root, trailing separator)
+        (r"C:\Users\alice\sample.vcf.gz", "sample.vcf.gz"),
+        ("C:/Users/alice/sample.vcf.gz", "sample.vcf.gz"),
+        (r"C:\Users/alice\sample.vcf.gz", "sample.vcf.gz"),
+        (r"C:\sample.vcf.gz", "sample.vcf.gz"),
+        ("C:/sample.vcf.gz", "sample.vcf.gz"),
+        ("C:/", "…"),
+        ("C:\\", "…"),
+        ("C:/Users/alice/", "…"),
+        (r"C:\Users\alice" + "\\", "…"),
+        (
+            r"cannot read C:\Users\alice\sample.vcf.gz: no such file",
+            "cannot read sample.vcf.gz: no such file",
+        ),
+        (r"see 'D:\data\sub\b.vcf'", "see 'b.vcf'"),
+        # POSIX paths (multi-segment, trailing slash, flag assignment, quoted)
+        ("/home/alice/sample.vcf.gz", "sample.vcf.gz"),
+        ("/home/alice/", "…"),
+        ("/tmp/", "…"),
+        (
+            "cannot read /home/alice/sample.vcf.gz: no such file",
+            "cannot read sample.vcf.gz: no such file",
+        ),
+        ("--ref=/opt/refs/hg38.fa", "--ref=hg38.fa"),
+        ('see "/home/alice/a.vcf"', 'see "a.vcf"'),
+        # Non-paths that must stay untouched
+        ("/tmp", "/tmp"),
+        ("/", "/"),
+        ("relative/path/file.bam", "relative/path/file.bam"),
+        ("./local/file.bam", "./local/file.bam"),
+        ("~/home/file.bam", "~/home/file.bam"),
+        ("https://example.com/a/b/c", "https://example.com/a/b/c"),
+        ("file:///home/alice/a.bam", "file:///home/alice/a.bam"),
+        ("//server/share/file.bam", "//server/share/file.bam"),
+        (r"fooC:\bar\baz.txt", r"fooC:\bar\baz.txt"),
+        ("prefix-/a/b/c", "prefix-/a/b/c"),
+        ("1/2/3", "1/2/3"),
+    ],
+)
+def test_2311_path_scrubber_preserves_windows_and_posix_matching(raw, expected):
+    assert pr._scrub_absolute_paths(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("A:/" + "\x7f" * 100_000, "\x7f" * 100_000, id="windows-del-100k"),
+        pytest.param(
+            "A:/" + "!x7f" * 25_000, "!x7f" * 25_000, id="windows-codeql-witness-100k"
+        ),
+        pytest.param(
+            "/" + "\x7f" * 100_000, "/" + "\x7f" * 100_000, id="posix-single-100k"
+        ),
+        pytest.param("/a/" + "\x7f" * 100_000, "\x7f" * 100_000, id="posix-dir-100k"),
+    ],
+)
+def test_2311_path_scrubber_handles_hostile_100k_inputs_linearly(raw, expected):
+    start = time.perf_counter()
+    actual = pr._scrub_absolute_paths(raw)
+    elapsed = time.perf_counter() - start
+    assert actual == expected
+    assert elapsed < 0.5, f"path scrubbing took {elapsed:.3f}s on {len(raw)} chars"
 
 
 def test_a_build_comes_from_the_evidence_vcf_not_stale_facts(sample):

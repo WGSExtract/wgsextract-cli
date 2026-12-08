@@ -4,6 +4,14 @@ import type { Job } from "../src/jobs/api.ts";
 import { activeWork } from "../src/jobs/rail.ts";
 import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
 import {
+  fileIssue,
+  fileUnverified,
+  isGeneratedFile,
+  isGeneratedSubfolder,
+  referenceIssue,
+} from "../src/routes/library/model.ts";
+import { onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
+import {
   fileIsRunning,
   filterLibraryFileGroups,
   filterLibraryFiles,
@@ -13,6 +21,7 @@ import {
   summarizeFileTypes,
   summarizePerson,
 } from "../src/routes/library/person-summary.ts";
+import { repairPlan } from "../src/routes/library/repair-plan.ts";
 
 function makeFile(overrides: Partial<GenomeFile> & { id: string; name: string; tag: string }): GenomeFile {
   return {
@@ -94,7 +103,7 @@ test("summarizeCoverage prefers usable measured alignments and skips files being
 });
 
 test("summarizePerson tracks running progress, attention badges, quick fixes and filtering", () => {
-  const runningJob = makeJob({ id: "j-run", op: "realign", status: "running" });
+  const runningJob = makeJob({ id: "j-run", op: "reads/realign", status: "running" });
   const failedJob = makeJob({ id: "j-fail", op: "vcf/snp", status: "failed" });
   const ada: Person = {
     id: "ada",
@@ -185,7 +194,7 @@ test("summarizePerson tracks running progress, attention badges, quick fixes and
 test("SSE progress replaces the job snapshot atomically without mixing scope or stale ETA", () => {
   const runningJob = makeJob({
     id: "j-realign",
-    op: "realign",
+    op: "reads/realign",
     status: "running",
     progress: { stage: "align", fraction: 0.5, fraction_scope: "job", eta_s: 600 },
   });
@@ -321,7 +330,7 @@ test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassi
   });
   const indexUnassignedJob = makeJob({
     id: "j-idx",
-    op: "bam/index",
+    op: "reads/index",
     status: "queued",
     inputs: { paths: ["C:\\Data\\incoming.bam"] },
   });
@@ -426,7 +435,7 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
   });
   const runningByPerson = makeJob({
     id: "j-sam-person",
-    op: "align",
+    op: "reads/align",
     status: "queued",
   });
 
@@ -524,4 +533,129 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
     ),
     []
   );
+});
+
+test("online-only files summarize as neutral Online only without triggering unverified checks", () => {
+  const cloudBam = makeFile({
+    id: "cloud-bam",
+    name: "cloud.bam",
+    tag: "BAM",
+    status: "online_only",
+    depth: 30,
+  });
+  const localVcf = makeFile({
+    id: "local-vcf",
+    name: "local.vcf.gz",
+    tag: "VCF",
+    status: "ready",
+  });
+  assert.equal(fileUnverified(cloudBam), false);
+  assert.equal(summarizeCoverage([cloudBam]), undefined);
+
+  const person: Person = { id: "p-cloud", name: "Cloud Person", files: [cloudBam] };
+  const summary = summarizePerson(person, {
+    jobs: new Map(),
+    liveWork: new Map(),
+    jobProgress: () => undefined,
+    progress: {},
+  });
+  assert.equal(summary.statusTone, "neutral");
+  assert.equal(summary.statusLabel, "Online only");
+  assert.equal(summary.needsAttention, false);
+  assert.equal(summary.searchText.includes("online only"), true);
+
+  const cloudUnknown = makeFile({
+    id: "cloud-txt",
+    name: "23andme.txt",
+    tag: "unknown",
+    status: "online_only",
+    location: "/cloud/23andme.txt",
+  });
+  assert.equal(summarizeFileTypes([cloudBam, cloudUnknown]), "1 BAM · 1 Unknown");
+
+  assert.deepEqual(
+    onlineOnlyInputs({
+      values: { input: "/cloud/cloud.bam" },
+      library: { people: [person], unassigned: [localVcf], unlisted: [] },
+      multi: [{ path: "/cloud/cloud.bam", name: "cloud.bam", file: cloudBam }],
+    }).map(({ id }) => id),
+    ["cloud-bam"]
+  );
+});
+
+test("generated subfolder files and missing references are not flagged as fix errors", () => {
+  const generatedSubfolder = makeFile({
+    id: "sub-bam",
+    name: "unmapped.bam",
+    tag: "BAM",
+    folder: "WGSEv6",
+    status: "needs_fix",
+    readiness: { coordinate_sorted: false, index: "missing" },
+  });
+  assert.equal(isGeneratedSubfolder(generatedSubfolder), true);
+  assert.equal(fileIssue(generatedSubfolder), undefined);
+  assert.equal(fileUnverified(generatedSubfolder), false);
+
+  const missingRefTopLevel = makeFile({
+    id: "top-cram",
+    name: "lab_original.cram",
+    tag: "CRAM",
+    build: "GRCh38",
+    ref: "hg38",
+    readiness: {
+      coordinate_sorted: true,
+      index: "present",
+      catalog_reference: "missing",
+    },
+  });
+  assert.equal(isGeneratedSubfolder(missingRefTopLevel), false);
+  assert.equal(fileIssue(missingRefTopLevel), undefined);
+  assert.ok(referenceIssue(missingRefTopLevel));
+
+  const plan = repairPlan(
+    [{ id: "p1", name: "Tester", files: [generatedSubfolder, missingRefTopLevel] }],
+    [],
+    () => undefined
+  );
+  assert.equal(plan.items.length, 0);
+});
+
+test("explicit origin governs validation and stale indexes or uncompressed lab FASTQs are flagged", () => {
+  const generatedTopLevel = makeFile({
+    id: "gen-top",
+    name: "sample_1%_unsorted.bam",
+    tag: "BAM",
+    origin: "generated",
+    status: "needs_fix",
+    readiness: { coordinate_sorted: false, index: "missing" },
+  });
+  assert.equal(isGeneratedFile(generatedTopLevel), true);
+  assert.equal(fileIssue(generatedTopLevel), undefined);
+
+  const staleIndexOriginal = makeFile({
+    id: "lab-stale",
+    name: "lab.bam",
+    tag: "BAM",
+    origin: "lab",
+    location: "/lab/lab.bam",
+    readiness: { coordinate_sorted: true, index: "stale" },
+  });
+  assert.equal(isGeneratedFile(staleIndexOriginal), false);
+  assert.equal(fileIssue(staleIndexOriginal), "Index is older than file");
+  const stalePlan = repairPlan([{ id: "p1", name: "Tester", files: [staleIndexOriginal] }], [], () => undefined);
+  assert.equal(stalePlan.items.length, 1);
+  assert.equal(stalePlan.items[0].eligibility.kind, "eligible");
+  if (stalePlan.items[0].eligibility.kind === "eligible") {
+    assert.equal(stalePlan.items[0].eligibility.op, "reads/index");
+  }
+
+  const plainFastqOriginal = makeFile({
+    id: "lab-fq",
+    name: "reads_R1.fastq",
+    tag: "FASTQ",
+    origin: "lab",
+    status: "needs_fix",
+    readiness: { fastq_uncompressed: true },
+  });
+  assert.equal(fileIssue(plainFastqOriginal), "FASTQ is not gzipped");
 });

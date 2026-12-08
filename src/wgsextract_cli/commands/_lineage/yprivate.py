@@ -145,7 +145,7 @@ def _resolve_build(contigs: dict[str, int], chr_y: str, override: str | None) ->
         raise WGSExtractError(
             "lineage y-private supports GRCh38 (primary) and T2T-CHM13v2.0; "
             "GRCh37/hg19 has no installed marker set or callable mask here. "
-            "Realign to GRCh38 or T2T first (wgsextract realign)."
+            "Realign to GRCh38 or T2T first (wgsextract reads realign)."
         )
     return build
 
@@ -436,7 +436,7 @@ def run_y_private(params: YPrivateParams) -> None:
     if not is_vcf and not lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
             "lineage y-private reads an indexed BAM or CRAM, or a single-sample "
-            "VCF/BCF with FORMAT/AD. Align FASTQ with `wgsextract align` first."
+            "VCF/BCF with FORMAT/AD. Align FASTQ with `wgsextract reads align` first."
         )
     if not 0 < params.min_af <= 1:
         raise WGSExtractError("--min-af must be above 0 and at most 1.")

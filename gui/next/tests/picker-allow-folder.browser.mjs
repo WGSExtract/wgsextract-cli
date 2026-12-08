@@ -84,7 +84,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/#add`);
+    await page.goto(`${url}/next/add`);
     await page.getByRole("button", { name: "Choose files" }).click();
     await page.getByRole("button", { name: "Allow another folder…" }).click();
     const confirm = page.getByRole("group", { name: "Allow access to this folder?" });
@@ -164,7 +164,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/#add`);
+    await page.goto(`${url}/next/add`);
     await page.getByRole("button", { name: "Choose files" }).click();
     await page.getByRole("button", { name: "Allow another folder…" }).click();
     await page.getByRole("button", { name: "Allow folder", exact: true }).click();
@@ -184,7 +184,7 @@ test(
 
     // A failed server restart surfaces an explicit alert and does not refresh the picker.
     await apply.click();
-    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "WGS Extract couldn’t reload them" }).waitFor();
     assert.equal(browseCount, 1);
 
     // Retrying inline Apply now once the server can restart applies and refreshes the picker listing.
@@ -251,7 +251,7 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
     });
   });
 
-  await page.goto(`${url}/next/#tools/batch-file`);
+  await page.goto(`${url}/next/tools/batch-file`);
   await page.getByRole("button", { name: "Browse for Sample folder", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "existing", exact: true }).waitFor();
@@ -301,7 +301,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/#settings`);
+    await page.goto(`${url}/next/settings`);
     await page.getByRole("button", { name: "Add a folder…" }).click();
     await page.getByRole("button", { name: "Allow folder", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).waitFor();
@@ -324,7 +324,7 @@ test(
     jobRunning = false;
     failRestart = true;
     await apply.click();
-    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "WGS Extract couldn’t reload them" }).waitFor();
     assert.equal(await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).count(), 0);
 
     // Once idle and restart succeeds, Apply now clears the deferred prompt.
@@ -344,7 +344,7 @@ test("#2197: remote sessions do not expose folder-permission controls", { timeou
       rootsRestartRequired: true,
     })
   );
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   await page.getByText("/fixture/existing", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Add a folder…" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Remove" }).count(), 0);

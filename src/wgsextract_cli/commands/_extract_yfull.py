@@ -2,18 +2,22 @@
 
 An alignment already on T2T has its chrY and chrM reads extracted. Any other
 has its Y (and Y-associated) and mitochondrial reads extracted, realigned to
-the reference library's T2T CHM13 v2.0 with ``realign``, and the chrY and chrM
+the reference library's T2T CHM13 v2.0 with ``reads realign``, and the chrY and chrM
 reads of that alignment kept. Reads from other build's Y that map elsewhere on
 T2T (the X-transposed region, for one) are left out, as they would be from a
 whole-genome T2T alignment."""
 
 import logging
+import os
 import subprocess
+from collections.abc import Callable
+from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     resolve_reference_library,
@@ -32,19 +36,40 @@ T2T_FASTA = "chm13v2.0.fa.gz"
 SUFFIX = "_Y_MT_T2T.bam"
 
 
-def t2t_reference(ref: str | None) -> str:
+def find_t2t_reference(
+    ref: PathInput | None,
+    *,
+    allowed: Callable[[Path], bool] | None = None,
+) -> Path | None:
+    """Installed T2T CHM13 v2.0 FASTA in the genomes folder of the reference
+    library (``ref``'s, when it names a directory), or ``None`` when absent.
+    Never returns another build."""
+    may_read = allowed or read_scope.may_follow
+    ref_path = Path(os.path.expanduser(fspath(ref))) if ref else None
+    ref_dir = (
+        ref_path
+        if ref_path is not None and may_read(ref_path) and ref_path.is_dir()
+        else None
+    )
+    libraries = [resolve_reference_library()]
+    if ref_dir is not None:
+        libraries.insert(0, str(ref_dir))
+    folders = [Path(reference_genomes_dir(lib)) for lib in libraries]
+    if ref_dir is not None:
+        folders.insert(0, ref_dir)
+    for folder in dict.fromkeys(folders):
+        candidate = folder / T2T_FASTA
+        if may_read(candidate) and candidate.is_file():
+            return candidate
+    return None
+
+
+def t2t_reference(ref: PathInput | None) -> str:
     """The installed T2T CHM13 v2.0 FASTA: in the genomes folder of the
     reference library (--ref's, when it names one), else a UsageError."""
-    libraries = [resolve_reference_library()]
-    if ref and Path(ref).is_dir():
-        libraries.insert(0, ref)
-    folders = [Path(reference_genomes_dir(lib)) for lib in libraries]
-    if ref and Path(ref).is_dir():
-        folders.insert(0, Path(ref))
-    for folder in dict.fromkeys(folders):
-        fasta = folder / T2T_FASTA
-        if fasta.is_file():
-            return str(fasta)
+    fasta = find_t2t_reference(ref)
+    if fasta is not None:
+        return str(fasta)
     raise UsageError(
         f"--t2t realigns to T2T CHM13 v2.0 ({T2T_FASTA}), which is not installed. "
         f"Install it from Reference Data (wgsextract ref library --install "
@@ -55,19 +80,19 @@ def t2t_reference(ref: str | None) -> str:
 def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:
     """Realign ``reads`` to ``target`` in ``work``; the aligned BAM. Its
     intermediate outputs stay out of this command's result."""
-    from wgsextract_cli.api._specs.align import RealignParams
+    from wgsextract_cli.api._specs.reads import ReadsRealignParams
 
     from .realign import run_realign
 
     outdir = work / "realign"
-    params = RealignParams(
+    params = ReadsRealignParams(
         input=Path(reads),
         ref=Path(target),
         outdir=outdir,
         threads=threads,
         format="BAM",
     )
-    with execution_context.bound(result=CommandResult(command="realign")):
+    with execution_context.bound(result=CommandResult(command="reads realign")):
         run_realign(params)
     aligned = sorted(outdir.glob("*_aligned.bam"))
     if not aligned:
@@ -75,7 +100,13 @@ def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:
     return str(aligned[0])
 
 
-def y_mt_t2t(base: BaseArgs, input_path: str, threads: int | None) -> None:
+def y_mt_t2t(
+    base: BaseArgs,
+    input_path: str,
+    threads: int | None,
+    *,
+    ref: PathInput | None = None,
+) -> None:
     """Write ``<input>_Y_MT_T2T.bam``: the input's chrY and chrM reads on T2T
     CHM13 v2.0, realigned there unless the input already is."""
     from .extract import _extract_regions, y_selection
@@ -97,7 +128,7 @@ def y_mt_t2t(base: BaseArgs, input_path: str, threads: int | None) -> None:
         current_result().add_output(out_bam, "y_mt_t2t_bam")
         return
 
-    target = t2t_reference(base.ref)
+    target = t2t_reference(ref if ref is not None else base.ref)
     try:
         with scratch_directory(base.outdir, prefix=".yfull_") as folder:
             work = Path(folder)

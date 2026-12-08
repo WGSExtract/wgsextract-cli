@@ -15,7 +15,9 @@ import { appVersion } from "./app-version.js";
 import { takeNativePickerEndpoint } from "./path-picker.js";
 import { createProcessManager } from "./process-runner.js";
 import { takeApiToken } from "./request-guard.js";
+import { createRemoteListener } from "./remote-listener.js";
 import { createRequestHandler } from "./routes.js";
+import { syncRemoteListenerFromConfig } from "./routes/remote-access.js";
 import { forgetSetupWithStaleTools } from "./setup-runner.js";
 import { loadBundleState, replaceBundleContext } from "./bundle-state.js";
 import { migrateNetworkSettingsAfterCompletedSetup, readEffectiveNetworkMode } from "./network-settings.js";
@@ -65,6 +67,7 @@ const initialRuntime = await withWorkspaceUse(async () => {
 });
 let bundleRuntime = { ...initialRuntime, localizedBundleLoader: localizedLoader(initialRuntime, Boolean(args.bundle)) };
 let server: Server | undefined;
+let boundDesktopPort = port;
 let bundleChangeInFlight = false;
 /** Loading a bundle and moving its workspace both replace the running bundle, so only one may run at a time. */
 async function exclusively<Result>(change: () => Promise<Result>): Promise<Result> {
@@ -79,9 +82,18 @@ async function exclusively<Result>(change: () => Promise<Result>): Promise<Resul
         bundleChangeInFlight = false;
     }
 }
+const isWildcardHost = host === "0.0.0.0" || host === "::";
+let requestHandler: ReturnType<typeof createRequestHandler> | undefined;
+const remoteListener = createRemoteListener({
+    getDesktopPort: () => boundDesktopPort,
+    handleRequest: (request, response) => {
+        if (requestHandler) return requestHandler(request, response);
+    },
+});
 const shutdownController = createShutdownController({
     getServer: () => server,
     terminateAllProcesses,
+    onShutdown: () => remoteListener.stop(),
 });
 const devReload = createDevReload({ enabled: enableDevReload, distRoot, webRoot });
 const requestContext: RequestHandlerContext = {
@@ -97,9 +109,13 @@ const requestContext: RequestHandlerContext = {
     distRoot,
     enableDevReload,
     ...(enableDevReload ? { devReloadId: devReload.instanceId } : {}),
-    hostnames: ["0.0.0.0", "::", "127.0.0.1", "localhost"].includes(host) ? [] : [host],
+    // Keep the desktop listener's Host allow-list loopback-only unless bound to a single explicit host.
+    // Remote machine hostnames/IPs (including Tailscale) are scoped to the dedicated remote listener.
+    hostnames: ["0.0.0.0", "::", "127.0.0.1", "localhost", "::1"].includes(host) ? [] : [host],
     maxBodyBytes: 1_048_576,
     nativePicker,
+    remoteListener,
+    wildcardHost: isWildcardHost,
     repoRoot,
     runProcess,
     shutdown: shutdownController.shutdown,
@@ -111,6 +127,7 @@ const requestContext: RequestHandlerContext = {
             useBundleRuntime,
             terminateAllProcesses,
         );
+        void syncRemoteListener();
         return {
             bundleRootPath: nextRuntime.bundleRoot,
             sourceRootPath: nextRuntime.sourceBundleRoot,
@@ -139,10 +156,24 @@ const requestContext: RequestHandlerContext = {
         }
         finally {
             // From wherever the users workspace is recorded now, even when a step after the move itself failed.
-            if (started) useBundleRuntime(await loadBundleRuntime(bundleRuntime.sourceBundleRoot, false));
+            if (started) {
+                useBundleRuntime(await loadBundleRuntime(bundleRuntime.sourceBundleRoot, false));
+                void syncRemoteListener();
+            }
         }
     }),
 };
+
+async function syncRemoteListener() {
+    try {
+        const status = await syncRemoteListenerFromConfig(requestContext);
+        if (status.listening && status.port !== undefined) {
+            console.log(`Remote access Web UI listening on port ${status.port}`);
+        }
+    } catch (error) {
+        console.warn(`Could not synchronize remote access listener: ${errorMessage(error)}`);
+    }
+}
 
 function useBundleRuntime(nextRuntime: Awaited<ReturnType<typeof loadBundleRuntime>>) {
     bundleRuntime = nextRuntime;
@@ -153,15 +184,18 @@ function useBundleRuntime(nextRuntime: Awaited<ReturnType<typeof loadBundleRunti
 shutdownController.installParentMonitor();
 shutdownController.installShutdownHandlers();
 
-const listeningServer = createServer(createRequestHandler(requestContext));
+requestHandler = createRequestHandler(requestContext);
+const listeningServer = createServer(requestHandler);
 server = listeningServer;
 listeningServer.listen(port, host, () => {
     const address = listeningServer.address();
     const boundPort = typeof address === "object" && address ? address.port : port;
+    boundDesktopPort = boundPort;
     console.log(`WGS Extract GUI Web UI: ${formatServerUrl(host, boundPort)}`);
     console.log(`Bundle source: ${bundleRuntime.sourceBundleRoot}`);
     console.log(`Bundle workspace: ${bundleRuntime.bundleRoot}`);
     console.log(`Users workspace: ${usersWorkspaceFor(bundleRuntime.bundleRoot)}`);
+    void syncRemoteListener();
     if (portFile) {
         writeFile(portFile, `${boundPort}\n`).catch((error) => {
             console.error(`Could not write GFC_PORT_FILE: ${errorMessage(error)}`);

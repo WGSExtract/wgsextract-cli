@@ -73,7 +73,7 @@ are generated from their sources.
 | [Recheck and delta](recheck-and-delta.md) | Check for newer ClinVar releases; see what changed between reports |
 | [Contamination](contamination.md) | Screen for another person's DNA |
 | [Relatedness](relate.md) | Check sex, relatedness and continental ancestry |
-| [Ancestry](ancestry.md) | Estimate HGDP+1KG component proportions |
+| [Ancestral Roots](ancestry.md) | Estimate HGDP+1KG reference mixture shares (an Admixture calculator) |
 | [Runs of homozygosity](roh.md) | Find ROH with population frequencies; review isodisomy flags |
 | [Imputation](imputation.md) | Review phasing/imputation workflows and limits |
 | [Polygenic scores](pgs.md) | Calculate research scores and inspect their limitations |

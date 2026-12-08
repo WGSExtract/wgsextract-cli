@@ -48,7 +48,7 @@
   const timeRunning = $derived(current && elapsed(current.started, current.finished ?? now));
   const measured = $derived(fraction(current?.progress));
   const summaryOutput = $derived(resultHeadline(current) ?? output);
-  const yCall = $derived(op === "lineage/y-haplogroup" ? current?.result?.metrics?.haplogroup : undefined);
+  const yCall = $derived(op === "lineage/y" ? current?.result?.metrics?.haplogroup : undefined);
   const historic = $derived(current && historicYResultNotice(current, person, file));
   const forceNote = $derived(yResultForceNote(current));
   const stopped = $derived(current?.status === "cancelled");

@@ -44,8 +44,8 @@ step info        "$WGSE" info --input "$BAM" --ref "$REF" --outdir "$OUT/info" -
 step info_cram   "$WGSE" info --input "$CRAM" --ref "$REF" --outdir "$OUT/info_cram"
 step mt_bam      "$WGSE" extract mt-bam --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
 step mito_vcf    "$WGSE" extract mito-vcf --input "$BAM" --ref "$REF" --outdir "$OUT/mito_vcf"
-step mt_haplo    "$WGSE" lineage mt-haplogroup --download --input "$BAM" --ref "$REF" --outdir "$OUT/mt_haplo"
-step y_haplo     "$WGSE" lineage y-haplogroup --download --input "$BAM" --ref "$REF" --outdir "$OUT/y_haplo"
+step mt_haplo    "$WGSE" lineage mt --download --input "$BAM" --ref "$REF" --outdir "$OUT/mt_haplo"
+step y_haplo     "$WGSE" lineage y --download --input "$BAM" --ref "$REF" --outdir "$OUT/y_haplo"
 # Keep predictions/evidence, not downloaded tables or the fresh user's private lock.
 rm -rf "$OUT/reference/yleaf" "$OUT/reference/haplogrep3"
 step snp         "$WGSE" vcf snp --input "$BAM" --ref "$REF" --region 20 --ploidy 2 --outdir "$OUT/snp"
@@ -56,7 +56,7 @@ step sample_sex  "$WGSE" sample set --input "$BAM" --sex Male
 # This 5x sample deliberately uses the product's confidence defaults. Weak
 # evidence is no-called; the reason table explains that to the user and oracle.
 step microarray  "$WGSE" microarray --input "$BAM" --ref "$REF" --ref-vcf-tab "$TARGETS" --ploidy-file "$(dirname "$0")/hg19-mini.ploidy.txt" --formats 23andme_v5 --call-reasons --outdir "$OUT/microarray"
-step align       "$WGSE" align --r1 "$R1" --r2 "$R2" --ref "$REF" --outdir "$OUT/align"
+step align       "$WGSE" reads align --r1 "$R1" --r2 "$R2" --ref "$REF" --outdir "$OUT/align"
 # The scenario explicitly installed this optional environment before the workload.
 step gatk        "$WGSE" vcf gatk --input "$BAM" --ref "$REF" --region 20:1-200000 --outdir "$OUT/gatk"
 # A bad input must fail loudly, not "succeed" with no output.

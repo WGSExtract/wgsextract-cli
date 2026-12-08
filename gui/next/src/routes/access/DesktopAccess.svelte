@@ -1,10 +1,12 @@
 <script lang="ts">
   import { ScanLine, Smartphone } from "@lucide/svelte";
+  import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import type { GenomeFile, Person } from "../../library.ts";
+  import { text } from "../../strings.ts";
   import { accessText, type DesktopAccessPage } from "./text.ts";
-  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer, type ViewerEntry } from "./viewer.ts";
   import ManualViewer from "./ManualViewer.svelte";
   import RemoteViewer from "./RemoteViewer.svelte";
 
@@ -29,6 +31,18 @@
       ...unassigned.map((file) => ({ file, person: undefined })),
     ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name))
   );
+  let onlineDialog = $state<HTMLDialogElement>();
+  let pendingTrack = $state<{ entry: ViewerEntry; opener: HTMLElement }>();
+
+  function chooseTrack(file: GenomeFile, person: string | undefined, button: HTMLElement) {
+    const entry = libraryViewerEntry(file, person);
+    if (file.status === "online_only") {
+      pendingTrack = { entry, opener: button };
+      onlineDialog?.showModal();
+      return;
+    }
+    open?.(entry, button);
+  }
 </script>
 
 <div class="access-page">
@@ -56,15 +70,28 @@
                   class="track-choice"
                   disabled={launchDisabled}
                   aria-label={viewer.viewFile(file.name)}
-                  onclick={(event) => open?.(libraryViewerEntry(file, person), event.currentTarget)}
+                  onclick={(event) => chooseTrack(file, person, event.currentTarget)}
                 >
                   <ScanLine size={16} aria-hidden="true" />
                   <span class="filename">{file.name}</span>
-                  {#if person}<small>{person}</small>{/if}
+                  {#if person || file.status === "online_only"}
+                    <small>
+                      {[person, file.status === "online_only" ? text.onlineOnly : ""].filter(Boolean).join(" · ")}
+                    </small>
+                  {/if}
                 </button>
               </li>
             {/each}
           </ul>
+          <OnlineOnlyDialog
+            bind:dialog={onlineDialog}
+            name={pendingTrack?.entry.name ?? ""}
+            confirm={() => {
+              const target = pendingTrack;
+              pendingTrack = undefined;
+              if (target) open?.({ ...target.entry, confirmOnlineOnly: true }, target.opener);
+            }}
+          />
         {:else}<p>{viewer.noTracks}</p>{/if}
       </section>
     {/if}
@@ -76,7 +103,7 @@
   {:else}
     <header class="heading">
       <div>
-        <h1>{phone.title}</h1>
+        <h1 class="heading-title"><Smartphone size={20} aria-hidden="true" />{phone.title}</h1>
         <p>{phone.intro}</p>
       </div>
     </header>
@@ -102,6 +129,14 @@
   }
   .heading {
     flex-wrap: wrap;
+  }
+  .heading-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .heading-title :global(svg) {
+    flex: none;
   }
   .access-notes {
     padding: 16px;

@@ -5,6 +5,9 @@
   import type { DesktopSettings, Theme } from "./api.ts";
   import Desktop from "./Desktop.svelte";
   import LanguageControl from "./LanguageControl.svelte";
+  import LinkNamesControl from "./LinkNamesControl.svelte";
+  import type { RemoteSignOutControl } from "./remote-access-api.ts";
+  import { remoteAccessText as rt, signInText } from "./remote-access-strings.ts";
   import Setup from "./Setup.svelte";
   import { settingsText as t } from "./strings.ts";
 
@@ -17,10 +20,13 @@
     patch,
     theme,
     saveTheme,
+    linkNames,
+    saveLinkNames,
     showAbout,
     recovered,
     canAdd = false,
     hasAlignment = false,
+    remoteSignOut,
   }: {
     route: string;
     demo?: boolean;
@@ -30,10 +36,13 @@
     patch: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     saveTheme: (theme: Theme) => void;
+    linkNames: boolean;
+    saveLinkNames: (next: boolean) => void;
     showAbout: () => void;
     recovered: (core: boolean) => void;
     canAdd?: boolean;
     hasAlignment?: boolean;
+    remoteSignOut?: RemoteSignOutControl;
   } = $props();
 </script>
 
@@ -43,10 +52,42 @@
   {#if route === "settings"}
     <section class="utility-section">
       <h2>{t.display}</h2>
-      <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /><LanguageControl /></div>
+      <div class="sheet utility-pad">
+        <ThemeControl {theme} change={saveTheme} />
+        <LanguageControl />
+        <LinkNamesControl enabled={linkNames} change={saveLinkNames} />
+      </div>
     </section>
   {/if}
-  <a class="ui-button" href="#tools/programs">{t.reviewTools}</a>
+  <a class="ui-button" href="/next/tools/programs">{t.reviewTools}</a>
+{:else if state?.remoteSession}
+  <div class="utility-page">
+    <div class="heading">
+      <div>
+        <h1>{rt.activeSessionTitle}</h1>
+        <p>{rt.activeSessionBody}</p>
+      </div>
+    </div>
+    <section class="utility-section">
+      <h2>{t.display}</h2>
+      <div class="utility-sheet utility-pad"><ThemeControl {theme} change={saveTheme} /></div>
+    </section>
+    {#if remoteSignOut}
+      <div class="utility-actions">
+        <button
+          class="utility-button"
+          type="button"
+          disabled={remoteSignOut.busy}
+          onclick={() => remoteSignOut.signOut(false)}
+        >
+          {remoteSignOut.error ? text.retry : rt.signOut}
+        </button>
+      </div>
+      {#if remoteSignOut.error}
+        <p role="alert">{signInText.signOutFailed}</p>
+      {/if}
+    {/if}
+  </div>
 {:else if state}
   {#if route === "setup"}
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
@@ -57,6 +98,8 @@
         changed={patch}
         {theme}
         changeTheme={saveTheme}
+        {linkNames}
+        changeLinkNames={saveLinkNames}
         {showAbout}
         focusNetwork={route === "settings/network"}
       />

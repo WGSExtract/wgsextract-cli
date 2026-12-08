@@ -211,6 +211,12 @@ For the network consent tests in `make test`, install the pinned Chromium with
 prefer Playwright's headless shell for faster startup; a full Chromium install
 is a fallback when the shell is not installed.
 
+For a race between saves, restarts or a bundle switch, write the regression with
+`exploreSchedules` from `app/tests/support/schedule.mjs` rather than with sleeps.
+The scenario holds the replies of its fake seams, and the harness runs every
+ordering of them for up to three operations. Revert the fix once to check that
+the test fails.
+
 Edit the desktop styles in `app/web/styles/`. The build joins these files in
 the cascade order listed in `app/scripts/web-styles.mjs`. `make dev` and
 `make tauri` rebuild the generated `app/web/styles.css` on edits.
@@ -262,7 +268,15 @@ npm run test:browser:webkit
 ```
 
 Both npm scripts run the same tests serially against a local preview with
-synthetic data. If Linux browser libraries are missing, use a Playwright-supported
+synthetic data. GUI CI splits the Chromium run across two runners with Node's
+`--test-shard`. To reproduce one shard, pass the option before the file
+pattern, because Node ignores it after the pattern:
+
+```sh
+node --test --test-concurrency=1 --test-shard=1/2 "tests/*.browser.mjs"
+```
+
+If Linux browser libraries are missing, use a Playwright-supported
 host such as Ubuntu 24.04; on a hosted Ubuntu runner, provision WebKit with
 `npx playwright install --with-deps webkit`. Playwright WebKit can catch
 engine-specific UI issues, but it does not replace testing the packaged Tauri

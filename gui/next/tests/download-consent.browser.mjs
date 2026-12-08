@@ -62,7 +62,7 @@ test(
         },
       });
     });
-    await page.goto(`${url}/next/#jobs`);
+    await page.goto(`${url}/next/jobs`);
     const history = page.getByRole("region", { name: "History" });
     await history.getByRole("listitem").last().waitFor();
     assert.equal(await history.getByText("Recovery options").count(), 1);
@@ -92,7 +92,7 @@ test(
     await dialog.waitFor();
     await page.screenshot({ path: `${captures}/download-consent-dark.png`, animations: "disabled" });
     await dialog.getByRole("button", { name: "Allow and resume" }).click();
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(approvals, ["fixture-approval"]);
   }
 );

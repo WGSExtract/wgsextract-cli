@@ -2,11 +2,11 @@ import type { BatchEligibility, BatchItem, BatchPlan } from "../../batch/plan.ts
 import type { GenomeFile, Person } from "../../library.ts";
 import { message } from "../../locale.ts";
 import { text } from "../../strings.ts";
-import { fileIssue, referenceIssue } from "./model.ts";
+import { fileIssue } from "./model.ts";
 
 const indexRecipes = {
-  BAM: { op: "bam/index", creates: "next.library.repair.bam", coordinate: true },
-  CRAM: { op: "bam/index", creates: "next.library.repair.cram", coordinate: true },
+  BAM: { op: "reads/index", creates: "next.library.repair.bam", coordinate: true },
+  CRAM: { op: "reads/index", creates: "next.library.repair.cram", coordinate: true },
   VCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
   gVCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
 } as const;
@@ -46,7 +46,7 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   }
   if (recipe?.coordinate && facts?.coordinate_sorted !== true)
     return { kind: "decision", reason: text.addIndexNeedsSort };
-  if (facts?.index !== "missing" || !file.location || !recipe) {
+  if ((facts?.index !== "missing" && facts?.index !== "stale") || !file.location || !recipe) {
     return { kind: "decision", reason: fileIssue(file) ?? text.needsFix };
   }
   return {
@@ -82,15 +82,7 @@ function repairItems(file: GenomeFile, failure?: string, person?: Person): Batch
       },
     ];
   const eligibility = failure ? ({ kind: "decision", reason: failure } as const) : indexRepair(file);
-  const fixes: BatchItem[] = [{ ...item, eligibility }];
-  if (eligibility.kind === "eligible" && referenceIssue(file) && file.ref) {
-    fixes.push({
-      ...item,
-      id: `${file.id}:reference`,
-      eligibility: { kind: "decision", reason: text.referenceNeeded(file.ref) },
-    });
-  }
-  return fixes;
+  return [{ ...item, eligibility }];
 }
 
 export function repairPlan(

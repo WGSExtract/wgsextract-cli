@@ -1,14 +1,20 @@
 import contextlib
 import logging
+import os
 import re
+import stat
 import sys
 from argparse import Namespace
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from uuid import uuid4
 
 import tomli_w
 
 from wgsextract_cli.core.config import mygenomes_library, read_toml
+from wgsextract_cli.core.file_lock import shared_file_lock_at
+from wgsextract_cli.core.paths import retry_windows_file_in_use
 from wgsextract_cli.core.utils import WGSExtractError
 
 if sys.version_info >= (3, 11):
@@ -83,10 +89,17 @@ def apply_genome_selection(
         if "input" not in explicit_dests:
             with contextlib.suppress(WGSExtractError):
                 args.input = str(_resolve_alignment(genome_dir, config))
+    elif single_vcf_override or (
+        command == "reads" and getattr(args, "reads_cmd", None) == "archive"
+    ):
+        pass
     elif command == "vcf" or getattr(args, "qc_cmd", None) == "vcf":
-        if not single_vcf_override:
-            _set_vcf_input(args, genome_dir, config, explicit_dests)
-    elif command in {"align", "pet-align"} or getattr(args, "qc_cmd", None) == "fastp":
+        _set_vcf_input(args, genome_dir, config, explicit_dests)
+    elif (
+        (command == "reads" and getattr(args, "reads_cmd", None) == "align")
+        or command == "pet-align"
+        or getattr(args, "qc_cmd", None) == "fastp"
+    ):
         _set_fastq_inputs(args, genome_dir, config, explicit_dests)
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)
@@ -150,6 +163,8 @@ def _load_or_create_genome_config(
     genome_dir: Path, *, discover_vcf: bool = True, persist: bool = True
 ) -> dict[str, Any]:
     config_path = genome_dir / GENOME_CONFIG_NAME
+    # Taken before reading: a catalog another run saves meanwhile is kept.
+    stamp = genome_config_stamp(config_path)
     raw = read_genome_config(config_path)
     existing = {key: value for key, value in raw.items() if isinstance(value, str)}
     discovered = _discover_genome_files(genome_dir, existing, discover_vcf=discover_vcf)
@@ -159,15 +174,26 @@ def _load_or_create_genome_config(
 
     if persist and (additions or not config_path.exists()):
         try:
-            write_genome_config(config_path, {**raw, **additions})
-        except OSError as e:  # a read-only genome folder still works
+            write_genome_config(
+                config_path,
+                {**raw, **additions},
+                expected_stamp=stamp,
+                check_stamp=True,
+            )
+        except GenomeConfigChanged:
+            logging.warning(
+                f"Didn't save the files found to {config_path}: another run "
+                "changed it meanwhile."
+            )
+        # A read-only genome folder, or a catalog lock left behind, still works.
+        except (OSError, WGSExtractError) as e:
             logging.warning(f"Couldn't save {config_path}: {e}")
 
     return {**existing, **additions}
 
 
 def read_genome_config(config_path: Path) -> dict[str, Any]:
-    if not config_path.exists():
+    if not config_path.exists() and not config_path.is_symlink():
         return {}
     try:
         return read_toml(config_path)
@@ -202,8 +228,8 @@ def _discover_genome_files(
     return discovered
 
 
-def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
-    """Write the known path keys (or commented placeholders), keeping any other keys."""
+def format_genome_config(config: dict[str, Any]) -> str:
+    """Format the known path keys (or commented placeholders), keeping any other keys."""
     lines = [
         "# WGS Extract per-genome configuration",
         "# Paths are relative to this genome folder unless absolute.",
@@ -219,7 +245,145 @@ def write_genome_config(config_path: Path, config: dict[str, Any]) -> None:
     text = "\n".join(lines) + "\n"
     if extra:
         text += "\n" + tomli_w.dumps(extra)
-    config_path.write_text(text, encoding="utf-8", newline="\n")
+    return text
+
+
+GenomeConfigStamp = tuple[int, int, int, int]
+# A catalog save holds its lock for one stamp check and rename, so a wait
+# longer than this means another writer stopped while holding it.
+# Its owner may still be alive (on another computer, say), so the wait ends
+# by telling the person when the lock is safe to delete, never by taking it.
+GENOME_CONFIG_LOCK_TIMEOUT_SECONDS = 15
+
+
+class GenomeConfigChanged(WGSExtractError):
+    """``genome-config.toml`` changed on disk since it was read."""
+
+
+@contextlib.contextmanager
+def genome_config_lock(
+    config_path: Path, *, verified_parent: int | Path | None = None
+) -> Iterator[Callable[[], None]]:
+    """Hold the interprocess lock every ``genome-config.toml`` writer, CLI and
+    server, takes across its stamp check and rename, so two saves of one
+    catalog can't both pass the check before either replaces the file.
+    Yields a check to call just before the rename; it raises WGSExtractError
+    if the lock was deleted meanwhile.
+
+    The lock is ``.genome-config.toml.lock`` in the catalog's real folder.
+    A writer that has opened and checked that folder passes it as
+    ``verified_parent`` (a descriptor, or a path it keeps from being renamed),
+    so the lock is made in that folder and never anywhere else.
+    """
+    options: dict[str, Any] = {
+        "timeout": GENOME_CONFIG_LOCK_TIMEOUT_SECONDS,
+        "busy_with": f"saving this person's {config_path.name}",
+    }
+    if verified_parent is None:
+        lock_path = config_path.parent.resolve() / config_path.name
+        with shared_file_lock_at(lock_path, **options) as confirm_held:
+            yield confirm_held
+    elif isinstance(verified_parent, int):
+        with shared_file_lock_at(
+            config_path, dir_fd=verified_parent, **options
+        ) as confirm_held:
+            yield confirm_held
+    else:
+        lock_path = verified_parent / config_path.name
+        with shared_file_lock_at(lock_path, **options) as confirm_held:
+            yield confirm_held
+
+
+def genome_config_stamp(config_path: Path) -> GenomeConfigStamp | None:
+    """The identity of ``config_path`` as last written, or None when missing."""
+    try:
+        info = config_path.stat()
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def write_genome_config(
+    config_path: Path,
+    config: dict[str, Any],
+    *,
+    expected_stamp: GenomeConfigStamp | None = None,
+    check_stamp: bool = False,
+) -> GenomeConfigStamp | None:
+    """Write the known path keys (or commented placeholders), keeping any other keys.
+
+    The file is replaced atomically, so a crash or a concurrent reader never
+    sees it half written, and the staged copy is never readable more widely
+    than the file it replaces. With ``check_stamp`` the write is refused with
+    ``GenomeConfigChanged`` when the file's ``genome_config_stamp`` is no
+    longer ``expected_stamp``; ``genome_config_lock`` makes that check and the
+    rename one step for every writer.
+
+    Returns the stamp of the file as written, taken while the lock is still
+    held: a stamp taken after the lock is released could be another writer's,
+    and saving again with it would overwrite that writer's change.
+    """
+    target = config_path.resolve() if config_path.is_symlink() else config_path
+    payload = format_genome_config(config).encode("utf-8")
+    try:
+        mode: int | None = stat.S_IMODE(target.stat().st_mode)
+    except FileNotFoundError:
+        mode = None
+    temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    # O_BINARY keeps Windows from writing the LF line endings as CRLF.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    # Created with the existing file's mode (the umask can only narrow it).
+    descriptor = os.open(temp, flags, 0o666 if mode is None else mode & 0o777)
+    committed = False
+    written: GenomeConfigStamp | None = None
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode is not None:
+            os.chmod(temp, mode)
+
+        def publish() -> None:
+            nonlocal committed, written
+            if committed:
+                return
+            with genome_config_lock(target) as confirm_held:
+                if check_stamp and genome_config_stamp(target) != expected_stamp:
+                    raise GenomeConfigChanged(
+                        f"{config_path} changed on disk while saving; reload and try again."
+                    )
+                confirm_held()
+                os.replace(temp, target)
+                committed = True
+                written = genome_config_stamp(target)
+
+        # The staged file is closed above: Windows refuses to rename an open
+        # file. Each try takes the lock afresh, so none is held while waiting.
+        retry_windows_file_in_use(publish)
+    except BaseException as error:
+        if not committed:
+            _discard_staged_config(temp)
+            raise
+        if not isinstance(error, Exception):
+            raise
+        # Saved: only removing the lock failed, which the next save reclaims.
+        # Reporting a failure would leave the caller's stamp stale.
+        logging.warning(f"Saved {config_path}, but couldn't remove its lock: {error}")
+    return written
+
+
+def _discard_staged_config(temp: Path) -> None:
+    """Delete a staged copy that wasn't published. It has the catalog's mode,
+    and Windows refuses to delete a read-only file, so that is cleared first."""
+    try:
+        temp.unlink(missing_ok=True)
+    except PermissionError:
+        with contextlib.suppress(OSError):
+            os.chmod(temp, stat.S_IREAD | stat.S_IWRITE)
+            temp.unlink()
+    except OSError:
+        pass
 
 
 def _set_alignment_input(
@@ -228,7 +392,11 @@ def _set_alignment_input(
     config: dict[str, Any],
     explicit_dests: set[str],
 ) -> None:
-    if "input" in explicit_dests or not hasattr(args, "input"):
+    if (
+        "input" in explicit_dests
+        or ("inputs" in explicit_dests and bool(getattr(args, "inputs", None)))
+        or not hasattr(args, "input")
+    ):
         return
     args.input = str(_resolve_alignment(genome_dir, config))
 

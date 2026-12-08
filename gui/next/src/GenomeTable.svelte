@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { ChevronRight, User, Wrench } from "@lucide/svelte";
+  import { ChevronRight, Wrench } from "@lucide/svelte";
+  import Avatar from "./components/Avatar.svelte";
+  import WgseIcon from "./icons/WgseIcon.svelte";
   import Segmented from "./components/Segmented.svelte";
   import SortableHeader from "./components/SortableHeader.svelte";
   import Status from "./components/Status.svelte";
@@ -8,13 +10,14 @@
   import YHaplogroup from "./components/YHaplogroup.svelte";
   import { fraction, type Job, type Progress } from "./jobs/api.ts";
   import { activeInputPaths } from "./jobs/rail.ts";
-  import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import type { GenomeFile, JobUpdate, Person } from "./library.ts";
   import { activeLocale, message } from "./locale.ts";
   import type { OpenViewer } from "./routes/access/viewer.ts";
   import FileRow from "./routes/library/FileRow.svelte";
   import JobProgress from "./routes/library/JobProgress.svelte";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import { assignHref, fileIssue, listedFileGroups, personHref } from "./routes/library/model.ts";
+  import { navigate } from "./router.ts";
   import {
     fileIsRunning,
     filterLibraryFileGroups,
@@ -143,7 +146,7 @@
     const target = event.target;
     if (target instanceof Element && target.closest("a, button, input, select, summary, details, label")) return;
     if (window.getSelection()?.toString()) return;
-    location.hash = personHref(id);
+    navigate(personHref(id));
   }
 
   function clearFilters() {
@@ -275,11 +278,10 @@
             <tr class="person-summary-row" onclick={(event) => openPersonRow(event, person.id)}>
               <th scope="row" class="person-cell">
                 <div class="person-identity">
-                  <!-- TODO(#2212): replace initials span with Avatar component once #2212 merges -->
-                  <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+                  <Avatar {person} />
                   <div class="person-meta">
                     <div class="person-title">
-                      <a class="person-link" href={personHref(person.id)}>{person.name}</a>
+                      <a class="person-link" href={personHref(person)}>{person.name}</a>
                       {#if person.relationship}<small class="person-role">{person.relationship}</small>{/if}
                     </div>
                     {@render lineageBadges(person)}
@@ -360,9 +362,8 @@
             <tr class="person-row">
               <th scope="rowgroup">
                 <div class="person">
-                  <!-- TODO(#2212): replace initials span with Avatar component once #2212 merges -->
-                  <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
-                  <a href={personHref(person.id)}>{person.name}</a>
+                  <Avatar {person} />
+                  <a href={personHref(person)}>{person.name}</a>
                   {#if person.relationship}<small>{person.relationship}</small>{/if}
                   {@render lineageBadges(person)}
                   <div class="person-action">
@@ -399,8 +400,8 @@
             <small>{text.unassignedHelp}</small>
           </div>
           {#if unlist && firstAssignable}
-            <a class="ui-button" data-size="small" href={assignHref(firstAssignable.id)}>
-              <User size={14} aria-hidden="true" />{text.choosePerson}
+            <a class="ui-button" data-size="small" href={assignHref(firstAssignable)}>
+              <WgseIcon name="person-genome" size={16} aria-hidden="true" />{text.choosePerson}
             </a>
           {:else if visibleUnassigned.some(fileIssue)}
             <button

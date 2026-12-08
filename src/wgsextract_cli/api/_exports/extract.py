@@ -2,9 +2,6 @@
 
 from .. import extract as extract
 from ..extract import (
-    BamSubsetParams as BamSubsetParams,
-)
-from ..extract import (
     CustomParams as CustomParams,
 )
 from ..extract import (

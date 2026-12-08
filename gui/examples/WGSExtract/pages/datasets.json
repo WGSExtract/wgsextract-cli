@@ -151,6 +151,7 @@
             },
             {
               "id": "mygenomes-remove-entry",
+              "quiet": true,
               "title": "actions.mygenomes.mygenomes-remove-entry.title",
               "tooltip": "actions.mygenomes.mygenomes-remove-entry.tooltip",
               "role": "destructive",
@@ -190,6 +191,7 @@
             },
             {
               "id": "mygenomes-remove-entry-outputs",
+              "quiet": true,
               "title": "actions.mygenomes.mygenomes-remove-entry-outputs.title",
               "tooltip": "actions.mygenomes.mygenomes-remove-entry-outputs.tooltip",
               "role": "destructive",
@@ -412,6 +414,7 @@
             },
             {
               "id": "mygenomes-set-default",
+              "quiet": true,
               "title": "actions.mygenomes.mygenomes-set-default.title",
               "tooltip": "actions.mygenomes.mygenomes-set-default.tooltip",
               "iconName": "success",
@@ -454,6 +457,7 @@
       "actions": [
         {
           "id": "mygenomes-save-entry",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-save-entry.title",
           "tooltip": "actions.mygenomes.mygenomes-save-entry.tooltip",
           "role": "primary",
@@ -493,6 +497,7 @@
         },
         {
           "id": "mygenomes-add-file",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-add-file.title",
           "tooltip": "actions.mygenomes.mygenomes-add-file.tooltip",
           "command": {
@@ -523,6 +528,7 @@
           "id": "mygenomes-remove-files",
           "title": "actions.mygenomes.mygenomes-remove-files.title",
           "tooltip": "actions.mygenomes.mygenomes-remove-files.tooltip",
+          "quiet": true,
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
@@ -549,6 +555,7 @@
         },
         {
           "id": "mygenomes-mark-generated",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-mark-generated.title",
           "tooltip": "actions.mygenomes.mygenomes-mark-generated.tooltip",
           "command": {
@@ -577,6 +584,7 @@
         },
         {
           "id": "mygenomes-mark-lab",
+          "quiet": true,
           "title": "actions.mygenomes.mygenomes-mark-lab.title",
           "tooltip": "actions.mygenomes.mygenomes-mark-lab.tooltip",
           "command": {
@@ -627,7 +635,52 @@
           "label": "controls.mygenomes.mygenomes_scan_path.label",
           "kind": "path",
           "pathType": "directory",
+          "persist": false,
           "tooltip": "controls.mygenomes.mygenomes_scan_path.tooltip"
+        },
+        {
+          "id": "mygenomes_scan_layout",
+          "label": "controls.mygenomes.mygenomes_scan_layout.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.mygenomes.layout.auto.title"
+            },
+            {
+              "id": "single-tester",
+              "title": "options.mygenomes.layout.single-tester.title"
+            },
+            {
+              "id": "subfolders-per-tester",
+              "title": "options.mygenomes.layout.subfolders-per-tester.title"
+            },
+            {
+              "id": "multi-tester",
+              "title": "options.mygenomes.layout.multi-tester.title"
+            }
+          ],
+          "tooltip": "controls.mygenomes.mygenomes_scan_layout.tooltip"
+        },
+        {
+          "id": "mygenomes_scan_origin_mode",
+          "label": "controls.mygenomes.mygenomes_scan_origin_mode.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.mygenomes.origin_mode.auto.title"
+            },
+            {
+              "id": "top-lab-subfolders-generated",
+              "title": "options.mygenomes.origin_mode.top-lab-subfolders-generated.title"
+            },
+            {
+              "id": "mixed",
+              "title": "options.mygenomes.origin_mode.mixed.title"
+            }
+          ],
+          "tooltip": "controls.mygenomes.mygenomes_scan_origin_mode.tooltip"
         },
         {
           "id": "mygenomes_new_name",
@@ -677,12 +730,14 @@
         {
           "id": "mygenomes_proposals_selected",
           "label": "controls.mygenomes.mygenomes_proposals_selected.label",
-          "kind": "hidden"
+          "kind": "hidden",
+          "persist": false
         },
         {
           "id": "mygenomes_proposals_removed",
           "label": "controls.mygenomes.mygenomes_proposals_removed.label",
-          "kind": "hidden"
+          "kind": "hidden",
+          "persist": false
         },
         {
           "id": "mygenomes_proposals",
@@ -701,6 +756,14 @@
               [
                 "--mygenomes-library",
                 "{{mygenomes_library}}"
+              ],
+              [
+                "--layout",
+                "{{mygenomes_scan_layout}}"
+              ],
+              [
+                "--origin-mode",
+                "{{mygenomes_scan_origin_mode}}"
               ]
             ],
             "transform": {
@@ -757,6 +820,14 @@
                   [
                     "--mygenomes-library",
                     "{{mygenomes_library}}"
+                  ],
+                  [
+                    "--layout",
+                    "{{mygenomes_scan_layout}}"
+                  ],
+                  [
+                    "--origin-mode",
+                    "{{mygenomes_scan_origin_mode}}"
                   ]
                 ]
               }
@@ -788,6 +859,14 @@
               [
                 "--mygenomes-library",
                 "{{mygenomes_library}}"
+              ],
+              [
+                "--layout",
+                "{{mygenomes_scan_layout}}"
+              ],
+              [
+                "--origin-mode",
+                "{{mygenomes_scan_origin_mode}}"
               ]
             ]
           },
@@ -814,6 +893,16 @@
             }
           ],
           "disabledTooltip": "actions.mygenomes.mygenomes-proposals.disabledTooltip"
+        },
+        {
+          "id": "mygenomes-close-proposals",
+          "title": "actions.mygenomes.mygenomes-close-proposals.title",
+          "tooltip": "actions.mygenomes.mygenomes-close-proposals.tooltip",
+          "setFields": {
+            "mygenomes_scan_path": "",
+            "mygenomes_proposals_selected": "",
+            "mygenomes_proposals_removed": ""
+          }
         }
       ],
       "collapsible": false

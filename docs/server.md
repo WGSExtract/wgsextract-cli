@@ -75,7 +75,7 @@ you start yourself:
   samtools and tabix after `--`.
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
-  `--allow-destructive`: `bam unindex`, `sample unset`,
+  `--allow-destructive`: `reads unindex`, `sample unset`,
   `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
   `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
   `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
@@ -167,9 +167,13 @@ external locations or replace config values.
 | `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
 | `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
 | `POST /v1/library/register` | Associate an existing genome file with a person |
-| `POST /v1/library/people/{id}` | Rename a person or edit their note |
-| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files |
+| `POST /v1/library/people/{id}` | Rename a person or edit their note, relationship, or `first_tested` metadata |
+| `GET /v1/library/people/{id}/removable-outputs` | Loopback only. List verified generated outputs (and sidecar indexes) that would be deleted with a person |
+| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files, or delete explicitly confirmed generated outputs when `allow_destructive` is enabled |
+| `POST /v1/library/people/{id}/primary` | Set a person's default alignment, VCF, or FASTQ file |
 | `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
+| `POST /v1/library/files/visibility` | Batch-unlist or restore multiple files without deleting them |
+| `POST /v1/library/files/origin` | Mark one or more files as `lab` originals or `generated` outputs |
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
@@ -222,7 +226,7 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`info/chip`, `vcf/snp`, `lineage/mt-haplogroup`, `sample/show`. Parameters
+`info/chip`, `vcf/snp`, `lineage/mt`, `sample/show`. Parameters
 are the API's Params fields, for example:
 
 ```sh
@@ -255,7 +259,7 @@ With the same bearer token, `GET /v1/system` returns `architecture`,
 (`NVIDIA` if a working local probe finds a device). Unavailable readings
 are `null`. No serial numbers, device names, or hostnames are returned.
 
-`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}`. It uses
+`POST /v1/estimate` accepts `{"op": "reads/sort", "params": {…}}`. It uses
 the same parameter defaults, path and output-folder checks, destructive
 permissions and network ceiling as `POST /v1/ops/{op}`. It does not start a
 job, create output folders, stage working copies, or contact a download
@@ -299,6 +303,19 @@ and reads the alignment header without decoding reads. It also checks
 VCF/BCF headers and BGZF end markers. These checks cannot verify every
 record or detect corruption in intervening blocks.
 
+Preflight selects the local FASTA by the job's own rules, so it checks the
+FASTA the job will use. It opens no online-only file and no index over 8 MiB,
+and lists at most 256 entries of a folder; reaching either limit first leaves
+the reference unconfirmed. For a VCF whose header names no build, preflight
+checks the FASTA the job would guess and warns (`reference_unconfirmed`),
+since the job reads the VCF's records for its build and may use another.
+Job admission names the online-only files of the FASTA the job will use, and
+lists whole folders to find it. If it still can't confirm that FASTA, it names
+the online-only files of every FASTA the job may use. Only if it can't list a
+folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
+file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
+files are allowed.
+
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
 older index is not necessarily stale: preflight checks what the index
@@ -312,7 +329,7 @@ For example:
 
 ```json
 {
-  "op": "bam/index",
+  "op": "reads/index",
   "path": "/genomes/sample.bam",
   "params": {"input": "/genomes/sample.bam"}
 }
@@ -320,8 +337,8 @@ For example:
 
 | Diagnostic | Repair |
 | --- | --- |
-| `index_missing`, `index_stale`, `index_mismatch` | `bam/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
-| `alignment_not_coordinate_sorted` | `bam/sort` with the mapped alignment. |
+| `index_missing`, `index_stale`, `index_mismatch` | `reads/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
+| `alignment_not_coordinate_sorted` | `reads/sort` with the mapped alignment. |
 | `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
 | `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
 | `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
@@ -373,7 +390,7 @@ The worker can still find evidence the bounded check missed.
 The loopback analysis-batch endpoint accepts two distinct request shapes:
 
 - `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}` for
-  `lineage/mt-haplogroup`, `lineage/y-haplogroup`, or `microarray`, with
+  `lineage/mt`, `lineage/y`, or `microarray`, with
   the same operation on every member.
 - `{"jobs": [{"id": "<UUIDv4>", "op": "...", "params": {...}}]}` to choose
   the operation per member. This also accepts `vcf/snp`, `vcf/indel`,
@@ -390,7 +407,7 @@ members of the same batch, including the diagnostic reason in their saved
 records. A running member isn't interrupted. Normal server shutdown still
 interrupts work as it does for other jobs.
 
-For `qc/relate`, set `require_pair` to check for at least two samples, which
+For `ancestry/relate`, set `require_pair` to check for at least two samples, which
 can come from one joint VCF. Leave it omitted for single-sample QC.
 A client can send `pedigree_records` instead of `ped`.
 Each string is `INPUT,FATHER,MOTHER,SEX`: the first three columns refer to
@@ -663,7 +680,7 @@ were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
 lacks evidence of a single sample. A `sample` value that only labels the
-output (for example, in `bam merge`) is not sample selection. Next withholds
+output (for example, in `reads merge`) is not sample selection. Next withholds
 inferred result ownership without changing a file's folder grouping or explicit
 assignment. Saved alignment sample lists name known samples but do not prove
 every read group has an SM tag. The server checks completeness separately
@@ -841,7 +858,7 @@ collisions).
   SQLite also interrupts long internal scans. If a query returns `query_limit`,
   try an indexed gene or region filter on the SQLite table.
   A page whose rows have automated ACMG classes
-  (`acmg_*` columns, from [`vcf acmg`](acmg.md)) also has `disclaimer`: they
+  (`acmg_*` columns, from [`health acmg`](acmg.md)) also has `disclaimer`: they
   are research only, not a diagnosis. Boolean query parameters take
   `true`/`false`, `yes`/`no` or `1`/`0`.
 - **Report.** `path` is a sample folder, whose newest
@@ -948,7 +965,7 @@ curl -H "Authorization: ******" \
   the API's `CancelToken`: tools stop, including running containers, and the
   manifest is written with status `cancelled` (exit code 130). If the job is
   still running 30 seconds later, it is killed. As on the CLI, partial
-  outputs are kept unless the `atomic_outputs` setting is on. `align` is an
+  outputs are kept unless the `atomic_outputs` setting is on. `reads align` is an
   always-atomic exception: its failed or cancelled validation/writes preserve
   previous completed outputs.
 - **Persistence.** Job records are kept in `<state>/server/jobs/<id>.json`,
@@ -961,7 +978,7 @@ curl -H "Authorization: ******" \
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
 
-For new `qc/ancestry` results, `result.details.reference_populations` maps
+For new `ancestry/admixture` results, `result.details.reference_populations` maps
 each reported `ancestry_k7_*` or `ancestry_k12_*` component metric to the
 ordered names of the top populations recorded by that run's reference
 panel. These names describe the reference component, not the sample or
@@ -987,7 +1004,7 @@ The verification job reports `result.details.verification`:
 | Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must match a freshly rebuilt index and have no competing sidecar. | Yes, only if all checks pass. |
 | `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
 | `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
-| `extract/bam-subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
+| `reads/subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
 
 An equivalent job reports `status: "equivalent"`, `removable: true`, the
 source, output and index identities, and `records` and `flag_counts` (counts

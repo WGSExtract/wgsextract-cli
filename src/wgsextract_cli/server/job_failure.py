@@ -67,7 +67,7 @@ def advice_for(
     ):
         return {"reason": "input_unreadable"}
     if code == "no_y_chromosome" or (
-        op == "lineage/y-haplogroup" and "no y-chromosome markers" in lower
+        op == "lineage/y" and "no y-chromosome markers" in lower
     ):
         return {"reason": "no_y_markers"}
     if code in {"disk_full", "output_disk_full"} or any(

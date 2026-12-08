@@ -76,6 +76,18 @@ test("manifest validator checks how an action shows its result", () => {
   rejects((manifest) => { manifest.pages[0].sections[0].actions[0].openOutput = "report"; }, /openOutput/);
 });
 
+test("manifest validator checks a quiet action", () => {
+  const manifest = validManifest();
+  manifest.pages[0].sections[0].actions[0].quiet = true;
+  assert.doesNotThrow(() => validateManifest(manifest));
+  rejects((manifest) => { manifest.pages[0].sections[0].actions[0].quiet = "yes"; }, /quiet: expected true or false/);
+  rejects((manifest) => {
+    const action = manifest.pages[0].sections[0].actions[0];
+    delete action.command;
+    Object.assign(action, { quiet: true, setFields: { sample: "x" } });
+  }, /quiet: only an action with a command/);
+});
+
 test("manifest validator rejects paths that escape the bundle", () => {
   rejects((manifest) => { manifest.setup.steps[0].value = "../outside.sh"; }, /Invalid relative path at setup\.steps\.tool\.value/);
   rejects((manifest) => { manifest.setup.steps[0].value = "C:\\tools\\setup.ps1"; }, /Invalid relative path/);
@@ -132,4 +144,14 @@ test("manifest validator checks setup step platforms and admin flags", () => {
   rejects((manifest) => { manifest.setup.steps[0].requiresAdmin = "yes"; }, /Invalid setup\.steps\.0\.requiresAdmin/);
   // A kind the setup runner can't run (and Settings can't name) fails at load, not mid-setup.
   rejects((manifest) => { manifest.setup.steps[0].kind = "setupScritp"; }, /Invalid setup\.steps\.tool\.kind: expected one of pathTool, /);
+});
+
+test("manifest validator checks control persist flag", () => {
+  const manifest = validManifest();
+  manifest.pages[0].sections[0].controls[0].persist = false;
+  assert.doesNotThrow(() => validateManifest(manifest));
+  rejects(
+    (m) => { m.pages[0].sections[0].controls[0].persist = "false"; },
+    /Invalid pages\.main\.sections\.inputs\.controls\.sample\.persist: expected true or false\./,
+  );
 });

@@ -630,7 +630,10 @@ def producer_from_dict(value: object) -> Producer | None:
     ):
         return None
     return Producer(
-        value.get("run"), value.get("root"), value["command"], value.get("step")
+        value.get("run"),
+        value.get("root"),
+        value["command"],
+        value.get("step"),
     )
 
 

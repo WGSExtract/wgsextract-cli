@@ -1,4 +1,4 @@
-"""``ref acmg-data``: the sources and fastVEP databases ``vcf acmg`` reads."""
+"""``ref acmg-data``: the sources and fastVEP databases ``health acmg`` reads."""
 
 import logging
 from pathlib import Path

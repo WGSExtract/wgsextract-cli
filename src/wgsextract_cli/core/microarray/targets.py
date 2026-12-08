@@ -27,6 +27,7 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.file_lock import build_lock as _build_lock
@@ -531,7 +532,8 @@ def installed_chain_copy(
         path
         for directory in directories
         for sub in ("", *DOWNLOAD_DIRS, "microarray")
-        if (path := Path(directory, sub, source.name)).is_file()
+        if read_scope.may_follow(path := Path(directory, sub, source.name))
+        and path.is_file()
     ]
     for path in copies:
         stat = path.stat()
@@ -573,6 +575,8 @@ def _chain(reflib_dir: str, source: ChainSource, search: Sequence[str] = ()) -> 
     if found:
         return found
     chain = str(Path(reflib_dir, source.name))
+    if not read_scope.may_follow(chain):
+        raise WGSExtractError(f"LiftOver chain {chain} is outside the allowed folders.")
     if not Path(chain).is_file():
         Path(chain).parent.mkdir(parents=True, exist_ok=True)
         with _build_lock(chain + ".lock"):

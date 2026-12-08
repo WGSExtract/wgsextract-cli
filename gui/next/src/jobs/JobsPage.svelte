@@ -6,12 +6,14 @@
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
   import StateNotice from "../components/StateNotice.svelte";
+  import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import {
     groupJobs,
     jobMayHaveStarted,
     JobRequestError,
+    onlineOnlyName,
     userJobs,
     type HistoryRemovalRequest,
     type Job,
@@ -76,7 +78,9 @@
   let busy = $state(false);
   let reconnecting = $state(false);
   let target = $state<Job>();
-  let download = $state<{ job: Job; details: Consent; review: boolean }>();
+  let download = $state<{ job: Job; details: Consent; review: boolean; allowOnlineOnly: boolean }>();
+  let onlineOnly = $state<{ job: Job; resume: boolean; approval?: string; review: boolean; name: string }>();
+  let onlineDialog = $state<HTMLDialogElement>();
   let historyRemoval = $state<HistoryRemovalRequest>();
   let confirmation: HTMLDialogElement;
   let keep: HTMLButtonElement;
@@ -91,7 +95,12 @@
     keep.focus();
   }
 
-  async function act(run: () => Promise<unknown>, success = "", job?: Job, review = false) {
+  async function act(
+    run: () => Promise<unknown>,
+    success = "",
+    job?: Job,
+    options?: { resume: boolean; approval?: string; review: boolean; allowOnlineOnly?: boolean }
+  ) {
     if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
     if (job && !demo && !reservation) return;
@@ -99,6 +108,7 @@
     actionFailed = false;
     actionCode = undefined;
     message = "";
+    onlineOnly = undefined;
     try {
       if (demo) {
         message = text.actionDemo;
@@ -120,7 +130,30 @@
       message = success;
     } catch (error) {
       if (job && error instanceof JobRequestError && error.consent) {
-        download = { job, details: error.consent, review };
+        download = {
+          job,
+          details: error.consent,
+          review: options?.review ?? false,
+          allowOnlineOnly: options?.allowOnlineOnly ?? false,
+        };
+        return;
+      }
+      if (
+        job &&
+        options &&
+        error instanceof JobRequestError &&
+        error.status === 409 &&
+        error.code === "file_online_only"
+      ) {
+        onlineOnly = {
+          job,
+          resume: options.resume,
+          approval: options.approval,
+          review: options.review,
+          name: onlineOnlyName(error.message, titleFor(job)),
+        };
+        await tick();
+        onlineDialog?.showModal();
         return;
       }
       actionFailed = true;
@@ -136,7 +169,7 @@
               : text.actionError;
     } finally {
       reservation?.release();
-      if (!demo && !download) await store.refresh();
+      if (!demo && !download && !onlineOnly) await store.refresh();
       busy = false;
     }
   }
@@ -151,8 +184,28 @@
     const request = download;
     download = undefined;
     if (request) {
-      const { job, review } = request;
-      void act(() => api.rerun(job.id, !review, approval, review), text.queuedNew, job, review);
+      const { job, review, allowOnlineOnly } = request;
+      const resume = !review;
+      void act(() => api.rerun(job.id, resume, approval, review, allowOnlineOnly), text.queuedNew, job, {
+        resume,
+        approval,
+        review,
+        allowOnlineOnly,
+      });
+    }
+  }
+
+  function confirmOnlineOnly() {
+    const request = onlineOnly;
+    onlineOnly = undefined;
+    if (request) {
+      const { job, resume, approval, review } = request;
+      void act(() => api.rerun(job.id, resume, approval, review, true), text.queuedNew, job, {
+        resume,
+        approval,
+        review,
+        allowOnlineOnly: true,
+      });
     }
   }
 
@@ -280,13 +333,13 @@
     {demo}
     {store}
     stale={store.disconnected}
-    locked={busy || store.disconnected}
-    rerunLocked={busy || store.disconnected || statusOnly}
+    locked={busy || store.disconnected || remote()}
+    rerunLocked={busy || store.disconnected || statusOnly || remote()}
     refresh={() => void store.refresh()}
     stop={() => void askStop(job)}
     dismiss={inAttention ? () => void dismiss(job) : undefined}
     rerun={(resume: boolean, review = false) =>
-      void act(() => api.rerun(job.id, resume, undefined, review), text.queuedNew, job, review)}
+      void act(() => api.rerun(job.id, resume, undefined, review), text.queuedNew, job, { resume, review })}
   />
 {/snippet}
 
@@ -353,7 +406,7 @@
                       title={titleFor(job)}
                       blocker={blockerFor(job)}
                       stale={store.disconnected}
-                      locked={busy || store.disconnected}
+                      locked={busy || store.disconnected || remote()}
                       stop={() => void askStop(job)}
                     />
                   {:else}
@@ -510,7 +563,7 @@
       {/if}
     {/if}
   {/if}
-  <footer class="job-section job-muted"><a href="#states">{statesText.link}</a></footer>
+  <footer class="job-section job-muted"><a href="/next/states">{statesText.link}</a></footer>
 </div>
 
 <dialog
@@ -552,6 +605,8 @@
     accept={confirmDownload}
   />
 {/if}
+
+<OnlineOnlyDialog bind:dialog={onlineDialog} name={onlineOnly?.name ?? ""} confirm={confirmOnlineOnly} />
 
 <style>
   .history-toolbar {

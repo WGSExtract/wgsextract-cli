@@ -668,8 +668,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "qc",
               "ancestry",
+              "admixture",
               "--input",
               "{{bam_path}}"
             ],
@@ -706,7 +706,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "lineage",
-              "y-haplogroup",
+              "y",
               "--input",
               "{{bam_path}}"
             ],
@@ -774,7 +774,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "lineage",
-              "mt-haplogroup",
+              "mt",
               "--input",
               "{{bam_path}}"
             ],
@@ -871,7 +871,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "typing",
+              "health",
               "hla",
               "--input",
               "{{bam_path}}"
@@ -893,7 +893,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "typing",
+              "health",
               "cyp2d6",
               "--input",
               "{{bam_path}}"
@@ -909,8 +909,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "typing",
-              "str",
+              "health",
+              "repeats",
               "--input",
               "{{bam_path}}"
             ],

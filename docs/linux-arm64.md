@@ -24,8 +24,8 @@ installations and removes an empty destination created for a fresh attempt.
 
 The default environment includes native BWA, bwa-mem2, minimap2, samtools,
 HTSlib, bcftools, fastp, samblaster, Haplogrep 3 and haplocheck, alongside native Yleaf-derived
-Y-DNA analysis (reference tables download on demand). This covers `align`,
-`realign`, BAM/CRAM sorting/indexing/conversion, bcftools calling, microarray
+Y-DNA analysis (reference tables download on demand). This covers `reads align`,
+`reads realign`, BAM/CRAM sorting/indexing/conversion, bcftools calling, microarray
 export, `info`/coverage and Y/mtDNA lineage commands. BWA uses NEON KSW;
 bwa-mem2's native ARM build uses sse2neon (an intrinsics translation library,
 not an x86 emulator); minimap2 uses its NEON backend. With the optional

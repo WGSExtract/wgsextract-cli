@@ -1,4 +1,4 @@
-"""The `qc roh` result document, ``wgsextract.roh/1`` (#1174).
+"""The `ancestry roh` result document, ``wgsextract.roh/1`` (#1174).
 
 Written as ``<stem>.roh.json`` and returned as the run's ``details``; its JSON
 Schema (assets/schemas/wgsextract.roh.1.schema.json) is generated from these

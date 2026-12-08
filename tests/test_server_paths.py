@@ -82,7 +82,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
         # #431: realign reads URLs on the command line; a server would fetch
         # whatever a request names.
         (
-            "realign",
+            "reads/realign",
             {"input": "http://127.0.0.1:9/x.cram", "outdir": "{work}"},
             400,
             "usage",
@@ -107,7 +107,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
             "usage",
         ),
         (
-            "lineage/mt-haplogroup",
+            "lineage/mt",
             {"input": "{work}/a.bam", "haplogrep_path": "/bin/sh"},
             400,
             "usage",
@@ -120,7 +120,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
             "path_not_allowed",
         ),
         (
-            "extract/bam-subset",
+            "reads/subset",
             {"input": "{work}/a.bam", "fraction": 0.5, "region": "beds/t.bed"},
             400,
             "usage",
@@ -171,7 +171,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
         # values the schema forbids.
         ("vcf/snp", {}, 400, "usage"),
         (
-            "lineage/y-haplogroup",
+            "lineage/y",
             {"input": "{work}/a.bam", "min_reads": None},
             400,
             "usage",
@@ -230,7 +230,7 @@ def test_path_guard_refuses_network_paths_without_opening_them(path):
 @pytest.mark.parametrize(
     ("op", "body"),
     [
-        ("bam/merge", {"inputs": [_IN, _IN], "output": "D:evil.bam"}),
+        ("reads/merge", {"inputs": [_IN, _IN], "output": "D:evil.bam"}),
         ("bam/unalign", {"input": _IN, "r1": "D:evil.fq", "r2": "b.fq"}),
         ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "D:evil.fq"}),
         ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "b.fq", "se": "D:e.fq"}),
@@ -253,11 +253,12 @@ def test_path_guard_refuses_drive_relative_output_names(op, body):
     guard.check(params_from_json(find(op), {**bare, "outdir": r"C:\data"}))
 
 
-def test_server_offers_no_ref_command_that_fetches_a_url_or_saves_config():
-    # #346: ref download fetches any URL and ref bootstrap saves config.toml.
+def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
+    # #346: ref download fetches any URL; #2194: ref bootstrap is allowed as a
+    # scoped public download and never saves config.toml in server_job mode.
     ref_ops = {name for name in operations() if name.startswith("ref/")}
-    assert {"ref/index", "ref/status", "ref/clinvar"} <= ref_ops
-    assert not ref_ops & {"ref/download", "ref/bootstrap"}
+    assert {"ref/index", "ref/status", "ref/clinvar", "ref/bootstrap"} <= ref_ops
+    assert "ref/download" not in ref_ops
 
 
 def test_server_does_not_offer_benchmark():

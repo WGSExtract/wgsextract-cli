@@ -16,8 +16,8 @@ from tests.test_microarray_vendor_formats import _templates
 from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.commands import lineage
 from wgsextract_cli.commands._lineage.yprivate import run_y_private
-from wgsextract_cli.commands.genotyping import target_cnv
-from wgsextract_cli.commands.genotyping.common import Alignment
+from wgsextract_cli.commands.health import target_cnv
+from wgsextract_cli.commands.health.common import Alignment
 from wgsextract_cli.commands.qc import contamination
 from wgsextract_cli.core import sample_ploidy
 from wgsextract_cli.core.alignment.metadata import get_bam_header

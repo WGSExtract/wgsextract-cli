@@ -48,7 +48,7 @@ for (const saveFails of [false, true]) {
     await page.route("**/classic/", (route) =>
       route.fulfill({ body: "<h1>Classic fixture</h1>", contentType: "text/html" })
     );
-    await page.goto(`${url}/next/#settings`);
+    await page.goto(`${url}/next/settings`);
     const save = page.waitForResponse((response) => response.url() === `${url}/api/ui-preference`);
     await page.getByRole("button", { name: "Switch to classic", exact: true }).click();
     const request = (await save).request();
@@ -57,7 +57,7 @@ for (const saveFails of [false, true]) {
     assert.equal((await request.allHeaders())["x-gfc-token"], "test-shell");
     if (saveFails) {
       await page.getByText("The interface preference wasn’t saved.").waitFor();
-      assert.equal(page.url(), `${url}/next/#settings`);
+      assert.equal(page.url(), `${url}/next/settings`);
       await page.getByRole("link", { name: "Switch once" }).click();
     }
     await page.waitForURL(`${url}/classic/`);
@@ -73,7 +73,7 @@ test("#2009: a blocked download opens Network and privacy without changing conse
         jobs: [
           {
             id: "offline",
-            op: "score/pgs",
+            op: "health/pgs",
             kind: "job",
             created: "2026-01-01",
             status: "failed",
@@ -84,7 +84,7 @@ test("#2009: a blocked download opens Network and privacy without changing conse
       },
     })
   );
-  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
   await page.getByRole("link", { name: "Network settings" }).click();
   const heading = page.getByRole("heading", { name: "Network and privacy" });
   await heading.and(page.locator(":focus")).waitFor();
@@ -105,7 +105,7 @@ test("the German interface language applies live at 1024px and shares Classic's 
     saved = route.request().postDataJSON().state.localizationCode;
     return route.fulfill({ json: {} });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   await page.getByRole("combobox", { name: "Language" }).selectOption("de");
   await page.getByRole("heading", { name: "Einstellungen", exact: true }).waitFor();
   await page.getByRole("heading", { name: "Anzeige", exact: true }).waitFor();
@@ -187,12 +187,12 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
       { type: "complete", result: { status: "ok" } }
     );
   });
-  await page.goto(`${url}/next/#library`);
-  await page.getByText("The local WGS Extract job server is unavailable").waitFor();
+  await page.goto(`${url}/next/`);
+  await page.getByText("WGS Extract isn’t ready").waitFor();
   await page.getByText("View startup log").click();
   await page
     .getByRole("region", { name: "View startup log" })
-    .getByText("The local CLI process exited.", { exact: false })
+    .getByText("WGS Extract stopped unexpectedly.", { exact: false })
     .waitFor();
   await page.getByRole("link", { name: "Open setup" }).click();
   await page.getByText("Setup may download Pixi", { exact: false }).waitFor();
@@ -216,7 +216,7 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
     assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, "Setup exit is visible without scrolling");
   }
   assert.equal(await page.getByRole("table", { name: "Mandatory and optional tools" }).isVisible(), false);
-  await page.getByText("Desktop runtime and core tools", { exact: true }).click();
+  await page.getByText("Core WGS Extract tools", { exact: true }).click();
   await page.getByText("Installation log", { exact: true }).click();
   await page.getByRole("region", { name: "Installation log" }).getByText("Verified runtime release").waitFor();
   await page.getByRole("button", { name: "Rerun Setup" }).waitFor();
@@ -224,7 +224,7 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
   await page.screenshot({ path: `${parityOutput}/setup-complete.png`, fullPage: true });
   await continueLink.click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
-  await page.getByText("The local WGS Extract job server is unavailable").waitFor({ state: "hidden" });
+  await page.getByText("WGS Extract isn’t ready").waitFor({ state: "hidden" });
 });
 
 test(
@@ -235,11 +235,11 @@ test(
     const license = { name: "Fixture Public License", terms: "Research use only", url: "https://example.org/license" };
     let installed = false;
     const actions = [];
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "basecall", kind: "job" }] } }));
-    await page.route("**/v1/ops/basecall", (route) =>
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "reads/basecall", kind: "job" }] } }));
+    await page.route("**/v1/ops/reads/basecall", (route) =>
       route.fulfill({
         json: {
-          op: "basecall",
+          op: "reads/basecall",
           kind: "job",
           params: { required: ["input"], properties: { input: { type: "string", format: "path" } } },
         },
@@ -294,12 +294,13 @@ test(
         { type: "complete", result: { exitCode: 0 } }
       );
     });
-    await page.goto(`${url}/next/#tools/basecall`);
+    await page.goto(`${url}/next/tools/basecall`);
     const input = page.locator("#tool-field-input");
     await input.fill("/fixture/sample.pod5");
     await page.getByRole("status").filter({ hasText: "Blocked" }).waitFor();
     await page.getByRole("link", { name: "Set up dorado" }).click();
-    assert.match(new URL(page.url()).hash, /^#tools\/programs\?tool=dorado&from=tools%2Fbasecall/);
+    const current = new URL(page.url());
+    assert.match(`${current.pathname}${current.search}`, /^\/next\/tools\/programs\?tool=dorado&from=tools%2Fbasecall/);
     await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
     const dorado = page.getByRole("row", { name: /^dorado/ });
     assert.equal(await input.isVisible(), false);
@@ -311,9 +312,9 @@ test(
     assert.equal(actions[0].allowDownload, true);
     assert.equal(actions[0].licenseURL, license.url);
     await page.getByRole("link", { name: "Back to your task" }).click();
-    await page.getByText("Preflight checks passed.").waitFor();
+    await page.getByText("Input checks passed.").waitFor();
     assert.equal(await input.inputValue(), "/fixture/sample.pod5");
-    await page.goto(`${url}/next/#tools/programs`);
+    await page.goto(`${url}/next/tools/programs`);
     await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).click();
     await dorado.getByRole("button", { name: "Remove dorado" }).click();
     await page.getByText("Review license for dorado").waitFor();
@@ -343,7 +344,7 @@ test("#2009: Next shows native update results only while opted in", { timeout: 4
     if (route.request().method() === "POST") Object.assign(network, route.request().postDataJSON());
     return route.fulfill({ json: network });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const allow = page.getByRole("checkbox", { name: "Allow update checks" });
   await allow.waitFor();
   const rail = page.getByRole("navigation", { name: "WGS Extract" });
@@ -373,7 +374,7 @@ test("#2009: an up-to-date version is shown in About, not the rail", async (t) =
     };
   });
   await page.route("**/api/network-settings", (route) => route.fulfill({ json: network }));
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const settings = page.getByRole("region", { name: "About" });
   await settings.getByText("Version 1.0.0").waitFor();
   await settings.getByRole("button", { name: "Open About" }).click();
@@ -407,7 +408,7 @@ test("#2009: Settings shows tool health without waiting for the offline check", 
       },
     });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const tools = page.getByRole("region", { name: "Analysis tools" });
   await tools.getByText("Tools haven’t been checked yet.").waitFor();
   await tools.getByRole("button", { name: "Check installed tools" }).click();
@@ -418,7 +419,7 @@ test("#2009: Settings shows tool health without waiting for the offline check", 
   await tools.getByText("0 of 1 optional tools found.").waitFor();
   await tools.getByRole("button", { name: "Check again" }).waitFor();
   await tools.getByRole("link", { name: "Manage tools" }).click();
-  assert.equal(new URL(page.url()).hash, "#tools/programs");
+  assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
   await page.getByRole("table", { name: "Mandatory and optional tools" }).waitFor();
   const sidebar = page.getByRole("navigation", { name: "WGS Extract" });
   assert.equal(await sidebar.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
@@ -443,7 +444,7 @@ test("#2009 review: Switch to classic waits while a tool install streams", { tim
     await held;
     return setupStream(route, { type: "complete", result: { exitCode: 0 } });
   });
-  await page.goto(`${url}/next/#tools/programs?tool=sniffles`);
+  await page.goto(`${url}/next/tools/programs?tool=sniffles`);
   const switchButton = page.getByRole("button", { name: "Switch to classic", exact: true });
   assert.equal(await switchButton.isEnabled(), true);
   await page
@@ -483,7 +484,7 @@ test("#2009: Analysis tools focuses the requested row in a shared Pixi environme
     installed = action === "install";
     return setupStream(route, { type: "complete", result: { exitCode: 0 } });
   });
-  await page.goto(`${url}/next/#tools/programs?tool=sniffles`);
+  await page.goto(`${url}/next/tools/programs?tool=sniffles`);
   const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
   const target = inventory.getByRole("row", { name: /^sniffles/ });
   await target.getByText("Set up sniffles", { exact: true }).waitFor();
@@ -612,7 +613,7 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
     copies.splice(index, 1);
     return route.fulfill({ json: { removed: true } });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const copiesControl = page.getByRole("region", { name: "Folders" }).locator("summary").filter({
     hasText: "SSD working copies",
   });
@@ -728,7 +729,7 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
     Object.assign(values, saved.values);
     return route.fulfill({ json: { values } });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const row = page.getByRole("group", { name: "Job history", exact: true });
   await row.getByText("212 jobs · 362.4 MiB").waitFor();
   const minimum = row.getByRole("spinbutton", { name: "Keep at least (jobs)" });
@@ -802,7 +803,7 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
       body: `${JSON.stringify(event)}\n`,
     });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const chooseMove = page.getByRole("button", { name: "Move…", exact: true });
   const confirm = page.getByRole("button", { name: "Move workspace", exact: true });
   await chooseMove.click();
@@ -856,7 +857,7 @@ test("installation help asks the desktop again before opening a public URL", { t
     });
     return route.fulfill({ status: 403 });
   });
-  await page.goto(`${url}/next/#tools/programs`);
+  await page.goto(`${url}/next/tools/programs`);
   await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
   await page.getByRole("button", { name: "Tool installation instructions" }).click();
   await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();
@@ -1039,7 +1040,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.getByText("Example Public License", { exact: true }).waitFor();
   await page.getByText("https://example.org/license", { exact: true }).waitFor();
   await page.getByText("Review license for other-tool", { exact: true }).click();
-  await page.getByText(/did not report the license details/).waitFor();
+  await page.getByText(/License details couldn’t be loaded/).waitFor();
   assert.equal(await page.getByRole("button", { name: "Accept license and install" }).last().isDisabled(), true);
   await page.getByText("Found, but failed to run", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/install-dark.png` });
@@ -1185,7 +1186,7 @@ test(
     await Promise.all([
       page.waitForResponse("**/api/next/settings"),
       page.waitForResponse("**/api/manifest"),
-      page.goto(`${url}/next/#settings`),
+      page.goto(`${url}/next/settings`),
     ]);
     await page.getByText("Version 1.0.0-gen1").waitFor();
     const languageSelect = page.getByRole("combobox", { name: "Language" });

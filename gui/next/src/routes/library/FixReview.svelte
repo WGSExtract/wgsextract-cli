@@ -4,12 +4,11 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import AddIndex from "../../AddIndex.svelte";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
-  import { bytes } from "../../jobs/format.ts";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
   import { estimate, type Diagnostic } from "../../tools/api.ts";
   import { repairTarget } from "../../tools/context.ts";
-  import { fileIssue, needsReferenceDownload, referenceHref, referenceIssue } from "./model.ts";
+  import { fileIssue } from "./model.ts";
   import { possibleSources } from "./repair-plan.ts";
 
   let {
@@ -112,23 +111,8 @@
               {message("next.ui.routes.fixReview.hide-from-library")}
             </button>
           {/if}
-          {#if referenceIssue(file) && file.ref}
-            <p>{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
-            {#if needsReferenceDownload(file)}
-              <p>
-                {file.readiness?.reference_download_bytes
-                  ? text.downloadSize(bytes(file.readiness.reference_download_bytes))
-                  : text.downloadSizeUnknown}
-              </p>
-            {/if}
-            {#if !canEdit || reserved(file.id) || !file.readiness?.repairs?.some(({ op }) => op === "ref/index" || op === "ref/library")}
-              <a class="ui-button" data-size="small" href={referenceHref(file.ref)} onclick={() => dialog.close()}>
-                {text.references}
-              </a>
-            {/if}
-          {/if}
           {#if canEdit && !reserved(file.id)}
-            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "bam/sort" || op === "ref/index" || op === "ref/library" || ((op === "vcf/bgzf" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
+            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "reads/sort" || op === "ref/index" || ((op === "vcf/bgzf" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
               {@const action = repairTarget({ repair }, "")}
               {#if action}
                 <a
@@ -144,7 +128,7 @@
                 </a>
               {/if}
             {/each}
-            {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress || file.readiness?.quick_sort) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "bam/sort")}
+            {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress || file.readiness?.quick_sort) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "reads/sort")}
               <AddIndex {file} onSubmitted={submitted} />
             {/if}
           {/if}

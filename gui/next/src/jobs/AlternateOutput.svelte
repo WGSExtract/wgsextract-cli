@@ -87,7 +87,7 @@
         store.alternateAttempts.set(parent, {
           ...current,
           status: "pending",
-          error: "The server returned a different job. No new request was sent.",
+          error: message("next.ui.jobs.alternateOutput.found-a-different-job-instead"),
         });
     } catch (reason) {
       const missing = reason instanceof JobRequestError && reason.code === "unknown_job";
@@ -100,7 +100,7 @@
         ...current,
         status: missing ? "resend" : "pending",
         error: missing
-          ? "The server hasn’t recorded this job. You can resend it using the same job ID."
+          ? message("next.ui.jobs.alternateOutput.this-job-wasn-t-recorded")
           : "Couldn’t confirm the request. Find the submitted job before trying again.",
       });
     }
@@ -173,7 +173,7 @@
   {#if plan && attempt?.status !== "accepted"}
     <p role="status">
       {checked
-        ? "Preflight passed. The job still validates paths when it runs."
+        ? message("next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked")
         : "Check the problems below before starting."}
     </p>
     {#if plan.diagnostics.length}

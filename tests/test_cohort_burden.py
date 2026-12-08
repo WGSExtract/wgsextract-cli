@@ -95,7 +95,7 @@ def burden_cohort(beacon_cohort, tmp_path):
         person["ancestry"] = _write_json(
             tmp_path / f"secret-ancestry-{i}.json",
             {
-                "command": "qc ancestry",
+                "command": "ancestry admixture",
                 "status": "ok",
                 "provenance": {"params": {"sample": sample}},
                 "inputs": [
@@ -126,7 +126,7 @@ def burden_cohort(beacon_cohort, tmp_path):
         "result": _write_json(
             tmp_path / "secret-relate.json",
             {
-                "command": "qc relate",
+                "command": "ancestry relate",
                 "status": "ok",
                 "inputs": list(relate_inputs.values()),
                 "outputs": [

@@ -9,7 +9,7 @@ const scoreFields = [
 ] as const;
 
 export function recipeMode(op: string, schema: InputSchema) {
-  if (op !== "score/pgs") return;
+  if (op !== "health/pgs") return;
   const fields = scoreFields.filter(([name]) => {
     const field = schema.properties[name];
     return (
@@ -30,7 +30,15 @@ export function activeMode(options: readonly { value: string }[], drafts: Record
   return options.find(({ value }) => Boolean(drafts[value]))?.value ?? options[0]?.value;
 }
 
+export function recipeDefaults(op: string, schema: InputSchema): Record<string, Draft> {
+  if (op === "extract/y-mt-extract" && schema.properties.t2t && fieldType(schema.properties.t2t) === "boolean") {
+    return { t2t: true };
+  }
+  return {};
+}
+
 export function inactiveFields(op: string, drafts: Record<string, Draft>) {
+  if (op === "extract/y-mt-extract") return drafts.t2t !== false ? ["y_scope"] : [];
   if (op !== "extract/region") return [];
   const target = drafts.target;
   const formats = typeof drafts.formats === "string" ? drafts.formats.split(",") : [];
@@ -43,4 +51,25 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>) {
 
 export function scoreTracks(value: Draft | undefined) {
   return typeof value === "string" ? value.split(",").filter(Boolean) : [];
+}
+
+export function readinessConfig(
+  op: string,
+  slug: string,
+  sourceBuild: string | null | undefined,
+  drafts: Record<string, Draft>
+) {
+  if (op === "vcf/chain-annotate" && slug === "scores") {
+    return { build: sourceBuild, scores: scoreTracks(drafts.annotations) };
+  }
+  if (op === "vep/run") {
+    return {
+      build: (typeof drafts.vep_assembly === "string" && drafts.vep_assembly) || sourceBuild,
+      engine: typeof drafts.engine === "string" ? drafts.engine : undefined,
+      cache: typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined,
+    };
+  }
+  if (op === "extract/y-mt-extract" && drafts.t2t !== false) {
+    return { genome: "T2Tv20", sourceBuild };
+  }
 }

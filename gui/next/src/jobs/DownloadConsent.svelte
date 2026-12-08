@@ -67,7 +67,7 @@
       {text.cancel}
     </button>
     {#if consent.mode === "blocked"}
-      <a class="ui-button" href="#settings/network">{text.openSettings}</a>
+      <a class="ui-button" href="/next/settings/network">{text.openSettings}</a>
     {:else if consent.approval}
       {@const approval = consent.approval}
       <button class="job-button" type="button" disabled={busy} onclick={() => accept(approval)}>{acceptLabel}</button>

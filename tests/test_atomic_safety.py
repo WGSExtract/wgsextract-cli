@@ -114,13 +114,13 @@ def test_1993_new_indexes_and_bgzf_copies_keep_source_read_permissions(
     )
     Path(f"{bam}.bai").unlink()
     bam.chmod(source_mode)
-    run("bam", "index", "--input", bam)
+    run("reads", "index", "--input", bam)
     fasta = tmp_path / "ref.fa"
     fasta.write_text(">1\n" + "A" * 1000 + "\n", encoding="utf-8")
     cram = tmp_path / "reads.cram"
     run_command(["samtools", "view", "-C", "-T", fasta, "-o", cram, bam])
     cram.chmod(source_mode)
-    run("bam", "index", "--input", cram)
+    run("reads", "index", "--input", cram)
     run_command(["bgzip", fasta])
     reference = tmp_path / "ref.fa.gz"
     reference.chmod(source_mode)

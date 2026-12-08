@@ -42,7 +42,7 @@ test("#1993: Y batches refuse female Library evidence and show the unknown-sex w
     ),
     person("Unknown", file("unknown.cram", { readiness: { index: "present" } })),
   ];
-  const rows = new Map(analysisPeople(analysis("lineage/y-haplogroup"), people).map((row) => [row.person.name, row]));
+  const rows = new Map(analysisPeople(analysis("lineage/y"), people).map((row) => [row.person.name, row]));
   assert.equal(rows.get("Known female")?.source, undefined);
   assert.match(rows.get("Known female")?.reason ?? "", /female/);
   assert.ok(rows.get("Known male")?.source);
@@ -59,14 +59,14 @@ test("#1993: batch recipes prefer usable higher-information files and explain a 
   assert.equal(unindexed.source, undefined);
   assert.match(unindexed.reason, /index/);
   const local = file("reads.cram", { readiness: { index: "present" } });
-  const [ready] = analysisPeople(analysis("qc/ancestry"), [person("Fixture", reads, kit, local)]);
+  const [ready] = analysisPeople(analysis("ancestry/admixture"), [person("Fixture", reads, kit, local)]);
   assert.equal(ready.source?.file.id, local.id);
-  const [kitOnly] = analysisPeople(analysis("qc/ancestry"), [person("Fixture", reads, kit)]);
+  const [kitOnly] = analysisPeople(analysis("ancestry/admixture"), [person("Fixture", reads, kit)]);
   assert.equal(kitOnly.source?.file.id, kit.id);
 });
 
 test("#1993: a result is skipped only with a current receipt for the same source and recipe", () => {
-  const recipe = analysis("qc/ancestry");
+  const recipe = analysis("ancestry/admixture");
   const [row] = analysisPeople(recipe, [person("Fixture", file("reads.bam"))]);
   const item = analysisItem(recipe, row);
   assert.ok(item);
@@ -114,10 +114,10 @@ test("#2110: an uninstalled catalog FASTA doesn't block BAM coverage or Y, or re
   };
   for (const [op, format, needs] of [
     ["info/coverage-sample", "bam", false],
-    ["lineage/y-haplogroup", "bam", false],
+    ["lineage/y", "bam", false],
     ["info/coverage-sample", "cram", true],
-    ["lineage/y-haplogroup", "vcf", true],
-    ["qc/ancestry", "bam", true],
+    ["lineage/y", "vcf", true],
+    ["ancestry/admixture", "bam", true],
   ] as const) {
     const recipe = analysis(op);
     const [choice] = analysisPeople(recipe, [
@@ -133,7 +133,7 @@ test("#2110: an uninstalled catalog FASTA doesn't block BAM coverage or Y, or re
 });
 
 test("#2110: a higher-ranked arrival doesn't invalidate the reviewed source, but a new female fact does", () => {
-  const recipe = analysis("lineage/y-haplogroup");
+  const recipe = analysis("lineage/y");
   const original = file("z.bam", { generation: "initial", readiness: { index: "present" } });
   const owner = person("Fixture", original);
   const [reviewed] = analysisPeople(recipe, [owner]);
@@ -191,9 +191,9 @@ test("#2110: consent discloses destinations, known bytes, unknown sizes and a Lo
 
 test("#2110: shared outcome headlines report measured values and leave absent results blank", () => {
   const headline = (op: string, metrics: Record<string, unknown>) => resultHeadline({ op, result: { metrics } });
-  assert.equal(headline("lineage/y-haplogroup", { haplogroup: "R-M269" }), "Y haplogroup: R-M269");
+  assert.equal(headline("lineage/y", { haplogroup: "R-M269" }), "Y haplogroup: R-M269");
   assert.equal(
-    headline("lineage/y-haplogroup", {
+    headline("lineage/y", {
       haplogroup: "R-M269",
       path_derived_markers: 5,
       path_ancestral_markers: 3,
@@ -201,12 +201,27 @@ test("#2110: shared outcome headlines report measured values and leave absent re
     }),
     "Y haplogroup: R-M269 · Few supporting markers"
   );
-  assert.equal(headline("lineage/mt-haplogroup", { haplogroup: "H1" }), "mtDNA haplogroup: H1");
+  assert.equal(headline("lineage/mt", { haplogroup: "H1" }), "mtDNA haplogroup: H1");
   assert.equal(
-    headline("qc/ancestry", { ancestry_k7_a: 0.21, ancestry_k7_b: 0.64, ancestry_k7_a_upper: 0.75 }),
+    headline("ancestry/admixture", { ancestry_k7_a: 0.21, ancestry_k7_b: 0.64, ancestry_k7_a_upper: 0.75 }),
     "Top component: b (64%)"
   );
   assert.equal(headline("info/coverage-sample", { ard_mapped: 27.1 }), "27.1× mean depth");
   assert.equal(headline("info/calculate-coverage", { ard_mapped: 0.0083 }), "<0.1× mean depth");
-  assert.equal(headline("lineage/y-haplogroup", {}), undefined);
+  assert.equal(headline("lineage/y", {}), undefined);
+});
+
+test("#2223: batch analyses skip online-only files with a make-available-first reason", () => {
+  const people = [
+    person("Cloud only", file("cloud.bam", { status: "online_only" })),
+    person(
+      "Mixed",
+      file("cloud.bam", { status: "online_only" }),
+      file("local.bam", { status: "ready", readiness: { index: "present" } })
+    ),
+  ];
+  const rows = new Map(analysisPeople(analysis("info/coverage-sample"), people).map((row) => [row.person.name, row]));
+  assert.equal(rows.get("Cloud only")?.source, undefined);
+  assert.equal(rows.get("Cloud only")?.reason, "Make cloud.bam available on this device first.");
+  assert.equal(rows.get("Mixed")?.source?.name, "local.bam");
 });

@@ -75,7 +75,7 @@ INSTALL_HINTS = {
     "or use --aligner minimap2.",
     "plink2": "Download PLINK 2 for your system from "
     "https://www.cog-genomics.org/plink/2.0/ and put plink2 on PATH. "
-    "It is optional, used only by score pgs --plink2-check.",
+    "It is optional, used only by health pgs --plink2-check.",
     "dorado": "Dorado is ONT's basecaller, licensed under the Oxford Nanopore "
     "Technologies PLC. Public License Version 2.0 for research use only. "
     "On Linux x64 or ARM64, Apple silicon Macs and Windows x64, install it "

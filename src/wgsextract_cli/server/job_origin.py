@@ -88,12 +88,12 @@ def operation_label(op: str) -> str:
     labels = {
         "info/coverage-sample": "Quick coverage estimate",
         "info/calculate-coverage": "Full coverage",
-        "qc/relate": "Relatedness",
-        "lineage/y-haplogroup": "Y haplogroup",
-        "lineage/mt-haplogroup": "mtDNA haplogroup",
-        "microarray": "DNA-test export",
-        "bam/sort": "Sort alignment",
-        "bam/index": "Index alignment",
+        "ancestry/relate": "Relatedness",
+        "lineage/y": "Y haplogroup",
+        "lineage/mt": "mtDNA haplogroup",
+        "microarray": "Microarray export",
+        "reads/sort": "Sort alignment",
+        "reads/index": "Index alignment",
         "vcf/sort": "Sort VCF",
     }
     return labels.get(op) or op.replace("/", " · ").replace("-", " ").capitalize()

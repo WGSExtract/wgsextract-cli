@@ -1,4 +1,4 @@
-"""`ref acmg-data`: the sources of `vcf acmg` and the
+"""`ref acmg-data`: the sources of `health acmg` and the
 Ensembl GFF3, fetched from a local server standing in for their publishers
 (the network is the boundary), checked, and built into fastVEP databases by
 the real fastVEP and bcftools. The sources are the one-gene fixtures of
@@ -24,8 +24,8 @@ import pytest
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import RangeServer, serving
 from wgsextract_cli import api
+from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.api.ref import RefAcmgDataParams, RefStatusParams
-from wgsextract_cli.api.vcf import VcfAcmgParams
 from wgsextract_cli.core import _acmg_data_plan, acmg_data
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -245,11 +245,11 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
     assert status["gnomadRegionTracks"] == ["lcr", "segdup"]
     assert status["gnomadRegionFlagChromosomes"] == ["chr1"]
 
-    # vcf acmg reads the library's databases and GFF3 without being told.
+    # health acmg reads the library's databases and GFF3 without being told.
     vcf = _bgzf(_write(tmp_path / "in_vep.vcf", (FIXTURES / "in_vep.vcf").read_text(encoding='utf-8')))  # fmt: skip
     run_command([get_tool_path("tabix"), "-p", "vcf", str(vcf)])
-    api.vcf.acmg(
-        VcfAcmgParams(
+    api.health.acmg(
+        HealthAcmgParams(
             research_acmg=True,
             input=vcf,
             ref=lib / "genomes" / "genome.fa",
@@ -337,7 +337,7 @@ def test_files_an_interrupted_run_left_are_checked_and_recorded_again(
     publishers, library
 ):
     """#629 review: a GFF3 downloaded but not yet recorded stayed unrecorded
-    (so vcf acmg never found it), and a REVEL zip deleted after it was recorded
+    (so health acmg never found it), and a REVEL zip deleted after it was recorded
     was never fetched again."""
     lib, _ = library
     api.ref.acmg_data(_params(library))
@@ -587,7 +587,7 @@ def test_a_server_checks_the_library_and_folders_ref_acmg_data_writes(
 
 def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path):
     """#1010 review: an allowed databases folder whose acmg_data.json names a
-    GFF3 elsewhere made vcf acmg read it, and write fastVEP's transcript cache
+    GFF3 elsewhere made health acmg read it, and write fastVEP's transcript cache
     beside it, outside serve --allow and without the job lock on that folder."""
     from wgsextract_cli.server.operations import (
         PathGuard,
@@ -607,7 +607,7 @@ def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path)
     )
     vcf = allowed / "in.vcf.gz"
     request = {"input": str(vcf), "research_acmg": True}
-    op = find("vcf/acmg")
+    op = find("health/acmg")
 
     for given in ({"sa_dir": str(sa)}, {"ref": str(allowed / "lib")}):
         params = params_from_json(op, {**request, **given})
@@ -642,7 +642,7 @@ def test_a_server_checks_the_per_run_cache_and_spliceai_vcf_vcf_acmg_uses(
     lib = allowed / "lib"
     (lib / "downloads" / "acmg" / "sa").mkdir(parents=True)
     _link(lib / linked, outside / "target")
-    op = find("vcf/acmg")
+    op = find("health/acmg")
     request = {
         "input": str(allowed / "in.vcf.gz"),
         "research_acmg": True,
@@ -669,8 +669,8 @@ def _input(tmp_path: Path, extra: str = "") -> Path:
 
 
 def _acmg_run(lib: Path, vcf: Path, out: Path, site_data: str = "library"):
-    return api.vcf.acmg(
-        VcfAcmgParams(
+    return api.health.acmg(
+        HealthAcmgParams(
             research_acmg=True,
             input=vcf,
             ref=lib / "genomes" / "genome.fa",

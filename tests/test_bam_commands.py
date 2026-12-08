@@ -103,8 +103,8 @@ def test_968_sort_and_standalone_cram_use_their_own_auto_budgets(
 
     _m1_core_levels(monkeypatch)
     monkeypatch.setitem(settings, "cpu_threads", "auto")
-    sorted_result = api.bam.sort(
-        api.BamSortParams(
+    sorted_result = api.reads.sort(
+        api.ReadsSortParams(
             input=genome["bam"],
             ref=genome["ref"],
             outdir=tmp_path / "sort",
@@ -199,8 +199,12 @@ def no_remote_refs(tmp_path, monkeypatch):
     monkeypatch.setenv("REF_CACHE", str(tmp_path / "no-ref-cache"))
 
 
+_READS_CMDS = frozenset({"sort", "unsort", "index", "unindex", "merge"})
+
+
 def _bam(*argv: str) -> None:
-    run_wgsextract("bam", *argv, "--threads", "1", "--memory", "100M")
+    group = "reads" if argv and argv[0] in _READS_CMDS else "bam"
+    run_wgsextract(group, *argv, "--threads", "1", "--memory", "100M")
 
 
 # --- sort -----------------------------------------------------------------
@@ -251,7 +255,7 @@ def test_sort_rerun_replaces_the_index_of_the_previous_output(
 ):
     monkeypatch.setattr(samtools_commands, "_use_sambamba", lambda: sambamba)
     _bam("sort", "--input", genome["bam"], "--outdir", str(tmp_path))
-    result = results.CommandResult("bam sort")
+    result = results.CommandResult("reads sort")
     with results.collecting(result):
         _bam("sort", "--input", genome["bam"], "--outdir", str(tmp_path), "-r", "chr2")
 

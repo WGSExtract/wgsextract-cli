@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
@@ -15,7 +15,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   };
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
-  await page.goto(`${url}/next/#tools/merge-fastq`);
+  await page.goto(`${url}/next/tools/merge-fastq`);
   await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
   await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
@@ -110,14 +110,14 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   });
 
   for (const slug of ["deepvariant", "gatk", "clair3"]) {
-    await page.goto(`${url}/next/#tools/${slug}`);
+    await page.goto(`${url}/next/tools/${slug}`);
     await page.getByRole("link", { name: "Run several callers" }).click();
-    await page.waitForURL(new RegExp(`#tools/${slug}\\?.*callers=several$`));
+    await page.waitForURL(new RegExp(`/next/tools/${slug}\\?.*callers=several$`));
     await page.getByRole("table", { name: "Run several callers" }).waitFor();
-    await page.getByRole("link", { name: "Back to single-recipe options" }).click();
+    await page.getByRole("link", { name: "Back", exact: true }).click();
     await page.getByRole("link", { name: "Run several callers" }).waitFor();
   }
-  await page.goto(`${url}/next/#tools/call-variants?person=fixture&file=alignment`);
+  await page.goto(`${url}/next/tools/call-variants/${slugFor("fixture")}/${slugFor("alignment")}`);
   await page.getByRole("link", { name: "Run several callers" }).click();
   const matrix = page.getByRole("region", { name: "Run several callers" });
   assert.equal(await matrix.getByRole("textbox", { name: "Alignment (BAM or CRAM)" }).inputValue(), reads);
@@ -129,7 +129,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await matrix.getByRole("button", { name: "Check callers" }).click();
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
-  assert.match(await setup.getAttribute("href"), /^#tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
+  assert.match(await setup.getAttribute("href"), /^\/next\/tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor();
   await matrix.getByText("This alignment is not from Nanopore.").waitFor();
   const review = matrix.getByRole("button", { name: "Review batch" });
@@ -152,7 +152,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     const outcome = page.getByRole("listitem").filter({ hasText: label });
     assert.equal(
       await outcome.getByRole("link", { name: "View result" }).getAttribute("href"),
-      `#jobs/${receipts[index].id}`
+      `/next/jobs/${receipts[index].id.slice(0, 8)}`
     );
   }
   assert.equal(submissions, 1);
@@ -168,22 +168,22 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
   const toggle = { type: "boolean", default: false };
   const cases = [
     ["merge-fastq", "fastq/merge", "Merge FASTQ files", "Join sequencing lanes", { input: path, merge_lanes: toggle }],
-    ["split-fastq", "fastq/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
+    ["split-fastq", "reads/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
     [
       "compare-raw",
       "microarray/compare",
-      "Compare DNA-test files",
-      "Second DNA-test file",
+      "Compare microarray files",
+      "Second microarray file",
       { input: path, input2: path },
     ],
     [
       "liftover-raw",
       "microarray/liftover",
-      "Change DNA-test reference build",
+      "Change microarray reference build",
       "Target build",
       { input: path, target: { type: "string" } },
     ],
-    ["merge-raw", "microarray/merge", "Merge DNA-test files", "DNA-test files to merge", { inputs: paths }],
+    ["merge-raw", "microarray/merge", "Merge microarray files", "Microarray files to merge", { inputs: paths }],
     ["unindex-vcf", "vcf/unindex", "Remove variant index", "This deletes the index file.", { vcf_input: path }],
     ["gvcf-to-vcf", "vcf/gvcf-to-vcf", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
     [
@@ -234,13 +234,13 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
     })
   );
-  await page.goto(`${url}/next/#tools`);
+  await page.goto(`${url}/next/tools`);
   const nav = page.getByRole("navigation", { name: "Tool catalog" });
   const actions = page.getByRole("region", { name: "Tool actions" });
   for (const [slug, , name, option] of cases) {
     const tool = nav.getByRole("link", { name, exact: true });
     await tool.click();
-    await page.waitForURL(`**/#tools/${slug}`);
+    await page.waitForURL(`**/next/tools/${slug}`);
     await page.getByText(option).first().waitFor();
     await actions.getByRole("button", { name: "Check inputs" }).waitFor();
     if (slug === "liftover-raw") {
@@ -298,14 +298,16 @@ test(
       { id: "kit", name: "Kit owner", files: [file("chip", "kit.txt", "KIT")] },
     ];
     await page.route(/\/v1\/library(\?|$)/, (route) => route.fulfill({ json: { people, unassigned: [] } }));
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "qc/relate", kind: "job" }] } }));
+    await page.route("**/v1/ops", (route) =>
+      route.fulfill({ json: { ops: [{ op: "ancestry/relate", kind: "job" }] } })
+    );
     let relatednessRuns = 0;
-    await page.route("**/v1/ops/qc/relate", (route) =>
+    await page.route("**/v1/ops/ancestry/relate", (route) =>
       route.request().method() === "POST"
         ? route.fulfill({ status: 202, json: { id: `relatedness-${++relatednessRuns}` } })
         : route.fulfill({
             json: {
-              op: "qc/relate",
+              op: "ancestry/relate",
               kind: "job",
               params: {
                 required: ["inputs"],
@@ -324,7 +326,7 @@ test(
       return route.fulfill({
         json: {
           id,
-          op: "qc/relate",
+          op: "ancestry/relate",
           status: "succeeded",
           result: {
             outputs: [
@@ -361,12 +363,12 @@ test(
       return route.fulfill({ json: { ready: true, steps: ["Compare relatedness"], diagnostics: [], uncertainty: [] } });
     });
 
-    await page.goto(`${url}/next/#tools/relatedness?person=child&file=cram`);
+    await page.goto(`${url}/next/tools/relatedness/${slugFor("child")}/${slugFor("cram")}`);
     const checkbox = (name) => page.getByRole("checkbox", { name, exact: true });
     await page.getByText("1 file selected", { exact: true }).waitFor();
     assert.ok(await checkbox("Child").isChecked());
     assert.ok(await checkbox("Kit owner").isDisabled());
-    await page.getByText(/Only DNA-test files/).waitFor();
+    await page.getByText(/Only microarray files/).waitFor();
     await page.getByRole("button", { name: "Check inputs" }).click();
     await page
       .getByRole("alert")
@@ -374,7 +376,7 @@ test(
       .waitFor();
     assert.equal(estimates.length, 0);
     await page.getByRole("combobox", { name: "Change file for Child" }).selectOption("calls");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates[0].inputs, ["/allowed/child.vcf.gz"]);
     assert.equal(estimates[0].require_pair, true);
     await checkbox("Father").press("Space");
@@ -392,7 +394,7 @@ test(
     await checkbox("Compare with family roles from your Library").check();
     await page.getByRole("row", { name: "Child Father Mother Unknown (0)" }).waitFor();
     await page.getByText(/Parent links shown here are inferred/).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates.at(-1).inputs, [
       "/allowed/child.vcf.gz",
       "/allowed/father.bam",
@@ -409,7 +411,7 @@ test(
     await picker.getByRole("button", { name: "Use this file name" }).click();
     await page.getByText("4 files selected", { exact: true }).waitFor();
     assert.equal(page.url(), link);
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.equal(estimates.at(-1).inputs.at(-1), "/allowed/cousin.somalier");
     await assertMainFits(page);
 
@@ -419,7 +421,7 @@ test(
     assert.equal(await checkbox("Child").isChecked(), false);
     await page.getByRole("button", { name: "Select all", exact: true }).click();
     await page.getByText("3 files selected", { exact: true }).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     await strip.getByRole("button", { name: "Compare samples", exact: true }).click();
@@ -433,7 +435,7 @@ test(
 );
 
 const coverage = "info/coverage-sample";
-const coverageUrl = "#tools/coverage-sample?person=example&file=reads";
+const coverageUrl = `/next/tools/coverage-sample/${slugFor("example")}/${slugFor("reads")}`;
 const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
 async function coverageFixture(page) {
   await page.route("**/v1/library", (route) =>
@@ -521,7 +523,7 @@ test(
         json: { ...ready, memory_bytes: params.input.endsWith("/reads.bam") ? 524288 : 1048576 },
       });
     });
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const input = page.getByRole("textbox", { name: "Input file" });
     try {
@@ -555,7 +557,7 @@ test(
     assert.equal(estimateCalls.length, 3);
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
-    await page.goto(`${url}/next/#tools/y-str?person=example&file=reads`);
+    await page.goto(`${url}/next/tools/y-str/${slugFor("example")}/${slugFor("reads")}`);
     await strip.getByText(/No Y chromosome detected/).waitFor();
     await page.clock.runFor(450);
     assert.equal(estimateCalls.length, 3);
@@ -576,15 +578,15 @@ test(
         json: {
           ops: [
             { op: coverage, kind: "query" },
-            { op: "bam/index", kind: "job" },
+            { op: "reads/index", kind: "job" },
           ],
         },
       })
     );
-    await page.route("**/v1/ops/bam/index", (route) =>
+    await page.route("**/v1/ops/reads/index", (route) =>
       route.fulfill({
         json: {
-          op: "bam/index",
+          op: "reads/index",
           kind: "job",
           params: {
             required: ["input"],
@@ -598,7 +600,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
         json:
-          route.request().postDataJSON().op === "bam/index"
+          route.request().postDataJSON().op === "reads/index"
             ? ready
             : {
                 ...ready,
@@ -609,7 +611,7 @@ test(
                     field: "input",
                     severity: "error",
                     message: "No usable index was found.",
-                    repair: { op: "bam/index", path: input, params: { input } },
+                    repair: { op: "reads/index", path: input, params: { input } },
                   },
                 ],
               },
@@ -619,13 +621,13 @@ test(
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/v1/ops/")) submissions.push(request.url());
     });
-    await page.goto(`${url}/next/#tools/coverage-sample`);
+    await page.goto(`${url}/next/tools/coverage-sample`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const field = page.getByRole("textbox", { name: /input/i });
     await field.fill(input);
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByRole("link", { name: "Open index repair" }).click();
-    await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex&repair=/);
+    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex&repair=/);
     await strip.getByText("Ready", { exact: true }).waitFor();
     assert.equal(await field.inputValue(), input);
     assert.doesNotMatch(page.url(), /reads\.bam/);
@@ -653,7 +655,7 @@ test(
                   field: "input",
                   severity: "error",
                   message: "No usable index was found.",
-                  repair_op: "bam/index",
+                  repair_op: "reads/index",
                 },
               ],
             }
@@ -706,7 +708,7 @@ test(
       return route.fulfill({ json: job });
     });
 
-    await page.goto(`${url}/next/${coverageUrl}`);
+    await page.goto(`${url}${coverageUrl}`);
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     const button = (name) => strip.getByRole("button", { name, exact: true });
@@ -761,7 +763,7 @@ test(
     const input = page.getByRole("textbox", { name: "Input file" });
     assert.equal(await input.inputValue(), "/allowed/reads.bam");
     await input.fill("/allowed/revised.bam");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     cannotRefresh = true;
@@ -791,7 +793,7 @@ test(
     }
 
     await button("Edit inputs").click();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await button("Stop…").click();
     const dialog = page.getByRole("dialog", { name: "Stop this job?" });
@@ -803,11 +805,243 @@ test(
     assert.equal(stops, 1);
 
     await button("Edit inputs").click();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     jobs.get("sample-4").status = "interrupted";
     await status.getByText("Interrupted", { exact: true }).waitFor();
+  }
+);
+
+test(
+  "#2201: removing AADR 2M after preflight clears stale ToolForm parameters and disables Start until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    const jobList = [];
+    const estimates = [];
+    const submissions = [];
+    const microarrayOp = {
+      op: "microarray",
+      kind: "job",
+      params: {
+        required: ["input"],
+        properties: {
+          input: { type: "string", format: "path" },
+          formats: { type: "string" },
+          download: { type: "boolean", default: false },
+          aadr_sample_id: { type: "string" },
+        },
+      },
+    };
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixtures/ref", exists: true },
+            referenceGenomeLibrary: { available: true },
+            genomes: [],
+            annotations: {},
+            managedResources: {
+              hg38: { "microarray-targets": "installed" },
+              hg19: { "microarray-targets": "installed" },
+              shared: { aadr: aadrState },
+            },
+            vepCache: { versions: [] },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+          downloadsAvailable: true,
+        },
+      })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs\/microarray-run-1(?:\?.*)?$/, (route) =>
+      route.fulfill({
+        json: {
+          id: "microarray-run-1",
+          op: "microarray",
+          status: "succeeded",
+          created: "2026-01-01T00:03:00Z",
+          finished: "2026-01-01T00:03:05Z",
+        },
+      })
+    );
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOp] } }));
+    await page.route("**/v1/ops/microarray", (route) => {
+      if (route.request().method() === "POST") {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { id: "microarray-run-1" } });
+      }
+      return route.fulfill({ json: microarrayOp });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, steps: [], diagnostics: [], uncertainty: [] } });
+    });
+
+    await page.goto(`${url}/next/tools/microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await aadr2m.check();
+    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+
+    const start = page.getByRole("button", { name: "Make microarray files", exact: true });
+    await start.and(page.locator(":enabled")).waitFor();
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+
+    // Removing AADR 2M clears stale checked params, disables Start, and displays the resource error.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-uninstall-1",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    const formatsError = page.locator("#tool-field-formats-error");
+    await formatsError.waitFor({ timeout: 12_000 });
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await aadr2m.isDisabled(), true);
+    assert.equal(await aadr2m.isChecked(), false);
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the error, runs a fresh preflight, and re-enables Start.
+    const countBeforeReinstall = estimates.length;
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
+    await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+    assert.equal(await aadr2m.isChecked(), true);
+    assert.ok(estimates.length > countBeforeReinstall);
+    assert.equal(estimates.at(-1)?.formats, "23andme_v5,aadr_2m");
+
+    // Submitting a job and then uninstalling AADR 2M must prevent Run again from reusing stale params.
+    await start.click();
+    const strip = page.getByRole("region", { name: "Tool actions" });
+    await strip.getByRole("button", { name: "Run again", exact: true }).waitFor();
+    assert.equal(submissions.length, 1);
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-uninstall-3",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:04:00Z",
+      finished: "2026-01-01T00:04:05Z",
+    });
+    await formats.getByText(/AADR 2M is unavailable until/).waitFor({ timeout: 12_000 });
+    await strip.getByRole("button", { name: "Run again", exact: true }).click();
+    await formatsError.waitFor({ timeout: 12_000 });
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await start.isDisabled(), true);
+    assert.equal(submissions.length, 1);
+  }
+);
+
+test(
+  "#2192: All tools categories and items render finalized WGS Extract and Lucide icons",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
+    await page.goto(`${url}/next/tools/diploid-consensus`);
+
+    const catalogNav = page.getByRole("navigation", { name: "Tool catalog", exact: true });
+    await catalogNav.waitFor();
+
+    const expectedGroups = [
+      ["Align", "reference-genome"],
+      ["Call variants", "vcf"],
+      ["Quality", "coverage"],
+      ["Extract", "chromosome"],
+      ["Lineage", "haplogroup"],
+    ];
+    for (const [heading, icon] of expectedGroups) {
+      assert.equal(
+        await catalogNav
+          .getByRole("heading", { name: heading, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Category ${heading} should render ${icon}`
+      );
+    }
+
+    const expectedTools = [
+      ["Realign", "reference-genome"],
+      ["Variant calling", "vcf"],
+      ["Detailed Coverage", "coverage"],
+      ["Microarray files", "microarray"],
+      ["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"],
+      ["YFull upload", "yfull-upload"],
+      ["Y chromosome", "y-chromosome"],
+      ["Mitochondrial DNA", "mtdna"],
+      ["Y haplogroup", "haplogroup"],
+      ["Ancestral Roots (an Admixture calculator)", "ancestry"],
+      ["Relatedness", "relatives"],
+      ["Personal report", "person-genome"],
+    ];
+    for (const [label, icon] of expectedTools) {
+      assert.equal(
+        await catalogNav
+          .getByRole("link", { name: label, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Tool ${label} should render ${icon}`
+      );
+    }
+
+    const fastqLink = catalogNav.getByRole("link", { name: "Merge FASTQ files", exact: true });
+    assert.equal(await fastqLink.locator("svg[data-wgse-icon]").count(), 0);
+    assert.equal(await fastqLink.locator('svg.lucide-file[aria-hidden="true"]').count(), 1);
+
+    const activeHeading = page.locator("article h2.tool-heading");
+    const activeIcon = activeHeading.locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
+    await activeIcon.waitFor();
+    const iconState = await activeIcon.evaluate((svg) => {
+      const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];
+      const box = svg.getBoundingClientRect();
+      return {
+        ns: svg.namespaceURI,
+        stroke: svg.getAttribute("stroke"),
+        width: svg.getAttribute("width"),
+        childCount: children.length,
+        allSvgNs: children.every((node) => node.namespaceURI === "http://www.w3.org/2000/svg"),
+        boxWidth: box.width,
+        boxHeight: box.height,
+      };
+    });
+    assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
+    assert.equal(iconState.stroke, "currentColor");
+    assert.equal(iconState.width, "20");
+    assert.ok(iconState.childCount > 0);
+    assert.equal(iconState.allSvgNs, true);
+    assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);
+
+    await assertMainFits(page);
   }
 );
 
@@ -820,7 +1054,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   });
   const samplePath = "/fixture/sample.bam";
   const bamUnindex = {
-    op: "bam/unindex",
+    op: "reads/unindex",
     kind: "job",
     destructive: true,
     summary: "Delete the input's index files (`.bai`, `.crai`, `.csi`).",
@@ -848,7 +1082,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
     })
   );
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [bamUnindex] } }));
-  await page.route("**/v1/ops/bam/unindex", (route) => {
+  await page.route("**/v1/ops/reads/unindex", (route) => {
     if (route.request().method() === "GET") {
       return route.fulfill({ json: bamUnindex });
     }
@@ -858,7 +1092,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
     submissions.push({ id, body });
     jobs.set(id, {
       id,
-      op: "bam/unindex",
+      op: "reads/unindex",
       status: "succeeded",
       created: now,
       started: now,
@@ -897,8 +1131,8 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
       : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
   });
 
-  await page.goto(`${url}/next/#tools/sort-index?op=bam%2Funindex&person=fixture&file=alignment`);
-  await page.getByText(/Preflight checks passed/).waitFor();
+  await page.goto(`${url}/next/tools/sort-index/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`);
+  await page.getByText(/Input checks passed/).waitFor();
   const strip = page.getByRole("region", { name: "Tool actions" });
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
   await runButton.click();

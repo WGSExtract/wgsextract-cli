@@ -14,7 +14,7 @@ operations are on the server and typed. None are typed-only or CLI-only,
 so no command-family adapter PRs are needed for this inventory. In particular
 `microarray` serves BAM/CRAM input through the typed API. Server presence
 does not guarantee an installed external engine, access to a reference or
-permission to use a feature. For example, `bam/unindex` requires server
+permission to use a feature. For example, `reads/unindex` requires server
 destructive opt-in; the catalog must not grant it.
 
 Next also exposes ten Classic file and quality operations outside the mockup
@@ -45,17 +45,17 @@ PGS Catalog ID lists preserve the chosen order.
 
 | v2 page                          | Operation ID(s)                                                                                      | Status    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------- | --------- |
-| `tools.html`                     | `realign`                                                                                            | On server |
-| `tool-align.html`                | `align`                                                                                              | On server |
-| `tool-ancestry-proportions.html` | `qc/ancestry`                                                                                        | On server |
+| `tools.html`                     | `reads/realign`                                                                                      | On server |
+| `tool-align.html`                | `reads/align`                                                                                        | On server |
+| `tool-ancestry-proportions.html` | `ancestry/admixture`                                                                                 | On server |
 | `tool-annotate-vcf.html`         | `vcf/annotate`                                                                                       | On server |
 | `tool-annotation-chain.html`     | `vcf/chain-annotate`                                                                                 | On server |
-| `tool-basecall.html`             | `basecall`                                                                                           | On server |
+| `tool-basecall.html`             | `reads/basecall`                                                                                     | On server |
 | `tool-batch-file.html`           | `analyze/batch-gen`                                                                                  | On server |
 | `tool-call-variants.html`        | `vcf/call`                                                                                           | On server |
-| `tool-callability.html`          | `vcf/callability`                                                                                    | On server |
+| `tool-callability.html`          | `health/callability`                                                                                 | On server |
 | `tool-chip-info.html`            | `info/chip`                                                                                          | On server |
-| `tool-chromosome-set.html`       | `extract/region`, `extract/y-mt-extract`                                                             | On server |
+| `tool-chromosome-set.html`       | `extract/region`                                                                                     | On server |
 | `tool-clair3.html`               | `vcf/clair3`                                                                                         | On server |
 | `tool-clinvar.html`              | `vcf/clinvar`                                                                                        | On server |
 | `tool-cnv.html`                  | `vcf/cnv`                                                                                            | On server |
@@ -73,39 +73,40 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-gatk.html`                 | `vcf/gatk`                                                                                           | On server |
 | `tool-gene.html`                 | `info/gene`                                                                                          | On server |
 | `tool-impute.html`               | `vcf/impute`                                                                                         | On server |
-| `tool-merge-reads.html`          | `bam/merge`                                                                                          | On server |
+| `tool-merge-reads.html`          | `reads/merge`                                                                                        | On server |
 | `tool-merge-vcf.html`            | `vcf/merge`                                                                                          | On server |
 | `tool-methylation.html`          | `methylation/pileup`                                                                                 | On server |
 | `tool-microarray.html`           | `microarray`                                                                                         | On server |
-| `tool-mt-haplogroup.html`        | `lineage/mt-haplogroup`                                                                              | On server |
+| `tool-mt-haplogroup.html`        | `lineage/mt`                                                                                         | On server |
 | `tool-mtdna.html`                | `extract/mito-fasta`, `extract/mito-vcf`, `extract/mt-bam`                                           | On server |
 | `tool-multiqc.html`              | `qc/multiqc`, `qc/multiqc-metrics`                                                                   | On server |
-| `tool-panel-audit.html`          | `panel/audit`                                                                                        | On server |
-| `tool-panel-bed.html`            | `panel/bed`                                                                                          | On server |
+| `tool-panel-audit.html`          | `health/panel/audit`                                                                                 | On server |
+| `tool-panel-bed.html`            | `health/panel/bed`                                                                                   | On server |
 | `tool-pet-align.html`            | `pet-align`                                                                                          | On server |
-| `tool-pgs.html`                  | `score/pgs`                                                                                          | On server |
-| `tool-pharmacogenomics.html`     | `vcf/pharmcat`                                                                                       | On server |
+| `tool-pgs.html`                  | `health/pgs`                                                                                         | On server |
+| `tool-pharmacogenomics.html`     | `health/pgx`                                                                                         | On server |
 | `tool-pharmgkb.html`             | `vcf/pharmgkb`                                                                                       | On server |
 | `tool-phase.html`                | `vcf/phase`                                                                                          | On server |
 | `tool-read-quality.html`         | `qc/fastqc`, `qc/fastp`                                                                              | On server |
-| `tool-read-subset.html`          | `extract/bam-subset`                                                                                 | On server |
+| `tool-read-subset.html`          | `reads/subset`                                                                                       | On server |
 | `tool-region.html`               | `extract/custom`                                                                                     | On server |
-| `tool-relatedness.html`          | `qc/relate`                                                                                          | On server |
-| `tool-repair-ftdna.html`         | `repair/ftdna-bam`, `repair/ftdna-vcf`                                                               | On server |
+| `tool-relatedness.html`          | `ancestry/relate`                                                                                    | On server |
+| `tool-repair-ftdna.html`         | `reads/repair`, `repair/ftdna-vcf`                                                                   | On server |
 | `tool-report.html`               | `report`                                                                                             | On server |
-| `tool-research-acmg.html`        | `vcf/acmg`                                                                                           | On server |
+| `tool-research-acmg.html`        | `health/acmg`                                                                                        | On server |
 | `tool-sample-facts.html`         | `sample/show`, `sample/set`, `sample/unset`                                                          | On server |
 | `tool-scores.html`               | `vcf/gnomad`, `vcf/revel`, `vcf/alphamissense`, `vcf/cadd`, `vcf/spliceai`, `vcf/gerp`, `vcf/phylop` | On server |
 | `tool-sign-verify.html`          | `sign/create`, `sign/verify`                                                                         | On server |
-| `tool-sort-index.html`           | `bam/sort`, `bam/unsort`, `bam/index`, `bam/unindex`                                                 | On server |
+| `tool-sort-index.html`           | `reads/sort`, `reads/unsort`, `reads/index`, `reads/unindex`                                         | On server |
 | `tool-structural-variants.html`  | `vcf/sv`                                                                                             | On server |
 | `tool-sv-frequency.html`         | `vcf/sv-freq`                                                                                        | On server |
 | `tool-trio.html`                 | `vcf/trio`                                                                                           | On server |
-| `tool-typing.html`               | `typing/hla`, `typing/cyp2d6`, `typing/smn`, `typing/str`                                            | On server |
+| `tool-typing.html`               | `health/hla`, `health/cyp2d6`, `health/smn`, `health/repeats`                                        | On server |
 | `tool-unmapped.html`             | `extract/unmapped`                                                                                   | On server |
 | `tool-variant-table.html`        | `vcf/table`                                                                                          | On server |
 | `tool-vcf-quality.html`          | `qc/vcf`                                                                                             | On server |
 | `tool-vep.html`                  | `vep/run`                                                                                            | On server |
 | `tool-y-chromosome.html`         | `extract/ydna-bam`, `extract/ydna-vcf`                                                               | On server |
-| `tool-y-haplogroup.html`         | `lineage/y-haplogroup`                                                                               | On server |
+| `tool-y-haplogroup.html`         | `lineage/y`                                                                                          | On server |
 | `tool-y-str.html`                | `lineage/y-str`                                                                                      | On server |
+| `tool-yfull.html`                | `extract/y-mt-extract`                                                                               | On server |

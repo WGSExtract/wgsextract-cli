@@ -1,7 +1,7 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import Status from "../components/Status.svelte";
-  import type { DatasetInventory, DownloadSelection } from "./api.ts";
+  import { canRemoveReferenceResource, type DatasetInventory, type DownloadSelection } from "./api.ts";
   import ResourceAction from "./ResourceAction.svelte";
   import { resourceText } from "./resource-text.ts";
   import { referenceText as t } from "./strings.ts";
@@ -25,6 +25,7 @@
   const tags = $derived([...new Set(catalog.examples.flatMap((row) => row.tags ?? []))].sort());
   const visible = $derived(tag ? catalog.examples.filter((row) => row.tags?.includes(tag)) : catalog.examples);
   const canDownload = $derived(catalog.downloadsAvailable && !busy);
+  const canRemove = $derived(canRemoveReferenceResource(catalog));
   const bulk = $derived(tag ? r.tagExamples(tag) : r.allExamples);
 
   function examplesDownload(kind: "example" | "example-tag" | "example-all", id: string, label: string) {
@@ -71,11 +72,11 @@
           disabled={testGenome.status === "unavailable"}
           {changed}
         />
-        {#if catalog.resourceRemovalAllowed && (testGenome.status === "installed" || testGenome.status === "incomplete")}
+        {#if canRemove && (testGenome.status === "installed" || testGenome.status === "incomplete")}
           <ResourceAction action="remove" copy={r} label={r.testGenome} {selection} {changed} />
         {/if}
       </div>
-      {#if !catalog.resourceRemovalAllowed}<p class="removal-note">{r.removalDisabled}</p>{/if}
+      {#if !canRemove}<p class="removal-note">{r.removalDisabled}</p>{/if}
     </div>
   </section>
 {/if}

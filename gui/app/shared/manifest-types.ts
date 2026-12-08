@@ -84,6 +84,8 @@ export interface ControlSpec {
     kind: string;
     label?: string;
     value?: StateValue;
+    /** When false, the control keeps its value during the session without saving it to or restoring it from state.json. */
+    persist?: boolean;
     multiple?: boolean;
     visibleWhen?: ConditionSpec[];
     pathDisplay?: "absolute";
@@ -178,6 +180,8 @@ export interface ActionSpec {
     resultCard?: boolean;
     /** Output roles in order of preference: when the run ends, the first output it wrote with one of them opens in the system's default app. */
     openOutput?: string[];
+    /** A small edit (such as removing a file from a list) that runs without a Jobs entry or Run history; a failure still shows an error. */
+    quiet?: boolean;
     /** A list's row action: `leading` shows it before the row's first column instead of in the actions column. */
     placement?: "leading" | "trailing";
     /** A section action: shown right after this control (the field it acts on) instead of below all the controls. */

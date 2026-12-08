@@ -7,7 +7,6 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.extract import (
-    BamSubsetParams,
     CustomParams,
     ExtractRegionParams,
     MitoFastaParams,
@@ -19,6 +18,7 @@ from wgsextract_cli.api._specs.extract import (
     YMtExtractParams,
     _ExtractParams,
 )
+from wgsextract_cli.api._specs.reads import ReadsSubsetParams
 from wgsextract_cli.cli.registration.extract import register as register
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.publication import (
@@ -80,7 +80,7 @@ _SAMTOOLS = ["samtools"]
 _CALLING_TOOLS = ["samtools", "bcftools", "tabix"]
 
 
-def _setup(params: _ExtractParams, tools: list[str]) -> BaseArgs:
+def _setup(params: _ExtractParams | ReadsSubsetParams, tools: list[str]) -> BaseArgs:
     verify_dependencies(tools)
     log_dependency_info(tools)
     base = base_args(
@@ -365,7 +365,7 @@ def run_mt_bam(params: MtBamParams) -> None:
     _published(out_file, "mt_bam")
 
 
-def run_bam_subset(params: BamSubsetParams) -> None:
+def run_bam_subset(params: ReadsSubsetParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
     if params.wes:
@@ -407,7 +407,7 @@ def run_bam_subset(params: BamSubsetParams) -> None:
     _published(out_file, "subset_bam")
 
 
-def _wes_subset(params: BamSubsetParams, base: BaseArgs, input_path: str) -> None:
+def _wes_subset(params: ReadsSubsetParams, base: BaseArgs, input_path: str) -> None:
     """The reads in the library's exome regions, optionally a fraction of them."""
     from wgsextract_cli.core.wes_regions import wes_bed
 
@@ -528,7 +528,7 @@ def run_y_mt_extract(params: YMtExtractParams) -> None:
     if params.t2t:
         from ._extract_yfull import y_mt_t2t
 
-        y_mt_t2t(base, input_path, params.threads)
+        y_mt_t2t(base, input_path, params.threads, ref=params.ref)
         return
 
     selection = y_selection(input_path, base, params.y_scope, mt=True)
@@ -660,7 +660,7 @@ def run_custom(params: CustomParams) -> None:
 cmd_mito_fasta = cli_handler(MitoFastaParams, run_mito_fasta)
 cmd_mito_vcf = cli_handler(MitoVcfParams, run_mito_vcf)
 cmd_mt_bam = cli_handler(MtBamParams, run_mt_bam)
-cmd_bam_subset = cli_handler(BamSubsetParams, run_bam_subset)
+cmd_bam_subset = cli_handler(ReadsSubsetParams, run_bam_subset)
 cmd_ydna_bam = cli_handler(YdnaBamParams, run_ydna_bam)
 cmd_ydna_vcf = cli_handler(YdnaVcfParams, run_ydna_vcf)
 cmd_y_mt_extract = cli_handler(YMtExtractParams, run_y_mt_extract)

@@ -33,7 +33,7 @@
   {/snippet}
   {#snippet actions()}
     <button type="button" class="ui-button" onclick={retry}>{text.retry}</button>
-    <a class="ui-button" href="#setup">{t.setupLink}</a>
+    <a class="ui-button" href="/next/setup">{t.setupLink}</a>
     {#if !ready}<button class="ui-button" type="button" disabled={loading} onclick={readLog}>{t.serverLog}</button>{/if}
   {/snippet}
 </StateNotice>

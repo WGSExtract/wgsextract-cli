@@ -367,14 +367,14 @@ def test_deleting_data_needs_allow_destructive(tmp_path, work, fake_data):
     index = Path(f"{bam}.bai")
     with _serve(tmp_path, [work]) as client:
         listed = {o["op"]: o for o in client.request("GET", "/ops")[1]["ops"]}
-        assert listed["bam/unindex"]["destructive"] is True
+        assert listed["reads/unindex"]["destructive"] is True
         assert listed["ref/gene-map"]["destructive"] is True
         assert listed["ref/dense-sa"]["destructive"] is True
         assert listed["ref/library-delete"]["destructive"] is True
         assert listed["ref/test-genome"]["destructive"] is True
-        assert "destructive" not in listed["bam/index"]
+        assert "destructive" not in listed["reads/index"]
         status, response = client.request(
-            "POST", "/ops/bam/unindex", {"input": str(bam)}
+            "POST", "/ops/reads/unindex", {"input": str(bam)}
         )
         assert (status, response["error"]["code"]) == (403, "destructive")
         status, response = client.request(
@@ -401,7 +401,7 @@ def test_deleting_data_needs_allow_destructive(tmp_path, work, fake_data):
     assert index.exists()
     with _serve(tmp_path / "again", [work], allow_destructive=True) as client:
         status, job = client.request(
-            "POST", "/ops/bam/unindex?wait=60", {"input": str(bam)}
+            "POST", "/ops/reads/unindex?wait=60", {"input": str(bam)}
         )
     assert (status, job["status"]) == (200, "succeeded")
     assert not index.exists() and bam.exists()
@@ -411,15 +411,15 @@ def test_mcp_offers_deleting_tools_only_with_allow_destructive(work):
     default = Mcp("--allow", str(work), "--allow-jobs")
     names = {t["name"]: t for t in default.request("tools/list", {})["result"]["tools"]}
     assert default.close() == 0
-    assert "bam_unindex" not in names and "sample_unset" not in names
+    assert "reads_unindex" not in names and "sample_unset" not in names
     assert "ref_library_delete" not in names
     assert names["ref_gene_map"]["annotations"]["destructiveHint"] is False
     allowed = Mcp("--allow", str(work), "--allow-jobs", "--allow-destructive")
     names = {t["name"]: t for t in allowed.request("tools/list", {})["result"]["tools"]}
-    assert names["bam_unindex"]["annotations"]["destructiveHint"] is True
+    assert names["reads_unindex"]["annotations"]["destructiveHint"] is True
     assert names["ref_gene_map"]["annotations"]["destructiveHint"] is True
     assert names["ref_library_delete"]["annotations"]["destructiveHint"] is True
-    assert names["bam_index"]["annotations"]["destructiveHint"] is False
+    assert names["reads_index"]["annotations"]["destructiveHint"] is False
     assert allowed.close() == 0
 
 

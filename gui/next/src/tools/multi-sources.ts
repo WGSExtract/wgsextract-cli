@@ -1,5 +1,6 @@
 import { localPath } from "../guided/operations.ts";
 import { orderPeople, type GenomeFile, type Library, type Person } from "../library.ts";
+import { fileLinkSlug, replaceUrl } from "../router.ts";
 import { fieldType, type InputSchema } from "./schema.ts";
 
 export interface SourceRule {
@@ -24,7 +25,7 @@ const reads = ["CRAM", "BAM"];
 const variants = ["VCF", "GVCF", "BCF"];
 
 const rules: Readonly<Record<string, SourceRule | undefined>> = {
-  "qc/relate": {
+  "ancestry/relate": {
     field: "inputs",
     title: "Whose genomes?",
     accepts: "an indexed BAM or CRAM, a VCF, or a .somalier sketch",
@@ -35,7 +36,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     excludeGvcf: true,
     guidance: "Choose at least two samples. You can use a joint VCF or add a .somalier sketch from an earlier run.",
   },
-  "bam/merge": {
+  "reads/merge": {
     field: "inputs",
     title: "Read files to merge",
     accepts: "a coordinate-sorted BAM or CRAM",
@@ -66,8 +67,8 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
   },
   "microarray/merge": {
     field: "inputs",
-    title: "DNA-test files to merge",
-    accepts: "a raw DNA-test file",
+    title: "Microarray files to merge",
+    accepts: "a raw microarray file",
     formats: ["RAW", "KIT"],
     minimum: 2,
     onePerson: true,
@@ -83,7 +84,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     onePerson: true,
     guidance: "Use variant files from the same sample as the alignment. Leave empty to use the alignment alone.",
   },
-  "vcf/pharmcat": {
+  "health/pgx": {
     field: "outside_call",
     title: "Outside calls (optional)",
     accepts: "a local PharmCAT outside-call file",
@@ -187,7 +188,7 @@ export function peopleFor(rule: SourceRule, library?: Library): PeopleSourceRow[
           )
         ? "Create an index for this person’s BAM or CRAM first."
         : rule.indexedReads && person.files.every(({ tag }) => ["RAW", "KIT"].includes(tag.toUpperCase()))
-          ? "Only DNA-test files. Relatedness needs a genome, VCF or sketch."
+          ? "Only microarray files. Relatedness needs a genome, VCF or sketch."
           : `No compatible file. This tool needs ${rule.accepts}.`;
     return { person, files, reason };
   });
@@ -236,11 +237,8 @@ export function linkedSources(
 
 export function syncSourcesUrl(selected: PickedSource[]) {
   const url = new URL(location.href);
-  const [route, query] = url.hash.split("?", 2);
-  const params = new URLSearchParams(query);
-  params.delete("source");
-  const ids = selected.flatMap(({ file }) => (file ? [file.id] : []));
-  for (const id of ids.length ? ids : [""]) params.append("source", id);
-  url.hash = `${route}?${params}`;
-  history.replaceState(history.state, "", url);
+  url.searchParams.delete("source");
+  const slugs = selected.flatMap(({ file }) => (file ? [fileLinkSlug(file)] : []));
+  for (const slug of slugs.length ? slugs : [""]) url.searchParams.append("source", slug);
+  replaceUrl(`${url.pathname}${url.search}`);
 }

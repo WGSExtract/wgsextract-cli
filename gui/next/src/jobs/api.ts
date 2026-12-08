@@ -190,6 +190,11 @@ export class JobRequestError extends Error {
   }
 }
 
+export function onlineOnlyName(message: string | undefined, fallback: string) {
+  const match = message && /^Make (.+) available on this device first\.?$/.exec(message.trim());
+  return match?.[1] || fallback;
+}
+
 export function jobMayHaveStarted(error: unknown) {
   if (!(error instanceof JobRequestError)) return true;
   if (error.code === "job_id_in_use") return true;
@@ -201,7 +206,7 @@ export function jobMayHaveStarted(error: unknown) {
   return error.status >= 500 && !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "");
 }
 
-export function createJobsApi(demo: boolean, getToken: () => string) {
+export function createJobsApi(demo: boolean, getToken: () => string, onUnauthorized?: () => void) {
   const root = demo ? "/v1/jobs" : "/api/next/jobs";
   const path = (id: string) => `/${encodeURIComponent(id)}`;
 
@@ -212,23 +217,24 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       signal,
       body: JSON.stringify({ outdir }),
     });
-    return checked(response);
+    return checked(response, onUnauthorized);
   }
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
     const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
+    const token = getToken();
     const response = await fetch(`${root}${suffix}`, {
       method,
       signal: signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline),
       redirect: "error",
       cache: "no-store",
       headers: {
-        ...(!demo ? { "x-gfc-token": getToken() } : {}),
+        ...(!demo && token ? { "x-gfc-token": token } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
         ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
       },
     });
-    return checked(response);
+    return checked(response, onUnauthorized);
   }
 
   return {
@@ -307,12 +313,17 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       });
       return desktopJson<{ removed: string[] }>(await checked(response));
     },
-    async rerun(id: string, resume: boolean, approval?: string, review = false): Promise<Job> {
+    async rerun(id: string, resume: boolean, approval?: string, review = false, allowOnlineOnly = false): Promise<Job> {
       const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
-        body: JSON.stringify({ resume, approval, ...(review ? { review } : {}) }),
+        body: JSON.stringify({
+          resume,
+          approval,
+          ...(review ? { review } : {}),
+          ...(allowOnlineOnly ? { allowOnlineOnly: true } : {}),
+        }),
       });
       return desktopJson<Job>(await checked(response));
     },
@@ -342,8 +353,9 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   };
 }
 
-async function checked(response: Response) {
+async function checked(response: Response, onUnauthorized?: () => void) {
   if (!response.ok) {
+    if (response.status === 401) onUnauthorized?.();
     const problem = (await response.json().catch(() => undefined)) as
       { error?: Diagnostic; consent?: unknown } | undefined;
     throw new JobRequestError(

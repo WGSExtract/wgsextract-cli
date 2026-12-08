@@ -412,9 +412,6 @@ export const referenceText = {
   get annotationNote() {
     return message("next.references.annotationNote");
   },
-  get annotationManage() {
-    return message("next.references.annotationManage");
-  },
   status: {
     get installed() {
       return message("next.references.status.installed");

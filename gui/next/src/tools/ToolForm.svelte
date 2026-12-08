@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formText } from "./form-text.ts";
-  import { formatList, message as uiText } from "../locale.ts";
-  import { onMount, tick } from "svelte";
+  import { message as uiText } from "../locale.ts";
+  import { onMount, tick, untrack } from "svelte";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
@@ -20,12 +20,12 @@
     type Description,
     type Estimate,
   } from "./api.ts";
-  import { maternalTool, yDnaEligibility } from "../sample-sex.ts";
+  import { yDnaEligibility } from "../sample-sex.ts";
   import { compatibleFile, libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
-  import { recipeFor, resolveRows, scoresOp, type PresentedField, type RegionMode } from "./recipes.ts";
+  import { fieldType, type Draft, type Params } from "./schema.ts";
+  import { initialRecipeDrafts, recipeFor, resolveRows, type PresentedField, type RegionMode } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
   import RecipeRegion from "./RecipeRegion.svelte";
@@ -39,12 +39,21 @@
   import { onDependencyRecheck } from "../settings/dependency-route.ts";
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
-  import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
+  import { activeMode, inactiveFields, readinessConfig, recipeDefaults, recipeMode } from "./recipe-modes.ts";
+  import { yfullOutputPreview } from "./yfull-recipe.ts";
+  import { provideMicroarrayResources } from "../guided/microarray-resources.svelte.ts";
   import AlignMate from "./AlignMate.svelte";
-  import { preflightFailure } from "./offline-preflight.ts";
+  import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
+  import { onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
   import DestructiveConfirmDialog from "./DestructiveConfirmDialog.svelte";
   import { needsDestructiveConfirmation } from "./destructive-confirm.ts";
-  import { prepareToolCheck } from "./form-validation.ts";
+  import {
+    activeToolDrafts,
+    applyToolDraftUpdate,
+    prepareToolCheck,
+    type ToolValidation,
+    type ToolValidationContext,
+  } from "./form-validation.ts";
 
   let {
     op,
@@ -82,6 +91,7 @@
   let checkTimer: ReturnType<typeof setTimeout>;
   let checkToken = 0;
   let checkRequest: AbortController | undefined;
+  let lastChecked: ToolValidation | undefined;
   let pending = $state("");
   let pendingParams = $state<Params>();
   let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
@@ -101,13 +111,19 @@
   let preflightError = $state<ApiError>();
   let selectedMode = $state("");
   let paired = $state(false);
+  let onlineNotices = $state<{ confirmOrRun: (action: () => void) => void }>();
+  let confirmedOnlineKey = $state("");
   const controller = new AbortController();
+  const microarray = provideMicroarrayResources({
+    enabled: untrack(() => op === "microarray"),
+    onResourceUpdate: handleResourceUpdate,
+  });
   const recipe = $derived(recipeFor(op, slug));
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(operation && sourceRule(op, operation.params));
-  const familyOption = $derived(op === "qc/relate" && operation?.params.properties.pedigree_records);
-  const requirePair = $derived(op === "qc/relate" && operation?.params.properties.require_pair);
+  const familyOption = $derived(op === "ancestry/relate" && operation?.params.properties.pedigree_records);
+  const requirePair = $derived(op === "ancestry/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
   const inactive = $derived(inactiveFields(op, drafts));
   const hiddenFields = $derived(
@@ -140,13 +156,10 @@
       : []
   );
   const trio = $derived(rows.filter(({ name }) => recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name)));
-  const sourceRows = $derived(
-    op === "vcf/trio"
-      ? []
-      : rows.filter(({ name }) => primary.some((field) => field.name === name) || (op === "align" && name === "r2"))
-  );
+  const isSource = (name: string) => primary.some((f) => f.name === name) || (op === "reads/align" && name === "r2");
+  const sourceRows = $derived(op === "vcf/trio" ? [] : rows.filter(({ name }) => isSource(name)));
   const sourceFields = $derived(new Set([...sourceRows, ...trio].map(({ name }) => name)));
-  const mate = $derived(op === "align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
+  const mate = $derived(op === "reads/align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
   const choices = $derived(
     libraryChoices(library, person).flatMap((entry) => {
       const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
@@ -221,19 +234,34 @@
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(
-    (recipe?.output ?? formText.operationOutput) +
+    (op === "extract/y-mt-extract" ? yfullOutputPreview(drafts) : (recipe?.output ?? formText.operationOutput)) +
       (drafts.reference_evidence !== "gvcf"
         ? ""
         : op === "vcf/call"
           ? " · SNPs and indels in a gVCF"
           : " · reference evidence (gVCF)")
   );
-  const combined = $derived(op === scoresOp && slug === "scores");
+  const readiness = $derived(readinessConfig(op, slug, source?.file.build, drafts));
   const offlineData = $derived(
-    op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
+    op.startsWith("vep/") ||
+      op.startsWith("vcf/") ||
+      ["reads/align", "reads/realign", "health/callability"].includes(op)
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
-  const validation = $derived(operation && prepareCheck(operation));
+  const checkContext = $derived(operation && toolCheckContext(operation));
+  const validation = $derived(checkContext && prepareToolCheck(checkContext));
+  const onlineOnlyFiles = $derived(
+    onlineOnlyInputs({
+      schema: operation?.params,
+      values: checkContext ? activeToolDrafts(checkContext) : {},
+      library,
+      multi: multiSelected,
+      diagnostics: plan?.diagnostics,
+    })
+  );
+  const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
+  const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
+  const allowOnline = $derived(Boolean(onlineOnlyKey) && !onlineOnlyNeedsConfirm);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -246,8 +274,12 @@
     loadError = "";
     try {
       operation = await describe(op, controller.signal);
-      Object.assign(drafts, repairDraft(op, repair, operation.params));
-      if (op === scoresOp && slug === "scores") drafts.annotations = "";
+      Object.assign(
+        drafts,
+        recipeDefaults(op, operation.params),
+        initialRecipeDrafts(op, slug),
+        repairDraft(op, repair, operation.params)
+      );
     } catch (error) {
       if (!controller.signal.aborted)
         loadError = error instanceof ApiError ? error.message : formText.couldNotLoadThisTool;
@@ -255,7 +287,7 @@
   }
   onMount(() => {
     onDependencyRecheck(controller.signal, () => {
-      if (validation && !job && !busy) void checkInputs(validation, false);
+      if (validation && !job && !busy && !blocked) void checkInputs(validation, false);
     });
     void load();
     void system(controller.signal)
@@ -276,9 +308,7 @@
       : person && choices.length === 1
         ? choices[0]
         : undefined;
-    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) {
-      update(entry.field, entry.path);
-    }
+    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) update(entry.field, entry.path);
   });
 
   $effect(() => {
@@ -324,63 +354,51 @@
   }
 
   function update(name: string, value: Draft) {
-    if (recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name) && drafts[name] !== value) {
-      const sampleField = `${name}_sample`;
-      drafts[sampleField] = "";
-      delete errors[sampleField];
-    }
-    if (
-      op === "vcf/chain-annotate" &&
-      name === "annotations" &&
-      typeof value === "string" &&
-      !value.split(",").includes("gtex") &&
-      drafts.pairs
-    ) {
-      drafts.pairs = "";
-      delete errors.pairs;
-    }
-    if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
-      drafts.r2 = "";
-      delete errors.r2;
-      inputNotice = formText.readWasClearedWhenYouChanged;
-    }
-    if (
-      operation &&
-      !mode?.options.some(({ value }) => value === name) &&
-      (value === true || (typeof value === "string" && value.trim()))
-    ) {
-      const incompatible = incompatibleInputs(operation.params, name);
-      if (incompatible.length) {
-        const cleared = incompatible.flatMap((name) => {
-          const field = rows.find((row) => row.name === name);
-          return field && drafts[name] ? [field] : [];
-        });
-        for (const field of cleared) {
-          drafts[field.name] = "";
-          delete errors[field.name];
-        }
-        if (cleared.length) {
-          const label = rows.find((field) => field.name === name)?.label ?? name;
-          inputNotice = uiText("next.tools.form.cleared", {
-            fields: formatList(cleared.map((field) => field.label)),
-            label,
-          });
-        }
-      }
-    }
-    drafts[name] = value;
-    delete errors[name];
+    const notice = applyToolDraftUpdate({
+      op,
+      name,
+      value,
+      drafts,
+      errors,
+      sourceRoles: recipe?.sourceRoles,
+      operation,
+      modeOptions: mode?.options,
+      rows,
+    });
+    if (notice !== undefined) inputNotice = notice;
     invalidateCheck();
   }
 
   function invalidateCheck() {
     cancelCheck();
+    lastChecked = undefined;
     checked = undefined;
     confirmPending = undefined;
     plan = undefined;
     message = "";
     preflightError = undefined;
     job = "";
+  }
+
+  function handleResourceUpdate() {
+    if (job || busy || !validation || blocked) {
+      if (!job && !busy) cancelCheck();
+      lastChecked = undefined;
+      checked = undefined;
+      plan = undefined;
+      return;
+    }
+    if (
+      !incomplete ||
+      checked ||
+      plan ||
+      checking ||
+      attempted ||
+      Object.keys(errors).length ||
+      validation.problems.formats
+    ) {
+      void checkInputs(validation, false);
+    }
   }
 
   function cancelCheck() {
@@ -414,65 +432,73 @@
     }
   }
 
-  function activeDrafts() {
-    const values = Object.fromEntries(Object.entries(drafts).filter(([name]) => !inactive.includes(name)));
-    if (mate && !paired) delete values.r2;
-    for (const { value } of mode?.options ?? []) if (value !== modeValue) delete values[value];
-    if (multi) {
-      const paths = multiSelected.map(({ path }) => path);
-      if (multi.primary) values[multi.primary] = paths.shift() ?? "";
-      values[multi.field] = paths.join("\n");
-    }
-    if (familyOption && useLibraryPed) {
-      delete values.ped;
-      values.pedigree_records = family.map(({ record }) => record).join("\n");
-    }
-    if (!regionChooser) return values;
-    delete values.region;
-    if (regionGene) delete values.gene;
-    if (panelScope) delete values.bed;
-    if (regionMode === "bed") values.bed = drafts.bed ?? "";
-    else if (regionMode === "gene") values.gene = drafts.gene ?? "";
-    else if (regionMode !== "whole") values.region = regionValue ?? "";
-    return values;
-  }
-
-  function prepareCheck(details: Description) {
-    return prepareToolCheck({
+  function toolCheckContext(details: Description): ToolValidationContext {
+    return {
       op,
       slug,
       details,
-      values: activeDrafts(),
-      requirePair: Boolean(requirePair),
-      regionChooser,
-      regionMode,
-      trioCount: trio.length,
+      drafts,
+      inactive,
+      hasMate: Boolean(mate),
+      paired,
+      modeOptions: mode?.options,
       modeValue,
-      pairedMate: Boolean(mate && paired),
-      repair,
       multi,
       multiSelected,
+      familyOption: Boolean(familyOption),
+      useLibraryPed,
+      familyRecords: family.map(({ record }) => record),
+      regionChooser,
+      regionGene,
+      hasPanelScope: Boolean(panelScope),
+      regionMode,
+      regionValue,
+      requirePair: Boolean(requirePair),
+      aadr2mInstalled: microarray.aadr2mInstalled,
+      trioCount: trio.length,
+      repair,
       sourcePerson: source?.person,
-    });
+    };
   }
 
   $effect(() => {
     const candidate = validation;
-    if (!candidate?.entered || Object.keys(candidate.problems).length || blocked) return;
+    if (!candidate) return;
+    if (Object.keys(candidate.problems).length) {
+      untrack(() => {
+        if (checked || plan || checking) {
+          if (job || busy) {
+            cancelCheck();
+            lastChecked = undefined;
+            checked = undefined;
+            plan = undefined;
+          } else {
+            void checkInputs(candidate, false);
+          }
+        }
+      });
+      return;
+    }
+    if (!candidate.entered || blocked || onlineOnlyNeedsConfirm || candidate === lastChecked) return;
     checkTimer = setTimeout(() => {
       if (!busy && !job && !controller.signal.aborted) void checkInputs(candidate, false);
     }, 400);
     return () => clearTimeout(checkTimer);
   });
 
-  async function preflight(event: SubmitEvent) {
+  function preflight(event: SubmitEvent) {
     event.preventDefault();
     if (!validation || busy || blocked) return;
-    await checkInputs(validation, true);
+    if (Object.keys(validation.problems).length) {
+      void checkInputs(validation, true);
+      return;
+    }
+    onlineNotices?.confirmOrRun(() => void tick().then(() => validation && void checkInputs(validation, true)));
   }
 
-  async function checkInputs(candidate: ReturnType<typeof prepareCheck>, manual: boolean) {
+  async function checkInputs(candidate: ToolValidation, manual: boolean) {
     cancelCheck();
+    lastChecked = candidate;
     errors = candidate.problems;
     plan = undefined;
     checked = undefined;
@@ -480,9 +506,11 @@
     preflightError = undefined;
     if (Object.keys(candidate.problems).length) {
       message = formText.checkTheHighlightedFieldsBeforeContinuing;
-      await tick();
-      const firstInvalid = Object.keys(candidate.problems)[0];
-      document.getElementById(`tool-field-${firstInvalid}`)?.focus();
+      if (manual) {
+        await tick();
+        const firstInvalid = Object.keys(candidate.problems)[0];
+        document.getElementById(`tool-field-${firstInvalid}`)?.focus();
+      }
       return;
     }
     const token = checkToken;
@@ -529,7 +557,7 @@
     phase = "starting";
     canReplay = false;
     try {
-      submitted((await launch(pendingParams, pending)).id, pendingParams.dry_run === true);
+      submitted((await launch(pendingParams, pending, allowOnline)).id, pendingParams.dry_run === true);
     } catch {
       await recover();
     } finally {
@@ -538,7 +566,11 @@
   }
 
   async function run(dryRun = false, confirmed = false) {
-    if (!checked || busy || checking || blocked || job) return;
+    if (!checked || busy || checking || blocked || job || incomplete) return;
+    if (onlineOnlyNeedsConfirm) {
+      onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
+      return;
+    }
     if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
       confirmPending = { params: { ...checked }, removalTargets: plan?.removal_targets };
       return;
@@ -549,7 +581,7 @@
     phase = "starting";
     message = "";
     try {
-      submitted((await launch(params, id)).id, params.dry_run === true);
+      submitted((await launch(params, id, allowOnline)).id, params.dry_run === true);
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         preflightError = error;
@@ -579,11 +611,11 @@
 
   function editInputs() {
     invalidateCheck();
-    if (validation && !incomplete && !blocked) void checkInputs(validation, false);
+    if (validation && !blocked) void checkInputs(validation, false);
   }
 
   function runAgain() {
-    if (!checked) return editInputs();
+    if (!checked || incomplete) return editInputs();
     job = "";
     void run();
   }
@@ -724,14 +756,14 @@
       <LibraryPedigree rows={family} enabled={useLibraryPed} disabled={inputsLocked} change={choosePedigree} />
     {/if}
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
-    {#if op === "align" && source && !source.person}
+    {#if op === "reads/align" && source && !source.person}
       <div class="notice tool-caveat unassigned">
         <div>
           <strong>{formText.theseReadsAreUnassigned}</strong><span>
             {formText.youCanAssignThemToA}
           </span>
         </div>
-        <a class="ui-button" data-size="small" href="#library">{formText.openLibrary}</a>
+        <a class="ui-button" data-size="small" href="/next/">{formText.openLibrary}</a>
       </div>
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
@@ -741,14 +773,8 @@
     {#if operation.destructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
       </p>{/if}
-    {#if combined}
-      <ReferenceReadiness build={source?.file.build} scores={scoreTracks(drafts.annotations)} />
-    {:else if op === "vep/run"}
-      <ReferenceReadiness
-        build={(typeof drafts.vep_assembly === "string" && drafts.vep_assembly) || source?.file.build}
-        engine={typeof drafts.engine === "string" ? drafts.engine : undefined}
-        cache={typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined}
-      />
+    {#if readiness}
+      <ReferenceReadiness {...readiness} />
     {/if}
     <CompatibilityStrip
       {operation}
@@ -800,19 +826,16 @@
       </details>
     {/if}
     <div bind:this={preflightPanel} tabindex="-1">
-      {#if blocked}
-        <aside class="notice" role="status">
-          <div>
-            <strong>{formText.yDnaAnalysisIsUnavailable}</strong>
-            <p>{blocked}</p>
-          </div>
-          <a class="ui-button" data-size="small" href={maternalTool(ySource?.person, ySource?.file.id)}>
-            {formText.useMtdnaInstead}
-          </a>
-        </aside>
-      {:else if eligibility.warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
-        <p role="status">{eligibility.warning}</p>
-      {/if}
+      <ToolPreflightNotices
+        bind:this={onlineNotices}
+        {blocked}
+        warning={eligibility.warning}
+        {plan}
+        yPerson={ySource?.person}
+        yFile={ySource?.file}
+        onlineFiles={onlineOnlyFiles}
+        bind:confirmedKey={confirmedOnlineKey}
+      />
       <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
     </div>
     <section class="sticky-actions actionbar" aria-label={formText.toolActions}>
@@ -864,7 +887,7 @@
               <button
                 class="ui-button"
                 type="button"
-                disabled={!checked || busy || checking || !!blocked}
+                disabled={!checked || busy || checking || !!blocked || Boolean(incomplete)}
                 onclick={() => run(true)}
               >
                 {formText.dryRun}
@@ -875,7 +898,7 @@
               data-kind="primary"
               type="button"
               aria-haspopup={operation.destructive ? "dialog" : undefined}
-              disabled={!checked || busy || checking || !!blocked}
+              disabled={!checked || busy || checking || !!blocked || Boolean(incomplete)}
               onclick={() => run()}
             >
               {phase === "starting" ? formText.starting : action}

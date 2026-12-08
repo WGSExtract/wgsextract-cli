@@ -214,7 +214,10 @@ def ancestry_join(
     verify_artifact(artifact, label)
     try:
         data = read_json(artifact.path)
-        if data["command"] != "qc ancestry" or data["status"] != "ok":
+        if (
+            str(data.get("command") or "") != "ancestry admixture"
+            or data["status"] != "ok"
+        ):
             raise ValueError
         inputs = {row["role"]: row["fingerprint"] for row in data["inputs"]}
         if inputs["input"] != fingerprint(participant.variants.path):

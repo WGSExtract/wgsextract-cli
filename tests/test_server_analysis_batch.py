@@ -225,7 +225,7 @@ def test_2110_analysis_batch_validates_all_input_paths_before_admission(
             "POST",
             "/jobs/analysis-batch",
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "jobs": [
                     {"id": ids[0], "params": {"input": str(allowed / "reads.bam")}},
                     {"id": ids[1], "params": {"input": str(tmp_path / "outside.bam")}},
@@ -248,7 +248,7 @@ def test_2128_blocked_y_batch_leaves_no_receipts_and_can_retry(
         {"id": first, "params": {"input": str(eligible)}},
         {"id": second, "params": blocked_params},
     ]
-    request = {"op": "lineage/y-haplogroup", "jobs": members}
+    request = {"op": "lineage/y", "jobs": members}
     with _serve(tmp_path, [tmp_path]) as client:
         status, refused = client.request("POST", "/jobs/analysis-batch", request)
         assert (status, refused["error"]["code"]) == (400, "no_y_chromosome")
@@ -284,7 +284,7 @@ def test_2110_missing_yleaf_data_survives_worker_transport_as_a_stable_code(
     with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
         status, job = client.request(
             "POST",
-            "/ops/lineage/y-haplogroup?wait=15",
+            "/ops/lineage/y?wait=15",
             {"input": str(bam), "network": "off", "download": False},
         )
         assert status == 200 and job["status"] == "failed", job

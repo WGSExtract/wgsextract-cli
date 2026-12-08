@@ -1,78 +1,199 @@
-import { message } from "../locale.ts";
+import { formatList, message as uiText } from "../locale.ts";
 import type { Description } from "./api.ts";
 import { formText } from "./form-text.ts";
 import { isVariantInput, type PickedSource, type SourceRule } from "./multi-sources.ts";
 import { forceOffline, nonLocalFields } from "./offline-preflight.ts";
-import { validPgsIds } from "./ordered-values.ts";
-import { recipeErrors, regionErrors, trioErrors, type RegionMode } from "./recipes.ts";
-import { collectParams, type Draft } from "./schema.ts";
+import {
+  normalizeRecipeParams,
+  recipeErrors,
+  regionErrors,
+  trioErrors,
+  type PresentedField,
+  type RegionMode,
+} from "./recipes.ts";
+import { collectParams, incompatibleInputs, type Draft, type Params } from "./schema.ts";
 
-export interface ToolCheckContext {
+export interface DraftUpdateContext {
+  op: string;
+  name: string;
+  value: Draft;
+  drafts: Record<string, Draft>;
+  errors: Record<string, string>;
+  sourceRoles?: Readonly<Record<string, unknown>>;
+  operation?: Description;
+  modeOptions?: readonly { value: string }[];
+  rows: readonly PresentedField[];
+}
+
+export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefined {
+  const { op, name, value, drafts, errors } = ctx;
+  let notice: string | undefined;
+  if (ctx.sourceRoles && Object.hasOwn(ctx.sourceRoles, name) && drafts[name] !== value) {
+    const sampleField = `${name}_sample`;
+    drafts[sampleField] = "";
+    delete errors[sampleField];
+  }
+  if (
+    op === "vcf/chain-annotate" &&
+    name === "annotations" &&
+    typeof value === "string" &&
+    !value.split(",").includes("gtex") &&
+    drafts.pairs
+  ) {
+    drafts.pairs = "";
+    delete errors.pairs;
+  }
+  if (op === "reads/align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
+    drafts.r2 = "";
+    delete errors.r2;
+    notice = formText.readWasClearedWhenYouChanged;
+  }
+  if (
+    ctx.operation &&
+    !ctx.modeOptions?.some((option) => option.value === name) &&
+    (value === true || (typeof value === "string" && value.trim()))
+  ) {
+    const incompatible = incompatibleInputs(ctx.operation.params, name);
+    if (incompatible.length) {
+      const cleared = incompatible.flatMap((fieldName) => {
+        const field = ctx.rows.find((row) => row.name === fieldName);
+        return field && drafts[fieldName] ? [field] : [];
+      });
+      for (const field of cleared) {
+        drafts[field.name] = "";
+        delete errors[field.name];
+      }
+      if (cleared.length) {
+        const label = ctx.rows.find((field) => field.name === name)?.label ?? name;
+        notice = uiText("next.tools.form.cleared", {
+          fields: formatList(cleared.map((field) => field.label)),
+          label,
+        });
+      }
+    }
+  }
+  drafts[name] = value;
+  delete errors[name];
+  return notice;
+}
+
+export interface ToolValidationContext {
   op: string;
   slug: string;
   details: Description;
-  values: Record<string, Draft>;
-  requirePair: boolean;
+  drafts: Record<string, Draft>;
+  inactive: readonly string[];
+  hasMate: boolean;
+  paired: boolean;
+  modeOptions?: readonly { value: string }[];
+  modeValue?: string;
+  multi?: SourceRule;
+  multiSelected: readonly PickedSource[];
+  familyOption: boolean;
+  useLibraryPed: boolean;
+  familyRecords: readonly string[];
   regionChooser: boolean;
+  regionGene: boolean;
+  hasPanelScope: boolean;
   regionMode: RegionMode;
+  regionValue?: Draft;
+  requirePair: boolean;
+  aadr2mInstalled: boolean;
   trioCount: number;
-  modeValue: string | undefined;
-  pairedMate: boolean;
   repair: string | null;
-  multi: SourceRule | undefined;
-  multiSelected: PickedSource[];
-  sourcePerson: string | undefined;
+  sourcePerson?: string;
 }
 
-export function prepareToolCheck(context: ToolCheckContext) {
-  const { op, slug, details, values, multi, multiSelected } = context;
-  const validated = collectParams(details.params, values);
-  forceOffline(op, details.params, validated.params);
-  if (context.requirePair) validated.params.require_pair = true;
+export interface ToolValidation {
+  params: Params;
+  problems: Record<string, string>;
+  entered: boolean;
+}
+
+/** The fields of ToolValidationContext that decide which drafts are active. */
+export type ActiveDraftContext = Pick<
+  ToolValidationContext,
+  | "drafts"
+  | "inactive"
+  | "hasMate"
+  | "paired"
+  | "modeOptions"
+  | "modeValue"
+  | "multi"
+  | "multiSelected"
+  | "familyOption"
+  | "useLibraryPed"
+  | "familyRecords"
+  | "regionChooser"
+  | "regionGene"
+  | "hasPanelScope"
+  | "regionMode"
+  | "regionValue"
+>;
+
+export function activeToolDrafts(ctx: ActiveDraftContext): Record<string, Draft> {
+  const values = Object.fromEntries(Object.entries(ctx.drafts).filter(([name]) => !ctx.inactive.includes(name)));
+  if (ctx.hasMate && !ctx.paired) delete values.r2;
+  for (const { value } of ctx.modeOptions ?? []) if (value !== ctx.modeValue) delete values[value];
+  if (ctx.multi) {
+    const paths = ctx.multiSelected.map(({ path }) => path);
+    if (ctx.multi.primary) values[ctx.multi.primary] = paths.shift() ?? "";
+    values[ctx.multi.field] = paths.join("\n");
+  }
+  if (ctx.familyOption && ctx.useLibraryPed) {
+    delete values.ped;
+    values.pedigree_records = ctx.familyRecords.join("\n");
+  }
+  if (!ctx.regionChooser) return values;
+  delete values.region;
+  if (ctx.regionGene) delete values.gene;
+  if (ctx.hasPanelScope) delete values.bed;
+  if (ctx.regionMode === "bed") values.bed = ctx.drafts.bed ?? "";
+  else if (ctx.regionMode === "gene") values.gene = ctx.drafts.gene ?? "";
+  else if (ctx.regionMode !== "whole") values.region = ctx.regionValue ?? "";
+  return values;
+}
+
+export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
+  const values = activeToolDrafts(ctx);
+  const validated = collectParams(ctx.details.params, values);
+  forceOffline(ctx.op, ctx.details.params, validated.params);
+  normalizeRecipeParams(ctx.op, validated.params);
+  if (ctx.requirePair) validated.params.require_pair = true;
   const problems = {
     ...validated.errors,
-    ...nonLocalFields(details.params, validated.params),
-    ...recipeErrors(op, slug, details.params, values),
-    ...(context.regionChooser ? regionErrors(context.regionMode, values) : {}),
-    ...(context.trioCount === 3 ? trioErrors(values) : {}),
+    ...nonLocalFields(ctx.details.params, validated.params),
+    ...recipeErrors(ctx.op, ctx.slug, ctx.details.params, values, { aadr2mInstalled: ctx.aadr2mInstalled }),
+    ...(ctx.regionChooser ? regionErrors(ctx.regionMode, values) : {}),
+    ...(ctx.trioCount === 3 ? trioErrors(values) : {}),
   };
-  if (context.modeValue && !values[context.modeValue]) problems[context.modeValue] = message("next.recipe.chooseScore");
-  if (context.pairedMate && !values.r2) problems.r2 = message("next.recipe.chooseMate");
+  if (ctx.modeValue && !values[ctx.modeValue]) problems[ctx.modeValue] = uiText("next.recipe.chooseScore");
+  if (ctx.hasMate && ctx.paired && !values.r2) problems.r2 = uiText("next.recipe.chooseMate");
   if (
-    values.pgs_ids &&
-    !validPgsIds(
-      String(values.pgs_ids)
-        .split(/\r?\n/)
-        .filter((line) => line.trim())
-    )
-  ) {
-    problems.pgs_ids = message("next.recipe.invalidPgsIds");
-  }
-  if (
-    (op === "vcf/bgzf" || op === "vcf/sort") &&
-    context.repair &&
+    (ctx.op === "vcf/bgzf" || ctx.op === "vcf/sort") &&
+    ctx.repair &&
     values.new_copy !== true &&
     !validated.params.output
   ) {
     problems.output = formText.chooseANewOutputFileFor;
   }
-  const jointVcf = context.requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
-  if (multi && multiSelected.length < multi.minimum && !jointVcf) {
-    if (multi.primary) delete problems[multi.primary];
-    problems[multi.field] =
-      op === "qc/relate"
+  const jointVcf = ctx.requirePair && ctx.multiSelected.length === 1 && isVariantInput(ctx.multiSelected[0].path);
+  if (ctx.multi && ctx.multiSelected.length < ctx.multi.minimum && !jointVcf) {
+    if (ctx.multi.primary) delete problems[ctx.multi.primary];
+    problems[ctx.multi.field] =
+      ctx.op === "ancestry/relate"
         ? formText.selectAtLeastTwoSamplesOr
-        : multi.minimum === 1
+        : ctx.multi.minimum === 1
           ? formText.selectAtLeastOneFileOr
           : formText.selectAtLeastTwoFiles;
   }
   if (
-    op === "analyze/comprehensive" &&
-    multi &&
-    context.sourcePerson &&
-    multiSelected.some((entry) => entry.person && entry.person.id !== context.sourcePerson)
+    ctx.op === "analyze/comprehensive" &&
+    ctx.multi &&
+    ctx.sourcePerson &&
+    ctx.multiSelected.some((entry) => entry.person && entry.person.id !== ctx.sourcePerson)
   ) {
-    problems[multi.field] = formText.chooseVariantCallsFromTheSame;
+    problems[ctx.multi.field] = formText.chooseVariantCallsFromTheSame;
   }
   return {
     params: validated.params,

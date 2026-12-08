@@ -77,7 +77,7 @@ def base_args(
     Path(outdir).mkdir(parents=True, exist_ok=True)
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
-    ref_arg = fspath(ref) if ref else None
+    ref_arg = os.path.expanduser(fspath(ref)) if ref else None
     try:
         resolved_ref = resolve_reference(ref_arg, calculate_bam_md5(input_path, None))
     except (OSError, RuntimeError, ValueError) as e:

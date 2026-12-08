@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api._specs.fastq import (
-    FastqArchiveParams,
-    FastqRestoreParams,
+from wgsextract_cli.api._specs.reads import (
+    ReadsArchiveParams,
+    ReadsRestoreParams,
 )
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.fastq_archive import (
@@ -144,7 +144,7 @@ def _rollback_outputs(published: list[tuple[Path, Path]]) -> None:
                 path.unlink()
 
 
-def run_archive(params: FastqArchiveParams) -> None:
+def run_archive(params: ReadsArchiveParams) -> None:
     sources = (
         (params.r1.expanduser(), params.r2.expanduser())
         if params.r2
@@ -165,7 +165,7 @@ def run_archive(params: FastqArchiveParams) -> None:
     result.add_output(output, "fastq_archive")
 
 
-def run_restore(params: FastqRestoreParams) -> None:
+def run_restore(params: ReadsRestoreParams) -> None:
     source = params.input.expanduser()
     _validate_sources((source,))
     outputs = (
@@ -191,5 +191,5 @@ def run_restore(params: FastqRestoreParams) -> None:
         result.add_output(path, f"fastq_r{index}")
 
 
-cmd_archive = cli_handler(FastqArchiveParams, run_archive)
-cmd_restore = cli_handler(FastqRestoreParams, run_restore)
+cmd_archive = cli_handler(ReadsArchiveParams, run_archive)
+cmd_restore = cli_handler(ReadsRestoreParams, run_restore)

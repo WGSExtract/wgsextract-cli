@@ -4,11 +4,18 @@ here writes beside them, moves or deletes them."""
 
 from __future__ import annotations
 
+import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.genome_library import fastq_pairs
+from wgsextract_cli.core.genome_library import (
+    GENOME_CONFIG_NAME,
+    GenomeConfigChanged,
+    fastq_mate,
+    fastq_pairs,
+)
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
@@ -20,12 +27,18 @@ from wgsextract_cli.core.mygenomes.catalog import (
 from wgsextract_cli.core.mygenomes.facts import file_facts
 from wgsextract_cli.core.mygenomes.files import (
     ROLES,
+    Origin,
     Role,
     classify,
     generated_origin,
     is_index,
 )
+from wgsextract_cli.core.mygenomes.library import LibraryOrigins
+from wgsextract_cli.core.mygenomes.library import entries as library_entries
+from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
+from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 # VCFs that hold only part of the calls: not the entry's main VCF.
@@ -33,20 +46,32 @@ _PARTIAL_VCF = ("cnv", "sv", "indel", "chry", "chrm", "mtdna", "_y.", "_x.", "st
 
 
 def catalog_file(
-    path: Path, library: Path, *, role: str = "", user: bool = False
+    path: Path,
+    library: Path,
+    *,
+    role: str = "",
+    origin: str = "",
+    user: bool = False,
 ) -> CatalogFile:
     """A file as catalogued now: its role, origin, size and quick facts."""
     if not path.is_file():
         raise WGSExtractError(f"Not a file: {path}")
+    if is_cloud_offline_path(path):
+        raise UsageError(online_only_message(path))
     if is_index(path):
         raise UsageError(f"{path.name} is an index; add the file it indexes instead.")
     found, archive = classify(path)
     chosen: Role = next((r for r in ROLES if r == role), found)
+    resolved_origin = (
+        origin
+        if origin in ("lab", "generated")
+        else ("generated" if generated_origin(path, library) else "lab")
+    )
     stat = path.stat()
     return CatalogFile(
         path=path.absolute(),
         role=chosen,
-        origin="generated" if generated_origin(path, library) else "lab",
+        origin=resolved_origin,  # type: ignore[arg-type]
         size=stat.st_size,
         mtime=int(stat.st_mtime),
         added=now(),
@@ -61,9 +86,13 @@ def add_files(target: Entry, files: list[CatalogFile]) -> list[CatalogFile]:
     pick its main files where none is chosen yet."""
     added = []
     for f in files:
-        if target.find(f.path) is None:
+        existing = target.find(f.path)
+        if existing is None:
             target.files.append(f)
             added.append(f)
+        elif existing.hidden:
+            existing.hidden = False
+            added.append(existing)
         if f.path.is_relative_to(target.folder):
             relative = f.path.relative_to(target.folder).as_posix()
             target.excluded = [p for p in target.excluded if p != relative]
@@ -101,7 +130,9 @@ def choose_primary(target: Entry) -> None:
     """Pick the alignment, VCF and read set ``--genome`` uses, where unset or
     gone: the lab's own, and of several the largest (the whole genome, not a
     chrY or mtDNA extract); a VCF of only CNVs, SVs or indels is passed over."""
-    usable = [f for f in target.files if not f.archive and f.path.is_file()]
+    usable = [
+        f for f in target.files if not f.hidden and not f.archive and f.path.is_file()
+    ]
     chosen = target.primary
     if "alignment" not in chosen or not chosen["alignment"].is_file():
         alignments = sorted(
@@ -125,45 +156,74 @@ def choose_primary(target: Entry) -> None:
         target.set_primary("fastq_r2", r2)
 
 
-def _plan_files(item: dict[str, Any], library: Path) -> list[CatalogFile]:
+def _plan_files(
+    item: dict[str, Any], library: Path, origins: LibraryOrigins
+) -> list[CatalogFile]:
+    """The files a plan item adds. A file the plan gives no origin keeps the
+    one the library gives it today, else its own path decides; being in the
+    library alone never makes it generated."""
     files = []
     for listed in item.get("files", []):
         if not isinstance(listed, dict) or listed.get("include") is False:
             continue
         path = Path(str(listed.get("path", ""))).expanduser()
         if path.is_file():
-            files.append(catalog_file(path, library, role=str(listed.get("role", ""))))
+            origin = str(listed.get("origin", ""))
+            if origin not in ("lab", "generated"):
+                origin = origins.origin(path) or (
+                    "generated" if generated_origin(path) else "lab"
+                )
+            files.append(
+                catalog_file(
+                    path, library, role=str(listed.get("role", "")), origin=origin
+                )
+            )
     return files
 
 
-def apply_plan(plan: dict[str, Any], library: Path) -> list[dict[str, Any]]:
+def apply_plan(
+    plan: dict[str, Any],
+    library: Path,
+    *,
+    marked: Callable[[Path], Origin | None] | None = None,
+) -> list[dict[str, Any]]:
     """Add what a (possibly edited) scan plan proposes. Each entry or singlet
     with ``include`` not false is added to ``existing`` (or ``merge_into``)
-    when given, else made as a new entry named ``name``."""
+    when given, else made as a new entry named ``name``. ``marked`` is as for
+    ``LibraryOrigins``: a file the plan gives no origin keeps such a mark."""
     if plan.get("schema") != PLAN_SCHEMA:
         raise UsageError(f"Not a My Genomes plan ({PLAN_SCHEMA}).")
-    done = []
+    origins = LibraryOrigins.of(
+        library_entries(library, include_removed=True), marked=marked
+    )
+    done: list[dict[str, Any]] = []
     for section, kind in (("entries", "genome"), ("singlets", "microarray")):
         for item in plan.get(section, []):
             if not isinstance(item, dict) or item.get("include") is False:
                 continue
-            files = _plan_files(item, library)
+            files = _plan_files(item, library, origins)
             if not files:
                 continue
             into = str(item.get("merge_into") or item.get("existing") or "")
-            if into:
-                target = entry(into, library)
-                created = False
-            else:
-                target = create_entry(
-                    str(item.get("name") or item.get("sample_id") or "Genome"),
-                    kind,  # type: ignore[arg-type]
-                    library,
-                    sample_id=str(item.get("sample_id") or ""),
-                )
-                created = True
-            added = add_files(target, files)
-            target.save()
+            made: Entry | None = None
+            try:
+                if into:
+                    target = entry(into, library)
+                else:
+                    target = made = create_entry(
+                        str(item.get("name") or item.get("sample_id") or "Genome"),
+                        kind,  # type: ignore[arg-type]
+                        library,
+                        sample_id=str(item.get("sample_id") or ""),
+                    )
+                added = add_files(target, files)
+                target.save()
+            except GenomeConfigChanged as error:
+                saved = _saved_changes(done, made)
+                if not saved:
+                    raise
+                raise GenomeConfigChanged(f"{error} Already saved: {saved}.") from error
+            created = made is not None
             done.append(
                 {
                     "id": target.id,
@@ -175,13 +235,146 @@ def apply_plan(plan: dict[str, Any], library: Path) -> list[dict[str, Any]]:
     return done
 
 
+def _saved_changes(done: list[dict[str, Any]], made: Entry | None) -> str:
+    """What ``apply_plan`` saved before a save was refused: the items in
+    ``done`` that changed, and ``made``, an entry it made but couldn't add
+    files to."""
+    saved = [
+        f"{'made' if item['created'] else 'updated'} {item['id']} "
+        f"({len(item['added'])} file{'' if len(item['added']) == 1 else 's'} added)"
+        for item in done
+        if item["created"] or item["added"]
+    ]
+    if made is not None:
+        saved.append(f"made {made.id}, with no files yet")
+    return "; ".join(saved)
+
+
+def primary_slot(role: str, path: Path) -> str | None:
+    """Which ``genome-config.toml`` primary slot a file fills, or None."""
+    if role == "alignment":
+        return "alignment"
+    if role == "vcf":
+        return "vcf"
+    if role == "fastq":
+        return "fastq_r2" if fastq_mate(path) == 2 else "fastq_r1"
+    return None
+
+
+def set_primary(target: Entry, path: Path, *, library: Path | None = None) -> str:
+    """Set ``path`` as the entry's default file for its role slot."""
+    f = target.find(path)
+    if f is None:
+        absolute = path.absolute()
+        if (
+            library is not None
+            and absolute.is_relative_to(target.folder)
+            and not target.is_excluded(absolute)
+        ):
+            f = catalog_file(absolute, library)
+            # Preserve the entry's implicit origin (matches entry_files) when
+            # cataloguing a folder file solely to record its primary slot.
+            f.origin = (
+                "generated" if target.created or generated_origin(absolute) else "lab"
+            )
+            target.files.append(f)
+        else:
+            raise UsageError(f"{path} is not a file of {target.id}; add it first.")
+    slot = primary_slot(f.role, f.path)
+    if slot is None:
+        raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
+    target.set_primary(slot, f.path)
+    return slot
+
+
+def set_origin(target: Entry, path: Path, origin: Origin, library: Path) -> CatalogFile:
+    """Mark ``path`` as a lab original or generated output on ``target``."""
+    f = target.find(path)
+    if f is None:
+        absolute = path.absolute()
+        # A file the entry's folder holds is listed without being catalogued.
+        if not absolute.is_relative_to(target.folder) or target.is_excluded(absolute):
+            raise UsageError(f"{path} is not a file of {target.id}; add it first.")
+        f = catalog_file(absolute, library)
+        target.files.append(f)
+    f.origin = origin
+    return f
+
+
+def set_entry_metadata(
+    target: Entry,
+    *,
+    name: str | None = None,
+    sample_id: str | None = None,
+    first_tested: str | None = None,
+) -> None:
+    """Update an entry's editable metadata fields."""
+    if name is not None:
+        if not name.strip():
+            raise UsageError("--name can't be empty.")
+        target.name = name.strip()
+    if sample_id is not None:
+        target.sample_id = sample_id.strip()
+    if first_tested is not None:
+        target.first_tested = first_tested.strip()
+
+
+def entry_generated_outputs(target: Entry) -> list[Path]:
+    """Existing generated files stored inside ``target.folder`` (never lab files)."""
+    from wgsextract_cli.core.mygenomes.library import entry_files
+
+    target.require_readable_catalog("checking generated outputs")
+    return [
+        v.file.path
+        for v in entry_files(target)
+        if v.in_folder and v.file.origin == "generated" and v.exists
+    ]
+
+
+def _refuse_unlisted_contents(target: Entry) -> None:
+    """Refuse to delete an entry folder holding what ``entry_files`` doesn't
+    list: another entry in a subfolder, or a file removed from this entry
+    (kept on disk under ``excluded``)."""
+    for dirpath, dirnames, _ in os.walk(target.folder):
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not d.startswith(".") and d.lower() not in RECORD_FOLDERS
+        ]
+        folder = Path(dirpath)
+        if folder != target.folder and any(
+            os.path.lexists(folder / name)
+            for name in (GENOME_CONFIG_NAME, WORKSPACE_FILE)
+        ):
+            raise UsageError(
+                f"{target.folder} holds another entry "
+                f"({folder.relative_to(target.folder).as_posix()}); move it out "
+                "of this entry's folder before removing this entry."
+            )
+    kept = sorted(
+        rel for rel in set(target.excluded) if os.path.lexists(target.folder / rel)
+    )
+    if kept:
+        raise UsageError(
+            f"{target.folder} holds files removed from this entry "
+            f"({', '.join(kept[:3])}); move them out of the library before "
+            "removing this entry."
+        )
+
+
 def remove_entry(target: Entry, *, delete_outputs: bool) -> list[str]:
     """Remove an entry from the library. Its catalog goes; what WGS Extract
     made in its folder is deleted only with ``delete_outputs``, and an entry
-    whose folder still holds outputs is kept otherwise."""
+    whose folder still holds outputs is kept otherwise. An entry whose folder
+    holds lab files, unlisted lab records, files removed from the entry or
+    another entry is never deleted."""
     from wgsextract_cli.core.mygenomes.library import entry_files
 
-    inside = [v.file for v in entry_files(target) if v.in_folder]
+    target.require_readable_catalog(
+        "deleting outputs" if delete_outputs else "removing this entry"
+    )
+    _refuse_unlisted_contents(target)
+    inside = [v.file for v in entry_files(target, include_hidden=True) if v.in_folder]
     lab = [f.path.name for f in inside if f.origin == "lab"]
     if lab:
         raise UsageError(

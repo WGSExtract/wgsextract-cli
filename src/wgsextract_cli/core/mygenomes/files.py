@@ -8,21 +8,37 @@ from __future__ import annotations
 import gzip
 import re
 import zipfile
+import zlib
 from pathlib import Path
-from typing import Literal
+from typing import BinaryIO, Literal
 
+from wgsextract_cli.core.artifact_facts import _gzip_reader
 from wgsextract_cli.core.genome_library import (
     ALIGNMENT_SUFFIXES,
     FASTQ_SUFFIXES,
     GENOME_CONFIG_NAME,
     VCF_SUFFIXES,
 )
+from wgsextract_cli.core.paths import is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
 Origin = Literal["lab", "generated"]
+LayoutMode = Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
+OriginMode = Literal["auto", "top-lab-subfolders-generated", "mixed"]
 # The order files are listed in: reads, alignments, variants and raw data first.
 ROLES: tuple[Role, ...] = ("fastq", "alignment", "vcf", "microarray", "fasta", "other")
 MAIN_ROLES = frozenset(ROLES[:-1])
+LAYOUT_MODES: tuple[LayoutMode, ...] = (
+    "auto",
+    "single-tester",
+    "multi-tester",
+    "subfolders-per-tester",
+)
+ORIGIN_MODES: tuple[OriginMode, ...] = (
+    "auto",
+    "top-lab-subfolders-generated",
+    "mixed",
+)
 
 _FASTQ = (*FASTQ_SUFFIXES, ".fastq.bz2", ".fq.bz2", ".fastq.ora")
 _VCF = (*VCF_SUFFIXES, ".bcf", ".gvcf", ".gvcf.gz")
@@ -32,13 +48,15 @@ INDEX_SUFFIXES = (".bai", ".crai", ".csi", ".tbi", ".fai", ".gzi")
 # Files this program keeps in a folder: never catalogued as results.
 BOOKKEEPING = frozenset({GENOME_CONFIG_NAME, "wgsextract.sample.toml"})
 
-# Folders WGS Extract writes its outputs to: wgse/, WGSEv6/, WGSEv4p3/, WGSEvexp/.
-_GENERATED_DIR = re.compile(r"^wgse(v[\w.]*)?$", re.IGNORECASE)
+# Folders WGS Extract writes its outputs to: wgse/, WGSEv6/, WGSEv4_MacOS/, WGSE_Ubuntu/, Stats/.
+_GENERATED_DIR = re.compile(r"^(?:wgse(?:[_v][\w.-]*)?|stats)$", re.IGNORECASE)
 # Name endings of files WGS Extract (any version) writes beside its outputs.
 _GENERATED_NAME = re.compile(
-    r"_(CombinedKit|23andMe_V\d+|Ancestry_V\d+|FTDNA_V\d+|MyHeritage_V\d+|"
-    r"LDNA_V\d+|idxstats|header|wescvg|bincvg|coverage|binstats|wesstats|"
-    r"stats|VarQC|mtdna)(\.|$)|\.wgse_info\.json$|\.result\.json$|"
+    r"_(CombinedKit|AllSNPs|All_SNPs|23andMe_V\d+|Ancestry(?:DNA)?_V\d+|FTDNA_V\d+|"
+    r"MyHeritage_V\d+|LDNA_V\d+|LivingDNA_V\d+|idxstats|header|wescvg|bincvg|"
+    r"coverage|binstats|wesstats|stats|VarQC|markdup|fastqc|flagstat|mtdna|"
+    r"chrM|chrMT|chrY|chrX|Yonly|Monly|Xonly|unmapped|subset|sorted|bgzf|\d+%)"
+    r"(\.|_|$)|\.wgse_info\.json$|\.result\.json$|"
     # Older WGS Extract versions named their outputs after themselves: x_WGSEv4_Comb.txt.
     r"_WGSEv\d+\w*?_",
     re.IGNORECASE,
@@ -93,7 +111,7 @@ def classify(path: Path) -> tuple[Role, bool]:
     role = suffix_role(path.name)
     if role is not None:
         return role, False
-    if not _ends(path.name, _MICROARRAY_CANDIDATES):
+    if not _ends(path.name, _MICROARRAY_CANDIDATES) or is_cloud_offline_path(path):
         return "other", False
     member = _zip_member(path)
     if member is not None:
@@ -103,12 +121,13 @@ def classify(path: Path) -> tuple[Role, bool]:
     return ("microarray" if microarray_vendor(path) is not None else "other"), False
 
 
-def _zip_member(path: Path) -> str | None:
+def _zip_member_stream(stream: BinaryIO, name: str) -> str | None:
     """The one data file a ZIP holds (an index beside it aside), else None."""
-    if not path.name.lower().endswith(".zip"):
+    if not name.lower().endswith(".zip"):
         return None
     try:
-        with zipfile.ZipFile(path) as archive:
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
             names = [
                 info.filename
                 for info in archive.infolist()
@@ -122,33 +141,54 @@ def _zip_member(path: Path) -> str | None:
     return names[0] if len(names) == 1 else None
 
 
-def _prefix(path: Path) -> str:
-    """The first few kilobytes of a plain, gzipped or single-file-ZIP text file."""
+def _zip_member(path: Path) -> str | None:
+    """The one data file a ZIP holds (an index beside it aside), else None."""
+    if not path.name.lower().endswith(".zip") or is_cloud_offline_path(path):
+        return None
     try:
-        member = _zip_member(path)
+        with path.open("rb") as stream:
+            return _zip_member_stream(stream, path.name)
+    except OSError:
+        return None
+
+
+def _prefix_from_stream(stream: BinaryIO, name: str) -> str:
+    """The first few kilobytes of an already-open plain, gzipped or single-file-ZIP text file."""
+    try:
+        member = _zip_member_stream(stream, name)
         if member is not None:
-            with zipfile.ZipFile(path) as archive, archive.open(member) as stream:
-                data = stream.read(_SNIFF_BYTES)
+            stream.seek(0)
+            with zipfile.ZipFile(stream) as archive, archive.open(member) as inner:
+                data = inner.read(_SNIFF_BYTES)
             if member.lower().endswith(".gz"):
                 return ""
         else:
-            with path.open("rb") as stream:
-                data = stream.read(_SNIFF_BYTES)
+            stream.seek(0)
+            data = stream.read(_SNIFF_BYTES)
             if data[:2] == b"\x1f\x8b":
-                with gzip.open(path, "rb") as unzipped:
+                stream.seek(0)
+                with _gzip_reader(stream, _SNIFF_BYTES) as unzipped:
                     data = unzipped.read(_SNIFF_BYTES)
-    except (OSError, EOFError, zipfile.BadZipFile, gzip.BadGzipFile):
+    except (OSError, EOFError, zipfile.BadZipFile, gzip.BadGzipFile, zlib.error):
         return ""
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data.decode("utf-16", "replace")
-    return data.decode("utf-8", "replace").lstrip("﻿")
+    return data.decode("utf-8", "replace").lstrip("\ufeff")
 
 
-def microarray_vendor(path: Path) -> str | None:
-    """The vendor of a microarray raw-data export ('' when its header doesn't
-    say), or None when the file isn't one: marker rows of ID, chromosome and
-    position, optionally after comment lines and a column-label row."""
-    lines = _prefix(path).splitlines()[:-1] or []
+def _prefix(path: Path) -> str:
+    """The first few kilobytes of a plain, gzipped or single-file-ZIP text file."""
+    if is_cloud_offline_path(path):
+        return ""
+    try:
+        with path.open("rb") as stream:
+            return _prefix_from_stream(stream, path.name)
+    except OSError:
+        return ""
+
+
+def _vendor_from_prefix(prefix: str) -> str | None:
+    lines = prefix.splitlines()[:-1] or []
     comments = [line for line in lines if _COMMENT.match(line)]
     body = [line for line in lines if line.strip() and not _COMMENT.match(line)]
     if body and _LABELS.match(body[0]):
@@ -163,16 +203,48 @@ def microarray_vendor(path: Path) -> str | None:
     return next((name for name, cue in _VENDORS if cue.search(text)), "")
 
 
+def microarray_vendor_stream(stream: BinaryIO, name: str) -> str | None:
+    """The vendor of an already-open microarray raw-data export."""
+    return _vendor_from_prefix(_prefix_from_stream(stream, name))
+
+
+def microarray_vendor(path: Path) -> str | None:
+    """The vendor of a microarray raw-data export ('' when its header doesn't
+    say), or None when the file isn't one: marker rows of ID, chromosome and
+    position, optionally after comment lines and a column-label row."""
+    if is_cloud_offline_path(path):
+        return None
+    return _vendor_from_prefix(_prefix(path))
+
+
 def generated_folder(folder: Path) -> bool:
     """Whether the folder is one WGS Extract writes outputs to."""
     return bool(_GENERATED_DIR.match(folder.name))
 
 
-def generated_origin(path: Path, library: Path | None = None) -> bool:
-    """Whether WGS Extract made the file: it lies in the My Genomes library or
-    an output folder (wgse/, WGSEv6/, ...), or has an output's name ending."""
+def generated_origin(
+    path: Path,
+    library: Path | None = None,
+    *,
+    origin_mode: OriginMode = "auto",
+    tester_root: Path | None = None,
+) -> bool:
+    """Whether WGS Extract (or another tool) made the file rather than the lab.
+
+    - ``top-lab-subfolders-generated``: files directly in ``tester_root`` are
+      lab originals; files inside any subfolder beneath it are generated.
+    - ``auto`` / ``mixed``: files in the My Genomes library, in a known WGSE
+      output folder (``wgse/``, ``WGSEv6/``, ``Stats/``, ...), or carrying a
+      known WGSE output name pattern are generated; otherwise FASTQ, BAM/CRAM,
+      VCF and microarray files default to lab originals.
+    """
     if library is not None and path.is_relative_to(library):
         return True
+    if origin_mode == "top-lab-subfolders-generated" and tester_root is not None:
+        if path.parent == tester_root:
+            return False
+        if path.is_relative_to(tester_root):
+            return True
     if any(_GENERATED_DIR.match(part) for part in path.parent.parts[-3:]):
         return True
     return bool(_GENERATED_NAME.search(path.name))

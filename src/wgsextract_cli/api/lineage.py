@@ -24,15 +24,15 @@ from ._shared import ref_param as ref_param
 from ._shared import threads_param as threads_param
 from ._specs.lineage import _REQUIRED as _REQUIRED
 from ._specs.lineage import BUILDS as BUILDS
-from ._specs.lineage import MtHaplogroupParams as MtHaplogroupParams
-from ._specs.lineage import YHaplogroupParams as YHaplogroupParams
+from ._specs.lineage import LineageMtParams as LineageMtParams
+from ._specs.lineage import LineageYParams as LineageYParams
 from ._specs.lineage import YPrivateParams as YPrivateParams
 from ._specs.lineage import YStrParams as YStrParams
 from ._specs.lineage import _build_param as _build_param
 
 
-def mt_haplogroup(
-    params: MtHaplogroupParams,
+def mt(
+    params: LineageMtParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
@@ -51,8 +51,8 @@ def mt_haplogroup(
     )
 
 
-def y_haplogroup(
-    params: YHaplogroupParams,
+def y(
+    params: LineageYParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { GenomeFile } from "../src/library.ts";
-import { genomeGroups } from "../src/routes/library/model.ts";
+import { genomeGroups, onlineOnlyReason } from "../src/routes/library/model.ts";
 import { parentPath, readGroups } from "../src/routes/library/read-pairs.ts";
 
 const entry = (name: string, folder = "/samples/input/") => ({ name, path: `${folder}${name}` });
@@ -58,4 +58,30 @@ test("Library groups by selection root and folder when no full path is known", (
   assert.equal(genomeGroups([first, second]).length, 2);
   const sameRoot = file(second.name, "root1");
   assert.deepEqual(genomeGroups([first, sameRoot]), [{ name: "sample.1/2.fq.gz", files: [first, sameRoot] }]);
+});
+
+test("#2253: onlineOnlyReason names only the online-only members of a paired FASTQ or file group", () => {
+  const makeFastq = (name: string, status: GenomeFile["status"]): GenomeFile => ({
+    id: name,
+    name,
+    path: `/samples/input/${name}`,
+    tag: "FASTQ",
+    size_gb: 0.1,
+    status,
+  });
+
+  const localR1 = makeFastq("sample_R1.fq.gz", "ready");
+  const cloudR2 = makeFastq("sample_R2.fq.gz", "online_only");
+  const [group] = genomeGroups([localR1, cloudR2]);
+  assert.equal(group.name, "sample_R1/R2.fq.gz");
+  assert.equal(onlineOnlyReason(group.files), "Make sample_R2.fq.gz available on this device first.");
+
+  const cloudR1 = makeFastq("sample_R1.fq.gz", "online_only");
+  assert.equal(
+    onlineOnlyReason([cloudR1, cloudR2]),
+    "Make sample_R1.fq.gz and sample_R2.fq.gz available on this device first."
+  );
+
+  const localR2 = makeFastq("sample_R2.fq.gz", "ready");
+  assert.equal(onlineOnlyReason([localR1, localR2]), undefined);
 });

@@ -7,6 +7,7 @@ from typing import NamedTuple
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import header_samples, read_header
 from wgsextract_cli.core.errors import CodedError
+from wgsextract_cli.core.paths import is_cloud_offline, is_reparse_link
 from wgsextract_cli.core.quick_sex import (
     MULTISAMPLE_REASON,
     SexEvidence,
@@ -22,9 +23,7 @@ from wgsextract_cli.core.sample_workspace_format import read_workspace
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_samples import vcf_sample_index
 
-Y_LINEAGE_COMMANDS = frozenset(
-    {"lineage y-haplogroup", "lineage y-str", "lineage y-private"}
-)
+Y_LINEAGE_COMMANDS = frozenset({"lineage y", "lineage y-str", "lineage y-private"})
 MAX_INHERITED_WORKSPACE_BYTES = 1 << 20
 
 
@@ -65,8 +64,8 @@ def inherited_lineage_workspace(
             continue
         if (
             stat.S_ISREG(info.st_mode)
-            and not getattr(info, "st_file_attributes", 0)
-            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and not is_reparse_link(info)
+            and not is_cloud_offline(info)
         ):
             doc = (
                 read_workspace(workspace.path, max_bytes=MAX_INHERITED_WORKSPACE_BYTES)

@@ -75,7 +75,7 @@
     {#if help}<small id={`${id}-help`}>{help}</small>{/if}
   </div>
   <div class="control">
-    {#if field.name === "ref" && (op === "align" || op === "realign") && schema.format === "path"}
+    {#if field.name === "ref" && (op === "reads/align" || op === "reads/realign") && schema.format === "path"}
       <InstalledReference {value} {disabled} {choose} />
     {/if}
     {#if custom}

@@ -1,4 +1,4 @@
-"""`qc relate` (#614): sex, relatedness and ancestry with somalier.
+"""`ancestry relate` (#614): sex, relatedness and ancestry with somalier.
 
 A tiny genome (chr1, chrX, chrY) with somalier-style sites on it, and BAMs of
 a father, a mother, their son and an unrelated woman, each read carrying the
@@ -24,7 +24,7 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from wgsextract_cli import api
-from wgsextract_cli.commands.qc.relate import UNCERTAIN, infer_sex
+from wgsextract_cli.commands.ancestry.relate import UNCERTAIN, infer_sex
 from wgsextract_cli.core import somalier_resources
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -119,8 +119,8 @@ def family(tmp_path_factory):
 
 def _relate(family, outdir, *inputs, **params):
     params.setdefault("sites", family / "sites.vcf.gz")
-    return api.qc.relate(
-        api.RelateParams(
+    return api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=tuple(family / i if isinstance(i, str) else i for i in inputs),
             ref=family / "ref.fa",
             outdir=outdir,
@@ -347,8 +347,8 @@ def test_sketches_from_a_run_put_results_beside_it(family, tmp_path):
     _relate(family, tmp_path, "dad.bam", "kid.bam")
     sketches = sorted((tmp_path / "somalier").glob("*.somalier"))
 
-    result = api.qc.relate(
-        api.RelateParams(
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=tuple(sketches), sites=family / "sites.vcf.gz", ancestry=False
         )
     )
@@ -360,8 +360,8 @@ def test_sketches_from_a_run_put_results_beside_it(family, tmp_path):
 
 @needs_somalier
 def test_ancestry_without_the_1kg_sketches_says_how_to_install_them(family, tmp_path):
-    result = api.qc.relate(
-        api.RelateParams(
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=(family / "dad.bam",),
             ref=family / "ref.fa",
             outdir=tmp_path,
@@ -375,8 +375,9 @@ def test_ancestry_without_the_1kg_sketches_says_how_to_install_them(family, tmp_
 
 def test_windows_is_refused_with_a_reason(family, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
-    result = api.qc.relate(
-        api.RelateParams(inputs=(family / "dad.bam",), outdir=tmp_path), check=False
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(inputs=(family / "dad.bam",), outdir=tmp_path),
+        check=False,
     )
     assert result.status == "failed"
     assert "not available on Windows" in result.error.message
@@ -551,8 +552,8 @@ def test_a_gvcf_is_refused(family, tmp_path):
     )
     run_command([get_tool_path("tabix"), "-p", "vcf", str(gvcf)])
 
-    result = api.qc.relate(
-        api.RelateParams(
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=(gvcf,),
             ref=family / "ref.fa",
             outdir=tmp_path / "out",
@@ -664,8 +665,8 @@ def test_ambiguous_or_unsafe_sample_names_are_refused(
     place somalier's sketch file elsewhere, is refused before sketching."""
     bam = _reheader(family, tmp_path, "odd.bam", rg_lines)
 
-    result = api.qc.relate(
-        api.RelateParams(
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=(bam,),
             ref=family / "ref.fa",
             outdir=tmp_path / "out",
@@ -698,8 +699,8 @@ def test_sketches_swapped_by_name_are_refused_before_any_is_overwritten(
     (folder / "dad.somalier").write_bytes(sketches["kid"].read_bytes())
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
 
-    result = api.qc.relate(
-        api.RelateParams(
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=tuple(sorted(folder.iterdir())),
             sites=family / "sites.vcf.gz",
             ancestry=False,
@@ -714,8 +715,8 @@ def test_sketches_swapped_by_name_are_refused_before_any_is_overwritten(
 
 def test_ancestry_with_custom_sites_is_refused(family, tmp_path):
     """#614 review: the 1000 Genomes sketches are of somalier's own sites."""
-    result = api.qc.relate(
-        api.RelateParams(
+    result = api.ancestry.relate(
+        api.AncestryRelateParams(
             inputs=(family / "dad.bam",),
             outdir=tmp_path,
             sites=family / "sites.vcf.gz",

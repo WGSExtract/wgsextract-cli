@@ -220,7 +220,7 @@ def test_only_long_commands_at_a_terminal_without_json_or_quiet_get_it(
         )
 
     assert shown(_namespace(), "microarray")
-    assert shown(_namespace(), "align")
+    assert shown(_namespace(), "reads align")
     assert not shown(_namespace(json=True), "microarray")
     assert not shown(_namespace(quiet=True), "microarray")
     assert not shown(_namespace(), "info")  # seconds

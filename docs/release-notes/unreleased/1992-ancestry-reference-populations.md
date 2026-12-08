@@ -1,3 +1,0 @@
-## Changed
-- `qc ancestry` result details now include the top reference populations for
-  each reported component, alongside the proportions.

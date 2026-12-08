@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -69,7 +68,7 @@ def source_results(
     sources = query["source"]
     if len(sources) != 1 or not sources[0] or set(query) != {"source"}:
         raise RequestError(400, "usage", "Expected one absolute source path.")
-    resolve = lineage_path_resolver(map(os.fspath, guard.roots))
+    resolve = lineage_path_resolver(guard.effective_allowed())
     if (path := resolve(sources[0], None)) is None:
         raise RequestError(
             403, "path_not_allowed", "Source is outside allowed folders."
@@ -173,6 +172,7 @@ def rerun(
         rerun_of=job.id,
         origin=job.origin,
         approved_download_plan=plan,
+        allow_online_only=flag(query, "allow_online_only"),
     )
 
 
@@ -187,6 +187,10 @@ def boolean_query(name: str, description: str) -> dict[str, Any]:
 
 REVIEW_DOWNLOAD = boolean_query(
     "download", "Review public data for a failed or interrupted analysis."
+)
+ALLOW_ONLINE_ONLY = boolean_query(
+    "allow_online_only",
+    "Confirm downloading Windows online-only cloud input files.",
 )
 
 
@@ -206,6 +210,7 @@ def alternate_output_path(
                 boolean_query(
                     "check", "Check the folder and inputs without starting a job."
                 ),
+                ALLOW_ONLINE_ONLY,
                 {
                     "name": "X-WGSE-Job-ID",
                     "in": "header",

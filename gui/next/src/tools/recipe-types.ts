@@ -10,6 +10,7 @@ export interface RecipeField {
   label?: string;
   help?: string;
   control?: "segments" | "select" | "switch" | "checklist" | "ordered" | "suggest";
+  matrix?: "microarray";
   choices?: readonly RecipeChoice[];
   finalExport?: RecipeChoice;
   unset?: string;
@@ -31,6 +32,7 @@ export interface Recipe {
   topic?: "files" | "reference" | "variants" | "health" | "ancestry" | "sequencing" | "privacy";
   summary: string;
   caveat?: string;
+  externalLink?: { href: string; label: string; intro?: string };
 }
 
 export const choice = (value: string, label: string, help?: string): RecipeChoice => ({ value, label, help });

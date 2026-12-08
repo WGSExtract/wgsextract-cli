@@ -4,14 +4,14 @@ import { dependencyLocation, dependencyTarget } from "../src/settings/dependency
 import { appendLog } from "../src/settings/setup-run.ts";
 
 test("#2009: dependency links open Tools and preserve the task", () => {
-  const from = "tools/basecall?op=basecall&file=fixture";
+  const from = "tools/basecall/alice-123456?op=reads%2Fbasecall";
   const action = dependencyTarget(
     { code: "tool_missing", severity: "error", tool: "dorado", environment: "jartools", message: "" },
     from
   );
   assert.ok(action);
-  assert.match(action.href, /^#tools\/programs\?tool=dorado&from=/);
-  assert.deepEqual(dependencyLocation(action.href.slice(1)), { tool: "dorado", from });
+  assert.match(action.href, /^\/next\/tools\/programs\?tool=dorado&from=/);
+  assert.deepEqual(dependencyLocation(action.href.slice("/next/".length)), { tool: "dorado", from });
   assert.deepEqual(dependencyLocation(`setup?tool=dorado&from=${encodeURIComponent(from)}`), { tool: "dorado", from });
 });
 

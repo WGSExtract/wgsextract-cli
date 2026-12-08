@@ -30,7 +30,9 @@
   {:else}
     <p class="guided-note">
       {message("next.ui.guided.ancestryEvidence.a-site-missing-from-a-variant")}
-      <a href="#learn/variants">{message("next.ui.guided.ancestryEvidence.learn-how-to-read-variant-evidence")}</a>.
+      <a href="/next/learn/variants">
+        {message("next.ui.guided.ancestryEvidence.learn-how-to-read-variant-evidence")}
+      </a>.
     </p>
   {/if}
   {#if counts.length}

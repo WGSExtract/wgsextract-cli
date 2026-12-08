@@ -509,7 +509,7 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
 
 @pytest.mark.parametrize(
     ("failing", "step"),
-    [("info", "info"), ("lineage mt-haplogroup", "mt-haplogroup"),
+    [("info", "info"), ("lineage mt", "mt-haplogroup"),
      ("vcf snp", "snp")],
 )  # fmt: skip
 def test_failing_step_stops_the_pipeline_and_names_the_command(
@@ -528,7 +528,7 @@ def test_failed_y_haplogroup_warns_and_still_calls_variants(
 ) -> None:
     # #549: on a male genome with too few chrY reads (0.5x, or a fake genome)
     # Yleaf's failure stopped the run before any variant was called.
-    fake.fail = {"lineage y-haplogroup"}
+    fake.fail = {"lineage y"}
     out = tmp_path / "o"
     run = fake.run("--input", bam, "--outdir", str(out))
     assert run.code == 0

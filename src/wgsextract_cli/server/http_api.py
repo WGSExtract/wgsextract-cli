@@ -15,6 +15,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
@@ -27,6 +28,7 @@ from .http_request import (
     body_length,
     check_request,
     decode_body,
+    drain_unread_body,
     read_json_body,
     read_request_body,
     require_empty_body,
@@ -45,6 +47,7 @@ from .library_http import (
     MUTATION_PREFIX,
     library_paths,
 )
+from .library_photo import require_photo_upload_headers, upload_person_photo
 from .library_suggest_http import ComparisonSlot
 from .listener import (
     advertised_listener_url,
@@ -70,6 +73,7 @@ class Server(LimitedHTTPServer):
         guard: PathGuard,
         *,
         browse_guard: PathGuard | None = None,
+        mygenomes_root: Path | None = None,
         listen: str = "127.0.0.1",
         allowed_hosts: frozenset[str] = frozenset(),
         allowed_origins: frozenset[str] = frozenset(),
@@ -77,6 +81,7 @@ class Server(LimitedHTTPServer):
         public_url: str | None = None,
         max_connections: int = 32,
         header_timeout_seconds: float = 10.0,
+        comparison_slot: ComparisonSlot | None = None,
     ) -> None:
         listener = parse_listener(listen, port)
         if (not listener.loopback or viewer_files) and not token.strip():
@@ -90,9 +95,14 @@ class Server(LimitedHTTPServer):
         from .library_registry import LibraryRegistry
 
         self.library_registry = LibraryRegistry(
-            manager.directory.parent / "library.json"
+            manager.directory.parent / "library.json",
+            mygenomes_root=mygenomes_root,
         )
-        self.comparison_slot = ComparisonSlot()
+        if self.loopback and token.strip() and mygenomes_root is not None:
+            self.library_registry.migrate_mygenomes()
+        self.comparison_slot = (
+            comparison_slot if comparison_slot is not None else ComparisonSlot()
+        )
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
@@ -228,7 +238,7 @@ class Handler(LimitedHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def _send_error(self, error: RequestError) -> None:
+    def _send_error(self, error: RequestError, *, drain: bool = True) -> None:
         if self.response_started:
             self.abort_response()
             return
@@ -250,6 +260,8 @@ class Handler(LimitedHandler):
         if error.status == 401:
             headers["WWW_Authenticate"] = "Bearer"
         self._send_json(error.status, error.to_dict(), **headers)
+        if drain:
+            drain_unread_body(self)
 
     def _check_request(self, path: str, *, preflight: bool = False) -> None:
         check_request(self, path, preflight=preflight)
@@ -268,12 +280,14 @@ class Handler(LimitedHandler):
                 if method == self.command and pattern.fullmatch(path):
                     if route is Handler.rerun_job:
                         require_empty_body(self.headers)
+                    elif route is upload_person_photo:
+                        require_photo_upload_headers(self.headers)
                     elif method == "POST" and body_length(self.headers):
                         require_json(self.headers)
                     return super().handle_expect_100()
             raise RequestError(404, "not_found", "No matching route.")
         except RequestError as error:
-            self._send_error(error)
+            self._send_error(error, drain=False)
         return False
 
     def _dispatch(self, method: str) -> None:
@@ -446,6 +460,7 @@ class Handler(LimitedHandler):
                 card=card,
                 job_id=job_id,
                 origin=origin,
+                allow_online_only=_flag(query, "allow_online_only"),
             )
             if wait:
                 job = self.server.manager.wait(job.id, wait) or job
@@ -565,6 +580,7 @@ class Handler(LimitedHandler):
             body,
             check=_flag(query, "check"),
             job_id=self.headers.get("X-WGSE-Job-ID"),
+            allow_online_only=_flag(query, "allow_online_only"),
         )
         self._send_json(status, response)
 
@@ -747,6 +763,7 @@ def openapi_document(
                     job_api.FULL,
                     ORIGIN_HEADER,
                     job_api.CARD,
+                    job_api.ALLOW_ONLINE_ONLY,
                     {
                         "name": "X-WGSE-Job-ID",
                         "in": "header",
@@ -899,6 +916,7 @@ def openapi_document(
                         job_api.LARGE_DOWNLOAD,
                         job_api.DOWNLOAD_PLAN,
                         job_api.NETWORK,
+                        job_api.ALLOW_ONLINE_ONLY,
                     ],
                     "responses": {
                         "202": _response("The new job", "Job"),

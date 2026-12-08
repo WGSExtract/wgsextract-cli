@@ -100,7 +100,7 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:
-    """A `vcf pharmcat` manifest in ``sample`` whose phenotypes are in ``folder``."""
+    """A `health pgx` manifest in ``sample`` whose phenotypes are in ``folder``."""
     phenotypes = {
         "geneReports": {
             "CYP2C19": {
@@ -121,7 +121,7 @@ def _pharmcat_run(sample: Path, folder: Path) -> None:
         json.dumps(
             {
                 "schema": "wgsextract.result/1",
-                "command": "vcf pharmcat",
+                "command": "health pgx",
                 "status": "ok",
                 "exit_code": 0,
                 "inputs": [{"path": str(sample / "HG002.vcf.gz"), "role": "input"}],
@@ -273,7 +273,7 @@ def test_a_server_report_never_touches_a_refused_recorded_path(
     sample.mkdir()
     share = "//host/share"
     for command, role, name in (
-        ("vcf pharmcat", "pharmcat_phenotypes", "HG002.phenotype.json"),
+        ("health pgx", "pharmcat_phenotypes", "HG002.phenotype.json"),
         ("microarray", "combined_kit", "HG002_CombinedKit.txt"),
     ):
         manifest = sample / f"{name}.manifest.json"

@@ -1,4 +1,4 @@
-"""Build the `qc ancestry` reference (issue #620) from gnomAD's HGDP+1KG release.
+"""Build the `ancestry admixture` reference (issue #620) from gnomAD's HGDP+1KG release.
 
 Run each step in order with this folder's Pixi environment (Hail, Java,
 ADAMIXTURE, plink2), on a machine with ~10 GB of RAM:

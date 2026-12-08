@@ -607,7 +607,7 @@ json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}},
         debug=True, quiet=True, memory="2G", threads=3, keep_awake=keep_awake
     )
     result = execution._run_cli_step(
-        args, "Sort", "05-sort", ["bam", "sort"], tmp_path, tmp_path / "logs", []
+        args, "Sort", "05-sort", ["reads", "sort"], tmp_path, tmp_path / "logs", []
     )
 
     assert result.status == "PASS"
@@ -621,7 +621,7 @@ json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}},
         str(own.resolve()),
         *({True: ["--keep-awake"], False: ["--no-keep-awake"]}.get(keep_awake, [])),
         "--debug",
-        "bam",
+        "reads",
         "sort",
         "--threads",
         "3",
@@ -655,13 +655,13 @@ def test_cli_step_passes_logs_output_and_label(tmp_path, monkeypatch):
         BenchmarkJob(),
         "Sort",
         "05-sort",
-        ["bam", "sort", "--x"],
+        ["reads", "sort", "--x"],
         out.parent,
         tmp_path / "logs",
         [out],
     )
     assert (result.name, result.status, result.returncode, result.error) == (
-        "Sort [bam sort]",
+        "Sort [reads sort]",
         "PASS",
         0,
         None,

@@ -5,6 +5,7 @@ import { jobHref } from "../jobs/format.ts";
 import { orderPeople, type GenomeFile, type Person } from "../library.ts";
 import { yDnaEligibility } from "../sample-sex.ts";
 import { repairKey } from "../routes/library/repair-plan.ts";
+import { text } from "../strings.ts";
 import { batchText as t } from "./strings.ts";
 import type { Estimate } from "../tools/api.ts";
 import type { InputSchema, Params } from "../tools/schema.ts";
@@ -32,7 +33,7 @@ const info = (input: string) => ({ input });
 
 export const analyses: readonly Analysis[] = [
   {
-    op: "qc/ancestry",
+    op: "ancestry/admixture",
     get title() {
       return t.ancestry;
     },
@@ -46,7 +47,7 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref,
   },
   {
-    op: "lineage/mt-haplogroup",
+    op: "lineage/mt",
     get title() {
       return t.mt;
     },
@@ -60,7 +61,7 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref,
   },
   {
-    op: "lineage/y-haplogroup",
+    op: "lineage/y",
     get title() {
       return t.y;
     },
@@ -113,6 +114,7 @@ export const analyses: readonly Analysis[] = [
 
 function sourceProblem(analysis: Analysis, file: GenomeFile, path: string) {
   if (!localPath(path) || !analysis.accepts(file, path) || file.status === "being_made") return t.noCompatible;
+  if (file.status === "online_only") return text.makeAvailableFirst(file.name);
   const yBlocked = yDnaEligibility(analysis.op, file).blocked;
   if (yBlocked) return yBlocked;
   if (file.readiness?.variant_problem) return file.readiness.variant_problem;

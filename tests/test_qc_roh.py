@@ -1,4 +1,4 @@
-"""`qc roh` (#1174): runs of homozygosity with bcftools roh and population
+"""`ancestry roh` (#1174): runs of homozygosity with bcftools roh and population
 allele frequencies, and the isodisomy review flag over imprinted regions.
 
 The fixtures are a synthetic GRCh38 chr20 (markers every 10 kb, hom-ref calls
@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.api.qc import QcRohParams
+from wgsextract_cli.api.ancestry import AncestryRohParams
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core import results, roh_regions
@@ -150,10 +150,10 @@ def _frequencies(
 
 
 def _roh(tmp: Path, vcf: str, af: str, **options: object) -> results.CommandResult:
-    params = QcRohParams(
+    params = AncestryRohParams(
         input=Path(vcf), af_file=Path(af), outdir=tmp / "out", **options
     )
-    return api.qc.roh(params, check=False)
+    return api.ancestry.roh(params, check=False)
 
 
 def _document(result: results.CommandResult) -> dict:
@@ -296,7 +296,7 @@ def test_pr_1349_review_a_vcf_without_gq_needs_an_explicit_min_gq_0(tmp_path):
 
 
 def test_pr_1349_review_naming_follows_the_autosomes_not_chrM(tmp_path):
-    """PR #1349 review: a header with autosomes 1-22 and chrM made qc roh look
+    """PR #1349 review: a header with autosomes 1-22 and chrM made ancestry roh look
     for chr20, so no calls were found."""
     vcf = _sample(tmp_path, [INSIDE_GNAS], chr_prefix=False, extra=["chrM"])
     document = _document(_roh(tmp_path, vcf, _frequencies(tmp_path)))
@@ -312,7 +312,7 @@ def test_pr_1349_review_af_cache_is_a_path_the_server_checks(tmp_path, monkeypat
     monkeypatch.setitem(settings, "reference_library", str(library))
     data = tmp_path / "data"
     request = {"input": str(data / "s.vcf.gz"), "af_file": str(data / "af.vcf.gz")}
-    params = params_from_json(find("qc/roh"), request)
+    params = params_from_json(find("ancestry/roh"), request)
     with pytest.raises(RequestError) as refused:
         PathGuard([data]).check(params)
     assert refused.value.code == "path_not_allowed"
@@ -446,7 +446,7 @@ def test_issue_1174_prepared_frequencies_reused_until_the_release_changes(
 def test_issue_1174_cli_writes_segments_markers_and_manifest(tmp_path):
     vcf = _sample(tmp_path, [INSIDE_GNAS])
     out = tmp_path / "cli"
-    argv = ["qc", "roh", "--input", vcf, "--af-file", _frequencies(tmp_path),
+    argv = ["ancestry", "roh", "--input", vcf, "--af-file", _frequencies(tmp_path),
             "--af-release", "test panel", "--outdir", str(out)]  # fmt: skip
     args, _ = parse_args(*build_parser(), argv)
     dispatch_command(args, set())

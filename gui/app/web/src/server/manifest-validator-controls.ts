@@ -65,6 +65,12 @@ export function validateAction(action: ActionSpec, basePath: string): void {
     if (action.resultCard != null && typeof action.resultCard !== "boolean") {
         throw new BundleValidationError(`Invalid ${basePath}.resultCard: expected true or false.`);
     }
+    if (action.quiet != null && typeof action.quiet !== "boolean") {
+        throw new BundleValidationError(`Invalid ${basePath}.quiet: expected true or false.`);
+    }
+    if (action.quiet === true && !hasCommand) {
+        throw new BundleValidationError(`Invalid ${basePath}.quiet: only an action with a command runs quietly.`);
+    }
     const openOutput: unknown = action.openOutput;
     if (openOutput != null && !(Array.isArray(openOutput) && openOutput.length > 0 && openOutput.every((role) => typeof role === "string" && role.trim()))) {
         throw new BundleValidationError(`Invalid ${basePath}.openOutput: expected a non-empty array of output roles.`);
@@ -87,6 +93,9 @@ export function validateControl(control: ControlSpec, sectionPath: string): void
     validateConditions(control.visibleWhen, `${basePath}.visibleWhen`);
     requireNonEmpty(control.id, `${basePath}.id`);
     requireNonEmpty(control.label, `${basePath}.label`);
+    if (control.persist != null && typeof control.persist !== "boolean") {
+        throw new BundleValidationError(`Invalid ${basePath}.persist: expected true or false.`);
+    }
     validateUniqueIDs(control.options, `${basePath}.options`);
     for (const option of control.options ?? []) {
         validateConditions(option.disabledWhen, `${basePath}.options.${option.id}.disabledWhen`);

@@ -1,9 +1,11 @@
 import type { Diagnostic } from "../tools/api.ts";
 import { programsRoute } from "../references/routes.ts";
+import { canonicalizeRoute } from "../router.ts";
 import { settingsText as t } from "./strings.ts";
 
 const toolName = /^[A-Za-z0-9][\w.-]{0,47}$/;
-const taskRoute = /^(?:tools\/[a-z0-9-]+|(?:ancestry|convert|dna-test)(?:\/[^/?#]+){0,2})(?:\?[^#]*)?$/;
+const taskRoute =
+  /^(?:tools\/[a-z0-9-]+(?:\/[^/?#]+){0,2}|(?:ancestry|convert|dna-test)(?:\/[^/?#]+){0,2})(?:\?[^#]*)?$/;
 export const toolSettingsRoute = programsRoute;
 
 function isTaskReturnRoute(from: string | null): from is string {
@@ -30,8 +32,9 @@ export function dependencyTarget(diagnostic: Diagnostic, from: string) {
     !isTaskReturnRoute(from)
   )
     return;
-  const search = new URLSearchParams({ tool: diagnostic.tool, from });
-  return { href: `#${toolSettingsRoute}?${search}`, label: t.dependencySetup(diagnostic.tool) };
+  const canonicalFrom = canonicalizeRoute(from) ?? from;
+  const search = new URLSearchParams({ tool: diagnostic.tool, from: canonicalFrom });
+  return { href: `/next/${toolSettingsRoute}?${search}`, label: t.dependencySetup(diagnostic.tool) };
 }
 
 export function dependencyLocation(fragment: string) {

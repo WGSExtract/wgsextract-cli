@@ -165,7 +165,7 @@ test(
     await page.route("**/api/next/tools", (route) => route.fulfill({ json: toolsFixture() }));
 
     // 1. Library table: keyboard-operated numeric coverage sort, text sort, reset, filter & clear.
-    await page.goto(`${url}/next/#library`);
+    await page.goto(`${url}/next/`);
     const libraryTable = page.getByRole("table", { name: "Library" });
     await libraryTable.waitFor();
     const personNames = () => libraryTable.locator("tbody tr.person-summary-row a.person-link").allTextContents();
@@ -213,7 +213,7 @@ test(
     assert.deepEqual(await personNames(), ["Ada", "Ben", "Zoe"]);
 
     // 2. Reference genomes table: numeric byte size sorting + default order reset + keyword filter.
-    await page.goto(`${url}/next/#references/genomes`);
+    await page.goto(`${url}/next/references/genomes`);
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
     await genomesTable.waitFor();
     const genomeNames = () =>
@@ -257,7 +257,7 @@ test(
     assert.deepEqual(await genomeNames(), defaultGenomes);
 
     // 3. Reference data table: text column sort, reset, multi-word filter & clear.
-    await page.goto(`${url}/next/#references/data`);
+    await page.goto(`${url}/next/references/data`);
     const dataTable = page.getByRole("table", { name: "Reference data" });
     await dataTable.waitFor();
     const dataNames = () =>
@@ -279,6 +279,17 @@ test(
     assert.equal(await dataNameHeader.getAttribute("aria-sort"), "none");
     assert.deepEqual(await dataNames(), defaultData);
 
+    const dataSizeHeader = dataTable.getByRole("columnheader", { name: "Size" });
+    await dataSizeHeader.getByRole("button", { name: "Size", exact: true }).click();
+    assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "ascending");
+    assert.match((await dataNames())[0], /Cytobands/);
+    await dataSizeHeader.getByRole("button", { name: "Size", exact: true }).click();
+    assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "descending");
+    assert.equal((await dataNames())[0], "VEP cache");
+    await page.getByRole("button", { name: "Reset order", exact: true }).click();
+    assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "none");
+    assert.deepEqual(await dataNames(), defaultData);
+
     const dataSearch = page.getByRole("searchbox", { name: "Filter reference data", exact: true });
     await dataSearch.fill("dbsnp grch38");
     await page
@@ -293,7 +304,7 @@ test(
     assert.deepEqual(await dataNames(), defaultData);
 
     // 4. Tools table: natural version sort flattens groups and Reset order restores shared environment grouping.
-    await page.goto(`${url}/next/#tools/programs`);
+    await page.goto(`${url}/next/tools/programs`);
     const toolsTable = page.getByRole("table", { name: "Mandatory and optional tools" });
     await toolsTable.waitFor();
     const toolNames = () =>
@@ -363,7 +374,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/#tools/programs?tool=sniffles`);
+    await page.goto(`${url}/next/tools/programs?tool=sniffles`);
     const toolsTable = page.getByRole("table", { name: "Mandatory and optional tools" });
     await toolsTable.waitFor();
     const snifflesRow = toolsTable.getByRole("row", { name: /^sniffles/ });
@@ -398,7 +409,7 @@ test(
         .locator("thead button.table-sort-button")
         .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("tabindex")));
 
-    await page.goto(`${url}/next/#references/genomes`);
+    await page.goto(`${url}/next/references/genomes`);
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
     await genomesTable.waitFor();
     const genomeNames = () =>
@@ -423,7 +434,7 @@ test(
     assert.deepEqual(await genomeNames(), defaultGenomes);
     await assertMainFits(page);
 
-    await page.goto(`${url}/next/#library`);
+    await page.goto(`${url}/next/`);
     const libraryTable = page.getByRole("table", { name: "Library" });
     await libraryTable.waitFor();
     assert.equal(await libraryTable.getByRole("columnheader", { name: "Coverage" }).count(), 1);

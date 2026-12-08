@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 
 
 MCP_TRANSPORTS = ("stdio", "http")
+# Brief retry for state/server/jobs/owner.guard so startup tolerates a
+# concurrent CLI migration finishing its short jobs-folder pass.
+_OWNER_LOCK_RETRY_SECONDS = 2.0
 
 
 def _explicit_roots(extra: Iterable[str]) -> list[Path]:
@@ -47,6 +50,20 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
         if not root.is_dir():
             raise UsageError(f"Allowed folder {root} doesn't exist.")
     return roots
+
+
+def _configured_mygenomes_root() -> Path | None:
+    """The configured My Genomes folder when it is a valid local workspace root."""
+    value = mygenomes_library()
+    if not value:
+        return None
+    root = Path(os.path.expanduser(str(value)))
+    if is_network_path(str(root)):
+        return None
+    workspace = users_workspace()
+    if root.is_dir() or (workspace and _uncreated_workspace_root(root, workspace)):
+        return root
+    return None
 
 
 def _configured_roots() -> list[Path]:
@@ -182,8 +199,13 @@ def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.server.operations import PathGuard
 
     explicit_roots = _explicit_roots(args.allow)
+    mygenomes_root = _configured_mygenomes_root()
     roots = explicit_roots + _configured_roots()
-    guard = PathGuard(roots, allow_destructive=args.allow_destructive)
+    guard = PathGuard(
+        roots,
+        allow_destructive=args.allow_destructive,
+        catalog_root=mygenomes_root,
+    )
     if not guard.roots:
         logging.warning(
             "No folders are allowed, so requests can't name any file. Pass "
@@ -198,8 +220,20 @@ def _run(args: argparse.Namespace) -> None:
         if transport
         else state / "jobs"
     )
+    from wgsextract_cli.core.command_migration import ensure_migrated
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.network_policy import network_mode
+
+    # Read-only MCP sessions must not write to disk (see docs/server.md).
+    if not (transport and not args.allow_jobs):
+        try:
+            ensure_migrated(extra_roots=explicit_roots)
+        except Exception as exc:
+            logging.warning(
+                "Command-name migration failed; continuing startup "
+                "(run 'wgsextract mygenomes migrate' to retry): %s",
+                exc,
+            )
 
     discovery = state / ("mcp.json" if transport == "http" else "server.json")
     manager = JobManager(
@@ -216,12 +250,14 @@ def _run(args: argparse.Namespace) -> None:
         default_outdir=settings.get("output_directory"),
         # As given: a worker allows a symlinked root as written, as here.
         allowed=roots,
+        catalog_root=mygenomes_root,
         network=network_mode(),
         allow_large_download=current().allow_large_download,
         ephemeral=bool(transport),
         remove_discovery=partial(_remove_discovery, discovery)
         if transport != "stdio"
         else None,
+        owner_lock_timeout=0.0 if transport else _OWNER_LOCK_RETRY_SECONDS,
     )
     try:
         if transport == "stdio":
@@ -243,6 +279,7 @@ def _run(args: argparse.Namespace) -> None:
                 discovery,
                 ready_json=args.ready_json,
                 browse_guard=PathGuard(explicit_roots),
+                mygenomes_root=mygenomes_root,
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
                 public_url=args.public_url
@@ -337,6 +374,7 @@ def _serve_http(
     *,
     ready_json: bool,
     browse_guard: PathGuard,
+    mygenomes_root: Path | None = None,
     listen: str = "127.0.0.1",
     explicit_port: bool = False,
     public_url: str | None = None,
@@ -369,6 +407,7 @@ def _serve_http(
             manager,
             guard,
             browse_guard=browse_guard,
+            mygenomes_root=mygenomes_root,
             listen=listener.address,
             allowed_hosts=exact_headers(options.allowed_hosts, origins=False),
             allowed_origins=exact_headers(options.allowed_origins, origins=True),

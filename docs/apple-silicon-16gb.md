@@ -59,15 +59,15 @@ HG002 was sequenced to **35x**, not 30x; neither trial measures a 30x duration.
 Two passes ran every command family:
 
 - **Fake genomes** from the test fixtures: 53 commands, each within 30 s
-  except `deps check`, and at most 4.1 GiB (`realign`). `deps check` took
+  except `deps check`, and at most 4.1 GiB (`reads realign`). `deps check` took
   74 s on its first, cold run; it now takes about 10 s
   ([#552](https://github.com/WGSExtract/wgsextract-cli/pull/552)). 44 passed.
   Of the 9 that exited non-zero, 7 stopped for the right reason, with a clear
   message:
   - `vcf deepvariant` needs Docker;
-  - `lineage y-haplogroup` and `lineage y-str` find no usable chrY markers in
+  - `lineage y` and `lineage y-str` find no usable chrY markers in
     the fake genome;
-  - `typing str`, `typing hla` and `typing cyp2d6` refuse it because its
+  - `health repeats`, `health hla` and `health cyp2d6` refuse it because its
     scaled reference is neither GRCh37 nor GRCh38;
   - `microarray` needs the hg38-to-hg19 liftover chain from the reference
     library (`ref bootstrap`).
@@ -84,14 +84,14 @@ Two passes ran every command family:
 
 | Step (5M read pairs) | Time | Peak memory |
 | :--- | ---: | ---: |
-| `align`, default (`wgse-bwa` on Metal) | 223 s | 7.79 GiB |
-| `align --native-aligners off` (bwa on the CPU) | 955 s | 7.55 GiB |
-| `realign` of the CRAM | 247 s | 7.83 GiB |
+| `reads align`, default (`wgse-bwa` on Metal) | 223 s | 7.79 GiB |
+| `reads align --native-aligners off` (bwa on the CPU) | 955 s | 7.55 GiB |
+| `reads realign` of the CRAM | 247 s | 7.83 GiB |
 | `vcf snp`, whole genome, contigs in parallel (4 threads) | 211 s | 0.46 GiB |
 | `vcf snp`, whole genome, one stream (before) | 849 s | 0.52 GiB |
 | `vcf cnv` | 182 s | 4.46 GiB |
 | `vcf sv` | 47 s | 1.40 GiB |
-| `typing hla` | 161 s | 2.71 GiB |
+| `health hla` | 161 s | 2.71 GiB |
 | `microarray` | 35 s | 1.05 GiB |
 
 The test suite passed on the M1 (5,826 tests in 6 min 21 s).
@@ -164,15 +164,15 @@ in the first item has since been removed; the other changes remain in use.
   211 s ([#560](https://github.com/WGSExtract/wgsextract-cli/pull/560)).
 - **`deps check` took 32 s warm (74 s cold)**, mostly asking Pixi to size the checkout. It now
   takes 9.8 s ([#552](https://github.com/WGSExtract/wgsextract-cli/pull/552)).
-- **`realign`'s FASTQ extraction showed 0% for 23 minutes.** It now reports
+- **`reads realign`'s FASTQ extraction showed 0% for 23 minutes.** It now reports
   how much of the input it has read, then how many reads it has written
   ([#564](https://github.com/WGSExtract/wgsextract-cli/pull/564)).
-- **`realign`'s disk pre-flight was a warning** even when the disk had room.
+- **`reads realign`'s disk pre-flight was a warning** even when the disk had room.
   It is now information ([#556](https://github.com/WGSExtract/wgsextract-cli/pull/556)).
 
 Earlier experiments, with their historical settings:
 
-- **Threads.** `realign` of 25M reads took 656 s at 4 threads and 637 s at 8:
+- **Threads.** `reads realign` of 25M reads took 656 s at 4 threads and 637 s at 8:
   the GPU sets the pace (~44k reads/s), and more threads only add memory.
 - **Sort memory.** Streaming reads into the aligner (`-m 512M` or less)
   instead of extracting FASTQs saved disk, not time (664–666 s).
@@ -189,7 +189,7 @@ Earlier experiments, with their historical settings:
 ## A whole genome (HG002 at 35x)
 
 The input was the public GIAB HG002 NovaSeq PCR-free 35x BAM (830 million
-reads, 43 GiB) from Google's DeepVariant case study. `realign` aligned it
+reads, 43 GiB) from Google's DeepVariant case study. `reads realign` aligned it
 again to hs38 (GRCh38 with no ALTs). Each command ran with defaults, one after
 another, with `/usr/bin/time -l`. A sampler recorded swap, free memory, the
 summed memory of all the user's processes, and disk use every 5 s, and the
@@ -198,33 +198,33 @@ process list every 30 s
 
 | Step | Time | Peak memory |
 | :--- | ---: | ---: |
-| `realign` (extract 23 min, align and sort 5 h 39 min, index 67 s) | 6 h 2 min | 8.40 GiB |
+| `reads realign` (extract 23 min, align and sort 5 h 39 min, index 67 s) | 6 h 2 min | 8.40 GiB |
 | `info --detailed` | 2 s | 0.23 GiB |
 | `vcf snp` | 31 min | 0.53 GiB |
 | `vcf indel` | 37 min | 0.30 GiB |
 | `microarray` | 196 s | 1.51 GiB |
-| `lineage mt-haplogroup` | 3 s | 0.23 GiB |
-| `lineage y-haplogroup` | 11 s | 0.59 GiB |
+| `lineage mt` | 3 s | 0.23 GiB |
+| `lineage y` | 11 s | 0.59 GiB |
 | `lineage y-str` (Y-37) | 1 s | 0.12 GiB |
 | `extract mito-fasta` | 5 s | 0.11 GiB |
 | `extract ydna-vcf` | 69 s | 0.11 GiB |
 | `extract unmapped` | 70 s | 0.12 GiB |
-| `typing hla` | 162 s | 3.60 GiB |
-| `typing cyp2d6` | 25 s | 0.58 GiB |
+| `health hla` | 162 s | 3.60 GiB |
+| `health cyp2d6` | 25 s | 0.58 GiB |
 | `report` | under 1 s | 0.13 GiB |
 
-Peak memory is the largest single process. During `realign` all the user's
+Peak memory is the largest single process. During `reads realign` all the user's
 processes together peaked at 10.42 GiB, and swap grew from 1.5 to 4.8 GiB;
 during calling they stayed under 1.6 GiB, and swap didn't grow in any later
 step.
 
-- **`realign` aligned about 41,000 reads a second.** It chose the Metal GPU and
+- **`reads realign` aligned about 41,000 reads a second.** It chose the Metal GPU and
   lowered the sort memory to 512M a thread to make room for it. Free memory
   never fell below 16%. A rerun on the current
-  version skips the index step, because `align` and `realign` now index while
+  version skips the index step, because `reads align` and `reads realign` now index while
   sorting ([#545](https://github.com/WGSExtract/wgsextract-cli/issues/545)).
 - **Disk.** Disk use rose by at most 166 GiB above the input: the FASTQs (deleted
-  once aligned), the sort's temporary files and the 46 GB BAM. `realign`'s
+  once aligned), the sort's temporary files and the 46 GB BAM. `reads realign`'s
   pre-flight asked for about 185 GB.
 - **Calling** used 4 workers, the default for the M1's four performance
   cores.
@@ -341,7 +341,7 @@ background work on efficiency cores; see the
   with its default batch size took the same time as with `-K 10000000`.
 - **`wgse-bwa` is the aligner to use here.** On the GPU it was 3.3 to
   3.5 times as fast as `wgse-bwa-mem3`, at any thread count.
-- **`align` picks it.** With the defaults, `align` estimated 19.2 GiB for
+- **`reads align` picks it.** With the defaults, `reads align` estimated 19.2 GiB for
   `wgse-bwa-mem3` against 12.0–13.0 GiB available, kept `wgse-bwa` on the GPU, and
   took 209–211 s. Forced with `--aligner bwa-mem3` it took 2,144 s (ten times as
   long), swap grew from 1.8 to 5.0 GiB, and the records were the same.
@@ -357,11 +357,11 @@ The same 35x HG002 BAM was realigned to hs38 again with the defaults
 bwa-mem2's index (without `.0123`) beside hs38. #549's reference library had
 been deleted, so hs38 was an uncompressed copy instead of its bgzipped one,
 with the same BWA index files.
-`realign`'s pre-flight found about 8.4 GiB of RAM available at the start.
+`reads realign`'s pre-flight found about 8.4 GiB of RAM available at the start.
 
 | Step | #549 (`wgse-bwa` 0.7.1) | #609 (`wgse-bwa` 0.9.0) |
 | :--- | ---: | ---: |
-| `realign` | 6 h 2 min | 5 h 52 min |
+| `reads realign` | 6 h 2 min | 5 h 52 min |
 | extract FASTQs | 23 min | 22.5 min |
 | align and sort | 5 h 39 min | 5 h 29 min |
 | peak memory (largest process) | 8.40 GiB | 8.41 GiB |
@@ -372,7 +372,7 @@ with the same BWA index files.
 | `vcf snp` | 31 min | 31.5 min |
 | `vcf indel` | 37 min | 36 min |
 
-- **`realign` chose `wgse-bwa` on the GPU.** It estimated 29.6 GiB for
+- **`reads realign` chose `wgse-bwa` on the GPU.** It estimated 29.6 GiB for
   `wgse-bwa-mem3` against the 9.7 GiB available when alignment began, after extraction,
   so it didn't use it. It
   sorted with 512M a thread and extracted FASTQs, because holding a collate
@@ -407,8 +407,8 @@ Those are thread counts, not simultaneously busy CPU cores.
 
 | Step | Measured wall time | Largest-process RSS | Sampled pipeline RSS |
 | :--- | ---: | ---: | ---: |
-| Initial `realign`: extraction, cold reference index, intentional interruption | 62.65 min | 7.72 GiB | 9.02 GiB |
-| Resumed `realign`: cached FASTQs, align, sort and output index | 323.96 min | 8.30 GiB | 10.11 GiB |
+| Initial `reads realign`: extraction, cold reference index, intentional interruption | 62.65 min | 7.72 GiB | 9.02 GiB |
+| Resumed `reads realign`: cached FASTQs, align, sort and output index | 323.96 min | 8.30 GiB | 10.11 GiB |
 | `vcf snp`, mimalloc | 27.04 min | 0.514 GiB | 1.29 GiB |
 | `vcf indel`, mimalloc | 31.16 min | 0.305 GiB | 1.37 GiB |
 | `report` | 0.47 s | 0.063 GiB | — |
@@ -452,7 +452,7 @@ RSS: macOS compression and swapping kept the resident peak smaller.
 **Disk fit, but the margin mattered.** Free space started at 210.36 GiB
 above the already-present input and reference and fell to 37.42 GiB.
 The measurement harness's own 25 GiB free-space guard, which is not part of
-`realign`, never fired; `realign` checks its disk requirement only at start-up. Sampled
+`reads realign`, never fired; `reads realign` checks its disk requirement only at start-up. Sampled
 scratch peaked at 134.86 GiB; scratch plus results peaked at 166.15 GiB.
 The free-space fall also includes newly built reference indexes and other
 system activity, so it is not the same measurement. The completed BAM was
@@ -471,7 +471,7 @@ The same HG002 **35x** input and 195-contig reference were rerun with the
 RAM-adaptive policy from #747 (low-memory realignment). Public `bam unalign`
 first recreated the full FASTQ pair with the original four-worker/1G collate
 plan; both sizes and fingerprints matched the original retained files.
-`realign --r1/--r2` then exercised the alignment stage with normal disk checks
+`reads realign --r1/--r2` then exercised the alignment stage with normal disk checks
 and no backend, worker or sort-memory overrides.
 
 | Whole 35x alignment stage | Prior Metal4 / sort512 | Automatic CPU4 / sort256 |
@@ -573,7 +573,7 @@ free space restored to about 203 GiB.
   See [#747, low-memory realignment](https://github.com/WGSExtract/wgsextract-cli/issues/747).
   Staged Metal subsequently retained the same records in 6.44h with 0.073GiB
   swap-out; it is now tried before CPU when the concurrent plan cannot fit.
-- **Close what you can before `realign` and check its chosen backend.**
+- **Close what you can before `reads realign` and check its chosen backend.**
   CPU fallback can take substantially longer than the old GPU measurements;
   more workers add memory and are not an automatic speed improvement.
 - **Plan disk space before starting.** For a 35x run with the input and

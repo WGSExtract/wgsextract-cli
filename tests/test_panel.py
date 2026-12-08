@@ -1,4 +1,4 @@
-"""``panel bed`` (#335): gene lists and presets to padded, merged BED targets."""
+"""``health panel bed`` (#335): gene lists and presets to padded, merged BED targets."""
 
 from pathlib import Path
 from typing import Any
@@ -13,7 +13,7 @@ from wgsextract_cli.core.utils import UsageError
 
 
 def _bed(tmp_path: Path, **fields) -> tuple[api.Result, list[list[str]]]:
-    result = api.panel.bed(api.PanelBedParams(outdir=tmp_path, **fields))
+    result = api.health.panel_bed(api.HealthPanelBedParams(outdir=tmp_path, **fields))
     (output,) = [o for o in result.outputs if o.role == "panel_bed"]
     rows = [
         line.split("\t")
@@ -61,7 +61,14 @@ def test_1881_cli_keeps_overlapping_refseq_genes_separate_without_padding(
     tmp_path: Path,
 ) -> None:
     run_wgsextract(
-        "panel", "bed", "--genes", "CYP21A2,TNXB", "--no-merge", "-o", str(tmp_path)
+        "health",
+        "panel",
+        "bed",
+        "--genes",
+        "CYP21A2,TNXB",
+        "--no-merge",
+        "-o",
+        str(tmp_path),
     )
     (exact,) = tmp_path.glob("*_exact.bed")
     assert exact.read_text(encoding="utf-8").splitlines() == [
@@ -127,18 +134,22 @@ def test_ucsc_hg19_chrm_is_targeted_whole(tmp_path):
 def test_ref_of_another_build_is_refused(tmp_path):
     ref = _fai(tmp_path / "hg38.fa", "hg38")
     with pytest.raises(api.CommandFailed, match="--ref is hg38, not --build t2t"):
-        api.panel.bed(
-            api.PanelBedParams(genes=("CYP2D6",), build="t2t", ref=ref, outdir=tmp_path)
+        api.health.panel_bed(
+            api.HealthPanelBedParams(
+                genes=("CYP2D6",), build="t2t", ref=ref, outdir=tmp_path
+            )
         )
     other = _fai(tmp_path / "other.fa", "hg38", chr7=1_000)
     with pytest.raises(api.CommandFailed, match="chr7 has other lengths"):
-        api.panel.bed(api.PanelBedParams(genes=("CYP2D6",), ref=other, outdir=tmp_path))
+        api.health.panel_bed(
+            api.HealthPanelBedParams(genes=("CYP2D6",), ref=other, outdir=tmp_path)
+        )
 
 
 def test_unknown_and_ambiguous_genes_are_all_reported(tmp_path):
     with pytest.raises(api.CommandFailed) as failed:
-        api.panel.bed(
-            api.PanelBedParams(genes=("HLA,CYP2D66", "P450C2D"), outdir=tmp_path)
+        api.health.panel_bed(
+            api.HealthPanelBedParams(genes=("HLA,CYP2D66", "P450C2D"), outdir=tmp_path)
         )
     message = str(failed.value)
     assert "HLA: not a gene" in message and "HLA-A" in message
@@ -170,11 +181,11 @@ def test_large_panel_warns(tmp_path):
 
 
 def test_cli_writes_the_bed_and_lists_presets(tmp_path, capsys):
-    run_wgsextract("panel", "bed", "--list-presets")
+    run_wgsextract("health", "panel", "bed", "--list-presets")
     listing = capsys.readouterr().out
     assert all(f"{name}:" in listing for name in PRESETS)
     assert not list(tmp_path.iterdir())
-    run_wgsextract("panel", "bed", "--preset", "hla", "-o", str(tmp_path))
+    run_wgsextract("health", "panel", "bed", "--preset", "hla", "-o", str(tmp_path))
     (bed,) = tmp_path.glob("panel_hla_hg38_pad100kb.bed")
     chrom, start, end, name = bed.read_text(encoding="utf-8").split()
     # The classical MHC, GABBR1 to KIFC1, on GRCh38.
@@ -191,7 +202,9 @@ def test_ref_without_the_targeted_contigs_is_refused(tmp_path):
         f"chr1\t{hg38['chr1']}\t0\t60\t61\n", encoding="utf-8"
     )
     with pytest.raises(api.CommandFailed, match="none of the targeted contigs"):
-        api.panel.bed(api.PanelBedParams(genes=("CYP2D6",), ref=ref, outdir=tmp_path))
+        api.health.panel_bed(
+            api.HealthPanelBedParams(genes=("CYP2D6",), ref=ref, outdir=tmp_path)
+        )
     assert not list(tmp_path.glob("*.bed"))
 
 
@@ -206,7 +219,9 @@ def test_different_gene_lists_get_different_files(tmp_path):
 
 
 def test_list_presets_reports_them_as_details(tmp_path):
-    result = api.panel.bed(api.PanelBedParams(list_presets=True, outdir=tmp_path))
+    result = api.health.panel_bed(
+        api.HealthPanelBedParams(list_presets=True, outdir=tmp_path)
+    )
     presets = {p["name"]: p for p in result.details["presets"]}
     assert set(presets) == set(PRESETS)
     assert "CYP2D6" in presets["pharmacogenes"]["loci"]

@@ -345,6 +345,7 @@ def test_1070_renamed_short_paired_gzip_alignment_keeps_bwa(tmp_path):
     out = tmp_path / "aligned"
     main(
         [
+            "reads",
             "align",
             "--r1",
             str(first) + ".gz",
@@ -386,6 +387,7 @@ def test_1070_renamed_301bp_fastq_aligns_without_platform_override(tmp_path):
     out = tmp_path / "aligned"
     main(
         [
+            "reads",
             "align",
             "--r1",
             str(reads),
@@ -450,6 +452,7 @@ def test_1070_long_fastq_maps_with_detected_preset_and_manifest(
     out = tmp_path / "aligned"
     main(
         [
+            "reads",
             "realign" if realign else "align",
             *extra,
             "--r1",

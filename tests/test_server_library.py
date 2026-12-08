@@ -26,6 +26,7 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.quick_sex import file_sex
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.server import library_sex
+from wgsextract_cli.server.library_suggest_http import ComparisonSlot
 
 
 @pytest.fixture
@@ -64,7 +65,7 @@ def test_2102_library_preserves_conflicting_evidence_and_honors_declaration(
             "POST",
             "/estimate",
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "params": {
                     "input": str(path),
                     "outdir": str(work / "result"),
@@ -133,7 +134,7 @@ def test_2102_nested_file_keeps_inherited_y_eligibility_without_index(
         "POST",
         "/estimate",
         {
-            "op": "lineage/y-haplogroup",
+            "op": "lineage/y",
             "params": {"input": str(reads), "outdir": str(work / "result")},
         },
     )
@@ -335,7 +336,12 @@ def test_1995_cancel_before_comparison_submission_and_publish_routes(
     assert client.request("DELETE", cancel, token=None)[0] == 401
     assert client.request("DELETE", cancel)[0] == 200
     status, report = client.request("POST", "/library/suggest", request)
-    assert (status, report["reason"], report["compared"]) == (200, "cancelled", 0)
+    assert status == 200, report
+    assert (report["status"], report["reason"], report["compared"]) == (
+        "insufficient_data",
+        "cancelled",
+        0,
+    )
 
 
 _REGISTERED_DIGEST_FOLDER = "a41b" * 10
@@ -347,8 +353,13 @@ def comparison_client(tmp_path: Path, work: Path) -> Iterator[Client]:
     reference.mkdir()
     nested = work / _REGISTERED_DIGEST_FOLDER
     nested.mkdir()
+    # Keep the integration preview test immune to CPU starvation under -n 4;
+    # timeout behaviour is tested deterministically in test_server_library_suggest.py.
     with _serve(
-        tmp_path, [work, nested, reference], browse_roots=[work, nested]
+        tmp_path,
+        [work, nested, reference],
+        browse_roots=[work, nested],
+        comparison_slot=ComparisonSlot(time_limit=60.0),
     ) as http:
         yield http
 
@@ -453,7 +464,8 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
     _, before = client.request("GET", "/library")
     people = {person["name"]: person["id"] for person in before["people"]}
     status, preview = client.request("POST", "/library/suggest", selection)
-    assert (status, preview["status"], preview["compared"]) == (200, "ambiguous", 3)
+    assert status == 200, preview
+    assert (preview["status"], preview["compared"]) == ("ambiguous", 3)
     assert preview["incomplete"] is True
     assert {match["person_id"] for match in preview["matches"]} == {
         saved["person_id"],
@@ -483,8 +495,13 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         )[0]
         == 200
     )
-    _, excluded = client.request("POST", "/library/suggest", selection)
-    assert excluded["matches"] == [] and excluded["compared"] == 1
+    status, excluded = client.request("POST", "/library/suggest", selection)
+    assert status == 200, excluded
+    assert (excluded["status"], excluded["matches"], excluded["compared"]) == (
+        "insufficient_data",
+        [],
+        1,
+    )
     assert (
         client.request(
             "POST",
@@ -501,17 +518,20 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         path.unlink()
 
     single_sample("Person B", "OTHER")
-    _, after = client.request("POST", "/library/suggest", selection)
+    status, after = client.request("POST", "/library/suggest", selection)
+    assert status == 200, after
     assert (after["status"], [entry["person_id"] for entry in after["matches"]]) == (
         "match",
         [saved["person_id"]],
     )
     single_sample(registered_folder, "OTHER")
-    _, unrelated = client.request("POST", "/library/suggest", selection)
+    status, unrelated = client.request("POST", "/library/suggest", selection)
+    assert status == 200, unrelated
     assert (unrelated["status"], unrelated["matches"]) == ("no_match", [])
     for poor in ("LOW", "VARIANTS"):
         single_sample("Pending", poor)
-        _, incomplete = client.request("POST", "/library/suggest", selection)
+        status, incomplete = client.request("POST", "/library/suggest", selection)
+        assert status == 200, incomplete
         assert (incomplete["status"], incomplete["compared"]) == (
             "insufficient_data",
             0,

@@ -1,14 +1,27 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { desktopLocation } from "../desktop-location.ts";
+  import { lineageKindForOp } from "../../../app/shared/lineage-links.ts";
+  import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { tick } from "svelte";
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
   import StateNotice from "../components/StateNotice.svelte";
-  import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi, type SavedSource } from "./api.ts";
+  import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
+  import {
+    active,
+    jobMayHaveStarted,
+    JobRequestError,
+    onlineOnlyName,
+    type Job,
+    type JobsApi,
+    type SavedSource,
+  } from "./api.ts";
   import { jobHref, time } from "./format.ts";
+  import { dnaTestHref } from "../routes/library/model.ts";
+  import { navigate } from "../router.ts";
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
   import JobFailure from "./JobFailure.svelte";
@@ -76,9 +89,7 @@
     job && subject ? (savedExport ? resultTitle(job, person) : subjectTitle(job, subject)) : text.result
   );
   const inputs = $derived(inputLabel(subject?.paths ?? [], job?.batch_member));
-  const newRun = $derived(
-    exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}` : job && toolHref(job.op)
-  );
+  const newRun = $derived(exportRun ? dnaTestHref(person) : job && toolHref(job.op));
   const relatedness = $derived(!demo && !__WGSE_REAL_PREVIEW__ && job && resultReader(job.op)?.relatedness);
   const savedReader = $derived(
     !__WGSE_REAL_PREVIEW__ && !relatedness && job?.status === "succeeded" && job.result
@@ -96,7 +107,9 @@
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
-  let download = $state<{ id: string; details: Consent }>();
+  let download = $state<{ id: string; details: Consent; allowOnlineOnly: boolean }>();
+  let onlineOnly = $state<{ review: boolean; approval?: string; name: string }>();
+  let onlineDialog = $state<HTMLDialogElement>();
   let rerunError = $state("");
   let reusePending = $state(false);
   let reuseFailed = $state(false);
@@ -152,7 +165,7 @@
       const { path } = await api.reuseSource(savedJob.id, source.receipt, signal);
       if (!signal.aborted) {
         onNewExport(savedJob, path, person);
-        location.hash = href;
+        navigate(href);
       }
     } catch {
       if (!signal.aborted) reuseFailed = true;
@@ -161,7 +174,7 @@
     }
   }
 
-  async function rerun(review = false, approval?: string) {
+  async function rerun(review = false, approval?: string, allowOnlineOnly = false) {
     if (!job || active(job) || alternatePending || demo) return;
     const target = job.id;
     const reservation = store.reserveRerun(target);
@@ -169,14 +182,26 @@
     const signal = request?.signal;
     rerunError = "";
     recovery = undefined;
+    onlineOnly = undefined;
     try {
-      const next = await api.rerun(target, false, approval, review);
+      const next = await api.rerun(target, false, approval, review, allowOnlineOnly);
       if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
       reservation.markAccepted(next.id);
-      if (!signal?.aborted) location.hash = jobHref(next.id);
+      if (!signal?.aborted) navigate(jobHref(next.id));
     } catch (failure) {
       if (review && !signal?.aborted && failure instanceof JobRequestError && failure.consent) {
-        download = { id: target, details: failure.consent };
+        download = { id: target, details: failure.consent, allowOnlineOnly };
+        return;
+      }
+      if (
+        !signal?.aborted &&
+        failure instanceof JobRequestError &&
+        failure.status === 409 &&
+        failure.code === "file_online_only"
+      ) {
+        onlineOnly = { review, approval, name: onlineOnlyName(failure.message, inputs || title) };
+        await tick();
+        onlineDialog?.showModal();
         return;
       }
       if (jobMayHaveStarted(failure)) reservation.markUncertain();
@@ -190,7 +215,7 @@
             : text.actionError;
     } finally {
       reservation.release();
-      await store.refresh();
+      if (!onlineOnly) await store.refresh();
     }
   }
 
@@ -232,7 +257,7 @@
       {#if job}
         {#if exportRun && job.status === "succeeded" && kitCount}
           <p>
-            {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`}
+            {kitCount === 1 ? "One microarray file saved locally." : `${kitCount} microarray files saved locally.`}
             {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
           </p>
         {:else if job.op !== moveOp || remote()}
@@ -253,7 +278,7 @@
     {@render resultHeading()}
     {#if error === "missing"}
       <StateEmpty title={text.resultMissing}>
-        {#snippet actions()}<a class="job-button" href="#jobs">
+        {#snippet actions()}<a class="job-button" href="/next/jobs">
             {message("next.ui.jobs.jobResult.open-jobs")}
           </a>{/snippet}
       </StateEmpty>
@@ -281,7 +306,7 @@
             ? text.disconnected
             : message("next.ui.jobs.jobResult.results-appear-here-when-the-job")}
         >
-          {#snippet actions()}<a class="job-button" href="#jobs">
+          {#snippet actions()}<a class="job-button" href="/next/jobs">
               {message("next.ui.jobs.jobResult.open-jobs")}
             </a>{/snippet}
         </StateNotice>
@@ -292,7 +317,7 @@
         {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
           {#key id}<JobCoverage {id} {api} />{/key}
         {/if}
-        {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
+        {#if job.status === "succeeded" && lineageKindForOp(job.op) === "y" && typeof job.result.metrics?.haplogroup === "string"}
           {@const historic = historicYResultNotice(job, person, sourceFile)}
           <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-y-haplogroup")}>
             <h2>{message("next.ui.jobs.jobResult.saved-y-haplogroup")}</h2>
@@ -303,6 +328,13 @@
               metrics={job.result.metrics}
               mode="inline"
             />
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
+          </section>
+        {:else if job.status === "succeeded" && lineageKindForOp(job.op) === "mt" && typeof job.result.metrics?.haplogroup === "string" && job.result.metrics.haplogroup.trim()}
+          <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-mt-haplogroup")}>
+            <h2>{message("next.ui.jobs.jobResult.saved-mt-haplogroup")}</h2>
+            <p><strong class="lineage-mt"><bdi>{job.result.metrics.haplogroup}</bdi></strong></p>
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
           </section>
         {/if}
         {#if savedReader}<p>
@@ -379,7 +411,7 @@
             title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
             announce="alert"
           >
-            {#snippet actions()}<a class="job-button" href="#dna-test">
+            {#snippet actions()}<a class="job-button" href="/next/dna-test">
                 {message("next.ui.jobs.jobResult.choose-an-input")}
               </a>{/snippet}
           </StateNotice>
@@ -397,7 +429,7 @@
           {:else}<p role="status">{text.rerunWaiting}</p>{/if}
         {:else if alternatePending}<p role="status">
             {message("next.ui.jobs.jobResult.check-the-alternate-output-attempt-in")}
-            <a href="#jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
+            <a href="/next/jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
             {message("next.ui.jobs.jobResult.before-running-again")}
           </p>
         {:else if rerunError}
@@ -423,11 +455,22 @@
       download = undefined;
     }}
     accept={(approval: string) => {
+      const allowOnlineOnly = download?.allowOnlineOnly ?? false;
       download = undefined;
-      void rerun(true, approval);
+      void rerun(true, approval, allowOnlineOnly);
     }}
   />
 {/if}
+
+<OnlineOnlyDialog
+  bind:dialog={onlineDialog}
+  name={onlineOnly?.name ?? ""}
+  confirm={() => {
+    const request = onlineOnly;
+    onlineOnly = undefined;
+    if (request) void rerun(request.review, request.approval, true);
+  }}
+/>
 
 <style>
   .result-inputs summary {

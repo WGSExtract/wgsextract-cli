@@ -1,23 +1,87 @@
-"""Public haplogroup tree links."""
+"""Public haplogroup tree and frequency-map links."""
 
 from urllib.parse import quote
+
+_UNKNOWN_HAPLOGROUPS = frozenset(
+    {
+        "na",
+        "n/a",
+        "unknown",
+        "none",
+        "unclassified",
+        "undetermined",
+        "-",
+        ".",
+        "..",
+        "?",
+    }
+)
+_MAX_HAPLOGROUP_LENGTH = 128
+
+
+def _has_unsafe_code_points(value: str) -> bool:
+    return any(
+        ord(ch) <= 0x1F or ord(ch) == 0x7F or 0xD800 <= ord(ch) <= 0xDFFF
+        for ch in value
+    )
+
+
+def sanitize_haplogroup_text(value: object) -> str:
+    """Return a UTF-8-safe trimmed haplogroup label for display, or ``""`` if invalid."""
+    if not isinstance(value, str) or _has_unsafe_code_points(value):
+        return ""
+    return value.strip()
+
+
+def normalize_haplogroup(haplogroup: object) -> str:
+    """Return the trimmed haplogroup/marker name, or ``""`` if empty, unknown, or unsafe."""
+    cleaned = sanitize_haplogroup_text(haplogroup)
+    if (
+        not cleaned
+        or len(cleaned) > _MAX_HAPLOGROUP_LENGTH
+        or cleaned.casefold() in _UNKNOWN_HAPLOGROUPS
+    ):
+        return ""
+    return cleaned
+
+
+def link_target(
+    haplogroup: object,
+    *,
+    marker: object = None,
+    mitochondrial: bool = False,
+) -> str:
+    """Preferred normalized identifier for public tree and frequency links.
+
+    For Y-DNA results, prefer a valid terminal branch marker (e.g. ``M-leaf``)
+    over the long-form Yleaf haplogroup name, falling back to ``haplogroup``.
+    Mitochondrial results always use ``haplogroup``.
+    """
+    if not mitochondrial:
+        if normalized_marker := normalize_haplogroup(marker):
+            return normalized_marker
+    return normalize_haplogroup(haplogroup)
 
 
 def tree_links(
     haplogroup: str, *, mitochondrial: bool = False
 ) -> list[tuple[str, str]]:
-    """(label, URL) of the public trees showing ``haplogroup``; real endpoints
-    only. FamilyTreeDNA's mtDNA pages use Mitotree names, which match
-    Haplogrep's ``mitotree-rcrs`` tree and often PhyloTree's."""
-    value = quote(haplogroup.strip(), safe="")
-    if not value or value == "NA":
+    """(label, URL) of the public resources showing ``haplogroup``; real endpoints
+    only, containing only the URL-encoded haplogroup name. FamilyTreeDNA's mtDNA
+    pages use Mitotree names, which match Haplogrep's ``mitotree-rcrs`` tree and
+    often PhyloTree's."""
+    cleaned = normalize_haplogroup(haplogroup)
+    if not cleaned:
         return []
+    value = quote(cleaned, safe="")
     if mitochondrial:
         return [
             ("YFull mtDNA", f"https://www.yfull.com/mtree/{value}/"),
+            ("HRAS mtDNA", f"https://hras.yseq.net/?dna_type=mt&hg={value}"),
             ("FTDNA mtDNA", f"https://discover.familytreedna.com/mtdna/{value}/tree"),
         ]
     return [
         ("YFull", f"https://www.yfull.com/tree/{value}/"),
+        ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
         ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
     ]

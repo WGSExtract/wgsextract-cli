@@ -5,16 +5,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import cram_encoded_with, get_bam_header
-from wgsextract_cli.core.alignment.read_counts import unpaired_sample
+from wgsextract_cli.core.alignment.read_counts import (
+    classify_pairing,
+    unpaired_sample,
+)
 from wgsextract_cli.core.alignment.sequencing import pacbio_platform
 from wgsextract_cli.core.chunked_alignment import (
     parse_size,
 )
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import (
-    find_fasta_by_signature,
     input_stem,
-    reference_genomes_dir,
+    library_fasta_by_signature,
     resolve_reference_library,
 )
 from wgsextract_cli.core.storage_placement import warn_reference_storage
@@ -93,9 +95,7 @@ def _input_cram_reference(job: RealignJob) -> list[str]:
     if target and Path(target).is_file() and cram_encoded_with(target, job.input):
         fasta: str | None = target
     else:
-        fasta = find_fasta_by_signature(
-            [reflib, reference_genomes_dir(reflib)], signature
-        )
+        fasta = library_fasta_by_signature(signature)
     if not fasta:
         raise WGSExtractError(
             f"Neither --ref nor any FASTA in the reference library ({reflib}) "
@@ -110,14 +110,14 @@ def _input_cram_reference(job: RealignJob) -> list[str]:
 def _refuse_unpaired_reads(path: str, cram_opt: list[str]) -> None:
     """Paired extraction drops single-end reads; refuse rather than lose them."""
     sample = unpaired_sample(path, cram_opt=cram_opt)
-    if sample.unpaired:
+    if classify_pairing(sample) in {"single_end", "mixed"}:
         raise WGSExtractError(
             f"{sample.unpaired:,} of {sample.records:,} sampled primary reads in "
             f"{path} (e.g. {sample.example}) are single-end: flagged neither first "
             "nor second of a pair. realign extracts paired reads and would drop "
             "them. Extract all reads with 'wgsextract bam unalign --r1 R1.fastq.gz "
             "--r2 R2.fastq.gz --se SE.fastq.gz' and align SE.fastq.gz (and any "
-            "pairs) with 'wgsextract align', or pass --platform for ONT, PacBio "
+            "pairs) with 'wgsextract reads align', or pass --platform for ONT, PacBio "
             "or Ultima reads."
         )
 
@@ -128,7 +128,7 @@ def _single_end_pacbio(input_path: str, cram_opt: list[str]) -> str | None:
     long-read path instead of refusing them. Paired PacBio-labelled input keeps
     the short-read defaults."""
     sample = unpaired_sample(input_path, cram_opt=cram_opt)
-    if not sample.records or sample.unpaired != sample.records:
+    if classify_pairing(sample) != "single_end":
         return None
     platform = pacbio_platform(
         get_bam_header(input_path, cram_opt[1] if cram_opt else None)
@@ -167,7 +167,7 @@ def _check_long_read_options(job: RealignJob) -> None:
         raise UsageError(
             "realign aligns PacBio reads with minimap2, streaming each read's "
             "primary record with its MM/ML tags. pbmm2 reads a PacBio BAM "
-            "itself, primary records only: run 'wgsextract align --r1 "
+            "itself, primary records only: run 'wgsextract reads align --r1 "
             "<BAM> --aligner pbmm2' (convert a CRAM with 'wgsextract bam "
             "to-bam' first)."
         )

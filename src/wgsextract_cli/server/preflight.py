@@ -14,15 +14,21 @@ from typing import Any
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.alignment.publication import alignment_unindex_candidates
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
+from wgsextract_cli.core.paths import (
+    absolute_path,
+    is_cloud_offline,
+    online_only_message,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
 from .download_jobs import is_download
-from .job_paths import Submission
+from .job_paths import Submission, reference_unconfirmed_message
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard, RequestError, find
@@ -163,7 +169,8 @@ def inspect_submission(
             if not isinstance(path, Path) or not guard.allows(path):
                 continue
             try:
-                mode = path.stat().st_mode
+                info = path.stat()
+                mode = info.st_mode
             except OSError:
                 code = (
                     "reference_missing"
@@ -180,6 +187,17 @@ def inspect_submission(
                         repair=repair_hint("ref/library-list", path)
                         if code == "reference_missing"
                         else None,
+                    )
+                )
+                continue
+            if is_cloud_offline(info):
+                diagnostics.append(
+                    diagnostic(
+                        "input_online_only",
+                        field.name,
+                        online_only_message(path),
+                        severity="warning",
+                        path=path,
                     )
                 )
                 continue
@@ -201,9 +219,68 @@ def inspect_submission(
             name, params, values, checked, guard, prerequisites, variant_verdicts
         )
     )
+    deduped: list[Diagnostic] = []
+    seen_online_only: set[Path] = set()
+    for item in diagnostics:
+        if item["code"] == "input_online_only" and (raw_path := item.get("path")):
+            key = absolute_path(raw_path)
+            if key in seen_online_only:
+                continue
+            seen_online_only.add(key)
+        deduped.append(item)
+    diagnostics = deduped
+    submission_entries = (
+        submission.online_only_fields
+        if submission.online_only_fields
+        else tuple(("input", path) for path in submission.online_only)
+    )
+    for field_name, path in submission_entries:
+        key = absolute_path(path)
+        if key in seen_online_only:
+            continue
+        seen_online_only.add(key)
+        diagnostics.append(
+            diagnostic(
+                "input_online_only",
+                field_name,
+                online_only_message(path),
+                severity="warning",
+                path=path,
+            )
+        )
+    for path in submission.online_only:
+        key = absolute_path(path)
+        if key in seen_online_only:
+            continue
+        seen_online_only.add(key)
+        diagnostics.append(
+            diagnostic(
+                "input_online_only",
+                "input",
+                online_only_message(path),
+                severity="warning",
+                path=path,
+            )
+        )
+    if (unlisted := submission.reference_unconfirmed) is not None:
+        # Admission refuses this job until online-only files are allowed.
+        diagnostics.append(
+            diagnostic(
+                "reference_unconfirmed",
+                "input_ref" if name == "reads/realign" else "ref",
+                reference_unconfirmed_message(unlisted),
+                severity="warning",
+                path=unlisted,
+            )
+        )
+    has_online_only_inputs = any(
+        item["code"] == "input_online_only" and item["field"] == "inputs"
+        for item in diagnostics
+    )
     if (
-        name == "qc/relate"
+        name == "ancestry/relate"
         and values.get("require_pair")
+        and not has_online_only_inputs
         and not any(item["severity"] == "error" for item in diagnostics)
         and not has_relatedness_pair(checked.get("inputs", []), guard)
     ):
@@ -222,7 +299,13 @@ def inspect_submission(
         and not any(item["severity"] == "error" for item in diagnostics)
     ):
         options = Namespace(**params.to_dict(), _command=params.COMMAND)
-        for tool in missing_tools(options, command_tools(options), fresh=True):
+        if name == "extract/y-mt-extract":
+            # yfull_diagnostics already checked the T2T realignment mapper
+            # inside check_inputs; skip re-sampling the BAM/CRAM here.
+            options.t2t = False
+        with read_scope.limited_to(guard.allows):
+            tools = command_tools(options)
+        for tool in missing_tools(options, tools, fresh=True):
             issue = Diagnostic(
                 code="tool_missing",
                 field="tool",
@@ -330,7 +413,7 @@ def estimate(
 
 
 def _removal_targets(name: str, checked: dict[str, list[Path]]) -> list[str]:
-    if name == "bam/unindex" and (sources := checked.get("input")):
+    if name == "reads/unindex" and (sources := checked.get("input")):
         return [path.name for path in alignment_unindex_candidates(sources[0])]
     if name == "vcf/unindex" and (
         sources := checked.get("vcf_input") or checked.get("input")

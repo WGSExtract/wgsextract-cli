@@ -1,4 +1,4 @@
-# Offline tooling to build the `score pgs` reference distributions (issue #617).
+# Offline tooling to build the `health pgs` reference distributions (issue #617).
 # Not part of the CLI: `pixi run -m scripts/pgs_reference/pixi.toml python scripts/pgs_reference/build.py ...`.
 [workspace]
 name = "wgsextract-pgs-reference"

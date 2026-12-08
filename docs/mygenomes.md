@@ -129,6 +129,16 @@ alignment.
 
 Lab files are never deleted by any `mygenomes` command.
 
+## Migrating saved manifests
+
+`wgsextract mygenomes migrate [PATH ...]` rewrites retired command and HTTP
+operation names in existing result manifests, personal reports, saved job
+records, last-run records and matching `wgsextract.cohort/1` SHA-256 bindings
+in place. Automatic startup migration covers configured library, output,
+workspace and allowed folders, so pass extra `PATH` arguments when you keep
+older `WGSEv6/` output folders or cohort documents elsewhere. The command is
+idempotent and skips the server jobs folder while a server holds its lock.
+
 ## In the app
 
 **My Genomes** is the first page in the sidebar. Its table lists the

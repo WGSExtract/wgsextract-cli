@@ -56,7 +56,7 @@ _LIMITATIONS = (
 
 def _report(document: Mapping[str, Any]) -> Mapping[str, Any] | None:
     details = document.get("details")
-    if document.get("command") != "report":
+    if str(document.get("command") or "") != "report":
         return None
     if not isinstance(details, Mapping) or details.get("schema") != REPORT_SCHEMA:
         raise CodedError(
@@ -426,7 +426,10 @@ def _genes(section: Mapping[str, Any]) -> dict[str, str | None]:
 def _sources(section: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
     """{command: (manifest, status)} of a report section's source runs."""
     return {
-        str(s.get("command")): (str(s.get("manifest") or ""), str(s.get("status")))
+        str(s.get("command")): (
+            str(s.get("manifest") or ""),
+            str(s.get("status")),
+        )
         for s in section.get("sources") or []
         if isinstance(s, Mapping) and s.get("command")
     }
