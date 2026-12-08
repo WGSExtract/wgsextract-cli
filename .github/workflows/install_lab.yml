@@ -10,8 +10,10 @@ name: Install Lab
 # for published apps, set up the CLI release the app pins.
 
 # A dispatch with app_release is named after it, so app_release_watch.yml can
-# see which releases have had a full run; otherwise the event's default name.
-run-name: "${{ inputs.app_release && format('Install Lab: app {0}', inputs.app_release) || '' }}"
+# see which releases have had a full run. A dispatch with app_run names the GUI
+# run, so a Release rerun can reuse a passed candidate lab
+# (scripts/ci_release_gate.py). Otherwise the event's default name.
+run-name: "${{ inputs.app_release && format('Install Lab: app {0}', inputs.app_release) || inputs.app_run && format('Install Lab: app run {0}{1}{2}', inputs.app_run, inputs.candidate && ' (candidate)' || '', inputs.no_apt_cache && ' (no apt cache)' || '') || '' }}"
 
 on:
   workflow_dispatch:

@@ -1,4 +1,7 @@
 name: CI Windows
+# A narrowed dispatch is named after its mode, so a Release rerun reuses only a
+# full-suite run (scripts/ci_release_gate.py).
+run-name: "${{ inputs.positioned-io && 'CI Windows: positioned I/O' || inputs.server-startup-stress && 'CI Windows: server startup stress' || '' }}"
 
 # Native Windows uses the same published Pixi tools as users.
 # pr_ci.yml selects PRs and merge groups; nightly is the full backstop.
