@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +126,49 @@ def pytest_basetemp(directory: Path, sha: str, name: str, index: int) -> Path:
     return directory / f"tmp-{index}"
 
 
+# Environment variables that can redirect Python's imports, stdlib, startup,
+# user site-packages, or bytecode cache outside the checkout under test (for
+# example, PYTHONPATH=<main checkout> from a trusted certifier wrapper).
+ISOLATED_PYTHON_ENV_VARS = (
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
+    "PYTHONPLATLIBDIR",
+    "PYTHONPYCACHEPREFIX",
+    "PYTHONSAFEPATH",
+    "VIRTUAL_ENV",
+)
+
+
+def layer_command_env(
+    name: str,
+    command: list[str],
+    *,
+    clean_pytest_env: bool = False,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build the child environment for a certification layer command.
+
+    The trusted certifier keeps its own imports, while PR test commands and
+    every subprocess they spawn see only the checkout under test.
+    """
+    env = dict(os.environ if base_env is None else base_env)
+    blocked = {
+        *ISOLATED_PYTHON_ENV_VARS,
+        *(("PYTEST_ADDOPTS",) if clean_pytest_env else ()),
+    }
+    for key in list(env):
+        if (key.upper() if sys.platform == "win32" else key) in blocked:
+            del env[key]
+    if name in {"macos-arm64", "linux-arm64"} and "tests/test_imputation.py" in command:
+        # Imputation must use the verified package, not a GLIMPSE2
+        # already on the certifier's PATH (possibly under Rosetta).
+        prefix = Path(".pixi/envs/imputation/bin").resolve()
+        env["PATH"] = f"{prefix}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
 def run_layer(
     name: str,
     commands: list[list[str]],
@@ -204,19 +248,7 @@ def run_layer(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = os.environ.copy() if clean_pytest_env else None
-            if env is not None:
-                env.pop("PYTEST_ADDOPTS", None)
-            if (
-                name in {"macos-arm64", "linux-arm64"}
-                and "tests/test_imputation.py" in command
-            ):
-                # Imputation must use the verified package, not a GLIMPSE2
-                # already on the certifier's PATH (possibly under Rosetta).
-                if env is None:
-                    env = os.environ.copy()
-                prefix = Path(".pixi/envs/imputation/bin").resolve()
-                env["PATH"] = f"{prefix}{os.pathsep}{env.get('PATH', '')}"
+            env = layer_command_env(name, command, clean_pytest_env=clean_pytest_env)
             try:
                 if stream_output:
                     with subprocess.Popen(

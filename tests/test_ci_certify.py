@@ -23,7 +23,9 @@ from scripts.ci_certifications import (
     publish_certification,
 )
 from scripts.ci_certify import (
+    ISOLATED_PYTHON_ENV_VARS,
     host_platform,
+    layer_command_env,
     platform_commands,
     run_layer,
     validate_head,
@@ -798,3 +800,143 @@ def test_certify_finds_the_windows_installer_without_current_directory_search() 
     )  # fmt: skip
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Dry run only" in result.stdout
+
+
+def test_2401_layer_command_env_strips_leaked_python_env_vars() -> None:
+    """The certifier's test-run environment builder strips PYTHONPATH and other
+    Python path/startup overrides without mutating the caller's environment."""
+    leaked = {var: f"/trusted-main/{var.lower()}" for var in ISOLATED_PYTHON_ENV_VARS}
+    base = {
+        **leaked,
+        "PATH": "/usr/bin",
+        "HOME": "/home/tester",
+        "PYTHONUTF8": "1",
+        "PYTEST_ADDOPTS": "-k smoke",
+    }
+    snapshot = dict(base)
+
+    child = layer_command_env(
+        "linux-x64", ["pixi", "run", "--no-install", "pytest"], base_env=base
+    )
+    for var in ISOLATED_PYTHON_ENV_VARS:
+        assert var not in child
+    assert child["PATH"] == "/usr/bin"
+    assert child["HOME"] == "/home/tester"
+    assert child["PYTHONUTF8"] == "1"
+    assert child["PYTEST_ADDOPTS"] == "-k smoke"
+    assert base == snapshot
+
+    clean_child = layer_command_env(
+        "macos-arm64",
+        ["pixi", "run", "--no-install", "pytest"],
+        clean_pytest_env=True,
+        base_env=base,
+    )
+    assert "PYTEST_ADDOPTS" not in clean_child
+    for var in ISOLATED_PYTHON_ENV_VARS:
+        assert var not in clean_child
+
+
+@pytest.mark.parametrize("stream_output", [False, True])
+def test_2401_run_layer_isolates_pr_scripts_from_certifier_pythonpath(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stream_output: bool,
+) -> None:
+    """Trusted certification launched with PYTHONPATH=<main> must not leak it
+    into the PR's pytest run or child subprocesses."""
+    main_checkout = tmp_path / "main-checkout"
+    (main_checkout / "scripts").mkdir(parents=True)
+    (main_checkout / "scripts" / "__init__.py").write_text("", encoding="utf-8")
+    (main_checkout / "scripts" / "probe_mod.py").write_text(
+        'ORIGIN = "main"\n', encoding="utf-8"
+    )
+
+    pr_checkout = tmp_path / "pr-checkout"
+    (pr_checkout / "scripts").mkdir(parents=True)
+    (pr_checkout / "scripts" / "__init__.py").write_text("", encoding="utf-8")
+    (pr_checkout / "scripts" / "probe_mod.py").write_text(
+        'ORIGIN = "pr"\n', encoding="utf-8"
+    )
+    (pr_checkout / "scripts" / "pr_runner.py").write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
+        "from scripts import probe_mod\n"
+        "print(f'{probe_mod.ORIGIN}|{Path(probe_mod.__file__).resolve()}')\n",
+        encoding="utf-8",
+    )
+    (pr_checkout / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\npythonpath = ["."]\n', encoding="utf-8"
+    )
+
+    # Mirror tests/ci_routing_helpers.py: a staged namespace-package copy of
+    # scripts/ (no __init__.py), which a leaked regular package on PYTHONPATH
+    # would shadow even when the staged root is inserted at sys.path[0].
+    staged = tmp_path / "staged"
+    (staged / "scripts").mkdir(parents=True)
+    (staged / "scripts" / "probe_mod.py").write_text(
+        'ORIGIN = "staged"\n', encoding="utf-8"
+    )
+    (staged / "scripts" / "runner.py").write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
+        "from scripts import probe_mod\n"
+        "print(f'{probe_mod.ORIGIN}|{Path(probe_mod.__file__).resolve()}')\n",
+        encoding="utf-8",
+    )
+
+    expected_pr = (pr_checkout / "scripts" / "probe_mod.py").resolve()
+    expected_staged = (staged / "scripts" / "probe_mod.py").resolve()
+    (pr_checkout / "tests").mkdir()
+    (pr_checkout / "tests" / "test_import_isolation.py").write_text(
+        "import os\n"
+        "import subprocess\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from scripts import probe_mod\n\n"
+        "def test_scripts_resolve_to_pr_checkout():\n"
+        "    assert os.environ.get('PYTHONPATH') is None\n"
+        "    assert os.environ.get('PYTHONSTARTUP') is None\n"
+        "    assert probe_mod.ORIGIN == 'pr'\n"
+        f"    assert Path(probe_mod.__file__).resolve() == Path({str(expected_pr)!r})\n"
+        "    pr_out = subprocess.check_output(\n"
+        f"        [sys.executable, {str((pr_checkout / 'scripts' / 'pr_runner.py').resolve())!r}],\n"
+        "        text=True,\n"
+        "        encoding='utf-8',\n"
+        "    ).strip()\n"
+        f"    assert pr_out == {f'pr|{expected_pr}'!r}\n"
+        "    staged_out = subprocess.check_output(\n"
+        f"        [sys.executable, {str((staged / 'scripts' / 'runner.py').resolve())!r}],\n"
+        "        text=True,\n"
+        "        encoding='utf-8',\n"
+        "    ).strip()\n"
+        f"    assert staged_out == {f'staged|{expected_staged}'!r}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(pr_checkout)
+    monkeypatch.setenv("PYTHONPATH", str(main_checkout))
+    monkeypatch.setenv("PYTHONSTARTUP", str(main_checkout / "startup.py"))
+
+    run_layer(
+        "linux-x64",
+        [
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-c",
+                "pyproject.toml",
+                "-p",
+                "no:cacheprovider",
+                "tests/test_import_isolation.py",
+            ]
+        ],
+        "pythonpath-isolation",
+        1,
+        stream_output=stream_output,
+    )
+    # The trusted certifier's own environment stays intact.
+    assert os.environ["PYTHONPATH"] == str(main_checkout)
