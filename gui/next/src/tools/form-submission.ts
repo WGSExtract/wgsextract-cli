@@ -1,6 +1,11 @@
 import type { OnlineOnlyApproval } from "../jobs/api.ts";
 import { ApiError, type Estimate } from "./api.ts";
 import { formText } from "./form-text.ts";
+import {
+  coveringOnlineOnlyConfirmation,
+  type OnlineOnlyConfirmation,
+  type OnlineOnlyTarget,
+} from "./offline-preflight.ts";
 import type { Params } from "./schema.ts";
 
 export type CheckTarget = "normal" | "replay";
@@ -63,26 +68,24 @@ export function activeToolPlan(
   return state.pending ? state.replayPlan : state.plan;
 }
 
+/** Approves the active normal or replay plan only with the digest the person confirmed (#2411). */
 export function onlineOnlyApproval(
   state: Pick<ToolSubmissionState, "pending" | "plan" | "replayPlan">,
-  onlineOnlyKey: string,
-  confirmedKey: string
+  files: readonly Pick<OnlineOnlyTarget, "id">[],
+  confirmed: OnlineOnlyConfirmation | undefined
 ): OnlineOnlyApproval | undefined {
-  if (!onlineOnlyKey || confirmedKey !== onlineOnlyKey) return undefined;
-  return { digest: activeToolPlan(state)?.online_only_digest };
+  const covering = coveringOnlineOnlyConfirmation(files, activeToolPlan(state), confirmed);
+  return covering && { digest: covering.digest };
 }
 
 export function onlineOnlyState(
   state: Pick<ToolSubmissionState, "pending" | "plan" | "replayPlan">,
-  files: readonly { id: string }[],
-  confirmedKey: string
+  files: readonly Pick<OnlineOnlyTarget, "id">[],
+  confirmed: OnlineOnlyConfirmation | undefined
 ): OnlineOnlyState {
   const key = files.map(({ id }) => id).join(",");
-  return {
-    key,
-    needsConfirm: Boolean(key) && confirmedKey !== key,
-    approval: onlineOnlyApproval(state, key, confirmedKey),
-  };
+  const approval = onlineOnlyApproval(state, files, confirmed);
+  return { key, needsConfirm: Boolean(key) && !approval, approval };
 }
 
 export function isOnlineOnlyError(error: unknown): boolean {
@@ -138,10 +141,13 @@ export function toolActionStatus(ctx: ToolActionStatusContext): string {
   return formText.readyToCheck;
 }
 
-export function hasUnconfirmedOnlineInput(files: readonly { id: string }[], confirmedKey: string): boolean {
+export function hasUnconfirmedOnlineInput(
+  files: readonly Pick<OnlineOnlyTarget, "id">[],
+  confirmed: OnlineOnlyConfirmation | undefined
+): boolean {
   if (!files.length) return false;
-  const confirmed = new Set(confirmedKey.split(",").filter(Boolean));
-  return files.some(({ id }) => !confirmed.has(id));
+  const confirmedIds = new Set(confirmed?.files.split(",").filter(Boolean));
+  return files.some(({ id }) => !confirmedIds.has(id));
 }
 
 export function isReplayBlocked(

@@ -26,6 +26,12 @@
             "type": "string"
           }
         },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "digest": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
@@ -33,6 +39,7 @@
       },
       "required": [
         "files",
+        "references",
         "digest"
       ]
     },
@@ -462,6 +469,12 @@
         "online_only_digest": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "online_only_references": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

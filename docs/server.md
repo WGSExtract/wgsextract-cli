@@ -313,8 +313,8 @@ Job admission names the online-only files of the FASTA the job will use, and
 lists whole folders to find it. If it still can't confirm that FASTA, it names
 the online-only files of every FASTA the job may use. Only if it can't list a
 folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
-file, does it refuse the job (409 `reference_unconfirmed`) unless online-only
-files are allowed.
+file, does it refuse the job (409 `reference_unconfirmed`) until the
+unconfirmed reference is approved as described below.
 
 A job that would read online-only files is refused with 409
 `file_online_only`. Its body adds `online_only`, with the file names in
@@ -328,10 +328,21 @@ FASTA or a moved file is never approved without being shown
 alternate output folders and analysis batches take the same parameters; a
 batch's digest covers the online-only files of all its jobs.
 
+The digest also covers every folder or manifest that left one of a job's
+FASTAs unconfirmed. `online_only` names them in `references`, and the
+estimate returns the same names as `online_only_references`. A job with only
+that issue is refused with 409 `reference_unconfirmed`, whose `online_only`
+has no `files`. A job with both is refused with one `file_online_only` that
+names its files and references under one digest, and its message also
+explains the unconfirmed FASTA. So `allow_online_only=1` without the digest
+approves nothing, and a reference that became unconfirmed after the person
+approved the list is shown again before the job runs
+([#2411](https://github.com/WGSExtract/wgsextract-cli/issues/2411)).
+
 The approval covers only the files admission named. Reference discovery during the job skips other online-only
 FASTAs and indexes and doesn't check their download checksums. When admission
-couldn't confirm the FASTA (`reference_unconfirmed`) and the user allowed
-online-only files anyway, a tool may still read the FASTA the job selects
+couldn't confirm the FASTA (`reference_unconfirmed`) and the user approved
+it anyway, a tool may still read the FASTA the job selects
 ([#2293](https://github.com/WGSExtract/wgsextract-cli/issues/2293)). For an online-only BAM, CRAM or VCF, whose header
 admission doesn't read, admission names every online-only FASTA the job may
 use. `reads align` and `reads realign` stop with an error rather than align to

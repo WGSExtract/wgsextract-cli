@@ -6,7 +6,12 @@
   import { text } from "../strings.ts";
   import type { Estimate } from "./api.ts";
   import { formText } from "./form-text.ts";
-  import type { OnlineOnlyTarget } from "./offline-preflight.ts";
+  import {
+    coveringOnlineOnlyConfirmation,
+    onlineOnlyConfirmation,
+    type OnlineOnlyConfirmation,
+    type OnlineOnlyTarget,
+  } from "./offline-preflight.ts";
 
   let {
     blocked,
@@ -15,7 +20,7 @@
     yPerson,
     yFile,
     onlineFiles,
-    confirmedKey = $bindable(""),
+    confirmed = $bindable(),
   }: {
     blocked?: string;
     warning?: string;
@@ -23,32 +28,46 @@
     yPerson?: Pick<Person, "id" | "name"> | string;
     yFile?: Pick<GenomeFile, "id" | "name"> | string;
     onlineFiles: readonly OnlineOnlyTarget[];
-    confirmedKey?: string;
+    confirmed?: OnlineOnlyConfirmation;
   } = $props();
 
   let dialog = $state<HTMLDialogElement>();
+  let changed = $state(false);
   let pending: (() => void) | undefined;
-  const key = $derived(onlineFiles.map(({ id }) => id).join(","));
-  const needsConfirm = $derived(onlineFiles.length > 0 && confirmedKey !== key);
+  // Records what the open dialog showed, so a plan that changes behind it asks again.
+  let shown: OnlineOnlyConfirmation | undefined;
+  const needsConfirm = $derived(
+    onlineFiles.length > 0 && !coveringOnlineOnlyConfirmation(onlineFiles, plan, confirmed)
+  );
   const names = $derived(formatList(onlineFiles.map(({ name }) => name)));
+  // The plan's digest also approves these unconfirmed references, so the dialog names them.
+  const references = $derived(plan?.online_only_references ?? []);
 
   export function confirmOrRun(action: () => void) {
     if (!needsConfirm) {
       action();
       return;
     }
-    pending = action;
-    dialog?.showModal();
+    changed = false;
+    open(action);
   }
 
   /** Asks again even for the same files: the server refused the approved list. */
   export function confirmAgain(action: () => void) {
-    confirmedKey = "";
-    if (needsConfirm) confirmOrRun(action);
+    confirmed = undefined;
+    if (!needsConfirm) return;
+    changed = true;
+    open(action);
+  }
+
+  function open(action: () => void) {
+    pending = action;
+    shown = onlineOnlyConfirmation(onlineFiles, plan);
+    dialog?.showModal();
   }
 
   function proceed() {
-    confirmedKey = key;
+    confirmed = shown;
     const action = pending;
     pending = undefined;
     action?.();
@@ -70,5 +89,5 @@
 {/if}
 {#if needsConfirm}<p role="status">{text.makeAvailableFirst(names)}</p>{/if}
 {#if onlineFiles.length}
-  <OnlineOnlyDialog bind:dialog name={names} confirm={proceed} />
+  <OnlineOnlyDialog bind:dialog name={names} {references} {changed} confirm={proceed} />
 {/if}

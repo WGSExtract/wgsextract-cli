@@ -27,6 +27,7 @@ import {
   toolActionStatus,
   type OnlineNoticesHandle,
 } from "../src/tools/form-submission.ts";
+import { onlineOnlyConfirmation } from "../src/tools/offline-preflight.ts";
 
 const readyEstimate: Estimate = {
   ready: true,
@@ -183,20 +184,21 @@ test("#2376 + #2375: online-only approval digest tracks active normal vs replay 
   const digestA = "a".repeat(64);
   const digestB = "b".repeat(64);
   const digestC = "c".repeat(64);
-  const keyA = "file-vcf";
-  const keyAB = "file-vcf,path:/fixture/calls.vcf.gz.tbi";
+  const filesA = [{ id: "file-vcf" }];
+  const filesAB = [...filesA, { id: "path:/fixture/calls.vcf.gz.tbi" }];
 
   let state = recordCheckResult(beginCheck(initialToolSubmissionState(), "normal"), "normal", normalParams, {
     ...readyEstimate,
     online_only_digest: digestA,
   });
-  assert.equal(onlineOnlyApproval(state, keyA, ""), undefined);
-  assert.deepEqual(onlineOnlyApproval(state, keyA, keyA), { digest: digestA });
+  const confirmedA = onlineOnlyConfirmation(filesA, activeToolPlan(state));
+  assert.equal(onlineOnlyApproval(state, filesA, undefined), undefined);
+  assert.deepEqual(onlineOnlyApproval(state, filesA, confirmedA), { digest: digestA });
 
   // Uncertain dry run clears the normal plan; replay readiness supplies the replay digest without setting checked.
   const dryRunParams = buildSubmissionParams(normalParams, true);
   state = markSubmissionUncertain(state, "job-dry-online", dryRunParams);
-  assert.deepEqual(onlineOnlyApproval(state, keyA, keyA), { digest: undefined });
+  assert.deepEqual(onlineOnlyApproval(state, filesA, confirmedA), { digest: undefined });
 
   state = markLookupFailed(state, true);
   state = recordCheckResult(beginCheck(state, "replay"), "replay", dryRunParams, {
@@ -204,16 +206,17 @@ test("#2376 + #2375: online-only approval digest tracks active normal vs replay 
     online_only_digest: digestB,
   });
   assert.equal(state.checked, undefined);
-  assert.equal(onlineOnlyApproval(state, keyAB, keyA), undefined);
-  assert.deepEqual(onlineOnlyApproval(state, keyAB, keyAB), { digest: digestB });
+  assert.equal(onlineOnlyApproval(state, filesAB, confirmedA), undefined);
+  const confirmedAB = onlineOnlyConfirmation(filesAB, activeToolPlan(state));
+  assert.deepEqual(onlineOnlyApproval(state, filesAB, confirmedAB), { digest: digestB });
 
   // Completing the recovered dry run clears replayPlan; already-confirmed library files do not block the fresh check.
   const completed = completeSubmission(state, "job-dry-online", true);
   state = completed.state;
   assert.equal(completed.needsFreshCheck, true);
-  assert.equal(hasUnconfirmedOnlineInput([{ id: "file-vcf" }], keyAB), false);
-  assert.equal(hasUnconfirmedOnlineInput([{ id: "file-vcf" }, { id: "file-new" }], keyAB), true);
-  assert.equal(hasUnconfirmedOnlineInput([], ""), false);
+  assert.equal(hasUnconfirmedOnlineInput(filesA, confirmedAB), false);
+  assert.equal(hasUnconfirmedOnlineInput([...filesA, { id: "file-new" }], confirmedAB), true);
+  assert.equal(hasUnconfirmedOnlineInput([], undefined), false);
 
   // Fresh normal check populates the normal plan digest used when Start submits the real job.
   state = recordCheckResult(beginCheck(state, "normal"), "normal", normalParams, {
@@ -221,7 +224,8 @@ test("#2376 + #2375: online-only approval digest tracks active normal vs replay 
     online_only_digest: digestC,
   });
   assert.deepEqual(state.checked, normalParams);
-  assert.deepEqual(onlineOnlyApproval(state, keyAB, keyAB), { digest: digestC });
+  // No unconfirmed reference: the replay confirmation carries forward to the fresh normal digest (#2411).
+  assert.deepEqual(onlineOnlyApproval(state, filesAB, confirmedAB), { digest: digestC });
 });
 
 test("#2376: onlineOnlyState derives key, confirmation requirement, and active plan digest", () => {
@@ -233,21 +237,48 @@ test("#2376: onlineOnlyState derives key, confirmation requirement, and active p
     online_only_digest: digest,
   });
 
-  assert.deepEqual(onlineOnlyState(state, [], ""), {
+  assert.deepEqual(onlineOnlyState(state, [], undefined), {
     key: "",
     needsConfirm: false,
     approval: undefined,
   });
-  assert.deepEqual(onlineOnlyState(state, files, "file-1"), {
+  assert.deepEqual(onlineOnlyState(state, files, { files: "file-1" }), {
     key: "file-1,file-2",
     needsConfirm: true,
     approval: undefined,
   });
-  assert.deepEqual(onlineOnlyState(state, files, "file-1,file-2"), {
+  assert.deepEqual(onlineOnlyState(state, files, { files: "file-1,file-2" }), {
     key: "file-1,file-2",
     needsConfirm: false,
     approval: { digest },
   });
+});
+
+test("#2411: replay recovery asks again when its check names a different unconfirmed reference set", () => {
+  const params = { input: "/fixture/sample.bam" };
+  const files = [{ id: "file-bam" }];
+  const normal = { ...readyEstimate, online_only_digest: "a".repeat(64), online_only_references: ["one.json"] };
+  let state = recordCheckResult(beginCheck(initialToolSubmissionState(), "normal"), "normal", params, normal);
+  const confirmed = onlineOnlyConfirmation(files, activeToolPlan(state));
+  assert.deepEqual(onlineOnlyState(state, files, confirmed).approval, { digest: normal.online_only_digest });
+
+  // The Start outcome was uncertain; the replay check finds another reference behind the same files.
+  state = markLookupFailed(markSubmissionUncertain(state, "job-uncertain", params), true);
+  const replay = {
+    ...readyEstimate,
+    online_only_digest: "b".repeat(64),
+    online_only_references: ["one.json", "two.json"],
+  };
+  state = recordCheckResult(beginCheck(state, "replay"), "replay", params, replay);
+  assert.deepEqual(onlineOnlyState(state, files, confirmed), {
+    key: "file-bam",
+    needsConfirm: true,
+    approval: undefined,
+  });
+
+  // Confirming the replay's list sends the replay digest, never the earlier one.
+  const reconfirmed = onlineOnlyConfirmation(files, activeToolPlan(state));
+  assert.deepEqual(onlineOnlyState(state, files, reconfirmed).approval, { digest: replay.online_only_digest });
 });
 
 test("#2376: launch error classification separates online-only drift, 4xx rejections, and uncertain outcomes", () => {

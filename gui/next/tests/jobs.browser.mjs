@@ -1742,8 +1742,14 @@ test(
     await card.getByRole("button", { name: "Run again offline" }).click();
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
     await dialog.getByText(/cloud\.bam/).waitFor();
+    const changed = dialog.getByText(
+      "The online-only files or the unconfirmed reference changed since you approved them. Review them again."
+    );
+    assert.equal(await changed.count(), 0);
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await dialog.getByText(/cloud\.bam\.bai/).waitFor();
+    // #2411: the dialog shown again says why.
+    await changed.waitFor();
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(bodies, [
@@ -1751,6 +1757,67 @@ test(
       { resume: false, allowOnlineOnly: true, onlineOnlyDigest: shown },
       { resume: false, allowOnlineOnly: true, onlineOnlyDigest: current },
     ]);
+  }
+);
+
+test(
+  "#2411: a rerun's online-only dialog names the unconfirmed reference its approval also covers",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const digest = "c".repeat(64);
+    const bodies = [];
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "cloud-failed",
+              op: "bam/to-cram",
+              status: "failed",
+              created: "2026-01-01",
+              output_count: 0,
+              error: { code: "failed", message: "Stopped." },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/cloud-failed/rerun", async (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      if (body.onlineOnlyDigest === digest) {
+        await route.fulfill({ status: 202, json: { id: "cloud-rerun", rerun_of: "cloud-failed" } });
+        return;
+      }
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "file_online_only",
+            message:
+              "Make cloud.bam.bai available on this device first. manifest.json is over 8 MiB, so the reference FASTA this job uses can't be confirmed.",
+          },
+          online_only: { files: ["cloud.bam.bai"], references: ["manifest.json"], digest },
+        },
+      });
+    });
+    await page.goto(`${url}/next/jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByRole("button", { name: "Run again offline" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam\.bai/).waitFor();
+    await dialog
+      .getByText(
+        "This job's reference FASTA couldn't be confirmed because of manifest.json. Continuing approves it too, and your cloud storage may download it."
+      )
+      .waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByText("Queued the new job.").waitFor();
+    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true, onlineOnlyDigest: digest }]);
   }
 );
 

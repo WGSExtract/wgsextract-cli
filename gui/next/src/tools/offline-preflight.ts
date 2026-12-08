@@ -1,7 +1,7 @@
 import { localPath } from "../guided/operations.ts";
 import type { GenomeFile, Library } from "../library.ts";
 import { message } from "../locale.ts";
-import { ApiError, type Diagnostic } from "./api.ts";
+import { ApiError, type Diagnostic, type Estimate } from "./api.ts";
 import { sourcePath } from "./context.ts";
 import { formText } from "./form-text.ts";
 import type { PickedSource } from "./multi-sources.ts";
@@ -71,6 +71,38 @@ export function onlineOnlyInputs(options: {
     }
   }
   return result;
+}
+
+/** What the person confirmed in the online-only dialog. */
+export interface OnlineOnlyConfirmation {
+  /** The online-only file IDs the dialog named. */
+  files: string;
+  /** The estimate digest the dialog showed; absent when the person confirmed before any estimate. */
+  digest?: string;
+}
+
+export function onlineOnlyConfirmation(
+  files: readonly Pick<OnlineOnlyTarget, "id">[],
+  plan?: Pick<Estimate, "online_only_digest">
+): OnlineOnlyConfirmation {
+  return { files: files.map(({ id }) => id).join(","), digest: plan?.online_only_digest };
+}
+
+/**
+ * Returns the confirmation that covers this plan, or nothing when the person must be asked. Once the estimate
+ * has a digest, only that confirmed digest covers it: reference names alone can't tell a re-estimate that swaps
+ * /one/manifest.json for /two/manifest.json. A confirmation given for other plans carries forward only when the
+ * estimate names exactly those files and no unconfirmed references, so its digest binds only what the person saw.
+ */
+export function coveringOnlineOnlyConfirmation(
+  files: readonly Pick<OnlineOnlyTarget, "id">[],
+  plan: Pick<Estimate, "online_only_digest" | "online_only_references"> | undefined,
+  confirmed: OnlineOnlyConfirmation | undefined
+): OnlineOnlyConfirmation | undefined {
+  if (!files.length || !confirmed) return;
+  const current = onlineOnlyConfirmation(files, plan);
+  if (confirmed.files !== current.files) return;
+  if (!current.digest || confirmed.digest === current.digest || !plan?.online_only_references?.length) return current;
 }
 
 export function forceOffline(op: string, schema: InputSchema, params: Params) {

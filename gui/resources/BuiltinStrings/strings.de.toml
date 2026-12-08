@@ -4580,8 +4580,10 @@
 "next.shell.note" = "Anmerkung:"  # i18n-source-hash:2c924e30
 "next.shell.onComputer" = "Auf diesem Computer"  # i18n-source-hash:bd141f51
 "next.shell.onlineOnly" = "Nur online"  # i18n-source-hash:f79cb9ff
+"next.shell.onlineOnlyChanged" = "Die Nur-online-Dateien oder die unbestätigte Referenz haben sich seit Ihrer Bestätigung geändert. Prüfen Sie sie erneut."  # i18n-source-hash:21635a03
 "next.shell.onlineOnlyDownloadBody" = "Stellen Sie %{name} zuerst auf diesem Gerät bereit oder fahren Sie fort, um die Datei jetzt aus dem Cloud-Speicher herunterzuladen."  # i18n-source-hash:2284ff8e
 "next.shell.onlineOnlyDownloadTitle" = "Online-Datei herunterladen?"  # i18n-source-hash:fbd10a6d
+"next.shell.onlineOnlyUnconfirmedReference" = "Die Referenz-FASTA dieses Jobs konnte wegen %{name} nicht bestätigt werden. Wenn Sie fortfahren, wird sie ebenfalls freigegeben, und Ihr Cloud-Speicher lädt sie möglicherweise herunter."  # i18n-source-hash:033fd23a
 "next.shell.openNamedPerson" = "Offenes %{name}"  # i18n-source-hash:078dbbb3
 "next.shell.openPerson" = "Offene Person"  # i18n-source-hash:f6638b5c
 "next.shell.pairDetected" = "R1 und R2"  # i18n-source-hash:20814467

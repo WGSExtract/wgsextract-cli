@@ -42,7 +42,7 @@
   import { provideMicroarrayResources } from "../guided/microarray-resources.svelte.ts";
   import AlignMate from "./AlignMate.svelte";
   import ToolPreflightNotices from "./ToolPreflightNotices.svelte";
-  import { onlineOnlyInputs, preflightFailure } from "./offline-preflight.ts";
+  import { onlineOnlyInputs, preflightFailure, type OnlineOnlyConfirmation } from "./offline-preflight.ts";
   import DestructiveConfirmDialog from "./DestructiveConfirmDialog.svelte";
   import { needsDestructiveConfirmation } from "./destructive-confirm.ts";
   import {
@@ -110,7 +110,7 @@
   let selectedMode = $state("");
   let paired = $state(false);
   let onlineNotices = $state<toolSubmission.OnlineNoticesHandle>();
-  let confirmedOnlineKey = $state("");
+  let confirmedOnline = $state<OnlineOnlyConfirmation>();
   const retryOnlineOnly = toolSubmission.createOnlineOnlyRetry(
     () => (phase = "idle"),
     tick,
@@ -216,7 +216,7 @@
       diagnostics: plan?.diagnostics,
     })
   );
-  const onlineOnly = $derived(toolSubmission.onlineOnlyState(submission, onlineOnlyFiles, confirmedOnlineKey));
+  const onlineOnly = $derived(toolSubmission.onlineOnlyState(submission, onlineOnlyFiles, confirmedOnline));
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -607,7 +607,7 @@
     message = "";
     preflightError = undefined;
     onSubmitted?.(id);
-    const unconfirmedOnline = toolSubmission.hasUnconfirmedOnlineInput(onlineOnlyFiles, confirmedOnlineKey);
+    const unconfirmedOnline = toolSubmission.hasUnconfirmedOnlineInput(onlineOnlyFiles, confirmedOnline);
     if (result.needsFreshCheck && validation && !blocked && !unconfirmedOnline && !controller.signal.aborted) {
       void checkInputs(validation, false);
     }
@@ -838,7 +838,7 @@
         yPerson={ySource?.person}
         yFile={ySource?.file}
         onlineFiles={onlineOnlyFiles}
-        bind:confirmedKey={confirmedOnlineKey}
+        bind:confirmed={confirmedOnline}
       />
       <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
     </div>

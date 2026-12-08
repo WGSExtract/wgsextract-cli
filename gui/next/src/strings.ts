@@ -116,6 +116,7 @@ export const text = {
     return message("next.shell.onlineOnlyDownloadTitle");
   },
   onlineOnlyDownloadBody: (name: string) => message("next.shell.onlineOnlyDownloadBody", { name }),
+  onlineOnlyUnconfirmedReference: (name: string) => message("next.shell.onlineOnlyUnconfirmedReference", { name }),
   get downloadAndContinue() {
     return message("next.shell.downloadAndContinue");
   },

@@ -1,7 +1,10 @@
-"""An online-only approval covers only the list the person was shown (#2375)."""
+"""An online-only approval covers only the list the person was shown (#2375),
+including an unconfirmed reference (#2411)."""
 
 from __future__ import annotations
 
+import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.htslib_helpers import needs_tools
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -17,8 +21,18 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.test_reference_probe_bounds import _admission_library
+from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
-from wgsextract_cli.server.online_only_approval import online_only_digest
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe
+from wgsextract_cli.server.job_paths import prepare_submission
+from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.online_only_approval import (
+    OnlineOnlyRefused,
+    online_only_digest,
+    require_online_only_approval,
+)
+from wgsextract_cli.server.operations import PathGuard, find, operations
 
 _WORKER = """
 import json, sys
@@ -63,11 +77,36 @@ def _refused(status: int, body: dict[str, Any]) -> dict[str, Any]:
     return disclosure
 
 
-def test_2375_digest_names_the_list_not_its_order_or_spelling(tmp_path: Path) -> None:
+def test_2375_digest_names_the_list_not_its_order_or_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     a, b = tmp_path / "a.bam", tmp_path / "b.bam"
     assert online_only_digest([a, b]) == online_only_digest([b, a, a])
     assert online_only_digest([a]) != online_only_digest([a, b])
     assert online_only_digest([a]) != online_only_digest([tmp_path / "x" / "a.bam"])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for spelling in (tmp_path / "x" / ".." / "a.bam", Path("a.bam"), Path("~/a.bam")):
+        assert online_only_digest([spelling]) == online_only_digest([a])
+
+
+def test_2411_digest_encodes_every_name_distinctly_without_raising(
+    tmp_path: Path,
+) -> None:
+    # Windows names and JSON can carry lone surrogates, which UTF-8 can't encode.
+    assert online_only_digest([tmp_path / "\ud800.bam"]) != online_only_digest(
+        [tmp_path / "\ud801.bam"]
+    )
+    assert online_only_digest([tmp_path / "\udcc3\udca9.bam"]) != online_only_digest(
+        [tmp_path / "\u00e9.bam"]
+    )
+
+
+def test_2411_digest_binds_which_reference_is_unconfirmed(tmp_path: Path) -> None:
+    first, second = tmp_path / "a" / "manifest.json", tmp_path / "b" / "manifest.json"
+    assert online_only_digest([], [first]) != online_only_digest([], [second])
+    assert online_only_digest([], [first]) != online_only_digest([], [])
 
 
 def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
@@ -103,8 +142,11 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
             "POST", "/estimate", {"op": "info", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
+        # Admission recomputes the list, so another spelling of it approves.
+        (tmp_path / "x").mkdir()
+        respelled = {**params, "input": str(tmp_path / "x" / ".." / "sample.bam")}
         status, job = client.request(
-            "POST", f"/ops/info?{_approve(current['digest'])}", params
+            "POST", f"/ops/info?{_approve(current['digest'])}", respelled
         )
         assert status in (200, 202), job
 
@@ -193,3 +235,182 @@ def test_2375_batch_approval_covers_the_online_only_files_of_all_members(
             "POST", f"{batch}?{_approve(current['digest'])}", request
         )
         assert status == 202 and len(admitted["ids"]) == 2
+
+
+def _hide_reference(tmp_path: Path) -> None:
+    """A manifest beside the input too large to read, which leaves the
+    job's reference FASTA unconfirmed."""
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    os.truncate(manifest, ReferenceProbe().max_index_bytes + 1)
+
+
+@needs_tools("samtools")
+def test_2411_an_unconfirmed_reference_needs_the_digest_that_disclosed_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bam, _ = _admission_library(
+        tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "online"}
+    )
+    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    with _serve(
+        tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
+    ) as client:
+        submit = "/ops/bam/to-cram"
+        shown = _refused(*client.request("POST", submit, params))
+        assert shown["files"] == ["b.fa"]
+
+        # The reference becomes unconfirmed before the person approves b.fa.
+        _hide_reference(tmp_path)
+        status, body = client.request(
+            "POST", f"{submit}?{_approve(shown['digest'])}", params
+        )
+        assert (status, body["error"]["code"]) == (409, "reference_unconfirmed")
+        assert "manifest.json" in body["error"]["message"]
+        current = body["online_only"]
+        assert current["files"] == [] and current["digest"] != shown["digest"]
+        # Allowing online-only files without that digest approves nothing.
+        status, body = client.request("POST", f"{submit}?{_approve(None)}", params)
+        assert (status, body["online_only"]) == (409, current)
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+        status, plan = client.request(
+            "POST", "/estimate", {"op": "bam/to-cram", "params": params}
+        )
+        assert status == 200 and plan["online_only_digest"] == current["digest"]
+        status, job = client.request(
+            "POST", f"{submit}?{_approve(current['digest'])}", params
+        )
+        assert status == 202, job
+
+        batch = "/jobs/analysis-batch"
+        request = {
+            "op": "lineage/mt",
+            "jobs": [{"id": str(uuid4()), "params": {"input": str(bam)}}],
+        }
+        status, body = client.request("POST", f"{batch}?{_approve(None)}", request)
+        assert (status, body["error"]["code"]) == (409, "reference_unconfirmed")
+        status, admitted = client.request(
+            "POST", f"{batch}?{_approve(body['online_only']['digest'])}", request
+        )
+        assert status == 202 and len(admitted["ids"]) == 1
+
+
+def test_2411_a_prepared_submission_runs_only_on_what_its_request_approved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud = _Cloud(monkeypatch)
+    first, _ = _sample(tmp_path, "first")
+    second, _ = _sample(tmp_path, "second")
+    cloud.evict(first, second)
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    monkeypatch.setattr(manager, "_pump", lambda: None)
+    try:
+        op = find("info")
+        one, two = (
+            manager.prepare_submission(
+                op,
+                {"input": str(path), "outdir": str(tmp_path / "out")},
+                PathGuard([tmp_path]),
+            )
+            for path in (first, second)
+        )
+        approved = require_online_only_approval(
+            one.online_only, allow_online_only=True, digest=one.online_only_digest
+        )
+        # Approving one job's files doesn't let another job read its own.
+        with pytest.raises(OnlineOnlyRefused) as refused:
+            manager.submit_prepared(op, two, approved_online_only=approved)
+        assert refused.value.files == ["second.bam"]
+        with pytest.raises(OnlineOnlyRefused):
+            manager.submit_prepared(op, one)
+        manager.submit_prepared(op, one, approved_online_only=approved)
+    finally:
+        manager.shutdown()
+
+
+@needs_tools("samtools")
+def test_2411_a_reference_unconfirmed_after_the_files_were_approved_is_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bam, _ = _admission_library(
+        tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "local"}
+    )
+    bai = Path(f"{bam}.bai")
+    bai.write_bytes(b"BAI\x01")
+    evicted = (bai.stat().st_dev, bai.stat().st_ino)
+    library_offline = core_paths.is_cloud_offline
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: library_offline(info) or (info.st_dev, info.st_ino) == evicted,
+    )
+    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    with _serve(
+        tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
+    ) as client:
+        submit = "/ops/bam/to-cram"
+        shown = _refused(*client.request("POST", submit, params))
+        assert (shown["files"], shown["references"]) == (["sample.bam.bai"], [])
+
+        # The reference becomes unconfirmed before the person approves the .bai.
+        _hide_reference(tmp_path)
+        status, body = client.request(
+            "POST", f"{submit}?{_approve(shown['digest'])}", params
+        )
+        current = _refused(status, body)
+        assert "manifest.json" in body["error"]["message"]
+        assert current["files"] == shown["files"]
+        assert current["references"] == ["manifest.json"]
+        assert current["digest"] != shown["digest"]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+        # The estimate names the references its digest binds.
+        status, plan = client.request(
+            "POST", "/estimate", {"op": "bam/to-cram", "params": params}
+        )
+        assert status == 200
+        assert plan["online_only_digest"] == current["digest"]
+        assert plan["online_only_references"] == current["references"]
+        status, job = client.request(
+            "POST", f"{submit}?{_approve(current['digest'])}", params
+        )
+        assert status == 202, job
+
+
+@needs_tools("samtools")
+def test_2411_every_unconfirmed_reference_of_a_job_is_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, _ = _admission_library(
+        tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "local"}
+    )
+    (tmp_path / "two").mkdir()
+    second = Path(shutil.copy(first, tmp_path / "two" / "other.bam"))
+    for folder in (tmp_path, tmp_path / "two"):
+        _hide_reference(folder)
+    submission = prepare_submission(
+        operations()["ancestry/relate"],
+        {"inputs": [str(first), str(second)], "outdir": str(tmp_path / "out")},
+        PathGuard([tmp_path]),
+        allowed=[str(tmp_path)],
+        network=None,
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=None,
+    )
+    hidden = (tmp_path / "manifest.json", tmp_path / "two" / "manifest.json")
+    assert submission.unconfirmed_references == hidden
+    # Approving the first input's unconfirmed reference doesn't approve the second's.
+    with pytest.raises(OnlineOnlyRefused) as refused:
+        submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=online_only_digest([], hidden[:1]),
+        )
+    assert refused.value.to_dict()["online_only"]["references"] == [
+        "manifest.json",
+        "manifest.json",
+    ]
+    submission.require_admissible(
+        allow_online_only=True, online_only_digest=submission.online_only_digest
+    )
