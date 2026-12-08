@@ -35,7 +35,7 @@ from wgsextract_cli.core.microarray.targets import (
     ChainSource,
     missing_target_chains,
 )
-from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     configured_reference_library,
     fasta_index_build,
@@ -247,7 +247,12 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
             )
         else:
             input_path = Path(params.input).expanduser().absolute()
-            if not (read_scope.may_follow(input_path) and input_path.is_file()):
+            # Parsing an online-only kit would download it.
+            if not (
+                read_scope.may_follow(input_path)
+                and input_path.is_file()
+                and not is_cloud_offline_path(input_path)
+            ):
                 return []
             source, _, _ = resolve_source_build(params, input_path)
     except WGSExtractError:

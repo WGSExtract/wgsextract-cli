@@ -40,6 +40,8 @@ URL = (
     f"ancestry-ref-1/{NAME}"
 )
 SHA256 = "c7fab2fac52e75900de0e5c239c1a480b239bf3a49ee3ecafe032aae437a5688"
+# Rounded release-asset size advertised by docs/ancestry.md (~16 MB).
+APPROX_BYTES = 16_000_000
 KS = (7, 12)
 # The reference's coordinate sets, by the CLI's canonical build names.
 BUILDS = {"hg38": "GRCh38", "hg19": "GRCh37", "t2t": "CHM13"}

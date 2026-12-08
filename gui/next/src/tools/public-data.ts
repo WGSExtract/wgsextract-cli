@@ -37,6 +37,27 @@ export function selectionFor(target: PublicDownloadTarget, params?: Params): Dow
   };
 }
 
+// Downloads whose job may exist but is not yet confirmed or finished, by
+// selection. A prompt that a recheck or edit recreates restores its recovery
+// state from here instead of offering a second approval for the same data.
+const unresolvedDownloads = new Map<string, string>();
+
+export function selectionKey(selection: DownloadSelection): string {
+  return JSON.stringify(selection);
+}
+
+export function unresolvedDownload(key: string): string | undefined {
+  return unresolvedDownloads.get(key);
+}
+
+export function rememberUnresolvedDownload(key: string, id: string): void {
+  unresolvedDownloads.set(key, id);
+}
+
+export function forgetUnresolvedDownload(key: string, id: string): void {
+  if (unresolvedDownloads.get(key) === id) unresolvedDownloads.delete(key);
+}
+
 function pause(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {

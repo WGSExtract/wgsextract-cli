@@ -108,6 +108,9 @@ def review_or_launch(
                 {**selection, **extra},
                 guard,
             )
+            # A download never approves online-only inputs: refuse them before
+            # the plan, which may read an input's header to choose files.
+            submission.require_approved(frozenset())
             if kind == "analysis" and not can_review(identifier, selection):
                 raise RequestError(
                     409,

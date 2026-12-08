@@ -34,10 +34,18 @@
   } = $props();
   const outcome = $derived(check.current);
   const checked = $derived(outcome?.state === "checked" ? outcome.estimate : undefined);
+  // A recheck would replace a prompt whose download is not yet confirmed.
+  let pendingDownloads = $state(0);
 </script>
 
 {#snippet recheck()}
-  <button class="ui-button" data-size="small" type="button" onclick={() => check.recheck()}>
+  <button
+    class="ui-button"
+    data-size="small"
+    type="button"
+    disabled={pendingDownloads > 0}
+    onclick={() => check.recheck()}
+  >
     {message("next.ui.guided.preflight.recheck-estimate")}
   </button>
 {/snippet}
@@ -94,6 +102,9 @@
                   {disabled}
                   primary={item.severity !== "warning"}
                   {onStarted}
+                  onPendingChange={(active: boolean) => {
+                    pendingDownloads = Math.max(0, pendingDownloads + (active ? 1 : -1));
+                  }}
                   onDownloaded={() => {
                     check.recheck();
                     onDownloaded?.();

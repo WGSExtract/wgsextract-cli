@@ -11,6 +11,7 @@ from . import job_paths
 from .operations import RequestError
 
 if TYPE_CHECKING:
+    from .job_record import JobSnapshot
     from .jobs import JobManager
 
 
@@ -51,6 +52,17 @@ def unknown_job(manager: JobManager, job_id: str) -> RequestError:
             409, "job_submitting", "Job submission is still in progress."
         )
     return RequestError(404, "unknown_job", f"No job {job_id!r}.")
+
+
+def require_job(manager: JobManager, job_id: str) -> JobSnapshot:
+    """The job, else the ``unknown_job`` error. The reservation is checked
+    first: admission adds a job before it releases the reservation, so a job
+    admitted between the two lookups is found instead of reported missing."""
+    missing = unknown_job(manager, job_id)
+    job = manager.get(job_id)
+    if job is None:
+        raise missing
+    return job
 
 
 def check_memory_id(manager: JobManager, job_id: str) -> None:

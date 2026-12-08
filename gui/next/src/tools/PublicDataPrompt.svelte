@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import type { JobsApi } from "../jobs/api.ts";
   import type { DownloadConsent as Consent } from "../jobs/consent.ts";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
@@ -10,7 +10,16 @@
   import { referenceText } from "../references/strings.ts";
   import type { PublicDownloadTarget } from "./api.ts";
   import { formText } from "./form-text.ts";
-  import { checkPendingDownload, isTerminalDownloadStatus, selectionFor, waitForDownload } from "./public-data.ts";
+  import {
+    checkPendingDownload,
+    forgetUnresolvedDownload,
+    isTerminalDownloadStatus,
+    rememberUnresolvedDownload,
+    selectionFor,
+    selectionKey,
+    unresolvedDownload,
+    waitForDownload,
+  } from "./public-data.ts";
   import type { Params } from "./schema.ts";
 
   let {
@@ -38,16 +47,48 @@
   const scope = new AbortController();
   let consent = $state<Consent>();
   let busy = $state(false);
+  const key = $derived(selectionKey(selectionFor(target, params)));
+  // A recheck or edit recreates this prompt: restore a download it left unresolved.
+  const restored = untrack(() => unresolvedDownload(key));
   let downloadingId = $state("");
-  let pendingId = $state("");
+  let downloadingKey = "";
+  let pendingId = $state(restored ?? "");
+  let pendingKey = restored ? untrack(() => key) : "";
   let notice = $state("");
   let noticeKind = $state<"status" | "alert">("status");
 
-  function setPending(id: string) {
-    const wasPending = Boolean(pendingId);
-    const isPending = Boolean(id);
+  function active() {
+    return Boolean(pendingId || downloadingId);
+  }
+
+  function report(wasActive: boolean) {
+    if (wasActive !== active()) onPendingChange?.(!wasActive);
+  }
+
+  function setPending(id: string, forKey = key) {
+    const wasActive = active();
+    if (pendingId) forgetUnresolvedDownload(pendingKey, pendingId);
     pendingId = id;
-    if (wasPending !== isPending) onPendingChange?.(isPending);
+    pendingKey = id ? forKey : "";
+    if (id) rememberUnresolvedDownload(forKey, id);
+    report(wasActive);
+  }
+
+  function setDownloading(id: string, forKey = key) {
+    const wasActive = active();
+    if (downloadingId) forgetUnresolvedDownload(downloadingKey, downloadingId);
+    downloadingId = id;
+    downloadingKey = id ? forKey : "";
+    if (id) rememberUnresolvedDownload(forKey, id);
+    report(wasActive);
+  }
+
+  // An unconfirmed download stays unresolved, so keep its recovery offered.
+  function downloadUncertain() {
+    const id = downloadingId;
+    const idKey = downloadingKey;
+    setDownloading("");
+    setPending(id, idKey);
   }
 
   const isAnalysis = $derived(target.kind === "analysis");
@@ -59,21 +100,24 @@
   );
   const acceptLabel = $derived(isAnalysis ? message("next.tools.allowDownloadAndRun") : referenceText.startDownload);
 
-  onDestroy(() => {
-    scope.abort();
-    if (pendingId) onPendingChange?.(false);
+  onMount(() => {
+    if (pendingId) onPendingChange?.(true);
   });
 
-  async function trackDownload(id: string) {
-    downloadingId = id;
+  onDestroy(() => {
+    scope.abort();
+    if (active()) onPendingChange?.(false);
+  });
+
+  async function trackDownload(id: string, forKey: string) {
     if (!api) {
-      downloadingId = "";
       onDownloaded?.();
       return;
     }
+    setDownloading(id, forKey);
     const result = await waitForDownload(api, id, scope.signal);
     if (scope.signal.aborted) return;
-    downloadingId = "";
+    setDownloading("");
     if (result === "succeeded") {
       onDownloaded?.();
     } else {
@@ -85,6 +129,14 @@
   async function requestDownload(approval?: string) {
     if (busy || downloadingId || pendingId) return;
     if (isAnalysis && !params) return;
+    const requestKey = key;
+    const unresolved = unresolvedDownload(requestKey);
+    if (unresolved) {
+      setPending(unresolved, requestKey);
+      noticeKind = "alert";
+      notice = message("next.tools.downloadUncertain");
+      return;
+    }
     busy = true;
     notice = "";
     try {
@@ -107,7 +159,7 @@
       }
       if (outcome.kind === "uncertain") {
         consent = undefined;
-        if (approval) setPending(approval);
+        if (approval) setPending(approval, requestKey);
         noticeKind = "alert";
         notice = message("next.tools.downloadUncertain");
         return;
@@ -117,20 +169,18 @@
         onStarted?.(outcome.id);
         return;
       }
-      await trackDownload(outcome.id);
+      await trackDownload(outcome.id, requestKey);
     } catch (error) {
       if (scope.signal.aborted) return;
       consent = undefined;
       if (downloadingId) {
-        const activeId = downloadingId;
-        downloadingId = "";
-        setPending(activeId);
+        downloadUncertain();
         noticeKind = "alert";
         notice = message("next.tools.downloadUncertain");
         return;
       }
       if (approval && !(error instanceof ReferenceRequestError && error.status < 500)) {
-        setPending(approval);
+        setPending(approval, requestKey);
         noticeKind = "alert";
         notice = message("next.tools.downloadUncertain");
         return;
@@ -150,6 +200,7 @@
   async function recoverPending() {
     if (busy || !pendingId) return;
     const id = pendingId;
+    const idKey = pendingKey;
     busy = true;
     notice = "";
     try {
@@ -178,14 +229,10 @@
         notice = message("next.tools.downloadFailed");
         return;
       }
-      await trackDownload(id);
+      await trackDownload(id, idKey);
     } catch {
       if (scope.signal.aborted) return;
-      if (downloadingId) {
-        const activeId = downloadingId;
-        downloadingId = "";
-        setPending(activeId);
-      }
+      if (downloadingId) downloadUncertain();
       noticeKind = "alert";
       notice = formText.couldNotConfirmTheJobCheck;
     } finally {

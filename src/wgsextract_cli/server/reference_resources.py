@@ -333,8 +333,14 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
     if isinstance(params, RefAncestryParams):
         from wgsextract_cli.core import ancestry_reference
 
-        # Rounded release-asset size advertised by docs/reference-data.md (~16 MB).
-        return transfer_bytes({ancestry_reference.URL}, {}) or 16_000_000
+        return (
+            transfer_bytes({ancestry_reference.URL}, {})
+            or ancestry_reference.APPROX_BYTES
+        )
+    if isinstance(params, RefRegulatoryParams):
+        from wgsextract_cli.core import regulatory_data
+
+        return regulatory_data.SIZE
     if isinstance(params, ExampleGenomeDownloadParams):
         sizes = []
         for example in _select_examples(params.example_ids, params.all, params.tag):

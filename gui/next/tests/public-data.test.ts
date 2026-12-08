@@ -7,7 +7,11 @@ import {
   checkPendingDownload,
   cleanAnalysisParams,
   downloadTarget,
+  forgetUnresolvedDownload,
+  rememberUnresolvedDownload,
   selectionFor,
+  selectionKey,
+  unresolvedDownload,
   waitForDownload,
 } from "../src/tools/public-data.ts";
 
@@ -163,4 +167,21 @@ test("#2224: ReferenceRequestError carries optional machine error code", () => {
   assert.equal(err.status, 409);
   assert.equal(err.message, "Cannot review.");
   assert.equal(err.code, "analysis_download_unavailable");
+});
+
+test("#2224: an unresolved download outlives its prompt until its own job resolves it", () => {
+  const target = { kind: "analysis", id: "health/pgs", label: "Polygenic score data" } as const;
+  const key = selectionKey(selectionFor(target, { input: "/allowed/sample.vcf", build: "GRCh38", network: "off" }));
+  // Network flags don't change the selection a recreated prompt looks up.
+  assert.equal(key, selectionKey(selectionFor(target, { input: "/allowed/sample.vcf", build: "GRCh38" })));
+  assert.notEqual(key, selectionKey(selectionFor(target, { input: "/allowed/other.vcf", build: "GRCh38" })));
+  assert.equal(unresolvedDownload(key), undefined);
+
+  rememberUnresolvedDownload(key, "approval-1");
+  assert.equal(unresolvedDownload(key), "approval-1");
+  // Another job's resolution leaves this one's recovery in place.
+  forgetUnresolvedDownload(key, "approval-2");
+  assert.equal(unresolvedDownload(key), "approval-1");
+  forgetUnresolvedDownload(key, "approval-1");
+  assert.equal(unresolvedDownload(key), undefined);
 });

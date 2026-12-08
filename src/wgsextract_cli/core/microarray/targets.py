@@ -54,12 +54,14 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 @dataclass(frozen=True)
 class ChainSource:
     """A UCSC liftOver chain: its library file name, its URLs (UCSC first, then
-    mirrors, tried in order) and the SHA-256 every copy must have."""
+    mirrors, tried in order), the SHA-256 every copy must have and its size in
+    bytes, which a download disclosure shows."""
 
     name: str
     urls: tuple[str, ...]
     sha256: str
     notice: str = ""
+    size: int | None = None
 
 
 # UCSC chain files are free only for non-commercial use by independent researchers
@@ -78,6 +80,7 @@ HG19_TO_HG38_CHAIN = ChainSource(
     ),
     "5c0598e500ceb5a78c73086929e8ef993aec309bcafb595139b53d440b125a1d",
     "assets/resource_terms/ucsc-liftover/hg19-README.txt",
+    227_698,
 )
 HG18_TO_HG19_CHAIN = ChainSource(
     "hg18ToHg19.over.chain.gz",
@@ -87,6 +90,7 @@ HG18_TO_HG19_CHAIN = ChainSource(
     ),
     "f1e57673d8f306ea4ed1553ea5fc2001b3cc3d149eef501fc97305b3b3e2a9d6",
     "assets/resource_terms/ucsc-liftover/hg18-README.txt",
+    140_346,
 )
 # Only microarray liftover lifts to NCBI36; no mirror carries this chain.
 HG19_TO_HG18_CHAIN = ChainSource(
@@ -94,12 +98,14 @@ HG19_TO_HG18_CHAIN = ChainSource(
     (_UCSC_LIFTOVER.format("hg19", "hg19ToHg18.over.chain.gz"),),
     "fc312e924e970dee936a69972768c6f84591d3a6daddbe598e49321c5fb1d253",
     "assets/resource_terms/ucsc-liftover/hg19-README.txt",
+    225_973,
 )
 HG38_TO_HG19_CHAIN = ChainSource(
     "hg38ToHg19.over.chain.gz",
     (_UCSC_LIFTOVER.format("hg38", "hg38ToHg19.over.chain.gz"),),
     "14a712e8e147d9fc8e9d87d51977b46f6f8ddb93efbe5d0843d86b6205f587b1",
     "ydna/yleaf_native/UCSC-liftOver-README.txt",
+    1_246_411,
 )
 # The chain lifting a template's build to GRCh37.
 _CHAINS_TO_GRCH37 = {"NCBI36": HG18_TO_HG19_CHAIN, "GRCh38": HG38_TO_HG19_CHAIN}

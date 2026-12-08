@@ -25,6 +25,7 @@ LABEL = "ENCODE SCREEN cCRE Registry v4"
 BUILD = "hg38"
 URL = "https://downloads.wenglab.org/Registry-V4/GRCh38-cCREs.bed"
 SHA256 = "a292aea64edea7efbef275140b78116efdef1bea5b729dc9e5513421dc868dda"
+SIZE = 129_083_055
 TERMS = "https://www.genome.ucsc.edu/ENCODE/terms.html"
 _TABLE = "screen-v4-hg38.bed.gz"
 _TOKEN = re.compile(r"[A-Za-z0-9_.-]+")

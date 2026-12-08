@@ -35,7 +35,7 @@ from .http_request import (
     require_json,
 )
 from .job_api import MAX_WAIT_SECONDS as MAX_WAIT_SECONDS
-from .job_ids import unknown_job
+from .job_ids import require_job
 from .job_logs import job_log_openapi, read_job_log, serve_raw_log
 from .job_origin import ORIGIN_HEADER, submitted_origin
 from .job_record import JobSnapshot
@@ -486,10 +486,7 @@ class Handler(LimitedHandler):
         self._send_json(status, response)
 
     def _job(self, match: re.Match[str]) -> JobSnapshot:
-        job = self.server.manager.get(match["id"])
-        if job is None:
-            raise unknown_job(self.server.manager, match["id"])
-        return job
+        return require_job(self.server.manager, match["id"])
 
     def list_jobs(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         server = self.server

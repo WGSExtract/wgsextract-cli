@@ -11,6 +11,7 @@ from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayParams,
 )
+from wgsextract_cli.core.paths import is_cloud_offline_path
 
 from .catalog_sizes import transfer_bytes
 
@@ -23,8 +24,10 @@ _UCSC_CHAIN_LICENCE = (
     "and nonprofit organizations; any other use needs a commercial licence from UCSC"
 )
 _T2T_CHAIN_LICENCE = (
-    "T2T CHM13 v2.0 public assembly liftOver chains (human-pangenomics)"
+    "T2T CHM13 v2.0 liftOver chains: public domain (CC0-1.0); "
+    "the T2T Consortium asks to be cited"
 )
+_PGS_SCORE_TERMS = "Individual scores may set their own terms; shown in the result"
 
 
 REVIEWABLE_ANALYSIS_OPS = frozenset(
@@ -81,6 +84,8 @@ def can_review(op: str, values: dict[str, object]) -> bool:
 
 
 def _input_header_build(path: Path) -> str | None:
+    """The input's build from its header, or None when unknown. An online-only
+    input stays unknown: opening it would download it from the user's cloud."""
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.alignment.cram_header import read_cram_header
     from wgsextract_cli.core.artifact_facts import (
@@ -93,7 +98,11 @@ def _input_header_build(path: Path) -> str | None:
     from wgsextract_cli.core.vcf_headers import AssemblyEvidence
     from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
-    if not (read_scope.may_follow(path) and path.is_file()):
+    if not (
+        read_scope.may_follow(path)
+        and path.is_file()
+        and not is_cloud_offline_path(path)
+    ):
         return None
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
@@ -141,12 +150,12 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
             build = canonical_build(
                 fasta_index_build(ref_path) or build_from_path(ref_path.name)
             )
-    if build not in trees.BUILDS:
-        build = "hg38"
     library = Path(resolve_reference_library())
+    # An unknown build discloses every build's archive, as the runner may
+    # fall back to the reference library's build.
     return trees.tree_download_assets(
         tree,
-        build,
+        build if build in trees.BUILDS else None,
         library,
         use_panel=params.pos_file is None,
     )
@@ -223,7 +232,12 @@ def _liftover_chains(
         source = raw_liftover_chains.parse_build(params.source_build, "--source-build")
     else:
         input_path = Path(params.input).expanduser().absolute()
-        if read_scope.may_follow(input_path) and input_path.is_file():
+        # An online-only kit is never parsed here: its build stays unknown.
+        if (
+            read_scope.may_follow(input_path)
+            and input_path.is_file()
+            and not is_cloud_offline_path(input_path)
+        ):
             try:
                 source, _, _ = resolve_source_build(params, input_path)
             except WGSExtractError:
@@ -232,7 +246,7 @@ def _liftover_chains(
     if source is not None:
         status = raw_liftover_chains.target_status(source, target, directories)
         if status.state in ("ready", "download"):
-            return Path(reflib), [step.chain for step in status.steps]
+            return Path(reflib), list(status.missing)
         return Path(reflib), []
     seen: list[ChainSource] = []
     for start in raw_liftover_chains.BUILDS:
@@ -335,13 +349,29 @@ def analysis_transfer_size(
     candidates: dict[Path, set[str]] = {}
     for source, target in files:
         candidates.setdefault(target, set()).add(source)
+    pinned = _pinned_sizes()
     total = 0
     for urls in candidates.values():
-        size = transfer_bytes(urls, sizes)
+        size = transfer_bytes(urls, sizes) or transfer_bytes(urls, pinned)
         if size is None:
             return None
         total += size
     return total or None
+
+
+def _pinned_sizes() -> dict[str, int]:
+    """Sizes the code pins for analysis downloads the mirror manifest lacks."""
+    from wgsextract_cli.core import ancestry_reference
+    from wgsextract_cli.core.microarray.raw_liftover_chains import CHAINS
+
+    sizes = {
+        url: chain.size
+        for chain in CHAINS.values()
+        if chain.size is not None
+        for url in chain.urls
+    }
+    sizes[ancestry_reference.URL] = ancestry_reference.APPROX_BYTES
+    return sizes
 
 
 def analysis_licences(params: Params) -> list[str]:
@@ -354,7 +384,11 @@ def analysis_licences(params: Params) -> list[str]:
         from wgsextract_cli.core import ancestry_reference, pgs
 
         params = with_config_defaults(params)
-        terms = [] if params.scoring_file else [pgs.CATALOG_DEFAULT_LICENSE]
+        terms = (
+            []
+            if params.scoring_file
+            else [pgs.CATALOG_DEFAULT_LICENSE, _PGS_SCORE_TERMS]
+        )
         if needs_calibration_reference(params, will_refresh=True):
             terms.append(ancestry_reference.SOURCE)
         return terms

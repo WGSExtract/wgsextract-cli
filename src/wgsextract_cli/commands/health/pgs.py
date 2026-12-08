@@ -23,6 +23,7 @@ from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.network_policy import DownloadRequired
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -153,7 +154,10 @@ def needs_calibration_reference(
     Matches ``_calibration()``: calibration requires ``pgs_reference.BUILD`` and a
     scoring file whose SHA-256 appears in ``pgs_reference.SCORES`` (or a Catalog
     score whose ID is in ``pgs_reference.CALIBRATED_IDS`` when weights are absent
-    or will be refreshed by an approved download run).
+    or will be refreshed by an approved download run). An online-only scoring
+    file is never hashed, since opening it downloads it: a ``--scoring-file``
+    counts as calibrated so a disclosure covers the references it may need,
+    and a cached Catalog file counts as its ID does.
     """
     if params.build != pgs_reference.BUILD:
         return False
@@ -164,6 +168,8 @@ def needs_calibration_reference(
                 and params.scoring_file.is_file()
             ):
                 return False
+            if is_cloud_offline_path(params.scoring_file):
+                return True
             return (
                 pgs_reference.calibrated_score_id(
                     pgs_reference.file_sha256(params.scoring_file), params.build
@@ -181,7 +187,12 @@ def needs_calibration_reference(
             return True
         scoring_path = folder / f"{pgs_id}_{params.build}.txt.gz"
         try:
-            if read_scope.may_follow(scoring_path) and scoring_path.is_file():
+            # A cached online-only file falls back to the calibrated IDs.
+            if (
+                read_scope.may_follow(scoring_path)
+                and scoring_path.is_file()
+                and not is_cloud_offline_path(scoring_path)
+            ):
                 if (
                     pgs_reference.calibrated_score_id(
                         pgs_reference.file_sha256(scoring_path), params.build

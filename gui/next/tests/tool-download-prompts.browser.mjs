@@ -486,3 +486,96 @@ test(
     assert.deepEqual(approvedIds, ["pgs-uncertain-1", "pgs-uncertain-2"]);
   }
 );
+
+test(
+  "#2224: an accepted resource download keeps Recheck disabled until its job finishes",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const op = {
+      op: "vcf/clinvar",
+      kind: "job",
+      params: {
+        properties: { vcf_input: { type: "string", format: "path" } },
+        required: ["vcf_input"],
+      },
+    };
+    let finished = false;
+
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
+    await page.route("**/v1/ops/vcf/clinvar", (route) => route.fulfill({ json: op }));
+    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/estimate*", (route) =>
+      route.fulfill({
+        json: finished
+          ? { ready: true, diagnostics: [], steps: [], uncertainty: [] }
+          : {
+              ready: false,
+              diagnostics: [
+                {
+                  code: "analysis_data_missing",
+                  field: "vcf_input",
+                  severity: "error",
+                  message: "Missing local analysis data: NCBI ClinVar.",
+                  download: { kind: "resource", id: "clinvar", label: "NCBI ClinVar" },
+                },
+              ],
+              steps: [],
+              uncertainty: [],
+            },
+      })
+    );
+    await page.route("**/api/next/references/download", async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.approval) {
+        await route.fulfill({ json: { job: { id: "clinvar-slow-1" } } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          consent: {
+            mode: "full",
+            approval: "clinvar-slow-ticket",
+            origins: ["https://ftp.ncbi.nlm.nih.gov"],
+            folders: ["/fixtures/references/downloads"],
+            files: ["clinvar_hg38.vcf.gz"],
+            downloadBytes: 403_173_321,
+          },
+        },
+      });
+    });
+    await page.route("**/api/next/jobs/clinvar-slow-1*", (route) =>
+      route.fulfill({
+        json: {
+          id: "clinvar-slow-1",
+          op: "ref/clinvar",
+          status: finished ? "succeeded" : "running",
+          created: "2026-01-01",
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/tools/clinvar/${slugFor("fixture")}/${slugFor("calls")}`);
+    const actions = page.getByRole("region", { name: "Tool actions" });
+    await actions.getByRole("button", { name: "Review download…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download NCBI ClinVar?" });
+    await dialog.getByRole("button", { name: "Allow and download" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    // While the job runs, a recheck would drop the prompt that tracks it.
+    await actions.getByRole("link", { name: "View job" }).waitFor();
+    assert.equal(await actions.getByRole("button", { name: "Recheck" }).isDisabled(), true);
+
+    finished = true;
+    await page.waitForFunction(() => {
+      const buttons = [...document.querySelectorAll("button")];
+      const start = buttons.find((b) => b.textContent?.trim() === "Annotate with ClinVar");
+      return Boolean(start && !start.disabled);
+    });
+  }
+);
