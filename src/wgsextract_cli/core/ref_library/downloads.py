@@ -18,7 +18,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request
 
-from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
+from wgsextract_cli.core.atomic_output import (
+    output_publication_scope,
+    publication_lock,
+    publish_output_set,
+)
 from wgsextract_cli.core.cancellable_http import cancellable_http, http_response
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
@@ -419,8 +423,13 @@ def _download_file(
         # A linked partial is refused before it is hashed, repaired or published.
         # It stays open from its checks through publication, so a file swapped
         # in at its name can't reuse its inode number and is refused. A caller's
-        # verify_checksum still reads it by name.
-        with open_staged(path, os.O_RDONLY, "rb", label=PARTIAL_LABEL) as staged:
+        # verify_checksum still reads it by name. Its own publication scope
+        # releases the lock guards next to dest_path before it returns, so a
+        # caller can remove a temporary destination folder on Windows.
+        with (
+            output_publication_scope(),
+            open_staged(path, os.O_RDONLY, "rb", label=PARTIAL_LABEL) as staged,
+        ):
             held = os.fstat(staged.fileno())
             if held.st_nlink != 1:
                 raise StagedPathError(f"{PARTIAL_LABEL} ({path}) has another hard link")

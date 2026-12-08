@@ -19,6 +19,10 @@ import pytest
 from tests.http_server import RangeServer
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.core.atomic_output import (
+    output_publication_scope,
+    publication_lock,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.ref_library import downloads, segmented
@@ -957,3 +961,33 @@ def test_2424_a_file_renamed_in_place_of_the_partial_is_moved_back_and_dest_rest
     assert not dest.with_name("big.bin.download.json").exists()
     # No backup or staged manifest is left; lock guards stay.
     assert set(tmp_path.glob(".*")) == set(tmp_path.glob(".wgse_publish-*"))
+
+
+@pytest.mark.parametrize("pin", ["pinned", "first use", "repeat first use"])
+def test_2424_commit_releases_its_publication_locks_inside_an_outer_scope(
+    server, tmp_path, pin
+):
+    dest = tmp_path / "big.bin"
+    expected = hashlib.sha256(DATA).hexdigest() if pin == "pinned" else None
+
+    def download() -> None:
+        assert downloads.download_file(
+            server.url,
+            str(dest),
+            expected_sha256=expected,
+            use_cache=False,
+            use_mirrors=False,
+        )
+
+    if pin == "repeat first use":
+        download()
+        dest.unlink()
+    # A CLI or API invocation keeps output locks until it ends; a download's
+    # commit releases its own before returning.
+    with output_publication_scope():
+        download()
+        for final in (dest, dest.with_name("big.bin.download.json")):
+            with publication_lock(final, timeout=0):
+                pass
+
+    assert dest.read_bytes() == DATA

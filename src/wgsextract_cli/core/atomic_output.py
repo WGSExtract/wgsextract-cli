@@ -395,6 +395,7 @@ def _publish_output_set(
     backup_dir = Path(tempfile.mkdtemp(dir=parent, prefix=".wgse_previous_"))
     retired: list[tuple[Path, Path]] = []
     publishing: list[tuple[Path, Path]] = []
+    published: set[Path] = set()
     try:
         for number, final in enumerate(reversed(existing)):
             backup = backup_dir / str(number)
@@ -403,6 +404,7 @@ def _publish_output_set(
         for staged, final in files:
             publishing.append((staged, final))
             staged.replace(final)
+            published.add(final)
         if finalize is not None:
             finalize()
     except BaseException:
@@ -414,6 +416,10 @@ def _publish_output_set(
                         final.replace(staged)
                     else:
                         final.unlink(missing_ok=True)
+                elif final in published:
+                    # Another writer took the staged name: keep its file and
+                    # remove the published entry, not following a link.
+                    final.unlink(missing_ok=True)
             for final, backup in reversed(retired):
                 if os.path.lexists(backup):
                     backup.replace(final)
