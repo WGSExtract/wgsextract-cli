@@ -320,6 +320,13 @@ def load_regions(
         except (DownloadRequired, NetworkRestricted):
             return None
         except WGSExtractError as error:
+            # A cancelled download also fails install_regions; the run must
+            # stop, not carry on without the view.
+            from wgsextract_cli.core.operation_signals import checkpoint
+
+            checkpoint()
+            if cancel is not None and cancel.is_set():
+                raise
             logging.warning(f"{error} Continuing without the regional view.")
             return None
     if _sha256(file) != REGIONS_SHA256:
@@ -329,8 +336,12 @@ def load_regions(
         )
     regions = _load_regions(str(file), file.stat().st_mtime)
     if regions.info.get("base_sha256") != SHA256:
-        raise WGSExtractError(
-            f"The regional ancestry reference {file} was built for another "
-            f"version of {NAME}."
+        # Its rows wouldn't line up with the base reference's sites. The view
+        # is optional, so a release that moves one pin without the other
+        # leaves the run without it rather than failing every run.
+        logging.warning(
+            f"The regional ancestry reference {file.name} was built for another "
+            f"version of {NAME}; continuing without the regional view."
         )
+        return None
     return regions

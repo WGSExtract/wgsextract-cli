@@ -343,10 +343,20 @@ export interface ReportAncestryDocument {
     components: (ReportAncestryComponentDocument)[];
     evidence?: string | null;
     metrics?: Record<string, unknown>;
+    regions?: (ReportAncestryRegionDocument)[];
 }
 
 export interface ReportAncestryComponentDocument {
     k: number;
+    name: string;
+    region: string;
+    proportion: number;
+    lower: number;
+    upper: number;
+    reference_populations: string;
+}
+
+export interface ReportAncestryRegionDocument {
     name: string;
     region: string;
     proportion: number;

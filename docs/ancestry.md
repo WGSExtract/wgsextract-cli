@@ -19,8 +19,12 @@ named afterwards from the populations that carry them most. The regions are
 supervised: each is defined in advance as a group of reference populations,
 and its allele frequencies are its samples'. Neighbouring regions, such as
 British and Irish and Western European, or Northern and Southern Han Chinese,
-share most of their ancestry. A share often spreads over them, and their
-intervals are wide, so read a group of neighbouring regions together.
+share most of their ancestry, and a share often spreads over them, so read a
+group of neighbouring regions together. The intervals show only the
+uncertainty from the sample's own sites. They leave out that each region's
+frequencies come from a small reference group (6 to 136 samples), so the
+true uncertainty is larger, and even a sample of one region's ancestry often
+gets only part of its share there.
 
 In the desktop app this is **Ancestral Roots**, a task page of its
 own and the first button of **BAM / CRAM: Analyze & Report: Haplogroup
