@@ -6198,6 +6198,7 @@
 "next.verify.errors.this-conversion-receipt-is-no-longer-available-run" = "Este registro de conversão não está mais disponível. Execute uma nova conversão antes de verificar."  # i18n-source-hash:1235acd8
 "next.verify.errors.this-verification-receipt-is-no-longer-current-verify" = "Esta verificação não é mais atual. Verifique a conversão novamente. Se o WGS Extract foi reiniciado, execute primeiro uma nova conversão."  # i18n-source-hash:616175f8
 "next.verify.errors.verification-did-not-finish-keep-the-original" = "A verificação não terminou. Mantenha o original."  # i18n-source-hash:94f0b503
+"next.verify.errors.wgs-extract-is-applying-your-folder-changes" = "O WGS Extract está aplicando suas alterações de pastas e não iniciou a solicitação. Tente novamente em instantes."  # i18n-source-hash:673049e6
 "next.verify.failedWithRecovery" = "Ocorreu um problema durante a movimentação. O arquivo está preservado no caminho de recuperação abaixo. O caminho original também pode ter sido restaurado; verifique ambos antes de restaurá-lo por conta própria."  # i18n-source-hash:6e4d68aa
 "next.verify.heading" = "Verificar o novo arquivo"  # i18n-source-hash:d0874837
 "next.verify.ineligible.bam-sort" = "A ordenação reescreve o BAM. Apenas uma conversão do BAM ↔ CRAM pode substituir o seu original."  # i18n-source-hash:84a0a228
