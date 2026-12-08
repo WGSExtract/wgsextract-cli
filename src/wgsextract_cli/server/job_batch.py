@@ -88,6 +88,7 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
         submissions[job_id] = op, submission
     # One approval covers the online-only files and unconfirmed references
     # of all members, named together.
+    # This union check binds the batch; the member checks below can't fail.
     members = [submission for _, submission in submissions.values()]
     approved = online_only_approval.require_online_only_approval(
         tuple(dict.fromkeys(path for member in members for path in member.online_only)),

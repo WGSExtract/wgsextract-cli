@@ -4099,9 +4099,10 @@
 "next.shell.note" = "Remarque"  # i18n-source-hash:2c924e30
 "next.shell.onComputer" = "Sur cet ordinateur"  # i18n-source-hash:bd141f51
 "next.shell.onlineOnly" = "En ligne uniquement"  # i18n-source-hash:f79cb9ff
-"next.shell.onlineOnlyChanged" = "Les fichiers en ligne uniquement ont changé depuis votre approbation. Vérifiez-les à nouveau."  # i18n-source-hash:2679349a
+"next.shell.onlineOnlyChanged" = "Les fichiers en ligne uniquement ou la référence non confirmée ont changé depuis votre approbation. Vérifiez-les à nouveau."  # i18n-source-hash:21635a03
 "next.shell.onlineOnlyDownloadBody" = "Rendez d’abord %{name} disponible sur cet appareil, ou continuez pour laisser votre stockage cloud le télécharger maintenant."  # i18n-source-hash:2284ff8e
 "next.shell.onlineOnlyDownloadTitle" = "Télécharger le fichier en ligne uniquement ?"  # i18n-source-hash:fbd10a6d
+"next.shell.onlineOnlyUnconfirmedReference" = "La référence FASTA de cette tâche n’a pas pu être confirmée à cause de %{name}. Continuer l’approuve aussi, et votre stockage cloud pourra la télécharger."  # i18n-source-hash:033fd23a
 "next.shell.openNamedPerson" = "Ouvrir %{name}"  # i18n-source-hash:078dbbb3
 "next.shell.openPerson" = "Personne ouverte"  # i18n-source-hash:f6638b5c
 "next.shell.pairDetected" = "R1 et R2"  # i18n-source-hash:20814467

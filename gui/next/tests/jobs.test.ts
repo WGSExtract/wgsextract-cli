@@ -271,14 +271,25 @@ test("#2223: onlineOnlyName extracts filename from server message and falls back
 test("#2375: a changed online-only list names its files and only a well-formed digest approves it", () => {
   const digest = "c".repeat(64);
   const changed =
-    "The online-only files changed since they were approved; review them again. Make a.bam available on this device first.";
+    "The online-only files or the unconfirmed reference changed since they were approved; review them again. Make a.bam available on this device first.";
   assert.equal(onlineOnlyName(changed, "fallback", ["a.bam", "a.bam.bai"]), "a.bam, a.bam.bai");
-  assert.deepEqual(readOnlineOnlyDisclosure({ files: ["a.bam"], digest }), { files: ["a.bam"], digest });
+  // An older CLI names no references.
+  assert.deepEqual(readOnlineOnlyDisclosure({ files: ["a.bam"], digest }), {
+    files: ["a.bam"],
+    references: [],
+    digest,
+  });
+  assert.deepEqual(readOnlineOnlyDisclosure({ files: [], references: ["manifest.json"], digest }), {
+    files: [],
+    references: ["manifest.json"],
+    digest,
+  });
   for (const invalid of [
     undefined,
     { files: ["a.bam"] },
     { files: ["a.bam"], digest: "bad" },
     { files: [1], digest },
+    { files: ["a.bam"], references: "manifest.json", digest },
   ]) {
     assert.equal(readOnlineOnlyDisclosure(invalid), undefined);
   }

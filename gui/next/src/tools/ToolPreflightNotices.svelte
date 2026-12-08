@@ -32,6 +32,8 @@
   const key = $derived(onlineFiles.map(({ id }) => id).join(","));
   const needsConfirm = $derived(onlineFiles.length > 0 && confirmedKey !== key);
   const names = $derived(formatList(onlineFiles.map(({ name }) => name)));
+  // The plan's digest also approves these unconfirmed references, so the dialog names them.
+  const references = $derived(plan?.online_only_references ?? []);
 
   export function confirmOrRun(action: () => void) {
     if (!needsConfirm) {
@@ -75,5 +77,5 @@
 {/if}
 {#if needsConfirm}<p role="status">{text.makeAvailableFirst(names)}</p>{/if}
 {#if onlineFiles.length}
-  <OnlineOnlyDialog bind:dialog name={names} {changed} confirm={proceed} />
+  <OnlineOnlyDialog bind:dialog name={names} {references} {changed} confirm={proceed} />
 {/if}

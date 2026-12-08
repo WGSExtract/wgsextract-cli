@@ -328,14 +328,15 @@ FASTA or a moved file is never approved without being shown
 alternate output folders and analysis batches take the same parameters; a
 batch's digest covers the online-only files of all its jobs.
 
-The digest also covers the folder or manifest that left a job's FASTA
-unconfirmed. A job with only that issue is refused with 409
-`reference_unconfirmed`, whose body carries `online_only` with no `files` and
-the digest that approves it. A job with both names its online-only files in a
-`file_online_only` message that also explains the unconfirmed FASTA, under one
-digest. So `allow_online_only=1` without the digest approves nothing, and a
-reference that became unconfirmed after the person approved the list is shown
-again before the job runs
+The digest also covers every folder or manifest that left one of a job's
+FASTAs unconfirmed. `online_only` names them in `references`, and the
+estimate returns the same names as `online_only_references`. A job with only
+that issue is refused with 409 `reference_unconfirmed`, whose `online_only`
+has no `files`. A job with both is refused with one `file_online_only` that
+names its files and references under one digest, and its message also
+explains the unconfirmed FASTA. So `allow_online_only=1` without the digest
+approves nothing, and a reference that became unconfirmed after the person
+approved the list is shown again before the job runs
 ([#2411](https://github.com/WGSExtract/wgsextract-cli/issues/2411)).
 
 The approval covers only the files admission named. Reference discovery during the job skips other online-only

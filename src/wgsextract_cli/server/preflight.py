@@ -31,7 +31,7 @@ from .download_jobs import is_download
 from .job_paths import Submission
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
-from .online_only_approval import reference_unconfirmed_message
+from .online_only_approval import reference_names, reference_unconfirmed_message
 from .operations import PathGuard, RequestError, find
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
@@ -263,7 +263,7 @@ def inspect_submission(
                 path=path,
             )
         )
-    if (unlisted := submission.reference_unconfirmed) is not None:
+    for unlisted in submission.unconfirmed_references:
         # Admission refuses this job until it is approved with the digest.
         diagnostics.append(
             diagnostic(
@@ -370,6 +370,9 @@ def estimate(
     }
     if digest := submission.online_only_digest:
         result["online_only_digest"] = digest
+        result["online_only_references"] = reference_names(
+            submission.unconfirmed_references
+        )
     if result["ready"]:
         if targets := _removal_targets(name, checked):
             result["removal_targets"] = targets

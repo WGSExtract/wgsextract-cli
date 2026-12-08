@@ -53,6 +53,13 @@ def approval_keys(
     )
 
 
+def reference_names(unconfirmed_references: Iterable[Path]) -> list[str]:
+    """The names a refusal or estimate shows for ``unconfirmed_references``:
+    one per marker key ``approval_keys`` binds."""
+    key = execution_context.online_only_key
+    return list({key(path): path.name for path in unconfirmed_references}.values())
+
+
 def online_only_digest(
     files: Iterable[Path], unconfirmed_references: Iterable[Path] = ()
 ) -> str:
@@ -76,29 +83,35 @@ class OnlineOnlyRefused(RequestError):
         changed: bool,
     ) -> None:
         names = ", ".join(path.name for path in files)
+        references = tuple(dict.fromkeys(unconfirmed_references))
         message = " ".join(
             [
                 *([f"Make {names} available on this device first."] if files else []),
-                *map(
-                    reference_unconfirmed_message, dict.fromkeys(unconfirmed_references)
-                ),
+                *map(reference_unconfirmed_message, references),
             ]
         )
         if changed:
             message = (
-                "The online-only files changed since they were approved; "
-                f"review them again. {message}"
+                "The online-only files or the unconfirmed reference changed "
+                f"since they were approved; review them again. {message}"
             )
         super().__init__(
             409, "file_online_only" if files else "reference_unconfirmed", message
         )
         self.files = [path.name for path in files]
+        # The folders or manifests that left a FASTA unconfirmed, so a client
+        # shows what approving the digest also approves.
+        self.references = reference_names(references)
         self.digest = online_only_digest(files, unconfirmed_references)
 
     def to_dict(self) -> Error:
         return {
             **super().to_dict(),
-            "online_only": {"files": self.files, "digest": self.digest},
+            "online_only": {
+                "files": self.files,
+                "references": self.references,
+                "digest": self.digest,
+            },
         }
 
 

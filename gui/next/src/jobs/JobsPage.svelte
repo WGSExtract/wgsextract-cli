@@ -86,6 +86,7 @@
     approval?: string;
     review: boolean;
     name: string;
+    references: string[];
     digest?: string;
     changed: boolean;
   }>();
@@ -160,6 +161,7 @@
           approval: options.approval,
           review: options.review,
           name: onlineOnlyName(error.message, titleFor(job), error.onlineOnly?.files),
+          references: error.onlineOnly?.references ?? [],
           digest: error.onlineOnly?.digest,
           changed: Boolean(options.onlineOnly?.digest),
         };
@@ -622,6 +624,7 @@
 <OnlineOnlyDialog
   bind:dialog={onlineDialog}
   name={onlineOnly?.name ?? ""}
+  references={onlineOnly?.references}
   changed={onlineOnly?.changed}
   confirm={confirmOnlineOnly}
 />

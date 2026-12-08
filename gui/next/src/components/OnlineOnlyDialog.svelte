@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { formatList, message } from "../locale.ts";
   import { text } from "../strings.ts";
 
   let {
     dialog = $bindable(),
     name,
     changed = false,
+    references = [],
     confirm,
   }: {
     dialog?: HTMLDialogElement;
     name: string;
     /** The server refused an approval because the list changed since it was shown. */
     changed?: boolean;
+    /** The folders or manifests that left the job's reference FASTA unconfirmed: continuing approves it too. */
+    references?: readonly string[];
     confirm: () => void;
   } = $props();
 
@@ -25,6 +28,7 @@
   <h3>{text.onlineOnlyDownloadTitle}</h3>
   {#if changed}<p>{message("next.shell.onlineOnlyChanged")}</p>{/if}
   <p>{text.onlineOnlyDownloadBody(name)}</p>
+  {#if references.length}<p>{text.onlineOnlyUnconfirmedReference(formatList([...references]))}</p>{/if}
   <div class="actions">
     <button class="ui-button" type="button" onclick={() => dialog?.close()}>{text.cancel}</button>
     <button class="ui-button" type="button" data-kind="primary" onclick={proceed}>{text.downloadAndContinue}</button>

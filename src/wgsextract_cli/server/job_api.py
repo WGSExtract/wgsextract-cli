@@ -200,8 +200,9 @@ ONLINE_ONLY_DIGEST = {
     "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "description": "With allow_online_only, the digest from the 409 "
     "file_online_only or reference_unconfirmed response or the estimate: the "
-    "job runs only if its online-only files and unconfirmed reference are "
-    "still exactly the ones that response named.",
+    "job runs only if its online-only files (online_only.files) and the "
+    "folders or manifests that left its reference unconfirmed "
+    "(online_only.references) are still exactly the ones that response named.",
 }
 
 

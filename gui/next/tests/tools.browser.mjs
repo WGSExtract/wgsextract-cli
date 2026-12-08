@@ -1552,7 +1552,12 @@ test(
     });
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
-        json: { ...ready, diagnostics: files.map(offline), online_only_digest: files.length > 1 ? current : shown },
+        json: {
+          ...ready,
+          diagnostics: files.map(offline),
+          online_only_digest: files.length > 1 ? current : shown,
+          online_only_references: files.length > 1 ? ["manifest.json"] : [],
+        },
       })
     );
     const submissions = [];
@@ -1561,13 +1566,14 @@ test(
       const query = new URL(route.request().url()).searchParams;
       submissions.push(query.get("online_only_digest"));
       if (query.get("online_only_digest") !== current) {
-        // The index went online-only after the person approved the BAM alone.
+        // The index went online-only, and a manifest left the reference unconfirmed (#2411),
+        // after the person approved the BAM alone.
         files = ["/allowed/reads.bam", "/allowed/reads.bam.bai"];
         return route.fulfill({
           status: 409,
           json: {
             error: { code: "file_online_only", message: "The online-only files changed since they were approved." },
-            online_only: { files: ["reads.bam", "reads.bam.bai"], digest: current },
+            online_only: { files: ["reads.bam", "reads.bam.bai"], references: ["manifest.json"], digest: current },
           },
         });
       }
@@ -1586,12 +1592,17 @@ test(
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
     await dialog.getByText(/reads\.bam/).waitFor();
     assert.equal(await dialog.getByText(/reads\.bam\.bai/).count(), 0);
-    const changed = dialog.getByText("The online-only files changed since you approved them. Review them again.");
+    const changed = dialog.getByText(
+      "The online-only files or the unconfirmed reference changed since you approved them. Review them again."
+    );
     assert.equal(await changed.count(), 0);
+    const reference = dialog.getByText(/couldn't be confirmed because of manifest\.json/);
+    assert.equal(await reference.count(), 0);
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await dialog.getByText(/reads\.bam\.bai/).waitFor();
-    // #2411: the dialog shown again says why.
+    // #2411: the dialog shown again says why and names the reference it also approves.
     await changed.waitFor();
+    await reference.waitFor();
     assert.deepEqual(submissions, [shown]);
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await strip.getByRole("status").getByText("Running", { exact: true }).waitFor();

@@ -109,7 +109,14 @@
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
   let download = $state<{ id: string; details: Consent; onlineOnly?: OnlineOnlyApproval }>();
-  let onlineOnly = $state<{ review: boolean; approval?: string; name: string; digest?: string; changed: boolean }>();
+  let onlineOnly = $state<{
+    review: boolean;
+    approval?: string;
+    name: string;
+    references: string[];
+    digest?: string;
+    changed: boolean;
+  }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let rerunError = $state("");
   let reusePending = $state(false);
@@ -204,6 +211,7 @@
           review,
           approval,
           name: onlineOnlyName(failure.message, inputs || title, failure.onlineOnly?.files),
+          references: failure.onlineOnly?.references ?? [],
           digest: failure.onlineOnly?.digest,
           changed: Boolean(approvedOnlineOnly?.digest),
         };
@@ -472,6 +480,7 @@
 <OnlineOnlyDialog
   bind:dialog={onlineDialog}
   name={onlineOnly?.name ?? ""}
+  references={onlineOnly?.references}
   changed={onlineOnly?.changed}
   confirm={() => {
     const request = onlineOnly;

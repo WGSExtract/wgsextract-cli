@@ -267,11 +267,11 @@ def _genomic_header(path: Path, kind: str) -> str:
 class OnlineOnlyInputs(NamedTuple):
     """A submission's Windows online-only inputs, sidecars and the reference
     files its worker may use, as ``(field, path)`` pairs.
-    ``reference_unconfirmed`` is the folder or manifest that left the worker's
-    FASTA unknown and its online-only files unnamed."""
+    ``unconfirmed_references`` are the folders or manifests that left a
+    worker's FASTA unknown and its online-only files unnamed."""
 
     entries: tuple[tuple[str, Path], ...]
-    reference_unconfirmed: Path | None = None
+    unconfirmed_references: tuple[Path, ...] = ()
 
 
 def online_only_input_entries(
@@ -294,7 +294,8 @@ def online_only_input_entries(
     seen: set[Path] = set()
     # Each input whose worker's FASTA a probe bound left unknown, and the bound.
     unconfirmed_inputs: dict[Path, Path] = {}
-    reference_unconfirmed: Path | None = None
+    # Every one is bound to the approval, not just the first.
+    unconfirmed_references: dict[Path, None] = {}
 
     def record(field_name: str, candidate: Path) -> None:
         key = absolute_path(candidate)
@@ -410,7 +411,8 @@ def online_only_input_entries(
                     )
                     for candidate in files:
                         record(ref_field, candidate)
-                    reference_unconfirmed = reference_unconfirmed or unlisted
+                    if unlisted is not None:
+                        unconfirmed_references.setdefault(unlisted)
         if op_name == "extract/y-mt-extract" and getattr(params, "t2t", False):
             # An input already on T2T is only extracted; any other, or one
             # whose header isn't read here, is realigned to T2T CHM13 v2.0.
@@ -423,7 +425,7 @@ def online_only_input_entries(
                     getattr(params, "ref", None), guard
                 ):
                     record("ref", candidate)
-    return OnlineOnlyInputs(tuple(found), reference_unconfirmed)
+    return OnlineOnlyInputs(tuple(found), tuple(unconfirmed_references))
 
 
 def online_only_input_paths(
@@ -447,21 +449,15 @@ class Submission:
     diagnostic: Diagnostic | None
     online_only: tuple[Path, ...] = ()
     online_only_fields: tuple[tuple[str, Path], ...] = ()
-    reference_unconfirmed: Path | None = None
-
-    @property
-    def unconfirmed_references(self) -> tuple[Path, ...]:
-        # The worker's FASTA is unknown, so its online-only files can't be
-        # disclosed by name: approving runs it anyway.
-        return (
-            () if self.reference_unconfirmed is None else (self.reference_unconfirmed,)
-        )
+    # Where a worker's FASTA is unknown, so its online-only files can't be
+    # disclosed by name: approving runs it anyway.
+    unconfirmed_references: tuple[Path, ...] = ()
 
     @property
     def online_only_digest(self) -> str | None:
         """The digest that approves exactly this submission's online-only
         files and unconfirmed reference."""
-        if not self.online_only and self.reference_unconfirmed is None:
+        if not self.online_only and not self.unconfirmed_references:
             return None
         return online_only_approval.online_only_digest(
             self.online_only, self.unconfirmed_references
@@ -544,7 +540,7 @@ def prepare_submission(
     if location_guard is not None:
         location_guard.check_explicit_locations(checked)
     effective = with_config_defaults(checked)
-    online_only_entries, reference_unconfirmed = online_only_input_entries(
+    online_only_entries, unconfirmed_references = online_only_input_entries(
         op.name, effective, values, guard
     )
     if location_guard is not None and (allow_online_only or not online_only_entries):
@@ -581,7 +577,7 @@ def prepare_submission(
         issue,
         online_only=tuple(path for _, path in online_only_entries),
         online_only_fields=online_only_entries,
-        reference_unconfirmed=reference_unconfirmed,
+        unconfirmed_references=unconfirmed_references,
     )
 
 

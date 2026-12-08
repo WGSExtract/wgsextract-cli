@@ -7,8 +7,10 @@
   with `allow_online_only=1`. A job whose online-only files changed in
   between, for example a file that went online-only or a different FASTA, is
   refused again with the new list instead of running, and `allow_online_only=1`
-  without the digest no longer approves anything. The digest also covers a
-  reference FASTA the server couldn't confirm, so its 409
+  without the digest no longer approves anything. The digest also covers
+  each reference FASTA the server couldn't confirm. The response names the
+  folders or manifests that caused this in `online_only.references` (the
+  estimate returns them as `online_only_references`), its 409
   `reference_unconfirmed` response carries a digest too, and a reference that
   became unconfirmed after the approval is shown again
   ([#2411, digest follow-ups](https://github.com/WGSExtract/wgsextract-cli/issues/2411)).
