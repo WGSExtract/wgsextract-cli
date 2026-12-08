@@ -195,6 +195,7 @@ test(
     await passwordInput.fill("correct-horse-battery");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+    await page.getByRole("banner").getByRole("status").getByText("Connected to the app", { exact: true }).waitFor();
     await page.getByRole("link", { name: /Alice/ }).first().waitFor();
     await assertMainFits(page);
 
