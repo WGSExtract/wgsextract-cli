@@ -103,12 +103,12 @@
   {:else}
     <header class="heading">
       <div>
-        <h1 class="heading-title"><Smartphone size={20} aria-hidden="true" />{phone.title}</h1>
+        <h1 class="heading-title"><Smartphone size={18} aria-hidden="true" />{phone.title}</h1>
         <p>{phone.intro}</p>
       </div>
     </header>
     <aside class="notice">
-      <Smartphone size={17} aria-hidden="true" />
+      <Smartphone size={18} aria-hidden="true" />
       <div><strong>{phone.unavailable}</strong><span>{phone.explanation}</span></div>
     </aside>
     <section class="sheet access-notes" aria-labelledby="phone-safeguards">

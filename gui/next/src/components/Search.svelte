@@ -51,7 +51,7 @@
 </button>
 <dialog class="library-dialog search-dialog" aria-label={text.searchLabel} bind:this={dialog}>
   <div class="search-field">
-    <Search size={17} aria-hidden="true" />
+    <Search size={16} aria-hidden="true" />
     <!-- svelte-ignore a11y_autofocus (The user explicitly opened the search palette.) -->
     <input
       autofocus

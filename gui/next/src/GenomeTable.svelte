@@ -410,7 +410,7 @@
               type="button"
               onclick={() => review(visibleUnassigned.filter(fileIssue))}
             >
-              <Wrench size={14} aria-hidden="true" />{text.reviewFix}
+              <Wrench size={16} aria-hidden="true" />{text.reviewFix}
             </button>
           {/if}
         </div>

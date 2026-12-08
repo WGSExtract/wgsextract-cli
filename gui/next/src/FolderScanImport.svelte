@@ -149,7 +149,7 @@
 
 <section class="sheet sheet-pad folder-scan" aria-labelledby="scan-folder-heading">
   <div class="scan-head">
-    <FolderSearch size={20} aria-hidden="true" />
+    <FolderSearch size={18} aria-hidden="true" />
     <div>
       <h2 id="scan-folder-heading">{message("next.scan.heading")}</h2>
       <p>{message("next.scan.help")}</p>

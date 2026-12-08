@@ -98,11 +98,11 @@
           <p>{entry.short}</p>
           <p>{entry.more}</p>
           <p class="v2-glossary__links v2-small">
-            <a class="v2-link" href={entry.learn}>{text.readLesson}<ChevronRight size={14} aria-hidden="true" /></a>
+            <a class="v2-link" href={entry.learn}>{text.readLesson}<ChevronRight size={16} aria-hidden="true" /></a>
             {#if entry.link}
               <ExternalLink href={entry.link}>
                 {source(entry.link)}
-                <ExternalIcon size={13} aria-hidden="true" />
+                <ExternalIcon size={16} aria-hidden="true" />
               </ExternalLink>
             {/if}
           </p>

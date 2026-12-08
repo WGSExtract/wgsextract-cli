@@ -4228,7 +4228,21 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
     await nav.waitFor();
 
-    // Sidebar icons: WGSE reference-genome, Lucide Database, Lucide Smartphone (never Server), Lucide Jobs/Tools.
+    // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Tools), Smartphone (Phone).
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Jobs", exact: true })
+        .locator('svg.lucide-list-todo[aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Tools", exact: true })
+        .locator('svg.lucide-package[aria-hidden="true"]')
+        .count(),
+      1
+    );
     assert.equal(
       await nav
         .getByRole("link", { name: "Reference genomes", exact: true })
@@ -4251,6 +4265,13 @@ test(
       1
     );
     assert.equal(await nav.locator("svg.lucide-server").count(), 0);
+    assert.equal(await nav.locator("svg.lucide-terminal").count(), 0);
+    assert.equal(await nav.locator("svg.lucide-wrench").count(), 0);
+    const navIconWidths = await nav
+      .locator("a.nav svg, button.nav svg")
+      .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("width")));
+    assert.ok(navIconWidths.length > 0);
+    assert.deepEqual([...new Set(navIconWidths)], ["18"]);
 
     // Person avatars stay initials rather than person-genome icons.
     assert.equal(await nav.locator(".avatar svg").count(), 0);

@@ -160,7 +160,7 @@
   </section>
   {#if source === "kit"}
     <aside class="notice ancestry-kit">
-      <ScanLine size={17} aria-hidden="true" />
+      <ScanLine size={18} aria-hidden="true" />
       <div>
         <strong>{message("next.ui.guided.ancestry.from-a-kit-so-less-exact")}</strong>
         <span>

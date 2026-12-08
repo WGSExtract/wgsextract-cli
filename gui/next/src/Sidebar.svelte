@@ -7,13 +7,13 @@
     Database,
     Eye,
     LibraryBig,
+    ListTodo,
     LogOut,
+    Package,
     Plus,
     Settings,
     SlidersHorizontal,
     Smartphone,
-    Terminal,
-    Wrench,
   } from "@lucide/svelte";
   import Avatar from "./components/Avatar.svelte";
   import WgseIcon from "./icons/WgseIcon.svelte";
@@ -166,15 +166,15 @@
 <nav class="sidebar" aria-label={text.title}>
   <a class="brand" href="/next/"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
   <a class="nav" href="/next/" aria-current={route === "" || route.startsWith("?") ? "page" : undefined}>
-    <LibraryBig size={17} aria-hidden="true" />{text.library}
+    <LibraryBig size={18} aria-hidden="true" />{text.library}
   </a>
   {#if !compact}{@render personLinks()}{/if}
   {#if canAdd}<a class="nav" href="/next/add" aria-current={route.startsWith("add") ? "page" : undefined}>
-      <Plus size={17} aria-hidden="true" />{text.add}
+      <Plus size={18} aria-hidden="true" />{text.add}
     </a>{/if}
   <div class="rail-label">{text.onComputer}</div>
   <a class="nav" href="/next/jobs" aria-current={jobsRoute ? "page" : undefined}>
-    <Terminal size={17} aria-hidden="true" />{text.jobs}
+    <ListTodo size={18} aria-hidden="true" />{text.jobs}
     {#if activeJobs > 0 || attentionJobs > 0}
       <span class="job-indicators" aria-hidden="true">
         {#if activeJobs > 0}
@@ -199,42 +199,42 @@
   {#if compact}{@render liveWork()}{/if}
   {#if !remote}
     <a class="nav" href="/next/tools" aria-current={tools ? "page" : undefined}>
-      <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
+      <SlidersHorizontal size={18} aria-hidden="true" />{text.allTools}
     </a>
     <a class="nav" href="/next/viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
-      <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
+      <Eye size={18} aria-hidden="true" />{accessText.viewer.title}
     </a>
     <a class="nav" href="/next/references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
-      <WgseIcon name="reference-genome" size={17} aria-hidden="true" />{text.referenceGenomes}
+      <WgseIcon name="reference-genome" size={18} aria-hidden="true" />{text.referenceGenomes}
     </a>
     <a
       class="nav"
       href="/next/references/data"
       aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
     >
-      <Database size={17} aria-hidden="true" />{text.references}
+      <Database size={18} aria-hidden="true" />{text.references}
     </a>
     <a class="nav" href="/next/tools/programs" aria-current={programTools ? "page" : undefined}>
-      <Wrench size={17} aria-hidden="true" />{text.programTools}
+      <Package size={18} aria-hidden="true" />{text.programTools}
     </a>
   {/if}
   <div class="rail-bottom">
     {#if !compact}{@render liveWork()}{/if}
     {#if updateVersion}
       <button type="button" class="nav rail-update" aria-haspopup="dialog" onclick={showAbout}>
-        <CircleArrowUp size={17} aria-hidden="true" />{settingsText.updateAvailable(updateVersion)}
+        <CircleArrowUp size={18} aria-hidden="true" />{settingsText.updateAvailable(updateVersion)}
       </button>
     {/if}
     <a class="nav" href="/next/learn" aria-current={learn ? "page" : undefined}>
-      <BookOpen size={17} aria-hidden="true" />{text.learn}
+      <BookOpen size={18} aria-hidden="true" />{text.learn}
     </a>
     {#if !remote}
       <a class="nav" href="/next/phone" aria-current={access === "phone" ? "page" : undefined}>
-        <Smartphone size={17} aria-hidden="true" />{accessText.phone.title}
+        <Smartphone size={18} aria-hidden="true" />{accessText.phone.title}
       </a>
     {/if}
     <a class="nav" href="/next/settings" aria-current={settings ? "page" : undefined}>
-      <Settings size={17} aria-hidden="true" />{text.settings}
+      <Settings size={18} aria-hidden="true" />{text.settings}
     </a>
     {#if remoteSignOut}
       <button
@@ -243,7 +243,7 @@
         disabled={remoteSignOut.busy}
         onclick={() => remoteSignOut.signOut(false)}
       >
-        <LogOut size={17} aria-hidden="true" />{signInText.signOut}
+        <LogOut size={18} aria-hidden="true" />{signInText.signOut}
       </button>
       {#if remoteSignOut.error}
         <p class="rail-switch-error" role="alert">{signInText.signOutFailed}</p>
@@ -265,7 +265,7 @@
         disabled={switching || $localWorkBusy}
         onclick={switchUI}
       >
-        <ArrowRightLeft size={17} aria-hidden="true" />{message("next.shell.switchClassic")}
+        <ArrowRightLeft size={18} aria-hidden="true" />{message("next.shell.switchClassic")}
       </button>
       {#if $localWorkBusy}
         <p class="rail-switch-error" role="status">{message("app.next.switchBusy")}</p>
