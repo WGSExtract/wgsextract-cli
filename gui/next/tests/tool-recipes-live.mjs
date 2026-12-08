@@ -6,12 +6,17 @@ import { aadrSampleIdError, microarrayOutputPreview } from "../src/guided/microa
 import { hasOperationLabel, jobTitle } from "../src/jobs/details.ts";
 import { choiceLabel, hasChoiceLabel } from "../src/tools/choice-labels.ts";
 import { recipeCompatibility } from "../src/tools/compatibility.ts";
+import { perOperationCopy } from "../src/tools/operation-field-copy.ts";
 import { hasFieldLabel } from "../src/tools/recipe-copy.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType, groupedFields } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
 import { recipeMode } from "../src/tools/recipe-modes.ts";
+import { sharedFieldMeanings } from "./field-audit.ts";
 
+// Schema help that warns about an unsafe or overriding choice, and the wording its desktop help must keep.
+const strongCaution = /\b(?:unsafe|bias(?:es|ed)?|bypass\w*|not recommended|non-commercial|despite|even when)\b/i;
+const keptCaution = /\b(?:unsafe|bias|not recommended|non-commercial|even when|bypass|refused|overrid\w*|only)\b/i;
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
 const extraScoreFile = {
@@ -329,6 +334,31 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       assert.ok(!lowercaseId.test(label), `${context}: all-lowercase identifier label: ${JSON.stringify(label)}`);
     }
   };
+  // #2282: reused field names are audited; per-operation names have copy for exactly the live operations.
+  const fieldUsers = new Map();
+  for (const [op, description] of Object.entries(operations))
+    for (const name of Object.keys(description.params.properties))
+      fieldUsers.set(name, [...(fieldUsers.get(name) ?? []), op]);
+  for (const [name, ops] of fieldUsers) {
+    if (ops.length > 1)
+      assert.ok(
+        Object.hasOwn(sharedFieldMeanings, name) || Object.hasOwn(perOperationCopy, name),
+        `${name} is used by ${ops.join(", ")}: audit whether it means the same in each operation`
+      );
+  }
+  for (const [name, byOp] of Object.entries(perOperationCopy))
+    assert.deepEqual(Object.keys(byOp).sort(), [...(fieldUsers.get(name) ?? [])].sort(), `${name} operations`);
+  for (const [op, description] of Object.entries(operations)) {
+    const slug = catalog.find(({ ops }) => ops.includes(op))?.slug;
+    for (const field of resolveRows(description.params, slug && recipeFor(op, slug), op)) {
+      if (!strongCaution.test(`${field.schema["x-ui-help"] ?? field.schema.description ?? ""}`)) continue;
+      assert.match(
+        field.presentation?.help ?? field.help ?? "",
+        keptCaution,
+        `${op}.${field.name} must keep its caution`
+      );
+    }
+  }
   for (const [op, description] of Object.entries(operations)) {
     assert.ok(hasOperationLabel(op), `Live API op ${op} is missing a humanised label`);
     checkLabel(jobTitle({ op }), `op ${op}`);

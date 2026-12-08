@@ -252,6 +252,7 @@
   const validation = $derived(checkContext && prepareToolCheck(checkContext));
   const onlineOnlyFiles = $derived(
     onlineOnlyInputs({
+      op,
       schema: operation?.params,
       values: checkContext ? activeToolDrafts(checkContext) : {},
       library,
