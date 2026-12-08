@@ -170,18 +170,24 @@ export function nextSettingsRoutes(
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
-            try {
-                await server.stop(active);
-            } catch {
-                rootsNeedingRestart.add(server);
-                rootsRestartFailed.add(server);
-                return "failed";
-            }
             const keepPendingRemovals = async () => {
                 if ((active.destructiveAllowed === true) !== (await readAllowRemovals(target))) {
                     removalsNeedingRestart.add(server);
                 }
             };
+            await keepPendingRemovals();
+            if (!isCurrent() || (server.activeAddress() !== active && server.activeAddress())) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
+            try {
+                await server.stop(active);
+            } catch {
+                await keepPendingRemovals();
+                rootsNeedingRestart.add(server);
+                rootsRestartFailed.add(server);
+                return "failed";
+            }
             if (!isCurrent()) {
                 await keepPendingRemovals();
                 rootsNeedingRestart.add(server);
