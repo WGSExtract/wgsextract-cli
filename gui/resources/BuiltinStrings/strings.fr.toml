@@ -3841,6 +3841,7 @@
 "next.settings.remoteAccess.saveError" = "Impossible de mettre à jour les paramètres d’accès à distance. Réessayez."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Enregistrer le mot de passe"  # i18n-source-hash:7da2cef1
 "next.settings.remoteAccess.sessionsTitle" = "Appareils connectés"  # i18n-source-hash:09828eac
+"next.settings.remoteAccess.sessionsUnreadable" = "La liste des appareils connectés ne peut pas être lue. Ces appareils ne peuvent pas se connecter pour l’instant, mais pourraient le faire de nouveau une fois la liste lisible. Sélectionnez « Déconnecter tous les appareils » pour tous les déconnecter."  # i18n-source-hash:7de00f5f
 "next.settings.remoteAccess.signOut" = "Déconnecter"  # i18n-source-hash:dc1649a1
 "next.settings.remoteAccess.signOutAll" = "Déconnecter tous les appareils"  # i18n-source-hash:f14a0719
 "next.settings.remoteAccess.signOutDevice" = "Déconnecter %{device}"  # i18n-source-hash:55622acc
