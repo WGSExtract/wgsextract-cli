@@ -1,13 +1,26 @@
 """The agent-text check keeps instruction aliases intact and their links live."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
-from scripts.check_agent_text import ALIASES, main
+from scripts.check_agent_text import ALIASES, ROOT, main
 
 
-def instructions_tree(root: Path, agents: str) -> Path:
+def git(root: Path, *args: str, stdin: str | None = None) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        input=stdin,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+    ).stdout
+
+
+def instructions_tree(root: Path, agents: str, *, git_symlinks: bool = True) -> Path:
     (root / "AGENTS.md").write_text(agents, encoding="utf-8")
     (root / "gui").mkdir()
     (root / "gui/AGENTS.md").write_text("# Desktop\n", encoding="utf-8")
@@ -19,9 +32,14 @@ def instructions_tree(root: Path, agents: str) -> Path:
         "See [runs](../../../docs/guide.md#long-runs).\n", encoding="utf-8"
     )
     (root / ".github").mkdir()
+    if git_symlinks:
+        git(root, "init", "-q")
     for alias, target in ALIASES.items():
         # The text form is what Git writes for a symlink when symlinks are off.
         (root / alias).write_text(target, encoding="utf-8")
+        if git_symlinks:
+            blob = git(root, "hash-object", "-w", "--stdin", stdin=target).strip()
+            git(root, "update-index", "--add", "--cacheinfo", f"120000,{blob},{alias}")
     return root
 
 
@@ -29,8 +47,28 @@ def test_agent_text_check_passes_on_this_checkout() -> None:
     assert main([]) == 0
 
 
+def test_agent_text_hook_always_runs() -> None:
+    config = yaml.safe_load(
+        (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    )
+    hooks = [
+        hook
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+        if hook["id"] == "agent-text"
+    ]
+    assert len(hooks) == 1
+    assert hooks[0]["always_run"] is True
+    assert hooks[0]["pass_filenames"] is False
+    assert "files" not in hooks[0]
+
+
 def test_agent_text_check_accepts_live_links_and_aliases(tmp_path: Path) -> None:
-    agents = "# Rules\n\nSee the [guide](docs/guide.md#long-runs) and [#1](#rules).\n"
+    agents = (
+        "# Rules\n\n"
+        'See the [guide](docs/guide.md#long-runs "Long runs"), '
+        "[again](docs/guide.md#long-runs 'Long runs') and [#1](#rules).\n"
+    )
     assert main(["--root", str(instructions_tree(tmp_path, agents))]) == 0
 
 
@@ -38,7 +76,17 @@ def test_agent_text_check_accepts_live_links_and_aliases(tmp_path: Path) -> None
     ("link", "diagnostic"),
     [
         ("[setup](docs/missing.md)", "AGENTS.md:3: link target docs/missing.md"),
+        (
+            '[setup](docs/missing.md "Setup")',
+            "AGENTS.md:3: link target docs/missing.md",
+        ),
+        (
+            "[setup](docs/missing.md 'Setup')",
+            "AGENTS.md:3: link target docs/missing.md",
+        ),
         ("[runs](docs/guide.md#short-runs)", "AGENTS.md:3: link anchor"),
+        ('[runs](docs/guide.md#short-runs "Runs")', "AGENTS.md:3: link anchor"),
+        ("[runs](docs/guide.md#short-runs 'Runs')", "AGENTS.md:3: link anchor"),
         ("[top](#absent)", "link anchor #absent matches no heading"),
     ],
 )
@@ -55,5 +103,64 @@ def test_agent_text_check_rejects_a_copied_alias(
 ) -> None:
     root = instructions_tree(tmp_path, "# Rules\n")
     (root / "CLAUDE.md").write_text("# Rules\n", encoding="utf-8")
+    assert main(["--root", str(root)]) == 1
+    assert "CLAUDE.md: must be a symlink to AGENTS.md" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("missing", "alias", "target"),
+    [
+        ("AGENTS.md", "CLAUDE.md", "AGENTS.md"),
+        ("gui/AGENTS.md", "gui/CLAUDE.md", "AGENTS.md"),
+    ],
+)
+def test_agent_text_check_rejects_missing_instruction_file_and_dangling_alias(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    missing: str,
+    alias: str,
+    target: str,
+) -> None:
+    root = instructions_tree(tmp_path, "# Rules\n")
+    (root / missing).unlink()
+    assert main(["--root", str(root)]) == 1
+    err = capsys.readouterr().err
+    assert f"{missing}: required instruction file is missing" in err
+    assert f"{alias}: symlink target {target} does not exist" in err
+
+
+def test_agent_text_check_rejects_dangling_os_symlink_alias(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = instructions_tree(tmp_path, "# Rules\n", git_symlinks=False)
+    for alias, target in ALIASES.items():
+        alias_path = root / alias
+        alias_path.unlink()
+        try:
+            alias_path.symlink_to(target)
+        except OSError:
+            pytest.skip("symlinks are unavailable")
+    (root / "gui/AGENTS.md").unlink()
+    assert main(["--root", str(root)]) == 1
+    err = capsys.readouterr().err
+    assert "gui/AGENTS.md: required instruction file is missing" in err
+    assert "gui/CLAUDE.md: symlink target AGENTS.md does not exist" in err
+
+
+def test_agent_text_check_rejects_regular_file_alias_with_target_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = instructions_tree(tmp_path, "# Rules\n")
+    git(root, "rm", "-qf", "--cached", "CLAUDE.md")
+    git(root, "add", "CLAUDE.md")
+    assert git(root, "ls-files", "-s", "--", "CLAUDE.md").startswith("100644 ")
+    assert main(["--root", str(root)]) == 1
+    assert "CLAUDE.md: must be a symlink to AGENTS.md" in capsys.readouterr().err
+
+
+def test_agent_text_check_rejects_text_alias_outside_git(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = instructions_tree(tmp_path, "# Rules\n", git_symlinks=False)
     assert main(["--root", str(root)]) == 1
     assert "CLAUDE.md: must be a symlink to AGENTS.md" in capsys.readouterr().err

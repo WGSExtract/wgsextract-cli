@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import posixpath
 import re
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
@@ -22,7 +24,9 @@ ALIASES = {
     "gui/CLAUDE.md": "AGENTS.md",
 }
 SKILLS = ".agents/skills"
-LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
+LINK = re.compile(
+    r"""(?<!!)\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)"""
+)
 FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -31,8 +35,16 @@ class Finding(NamedTuple):
     message: str
 
 
+def required_instruction_files() -> tuple[str, ...]:
+    seen: dict[str, None] = dict.fromkeys(INSTRUCTION_FILES)
+    for alias, target in ALIASES.items():
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(alias), target))
+        seen.setdefault(resolved, None)
+    return tuple(seen)
+
+
 def agent_text(root: Path) -> list[str]:
-    paths = [path for path in INSTRUCTION_FILES if (root / path).is_file()]
+    paths = [path for path in required_instruction_files() if (root / path).is_file()]
     skills = root / SKILLS
     if skills.is_dir():
         paths += sorted(
@@ -81,21 +93,58 @@ def link_findings(root: Path, path: str) -> list[Finding]:
     return findings
 
 
-def is_alias(path: Path, target: str) -> bool:
+def is_git_symlink(root: Path, alias: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-s", "--", alias],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError:
+        return False
+    if result.returncode != 0:
+        return False
+    lines = result.stdout.splitlines()
+    if len(lines) != 1:
+        return False
+    meta, sep, recorded_path = lines[0].partition("\t")
+    if not sep:
+        return False
+    parts = meta.split()
+    return (
+        len(parts) == 3
+        and parts[0] == "120000"
+        and parts[2] == "0"
+        and recorded_path == alias
+    )
+
+
+def is_alias(root: Path, alias: str, target: str) -> bool:
+    path = root / alias
     if path.is_symlink():
         return os.readlink(path) == target
-    # Checkouts without symlink support (core.symlinks=false) hold the target text.
+    # Checkouts without symlink support (core.symlinks=false) hold the target
+    # text; accept that fallback only when Git records the path as a symlink.
     try:
-        return path.is_file() and path.read_text(encoding="utf-8") == target
+        is_target_text = path.is_file() and path.read_text(encoding="utf-8") == target
     except UnicodeError:
         return False
+    return is_target_text and is_git_symlink(root, alias)
 
 
 def findings(root: Path) -> list[Finding]:
     problems = []
+    for path in required_instruction_files():
+        if not (root / path).is_file():
+            problems.append(Finding(path, "required instruction file is missing"))
     for alias, target in ALIASES.items():
-        if not is_alias(root / alias, target):
+        alias_path = root / alias
+        if not is_alias(root, alias, target):
             problems.append(Finding(alias, f"must be a symlink to {target}"))
+        elif not (alias_path.parent / target).is_file():
+            problems.append(Finding(alias, f"symlink target {target} does not exist"))
     for path in agent_text(root):
         problems += link_findings(root, path)
     return problems
