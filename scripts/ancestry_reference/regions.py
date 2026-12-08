@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy as np
 
+from scripts.ancestry_reference import aadr
 from scripts.ancestry_reference.build import (
     HERE,
     SEED,
@@ -82,6 +83,84 @@ ADMIXED = ("ACB", "ASW", "CLM", "Colombian", "MXL", "PEL", "PUR", "Hazara", "Uyg
 NAME = f"wgsextract-ancestry-regions-hgdp1kg-v{REGIONS_VERSION}.npz"
 # Leave-one-out validation fits at most this many samples per population.
 VALIDATE_PER_POPULATION = 12
+
+REGIONS_V2_VERSION = 2
+NAME_V2 = f"wgsextract-ancestry-regions-v{REGIONS_V2_VERSION}.npz"
+# A region needs at least this many unrelated individuals, so that no published
+# frequency rests on a handful of people and no individual genotype is implied.
+MIN_PER_REGION = 10
+
+# The v2 view keeps every v1 region, whose frequencies are taken from the
+# published v1 file, and adds these. They are built from the AADR Human Origins
+# present-day samples the licence register clears (see aadr.py), named by
+# (name, gnomAD genetic region, source AADR Group IDs).
+#
+# None of them reuses a v1 source population. That is deliberate: a mixture fit
+# compares the columns against each other, so a new region that duplicated an
+# existing one would leave the two to split a sample's share arbitrarily and
+# widen both intervals. Finnic (Karelian, Veps), Lebanese and Hmong were left
+# out for being near-duplicates of v1's Finnish, Levantine and Southwest
+# Chinese highland, and Greek_WGA for being whole-genome-amplified material of
+# a population already represented.
+#
+# For the same reason as ADMIXED above, a region must stand for one ancestry,
+# so historically admixed populations are not sources however well sampled they
+# are: Kazakh, Karakalpak, Uzbek and Kyrgyz (Siberian with Iranian), Bashkir,
+# the Volga Tatars and Chuvash (European with Siberian), Nogai, and Tajik.
+# Held-out genomes from those populations confirmed it, taking almost none of
+# the share of a region built from them: the fit describes them as mixtures of
+# the others instead, which is what they are. Greek was folded into the Balkan
+# region and the Sayan Turkic groups into the South Siberian one after the same
+# test showed each pair splitting a sample's share arbitrarily.
+NEW_REGIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    # Africa
+    ("Egyptian", "MID", ("Egyptian",)),
+    ("Northwest African", "MID", ("Moroccan",)),
+    ("Horn of African", "AFR", ("Somali",)),
+    ("East African Nilotic", "AFR", ("Masai",)),
+    ("Southeast African Bantu-speaking", "AFR", ("Malawi_Chewa", "Malawi_Tumbuka")),
+    # Europe
+    ("Scandinavian and Icelandic", "EUR", ("Norwegian", "Icelandic")),
+    ("Baltic", "EUR", ("Lithuanian", "Estonian")),
+    ("Central European", "EUR", ("Czech", "Hungarian")),
+    ("East Slavic", "EUR", ("Belarusian", "Ukrainian")),
+    ("Balkan and Aegean", "EUR", (
+        "Bulgarian", "Serbian_Serb", "Romanian", "Moldavian", "Greek",
+    )),
+    ("Volga Uralic", "EUR", ("Mordovian", "Udmurt", "Komi_Zyrian")),
+    # The Caucasus and the Near East
+    ("South Caucasian", "EUR", ("Georgian", "Armenian", "Azeri")),
+    ("Northeast Caucasian", "EUR", ("Lak", "Tabasaran", "Ingushian")),
+    ("Ossetian", "EUR", ("Ossetian",)),
+    ("Anatolian", "MID", ("Turkish",)),
+    ("Assyrian", "MID", ("Assyrian",)),
+    ("Iranian", "MID", ("Iranian", "Iranian_Non_Zoroastrian")),
+    ("Iranian Zoroastrian", "MID", ("Iranian_Zoroastrian",)),
+    ("South Arabian", "MID", (
+        "Yemeni_Desert", "Yemeni_Desert2-2", "Yemeni_Highlands", "Yemeni_Northwest",
+    )),
+    # Central and North Asia
+    ("Mongolian", "EAS", ("Mongol", "Buryat", "Khamnegan", "Kalmyk")),
+    ("South Siberian Turkic", "EAS", (
+        "Altaian", "Khakass", "Tubalar", "Tuvinian", "Tofalar",
+    )),
+    ("Yeniseian (Ket)", "EAS", ("Ket",)),
+    ("Samoyedic and Ob-Ugric", "EAS", ("Nganasan", "Selkup", "Khanty")),
+    ("Amur Tungusic", "EAS", ("Ulchi", "Nanai", "Nivh")),
+    ("Northeast Siberian", "EAS", ("Chukchi", "Eskimo_Naukan", "Yukagir_Tundra")),
+    # East and Southeast Asia
+    ("Tibetan", "EAS", ("Tibetan",)),
+    ("Gansu and Qinghai", "EAS", ("Bonan", "Yugur", "Qiang")),
+    ("Southern Chinese Tai-Kadai", "EAS", ("Zhuang", "Dong", "Maonan", "Mulam")),
+    ("Tai", "EAS", ("Thai", "Tai_Lue", "Lao")),
+    ("Austroasiatic", "EAS", ("Khmer", "Mon", "Htin_Mal", "Kuy_Suay")),
+    ("Tibeto-Burman Southeast Asian", "EAS", ("Akha", "Karen_Sgaw")),
+    ("Burmese", "EAS", ("Burmese",)),
+    ("Austronesian (Taiwan and Borneo)", "EAS", ("Ami", "Dusun")),
+    ("Micronesian", "OCE", ("Micronesian",)),
+    # The Americas
+    ("Indigenous Oaxacan", "AMR", ("Mixe", "Mixtec", "Zapotec")),
+)  # fmt: skip
 
 
 def _check_grouping(populations: set[str]) -> None:
@@ -166,6 +245,125 @@ def build_regions(work: Path, base: Path) -> Path:
     )
     print(json.dumps({k: v for k, v in info.items() if k != "regions"}, indent=1))
     print(f"{len(regions)} regions")
+    print(f"{out}: {out.stat().st_size:,} bytes, sha256 {_sha256(out)}")
+    return out
+
+
+# --- The v2 view ----------------------------------------------------------------
+
+
+def _v1_columns(
+    regions_v1: Path, base: Path
+) -> tuple[list[dict[str, Any]], np.ndarray]:
+    """The published v1 regions and their quantised frequencies.
+
+    v1's columns are reused exactly as published rather than rebuilt, so that
+    the existing regions do not move under current users, and because rebuilding
+    them would need the Hail export the v1 file was made from.
+    """
+    with np.load(regions_v1, allow_pickle=False) as data:
+        info = json.loads(str(data["info"]))
+        p = data["P"]
+    if info["base_sha256"] != _sha256(base):
+        raise SystemExit(f"{regions_v1.name} was not built from {base.name}")
+    return info["regions"], p
+
+
+def _check_grouping_v2(available: dict[str, list[str]]) -> None:
+    named = [group for _, _, groups in NEW_REGIONS for group in groups]
+    if duplicated := [g for g, n in Counter(named).items() if n > 1]:
+        raise SystemExit(f"AADR groups in two regions: {sorted(duplicated)}")
+    if missing := [g for g in named if g not in available]:
+        raise SystemExit(f"no eligible samples for {sorted(missing)}")
+    reused = {p for _, _, pops in REGIONS for p in pops} & set(named)
+    if reused:
+        raise SystemExit(f"new regions reuse v1 source populations: {sorted(reused)}")
+    thin = {
+        name: total
+        for name, _, groups in NEW_REGIONS
+        if (total := sum(len(available[g]) for g in groups)) < MIN_PER_REGION
+    }
+    if thin:
+        raise SystemExit(f"regions below {MIN_PER_REGION} individuals: {thin}")
+
+
+def build_regions_v2(
+    base: Path, regions_v1: Path, aadr_dir: Path, sgdp_metadata: Path, out_dir: Path
+) -> Path:
+    """Write the v2 regions file: v1's regions plus the Human Origins ones.
+
+    The file holds only the sites the base panel and the array panel share, so
+    it carries its own row index into the base reference rather than matching it
+    row for row as v1 does.
+    """
+    available, dropped = aadr.eligible(
+        aadr_dir / "v66.p1_HO.aadr.PUB.anno", sgdp_metadata
+    )
+    print(f"eligible AADR groups: {len(available)}")
+    for why, n in dropped.most_common():
+        print(f"  dropped {n:6d}  {why}")
+    _check_grouping_v2(available)
+
+    sites, total_sites = aadr.read_snp(aadr_dir / "v66.p1_HO.aadr.patch.PUB.snp")
+    base_rows, array_rows, same = aadr.shared_sites(base, sites)
+    print(f"shared sites: {len(base_rows):,} of {len(_base_sites(base)[0]):,}")
+
+    v1_regions, v1_p = _v1_columns(regions_v1, base)
+    columns = [
+        v1_p[base_rows, j].astype(np.float64) / 65535.0 for j in range(v1_p.shape[1])
+    ]
+    regions = list(v1_regions)
+
+    order = {
+        gid: i
+        for i, gid in enumerate(
+            aadr.read_ind(aadr_dir / "v66.p1_HO.aadr.patch.PUB.ind")
+        )
+    }
+    geno = aadr_dir / "v66.p1_HO.aadr.patch.PUB.geno"
+    for name, region, groups in NEW_REGIONS:
+        picked = [order[gid] for g in groups for gid in available[g] if gid in order]
+        if len(picked) < MIN_PER_REGION:
+            raise SystemExit(
+                f"{name}: only {len(picked)} individuals in the genotype file"
+            )
+        dosage = aadr.read_geno(geno, total_sites, picked, array_rows, same)
+        alt, called = allele_counts(dosage, np.arange(len(picked)))
+        columns.append(frequency(alt, called))
+        regions.append({
+            "name": name,
+            "region": region,
+            "populations": {g: len(available[g]) for g in groups},
+            "source": "aadr-ho-v66.p1",
+        })  # fmt: skip
+        print(f"  {name:36s} n={len(picked):4d}  {', '.join(groups)}")
+
+    info = {
+        "version": REGIONS_V2_VERSION,
+        "base_sha256": _sha256(base),
+        "base_name": base.name,
+        "sites": len(base_rows),
+        "base_sites": int(len(_base_sites(base)[0])),
+        "training_samples": sum(sum(r["populations"].values()) for r in regions),
+        "method": "supervised: each region's alt-allele frequency over its training "
+        "samples, (alt + 0.5) / (called + 1). The v1 regions keep their published "
+        "frequencies; the rest come from the AADR Human Origins present-day samples "
+        "the licence register clears, at the sites the two panels share.",
+        "p_encoding": "uint16, alt-allele frequency * 65535",
+        "rows_encoding": "int32 row indices into the base reference's sites",
+        "admixed_not_sources": list(ADMIXED),
+        "sources": "docs/ancestry-regions-sources.md",
+        "regions": regions,
+    }  # fmt: skip
+    out = out_dir / NAME_V2
+    np.savez_compressed(
+        out,
+        P=_quantise(np.stack(columns, axis=1)),
+        rows=base_rows.astype(np.int32),
+        info=np.array(json.dumps(info)),
+    )
+    print(json.dumps({k: v for k, v in info.items() if k != "regions"}, indent=1))
+    print(f"{len(regions)} regions ({len(v1_regions)} from v1, {len(NEW_REGIONS)} new)")
     print(f"{out}: {out.stat().st_size:,} bytes, sha256 {_sha256(out)}")
     return out
 
@@ -287,5 +485,146 @@ def validate_regions(work: Path, threads: int) -> dict[str, Any]:
         )
         print(f"{key:<{width}}  n={entry['n']:<3} {own}  {entry['top_regions']}")
     print(f"summary (sample-weighted over source populations): {summary}")
+    print(f"{out}")
+    return summary
+
+
+# --- Validating the v2 view -----------------------------------------------------
+
+_V2: np.ndarray | None = None
+_BOOTSTRAP = 0
+
+
+def _init_v2(full: np.ndarray, bootstrap: int) -> None:
+    global _V2, _BOOTSTRAP
+    _V2, _BOOTSTRAP = full, bootstrap
+
+
+def _fit_v2(
+    args: tuple[int, np.ndarray | None, np.ndarray],
+) -> tuple[np.ndarray, float]:
+    """``dosage`` against the v2 regions, with region ``j``'s frequencies
+    replaced by ``column`` so that the sample is left out of its own region.
+    Returns the proportions and the width of region ``j``'s 95% interval."""
+    import sys
+
+    sys.path.insert(0, str(HERE.parents[1] / "src"))
+    from wgsextract_cli.core import ancestry
+
+    j, column, dosage = args
+    assert _V2 is not None
+    p = _V2
+    if column is not None:
+        p = p.copy()
+        p[:, j] = column
+    have = dosage >= 0
+    fit = ancestry.project(
+        p[have], ancestry.hard_call_likelihoods(dosage[have]), bootstrap=_BOOTSTRAP
+    )
+    width = float(fit.upper[j] - fit.lower[j]) if _BOOTSTRAP else 0.0
+    return fit.proportions, width
+
+
+def validate_regions_v2(
+    regions_v2: Path,
+    base: Path,
+    aadr_dir: Path,
+    sgdp_metadata: Path,
+    threads: int,
+    bootstrap: int = 0,
+) -> dict[str, Any]:
+    """Leave-one-out over the new regions' own samples.
+
+    Held-out whole genomes cover the v1 regions, but most new regions have no
+    population outside the array panel to hold out, so each of their samples is
+    fitted against a panel whose own region excludes it. That is the same
+    measurement v1 published, so the two are comparable.
+    """
+    with np.load(regions_v2, allow_pickle=False) as data:
+        info = json.loads(str(data["info"]))
+        full = data["P"].astype(np.float64) / 65535.0
+        rows = data["rows"]
+    names = [r["name"] for r in info["regions"]]
+    continent = np.array([r["region"] for r in info["regions"]])
+
+    available, _ = aadr.eligible(aadr_dir / "v66.p1_HO.aadr.PUB.anno", sgdp_metadata)
+    sites, total_sites = aadr.read_snp(aadr_dir / "v66.p1_HO.aadr.patch.PUB.snp")
+    base_rows, array_rows, same = aadr.shared_sites(base, sites)
+    if not np.array_equal(base_rows.astype(np.int32), rows):
+        raise SystemExit(f"{regions_v2.name} was built from different shared sites")
+    order = {
+        gid: i
+        for i, gid in enumerate(
+            aadr.read_ind(aadr_dir / "v66.p1_HO.aadr.patch.PUB.ind")
+        )
+    }
+    geno = aadr_dir / "v66.p1_HO.aadr.patch.PUB.geno"
+
+    rng = np.random.default_rng(SEED)
+    jobs: list[tuple[str, tuple[int, np.ndarray | None, np.ndarray]]] = []
+    for name, _, groups in NEW_REGIONS:
+        j = names.index(name)
+        picked_ids = [gid for g in groups for gid in available[g] if gid in order]
+        dosage = aadr.read_geno(
+            geno, total_sites, [order[gid] for gid in picked_ids], array_rows, same
+        )
+        alt, called = allele_counts(dosage, np.arange(len(picked_ids)))
+        held = rng.choice(
+            len(picked_ids),
+            min(len(picked_ids), VALIDATE_PER_POPULATION * len(groups)),
+            replace=False,
+        )
+        for i in held:
+            g = dosage[i]
+            column = frequency(alt - np.where(g > 0, g, 0), called - 2 * (g >= 0))
+            jobs.append((name, (j, column, g.astype(np.int64))))
+        print(f"  {name:36s} {len(held):4d} of {len(picked_ids)} left out in turn")
+
+    with ProcessPoolExecutor(
+        threads, initializer=_init_v2, initargs=(full, bootstrap)
+    ) as pool:
+        fits = list(pool.map(_fit_v2, [job for _, job in jobs], chunksize=2))
+
+    per_region: dict[str, list[tuple[bool, float, float, bool]]] = defaultdict(list)
+    for (name, _), (q, width) in zip(jobs, fits, strict=True):
+        j = names.index(name)
+        own = continent == continent[j]
+        per_region[name].append(
+            (int(np.argmax(q)) == j, float(q[j]), width, float(q[own].sum()) >= 0.5)
+        )
+
+    report = {
+        name: {
+            "n": len(v),
+            "own_region_largest": round(float(np.mean([a for a, _, _, _ in v])), 3),
+            "own_region_share": round(float(np.mean([b for _, b, _, _ in v])), 3),
+            "own_region_ci_width": round(float(np.mean([c for _, _, c, _ in v])), 4),
+            "own_continent_majority": round(float(np.mean([d for *_, d in v])), 3),
+        }
+        for name, v in per_region.items()
+    }
+    flat = [x for v in per_region.values() for x in v]
+    summary = {
+        "sites": int(full.shape[0]),
+        "regions": len(names),
+        "new_regions": len(NEW_REGIONS),
+        "fits": len(flat),
+        "own_region_largest": round(float(np.mean([a for a, _, _, _ in flat])), 3),
+        "own_region_share": round(float(np.mean([b for _, b, _, _ in flat])), 3),
+        "own_region_ci_width": round(float(np.mean([c for _, _, c, _ in flat])), 4),
+        "own_continent_majority": round(float(np.mean([d for *_, d in flat])), 3),
+    }
+    out = regions_v2.parent / "regions-v2-validation.json"
+    out.write_text(
+        json.dumps({"summary": summary, "regions": report}, indent=1), encoding="utf-8"
+    )
+    width = max(len(k) for k in report)
+    for name, entry in report.items():
+        print(
+            f"{name:<{width}}  n={entry['n']:<4} largest {entry['own_region_largest']:.2f}  "
+            f"own {entry['own_region_share']:.2f}  continent "
+            f"{entry['own_continent_majority']:.2f}  CI {entry['own_region_ci_width']:.3f}"
+        )
+    print(f"summary: {summary}")
     print(f"{out}")
     return summary
