@@ -486,9 +486,11 @@ Certification selects tests from the head it certifies, even when a trusted
 certifier runs its own scripts from a main checkout: the changed paths are the
 head's diff against its merge base with the PR base, and the import graph and
 test files are the head's own. A test that main added after the PR branched
-isn't in the head, so it isn't selected. The merge queue's Ubuntu full suite
-retests the PR against the latest main; other platforms rely on the queue smoke
-set and nightly runs. Every test the PR adds or edits is in the head and stays
+isn't in the head, so it isn't selected. Hosted PR CI runs its routed selection
+on the merge ref, which includes such tests where they are routed. The merge
+queue only collects the full suite on the merged tree and executes the bounded
+smoke set, so a main-only test outside both can first run in the nightly full
+suite. Every test the PR adds or edits is in the head and stays
 selected; nothing is dropped after selection, and `ci_run_tests.py` still
 refuses a selection that names a missing file (#2417: certification selection
 named a test only main had).
