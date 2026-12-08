@@ -26,7 +26,7 @@ on:
         default: ""
       runners:
         description: Comma-separated macOS runner labels.
-        default: macos-15,macos-26
+        default: macos-26
       rounds:
         description: Times to run each config with each variant.
         default: "1"
@@ -115,7 +115,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     strategy:
       fail-fast: false
