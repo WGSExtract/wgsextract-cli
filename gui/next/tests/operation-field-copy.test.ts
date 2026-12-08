@@ -115,3 +115,15 @@ test("#2282: lineage/y assume_reference keeps its bias warning in the Tools form
     }
   });
 });
+
+test("#2282: health/pgx absent_to_ref keeps its whole-genome restriction and alignment incompatibility", (t) => {
+  withLocales(t, (locale) => {
+    const help = fieldHelp("absent_to_ref", "health/pgx");
+    assert.ok(help?.trim() && !help.startsWith("next."), `absent_to_ref [${locale}] must show its restriction`);
+    if (locale === "en") {
+      assert.match(help ?? "", /only for a whole-genome VCF that lists variants only/i);
+      assert.match(help ?? "", /not compatible with a matching alignment/i);
+      assert.match(help ?? "", /exome or targeted VCF.*PharmCAT diplotypes/i);
+    }
+  });
+});

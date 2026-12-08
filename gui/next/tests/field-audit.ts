@@ -81,3 +81,56 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   y_scope: "Y contigs to read",
   ybrowse: "Call installed yBrowse targets",
 };
+
+// #2282 reviewed allow-list for the caveat-help guard in tool-recipes-live.mjs.
+// Each entry is a rendered Tools field whose CLI help matches a caveat keyword but whose desktop help is
+// intentionally empty or generic, with the reason the caveat needs no field help there.
+const variantFilePrecedence = "The Variant file field states that it takes precedence over Input file.";
+
+export const caveatHelpDrops: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    [
+      "health/acmg",
+      "health/callability",
+      "health/pgx",
+      "vcf/alphamissense",
+      "vcf/annotate",
+      "vcf/bgzf",
+      "vcf/cadd",
+      "vcf/chain-annotate",
+      "vcf/clinvar",
+      "vcf/filter",
+      "vcf/gerp",
+      "vcf/gnomad",
+      "vcf/granite-qc",
+      "vcf/gvcf-to-vcf",
+      "vcf/index",
+      "vcf/info",
+      "vcf/merge",
+      "vcf/pharmgkb",
+      "vcf/phylop",
+      "vcf/revel",
+      "vcf/sort",
+      "vcf/spliceai",
+      "vcf/sv-freq",
+      "vcf/table",
+      "vcf/to-fasta",
+      "vcf/trio",
+      "vcf/unindex",
+      "vcf/variantqc",
+    ].map((op) => [`${op}.input`, variantFilePrecedence])
+  ),
+  "ancestry/relate.require_pair":
+    "Hidden: the form always sends it and accepts one joint VCF for both samples (form-validation.ts).",
+  "info/calculate-coverage.input": "Mechanical: only checking saved reports runs without a file.",
+  "info/chip.input": "Mechanical: only listing chip revisions runs without a file.",
+  "reads/realign.input": "Streaming a URL is for the command line and Python only; the desktop picks local files.",
+  "reads/repair.output": "The generic output help already asks for a separate file, so the input is never replaced.",
+  "repair/ftdna-vcf.output":
+    "The generic output help already asks for a separate file, so the input is never replaced.",
+  "sample/set.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
+  "sample/show.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
+  "sample/unset.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
+  "vcf/phase.region": "The generic region help says blank means the whole input, which keeps “only these regions”.",
+  "vcf/to-fasta.region": "The generic region help says blank means the whole input, which keeps “only this region”.",
+};

@@ -8,3 +8,7 @@
   example the Y-DNA option that bypasses the female-sample safeguard, and kept
   the safety warnings, such as the haplogroup bias of assuming reference bases,
   in localized help (#2282).
+- Kept the restrictions and caveats from each tool's command-line help in the
+  New UI field help, for example that treating missing pharmacogene positions as
+  reference is only for whole-genome variant files and can't be combined with a
+  matching alignment (#2282).

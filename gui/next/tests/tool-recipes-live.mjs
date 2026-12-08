@@ -7,18 +7,23 @@ import { hasOperationLabel, jobTitle } from "../src/jobs/details.ts";
 import { choiceLabel, hasChoiceLabel } from "../src/tools/choice-labels.ts";
 import { recipeCompatibility } from "../src/tools/compatibility.ts";
 import { perOperationCopy } from "../src/tools/operation-field-copy.ts";
-import { hasFieldLabel } from "../src/tools/recipe-copy.ts";
+import { localizedCopy } from "../src/locale.ts";
+import { fieldHelp, hasFieldLabel } from "../src/tools/recipe-copy.ts";
+import { ref, region } from "../src/tools/recipe-shared.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType, groupedFields } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
 import { recipeMode } from "../src/tools/recipe-modes.ts";
-import { sharedFieldMeanings } from "./field-audit.ts";
+import { caveatHelpDrops, sharedFieldMeanings } from "./field-audit.ts";
 
 // Schema help that warns about an unsafe or overriding choice, and the wording its desktop help must keep.
 const strongCaution = /\b(?:unsafe|bias(?:es|ed)?|bypass\w*|not recommended|non-commercial|despite|even when)\b/i;
 const keptCaution = /\b(?:unsafe|bias|not recommended|non-commercial|even when|bypass|refused|overrid\w*|only)\b/i;
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
+// #2282: CLI help with one of these words states a restriction, precondition or risk that desktop help must keep.
+const caveatWords =
+  /\b(?:only|not|incompatible|bias(?:es|ed)?|overrid(?:e|es|ing)|bypass(?:es|ing)?|requires?|must|unless|whole-genome|exomes?|risks?|unsafe|warnings?)\b/i;
 const extraScoreFile = {
   label: [/score cutoff.*extra variant file/i],
   help: [/also write/i, /at or above/i, /separate file/i],
@@ -319,6 +324,37 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     }
   }
   assert.deepEqual([...expectedCopy], [], "Copy contracts must refer to existing recipe fields");
+
+  // #2282: rendered fields whose CLI help states a caveat keep it in specific desktop help, unless in caveatHelpDrops.
+  const genericHelp = new Set(
+    [
+      fieldHelp("input"),
+      fieldHelp("inputs"),
+      fieldHelp("output"),
+      localizedCopy(region.help),
+      localizedCopy(ref.help),
+    ].filter(Boolean)
+  );
+  const unusedDrops = new Set(Object.keys(caveatHelpDrops));
+  for (const { slug, ops } of catalog) {
+    for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
+      const { params } = await describe(op);
+      for (const { name, schema, presentation, help } of resolveRows(params, recipeFor(op, slug), op)) {
+        const spec = schema["x-ui-help"] ?? schema.description ?? "";
+        if (!caveatWords.test(spec)) continue;
+        const key = `${op}.${name}`;
+        const shown = (presentation?.help ?? help ?? "").trim();
+        const specific = Boolean(shown) && !genericHelp.has(shown);
+        if (Object.hasOwn(caveatHelpDrops, key)) {
+          unusedDrops.delete(key);
+          assert.ok(!specific, `${key} now has specific help: remove it from caveatHelpDrops`);
+          continue;
+        }
+        assert.ok(specific, `${key} must keep this caveat in specific desktop help: ${spec}`);
+      }
+    }
+  }
+  assert.deepEqual([...unusedDrops], [], "caveatHelpDrops must name rendered fields whose CLI help states a caveat");
 
   // #2282: every live API op, schema field and enum value has a humanised label.
   const lowercaseId = /^[a-z][a-z0-9-]*$/;
