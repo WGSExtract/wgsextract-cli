@@ -88,7 +88,7 @@
   let message = $state("");
   let inputNotice = $state("");
   let loadError = $state("");
-  let phase = $state<"idle" | "starting" | "recovering">("idle");
+  let phase = $state<toolSubmission.ToolSubmissionPhase>("idle");
   let checking = $state(false);
   let attempted = $state(false);
   let checkTimer: ReturnType<typeof setTimeout>;
@@ -109,11 +109,13 @@
   let preflightError = $state<ApiError>();
   let selectedMode = $state("");
   let paired = $state(false);
-  let onlineNotices = $state<{
-    confirmOrRun: (action: () => void) => void;
-    confirmAgain: (action: () => void) => void;
-  }>();
+  let onlineNotices = $state<toolSubmission.OnlineNoticesHandle>();
   let confirmedOnlineKey = $state("");
+  const retryOnlineOnly = toolSubmission.createOnlineOnlyRetry(
+    () => (phase = "idle"),
+    tick,
+    () => onlineNotices
+  );
   const controller = new AbortController();
   const microarray = provideMicroarrayResources({
     enabled: untrack(() => op === "microarray"),
@@ -213,9 +215,7 @@
       diagnostics: plan?.diagnostics,
     })
   );
-  const onlineOnlyKey = $derived(onlineOnlyFiles.map(({ id }) => id).join(","));
-  const onlineOnlyNeedsConfirm = $derived(Boolean(onlineOnlyKey) && confirmedOnlineKey !== onlineOnlyKey);
-  const allowOnline = $derived(toolSubmission.onlineOnlyApproval(submission, onlineOnlyKey, confirmedOnlineKey));
+  const onlineOnly = $derived(toolSubmission.onlineOnlyState(submission, onlineOnlyFiles, confirmedOnlineKey));
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -439,7 +439,7 @@
       });
       return;
     }
-    if (!candidate.entered || blocked || onlineOnlyNeedsConfirm || candidate === lastChecked) return;
+    if (!candidate.entered || blocked || onlineOnly.needsConfirm || candidate === lastChecked) return;
     checkTimer = setTimeout(() => {
       if (!busy && !job && !controller.signal.aborted) void checkInputs(candidate, false);
     }, 400);
@@ -494,8 +494,7 @@
     } finally {
       if (token === checkToken) {
         checking = false;
-        const checkedPlan = target === "replay" ? submission.replayPlan : submission.plan;
-        if (manual && (target !== "replay" || !checkedPlan?.ready)) {
+        if (toolSubmission.shouldFocusPreflight(submission, target, manual)) {
           await tick();
           if (token === checkToken) preflightPanel?.focus();
         }
@@ -537,19 +536,10 @@
     }
   }
 
-  async function retryAfterOnlineOnlyChange(recheck: () => Promise<boolean>, retry: () => Promise<void>) {
-    // The online-only files changed after they were approved: check again and show the new list.
-    phase = "idle";
-    if (await recheck()) {
-      await tick();
-      onlineNotices?.confirmAgain(() => void retry());
-    }
-  }
-
   async function replay() {
     if (!toolSubmission.canReplayPending(submission) || phase !== "idle" || checking || blocked) return;
     if (!(await validatePendingReadiness(true))) return;
-    if (onlineOnlyNeedsConfirm) {
+    if (onlineOnly.needsConfirm) {
       onlineNotices?.confirmOrRun(() => void replay());
       return;
     }
@@ -558,11 +548,11 @@
     phase = "starting";
     submission = { ...submission, canReplay: false };
     try {
-      submitted((await launch(savedParams, pendingId, allowOnline)).id, savedParams.dry_run === true);
+      submitted((await launch(savedParams, pendingId, onlineOnly.approval)).id, savedParams.dry_run === true);
     } catch (error) {
-      if (error instanceof ApiError && error.code === "file_online_only") {
+      if (toolSubmission.isOnlineOnlyError(error)) {
         submission = toolSubmission.markLookupFailed(submission, true);
-        await retryAfterOnlineOnlyChange(() => validatePendingReadiness(true), replay);
+        await retryOnlineOnly(() => validatePendingReadiness(true), replay);
       } else {
         await recover();
       }
@@ -573,7 +563,7 @@
 
   async function run(dryRun = false, confirmed = false) {
     if (!checked || busy || checking || blocked || job || incomplete) return;
-    if (onlineOnlyNeedsConfirm) {
+    if (onlineOnly.needsConfirm) {
       onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
       return;
     }
@@ -587,15 +577,16 @@
     phase = "starting";
     message = "";
     try {
-      submitted((await launch(params, id, allowOnline)).id, params.dry_run === true);
+      submitted((await launch(params, id, onlineOnly.approval)).id, params.dry_run === true);
     } catch (error) {
-      if (error instanceof ApiError && error.code === "file_online_only" && validation) {
+      const kind = toolSubmission.classifyLaunchError(error, Boolean(validation));
+      if (kind === "online_only" && validation) {
         const candidate = validation;
-        await retryAfterOnlineOnlyChange(
+        await retryOnlineOnly(
           () => checkInputs(candidate, true),
           () => run(dryRun, confirmed)
         );
-      } else if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
+      } else if (kind === "rejected" && error instanceof ApiError) {
         preflightError = error;
         submission = toolSubmission.markSubmissionRejected(submission, params.dry_run === true);
       } else {
@@ -865,17 +856,15 @@
           />{/key}
       {:else}
         <ToolActionSummary
-          status={phase === "starting"
-            ? formText.starting
-            : checking
-              ? formText.checking
-              : blocked || preflightError || (plan && !plan.ready) || (message && !incomplete)
-                ? formText.blocked
-                : plan?.ready
-                  ? formText.ready
-                  : incomplete
-                    ? formText.incomplete
-                    : formText.readyToCheck}
+          status={toolSubmission.toolActionStatus({
+            phase,
+            checking,
+            blocked,
+            preflightError,
+            plan,
+            message,
+            incomplete,
+          })}
           {output}
           location={typeof outdir === "string" ? outdir : undefined}
           detail={blocked || message || incomplete || estimates || undefined}

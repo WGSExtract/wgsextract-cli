@@ -1,22 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Estimate } from "../src/tools/api.ts";
+import { ApiError, type Estimate } from "../src/tools/api.ts";
+import { formText } from "../src/tools/form-text.ts";
 import {
   activeToolPlan,
   beginCheck,
   buildSubmissionParams,
   canReplayPending,
+  classifyLaunchError,
   clearCheckedState,
   completeSubmission,
+  createOnlineOnlyRetry,
   hasUnconfirmedOnlineInput,
   initialToolSubmissionState,
   invalidateToolCheck,
+  isOnlineOnlyError,
   isReplayBlocked,
   markLookupFailed,
   markSubmissionRejected,
   markSubmissionUncertain,
   onlineOnlyApproval,
+  onlineOnlyState,
   recordCheckResult,
+  retryAfterOnlineOnlyChange,
+  shouldFocusPreflight,
+  toolActionStatus,
+  type OnlineNoticesHandle,
 } from "../src/tools/form-submission.ts";
 
 const readyEstimate: Estimate = {
@@ -213,4 +222,138 @@ test("#2376 + #2375: online-only approval digest tracks active normal vs replay 
   });
   assert.deepEqual(state.checked, normalParams);
   assert.deepEqual(onlineOnlyApproval(state, keyAB, keyAB), { digest: digestC });
+});
+
+test("#2376: onlineOnlyState derives key, confirmation requirement, and active plan digest", () => {
+  const normalParams = { input: "/fixture/sample.bam" };
+  const digest = "d".repeat(64);
+  const files = [{ id: "file-1" }, { id: "file-2" }];
+  const state = recordCheckResult(beginCheck(initialToolSubmissionState(), "normal"), "normal", normalParams, {
+    ...readyEstimate,
+    online_only_digest: digest,
+  });
+
+  assert.deepEqual(onlineOnlyState(state, [], ""), {
+    key: "",
+    needsConfirm: false,
+    approval: undefined,
+  });
+  assert.deepEqual(onlineOnlyState(state, files, "file-1"), {
+    key: "file-1,file-2",
+    needsConfirm: true,
+    approval: undefined,
+  });
+  assert.deepEqual(onlineOnlyState(state, files, "file-1,file-2"), {
+    key: "file-1,file-2",
+    needsConfirm: false,
+    approval: { digest },
+  });
+});
+
+test("#2376: launch error classification separates online-only drift, 4xx rejections, and uncertain outcomes", () => {
+  const onlineOnlyErr = new ApiError(409, "file_online_only", "Online-only list changed");
+  const badRequestErr = new ApiError(400, "invalid_params", "Bad parameter");
+  const duplicateIdErr = new ApiError(409, "job_id_in_use", "Job ID already in use");
+  const serverErr = new ApiError(503, "server_error", "Unavailable");
+  const networkErr = new Error("Connection reset");
+
+  assert.equal(isOnlineOnlyError(onlineOnlyErr), true);
+  assert.equal(isOnlineOnlyError(badRequestErr), false);
+  assert.equal(isOnlineOnlyError(networkErr), false);
+
+  assert.equal(classifyLaunchError(onlineOnlyErr, true), "online_only");
+  assert.equal(classifyLaunchError(onlineOnlyErr, false), "rejected");
+  assert.equal(classifyLaunchError(badRequestErr, true), "rejected");
+  assert.equal(classifyLaunchError(duplicateIdErr, true), "uncertain");
+  assert.equal(classifyLaunchError(serverErr, true), "uncertain");
+  assert.equal(classifyLaunchError(networkErr, true), "uncertain");
+});
+
+test("#2376: retryAfterOnlineOnlyChange and createOnlineOnlyRetry recheck before asking to confirm again", async () => {
+  const events: string[] = [];
+  let retryAction: (() => void) | undefined;
+  let notices: OnlineNoticesHandle | undefined;
+  const retryOnlineOnly = createOnlineOnlyRetry(
+    () => events.push("resetPhase"),
+    () => {
+      events.push("flush");
+      notices = {
+        confirmOrRun: () => events.push("confirmOrRun"),
+        confirmAgain: (action) => {
+          events.push("confirmAgain");
+          retryAction = action;
+        },
+      };
+      return Promise.resolve();
+    },
+    () => notices
+  );
+
+  // Failed recheck resets phase and stops without flushing or re-prompting.
+  const failed = await retryAfterOnlineOnlyChange({
+    resetPhase: () => events.push("resetPhase:fail"),
+    recheck: () => {
+      events.push("recheck:fail");
+      return Promise.resolve(false);
+    },
+    flush: () => {
+      events.push("flush:fail");
+      return Promise.resolve();
+    },
+    confirmAgain: () => {
+      events.push("confirmAgain:fail");
+    },
+    retry: () => {
+      events.push("retry:fail");
+      return Promise.resolve();
+    },
+  });
+  assert.equal(failed, false);
+  assert.deepEqual(events, ["resetPhase:fail", "recheck:fail"]);
+
+  // Passing recheck resets phase, flushes UI state, reads the latest notices handle, and wires retry.
+  events.length = 0;
+  const succeeded = await retryOnlineOnly(
+    () => {
+      events.push("recheck");
+      return Promise.resolve(true);
+    },
+    () => {
+      events.push("retry");
+      return Promise.resolve();
+    }
+  );
+  assert.equal(succeeded, true);
+  assert.deepEqual(events, ["resetPhase", "recheck", "flush", "confirmAgain"]);
+  assert.ok(retryAction);
+  retryAction();
+  assert.deepEqual(events, ["resetPhase", "recheck", "flush", "confirmAgain", "retry"]);
+});
+
+test("#2376: shouldFocusPreflight and toolActionStatus reflect check, recovery, and readiness states", () => {
+  const base = initialToolSubmissionState();
+  const readyReplay = recordCheckResult(base, "replay", { input: "/a.bam" }, readyEstimate);
+  const blockedReplay = recordCheckResult(base, "replay", { input: "/a.bam" }, blockedEstimate);
+
+  assert.equal(shouldFocusPreflight(base, "normal", false), false);
+  assert.equal(shouldFocusPreflight(base, "normal", true), true);
+  assert.equal(shouldFocusPreflight(readyReplay, "replay", true), false);
+  assert.equal(shouldFocusPreflight(blockedReplay, "replay", true), true);
+  assert.equal(shouldFocusPreflight(blockedReplay, "replay", false), false);
+
+  assert.equal(toolActionStatus({ phase: "starting", checking: true }), formText.starting);
+  assert.equal(toolActionStatus({ phase: "idle", checking: true }), formText.checking);
+  assert.equal(toolActionStatus({ phase: "idle", checking: false, blocked: "Needs Y chromosome" }), formText.blocked);
+  assert.equal(
+    toolActionStatus({ phase: "idle", checking: false, preflightError: new Error("err") }),
+    formText.blocked
+  );
+  assert.equal(toolActionStatus({ phase: "idle", checking: false, plan: blockedEstimate }), formText.blocked);
+  assert.equal(toolActionStatus({ phase: "idle", checking: false, message: "Server error" }), formText.blocked);
+  assert.equal(toolActionStatus({ phase: "idle", checking: false, plan: readyEstimate }), formText.ready);
+  assert.equal(
+    toolActionStatus({ phase: "idle", checking: false, message: "Check fields", incomplete: "Missing input" }),
+    formText.incomplete
+  );
+  assert.equal(toolActionStatus({ phase: "idle", checking: false }), formText.readyToCheck);
 });
