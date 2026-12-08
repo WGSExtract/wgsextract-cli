@@ -3602,6 +3602,7 @@
 "next.library.scan.allDismissed" = "All proposals from this folder were dismissed."
 "next.library.scan.allInLibrary" = "All files are already in the library"
 "next.library.scan.alreadyInLibrary" = "Already in library"
+"next.library.scan.changedWhileScanning" = "The library changed while scanning. Refresh the library to update these proposals before adding files."
 "next.library.scan.chooseHeading" = "Choose an allowed folder to scan"
 "next.library.scan.chooseHelp" = "Scans subfolders offline using file names and headers only, then proposes people to add."
 "next.library.scan.dismiss" = "Dismiss"
